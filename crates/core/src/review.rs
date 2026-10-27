@@ -45,6 +45,78 @@ use ngt_proto::{PrId, PrRef, PrState, ReviewDecision};
 pub struct Opinions {
     pub approved: u64,
     pub changes_requested: u64,
+    /// Of those, the ones by bots, as GitHub types each author; the rest
+    /// are by users (NEX-237). `None`: not known (an author GitHub gave
+    /// no type for, or read before ngt asked).
+    pub bots: Option<Bots>,
+}
+
+/// Approvals and change requests by accounts GitHub types `Bot`
+/// (NEX-237). Copilot code review can approve (2026-09-01), and GitHub
+/// gave `reviewDecision: APPROVED` with a Copilot approval alone
+/// (kyverno/kyverno#18298).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Bots {
+    pub approved: u64,
+    pub changes_requested: u64,
+}
+
+impl Opinions {
+    /// Approvals by people: `None` when not known.
+    pub fn approved_by_people(&self) -> Option<u64> {
+        self.bots.map(|b| self.approved.saturating_sub(b.approved))
+    }
+
+    /// Change requests by people: `None` when not known.
+    pub fn changes_requested_by_people(&self) -> Option<u64> {
+        self.bots
+            .map(|b| self.changes_requested.saturating_sub(b.changes_requested))
+    }
+
+    /// The approvals that make "approved" where GitHub gives no decision
+    /// (NEX-168), which is ngt's own reading, not GitHub's verdict:
+    /// people's when the kinds are known, else all (NEX-237).
+    pub fn approved_counted(&self) -> u64 {
+        self.approved_by_people().unwrap_or(self.approved)
+    }
+
+    /// Every approval is a bot's (NEX-237): known, and no person approved.
+    pub fn only_bots_approved(&self) -> bool {
+        self.approved > 0 && self.approved_by_people() == Some(0)
+    }
+
+    /// Counts approvals and change requests from each latest opinion's
+    /// state and author kind. Other states count for nothing: the caller
+    /// refuses states new to ngt first.
+    pub fn count<'a>(list: impl IntoIterator<Item = (&'a str, ngt_proto::AuthorKind)>) -> Self {
+        use ngt_proto::AuthorKind;
+        let mut o = Opinions {
+            approved: 0,
+            changes_requested: 0,
+            bots: Some(Bots {
+                approved: 0,
+                changes_requested: 0,
+            }),
+        };
+        for (state, kind) in list {
+            let (all, bots): (&mut u64, fn(&mut Bots) -> &mut u64) = match state {
+                "APPROVED" => (&mut o.approved, |b| &mut b.approved),
+                "CHANGES_REQUESTED" => (&mut o.changes_requested, |b| &mut b.changes_requested),
+                _ => continue,
+            };
+            *all += 1;
+            match kind {
+                AuthorKind::Bot => {
+                    if let Some(b) = o.bots.as_mut() {
+                        *bots(b) += 1;
+                    }
+                }
+                AuthorKind::User => {}
+                AuthorKind::Unknown => o.bots = None,
+            }
+        }
+        o
+    }
 }
 
 /// The review state to show (NEX-151). GitHub's `reviewDecision` is
@@ -800,7 +872,7 @@ mod tests {
         let c = |who: &str, at: i64| CommentRecord {
             db_id: at as u64,
             author_login: Some(who.into()),
-            author_is_bot: false,
+            author_kind: ngt_proto::AuthorKind::User,
             body: String::new(),
             created_at_ms: at,
             diff_hunk: String::new(),

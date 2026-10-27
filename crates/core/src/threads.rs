@@ -388,7 +388,7 @@ mod tests {
         CommentRecord {
             db_id: id,
             author_login: Some("lena".into()),
-            author_is_bot: false,
+            author_kind: ngt_proto::AuthorKind::User,
             body: body.into(),
             created_at_ms: id as i64,
             diff_hunk: (1..=12)

@@ -4,7 +4,7 @@ expression: v
 ---
 {
   "end": {
-    "bytes": 17324,
+    "bytes": 17453,
     "count": 15,
     "hidden_left_out": 0,
     "left_out": [],
@@ -18,6 +18,7 @@ expression: v
   "items": [
     {
       "author": "quietpigeon",
+      "author_kind": "user",
       "ci": "success",
       "draft": false,
       "failed_checks": "unknown",
@@ -29,7 +30,7 @@ expression: v
       "reviewed_by_me": false,
       "sections": [
         {
-          "bytes": 788,
+          "bytes": 896,
           "listed": null,
           "name": "status",
           "read_at_ms": "[time]",
@@ -106,7 +107,7 @@ expression: v
       "why": "body"
     },
     {
-      "bytes": 788,
+      "bytes": 896,
       "listed": null,
       "name": "status",
       "read_at_ms": "[time]",
@@ -117,6 +118,8 @@ expression: v
     },
     {
       "approvals": 2,
+      "approvals_by_bots": 0,
+      "approvals_by_people": 2,
       "approvals_required": 1,
       "areas": "unknown",
       "blockers": [
@@ -135,6 +138,8 @@ expression: v
         }
       ],
       "changes_requested": 0,
+      "changes_requested_by_bots": 0,
+      "changes_requested_by_people": 0,
       "checked_at_ms": "[time]",
       "ci": "success",
       "draft": false,

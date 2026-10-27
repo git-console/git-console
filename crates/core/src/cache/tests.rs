@@ -25,6 +25,34 @@ impl Drop for Dir {
     }
 }
 
+/// Undoes step 45 (NEX-237), as a cache from an older release holds it:
+/// `author_is_bot` flags and `bot` in stored reviews and comments.
+const UNDO_45: &str = "
+ALTER TABLE pull_requests DROP COLUMN bot_changes_requested;
+ALTER TABLE pull_requests DROP COLUMN bot_approvals;
+ALTER TABLE pull_requests ADD COLUMN author_is_bot INTEGER NOT NULL DEFAULT 0
+  CHECK (author_is_bot IN (0, 1));
+UPDATE pull_requests SET author_is_bot = (author_kind IS 'bot');
+ALTER TABLE pull_requests DROP COLUMN author_kind;
+ALTER TABLE review_comments ADD COLUMN author_is_bot INTEGER NOT NULL DEFAULT 0
+  CHECK (author_is_bot IN (0, 1));
+UPDATE review_comments SET author_is_bot = (author_kind IS 'bot');
+ALTER TABLE review_comments DROP COLUMN author_kind;
+UPDATE pr_detail_state SET
+  reviews_json = (SELECT json_group_array(json(json_set(json_remove(j.value, '$.kind'), '$.bot',
+      json(CASE WHEN j.value ->> 'kind' = 'bot' THEN 'true' ELSE 'false' END))) ORDER BY j.key)
+    FROM json_each(reviews_json) j),
+  opinions_json = CASE WHEN opinions_json IS NOT NULL THEN json_set(opinions_json, '$.reviews',
+    json((SELECT json_group_array(json(json_set(json_remove(j.value, '$.kind'), '$.bot',
+      json(CASE WHEN j.value ->> 'kind' = 'bot' THEN 'true' ELSE 'false' END))) ORDER BY j.key)
+    FROM json_each(opinions_json, '$.reviews') j))) END,
+  conversation_json = CASE WHEN conversation_json IS NOT NULL THEN json_set(conversation_json, '$.comments',
+    json((SELECT json_group_array(json(json_set(json_remove(j.value, '$.kind'), '$.bot',
+      json(CASE WHEN j.value ->> 'kind' = 'bot' THEN 'true' ELSE 'false' END))) ORDER BY j.key)
+    FROM json_each(conversation_json, '$.comments') j))) END;
+PRAGMA user_version = 44;
+";
+
 fn owner(user: u64, scopes: &str) -> Owner {
     Owner {
         account: AccountId {
@@ -49,7 +77,7 @@ fn pr(repo: u64, number: u64, title: &str, updated: i64) -> PrRecord {
         title: title.into(),
         body: format!("body of {title}"),
         author_login: Some("octocat".into()),
-        author_is_bot: false,
+        author_kind: ngt_proto::AuthorKind::User,
         state: PrState::Open,
         is_draft: false,
         labels: vec![Label {
@@ -2005,7 +2033,7 @@ fn thread(id: &str, resolved: bool, comment_ids: &[u64]) -> ThreadRecord {
             .map(|&c| CommentRecord {
                 db_id: c,
                 author_login: Some("reviewer".into()),
-                author_is_bot: false,
+                author_kind: ngt_proto::AuthorKind::User,
                 body: format!("comment {c}"),
                 created_at_ms: c as i64,
                 diff_hunk: "@@ -1,3 +1,4 @@\n fn a() {}\n+fn b() {}".into(),
@@ -2032,7 +2060,7 @@ fn detail(checks: Vec<CheckRecord>, threads: Vec<ThreadRecord>) -> PrDetailRecor
         checks,
         reviews: vec![ReviewRecord {
             author_login: Some("reviewer".into()),
-            author_is_bot: false,
+            author_kind: ngt_proto::AuthorKind::User,
             state: "CHANGES_REQUESTED".into(),
             submitted_at_ms: Some(30),
             body: None,
@@ -2205,7 +2233,7 @@ async fn opinionated_reviews_round_trip_with_their_text() {
     let mut d = detail(vec![], vec![]);
     let review = |who: &str, body: &str| ReviewRecord {
         author_login: Some(who.into()),
-        author_is_bot: false,
+        author_kind: ngt_proto::AuthorKind::User,
         state: "APPROVED".into(),
         submitted_at_ms: Some(40),
         body: Some(body.into()),
@@ -2237,6 +2265,7 @@ async fn opinions_are_kept_when_not_asked_and_unknown_when_not_said() {
     let approved = Opinions {
         approved: 1,
         changes_requested: 0,
+        bots: None,
     };
     let shown = || async { summary(&cache, 1, 1).await.details.unwrap() };
     cache
@@ -2778,6 +2807,7 @@ async fn unreached_events_are_mapped_again_after_the_upgrade() {
         .to_owned();
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_45).unwrap();
     conn.execute_batch(&format!(
         "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
            VALUES (7, 'R_7', 'o/r', 0, 1);
@@ -2871,8 +2901,9 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 44 to 3, as a cache from an older release would be.
+    // Undo steps 45 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_45).unwrap();
     conn.execute_batch(
         "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -3018,9 +3049,13 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         .unwrap();
     assert_ne!(pages, "999999999", "the migration took statistics again");
     assert_eq!(keys(&c, "s").await, vec![(1, 1)]);
+    // NEX-237: every step from 3 on ran: a row with an account keeps who
+    // wrote it (step 45), here a user.
+    let old = summary(&c, 1, 1).await;
+    assert_eq!(old.author_kind, ngt_proto::AuthorKind::User);
     // NEX-38: an old row does not know the viewer's review: unknown, not
     // "never reviewed".
-    let d = summary(&c, 1, 1).await.details.expect("details kept");
+    let d = old.details.expect("details kept");
     assert_eq!(d.ci_state, Some(CiState::Success));
     assert_eq!(d.my_review, None);
     // NEX-39: nor its stack: unknown, not "not in a stack".
@@ -3052,6 +3087,104 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         .await
         .unwrap();
     assert_eq!(stored(&c).await.checks.len(), 1);
+}
+
+/// NEX-237: step 45 keeps who wrote each stored row. Every query that
+/// stored one asked GitHub's `__typename`, and only `Bot` set the old
+/// flag: a row with an account becomes a user or a bot, one with no
+/// account unknown. Stored reviews and comments keep their kinds. Bot
+/// counts were never stored: not known until the next read.
+#[tokio::test]
+async fn step_45_keeps_who_wrote_each_row() {
+    use crate::review::{Bots, Opinions};
+    use ngt_proto::AuthorKind::{Bot, Unknown, User};
+    let dir = Dir::new("kinds-upgrade");
+    let path = {
+        let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let mut bot = pr(1, 2, "bump", 10);
+        bot.author_login = Some("dependabot".into());
+        bot.author_kind = Bot;
+        let mut none = pr(1, 3, "old", 10);
+        none.author_login = None;
+        none.author_kind = Unknown;
+        c.record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10), bot, none]))
+            .await
+            .unwrap();
+        let mut d = detail(vec![], vec![thread("T_1", false, &[1, 2])]);
+        d.threads[0].comments[1].author_login = Some("coderabbitai".into());
+        d.threads[0].comments[1].author_kind = Bot;
+        d.reviews.push(ReviewRecord {
+            author_login: Some("copilot-pull-request-reviewer".into()),
+            author_kind: Bot,
+            state: "APPROVED".into(),
+            submitted_at_ms: Some(40),
+            body: Some(String::new()),
+        });
+        d.opinions = Some(Opinionated {
+            reviews: d.reviews.clone(),
+            total: 2,
+        });
+        let said = |login: Option<&str>, kind| ConversationComment {
+            db_id: if login.is_some() { 9 } else { 10 },
+            author_login: login.map(str::to_owned),
+            author_kind: kind,
+            body: "x".into(),
+            created_at_ms: 5,
+            minimized: false,
+            minimized_reason: None,
+        };
+        d.conversation = Some(Conversation {
+            comments: vec![said(Some("cli-triage"), Bot), said(None, Unknown)],
+            total: 2,
+        });
+        d.pr = with_ci(pr(1, 1, "a", 10), None, None);
+        d.pr.details.as_mut().unwrap().opinions = Some(Some(Opinions {
+            approved: 1,
+            changes_requested: 1,
+            bots: Some(Bots {
+                approved: 1,
+                changes_requested: 0,
+            }),
+        }));
+        c.record_pr_detail(200, d).await.unwrap();
+        let o = summary(&c, 1, 1).await.details.unwrap().opinions.unwrap();
+        assert!(o.only_bots_approved(), "stored as read");
+        c.path().to_owned()
+    };
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_45).unwrap();
+    let flags: Vec<(i64, bool)> = conn
+        .prepare("SELECT number, author_is_bot FROM pull_requests ORDER BY number")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(flags, [(1, false), (2, true), (3, false)], "the old shape");
+    drop(conn);
+    let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut kinds = Vec::new();
+    for n in 1..=3 {
+        kinds.push(summary(&c, 1, n).await.author_kind);
+    }
+    assert_eq!(kinds, [User, Bot, Unknown]);
+    let d = stored(&c).await;
+    let of = |r: &[ReviewRecord]| r.iter().map(|r| r.author_kind).collect::<Vec<_>>();
+    assert_eq!(of(&d.reviews), [User, Bot]);
+    assert_eq!(of(&d.opinions.as_ref().unwrap().reviews), [User, Bot]);
+    let comments: Vec<_> = d.threads[0]
+        .comments
+        .iter()
+        .map(|c| c.author_kind)
+        .collect();
+    assert_eq!(comments, [User, Bot]);
+    let said = d.conversation.as_ref().unwrap().comments.iter();
+    let said: Vec<_> = said.map(|c| c.author_kind).collect();
+    assert_eq!(said, [Bot, Unknown]);
+    let o = summary(&c, 1, 1).await.details.unwrap().opinions.unwrap();
+    assert_eq!((o.approved, o.changes_requested, o.bots), (1, 1, None));
+    assert!(!o.only_bots_approved(), "not known until the next read");
 }
 
 mod since_review {
@@ -6220,6 +6353,7 @@ mod next {
         prs[5].details.as_mut().unwrap().opinions = Some(Some(crate::review::Opinions {
             approved: 0,
             changes_requested: 0,
+            bots: None,
         }));
         let mut no_decision = prs[5].clone();
         no_decision.number = 9;
@@ -8098,6 +8232,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(UNDO_45).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -8318,6 +8453,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(UNDO_45).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;

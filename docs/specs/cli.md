@@ -155,16 +155,19 @@ author or a label. `-` before a term excludes. `|` inside a term is OR:
 | `repo:x` | `owner/repo` holds `x` |
 | `org:x` | the owner holds `x` |
 | `label:x` | a label holds `x` |
-| `is:draft`, `is:open`, `is:closed`, `is:merged`, `is:bot` | the state |
+| `is:draft`, `is:open`, `is:closed`, `is:merged`, `is:bot` | the state; `is:bot` as `author-kind:bot` |
+| `author-kind:bot`, `author-kind:user` | the author's account type as GitHub gives it (NEX-237; also in `:next`): `bot` is an app (Copilot, Dependabot), `user` a person's account, a user from an import, or a deleted account (GitHub's `ghost`). Never read from the login |
 | `is:conflict` | GitHub says the head conflicts with the base (an open PR only) |
 | `ci:fail`, `ci:pass`, `ci:pending`, `ci:none`, `ci:unknown` | the CI the list shows: `fail` is failure or error, `pending` also counts workflows that wait for approval, `none` is no checks |
-| `review:approved`, `review:changes`, `review:required`, `review:unknown` | the review state the list shows: GitHub's decision; with none, what reviewers said |
+| `review:approved`, `review:changes`, `review:required`, `review:unknown` | the review state the list shows: GitHub's decision; with none, what reviewers said (there, a bot's approval alone is not `approved`, NEX-237) |
 
 A value ngt does not know matches neither a term nor its negation:
 CI not read or maybe expired, a review not read, or a merge check that
 GitHub has not finished or ngt has not read for the head. So
 `-is:conflict` never shows a PR as free of conflicts when that is not
-known, and `-ci:fail` never shows unknown CI as "not failing". With no
+known, and `-ci:fail` never shows unknown CI as "not failing". An
+author whose type GitHub did not give is in neither `author-kind:bot`
+nor `-author-kind:bot`, nor in `is:bot` or `-is:bot`. With no
 decision from GitHub, whether a review is required is not known: such a
 PR is in neither `review:required` nor `-review:required`. There is no
 `review:none`: only the PR view reads the base's rules that say "no
@@ -309,7 +312,7 @@ something on or off (Ctrl-D drafts; founder, 2026-10-05, as in k9s).
 
 | Command | TUI `:` bar | CLI |
 |---|---|---|
-| `pr list [--needs-review \| --mine \| --section <TITLE>] [--head-prefix P]` | Shows the list: the section with that title (any case), the one with the default review-request query, or (`--mine`, NEX-236) the one with `next`'s query for my open PRs. `--head-prefix` is for the shell | Records (NEX-236): the rows the last sync of one section stored, newest update first, from the cache; `--sync` reads that search from GitHub first (1 point for each 10 to 25 PRs). `--mine` and `--needs-review` read `next`'s built-in searches (`meta.section` is `Next: mine` or `Next: review requested`); `--section` a saved section by its title; without one, the config's first section. A title not in the config is `usage` (2), and names the titles. Each `pr` row has a `next` row's facts (`ci`, `review`, `approvals`, `changes_requested`, `mergeable`, `size`, `areas`, `read_by_viewer`), the branches (`base`, `head_ref`), and `head_at_ms`: the committer date GitHub gives the head commit, a host time (GitHub keeps no push time). ngt calls no PR stale: an agent compares the time itself. `--head-prefix P` keeps the PRs whose head branch starts with `P`; a PR whose branch ngt does not know (a fork's) is left out and counted in `meta.head_unknown`. `--limit N` (1 to 2000) prints the first N rows (`end.more`); `--fields` keeps some row fields; `--after` is refused (2) |
+| `pr list [--needs-review \| --mine \| --section <TITLE>] [--head-prefix P]` | Shows the list: the section with that title (any case), the one with the default review-request query, or (`--mine`, NEX-236) the one with `next`'s query for my open PRs. `--head-prefix` is for the shell | Records (NEX-236): the rows the last sync of one section stored, newest update first, from the cache; `--sync` reads that search from GitHub first (1 point for each 10 to 25 PRs). `--mine` and `--needs-review` read `next`'s built-in searches (`meta.section` is `Next: mine` or `Next: review requested`); `--section` a saved section by its title; without one, the config's first section. A title not in the config is `usage` (2), and names the titles. Each `pr` row has a `next` row's facts (`ci`, `review`, `approvals`, `changes_requested`, their split by people and bots as in `pr status`, `mergeable`, `size`, `areas`, `read_by_viewer`), the branches (`base`, `head_ref`), and `head_at_ms`: the committer date GitHub gives the head commit, a host time (GitHub keeps no push time). ngt calls no PR stale: an agent compares the time itself. `--head-prefix P` keeps the PRs whose head branch starts with `P`; a PR whose branch ngt does not know (a fork's) is left out and counted in `meta.head_unknown`. `--limit N` (1 to 2000) prints the first N rows (`end.more`); `--fields` keeps some row fields; `--after` is refused (2) |
 | `pr show <PR> [--max-bytes N] [--include-hidden] [--sync]` | Opens the PR. From the cache, else fetched from the host (1 GraphQL point) and stored | Records (NEX-236): the PR's body, reviews and conversation from the stored detail; `--sync` reads it from GitHub first (1 point). Without one: `not_found` (4). `pr`, then `body` (cut at 8 KB), one `review` per writer's latest approval or change request with its text (GitHub's `latestOpinionatedReviews`; a review that only comments keeps no text), one `comment` per conversation comment (GitHub's last 50; not the review threads), oldest first. Bodies are cleaned, each cut at 4 KB, and marked `hidden_markup` when they hold text a reader of the page does not see. That text (HTML comments, `<details>` blocks, `[//]: # (…)` link-reference comments) is left out by default and counted per record and in `end` (`hidden_left_out`); `--include-hidden` keeps it (`meta.include_hidden`). `--max-bytes` (32 KB by default, at least 8 KB) is the budget for the text of the bodies: the body first, then reviews, then the newest comments; `end` counts `reviews_left_out` and `comments_left_out`, and says `truncated`. `--after`, `--fields` and `--limit` are refused (2) |
 | `agent-context <PR> [--format md\|json] [--max-bytes N] [--trusted-only] [--include-hidden] [--sync]` | Says to run it in a shell | One bounded document about a PR (NEX-236), for an agent's first call; see "Agents" below |
 | `ci` | Opens the CI board: what is red in my work, the same whatever section is on screen (one fixed board, no section filter; NEX-162). Three parts. **My PRs**: my open PRs from `:next`'s author search whose CI fails, runs or waits for approval, in that order, each group newest update first; under each, up to 5 checks that fail or run, from its last stored detail; a PR whose detail was never read, or whose checks are for an older commit, says so; a waiting PR says how many workflows wait for a maintainer. **Default branches**: each repo of my world whose newest landed commit with settled CI (pass or fail, as `:landed` shows it) fails, red the longest first, with since when (the first red commit after the last green run, or "no green run stored since"), the failing workflows and newer landings not settled yet; then branches green only after a re-run that ngt saw fail ("passed on retry", never "flaky"). A branch with no settled CI in its 20 newest landings is counted as not known, never green. **Merge queue**: my PRs in a merge queue, with their place, state and GitHub's estimate, and when that was read. The header counts each part, and PRs and branches whose CI is not known; the status says how old the stalest source is. Only the cache, no fetch: `:next`'s searches and my world's sync keep it fresh in the background; it reads itself again after each of them, after a stored detail, on Back to it, and on `r` ("read the cache again"). Enter or `C` opens a PR's checks, or a branch's commit in `:landed` with what changed since green; `o` opens the checks page or the commit on GitHub (NEX-31) | not implemented yet |
@@ -337,6 +340,13 @@ ruleset asks for an approval (NEX-168). Then "approved" means a reviewer
 approved and no reviewer asked for changes, and a change request gives
 `changes_requested_on_mine`. When ngt does not know what reviewers said,
 neither reason is given and the PR counts in `state_not_known`.
+Approvals by bots alone are not "approved" (NEX-237): GitHub's decision
+was `APPROVED` with only a Copilot approval (kyverno/kyverno#18298), so
+such a PR is not `ready_to_merge` until a person approves. With no
+decision from GitHub, only people's approvals make "approved", in
+`next`, the list's review glyph, `review:approved`, the review sort and
+snooze alike. When ngt does not know which approvals are by bots,
+GitHub's decision, or with none every approval, counts.
 Invalid `--since` text, including a Unicode suffix,
 returns a usage error (2).
 A rate limit or refused token during waiting-workflow or unseen-member
@@ -416,7 +426,16 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   decision; with none, it is `none` only when the base's rules, read
   whole, ask for no approval, else `"unknown"`, and `approvals` and
   `changes_requested` count what reviewers said (`null`: not known;
-  NEX-168). For a layer of a native stack
+  NEX-168). `approvals_by_people`, `approvals_by_bots`,
+  `changes_requested_by_people` and `changes_requested_by_bots`
+  (NEX-237, also in `pr list`) split them by the type GitHub gives each
+  reviewer's account; `null` when a type is not known. `review` stays
+  GitHub's decision, also when it rests on a bot's approval alone; ngt
+  does not say whether GitHub counts that approval toward
+  `approvals_required`. Each record with an author (`pr show`,
+  `pr list`, `pr threads`, `next`, `pr overlap`, `agent-context`) has
+  `author_kind`: `user`, `bot`, or `unknown` (no account given, or a
+  type ngt does not know), from GitHub's type, never from the login. For a layer of a native stack
   above its base, the rules are the stack base's (GitHub applies them to
   every layer), and each open layer below that is a draft, conflicts,
   fails or runs its checks, or lacks approval is a `layer_below` blocker,

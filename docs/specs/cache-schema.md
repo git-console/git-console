@@ -188,8 +188,8 @@ CREATE TABLE pull_requests (
   node_id          TEXT NOT NULL UNIQUE,
   title            TEXT NOT NULL,
   body             TEXT NOT NULL DEFAULT '',
-  author_login     TEXT,                  -- NULL: deleted user
-  author_is_bot    INTEGER NOT NULL DEFAULT 0 CHECK (author_is_bot IN (0, 1)),
+  author_login     TEXT,                  -- NULL: GitHub gave no account
+  author_is_bot    INTEGER NOT NULL DEFAULT 0 CHECK (author_is_bot IN (0, 1)),  -- step 45: author_kind
   state            TEXT NOT NULL CHECK (state IN ('open', 'closed', 'merged')),
   is_draft         INTEGER NOT NULL CHECK (is_draft IN (0, 1)),
   labels_json      TEXT NOT NULL DEFAULT '[]' CHECK (json_valid(labels_json)),
@@ -332,6 +332,13 @@ CREATE TABLE version_compare_files (
   PRIMARY KEY (pr_pk, a_oid, b_oid, position),
   FOREIGN KEY (pr_pk, a_oid, b_oid) REFERENCES version_compares ON DELETE CASCADE
 ) STRICT, WITHOUT ROWID;
+
+-- Schema step 45 (NEX-237): who wrote a PR, a review or a comment, as
+-- GitHub types the account. `author_kind` replaces `author_is_bot`.
+ALTER TABLE pull_requests ADD COLUMN author_kind TEXT;    -- 'user', 'bot'; NULL: not known
+ALTER TABLE review_comments ADD COLUMN author_kind TEXT;  -- the same
+ALTER TABLE pull_requests ADD COLUMN bot_approvals INTEGER;          -- of `approvals`
+ALTER TABLE pull_requests ADD COLUMN bot_changes_requested INTEGER;  -- of `changes_requested`
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -392,6 +399,12 @@ stored commit list, what its first page told about versions
 Schema step 44 (NEX-233) adds compares of two versions of a PR
 (`version_compares`, `version_compare_files`); rule 44 says how they are
 written and read.
+
+Schema step 45 (NEX-237) keeps who wrote each PR, review and comment as
+GitHub types the account (`author_kind` in place of `author_is_bot`,
+and `kind` in place of `bot` in stored reviews and comments), and the
+approvals and change requests by bots (`bot_approvals`,
+`bot_changes_requested`); rule 45 says how they are written and read.
 
 Schema step 41 (NEX-199) adds each thread's `viewer_can_unresolve` (0
 or 1). GitHub gives one permission for each direction: a resolved
@@ -867,8 +880,9 @@ only when the stored field of its own direction is 0.
     person's last review, so a reply after an approval reads "commented"
     (cli/cli#14475). The list reads
     `latestOpinionatedReviews(first: 20, writersOnly: true) { totalCount
-    nodes { state } }`; the detail reads the same field (`first: 100`)
-    with author, time and text. Both still cost 1 point (dry run,
+    nodes { state author { __typename } } }` (the author's type since
+    NEX-237); the detail reads the same field (`first: 100`) with author,
+    time and text. Both still cost 1 point (dry run,
     2026-10-04). Open threads do not change the decision
     (deepmodeling/abacus-develop#8074).
     - `pull_requests.approvals` and `changes_requested` count them. They
@@ -1237,6 +1251,48 @@ only when the stored field of its own direction is 0.
       that run and is not stored (it depends on the machine's load). A
       run reads at most 20 MB of blob text; a blob GitHub cut counts as
       512 KB. No blob text is stored.
+45. Who acted (schema step 45, NEX-237; founder decision on NEX-80:
+    host facts only). Every query that reads an author asks GitHub's
+    `__typename`: the PR, conversation comments, reviews, review
+    comments, and (new in this step) the authors of
+    `latestOpinionatedReviews` in the list. The list query stays at 1
+    point (dry run, 2026-10-26) and took no longer (8 interleaved runs
+    of 25 PRs: cli/cli median 4.17 s before, 4.15 s after; kubernetes
+    1.28 s, 1.23 s).
+    - `User` and `Mannequin` (a user from an import) are `user`; `Bot`
+      (an app: Copilot, Dependabot, Renovate, CodeRabbit,
+      `github-actions`) is `bot`. No account, or a type new to ngt, is
+      NULL: not known. Never read from a login, a name or a text: a user
+      whose login ends in "bot" is a user (Project-Tick/MeshMC#9). GitHub
+      gives a deleted account as the user `ghost`, so it is a user.
+    - `pull_requests.author_kind` and `review_comments.author_kind`:
+      'user' or 'bot', only with an account (`author_login`); written
+      with the other PR fields and comments. The step sets them from
+      `author_is_bot`: every query that stored a row asked `__typename`,
+      only `Bot` set the flag, and the other types that write PRs,
+      reviews and comments are users. A row with no account stays NULL.
+      A fresh read makes a type new to ngt NULL; the step cannot tell
+      one from a user, but none is seen there: the 238 typed authors in
+      the fixtures (2026-10-27) are 193 `User` and 45 `Bot`, and the
+      live checks found only those two (GitHub's other `Actor` types,
+      `Organization` and `EnterpriseUserAccount`, do not write PRs,
+      reviews or comments).
+      Stored reviews and comments (`reviews_json`, `opinions_json`,
+      `conversation_json`) get `kind` (`"user"`, `"bot"` or `null`) in
+      place of `bot` the same way; a read refuses another value.
+    - `pull_requests.bot_approvals` and `bot_changes_requested`: of
+      `approvals` and `changes_requested`, those by bots. Written with
+      them, by fetch start. NULL: not known (an opinion's author GitHub
+      gave no type for, or stored before this step: until the next
+      read). Both or neither; never more than the count they are part
+      of, never without it. The rest are by people.
+    - GitHub's decision stays GitHub's: kyverno/kyverno#18298 said
+      `APPROVED` with a Copilot approval alone (2026-10-26). The PR view
+      adds who approved when a bot gave an opinion, `pr status` and
+      `pr list` give `approvals_by_people` and `approvals_by_bots`, and
+      `:next` does not call a PR approved (ready to merge) when only bots
+      approved. ngt makes no claim about whether GitHub counts a bot's
+      approval toward a required count.
 
 ## Tests the implementation must have
 

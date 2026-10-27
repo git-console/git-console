@@ -7,6 +7,24 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Who acted, from GitHub's own account types (NEX-237). Each PR, review
+  and comment author is a user or a bot as GitHub types the account,
+  never from the login; `unknown` when GitHub gives no type. Approvals
+  and change requests by bots count apart from people's: GitHub said
+  "approved" with only a Copilot approval (kyverno/kyverno#18298). The
+  PR view's review line says so ("approvals: 0 people, 1 bot") and marks
+  bot reviewers; GitHub's decision stays as GitHub gave it. `:next` does
+  not call a PR ready to merge when only bots approved. Where GitHub
+  gives no decision, a bot's approval alone no longer reads as approved
+  in the list, `review:approved`, the review sort or snooze. An author
+  GitHub gave no account for reads "unknown author", not "a deleted
+  user": GitHub gives a deleted account as the user `ghost`. `pr status` and
+  `pr list` add `approvals_by_people`, `approvals_by_bots`,
+  `changes_requested_by_people` and `changes_requested_by_bots`; `next`,
+  `pr overlap` and `agent-context` add `author_kind`. The `/` filter
+  takes `author-kind:bot|user`; an unknown type matches neither it nor
+  its negation, and `is:bot` now works the same way. Cache schema step
+  45 keeps the kinds already stored.
 - Three commands for agents (NEX-236). `ngt agent-context <PR>` prints
   one document of at most 32 KB for an agent's first call on a PR: a
   summary with the next commands, then its status, unresolved threads,

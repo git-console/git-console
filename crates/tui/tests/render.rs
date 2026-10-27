@@ -54,7 +54,7 @@ fn pr(
         },
         title: title.into(),
         author_login: author.map(str::to_owned),
-        author_is_bot: false,
+        author_kind: ngt_proto::AuthorKind::User,
         state: PrState::Open,
         is_draft: false,
         labels: vec![],
@@ -82,6 +82,7 @@ fn pr(
             opinions: Some(ngt_core::review::Opinions {
                 approved: 0,
                 changes_requested: 0,
+                bots: None,
             }),
             size: None,
             mergeable: None,
@@ -111,7 +112,7 @@ fn queue() -> Vec<PrSummary> {
         5 * HOUR,
         Some((Some(Success), Some(ReviewRequired))),
     );
-    bot.author_is_bot = true;
+    bot.author_kind = ngt_proto::AuthorKind::Bot;
     bot.labels = vec![Label {
         name: "dependencies".into(),
         color: "0366d6".into(),
@@ -854,7 +855,7 @@ fn comment(id: u64, who: &str, body: &str, ago: i64) -> CommentRecord {
     CommentRecord {
         db_id: id,
         author_login: Some(who.into()),
-        author_is_bot: false,
+        author_kind: ngt_proto::AuthorKind::User,
         body: body.into(),
         created_at_ms: NOW - ago,
         diff_hunk: "@@ -80,6 +80,9 @@ fn refresh() {\n     let token = cache.get();\n+    let _guard = lock.lock();\n+    if token.expired() {".into(),
@@ -907,7 +908,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
             merge: None,
             reviews: vec![ReviewRecord {
                 author_login: Some("lena-s".into()),
-                author_is_bot: false,
+                author_kind: ngt_proto::AuthorKind::User,
                 state: "CHANGES_REQUESTED".into(),
                 submitted_at_ms: Some(NOW - HOUR),
                 body: None,
@@ -9222,6 +9223,7 @@ mod opinions {
         Some(Opinions {
             approved,
             changes_requested,
+            bots: None,
         })
     }
 
@@ -9256,6 +9258,20 @@ mod opinions {
                 no_decision(3, "Changes requested, no decision", said(1, 1)),
                 no_decision(4, "Nobody said anything", said(0, 0)),
                 no_decision(5, "Not read yet", None),
+                // NEX-237: a bot's approval alone, no decision: not
+                // "approved".
+                no_decision(
+                    6,
+                    "Approved by a bot only, no decision",
+                    Some(Opinions {
+                        approved: 1,
+                        changes_requested: 0,
+                        bots: Some(ngt_core::review::Bots {
+                            approved: 1,
+                            changes_requested: 0,
+                        }),
+                    }),
+                ),
             ],
         }
     }
@@ -9292,6 +9308,7 @@ mod opinions {
                 (3, "✗".to_owned()),
                 (4, "-".to_owned()),
                 (5, "?".to_owned()),
+                (6, "-".to_owned()),
             ],
             "{screen}"
         );
@@ -9319,7 +9336,7 @@ mod opinions {
     fn review(who: &str, state: &str, ago: i64, body: Option<&str>) -> ReviewRecord {
         ReviewRecord {
             author_login: Some(who.into()),
-            author_is_bot: false,
+            author_kind: ngt_proto::AuthorKind::User,
             state: state.into(),
             submitted_at_ms: Some(NOW - ago),
             body: body.map(str::to_owned),
@@ -9473,6 +9490,105 @@ mod opinions {
             review_line(v),
             "Review ? unknown (the host's answer did not say)"
         );
+    }
+    /// kyverno/kyverno#18298's shape (NEX-237): Copilot code review
+    /// approved, no person did, and GitHub says approved. The decision
+    /// stays GitHub's; the line says who approved.
+    fn copilot_approved() -> PrView {
+        let mut v = with_detail(MIN);
+        let row = v.summary.details.as_mut().unwrap();
+        row.review_decision = Some(ReviewDecision::Approved);
+        row.opinions = Some(Opinions {
+            approved: 1,
+            changes_requested: 0,
+            bots: Some(ngt_core::review::Bots {
+                approved: 1,
+                changes_requested: 0,
+            }),
+        });
+        let mut copilot = review("copilot-pull-request-reviewer", "APPROVED", HOUR, Some(""));
+        copilot.author_kind = ngt_proto::AuthorKind::Bot;
+        let d = v.detail.as_mut().unwrap();
+        d.reviews = vec![copilot.clone()];
+        d.opinions = Some(Opinionated {
+            reviews: vec![copilot],
+            total: 1,
+        });
+        d.requested_reviewers.clear();
+        d.requested_total = 0;
+        v
+    }
+
+    #[test]
+    fn detail_approved_by_a_bot_only_80x24() {
+        insta::assert_snapshot!(opened_with(copilot_approved()).screen(80, 24));
+    }
+
+    #[test]
+    fn detail_approved_by_a_bot_only_200x50() {
+        let screen = opened_with(copilot_approved()).screen(200, 50);
+        assert!(
+            screen.contains("Reviews copilot-pull-request-reviewer (bot) approved 1h ago"),
+            "{screen}"
+        );
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn detail_approved_by_a_bot_only_ascii() {
+        let mut h = Harness::new(IconSet::Ascii).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(copilot_approved())));
+        insta::assert_snapshot!(h.screen(80, 40));
+    }
+
+    /// NEX-237: the review line counts people and bots apart when a bot
+    /// gave an opinion; with none, or with kinds not known, it is as
+    /// before.
+    #[test]
+    fn the_review_line_counts_bots_apart() {
+        assert_eq!(
+            review_line(copilot_approved()),
+            "Review ✓ approved (as of 2m ago) · approvals: 0 people, 1 bot"
+        );
+        let mut v = copilot_approved();
+        let row = v.summary.details.as_mut().unwrap();
+        row.review_decision = None;
+        row.opinions = Some(Opinions {
+            approved: 2,
+            changes_requested: 1,
+            bots: Some(ngt_core::review::Bots {
+                approved: 1,
+                changes_requested: 1,
+            }),
+        });
+        let d = v.detail.as_mut().unwrap().opinions.as_mut().unwrap();
+        let mut rabbit = review("coderabbitai", "CHANGES_REQUESTED", HOUR, None);
+        rabbit.author_kind = ngt_proto::AuthorKind::Bot;
+        d.reviews.push(review("lena-s", "APPROVED", HOUR, None));
+        d.reviews.push(rabbit);
+        d.total = 3;
+        let wide = opened_with(v).screen(300, 50);
+        let line = wide.lines().find(|l| l.contains(" Review ")).unwrap();
+        assert_eq!(
+            line.trim_matches([' ', '"']),
+            "Review ✗ changes requested by coderabbitai (bot), approved by \
+             copilot-pull-request-reviewer (bot), lena-s; GitHub gives no decision \
+             (as of 2m ago) · approvals: 1 person, 1 bot · change requests: 0 people, 1 bot"
+        );
+        // No decision from GitHub: a bot's approval alone is not
+        // "approved" (NEX-237), so no approved glyph.
+        let mut v = copilot_approved();
+        v.summary.details.as_mut().unwrap().review_decision = None;
+        assert_eq!(
+            review_line(v),
+            "Review - approved by copilot-pull-request-reviewer (bot); GitHub gives no decision \
+             (as of 2m ago) · approvals: 0 people, 1 bot"
+        );
+        // Kinds not known: no split, never "0 bots".
+        let mut v = copilot_approved();
+        v.summary.details.as_mut().unwrap().opinions = said(1, 0);
+        assert_eq!(review_line(v), "Review ✓ approved (as of 2m ago)");
     }
 }
 
@@ -10607,7 +10723,7 @@ mod readable_pr {
         ConversationComment {
             db_id: id,
             author_login: Some(who.into()),
-            author_is_bot: false,
+            author_kind: ngt_proto::AuthorKind::User,
             body: body.into(),
             created_at_ms: NOW - ago,
             minimized: false,

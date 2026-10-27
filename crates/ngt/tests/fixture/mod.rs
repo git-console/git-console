@@ -52,7 +52,11 @@ fn pr(i: u64, now_ms: i64) -> PrRecord {
         title: format!("Refactor the session token refresh path so retries back off ({i})"),
         body: "Body text. ".repeat(40),
         author_login: Some(format!("author-{}", i % 53)),
-        author_is_bot: i.is_multiple_of(29),
+        author_kind: if i.is_multiple_of(29) {
+            ngt_proto::AuthorKind::Bot
+        } else {
+            ngt_proto::AuthorKind::User
+        },
         state: PrState::Open,
         is_draft: i.is_multiple_of(11),
         labels: (0..(i % 3))
@@ -81,6 +85,7 @@ fn pr(i: u64, now_ms: i64) -> PrRecord {
             opinions: Some(Some(ngt_core::review::Opinions {
                 approved: 0,
                 changes_requested: 0,
+                bots: None,
             })),
             size: None,
             mergeable: None,
@@ -246,7 +251,7 @@ impl Events {
                 title: format!("Change {number}"),
                 body: String::new(),
                 author_login: Some("lena".into()),
-                author_is_bot: false,
+                author_kind: ngt_proto::AuthorKind::User,
                 state: PrState::Open,
                 is_draft: false,
                 labels: vec![],
@@ -306,7 +311,7 @@ impl Events {
             title: format!("Agent change {number}"),
             body: String::new(),
             author_login: Some(LOGIN.into()),
-            author_is_bot: false,
+            author_kind: ngt_proto::AuthorKind::User,
             state: PrState::Open,
             is_draft: number == 3,
             labels: vec![],
@@ -329,6 +334,7 @@ impl Events {
                 opinions: Some(Some(ngt_core::review::Opinions {
                     approved: u64::from(review == Some(ReviewDecision::Approved)),
                     changes_requested: 0,
+                    bots: None,
                 })),
                 size: None,
                 mergeable: Some(Some(ngt_proto::Mergeable::Mergeable)),

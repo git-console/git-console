@@ -134,7 +134,8 @@ pub struct PrSummary {
     pub pr_ref: PrRef,
     pub title: String,
     pub author_login: Option<String>,
-    pub author_is_bot: bool,
+    /// As GitHub types the account (NEX-237).
+    pub author_kind: ngt_proto::AuthorKind,
     pub state: PrState,
     pub is_draft: bool,
     pub labels: Vec<Label>,
@@ -280,7 +281,7 @@ pub struct PrDetailView {
 }
 
 const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_login,
-    p.author_is_bot, p.state, p.is_draft, p.labels_json, p.comments_count,
+    p.author_kind, p.state, p.is_draft, p.labels_json, p.comments_count,
     p.created_at_ms, p.updated_at_ms, p.fetched_at_ms, p.review_decision, p.ci_state,
     p.head_sha, p.detail_fetched_at_ms, p.body, p.my_review_known, p.my_review_oid,
     p.my_review_at_ms, p.base_ref, p.ci_known, coalesce(p.ci_at_ms, p.detail_fetched_at_ms),
@@ -295,9 +296,9 @@ const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_lo
     CASE WHEN p.mergeable_head = p.head_sha THEN p.mergeable_at_ms END,
     (SELECT json_array(l.areas_json, l.listed, l.total, l.fetched_at_ms) FROM pr_file_lists l
       WHERE l.pr_pk = p.pk AND l.head_oid = p.head_sha AND l.base_ref = p.base_ref),
-    p.head_ref";
+    p.head_ref, p.bot_approvals, p.bot_changes_requested";
 /// How many columns `COLUMNS` holds: the list's extra column comes next.
-const COLUMN_COUNT: usize = 43;
+const COLUMN_COUNT: usize = 45;
 
 pub(super) fn section(
     conn: &Connection,
@@ -2381,7 +2382,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
         .map_err(err("read threads"))?;
     let mut comments = conn
         .prepare(
-            "SELECT comment_db_id, author_login, author_is_bot, body, created_at_ms, diff_hunk,
+            "SELECT comment_db_id, author_login, author_kind, body, created_at_ms, diff_hunk,
                     author_association, state, is_minimized, minimized_reason
              FROM review_comments WHERE thread_node_id = ?1
              ORDER BY created_at_ms, comment_db_id",
@@ -2414,21 +2415,30 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
         }
         let list = comments
             .query_map([&node_id], |r| {
-                Ok(CommentRecord {
-                    db_id: r.get::<_, i64>(0)? as u64,
-                    author_login: r.get(1)?,
-                    author_is_bot: r.get(2)?,
-                    body: r.get(3)?,
-                    created_at_ms: r.get(4)?,
-                    diff_hunk: r.get(5)?,
-                    author_association: r.get(6)?,
-                    state: r.get(7)?,
-                    minimized: r.get(8)?,
-                    minimized_reason: r.get(9)?,
-                })
+                Ok((
+                    r.get::<_, Option<String>>(2)?,
+                    CommentRecord {
+                        db_id: r.get::<_, i64>(0)? as u64,
+                        author_login: r.get(1)?,
+                        author_kind: ngt_proto::AuthorKind::Unknown,
+                        body: r.get(3)?,
+                        created_at_ms: r.get(4)?,
+                        diff_hunk: r.get(5)?,
+                        author_association: r.get(6)?,
+                        state: r.get(7)?,
+                        minimized: r.get(8)?,
+                        minimized_reason: r.get(9)?,
+                    },
+                ))
             })
             .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
-            .map_err(err("read comments"))?;
+            .map_err(err("read comments"))?
+            .into_iter()
+            .map(|(kind, mut c)| {
+                c.author_kind = stored_kind(kind.as_deref())?;
+                Ok(c)
+            })
+            .collect::<Result<Vec<_>>>()?;
         threads.push(ThreadRecord {
             node_id,
             path,
@@ -2480,7 +2490,7 @@ fn conversation(j: &str) -> Result<super::write::Conversation> {
             Ok(super::write::ConversationComment {
                 db_id: c["id"].as_u64().ok_or_else(|| bad("id"))?,
                 author_login: c["author"].as_str().map(str::to_owned),
-                author_is_bot: c["bot"].as_bool().ok_or_else(|| bad("bot"))?,
+                author_kind: json_kind(&c["kind"]).ok_or_else(|| bad("kind"))?,
                 body: c["body"].as_str().ok_or_else(|| bad("body"))?.to_owned(),
                 created_at_ms: c["at"].as_i64().ok_or_else(|| bad("at"))?,
                 minimized: c["minimized"].as_bool().ok_or_else(|| bad("minimized"))?,
@@ -2500,7 +2510,7 @@ fn review_records(list: Vec<serde_json::Value>) -> Result<Vec<ReviewRecord>> {
         .map(|v| {
             Ok(ReviewRecord {
                 author_login: v["author"].as_str().map(str::to_owned),
-                author_is_bot: v["bot"].as_bool().ok_or_else(|| corrupt("review", "bot"))?,
+                author_kind: json_kind(&v["kind"]).ok_or_else(|| corrupt("review", "kind"))?,
                 state: v["state"]
                     .as_str()
                     .ok_or_else(|| corrupt("review", "state"))?
@@ -2554,7 +2564,7 @@ struct Raw {
     full_name: String,
     title: String,
     author_login: Option<String>,
-    author_is_bot: bool,
+    author_kind: Option<String>,
     state: String,
     is_draft: bool,
     labels_json: String,
@@ -2595,6 +2605,8 @@ struct Raw {
     /// list for the row's head and base; NULL otherwise.
     areas: Option<String>,
     head_ref: Option<String>,
+    bot_approvals: Option<i64>,
+    bot_changes_requested: Option<i64>,
 }
 
 fn raw(row: &Row<'_>) -> Result<Raw> {
@@ -2605,7 +2617,7 @@ fn raw(row: &Row<'_>) -> Result<Raw> {
         full_name: row.get(2).map_err(e)?,
         title: row.get(3).map_err(e)?,
         author_login: row.get(4).map_err(e)?,
-        author_is_bot: row.get(5).map_err(e)?,
+        author_kind: row.get(5).map_err(e)?,
         state: row.get(6).map_err(e)?,
         is_draft: row.get(7).map_err(e)?,
         labels_json: row.get(8).map_err(e)?,
@@ -2643,6 +2655,8 @@ fn raw(row: &Row<'_>) -> Result<Raw> {
         mergeable_at_ms: row.get(40).map_err(e)?,
         areas: row.get(41).map_err(e)?,
         head_ref: row.get(42).map_err(e)?,
+        bot_approvals: row.get(43).map_err(e)?,
+        bot_changes_requested: row.get(44).map_err(e)?,
     })
 }
 
@@ -2651,6 +2665,27 @@ fn raw(row: &Row<'_>) -> Result<Raw> {
 /// give a number.
 fn corrupt(what: &str, value: &str) -> Error {
     Error::Internal(format!("cache holds an invalid {what}: `{value}`"))
+}
+
+/// An author's kind as a column stores it (NEX-237): NULL is unknown.
+fn stored_kind(v: Option<&str>) -> Result<ngt_proto::AuthorKind> {
+    match v {
+        None => Ok(ngt_proto::AuthorKind::Unknown),
+        Some(k @ ("user" | "bot")) => Ok(ngt_proto::AuthorKind::parse(k).expect("a kind")),
+        Some(k) => Err(corrupt("author kind", k)),
+    }
+}
+
+/// An author's kind as stored JSON holds it (NEX-237): `null` is
+/// unknown; `None` for a value the cache never writes.
+fn json_kind(v: &serde_json::Value) -> Option<ngt_proto::AuthorKind> {
+    match v {
+        serde_json::Value::Null => Some(ngt_proto::AuthorKind::Unknown),
+        serde_json::Value::String(k) if k == "user" || k == "bot" => {
+            ngt_proto::AuthorKind::parse(k)
+        }
+        _ => None,
+    }
 }
 
 /// One count of a PR's size (NEX-160).
@@ -2744,6 +2779,13 @@ impl Raw {
                         Some(crate::review::Opinions {
                             approved: n(a)?,
                             changes_requested: n(c)?,
+                            bots: match (self.bot_approvals, self.bot_changes_requested) {
+                                (Some(a), Some(c)) => Some(crate::review::Bots {
+                                    approved: n(a)?,
+                                    changes_requested: n(c)?,
+                                }),
+                                _ => None,
+                            },
                         })
                     }
                     _ => None,
@@ -2792,7 +2834,7 @@ impl Raw {
             },
             title: self.title,
             author_login: self.author_login,
-            author_is_bot: self.author_is_bot,
+            author_kind: stored_kind(self.author_kind.as_deref())?,
             state,
             is_draft: self.is_draft,
             labels: parse_labels(&self.labels_json)?,

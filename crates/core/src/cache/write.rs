@@ -51,9 +51,11 @@ pub struct PrRecord {
     pub node_id: String,
     pub title: String,
     pub body: String,
-    /// `None`: the author's account was deleted.
+    /// `None`: GitHub gave no account. A deleted account reads as
+    /// GitHub's `ghost` user (NEX-237).
     pub author_login: Option<String>,
-    pub author_is_bot: bool,
+    /// As GitHub types the account (NEX-237).
+    pub author_kind: ngt_proto::AuthorKind,
     pub state: PrState,
     pub is_draft: bool,
     pub labels: Vec<Label>,
@@ -153,9 +155,11 @@ pub enum CheckKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommentRecord {
     pub db_id: u64,
-    /// `None`: the author's account was deleted.
+    /// `None`: GitHub gave no account. A deleted account reads as
+    /// GitHub's `ghost` user (NEX-237).
     pub author_login: Option<String>,
-    pub author_is_bot: bool,
+    /// As GitHub types the account (NEX-237).
+    pub author_kind: ngt_proto::AuthorKind,
     pub body: String,
     pub created_at_ms: i64,
     /// The diff lines the comment was written on, as GitHub sends them.
@@ -176,9 +180,11 @@ pub struct CommentRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConversationComment {
     pub db_id: u64,
-    /// `None`: the author's account was deleted.
+    /// `None`: GitHub gave no account. A deleted account reads as
+    /// GitHub's `ghost` user (NEX-237).
     pub author_login: Option<String>,
-    pub author_is_bot: bool,
+    /// As GitHub types the account (NEX-237).
+    pub author_kind: ngt_proto::AuthorKind,
     pub body: String,
     pub created_at_ms: i64,
     /// GitHub hid ("minimized") it; the text stays.
@@ -237,7 +243,8 @@ impl ThreadRecord {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewRecord {
     pub author_login: Option<String>,
-    pub author_is_bot: bool,
+    /// As GitHub types the account (NEX-237).
+    pub author_kind: ngt_proto::AuthorKind,
     /// `APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`, …, verbatim.
     pub state: String,
     pub submitted_at_ms: Option<i64>,
@@ -919,7 +926,7 @@ pub(super) fn record_pr_detail(
             execute_cached(
                 &tx,
                 "INSERT INTO review_comments (comment_db_id, thread_node_id, author_login,
-                                              author_is_bot, body, created_at_ms, diff_hunk,
+                                              author_kind, body, created_at_ms, diff_hunk,
                                               author_association, state, is_minimized,
                                               minimized_reason)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
@@ -927,7 +934,7 @@ pub(super) fn record_pr_detail(
                     to_i64(c.db_id, "comment ID")?,
                     t.node_id,
                     c.author_login,
-                    c.author_is_bot,
+                    kind_param(c.author_login.as_deref(), c.author_kind),
                     c.body,
                     c.created_at_ms,
                     c.diff_hunk,
@@ -1127,15 +1134,15 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
         execute_cached(
             tx,
             "INSERT INTO pull_requests (
-               repo_db_id, number, node_id, title, body, author_login, author_is_bot,
+               repo_db_id, number, node_id, title, body, author_login, author_kind,
                state, is_draft, labels_json, comments_count, created_at_ms, updated_at_ms,
                host_updated_at, fetched_at_ms, review_decision, ci_state, head_sha,
                detail_fetched_at_ms, my_review_known, my_review_oid, my_review_at_ms,
                base_ref, ci_known, ci_at_ms, head_at_ms, review_known, approvals,
-               changes_requested, head_ref)
+               changes_requested, head_ref, bot_approvals, bot_changes_requested)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
                      ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?19, ?25, ?26, ?27, ?28,
-                     ?29)",
+                     ?29, ?30, ?31)",
             params![
                 repo_id,
                 number,
@@ -1143,7 +1150,7 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                 pr.title,
                 pr.body,
                 pr.author_login,
-                pr.author_is_bot,
+                kind_param(pr.author_login.as_deref(), pr.author_kind),
                 pr.state.as_str(),
                 pr.is_draft,
                 labels,
@@ -1166,6 +1173,8 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                 opinions.1,
                 opinions.2,
                 pr.details.as_ref().and_then(|d| d.head_ref.as_deref()),
+                opinions.3,
+                opinions.4,
             ],
         )
         .map_err(|e| Error::cache(format!("insert {}", what()), e))?;
@@ -1186,7 +1195,7 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
         execute_cached(
             tx,
             "UPDATE pull_requests SET
-               node_id = ?2, title = ?3, body = ?4, author_login = ?5, author_is_bot = ?6,
+               node_id = ?2, title = ?3, body = ?4, author_login = ?5, author_kind = ?6,
                state = ?7, is_draft = ?8, labels_json = ?9, comments_count = ?10,
                created_at_ms = ?11, updated_at_ms = ?12, host_updated_at = ?13,
                fetched_at_ms = ?14
@@ -1197,7 +1206,7 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                 pr.title,
                 pr.body,
                 pr.author_login,
-                pr.author_is_bot,
+                kind_param(pr.author_login.as_deref(), pr.author_kind),
                 pr.state.as_str(),
                 pr.is_draft,
                 labels,
@@ -1241,7 +1250,9 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                base_ref = coalesce(?9, base_ref),
                head_ref = coalesce(?16, head_ref),
                approvals = CASE WHEN ?13 THEN ?14 ELSE approvals END,
-               changes_requested = CASE WHEN ?13 THEN ?15 ELSE changes_requested END
+               changes_requested = CASE WHEN ?13 THEN ?15 ELSE changes_requested END,
+               bot_approvals = CASE WHEN ?13 THEN ?17 ELSE bot_approvals END,
+               bot_changes_requested = CASE WHEN ?13 THEN ?18 ELSE bot_changes_requested END
              WHERE pk = ?1",
             params![
                 pk,
@@ -1260,6 +1271,8 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                 opinions.1,
                 opinions.2,
                 pr.details.as_ref().and_then(|d| d.head_ref.as_deref()),
+                opinions.3,
+                opinions.4,
             ],
         )
         .map_err(|e| Error::cache(format!("update details of {}", what()), e))?;
@@ -1284,7 +1297,7 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
 /// left out when not asked.
 fn review_json(r: &ReviewRecord) -> serde_json::Value {
     let mut v = serde_json::json!({
-        "author": r.author_login, "bot": r.author_is_bot,
+        "author": r.author_login, "kind": kind_param(r.author_login.as_deref(), r.author_kind),
         "state": r.state, "at": r.submitted_at_ms,
     });
     if let Some(body) = &r.body {
@@ -1300,7 +1313,8 @@ fn conversation_json(c: &Conversation) -> String {
         .iter()
         .map(|c| {
             serde_json::json!({
-                "id": c.db_id, "author": c.author_login, "bot": c.author_is_bot,
+                "id": c.db_id, "author": c.author_login,
+                "kind": kind_param(c.author_login.as_deref(), c.author_kind),
                 "body": c.body, "at": c.created_at_ms, "minimized": c.minimized,
                 "reason": c.minimized_reason,
             })
@@ -2617,20 +2631,37 @@ pub(super) fn record_repo(conn: &Connection, repo: &RepoRecord, started_ms: i64)
     Ok(())
 }
 
-/// Known with the details; `None` details keep "unknown".
-/// What reviewers said (NEX-151): whether the answer asked, then the
-/// approvals and change requests (NULL: the answer could not say).
-fn opinion_params(details: Option<&PrDetails>) -> Result<(bool, Option<i64>, Option<i64>)> {
+/// What reviewers said, as `pull_requests` stores it (NEX-151): whether
+/// the answer asked, the approvals and change requests (NULL: the answer
+/// could not say), and those by bots (NEX-237; NULL: not known).
+type OpinionParams = (bool, Option<i64>, Option<i64>, Option<i64>, Option<i64>);
+
+fn opinion_params(details: Option<&PrDetails>) -> Result<OpinionParams> {
     let Some(asked) = details.and_then(|d| d.opinions) else {
-        return Ok((false, None, None));
+        return Ok((false, None, None, None, None));
     };
+    let bots = asked.and_then(|o| o.bots);
     Ok((
         true,
         asked.map(|o| to_i64(o.approved, "approvals")).transpose()?,
         asked
             .map(|o| to_i64(o.changes_requested, "change requests"))
             .transpose()?,
+        bots.map(|b| to_i64(b.approved, "bot approvals"))
+            .transpose()?,
+        bots.map(|b| to_i64(b.changes_requested, "bot change requests"))
+            .transpose()?,
     ))
+}
+
+/// An author's kind as the cache stores it (NEX-237): NULL when not
+/// known, or with no account.
+fn kind_param(login: Option<&str>, kind: ngt_proto::AuthorKind) -> Option<&'static str> {
+    match kind {
+        ngt_proto::AuthorKind::Unknown => None,
+        _ if login.is_none() => None,
+        k => Some(k.as_str()),
+    }
 }
 
 fn my_review_params(details: Option<&PrDetails>) -> (bool, Option<&str>, Option<i64>) {

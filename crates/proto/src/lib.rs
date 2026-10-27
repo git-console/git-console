@@ -8,4 +8,4 @@ pub mod id;
 pub mod state;
 
 pub use id::{AccountId, Host, IdError, PrId, PrRef};
-pub use state::{CiState, Mergeable, PrState, ReviewDecision};
+pub use state::{AuthorKind, CiState, Mergeable, PrState, ReviewDecision};

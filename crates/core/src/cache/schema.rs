@@ -1131,6 +1131,51 @@ BEGIN
   SELECT RAISE(ABORT, 'a compared file does not fit its compare');
 END;
 "#,
+    // Step 45 (NEX-237): who wrote a PR, a review or a comment, as GitHub
+    // types the account: `author_kind` 'user' or 'bot'; NULL: not known
+    // (no account given, or a type new to ngt). It replaces
+    // `author_is_bot`. Every query that stored a row asked `__typename`,
+    // and only `Bot` set the flag; the other types that write PRs,
+    // reviews and comments (`User`, `Mannequin`) are users. So a stored
+    // row with an account becomes 'user' or 'bot'; stored reviews and
+    // comments get `kind` in place of `bot` the same way. `bot_approvals`
+    // and `bot_changes_requested`: those of `approvals` and
+    // `changes_requested` by bots; NULL: not known (stored before this
+    // step, until the next read).
+    r#"
+ALTER TABLE pull_requests ADD COLUMN author_kind TEXT
+  CHECK (author_kind IS NULL OR (author_kind IN ('user', 'bot') AND author_login IS NOT NULL));
+UPDATE pull_requests SET author_kind = CASE WHEN author_is_bot THEN 'bot' ELSE 'user' END
+  WHERE author_login IS NOT NULL;
+ALTER TABLE pull_requests DROP COLUMN author_is_bot;
+ALTER TABLE review_comments ADD COLUMN author_kind TEXT
+  CHECK (author_kind IS NULL OR (author_kind IN ('user', 'bot') AND author_login IS NOT NULL));
+UPDATE review_comments SET author_kind = CASE WHEN author_is_bot THEN 'bot' ELSE 'user' END
+  WHERE author_login IS NOT NULL;
+ALTER TABLE review_comments DROP COLUMN author_is_bot;
+UPDATE pr_detail_state SET
+  reviews_json = (
+    SELECT json_group_array(json(json_set(json_remove(j.value, '$.bot'), '$.kind',
+             CASE WHEN j.value ->> 'author' IS NULL THEN NULL
+                  WHEN j.value ->> 'bot' THEN 'bot' ELSE 'user' END)) ORDER BY j.key)
+    FROM json_each(reviews_json) j),
+  opinions_json = CASE WHEN opinions_json IS NOT NULL THEN json_set(opinions_json, '$.reviews', json((
+    SELECT json_group_array(json(json_set(json_remove(j.value, '$.bot'), '$.kind',
+             CASE WHEN j.value ->> 'author' IS NULL THEN NULL
+                  WHEN j.value ->> 'bot' THEN 'bot' ELSE 'user' END)) ORDER BY j.key)
+    FROM json_each(opinions_json, '$.reviews') j))) END,
+  conversation_json = CASE WHEN conversation_json IS NOT NULL THEN json_set(conversation_json, '$.comments', json((
+    SELECT json_group_array(json(json_set(json_remove(j.value, '$.bot'), '$.kind',
+             CASE WHEN j.value ->> 'author' IS NULL THEN NULL
+                  WHEN j.value ->> 'bot' THEN 'bot' ELSE 'user' END)) ORDER BY j.key)
+    FROM json_each(conversation_json, '$.comments') j))) END;
+ALTER TABLE pull_requests ADD COLUMN bot_approvals INTEGER
+  CHECK (bot_approvals IS NULL OR (approvals IS NOT NULL AND bot_approvals BETWEEN 0 AND approvals));
+ALTER TABLE pull_requests ADD COLUMN bot_changes_requested INTEGER
+  CHECK ((bot_changes_requested IS NULL) = (bot_approvals IS NULL)
+         AND (bot_changes_requested IS NULL
+              OR bot_changes_requested BETWEEN 0 AND changes_requested));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

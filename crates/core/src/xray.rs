@@ -470,7 +470,7 @@ mod tests {
             comments: vec![crate::cache::CommentRecord {
                 db_id: 1,
                 author_login: Some("sam".into()),
-                author_is_bot: false,
+                author_kind: ngt_proto::AuthorKind::User,
                 body: "x".into(),
                 created_at_ms: at,
                 diff_hunk: String::new(),

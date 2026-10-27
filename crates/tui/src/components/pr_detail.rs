@@ -404,9 +404,45 @@ fn review_word(r: ReviewDecision) -> &'static str {
 
 /// A reviewer's login, cleaned.
 fn reviewer(r: &ReviewRecord) -> String {
-    r.author_login
+    let who = r
+        .author_login
         .as_deref()
-        .map_or("a deleted user".into(), clean)
+        .map_or("unknown author".into(), clean);
+    match r.author_kind {
+        ngt_proto::AuthorKind::Bot => format!("{who} (bot)"),
+        _ => who,
+    }
+}
+
+/// Approvals and change requests by people and by bots (NEX-237), when
+/// a bot gave one: GitHub's decision can rest on a bot's approval alone
+/// (kyverno/kyverno#18298). Empty when no bot did, or when the kinds are
+/// not known.
+fn by_kind(o: Option<Opinions>) -> String {
+    let Some((o, b)) = o.and_then(|o| Some((o, o.bots?))) else {
+        return String::new();
+    };
+    if b.approved == 0 && b.changes_requested == 0 {
+        return String::new();
+    }
+    let people = |n: u64| match n {
+        1 => "1 person".to_owned(),
+        n => format!("{n} people"),
+    };
+    let mut out = String::new();
+    for (what, all, bots) in [
+        ("approvals", o.approved, b.approved),
+        ("change requests", o.changes_requested, b.changes_requested),
+    ] {
+        if all > 0 {
+            out.push_str(&format!(
+                " · {what}: {}, {}",
+                people(all.saturating_sub(bots)),
+                count(bots as usize, "bot")
+            ));
+        }
+    }
+    out
 }
 
 impl PrDetailView {
@@ -753,10 +789,10 @@ impl PrDetailView {
             (PrState::Closed, _) => "closed",
             (PrState::Merged, _) => "merged",
         };
-        let author = match (&p.author_login, p.author_is_bot) {
-            (None, _) => "a deleted user".to_owned(),
-            (Some(a), true) => format!("{a} (bot)"),
-            (Some(a), false) => a.clone(),
+        let author = match (&p.author_login, p.author_kind) {
+            (None, _) => "unknown author".to_owned(),
+            (Some(a), ngt_proto::AuthorKind::Bot) => format!("{a} (bot)"),
+            (Some(a), _) => a.clone(),
         };
         // Messages and how fresh the detail is are in the app's header
         // (NEX-157): nothing above the title comes and goes.
@@ -805,8 +841,12 @@ impl PrDetailView {
                 let when = format!(" (as of {})", ago(now, d.fetched_at_ms));
                 let (g, s) = t.review(d.review_now());
                 let words = match d.review_now() {
-                    ReviewNow::Decision(decision) => format!(" {}{when}", review_word(decision)),
-                    ReviewNow::NoDecision(o) => format!(" {}{when}", self.no_decision(o)),
+                    ReviewNow::Decision(decision) => {
+                        format!(" {}{when}{}", review_word(decision), by_kind(d.opinions))
+                    }
+                    ReviewNow::NoDecision(o) => {
+                        format!(" {}{when}{}", self.no_decision(o), by_kind(Some(o)))
+                    }
                     // NEX-90: a decision ngt could not read. NEX-151: with
                     // no decision, what reviewers said is not read yet.
                     ReviewNow::Unknown => {
@@ -1582,7 +1622,7 @@ impl PrDetailView {
             let who = c
                 .author_login
                 .as_deref()
-                .map_or("a deleted user".into(), clean);
+                .map_or("unknown author".into(), clean);
             let body: Vec<&str> = c.body.trim_end().lines().collect();
             let first = body.first().copied().unwrap_or_default();
             until = until.min(ngt_core::time::age_changes_at(now, c.created_at_ms));
@@ -1731,8 +1771,12 @@ fn conversation_comment(c: &ConversationComment, full: bool, ctx: &Ctx<'_>) -> V
     let who = c
         .author_login
         .as_deref()
-        .map_or("a deleted user".into(), clean);
-    let bot = if c.author_is_bot { " (bot)" } else { "" };
+        .map_or("unknown author".into(), clean);
+    let bot = if c.author_kind == ngt_proto::AuthorKind::Bot {
+        " (bot)"
+    } else {
+        ""
+    };
     let when = ago(ctx.now_ms, c.created_at_ms);
     let lines: Vec<&str> = c
         .body
@@ -1834,7 +1878,7 @@ fn outline_row(th: &ThreadRecord, waits: Option<bool>, t: &crate::theme::Theme) 
     let first = th.comments.first();
     let who = first
         .and_then(|c| c.author_login.as_deref())
-        .map_or("a deleted user".into(), clean);
+        .map_or("unknown author".into(), clean);
     let replies = th.comments_total.saturating_sub(1) as usize;
     let mut badges = Vec::new();
     if th.is_outdated {

@@ -69,6 +69,20 @@ text_enum!(
     }
 );
 
+text_enum!(
+    /// Who wrote a PR, a review or a comment, as the host types the
+    /// account (NEX-237): GitHub's `__typename`. `User` and `Mannequin`
+    /// (an imported user) are `User`; `Bot` (an app, such as Copilot or
+    /// Dependabot) is `Bot`. `Unknown`: no account given, a type new to
+    /// ngt, or not asked. Never read from a login, a name or a text. A
+    /// deleted account is GitHub's `ghost` user: a user.
+    AuthorKind {
+        User = "user",
+        Bot = "bot",
+        Unknown = "unknown",
+    }
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -86,6 +100,9 @@ mod tests {
         }
         for s in Mergeable::ALL {
             assert_eq!(Mergeable::parse(s.as_str()), Some(*s));
+        }
+        for s in AuthorKind::ALL {
+            assert_eq!(AuthorKind::parse(s.as_str()), Some(*s));
         }
         assert_eq!(CiState::parse("SUCCESS"), None, "stored form is lower case");
     }

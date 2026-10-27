@@ -138,6 +138,10 @@ pub fn row_fields(command: &str) -> &'static [&'static str] {
             "review",
             "approvals",
             "changes_requested",
+            "approvals_by_people",
+            "approvals_by_bots",
+            "changes_requested_by_people",
+            "changes_requested_by_bots",
             "mergeable",
             "size",
             "areas",
@@ -812,6 +816,7 @@ pub fn next_row(
         number: pr.pr_ref.number,
         title: clean(&pr.title),
         author: pr.author_login.as_deref().map(clean),
+        author_kind: pr.author_kind.as_str(),
         draft: pr.is_draft,
         group: row.group(),
         reasons: row
@@ -922,6 +927,7 @@ pub fn overlap_rows(map: &crate::overlap::Map, vis: &Visibility) -> Vec<Value> {
                     number: m.pr.id.number,
                     title: clean(&m.pr.title),
                     author: m.pr.author_login.as_deref().map(clean),
+                    author_kind: m.pr.author_kind.as_str(),
                     draft: m.pr.is_draft,
                     mergeable: mergeable_record(crate::merge::mergeable(&m.pr, None)),
                     updated_at_ms: m.pr.updated_at_ms,
@@ -1088,6 +1094,12 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
         },
         approvals: row.and_then(|r| r.opinions).map(|o| o.approved),
         changes_requested: row.and_then(|r| r.opinions).map(|o| o.changes_requested),
+        approvals_by_people: row.and_then(|r| r.opinions?.approved_by_people()),
+        approvals_by_bots: row.and_then(|r| r.opinions?.bots).map(|b| b.approved),
+        changes_requested_by_people: row.and_then(|r| r.opinions?.changes_requested_by_people()),
+        changes_requested_by_bots: row
+            .and_then(|r| r.opinions?.bots)
+            .map(|b| b.changes_requested),
         ci: row.map_or(OrUnknown::UNKNOWN, |r| match r.ci(now_ms) {
             crate::ci::CiNow::Known(None) => OrUnknown::Known("none"),
             crate::ci::CiNow::Known(Some(c)) => OrUnknown::Known(c.as_str()),
@@ -1914,11 +1926,7 @@ pub fn thread_record(t: &crate::threads::ShownThread, trust: Trust) -> r::Review
             .map(|c| r::ThreadComment {
                 id: c.comment.db_id,
                 author: c.comment.author_login.as_deref().map(clean),
-                author_kind: match (&c.comment.author_login, c.comment.author_is_bot) {
-                    (None, _) => "unknown",
-                    (Some(_), true) => "bot",
-                    (Some(_), false) => "user",
-                },
+                author_kind: c.comment.author_kind.as_str(),
                 association: c
                     .comment
                     .author_association
@@ -2418,16 +2426,6 @@ pub fn failed_job_record(job: &crate::failures::JobOut, trust: Trust) -> r::Fail
     }
 }
 
-/// `user`, `bot`, or `unknown` (a deleted account): the host's own type
-/// (NEX-80).
-fn author_kind(login: Option<&String>, bot: bool) -> &'static str {
-    match (login, bot) {
-        (None, _) => "unknown",
-        (Some(_), true) => "bot",
-        (Some(_), false) => "user",
-    }
-}
-
 // `ngt pr show` (NEX-236): a PR's body, reviews and conversation.
 
 /// Host text in `pr show` records.
@@ -2504,7 +2502,7 @@ pub fn pr_show_records(
         number: s.id.number,
         title: clean(&s.title),
         author: s.author_login.as_deref().map(clean),
-        author_kind: author_kind(s.author_login.as_ref(), s.author_is_bot),
+        author_kind: s.author_kind.as_str(),
         state: s.state.as_str(),
         draft: s.is_draft,
         base: row.and_then(|d| d.base_ref.as_deref()).map(clean),
@@ -2541,7 +2539,7 @@ pub fn pr_show_records(
         hidden_left_out += hidden;
         out.push(S::Review(r::PrReview {
             author: review.author_login.as_deref().map(clean),
-            author_kind: author_kind(review.author_login.as_ref(), review.author_is_bot),
+            author_kind: review.author_kind.as_str(),
             state: clean(&review.state),
             submitted_at_ms: review.submitted_at_ms,
             body,
@@ -2566,7 +2564,7 @@ pub fn pr_show_records(
         shown.push(S::Comment(r::PrComment {
             id: c.db_id,
             author: c.author_login.as_deref().map(clean),
-            author_kind: author_kind(c.author_login.as_ref(), c.author_is_bot),
+            author_kind: c.author_kind.as_str(),
             created_at_ms: c.created_at_ms,
             minimized: c.minimized,
             minimized_reason: c.minimized_reason.as_deref().map(clean),
@@ -2738,7 +2736,7 @@ pub fn pr_list_row(
         number: pr.id.number,
         title: clean(&pr.title),
         author: pr.author_login.as_deref().map(clean),
-        author_kind: author_kind(pr.author_login.as_ref(), pr.author_is_bot),
+        author_kind: pr.author_kind.as_str(),
         state: pr.state.as_str(),
         draft: pr.is_draft,
         base: row.and_then(|d| d.base_ref.as_deref()).map(clean),
@@ -2749,6 +2747,12 @@ pub fn pr_list_row(
         review: review_code(row),
         approvals: row.and_then(|r| r.opinions).map(|o| o.approved),
         changes_requested: row.and_then(|r| r.opinions).map(|o| o.changes_requested),
+        approvals_by_people: row.and_then(|r| r.opinions?.approved_by_people()),
+        approvals_by_bots: row.and_then(|r| r.opinions?.bots).map(|b| b.approved),
+        changes_requested_by_people: row.and_then(|r| r.opinions?.changes_requested_by_people()),
+        changes_requested_by_bots: row
+            .and_then(|r| r.opinions?.bots)
+            .map(|b| b.changes_requested),
         mergeable: mergeable_record(crate::merge::mergeable(pr, None)),
         size: size_record(row),
         areas: areas_record(row),
@@ -2935,7 +2939,7 @@ mod golden {
             },
             title: "Fix\u{1b}[31m it".into(),
             author_login: Some("lena".into()),
-            author_is_bot: false,
+            author_kind: ngt_proto::AuthorKind::User,
             state: PrState::Open,
             is_draft: true,
             labels: vec![],
@@ -3464,7 +3468,7 @@ mod golden {
                 comments: vec![CommentRecord {
                     db_id: 11,
                     author_login: None,
-                    author_is_bot: false,
+                    author_kind: ngt_proto::AuthorKind::Unknown,
                     body: "Fix this.\n<details>more</details>".into(),
                     created_at_ms: 4,
                     diff_hunk:

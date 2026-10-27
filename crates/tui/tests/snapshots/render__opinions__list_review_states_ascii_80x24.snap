@@ -3,13 +3,14 @@ source: crates/tui/tests/render.rs
 expression: screen
 ---
 " ngt   <enter> open  <:> command  <?> help +13  <q> quit          synced 1m ago "
-" [1 Needs my review (5)]  2  3  4  -- sort: updated v --------------------------"
+" [1 Needs my review (6)]  2  3  4  -- sort: updated v --------------------------"
 " C R      # TITLE in org/api-gateway                            AUTHOR      UPD "
 " + +     #1 GitHub says approved                                mkoenig      1h "
 " + a     #2 Approved, no decision                               mkoenig      1h "
 " + x     #3 Changes requested, no decision                      mkoenig      1h "
 " + -     #4 Nobody said anything                                mkoenig      1h "
 " + ?     #5 Not read yet                                        mkoenig      1h "
+" + -     #6 Approved by a bot only, no decision                 mkoenig      1h "
 "                                                                                "
 "                                                                                "
 "                                                                                "
@@ -24,5 +25,4 @@ expression: screen
 "                                                                                "
 "                                                                                "
 "                                                                                "
-"                                                                                "
-" 5 PRs                                                        torben@github.com "
+" 6 PRs                                                        torben@github.com "

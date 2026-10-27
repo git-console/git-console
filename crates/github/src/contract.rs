@@ -122,6 +122,20 @@ fn cases() -> Vec<Case> {
             fixtures: &["pr_detail_hol_guard_3537_no_decision.json"],
             replay: by_number("hashgraph-online", "hol-guard", 3537),
         },
+        // NEX-237: a Copilot approval alone (a bot), a deleted author
+        // (GitHub's `ghost` user), and an app's PR (Dependabot).
+        Case {
+            fixtures: &["pr_detail_kyverno_18298_bot_approval.json"],
+            replay: by_number("kyverno", "kyverno", 18298),
+        },
+        Case {
+            fixtures: &["pr_detail_meshmc_9_ghost_author.json"],
+            replay: by_number("Project-Tick", "MeshMC", 9),
+        },
+        Case {
+            fixtures: &["pr_detail_cli_14766_app_author.json"],
+            replay: by_number("cli", "cli", 14766),
+        },
         Case {
             fixtures: &["pr_detail_abacus_8074_open_threads.json"],
             replay: by_number("deepmodeling", "abacus-develop", 8074),

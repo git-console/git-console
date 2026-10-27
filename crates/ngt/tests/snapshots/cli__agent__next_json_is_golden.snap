@@ -13,6 +13,7 @@ expression: v
     {
       "areas": "unknown",
       "author": "author-1",
+      "author_kind": "user",
       "draft": false,
       "facts_read_at_ms": null,
       "group": 1,
@@ -42,6 +43,7 @@ expression: v
     {
       "areas": "unknown",
       "author": "author-0",
+      "author_kind": "bot",
       "draft": true,
       "facts_read_at_ms": null,
       "group": 1,

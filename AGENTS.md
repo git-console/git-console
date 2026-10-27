@@ -1089,6 +1089,21 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   whole, ask for no approval (NEX-168). A test that stores a real answer
   and reads it back through core (`:next`, snooze) can live in
   `crates/github` with a scratch `Cache` (`detail::opinion_tests::stored`).
+- Who acted (NEX-237, live 2026-10-26, public repos): GraphQL gives
+  `author { __typename login }` as `Bot` for apps: a Copilot code
+  review is login `copilot-pull-request-reviewer`, a Copilot agent's
+  PR `copilot-swe-agent`, also `dependabot`, `renovate`,
+  `github-actions`, `coderabbitai`. A deleted account is the `User`
+  `ghost`, never `null`; a person's account named `...bot` is `User`.
+  Copilot's approval is in `latestOpinionatedReviews(writersOnly:
+  true)`, and GitHub's `reviewDecision` said `APPROVED` with it alone
+  (kyverno/kyverno#18298); a later CodeRabbit (`Bot`) change request
+  made it `CHANGES_REQUESTED`. Read kinds only from `__typename`
+  (`search::author_kind`); bot counts through `Opinions::bots`, never
+  from logins. `ALTER TABLE … ADD COLUMN` with a CHECK that names
+  another column: write `x IS NULL OR (…)`, since `NULL AND false` is
+  false. A JSON array built by a subquery loses its JSON type: wrap it
+  in `json(…)` before `json_set`.
 - Diff colours (NEX-155): code never takes `syntax::DIFF_COLOURS` (red
   and green mark lines, cyan the hunk header). Core changes the `ansi`
   theme when it loads; a new theme rule passes through `code_colour`.

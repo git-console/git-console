@@ -18,6 +18,7 @@ expression: v
       "prs": [
         {
           "author": "lena",
+          "author_kind": "user",
           "draft": false,
           "files_read_at_ms": "[time]",
           "id": "pr:gh:212613049:1",
@@ -28,6 +29,7 @@ expression: v
         },
         {
           "author": "lena",
+          "author_kind": "user",
           "draft": false,
           "files_read_at_ms": "[time]",
           "id": "pr:gh:212613049:14564",

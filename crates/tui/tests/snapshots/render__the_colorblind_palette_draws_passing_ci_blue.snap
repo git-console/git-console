@@ -15,7 +15,7 @@ expression: "diff_view::painted(&h, 80, 12)"
 .b
  ! ◦ billing         #1204 Handle Stripe webhook retries idemp⋯ akira       23h
 .r
- - - dotfiles-shar⋯    #57 Document the new zsh prompt setup    (deleted)    4d
+ - - dotfiles-shar⋯    #57 Document the new zsh prompt setup    (unknown)    4d
  ? ? mobile-ios      #2210 Cache avatar images on disk          nina         2w
 
  7 PRs                                                        torben@github.com

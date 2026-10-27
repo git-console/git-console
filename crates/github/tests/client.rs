@@ -113,7 +113,7 @@ async fn maps_a_search_answer_exactly() {
         (1, "PR_node1", PrState::Open)
     );
     assert_eq!(p.author_login.as_deref(), Some("octocat"));
-    assert!(!p.author_is_bot);
+    assert_eq!(p.author_kind, ngt_proto::AuthorKind::User);
     assert_eq!(p.comments_count, 3);
     assert_eq!(p.labels[0].name, "bug");
     assert_eq!(p.created_at_ms, 1_789_891_200_000); // 2026-09-20T08:00:00Z
@@ -132,7 +132,7 @@ async fn maps_a_search_answer_exactly() {
     let d = p.details.as_ref().unwrap();
     assert_eq!((d.review_decision, d.ci_state), (None, None));
 
-    assert!(r.prs[2].author_is_bot);
+    assert_eq!(r.prs[2].author_kind, ngt_proto::AuthorKind::Bot);
 }
 
 /// A value new to us leaves only that field unknown. NEX-52: the rest of

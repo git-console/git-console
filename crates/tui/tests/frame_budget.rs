@@ -2070,7 +2070,11 @@ fn a_keystroke_in_a_pr_view_with_a_long_description_repaints_within_budget() {
             .map(|c| ConversationComment {
                 db_id: 1_000 + c,
                 author_login: Some(format!("user{c}")),
-                author_is_bot: c % 4 == 0,
+                author_kind: if c % 4 == 0 {
+                    ngt_proto::AuthorKind::Bot
+                } else {
+                    ngt_proto::AuthorKind::User
+                },
                 body: format!("Comment {c} on the PR.\nWith a second line."),
                 created_at_ms: queue::NOW - (c as i64) * 60_000,
                 minimized: c % 5 == 0,
@@ -2430,7 +2434,7 @@ fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::s
             comments: vec![CommentRecord {
                 db_id: t + 1,
                 author_login: Some(format!("reviewer{}", t % 5)),
-                author_is_bot: false,
+                author_kind: ngt_proto::AuthorKind::User,
                 // Thread 0 (on screen at the top): one line of 4 MiB with a
                 // non-ASCII char, which only a cut keeps cheap (NEX-228).
                 body: if t == 0 {

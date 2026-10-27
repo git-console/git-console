@@ -1204,6 +1204,56 @@ mod agent {
         assert_eq!(rows[1]["approvals"], 1);
     }
 
+    /// NEX-237: kyverno/kyverno#18298 as GitHub sent it: Copilot code
+    /// review approved, no person did, and GitHub's decision is
+    /// `APPROVED`. `review` stays GitHub's; the counts say a bot approved
+    /// and no person did. `pr show` gives each author's kind. Golden,
+    /// with times masked.
+    #[test]
+    fn pr_status_counts_a_bot_approval_apart() {
+        let sb = Sandbox::new("agent-pr-status-bot-approval");
+        let store = events(&sb);
+        store.store_detail(include_str!(
+            "../../github/tests/fixtures/pr_detail_kyverno_18298_bot_approval.json"
+        ));
+        let out = sb.run(&["pr", "status", "kyverno/kyverno#18298", "--json"], &[]);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        for key in ["read_at_ms", "synced_at_ms"] {
+            v["meta"][key] = "[time]".into();
+        }
+        v["items"][0]["checked_at_ms"] = "[time]".into();
+        let pr = &v["items"][0];
+        assert_eq!(
+            (
+                &pr["review"],
+                &pr["approvals"],
+                &pr["approvals_by_people"],
+                &pr["approvals_by_bots"]
+            ),
+            (&"approved".into(), &1.into(), &0.into(), &1.into())
+        );
+        insta::assert_json_snapshot!(v);
+        let show = records(&sb.run(&["pr", "show", "kyverno/kyverno#18298", "--ndjson"], &[]));
+        let kinds: Vec<(&str, &str)> = show
+            .iter()
+            .filter_map(|r| Some((r["author"].as_str()?, r["author_kind"].as_str()?)))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("Elvand-Lie", "user"),
+                ("copilot-pull-request-reviewer", "bot"),
+                ("coderabbitai", "bot")
+            ]
+        );
+    }
+
     /// NEX-81: `pr threads` from a real stored detail (cli/cli#14318, 9
     /// threads): every field, bodies cleaned and marked, the cursor.
     #[test]

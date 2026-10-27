@@ -309,7 +309,7 @@ mod tests {
             },
             title: format!("PR {n}"),
             author_login: Some("a".into()),
-            author_is_bot: false,
+            author_kind: ngt_proto::AuthorKind::User,
             state: PrState::Open,
             is_draft: false,
             labels: vec![Label {
@@ -340,7 +340,7 @@ mod tests {
             title: s.title,
             body: String::new(),
             author_login: s.author_login,
-            author_is_bot: false,
+            author_kind: ngt_proto::AuthorKind::User,
             state: s.state,
             is_draft: s.is_draft,
             labels: s.labels,

@@ -261,11 +261,15 @@ fn mine_to_act_on(b: &Blocker) -> bool {
 }
 
 /// Approved: GitHub's decision says so, or with no decision, a reviewer
-/// approved and none asked for changes (NEX-168).
-fn approved(review: ReviewNow) -> bool {
+/// approved and none asked for changes (NEX-168). Approvals by bots
+/// alone are not "approved" (NEX-237): GitHub gave `APPROVED` with only
+/// a Copilot approval. With the kinds not known, GitHub's word counts.
+fn approved(review: ReviewNow, opinions: Option<crate::review::Opinions>) -> bool {
     match review {
-        ReviewNow::Decision(d) => d == ReviewDecision::Approved,
-        ReviewNow::NoDecision(o) => o.approved > 0 && o.changes_requested == 0,
+        ReviewNow::Decision(d) => {
+            d == ReviewDecision::Approved && !opinions.is_some_and(|o| o.only_bots_approved())
+        }
+        ReviewNow::NoDecision(o) => o.approved_counted() > 0 && o.changes_requested == 0,
         ReviewNow::Unknown => false,
     }
 }
@@ -357,7 +361,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
             // Ready means approved and green (the scope): GitHub also
             // allows a merge while checks that are not required fail.
             Verdict::Ready
-                if approved(review)
+                if approved(review, d.opinions)
                     && d.ci(now_ms) == crate::ci::CiNow::Known(Some(CiState::Success)) =>
             {
                 own.push(Reason::ReadyToMerge)
@@ -461,8 +465,9 @@ pub fn fingerprint(pr: &PrSummary) -> String {
         .map_or("-", |c| c.as_str()),
         match d.map_or(ReviewNow::Unknown, PrDetailsView::review_now) {
             ReviewNow::Decision(r) => r.as_str().to_owned(),
-            ReviewNow::NoDecision(o) if o.approved > 0 || o.changes_requested > 0 => {
-                format!("-:{}:{}", o.approved, o.changes_requested)
+            // A bot's approval alone is no approval here (NEX-237).
+            ReviewNow::NoDecision(o) if o.approved_counted() > 0 || o.changes_requested > 0 => {
+                format!("-:{}:{}", o.approved_counted(), o.changes_requested)
             }
             ReviewNow::NoDecision(_) | ReviewNow::Unknown => "-".to_owned(),
         },
@@ -612,7 +617,7 @@ mod tests {
             },
             title: "t".into(),
             author_login: None,
-            author_is_bot: false,
+            author_kind: ngt_proto::AuthorKind::User,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],

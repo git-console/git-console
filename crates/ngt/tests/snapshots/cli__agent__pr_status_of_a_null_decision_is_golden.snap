@@ -12,6 +12,8 @@ expression: v
   "items": [
     {
       "approvals": 1,
+      "approvals_by_bots": 0,
+      "approvals_by_people": 1,
       "approvals_required": 1,
       "areas": "unknown",
       "blockers": [
@@ -21,6 +23,8 @@ expression: v
         }
       ],
       "changes_requested": 0,
+      "changes_requested_by_bots": 0,
+      "changes_requested_by_people": 0,
       "checked_at_ms": "[time]",
       "ci": "pending",
       "draft": false,

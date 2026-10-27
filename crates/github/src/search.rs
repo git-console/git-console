@@ -8,7 +8,7 @@
 use ngt_core::cache::{Label, PrDetails, PrRecord, RepoRecord, Size};
 use ngt_core::stack::Place;
 use ngt_core::{Error, Result};
-use ngt_proto::{CiState, Host, Mergeable, PrState, ReviewDecision};
+use ngt_proto::{AuthorKind, CiState, Host, Mergeable, PrState, ReviewDecision};
 use serde::Deserialize;
 
 use crate::time::parse_ms;
@@ -34,7 +34,9 @@ macro_rules! pr_fields {
         labels(first: 100) { nodes { name color } }
         comments { totalCount }
         reviewDecision
-        latestOpinionatedReviews(first: 20, writersOnly: true) { totalCount nodes { state } }
+        latestOpinionatedReviews(first: 20, writersOnly: true) {
+          totalCount nodes { state author { __typename } }
+        }
         headRefOid headRefName isCrossRepository
         commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { state } } } }
         viewerLatestReview { submittedAt commit { oid } }
@@ -187,6 +189,16 @@ struct Opinions {
 #[derive(Debug, Deserialize)]
 struct Opinion {
     state: String,
+    /// NEX-237. Missing: not asked for; `null`: GitHub gave no account.
+    #[serde(default, deserialize_with = "present")]
+    author: Option<Option<Typed>>,
+}
+
+/// An account with only its type asked for.
+#[derive(Debug, Deserialize)]
+struct Typed {
+    #[serde(rename = "__typename")]
+    typename: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -393,7 +405,7 @@ pub(crate) fn to_record(host: &Host, n: Node) -> Result<PrRecord> {
         node_id: n.id.filter(|v| !v.is_empty()).ok_or_else(|| bad("PR ID"))?,
         title: n.title.ok_or_else(|| bad("title"))?,
         body: n.body.unwrap_or_default(),
-        author_is_bot: n.author.as_ref().is_some_and(|a| a.typename == "Bot"),
+        author_kind: author_kind(n.author.as_ref().map(|a| a.typename.as_str())),
         author_login: n.author.map(|a| a.login),
         state,
         is_draft: n.is_draft.ok_or_else(|| bad("draft flag"))?,
@@ -434,23 +446,21 @@ pub(crate) fn to_record(host: &Host, n: Node) -> Result<PrRecord> {
     })
 }
 
-/// Approvals and change requests (NEX-151). A cut list or a state new to
-/// ngt cannot say: the counts are unknown, never 0.
+/// Approvals and change requests (NEX-151), and those by bots (NEX-237).
+/// A cut list or a state new to ngt cannot say: the counts are unknown,
+/// never 0. An author GitHub gave no type for makes only the bots unknown.
 fn opinions(list: Option<Opinions>) -> Option<ngt_core::review::Opinions> {
     let list = list?;
     if list.total_count > list.nodes.len() as u64 {
         return None;
     }
-    let mut out = ngt_core::review::Opinions {
-        approved: 0,
-        changes_requested: 0,
-    };
+    let mut said = Vec::with_capacity(list.nodes.len());
     for o in list.nodes {
-        match o?.state.as_str() {
-            "APPROVED" => out.approved += 1,
-            "CHANGES_REQUESTED" => out.changes_requested += 1,
+        let o = o?;
+        match o.state.as_str() {
+            "APPROVED" | "CHANGES_REQUESTED" => {}
             // Not an opinion, but a known review state.
-            "COMMENTED" | "DISMISSED" | "PENDING" => {}
+            "COMMENTED" | "DISMISSED" | "PENDING" => continue,
             _ => {
                 tracing::warn!(
                     "unknown review state in latestOpinionatedReviews; it stays unknown"
@@ -458,8 +468,27 @@ fn opinions(list: Option<Opinions>) -> Option<ngt_core::review::Opinions> {
                 return None;
             }
         }
+        // Missing: not asked (an answer from before NEX-237).
+        let kind = o.author.map_or(AuthorKind::Unknown, |a| {
+            author_kind(a.as_ref().map(|a| a.typename.as_str()))
+        });
+        said.push((o.state, kind));
     }
-    Some(out)
+    Some(ngt_core::review::Opinions::count(
+        said.iter().map(|(s, k)| (s.as_str(), *k)),
+    ))
+}
+
+/// The kind of an account as GitHub types it (NEX-237), never from its
+/// login: `User` and `Mannequin` (a user from an import) are users,
+/// `Bot` (an app) a bot. No account, or a type new to ngt: unknown.
+/// GitHub gives a deleted account as the `ghost` user.
+pub(crate) fn author_kind(typename: Option<&str>) -> AuthorKind {
+    match typename {
+        Some("User" | "Mannequin") => AuthorKind::User,
+        Some("Bot") => AuthorKind::Bot,
+        _ => AuthorKind::Unknown,
+    }
 }
 
 /// The PR's size (NEX-160): asked when any part is in the answer; known
@@ -663,7 +692,7 @@ pub(crate) mod tests {
     /// whole list of states ngt knows; otherwise they stay unknown, never 0.
     #[test]
     fn opinions_are_counted_only_from_a_whole_known_list() {
-        use ngt_core::review::Opinions;
+        use ngt_core::review::{Bots, Opinions};
         let read = |list: serde_json::Value| super::opinions(serde_json::from_value(list).unwrap());
         let states = |s: &[&str], total: usize| {
             serde_json::json!({ "totalCount": total,
@@ -673,14 +702,19 @@ pub(crate) mod tests {
             read(states(&["APPROVED", "CHANGES_REQUESTED", "APPROVED"], 3)),
             Some(Opinions {
                 approved: 2,
-                changes_requested: 1
+                changes_requested: 1,
+                bots: None,
             })
         );
         assert_eq!(
             read(states(&[], 0)),
             Some(Opinions {
                 approved: 0,
-                changes_requested: 0
+                changes_requested: 0,
+                bots: Some(Bots {
+                    approved: 0,
+                    changes_requested: 0
+                }),
             })
         );
         assert_eq!(read(states(&["APPROVED"], 21)), None, "a cut list");
@@ -689,5 +723,46 @@ pub(crate) mod tests {
         let log = captured(|| assert_eq!(read(states(&[marker], 1)), None));
         assert!(log.contains("latestOpinionatedReviews"), "{log}");
         assert!(!log.contains(marker), "{log}");
+    }
+
+    /// NEX-237: approvals by bots are counted apart, from the type GitHub
+    /// gives each author, never from its login. A user named like a bot
+    /// is a user; an author with no type makes the bots unknown, not 0.
+    #[test]
+    fn bot_opinions_are_counted_from_the_host_type() {
+        use ngt_core::review::{Bots, Opinions};
+        let read = |list: serde_json::Value| super::opinions(serde_json::from_value(list).unwrap());
+        let said = |s: &[(&str, serde_json::Value)]| {
+            serde_json::json!({ "totalCount": s.len(),
+                "nodes": s.iter()
+                    .map(|(s, a)| serde_json::json!({ "state": s, "author": a }))
+                    .collect::<Vec<_>>() })
+        };
+        let of = |t: &str| serde_json::json!({ "__typename": t });
+        assert_eq!(
+            read(said(&[
+                ("APPROVED", of("Bot")),
+                ("APPROVED", of("User")),
+                ("APPROVED", of("Mannequin")),
+                ("CHANGES_REQUESTED", of("Bot")),
+                ("COMMENTED", serde_json::Value::Null),
+            ])),
+            Some(Opinions {
+                approved: 3,
+                changes_requested: 1,
+                bots: Some(Bots {
+                    approved: 1,
+                    changes_requested: 1
+                }),
+            })
+        );
+        let only_bot = read(said(&[("APPROVED", of("Bot"))])).unwrap();
+        assert!(only_bot.only_bots_approved());
+        assert_eq!(only_bot.approved_by_people(), Some(0));
+        for unknown in [serde_json::Value::Null, of("SomethingNew")] {
+            let o = read(said(&[("APPROVED", of("Bot")), ("APPROVED", unknown)])).unwrap();
+            assert_eq!((o.approved, o.bots), (2, None));
+            assert!(!o.only_bots_approved(), "not known is not bots only");
+        }
     }
 }

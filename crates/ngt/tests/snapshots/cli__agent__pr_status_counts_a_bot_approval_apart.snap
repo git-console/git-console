@@ -1,0 +1,97 @@
+---
+source: crates/ngt/tests/cli.rs
+expression: v
+---
+{
+  "end": {
+    "count": 1,
+    "more": false,
+    "next": null,
+    "type": "end"
+  },
+  "items": [
+    {
+      "approvals": 1,
+      "approvals_by_bots": 1,
+      "approvals_by_people": 0,
+      "approvals_required": 1,
+      "areas": "unknown",
+      "blockers": [
+        {
+          "checks": [
+            "Verify codegen (code)"
+          ],
+          "code": "required_checks_failing"
+        },
+        {
+          "checks": [
+            "Unit tests"
+          ],
+          "code": "required_checks_pending"
+        }
+      ],
+      "changes_requested": 0,
+      "changes_requested_by_bots": 0,
+      "changes_requested_by_people": 0,
+      "checked_at_ms": "[time]",
+      "ci": "failure",
+      "draft": false,
+      "head": "0d31dd692f15f7642cfe2caae8e841d788210451",
+      "id": "pr:gh:169108858:18298",
+      "merge_state": "BLOCKED",
+      "mergeable": "MERGEABLE",
+      "number": 18298,
+      "queue": null,
+      "repo": "kyverno/kyverno",
+      "required_checks": [
+        "Build devcontainer",
+        "Ensure SHA pinned actions",
+        "CLI tests",
+        "Check formatting",
+        "Check imports",
+        "Check unused packages",
+        "Check vet",
+        "Artifact Hub (lint)",
+        "Chart-testing (lint)",
+        "golangci-lint",
+        "Unit tests",
+        "Verify codegen (code)",
+        "Verify codegen (docs)",
+        "DCO"
+      ],
+      "review": "approved",
+      "size": {
+        "additions": 198,
+        "changed_files": 6,
+        "deletions": 26
+      },
+      "state": "open",
+      "summary": "blocked: 1 required check failing (Verify codegen (code)), 1 required check running (Unit tests)",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "pr_status",
+      "verdict": "blocked"
+    }
+  ],
+  "meta": {
+    "account": "speed@github.com",
+    "command": "pr status",
+    "read_at_ms": "[time]",
+    "schema": 1,
+    "synced_at_ms": "[time]",
+    "trust": {
+      "confidentiality": "public",
+      "integrity": "untrusted"
+    },
+    "type": "meta",
+    "untrusted_fields": [
+      "repo",
+      "summary",
+      "blockers",
+      "required_checks",
+      "areas"
+    ]
+  }
+}

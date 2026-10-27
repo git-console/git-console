@@ -32,7 +32,11 @@ pub fn pr(i: u64) -> PrSummary {
         id,
         title: format!("Refactor the session token refresh path so retries back off ({i})"),
         author_login: Some(format!("author-{}", i % 53)),
-        author_is_bot: i.is_multiple_of(29),
+        author_kind: if i.is_multiple_of(29) {
+            ngt_proto::AuthorKind::Bot
+        } else {
+            ngt_proto::AuthorKind::User
+        },
         state: PrState::Open,
         is_draft: i.is_multiple_of(11),
         labels: vec![],
@@ -70,6 +74,7 @@ pub fn pr(i: u64) -> PrSummary {
             opinions: Some(ngt_core::review::Opinions {
                 approved: 0,
                 changes_requested: 0,
+                bots: None,
             }),
             // NEX-160: every size and conflict state, as the list draws them.
             size: Some(ngt_core::cache::Size {
@@ -166,7 +171,7 @@ pub fn app_with_every_review() -> (App, Sink) {
     app.handle_key(KeyEvent::from(KeyCode::Enter));
     let review = |i: u64, state: &str, body: Option<String>| ReviewRecord {
         author_login: Some(format!("reviewer-{i}")),
-        author_is_bot: false,
+        author_kind: ngt_proto::AuthorKind::User,
         state: state.into(),
         submitted_at_ms: Some(NOW - i as i64 * 60_000),
         body,
@@ -184,6 +189,7 @@ pub fn app_with_every_review() -> (App, Sink) {
         d.opinions = Some(ngt_core::review::Opinions {
             approved: 100,
             changes_requested: 0,
+            bots: None,
         });
     }
     summary.details = row;
@@ -278,7 +284,7 @@ fn every_thread(
                 .map(|c| CommentRecord {
                     db_id: t * 100 + c + 1,
                     author_login: Some(format!("reviewer{}", c % 5)),
-                    author_is_bot: false,
+                    author_kind: ngt_proto::AuthorKind::User,
                     body: match first {
                         Some(text) if t == 0 && c == 0 => text.to_owned(),
                         _ => format!(

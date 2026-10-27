@@ -2162,7 +2162,7 @@ impl DiffView {
         let first = th.comments.first();
         let who = first
             .and_then(|c| c.author_login.as_deref())
-            .map_or_else(|| "a deleted user".to_owned(), clean);
+            .map_or_else(|| "unknown author".to_owned(), clean);
         let age = first.map_or(String::new(), |c| {
             format!(" · {}", ago(ctx.now_ms, c.created_at_ms))
         });
@@ -2232,7 +2232,7 @@ impl DiffView {
         let who = |c: &usize| {
             comment(c)
                 .and_then(|c| c.author_login.as_deref())
-                .map_or_else(|| "a deleted user".to_owned(), clean)
+                .map_or_else(|| "unknown author".to_owned(), clean)
         };
         let age =
             |c: &usize| comment(c).map_or(String::new(), |c| ago(ctx.now_ms, c.created_at_ms));
@@ -3197,7 +3197,7 @@ mod tests {
             },
             title: "t".into(),
             author_login: None,
-            author_is_bot: false,
+            author_kind: ngt_proto::AuthorKind::User,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],
@@ -3506,7 +3506,7 @@ mod tests {
                 .map(|(i, t)| ngt_core::cache::CommentRecord {
                     db_id: i as u64,
                     author_login: Some("lena".into()),
-                    author_is_bot: false,
+                    author_kind: ngt_proto::AuthorKind::User,
                     body: (*t).into(),
                     created_at_ms: 0,
                     diff_hunk: String::new(),

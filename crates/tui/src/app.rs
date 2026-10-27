@@ -270,7 +270,7 @@ fn symbols(t: &Theme) -> Vec<(String, &'static str)> {
         (format!("v1.2{}", i.pre), "a pre-release (in :landed)"),
         (
             "(name)".into(),
-            "the author is a bot; (deleted): a deleted user",
+            "the author is a bot; (unknown): GitHub gave no account",
         ),
     ]
 }
@@ -3006,7 +3006,7 @@ mod tests {
             },
             title: "t".into(),
             author_login: None,
-            author_is_bot: false,
+            author_kind: ngt_proto::AuthorKind::User,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],
@@ -3041,7 +3041,7 @@ mod tests {
             },
             title: "t".into(),
             author_login: None,
-            author_is_bot: false,
+            author_kind: ngt_proto::AuthorKind::User,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],

@@ -356,7 +356,8 @@ impl Theme {
             ReviewNow::Decision(ReviewDecision::ChangesRequested) => (i.bad, self.alert),
             ReviewNow::Decision(ReviewDecision::ReviewRequired) => (i.expected, Style::new()),
             ReviewNow::NoDecision(o) if o.changes_requested > 0 => (i.bad, self.alert),
-            ReviewNow::NoDecision(o) if o.approved > 0 => (i.approved, self.good),
+            // A bot's approval alone is not "approved" (NEX-237).
+            ReviewNow::NoDecision(o) if o.approved_counted() > 0 => (i.approved, self.good),
             ReviewNow::NoDecision(_) => (i.none, self.dim),
         }
     }

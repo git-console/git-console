@@ -481,7 +481,7 @@ impl ActivityView {
         let who = e
             .actor_login
             .as_deref()
-            .map_or("a deleted user".into(), clean);
+            .map_or("unknown author".into(), clean);
         // Its PR and how many commits it landed, when known (NEX-162).
         let mut links = Vec::new();
         if let Some(n) = r.pr {

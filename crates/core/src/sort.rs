@@ -149,7 +149,7 @@ fn key(pr: &PrSummary, by: By, now_ms: i64) -> Option<Key> {
             ReviewNow::Decision(ReviewDecision::ReviewRequired) => 1,
             ReviewNow::Decision(ReviewDecision::Approved) => 2,
             ReviewNow::NoDecision(o) if o.changes_requested > 0 => 0,
-            ReviewNow::NoDecision(o) if o.approved > 0 => 2,
+            ReviewNow::NoDecision(o) if o.approved_counted() > 0 => 2,
             // Whether a review is required is not known.
             ReviewNow::NoDecision(_) => return None,
         },
@@ -206,7 +206,7 @@ mod tests {
             },
             title: "t".into(),
             author_login: Some("lena".into()),
-            author_is_bot: false,
+            author_kind: ngt_proto::AuthorKind::User,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],
@@ -288,6 +288,7 @@ mod tests {
         d.opinions = Some(Opinions {
             approved: 0,
             changes_requested: 0,
+            bots: None,
         });
         prs[4].details = Some(d);
         prs
@@ -312,6 +313,25 @@ mod tests {
         // Case does not split a repo; newest update first in each.
         assert_eq!(sorted(&prs, By::Repo, false), [2, 3, 1, 4, 5]);
         assert_eq!(sorted(&prs, By::Repo, true), [5, 1, 4, 2, 3]);
+    }
+
+    /// NEX-237: with no decision from GitHub, a bot's approval alone is
+    /// not "approved": whether a review is required stays unknown, so it
+    /// sorts last, as a row with no opinions does.
+    #[test]
+    fn a_bot_approval_alone_does_not_sort_as_approved() {
+        let mut prs = list();
+        let d = prs[4].details.as_mut().unwrap();
+        d.opinions = Some(Opinions {
+            approved: 1,
+            changes_requested: 0,
+            bots: Some(crate::review::Bots {
+                approved: 1,
+                changes_requested: 0,
+            }),
+        });
+        assert_eq!(sorted(&prs, By::Review, false), [1, 4, 2, 3, 5]);
+        assert_eq!(sorted(&prs, By::Review, true), [2, 4, 1, 3, 5]);
     }
 
     /// Ties keep the list order: the newest update first.

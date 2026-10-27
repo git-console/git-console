@@ -10,7 +10,7 @@ expression: screen
 " + + api-gateway     #4807 Add rate-limit headers to public en~ jdoe         3h "
 " + o infra-terrafo~   #311 Bump aws provider to 6.14            (renovate)   5h "
 " ! o billing         #1204 Handle Stripe webhook retries idemp~ akira       23h "
-" - - dotfiles-shar~    #57 Document the new zsh prompt setup    (deleted)    4d "
+" - - dotfiles-shar~    #57 Document the new zsh prompt setup    (unknown)    4d "
 " ? ? mobile-ios      #2210 Cache avatar images on disk          nina         2w "
 "                                                                                "
 "                                                                                "

@@ -438,7 +438,7 @@ fn threads_part(i: &Inputs<'_>, o: &Options, text_budget: usize) -> (Part, Left)
                 c.comment
                     .author_login
                     .as_deref()
-                    .map_or("a deleted account".into(), clean),
+                    .map_or("an unknown author".into(), clean),
                 c.comment
                     .author_association
                     .as_deref()
@@ -930,6 +930,7 @@ fn head(
         number: s.id.number,
         title: clean(&s.title),
         author: s.author_login.as_deref().map(clean),
+        author_kind: s.author_kind.as_str(),
         state: s.state.as_str(),
         draft: s.is_draft,
         verdict: facts.verdict,

@@ -509,6 +509,16 @@ pub struct PrStatus {
     /// Reviewers whose latest opinion is a change request. `null`: not
     /// known.
     pub changes_requested: Option<u64>,
+    /// Of `approvals`, those by users and by bots, as GitHub types each
+    /// account (NEX-237). Copilot code review can approve, and GitHub
+    /// then may say `approved` with no person's approval. `null`: not
+    /// known (`approvals` is `null`, or an author's type is not known).
+    pub approvals_by_people: Option<u64>,
+    pub approvals_by_bots: Option<u64>,
+    /// Of `changes_requested`, those by users and by bots. `null`: not
+    /// known.
+    pub changes_requested_by_people: Option<u64>,
+    pub changes_requested_by_bots: Option<u64>,
     pub ci: OrUnknown<&'static str>,
     pub checked_at_ms: Option<i64>,
     pub trust: Trust,
@@ -602,6 +612,8 @@ pub struct NextPr {
     pub number: u64,
     pub title: String,
     pub author: Option<String>,
+    /// As in `pr show` (NEX-237).
+    pub author_kind: &'static str,
     pub draft: bool,
     /// 1 review requested … 5 ready to merge; the first reason decides.
     pub group: u8,
@@ -722,6 +734,8 @@ pub struct OverlapPr {
     pub number: u64,
     pub title: String,
     pub author: Option<String>,
+    /// As in `pr show` (NEX-237).
+    pub author_kind: &'static str,
     pub draft: bool,
     /// GitHub's `mergeable` for the PR's head against its base, verbatim:
     /// `MERGEABLE`, `CONFLICTING` or `UNKNOWN` (GitHub is still checking).
@@ -1086,9 +1100,12 @@ pub struct ThreadsMeta {
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct ThreadComment {
     pub id: u64,
-    /// `null`: the account was deleted.
+    /// `null`: GitHub gave no account.
     pub author: Option<String>,
-    /// `user`, `bot`, or `unknown` (a deleted account).
+    /// The account's type as GitHub gives it (NEX-237): `user`, `bot`,
+    /// or `unknown` (no account given, or a type ngt does not know).
+    /// Never read from the login. GitHub gives a deleted account as the
+    /// user `ghost`.
     pub author_kind: &'static str,
     /// The author's tie to the repo (`OWNER`, `MEMBER`, `COLLABORATOR`,
     /// `CONTRIBUTOR`, `NONE`, …), verbatim.
@@ -1268,7 +1285,7 @@ pub struct XrayVersion {
 /// A review on a version.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct XrayReview {
-    /// `null`: a deleted account.
+    /// `null`: GitHub gave no account.
     pub author: Option<String>,
     /// `approved`, `changes_requested`, `commented` or `dismissed`.
     pub state: &'static str,
@@ -1448,9 +1465,12 @@ pub struct PrShowPr {
     pub repo: String,
     pub number: u64,
     pub title: String,
-    /// `null`: the account was deleted.
+    /// `null`: GitHub gave no account.
     pub author: Option<String>,
-    /// `user`, `bot`, or `unknown` (a deleted account).
+    /// The account's type as GitHub gives it (NEX-237): `user`, `bot`,
+    /// or `unknown` (no account given, or a type ngt does not know).
+    /// Never read from the login. GitHub gives a deleted account as the
+    /// user `ghost`.
     pub author_kind: &'static str,
     /// `open`, `closed` or `merged`.
     pub state: &'static str,
@@ -1488,6 +1508,7 @@ pub struct PrBody {
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct PrReview {
     pub author: Option<String>,
+    /// As in the PR's record (NEX-237).
     pub author_kind: &'static str,
     /// GitHub's state, verbatim: `APPROVED` or `CHANGES_REQUESTED`.
     pub state: String,
@@ -1506,6 +1527,7 @@ pub struct PrReview {
 pub struct PrComment {
     pub id: u64,
     pub author: Option<String>,
+    /// As in the PR's record (NEX-237).
     pub author_kind: &'static str,
     pub created_at_ms: i64,
     /// GitHub hid ("minimized") it; the text stays.
@@ -1588,6 +1610,7 @@ pub struct PrListPr {
     pub number: u64,
     pub title: String,
     pub author: Option<String>,
+    /// As in `pr show` (NEX-237).
     pub author_kind: &'static str,
     /// `open`, `closed` or `merged`.
     pub state: &'static str,
@@ -1612,6 +1635,11 @@ pub struct PrListPr {
     pub review: OrUnknown<&'static str>,
     pub approvals: Option<u64>,
     pub changes_requested: Option<u64>,
+    /// As in `pr status` (NEX-237).
+    pub approvals_by_people: Option<u64>,
+    pub approvals_by_bots: Option<u64>,
+    pub changes_requested_by_people: Option<u64>,
+    pub changes_requested_by_bots: Option<u64>,
     /// GitHub's `mergeable` for the head, verbatim.
     pub mergeable: OrUnknown<String>,
     pub size: OrUnknown<Size>,
@@ -1681,6 +1709,8 @@ pub struct ContextSummary {
     pub number: u64,
     pub title: String,
     pub author: Option<String>,
+    /// As in `pr show` (NEX-237).
+    pub author_kind: &'static str,
     /// `open`, `closed` or `merged`.
     pub state: &'static str,
     pub draft: bool,

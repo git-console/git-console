@@ -332,7 +332,7 @@ mod board_tests {
             },
             title: format!("PR {number}"),
             author_login: Some("me".into()),
-            author_is_bot: false,
+            author_kind: ngt_proto::AuthorKind::User,
             state: PrState::Open,
             is_draft: false,
             labels: vec![],

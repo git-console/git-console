@@ -1727,10 +1727,10 @@ fn row(
         spans.push(Span::raw(" "));
     }
     if c.author > 0 {
-        let author = match (&pr.author_login, pr.author_is_bot) {
-            (None, _) => "(deleted)".to_owned(),
-            (Some(a), true) => format!("({a})"),
-            (Some(a), false) => a.clone(),
+        let author = match (&pr.author_login, pr.author_kind) {
+            (None, _) => "(unknown)".to_owned(),
+            (Some(a), ngt_proto::AuthorKind::Bot) => format!("({a})"),
+            (Some(a), _) => a.clone(),
         };
         spans.extend(marked(fit(&author, c.author, ell), marks, mark));
         spans.push(Span::raw(" "));

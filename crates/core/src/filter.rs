@@ -29,7 +29,7 @@
 
 use std::marker::PhantomData;
 
-use ngt_proto::{CiState, Mergeable, PrState, ReviewDecision};
+use ngt_proto::{AuthorKind, CiState, Mergeable, PrState, ReviewDecision};
 
 use crate::cache::PrSummary;
 use crate::ci::CiNow;
@@ -82,16 +82,29 @@ pub trait Fields {
 }
 
 /// The PR list's fields, in help order (NEX-159).
-pub const FIELDS: &[&str] = &["author", "repo", "org", "label", "is", "ci", "review"];
+pub const FIELDS: &[&str] = &[
+    "author",
+    "author-kind",
+    "repo",
+    "org",
+    "label",
+    "is",
+    "ci",
+    "review",
+];
 /// The values of `is:`.
 pub const IS: &[&str] = &["draft", "open", "closed", "merged", "bot", "conflict"];
 /// The values of `ci:`.
 pub const CI: &[&str] = &["fail", "pass", "pending", "none", "unknown"];
 /// The values of `review:`.
 pub const REVIEW: &[&str] = &["approved", "changes", "required", "unknown"];
+/// The values of `author-kind:` (NEX-237): the account's type as GitHub
+/// gives it.
+pub const AUTHOR_KIND: &[&str] = &["bot", "user"];
 
 const PR_FIELDS: &[Field] = &[
     text("author"),
+    values("author-kind", AUTHOR_KIND),
     text("repo"),
     text("org"),
     text("label"),
@@ -225,17 +238,20 @@ pub fn quote(word: &str) -> String {
         return word.to_owned();
     }
     match word.split_once(':') {
-        Some((name, value))
-            if !name.is_empty()
-                && name
-                    .trim_start_matches('-')
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase()) =>
-        {
+        Some((name, value)) if !name.is_empty() && field_name(name.trim_start_matches('-')) => {
             format!("{name}:\"{value}\"")
         }
         _ => format!("\"{word}\""),
     }
+}
+
+/// A word before `:` that names a field: lower-case letters, and `-`
+/// between them (`author-kind`, NEX-237).
+fn field_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
 }
 
 /// Parse each `|` choice of `value` as one of `known`. An unknown choice
@@ -321,9 +337,7 @@ impl<R: Fields + ?Sized> Query<R> {
                     continue;
                 }
                 Test::Text(R::AT, needles(rest))
-            } else if let Some((name, value)) = word
-                .split_once(':')
-                .filter(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_lowercase()))
+            } else if let Some((name, value)) = word.split_once(':').filter(|(n, _)| field_name(n))
             {
                 // An unknown name is an error, with a value or without.
                 let test = field::<R>(name, value)?;
@@ -462,6 +476,7 @@ impl Fields for PrSummary {
     fn value(&self, field: &str, value: &str, now_ms: i64) -> Option<bool> {
         match field {
             "is" => is(value, self),
+            "author-kind" => kind_is(value, self.author_kind),
             "ci" => ci_is(value, self.details.as_ref().map(|d| d.ci(now_ms))),
             "review" => review_is(
                 value,
@@ -480,7 +495,7 @@ fn is(value: &str, pr: &PrSummary) -> Option<bool> {
         "open" => pr.state == PrState::Open,
         "closed" => pr.state == PrState::Closed,
         "merged" => pr.state == PrState::Merged,
-        "bot" => pr.author_is_bot,
+        "bot" => return kind_is("bot", pr.author_kind),
         // As the list marks it (NEX-160): only an open PR conflicts.
         "conflict" if pr.state != PrState::Open => false,
         "conflict" => match pr.details.as_ref().and_then(|d| d.mergeable) {
@@ -491,6 +506,17 @@ fn is(value: &str, pr: &PrSummary) -> Option<bool> {
         },
         _ => return None,
     })
+}
+
+/// The author's kind as GitHub types the account (NEX-237). An unknown
+/// kind fails the term and its negation: it is not "not a bot".
+fn kind_is(value: &str, kind: AuthorKind) -> Option<bool> {
+    match kind {
+        AuthorKind::Unknown => None,
+        known => AUTHOR_KIND
+            .contains(&value)
+            .then(|| known.as_str() == value),
+    }
 }
 
 /// The CI the list shows (`PrDetailsView::ci`), never the stored field.
@@ -512,9 +538,11 @@ fn ci_is(value: &str, ci: Option<CiNow>) -> Option<bool> {
 }
 
 /// The review state the list shows (NEX-151). With no decision from
-/// GitHub, what reviewers said counts, as `:next` reads it (NEX-168),
-/// and whether a review is required is not known: GitHub also gave no
-/// decision where a ruleset asks for an approval.
+/// GitHub, what reviewers said counts, as `:next` reads it (NEX-168):
+/// approvals by people when the kinds are known, so a bot's approval
+/// alone is not "approved" (NEX-237). Whether a review is required is
+/// not known then: GitHub also gave no decision where a ruleset asks
+/// for an approval.
 fn review_is(value: &str, review: ReviewNow) -> Option<bool> {
     use ReviewDecision as D;
     match review {
@@ -528,7 +556,7 @@ fn review_is(value: &str, review: ReviewNow) -> Option<bool> {
         ReviewNow::NoDecision(o) => match value {
             "unknown" => Some(false),
             "changes" => Some(o.changes_requested > 0),
-            "approved" => Some(o.approved > 0 && o.changes_requested == 0),
+            "approved" => Some(o.approved_counted() > 0 && o.changes_requested == 0),
             _ => None,
         },
     }
@@ -724,6 +752,7 @@ impl Fields for crate::landed::LandedRow {
 /// `:next` (NEX-159): the PR fields, why it waits, and new activity.
 const NEXT_FIELDS: &[Field] = &[
     text("author"),
+    values("author-kind", AUTHOR_KIND),
     text("repo"),
     text("org"),
     text("label"),
@@ -1306,7 +1335,11 @@ mod tests {
             },
             title: title.into(),
             author_login: Some(author.into()),
-            author_is_bot: author.ends_with("[bot]"),
+            author_kind: if author.ends_with("[bot]") {
+                AuthorKind::Bot
+            } else {
+                AuthorKind::User
+            },
             state: PrState::Open,
             is_draft: false,
             labels: labels
@@ -1405,6 +1438,31 @@ mod tests {
         assert_eq!(hits("-is:bot api"), [12]);
         // "api" is not in lena's name, so author: does not look at the title.
         assert_eq!(hits("author:api"), Vec::<u64>::new());
+    }
+
+    /// NEX-237: `author-kind:` reads the type GitHub gives the author.
+    /// An unknown kind fails the term and its negation (NEX-159), and so
+    /// does `is:bot`: unknown is not "not a bot".
+    #[test]
+    fn author_kind_is_three_valued() {
+        let mut rows = rows();
+        let mut unknown = pr("org/api", 78, "Old fix", "someone", &[]);
+        unknown.author_kind = AuthorKind::Unknown;
+        rows.push(unknown);
+        assert_eq!(hits_in(&rows, "author-kind:bot"), [56]);
+        assert_eq!(hits_in(&rows, "author-kind:user"), [12, 34]);
+        assert_eq!(hits_in(&rows, "-author-kind:bot"), [12, 34]);
+        assert_eq!(hits_in(&rows, "-author-kind:user"), [56]);
+        assert_eq!(hits_in(&rows, "author-kind:bot|user"), [12, 34, 56]);
+        assert_eq!(hits_in(&rows, "is:bot"), [56]);
+        assert_eq!(hits_in(&rows, "-is:bot"), [12, 34]);
+        assert!(
+            Filter::parse("author-kind:agent")
+                .unwrap_err()
+                .contains("author-kind:bot|user")
+        );
+        assert_eq!(offered::<PrSummary>("author-kind:b").1, ["bot"]);
+        assert_eq!(offered::<crate::next::NextRow>("author-kind:u").1, ["user"]);
     }
 
     /// NEX-159: `org:` looks only at the owner; `repo:` at the whole name.
@@ -1508,6 +1566,7 @@ mod tests {
             Some(Opinions {
                 approved,
                 changes_requested,
+                bots: None,
             })
         };
         rows.push(with(1, Some(ReviewDecision::Approved), None, true));
@@ -1519,14 +1578,28 @@ mod tests {
         rows.push(with(7, None, None, true));
         rows.push(with(8, Some(ReviewDecision::Approved), None, false));
         rows.push(pr("o/r", 9, "t", "lena", &[]));
+        // NEX-237: with no decision, a bot's approval alone is not
+        // "approved"; with a person's it is.
+        let by = |approved, bots| {
+            Some(Opinions {
+                approved,
+                changes_requested: 0,
+                bots: Some(crate::review::Bots {
+                    approved: bots,
+                    changes_requested: 0,
+                }),
+            })
+        };
+        rows.push(with(10, None, by(1, 1), true));
+        rows.push(with(11, None, by(2, 1), true));
 
-        assert_eq!(hits_in(&rows, "review:approved"), [1, 4]);
+        assert_eq!(hits_in(&rows, "review:approved"), [1, 4, 11]);
         assert_eq!(hits_in(&rows, "review:changes"), [2, 5]);
         assert_eq!(hits_in(&rows, "review:required"), [3]);
         assert_eq!(hits_in(&rows, "review:unknown"), [7, 8, 9]);
         assert_eq!(hits_in(&rows, "-review:required"), [1, 2], "4-6 unknown");
-        assert_eq!(hits_in(&rows, "-review:approved"), [2, 3, 5, 6]);
-        assert_eq!(hits_in(&rows, "review:approved|changes"), [1, 2, 4, 5]);
+        assert_eq!(hits_in(&rows, "-review:approved"), [2, 3, 5, 6, 10]);
+        assert_eq!(hits_in(&rows, "review:approved|changes"), [1, 2, 4, 5, 11]);
         assert!(
             Filter::parse("review:none")
                 .unwrap_err()

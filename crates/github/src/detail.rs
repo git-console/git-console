@@ -163,7 +163,7 @@ fn conversation(page: ConversationPage) -> Result<Option<Conversation>, &'static
         .map(|c| {
             Ok(ConversationComment {
                 db_id: c.database_id.filter(|v| *v > 0).ok_or("comment ID")?,
-                author_is_bot: c.author.as_ref().is_some_and(|a| a.typename == "Bot"),
+                author_kind: search::author_kind(c.author.as_ref().map(|a| a.typename.as_str())),
                 author_login: c.author.map(|a| a.login),
                 body: c.body,
                 created_at_ms: parse_ms(&c.created_at).ok_or("comment time")?,
@@ -507,7 +507,7 @@ struct GqlReview {
 
 fn review(r: GqlReview) -> ReviewRecord {
     ReviewRecord {
-        author_is_bot: r.author.as_ref().is_some_and(|a| a.typename == "Bot"),
+        author_kind: search::author_kind(r.author.as_ref().map(|a| a.typename.as_str())),
         author_login: r.author.map(|a| a.login),
         state: r.state,
         submitted_at_ms: r.submitted_at.as_deref().and_then(parse_ms),
@@ -754,7 +754,7 @@ fn thread(t: GqlThread) -> Result<(ThreadRecord, Option<Option<String>>), String
         .map(|c| {
             Ok(CommentRecord {
                 db_id: c.database_id.filter(|v| *v > 0).ok_or("comment ID")?,
-                author_is_bot: c.author.as_ref().is_some_and(|a| a.typename == "Bot"),
+                author_kind: search::author_kind(c.author.as_ref().map(|a| a.typename.as_str())),
                 author_login: c.author.map(|a| a.login),
                 body: c.body,
                 created_at_ms: parse_ms(&c.created_at).ok_or("comment time")?,
@@ -1327,8 +1327,12 @@ mod opinion_tests {
         assert_eq!(o.total, 1);
         let r = &o.reviews[0];
         assert_eq!(
-            (r.author_login.as_deref(), r.state.as_str(), r.author_is_bot),
-            (Some("williammartin"), "APPROVED", false)
+            (r.author_login.as_deref(), r.state.as_str(), r.author_kind),
+            (
+                Some("williammartin"),
+                "APPROVED",
+                ngt_proto::AuthorKind::User
+            )
         );
         assert!(r.submitted_at_ms.is_some());
         assert!(
@@ -1344,7 +1348,11 @@ mod opinion_tests {
             opinions(&d),
             Some(Some(Opinions {
                 approved: 1,
-                changes_requested: 0
+                changes_requested: 0,
+                bots: Some(ngt_core::review::Bots {
+                    approved: 0,
+                    changes_requested: 0
+                }),
             }))
         );
     }
@@ -1361,7 +1369,11 @@ mod opinion_tests {
             x.opinions,
             Some(Some(Opinions {
                 approved: 1,
-                changes_requested: 0
+                changes_requested: 0,
+                bots: Some(ngt_core::review::Bots {
+                    approved: 0,
+                    changes_requested: 0
+                }),
             }))
         );
         let o = d.opinions.as_ref().unwrap();
@@ -1383,7 +1395,11 @@ mod opinion_tests {
             x.opinions,
             Some(Some(Opinions {
                 approved: 1,
-                changes_requested: 0
+                changes_requested: 0,
+                bots: Some(ngt_core::review::Bots {
+                    approved: 0,
+                    changes_requested: 0
+                }),
             }))
         );
     }
@@ -1395,6 +1411,17 @@ mod opinion_tests {
     /// snooze see it (NEX-168). `edits` change the answer before it is
     /// stored, in order, one detail read each.
     async fn stored(name: &str, edits: &[&dyn Fn(&mut serde_json::Value)]) -> PrView {
+        let text = include_str!("../tests/fixtures/pr_detail_hol_guard_3537_no_decision.json");
+        stored_from(name, text, ("hashgraph-online/hol-guard", 3537), edits).await
+    }
+
+    /// A real answer stored in a new cache and read back, as `stored`.
+    async fn stored_from(
+        name: &str,
+        text: &str,
+        (repo, number): (&str, u64),
+        edits: &[&dyn Fn(&mut serde_json::Value)],
+    ) -> PrView {
         use ngt_core::cache::{Cache, Owner};
         let dir = std::env::temp_dir().join(format!("ngt-github-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1407,7 +1434,6 @@ mod opinion_tests {
             scopes: "repo".into(),
         };
         let cache = Cache::open(&dir, &owner).unwrap();
-        let text = include_str!("../tests/fixtures/pr_detail_hol_guard_3537_no_decision.json");
         for (i, edit) in edits.iter().enumerate() {
             let mut v: serde_json::Value = serde_json::from_str(text).unwrap();
             edit(&mut v["data"]["repository"]["pullRequest"]);
@@ -1416,7 +1442,7 @@ mod opinion_tests {
             let at = NOW - 60_000 + i as i64;
             cache.record_pr_detail(at, d).await.unwrap();
         }
-        let id = cache.find_pr("hashgraph-online/hol-guard".into(), 3537);
+        let id = cache.find_pr(repo.into(), number);
         let id = id.await.unwrap().unwrap();
         let view = cache.get_pr(id).await.unwrap().unwrap();
         drop(cache);
@@ -1561,6 +1587,143 @@ mod opinion_tests {
         };
         let cut = stored("sees-all-cut", &[&cut]).await;
         assert!(!MergeLine::of(&cut).sees_all);
+    }
+
+    const KYVERNO_18298: &str =
+        include_str!("../tests/fixtures/pr_detail_kyverno_18298_bot_approval.json");
+
+    /// NEX-237: kyverno/kyverno#18298 (public, read 2026-10-26). Copilot
+    /// code review approved, no person did, and GitHub's decision says
+    /// `APPROVED`. ngt keeps GitHub's decision and counts the approval as
+    /// a bot's, from the type GitHub gives the account.
+    #[test]
+    fn a_copilot_approval_is_a_bots() {
+        use ngt_core::review::Bots;
+        use ngt_proto::AuthorKind;
+        let v: serde_json::Value = serde_json::from_str(KYVERNO_18298).unwrap();
+        let data: ByNumberData = serde_json::from_value(v["data"].clone()).unwrap();
+        let d = to_record(&Host::github_com(), data.into()).unwrap().0;
+        let x = d.pr.details.as_ref().unwrap();
+        assert_eq!(x.review_decision, Some(ReviewDecision::Approved));
+        let o = x.opinions.unwrap().unwrap();
+        assert_eq!(
+            o,
+            Opinions {
+                approved: 1,
+                changes_requested: 0,
+                bots: Some(Bots {
+                    approved: 1,
+                    changes_requested: 0
+                }),
+            }
+        );
+        assert!(o.only_bots_approved());
+        let r = &d.opinions.as_ref().unwrap().reviews[0];
+        assert_eq!(
+            (r.author_login.as_deref(), r.author_kind),
+            (Some("copilot-pull-request-reviewer"), AuthorKind::Bot)
+        );
+        assert_eq!(d.pr.author_kind, AuthorKind::User);
+        let said = &d.conversation.as_ref().unwrap().comments[0];
+        assert_eq!(
+            (said.author_login.as_deref(), said.author_kind),
+            (Some("coderabbitai"), AuthorKind::Bot)
+        );
+    }
+
+    /// NEX-237: an approval by a bot alone is not "approved" in `:next`:
+    /// a clean, green PR is not ready to merge until a person approves.
+    /// The same answer with the approval by a user is.
+    #[tokio::test]
+    async fn a_bot_approval_alone_is_not_ready_to_merge() {
+        fn green(pr: &mut serde_json::Value) {
+            pr["mergeStateStatus"] = "CLEAN".into();
+            let ci = &mut pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"];
+            *ci = serde_json::json!({ "state": "SUCCESS" });
+        }
+        let at = ("kyverno/kyverno", 18298);
+        let bot = stored_from("bot-approval", KYVERNO_18298, at, &[&green]).await;
+        let d = bot.summary.details.as_ref().unwrap();
+        assert!(
+            d.opinions.unwrap().only_bots_approved(),
+            "stored and read back"
+        );
+        // GitHub's decision stays GitHub's.
+        assert_eq!(
+            d.review_now(),
+            ngt_core::review::ReviewNow::Decision(ReviewDecision::Approved)
+        );
+        assert_eq!(codes(&next(&bot)), Vec::<&str>::new());
+        let person = |pr: &mut serde_json::Value| {
+            green(pr);
+            pr["latestOpinionatedReviews"]["nodes"][0]["author"]["__typename"] = "User".into();
+        };
+        let person = stored_from("person-approval", KYVERNO_18298, at, &[&person]).await;
+        assert_eq!(codes(&next(&person)), ["ready_to_merge"]);
+        // With no decision from GitHub, ngt's own reading (NEX-168) does
+        // not count a bot's approval either: not ready, and snooze sees
+        // no approval. A person's approval counts.
+        let undecided = |pr: &mut serde_json::Value| {
+            green(pr);
+            pr["reviewDecision"] = serde_json::Value::Null;
+        };
+        let bot = stored_from("bot-undecided", KYVERNO_18298, at, &[&undecided]).await;
+        assert_eq!(codes(&next(&bot)), Vec::<&str>::new());
+        let print = ngt_core::next::fingerprint(&bot.summary);
+        assert!(print.ends_with("|-"), "{print}");
+        let person = |pr: &mut serde_json::Value| {
+            undecided(pr);
+            pr["latestOpinionatedReviews"]["nodes"][0]["author"]["__typename"] = "User".into();
+        };
+        let person = stored_from("person-undecided", KYVERNO_18298, at, &[&person]).await;
+        assert_eq!(codes(&next(&person)), ["ready_to_merge"]);
+        let print = ngt_core::next::fingerprint(&person.summary);
+        assert!(print.ends_with("|-:1:0"), "{print}");
+    }
+
+    /// NEX-237: each author's kind is the type GitHub gives, never the
+    /// login (public answers, read 2026-10-26). A deleted account is
+    /// GitHub's `ghost` user (Project-Tick/MeshMC#9); a user whose login
+    /// ends in "bot" is a user; Dependabot's PR and a triage app's comment
+    /// are bots (cli/cli#14766).
+    #[test]
+    fn authors_take_the_type_github_gives() {
+        use ngt_proto::AuthorKind::{Bot, User};
+        let read = |text: &str| {
+            let v: serde_json::Value = serde_json::from_str(text).unwrap();
+            let data: ByNumberData = serde_json::from_value(v["data"].clone()).unwrap();
+            to_record(&Host::github_com(), data.into()).unwrap().0
+        };
+        let ghost = read(include_str!(
+            "../tests/fixtures/pr_detail_meshmc_9_ghost_author.json"
+        ));
+        assert_eq!(
+            (ghost.pr.author_login.as_deref(), ghost.pr.author_kind),
+            (Some("ghost"), User)
+        );
+        let said = &ghost.conversation.as_ref().unwrap().comments;
+        let named = said
+            .iter()
+            .find(|c| c.author_login.as_deref() == Some("projecttickbot"))
+            .unwrap();
+        assert_eq!(named.author_kind, User, "a login is not a type");
+        let app = read(include_str!(
+            "../tests/fixtures/pr_detail_cli_14766_app_author.json"
+        ));
+        assert_eq!(
+            (app.pr.author_login.as_deref(), app.pr.author_kind),
+            (Some("dependabot"), Bot)
+        );
+        let said = &app.conversation.as_ref().unwrap().comments[0];
+        assert_eq!(
+            (said.author_login.as_deref(), said.author_kind),
+            (Some("cli-triage"), Bot)
+        );
+        let o = app.pr.details.as_ref().unwrap().opinions.unwrap().unwrap();
+        assert_eq!(
+            (o.approved_by_people(), o.only_bots_approved()),
+            (Some(1), false)
+        );
     }
 
     /// An answer shape from before NEX-151: not asked, not "none".

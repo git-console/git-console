@@ -887,6 +887,10 @@
                 "null"
               ]
             },
+            "author_kind": {
+              "description": "As in `pr show` (NEX-237).",
+              "type": "string"
+            },
             "ci": {
               "$ref": "#/$defs/OrUnknown"
             },
@@ -966,6 +970,7 @@
             "number",
             "title",
             "author",
+            "author_kind",
             "state",
             "draft",
             "verdict",
@@ -1341,6 +1346,23 @@
                 "null"
               ]
             },
+            "approvals_by_bots": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "approvals_by_people": {
+              "description": "Of `approvals`, those by users and by bots, as GitHub types each\naccount (NEX-237). Copilot code review can approve, and GitHub\nthen may say `approved` with no person's approval. `null`: not\nknown (`approvals` is `null`, or an author's type is not known).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "approvals_required": {
               "$ref": "#/$defs/OrUnknown8",
               "description": "`null`: no rule."
@@ -1358,6 +1380,23 @@
             },
             "changes_requested": {
               "description": "Reviewers whose latest opinion is a change request. `null`: not\nknown.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "changes_requested_by_bots": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "changes_requested_by_people": {
+              "description": "Of `changes_requested`, those by users and by bots. `null`: not\nknown.",
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -1453,6 +1492,10 @@
             "review",
             "approvals",
             "changes_requested",
+            "approvals_by_people",
+            "approvals_by_bots",
+            "changes_requested_by_people",
+            "changes_requested_by_bots",
             "ci",
             "checked_at_ms",
             "trust"
@@ -1637,14 +1680,14 @@
               "description": "The author's tie to the repo (`OWNER`, `MEMBER`, `COLLABORATOR`,\n`CONTRIBUTOR`, `NONE`, …), verbatim."
             },
             "author": {
-              "description": "`null`: the account was deleted.",
+              "description": "`null`: GitHub gave no account.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "author_kind": {
-              "description": "`user`, `bot`, or `unknown` (a deleted account).",
+              "description": "The account's type as GitHub gives it (NEX-237): `user`, `bot`,\nor `unknown` (no account given, or a type ngt does not know).\nNever read from the login. GitHub gives a deleted account as the\nuser `ghost`.",
               "type": "string"
             },
             "body": {
@@ -3378,6 +3421,10 @@
                 "null"
               ]
             },
+            "author_kind": {
+              "description": "As in `pr show` (NEX-237).",
+              "type": "string"
+            },
             "draft": {
               "type": "boolean"
             },
@@ -3465,6 +3512,7 @@
             "number",
             "title",
             "author",
+            "author_kind",
             "draft",
             "group",
             "reasons",
@@ -4045,6 +4093,23 @@
                 "null"
               ]
             },
+            "approvals_by_bots": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "approvals_by_people": {
+              "description": "As in `pr status` (NEX-237).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "areas": {
               "$ref": "#/$defs/OrUnknown3"
             },
@@ -4055,6 +4120,7 @@
               ]
             },
             "author_kind": {
+              "description": "As in `pr show` (NEX-237).",
               "type": "string"
             },
             "base": {
@@ -4065,6 +4131,22 @@
               ]
             },
             "changes_requested": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "changes_requested_by_bots": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "changes_requested_by_people": {
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -4182,6 +4264,10 @@
             "review",
             "approvals",
             "changes_requested",
+            "approvals_by_people",
+            "approvals_by_bots",
+            "changes_requested_by_people",
+            "changes_requested_by_bots",
             "mergeable",
             "size",
             "areas",
@@ -4539,6 +4625,10 @@
                 "null"
               ]
             },
+            "author_kind": {
+              "description": "As in `pr show` (NEX-237).",
+              "type": "string"
+            },
             "draft": {
               "type": "boolean"
             },
@@ -4572,6 +4662,7 @@
             "number",
             "title",
             "author",
+            "author_kind",
             "draft",
             "mergeable",
             "updated_at_ms",
@@ -4743,6 +4834,7 @@
               ]
             },
             "author_kind": {
+              "description": "As in the PR's record (NEX-237).",
               "type": "string"
             },
             "body": {
@@ -4810,6 +4902,7 @@
               ]
             },
             "author_kind": {
+              "description": "As in the PR's record (NEX-237).",
               "type": "string"
             },
             "body": {
@@ -4999,14 +5092,14 @@
         "PrShowPr": {
           "properties": {
             "author": {
-              "description": "`null`: the account was deleted.",
+              "description": "`null`: GitHub gave no account.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "author_kind": {
-              "description": "`user`, `bot`, or `unknown` (a deleted account).",
+              "description": "The account's type as GitHub gives it (NEX-237): `user`, `bot`,\nor `unknown` (no account given, or a type ngt does not know).\nNever read from the login. GitHub gives a deleted account as the\nuser `ghost`.",
               "type": "string"
             },
             "base": {
@@ -5497,6 +5590,23 @@
                 "null"
               ]
             },
+            "approvals_by_bots": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "approvals_by_people": {
+              "description": "Of `approvals`, those by users and by bots, as GitHub types each\naccount (NEX-237). Copilot code review can approve, and GitHub\nthen may say `approved` with no person's approval. `null`: not\nknown (`approvals` is `null`, or an author's type is not known).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "approvals_required": {
               "$ref": "#/$defs/OrUnknown6",
               "description": "`null`: no rule."
@@ -5514,6 +5624,23 @@
             },
             "changes_requested": {
               "description": "Reviewers whose latest opinion is a change request. `null`: not\nknown.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "changes_requested_by_bots": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "changes_requested_by_people": {
+              "description": "Of `changes_requested`, those by users and by bots. `null`: not\nknown.",
               "format": "uint64",
               "minimum": 0,
               "type": [
@@ -5609,6 +5736,10 @@
             "review",
             "approvals",
             "changes_requested",
+            "approvals_by_people",
+            "approvals_by_bots",
+            "changes_requested_by_people",
+            "changes_requested_by_bots",
             "ci",
             "checked_at_ms",
             "trust"
@@ -5949,14 +6080,14 @@
               "description": "The author's tie to the repo (`OWNER`, `MEMBER`, `COLLABORATOR`,\n`CONTRIBUTOR`, `NONE`, …), verbatim."
             },
             "author": {
-              "description": "`null`: the account was deleted.",
+              "description": "`null`: GitHub gave no account.",
               "type": [
                 "string",
                 "null"
               ]
             },
             "author_kind": {
-              "description": "`user`, `bot`, or `unknown` (a deleted account).",
+              "description": "The account's type as GitHub gives it (NEX-237): `user`, `bot`,\nor `unknown` (no account given, or a type ngt does not know).\nNever read from the login. GitHub gives a deleted account as the\nuser `ghost`.",
               "type": "string"
             },
             "body": {
@@ -7737,7 +7868,7 @@
           "description": "A review on a version.",
           "properties": {
             "author": {
-              "description": "`null`: a deleted account.",
+              "description": "`null`: GitHub gave no account.",
               "type": [
                 "string",
                 "null"

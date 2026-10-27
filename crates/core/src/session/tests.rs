@@ -792,7 +792,7 @@ fn pr(number: u64) -> PrRecord {
         title: format!("PR {number}"),
         body: format!("body {number}"),
         author_login: Some("a".into()),
-        author_is_bot: false,
+        author_kind: ngt_proto::AuthorKind::User,
         state: PrState::Open,
         is_draft: false,
         labels: vec![],
