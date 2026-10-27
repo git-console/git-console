@@ -12,7 +12,7 @@
 
 use crate::cache::{PrDetailView, PrDetailsView, PrSummary, SyncStatus};
 use crate::merge::{Blocker, QueueEntry, Verdict};
-use crate::review::ReviewNow;
+use crate::review::{Opinions, ReviewNow};
 use crate::session::Section;
 use ngt_proto::{CiState, ReviewDecision};
 
@@ -450,7 +450,9 @@ fn mark_unseen(
 /// from GitHub, the review is what reviewers said (NEX-168): an approval
 /// or a change request wakes it. No opinions, and opinions not known, keep
 /// the form of before (`-`): snoozes taken then still hold, and a read
-/// that cannot tell wakes nothing.
+/// that cannot tell wakes nothing. After a bot's opinion, GitHub's
+/// decision carries people's approvals and change requests
+/// (`APPROVED:1:0`, NEX-248).
 pub fn fingerprint(pr: &PrSummary) -> String {
     let d = pr.details.as_ref();
     format!(
@@ -464,7 +466,23 @@ pub fn fingerprint(pr: &PrSummary) -> String {
         })
         .map_or("-", |c| c.as_str()),
         match d.map_or(ReviewNow::Unknown, PrDetailsView::review_now) {
-            ReviewNow::Decision(r) => r.as_str().to_owned(),
+            // Once a bot gave an opinion, GitHub's decision can stay the
+            // same while people's change (NEX-248): a person's approval
+            // after a Copilot approval wakes the snooze. With no bot
+            // opinion, or kinds not known, the form of before.
+            ReviewNow::Decision(r) => match d.and_then(|d| d.opinions) {
+                Some(o @ Opinions { bots: Some(b), .. })
+                    if b.approved > 0 || b.changes_requested > 0 =>
+                {
+                    format!(
+                        "{}:{}:{}",
+                        r.as_str(),
+                        o.approved.saturating_sub(b.approved),
+                        o.changes_requested.saturating_sub(b.changes_requested)
+                    )
+                }
+                _ => r.as_str().to_owned(),
+            },
             // A bot's approval alone is no approval here (NEX-237).
             ReviewNow::NoDecision(o) if o.approved_counted() > 0 || o.changes_requested > 0 => {
                 format!("-:{}:{}", o.approved_counted(), o.changes_requested)
@@ -535,11 +553,19 @@ pub mod snooze {
     /// stored, its CI is "checking": that says nothing new, so it holds
     /// the snooze when head and review are the same (NEX-220 review).
     /// Waking would drop the snooze for good.
+    /// A snooze taken without people's counts after GitHub's decision
+    /// (before NEX-248, or while the kinds were not known) is compared
+    /// without them: such a snooze cannot tell who approved, and the
+    /// kinds of every row stored before NEX-237 become known at its next
+    /// read.
     pub fn holds(snoozes: &Snoozes, pr: &crate::cache::PrSummary) -> bool {
         let Some(at) = snoozes.get(&pr.id.to_string()) else {
             return false;
         };
-        let now = super::fingerprint(pr);
+        let mut now = super::fingerprint(pr);
+        if !people_counted(at) {
+            now = without_people(&now);
+        }
         if *at == now {
             return true;
         }
@@ -551,6 +577,29 @@ pub mod snooze {
             (p.next().map(str::to_owned), p.nth(1).map(str::to_owned))
         };
         checking && parts(at) == parts(&now)
+    }
+
+    /// The review part of a fingerprint, when it is GitHub's decision
+    /// (with no decision it starts with `-`).
+    fn decision(f: &str) -> Option<&str> {
+        f.splitn(3, '|').nth(2).filter(|r| !r.starts_with('-'))
+    }
+
+    /// Whether the fingerprint holds people's counts after GitHub's
+    /// decision (NEX-248).
+    fn people_counted(f: &str) -> bool {
+        decision(f).is_some_and(|r| r.contains(':'))
+    }
+
+    /// The fingerprint with GitHub's decision only.
+    fn without_people(f: &str) -> String {
+        match (
+            decision(f).and_then(|r| r.split_once(':')),
+            f.rsplit_once('|'),
+        ) {
+            (Some((d, _)), Some((head_ci, _))) => format!("{head_ci}|{d}"),
+            _ => f.to_owned(),
+        }
     }
 }
 
@@ -702,6 +751,59 @@ mod tests {
         assert!(!snooze::holds(&snoozes, &moved), "a new head wakes");
         let red = pr(1, "aaa", Some(CiState::Failure));
         assert!(!snooze::holds(&snoozes, &red), "red wakes");
+    }
+
+    /// NEX-248: GitHub says approved after a Copilot approval alone
+    /// (kyverno/kyverno#18298). A person's approval after it leaves the
+    /// decision as it is, and wakes the snooze. A snooze stored without
+    /// people's counts (before NEX-248, or kinds not known) still holds.
+    #[test]
+    fn a_person_approving_after_a_bot_wakes_a_snooze() {
+        use crate::review::Bots;
+        let approved = |people: u64, bots: Option<u64>| {
+            let mut p = pr(1, "aaa", Some(CiState::Success));
+            let d = p.details.as_mut().unwrap();
+            d.review_known = true;
+            d.review_decision = Some(ReviewDecision::Approved);
+            d.opinions = Some(Opinions {
+                approved: people + bots.unwrap_or(0),
+                changes_requested: 0,
+                bots: bots.map(|approved| Bots {
+                    approved,
+                    changes_requested: 0,
+                }),
+            });
+            p
+        };
+        let by_bot = approved(0, Some(1));
+        let snoozes: snooze::Snoozes = [(by_bot.id.to_string(), fingerprint(&by_bot))].into();
+        assert!(snooze::holds(&snoozes, &by_bot));
+        let then_a_person = approved(1, Some(1));
+        assert!(
+            !snooze::holds(&snoozes, &then_a_person),
+            "{} {}",
+            fingerprint(&by_bot),
+            fingerprint(&then_a_person)
+        );
+        let (shown, woken) = split(queue(vec![then_a_person.clone()], true), &snoozes);
+        assert_eq!(woken, [then_a_person.id.to_string()]);
+        assert!(shown.snoozed.is_empty());
+        // No bot opinion: the form of before, so old snoozes hold.
+        let by_people = approved(2, Some(0));
+        assert_eq!(fingerprint(&by_people), "aaa|success|approved");
+        // A snooze from before NEX-248, or taken while the kinds were not
+        // known, cannot tell who approved: it holds while GitHub's
+        // decision, head and CI stay.
+        let old: snooze::Snoozes = [(by_bot.id.to_string(), "aaa|success|approved".into())].into();
+        assert_eq!(fingerprint(&approved(1, None)), "aaa|success|approved");
+        assert!(snooze::holds(&old, &by_bot));
+        assert!(snooze::holds(&old, &then_a_person));
+        let mut moved = then_a_person.clone();
+        moved.details.as_mut().unwrap().head_sha = Some("bbb".into());
+        assert!(!snooze::holds(&old, &moved), "a new head still wakes");
+        let mut asked = by_bot.clone();
+        asked.details.as_mut().unwrap().review_decision = Some(ReviewDecision::ChangesRequested);
+        assert!(!snooze::holds(&old, &asked), "a new decision still wakes");
     }
 
     /// NEX-140: a search that read every page, where an organization hid

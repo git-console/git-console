@@ -87,6 +87,16 @@ impl PrDetailsView {
         }
     }
 
+    /// GitHub says approved, and every approval is a bot's (NEX-248):
+    /// kyverno/kyverno#18298 was approved by Copilot alone. `false` when
+    /// the kinds are not known. With no decision, ngt never calls a bot's
+    /// approval alone "approved" (NEX-237).
+    pub fn approved_by_bots_alone(&self) -> bool {
+        use crate::review::ReviewNow;
+        self.review_now() == ReviewNow::Decision(ReviewDecision::Approved)
+            && self.opinions.is_some_and(|o| o.only_bots_approved())
+    }
+
     /// The head's CI as of `now_ms` (NEX-75): no checks on a head older
     /// than the repo keeps CI history is unknown, not "none".
     /// Workflows that wait for approval make "passing" or "no checks"

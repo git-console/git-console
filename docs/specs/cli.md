@@ -360,7 +360,12 @@ stored, the rest of its batch is read, and nothing stops.
 
 Snooze compares CI at its stored read time, including waiting workflows.
 A new waiting-workflow result can wake a PR even if the host rollup stays
-successful. Time passing alone does not wake it.
+successful. Time passing alone does not wake it. After a bot gave an
+opinion, snooze also compares people's approvals and change requests:
+a person who approves after a Copilot approval wakes the PR, though
+GitHub's decision stays `APPROVED` (NEX-248). A snooze taken before,
+or while ngt did not know which reviewers are bots, compares GitHub's
+decision only.
 
 ## Agents (NEX-62)
 

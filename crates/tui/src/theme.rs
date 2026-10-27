@@ -41,6 +41,8 @@ pub struct Icons {
     pub expected: &'static str,
     /// Reviewers approved, but GitHub gives no review decision (NEX-151).
     pub approved: &'static str,
+    /// After GitHub's approved, when every approval is a bot's (NEX-248).
+    pub by_bots: &'static str,
     /// The PR's head conflicts with its base (NEX-160).
     pub conflict: &'static str,
     /// Before the lines a PR removes (NEX-160).
@@ -81,6 +83,7 @@ impl Icons {
             pending: "◉",
             expected: "◦",
             approved: "☑",
+            by_bots: "ᵇ",
             conflict: "↯",
             minus: "−",
             none: "-",
@@ -114,6 +117,8 @@ impl Icons {
                 pending: "*",
                 expected: "o",
                 approved: "a",
+                // Not `*`: that is CI running in this set.
+                by_bots: "b",
                 conflict: "X",
                 minus: "-",
                 none: "-",
@@ -420,6 +425,7 @@ mod tests {
                 i.pending,
                 i.expected,
                 i.approved,
+                i.by_bots,
                 i.conflict,
                 i.minus,
                 i.none,
@@ -651,6 +657,7 @@ mod tests {
                 i.pending,
                 i.expected,
                 i.approved,
+                i.by_bots,
                 i.conflict,
                 i.minus,
                 i.none,

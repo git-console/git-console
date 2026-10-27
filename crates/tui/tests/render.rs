@@ -9272,11 +9272,38 @@ mod opinions {
                         }),
                     }),
                 ),
+                // NEX-248: GitHub says approved; who approved decides the
+                // bot mark. Unknown kinds are not "bots alone".
+                approved(7, "Approved by a bot alone", 0, Some(1)),
+                approved(8, "Approved by a person and a bot", 1, Some(1)),
+                approved(9, "Approved, kinds not known", 0, None),
             ],
         }
     }
 
-    /// The review glyph of each row, by PR number.
+    /// A row GitHub calls approved, with `people` approvals by users and
+    /// `bots` by bots (`None`: kinds not known, one approval).
+    fn approved(number: u64, title: &str, people: u64, bots: Option<u64>) -> PrSummary {
+        let mut p = pr(
+            "org/api-gateway",
+            number,
+            title,
+            Some("mkoenig"),
+            HOUR,
+            Some((Some(CiState::Success), Some(ReviewDecision::Approved))),
+        );
+        p.details.as_mut().unwrap().opinions = Some(Opinions {
+            approved: people + bots.unwrap_or(1),
+            changes_requested: 0,
+            bots: bots.map(|approved| ngt_core::review::Bots {
+                approved,
+                changes_requested: 0,
+            }),
+        });
+        p
+    }
+
+    /// The review glyph and mark of each row, by PR number.
     fn glyphs(screen: &str) -> Vec<(u64, String)> {
         screen
             .lines()
@@ -9289,8 +9316,8 @@ mod opinions {
                     .next()?
                     .parse()
                     .ok()?;
-                let glyph = l.chars().nth(3)?.to_string();
-                Some((n, glyph))
+                let glyph: String = l.chars().skip(3).take(2).collect();
+                Some((n, glyph.trim_end().to_owned()))
             })
             .collect()
     }
@@ -9309,10 +9336,25 @@ mod opinions {
                 (4, "-".to_owned()),
                 (5, "?".to_owned()),
                 (6, "-".to_owned()),
+                (7, "✓ᵇ".to_owned()),
+                (8, "✓".to_owned()),
+                (9, "✓".to_owned()),
             ],
             "{screen}"
         );
         insta::assert_snapshot!(screen);
+    }
+
+    /// NEX-248: the bot mark has its own colour; the ✓ keeps GitHub's.
+    #[test]
+    fn list_bot_mark_painted() {
+        let h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(states());
+        let painted = super::diff_view::painted(&h, 80, 13);
+        let lines: Vec<&str> = painted.lines().collect();
+        let row = lines.iter().position(|l| l.contains("#7")).unwrap();
+        let colours: Vec<char> = lines[row + 1].chars().collect();
+        assert_eq!((colours[3], colours[4]), ('g', 'm'), "{painted}");
+        insta::assert_snapshot!(painted);
     }
 
     #[test]
@@ -9330,6 +9372,15 @@ mod opinions {
         let mut g = glyphs(&screen);
         g.sort();
         assert_eq!(g[1], (2, "a".to_owned()), "{screen}");
+        assert_eq!(
+            g[6..],
+            [
+                (7, "+b".to_owned()),
+                (8, "+".to_owned()),
+                (9, "+".to_owned())
+            ],
+            "{screen}"
+        );
         insta::assert_snapshot!(screen);
     }
 
@@ -9681,7 +9732,8 @@ mod size_and_conflicts {
                     .next()?
                     .parse()
                     .ok()?;
-                Some((n, l.chars().nth(5)?.to_string()))
+                // After the review column's two cells (NEX-248).
+                Some((n, l.chars().nth(6)?.to_string()))
             })
             .collect()
     }

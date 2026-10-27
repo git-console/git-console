@@ -248,6 +248,11 @@ fn symbols(t: &Theme) -> Vec<(String, &'static str)> {
         (i.expected.into(), "expected, or review required"),
         // NEX-151: GitHub's decision is empty, but reviewers approved.
         (i.approved.into(), "approved, but GitHub gives no decision"),
+        // NEX-248: GitHub's approved, from bots alone.
+        (
+            format!("{}{}", i.ok, i.by_bots),
+            "approved, but every approval is a bot's",
+        ),
         (i.none.into(), "none: the host reported none"),
         // CI history the host may have deleted is unknown too (NEX-75).
         (
@@ -261,7 +266,7 @@ fn symbols(t: &Theme) -> Vec<(String, &'static str)> {
         (i.changed.into(), "changed since you viewed it"),
         // NEX-242: as GitHub's banner for hidden or bidirectional text.
         (i.hidden.into(), "code hides characters (diff, threads)"),
-        ("C R M".into(), "list columns: CI, Review, conflicts"),
+        ("C R  M".into(), "list columns: CI, Review, conflicts"),
         (format!("+12 {}3", i.minus), "lines added and removed"),
         ("[draft]".into(), "a draft PR"),
         ("[conflict]".into(), "conflicts with the base branch"),

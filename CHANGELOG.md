@@ -280,6 +280,15 @@ tool copies the matching section into the GitHub release notes.
   `since:7d`, alone or with terms (NEX-159).
 
 ### Changed
+- The list marks an approval by bots alone (NEX-248). When GitHub says
+  approved but every approval is a bot's, the review column shows `✓ᵇ`
+  (`+b` with `icons = "ascii"`): GitHub said "approved" with only a
+  Copilot approval (kyverno/kyverno#18298). The `✓` stays GitHub's
+  verdict; with the kinds not known there is no mark. The review column
+  is one cell wider, and the `?` help explains the mark. A snoozed PR
+  in `:next` comes back when a person approves or asks for changes
+  after a bot, though GitHub's decision stays the same. Snoozes taken
+  before still hold.
 - Pickers and menus open again on the row you last chose (NEX-246): the
   diff's `f` file picker (also in the same PR's diff opened again in the
   same run), the list's `f` facets, the PR view's `t` outline, the

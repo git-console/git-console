@@ -1063,9 +1063,10 @@ const AREA_FROM: usize = 220;
 const AREA_CELLS: usize = 18;
 
 impl Columns {
-    /// Lead space and the glyphs, each with a space after it.
+    /// Lead space and the glyphs, each with a space after it. The review
+    /// column has two cells: its glyph and the bot mark (NEX-248).
     fn lead(&self) -> usize {
-        if self.conflict { 7 } else { 5 }
+        if self.conflict { 8 } else { 6 }
     }
 
     /// Every cell but the title's.
@@ -1107,7 +1108,7 @@ fn columns(total: u16, one_repo: bool) -> Columns {
         title: 0,
         author: if wide { 16 } else { 10 },
         labels: match (full, wide) {
-            (true, _) => 24,
+            (true, _) => 23, // the title keeps 80 at 200 (NEX-248)
             (false, true) => 16,
             (false, false) => 0,
         },
@@ -1490,7 +1491,7 @@ impl Component for PrListView {
             .filter(|name| on_screen.all(|p| p.pr_ref.full_name == **name));
         let c = columns(body.width, one_repo.is_some());
         let ell = t.icons.ellipsis;
-        let mut header = String::from(if c.conflict { " C R M " } else { " C R " });
+        let mut header = String::from(if c.conflict { " C R  M " } else { " C R  " });
         if c.repo > 0 {
             header.push_str(&fit("REPO", c.repo, ell));
             header.push(' ');
@@ -1643,11 +1644,22 @@ fn row(
             .as_ref()
             .map_or(ngt_core::review::ReviewNow::Unknown, |d| d.review_now()),
     );
+    // NEX-248: GitHub's approved stays; a mark says no person approved.
+    let (by, by_style) = if pr
+        .details
+        .as_ref()
+        .is_some_and(|d| d.approved_by_bots_alone())
+    {
+        (t.icons.by_bots, t.notable)
+    } else {
+        (" ", Style::new())
+    };
     let mut spans = vec![
         Span::raw(" "),
         Span::styled(ci, ci_style),
         Span::raw(" "),
         Span::styled(rv, rv_style),
+        Span::styled(by, by_style),
         Span::raw(" "),
     ];
     // NEX-160: GitHub's `mergeable` for the head. Only a conflict gets a
@@ -1818,7 +1830,7 @@ mod tests {
         let c80 = columns(80, false);
         assert_eq!(
             (c80.repo, c80.author, c80.title, c80.labels, c80.size),
-            (14, 10, 36, 0, 0)
+            (14, 10, 35, 0, 0)
         );
         assert!(!c80.conflict);
         assert!(columns(200, false).labels > 0);
@@ -1839,7 +1851,7 @@ mod tests {
         }
         assert!(columns(260, false).labels > columns(200, false).labels);
         let narrow = columns(80, true);
-        assert_eq!((narrow.repo, narrow.title), (0, 51));
+        assert_eq!((narrow.repo, narrow.title), (0, 50));
         assert_eq!(columns(200, true).repo, 28, "wide lists keep the repo");
     }
 

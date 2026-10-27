@@ -1,0 +1,26 @@
+---
+source: crates/tui/tests/render.rs
+expression: painted
+---
+ ngt   <enter> open  <:> command  <?> help +13  <q> quit          synced 1m ago
+ [1 Needs my review (9)]  2  3  4  ── sort: updated ▾ ──────────────────────────
+ C R       # TITLE in org/api-gateway                           AUTHOR      UPD
+ ✓ ✓      #1 GitHub says approved                               mkoenig      1h
+.g.g
+ ✓ ☑      #2 Approved, no decision                              mkoenig      1h
+.g.g
+ ✓ ✗      #3 Changes requested, no decision                     mkoenig      1h
+.g.r
+ ✓ -      #4 Nobody said anything                               mkoenig      1h
+.g
+ ✓ ?      #5 Not read yet                                       mkoenig      1h
+.g
+ ✓ -      #6 Approved by a bot only, no decision                mkoenig      1h
+.g
+ ✓ ✓ᵇ     #7 Approved by a bot alone                            mkoenig      1h
+.g.gm
+ ✓ ✓      #8 Approved by a person and a bot                     mkoenig      1h
+.g.g
+ ✓ ✓      #9 Approved, kinds not known                          mkoenig      1h
+.g.g
+ 9 PRs                                                        torben@github.com

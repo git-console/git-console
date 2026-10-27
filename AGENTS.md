@@ -1104,6 +1104,13 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   another column: write `x IS NULL OR (…)`, since `NULL AND false` is
   false. A JSON array built by a subquery loses its JSON type: wrap it
   in `json(…)` before `json_set`.
+- A snooze fingerprint keeps its old form unless the new fact is there
+  (NEX-248: people's counts follow GitHub's decision only after a bot's
+  opinion), and `snooze::holds` compares a snooze stored without a part
+  without it. Kinds stored before NEX-237 become known at the next
+  read: a new part in every fingerprint would wake those snoozes.
+  A list column one cell wider moves every list snapshot; the
+  `glyphs` and `marks` helpers in `render.rs` read cells by position.
 - Diff colours (NEX-155): code never takes `syntax::DIFF_COLOURS` (red
   and green mark lines, cyan the hunk header). Core changes the `ansi`
   theme when it loads; a new theme rule passes through `code_colour`.
