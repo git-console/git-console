@@ -1258,6 +1258,24 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   refusal names only the tool's own arguments (`too_large_remediation`,
   NEX-228). `xray pr` cursors bind to the head, the last oid printed and the
   detail's read time: positions shift under one head after a retarget.
+- Line diffs between two blobs (NEX-233): `similar`'s Myers breaks
+  ties unlike git's xdiff. `xray::version_diff::unified` moves the runs
+  as git's `xdl_change_compact` does (indent heuristic too), but on
+  larger edits hunks and counts can still differ from `git diff` (they
+  equal `git diff --minimal`; review of #283: 8 of 14 real pairs
+  equal, table.rs +365 −283 against +366 −284). Where GitHub has a
+  patch (a plain push), show GitHub's patch and counts; never two
+  numbers for one file. Syntax colour of two 512 KB files takes about
+  3.5 s: send the rows first, the colours after. `record_blobs` stores
+  only blobs a stored PR diff names, and `record_version_compare`
+  replaces a stored compare only with a newer fetch: a test that stores
+  twice must move `fetched_at_ms`.
+- GraphQL `object(expression: "<commit oid>:<path>")` answers `null`
+  for some paths that exist (git/git `ci`, `t/t3900/ISO8859-1.txt`);
+  `"<commit oid>^{tree}:<path>"` finds them. A blob's `text` is lossy
+  for other encodings with `isBinary: false`: compare its UTF-8 length
+  with `byteSize`. A submodule has no object: look for a `commit` entry
+  in its directory.
 - `serde_json::Value`'s `Display` ignores width and alignment:
   `format!("{:>3}", v["n"])` does not pad. Take the number out first.
 - A REST compare's page 2 (`compare/{a}...{b}?per_page=1&page=2`)

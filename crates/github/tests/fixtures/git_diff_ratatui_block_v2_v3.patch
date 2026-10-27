@@ -1,0 +1,56 @@
+diff --git a/ratatui-widgets/src/block.rs b/ratatui-widgets/src/block.rs
+index 499ba0b..a6cc9e1 100644
+--- a/ratatui-widgets/src/block.rs
++++ b/ratatui-widgets/src/block.rs
+@@ -294,13 +294,26 @@ impl<'a> Block<'a> {
+         block
+     }
+ 
+-    /// Creates a new block with [Clear] rendered first.
++    /// Clears the area to allow overdrawing with [Clear] before rendering.
+     ///
+     /// ```
+     /// use ratatui::widgets::Block;
+     ///
+     /// let block = Block::bordered().clear_first();
+     /// ```
++    ///
++    /// When rendered, it is equivalent to:
++    /// ```
++    /// use ratatui::Frame;
++    /// use ratatui::layout::Rect;
++    /// use ratatui::widgets::{Block, Clear};
++    ///
++    /// fn draw_block_on_clear(f: &mut Frame, area: Rect) {
++    ///     let block = Block::bordered();
++    ///     f.render_widget(Clear, area);
++    ///     f.render_widget(block, area);
++    /// }
++    /// ```
+     #[must_use = "method moves the value of self and returns the modified value"]
+     pub const fn clear_first(mut self) -> Self {
+         self.clear_first = true;
+@@ -797,20 +810,16 @@ impl Widget for &Block<'_> {
+         if area.is_empty() {
+             return;
+         }
++        if self.clear_first {
++            Clear.render(area, buf);
++        }
+         buf.set_style(area, self.style);
+-        self.render_clear(area, buf);
+         self.render_borders(area, buf);
+         self.render_titles(area, buf);
+     }
+ }
+ 
+ impl Block<'_> {
+-    fn render_clear(&self, area: Rect, buf: &mut Buffer) {
+-        if self.clear_first {
+-            Clear.render(area, buf);
+-        }
+-    }
+-
+     fn render_borders(&self, area: Rect, buf: &mut Buffer) {
+         self.render_sides(area, buf);
+         self.render_corners(area, buf);

@@ -419,6 +419,9 @@ impl Sent {
             | Command::CommitFiles { .. }
             | Command::Context { .. }
             | Command::Next { sync: true } => Self::Kept,
+            // A versions diff (NEX-233) is its view's read: the view asks
+            // again through `reopen` when it is lost.
+            Command::VersionDiff { .. } => Self::Read,
             _ => Self::Read,
         }
     }

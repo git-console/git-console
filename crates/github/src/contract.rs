@@ -436,6 +436,49 @@ fn cases() -> Vec<Case> {
                 Replay::Graphql(q, v)
             },
         },
+        // NEX-233 part 3: a version's file, the older side by its path at
+        // a commit (cli/cli#14781's cache.go), the newer by its oid.
+        Case {
+            fixtures: &["blobs_at_cli_cache_go.json"],
+            replay: Replay::Graphql(
+                crate::blobs::at_query(2),
+                json!({ "owner": "cli", "name": "cli",
+                        "e0": "2fc237757b18c4ad69e8068693614feceaf2cd58^{tree}:internal/globalflags/cache.go",
+                        "e1": "837cb98007bf8d9031a51579a54d2f0211f12409" }),
+            ),
+        },
+        // Both sides by oid, with their sizes (ratatui#1997 block.rs v2
+        // and v3).
+        Case {
+            fixtures: &["blobs_at_ratatui_block.json"],
+            replay: Replay::Graphql(
+                crate::blobs::at_query(2),
+                json!({ "owner": "ratatui", "name": "ratatui",
+                        "e0": "499ba0b5a86918d54696fac10d334393db4480a7",
+                        "e1": "a6cc9e1ba749ef22b78da7707c33e534c470b34e" }),
+            ),
+        },
+        // A Latin-1 file (GitHub sends changed text: 15 bytes, 24 of
+        // text) and a submodule (`null`), and the root tree that names
+        // the submodule as a `commit` entry (git/git at v2.50.0).
+        Case {
+            fixtures: &["blobs_at_git_latin1_submodule.json"],
+            replay: Replay::Graphql(
+                crate::blobs::at_query(2),
+                json!({ "owner": "git", "name": "git",
+                        "e0": "16bd9f20a403117f2e0d9bcda6c6e621d3763e77^{tree}:t/t3900/ISO8859-1.txt",
+                        "e1": "16bd9f20a403117f2e0d9bcda6c6e621d3763e77^{tree}:sha1collisiondetection" }),
+            ),
+        },
+        Case {
+            fixtures: &["blobs_at_entries_git.json"],
+            replay: Replay::Graphql(
+                crate::blobs::entries_query(2),
+                json!({ "owner": "git", "name": "git",
+                        "e0": "16bd9f20a403117f2e0d9bcda6c6e621d3763e77^{tree}:",
+                        "e1": "16bd9f20a403117f2e0d9bcda6c6e621d3763e77^{tree}:ci" }),
+            ),
+        },
         Case {
             fixtures: &["blobs_cli.json"],
             replay: Replay::Graphql(blob_query, blob_vars),

@@ -173,6 +173,17 @@ Controls:
   compare paths are built from the repo's numeric ID and checked oids
   (`crates/github/src/compare.rs`). `o` opens a two-dot compare that
   `web::url` builds from two checked oids.
+  The line diff between two versions (NEX-233, part 3) adds the text of
+  both versions of a file: code, drawn through the diff view's own
+  cleaning and hidden-character marks, as a PR's diff is; a plain
+  push's GitHub patch too. A side without an oid is read by an
+  expression `<oid>^{tree}:<path>`, and a side GitHub has no blob for is
+  looked up in its directory (`<oid>^{tree}:<dir>`, to tell a
+  submodule): the oid is checked, and the path (host text) goes only in
+  a GraphQL variable, never in a query, a REST path or a URL
+  (`crates/github/src/blobs.rs`). The plain push's patch comes from the
+  compare part 2 reads, by numeric repo ID and checked oids. The view
+  offers no write: it is not the PR's diff.
 
 Limits: `clean` keeps look-alike letters; they cannot start an escape
 sequence. A copied title is still host text. Hidden characters in host
@@ -394,6 +405,9 @@ Controls:
   its line counting reads at most 20 MB of blob text a run (a blob
   GitHub cut counts as 512 KB), blobs of at most about 512 KB, and gives
   up a pair after 1 s of diffing (`crates/core/src/xray/compare.rs`).
+  A line diff between two versions reads two blobs of at most about
+  512 KB and gives up after 3 s of diffing
+  (`crates/core/src/xray/version_diff.rs`).
 - Job logs: only the last 4 MiB, by `Range` (`LOG_WINDOW`). `ci
   failures`, `pr threads`, `pr show` and `agent-context` print 32 KB by
   default (`crates/core/src/failures.rs:17`, `threads.rs:14`); a section

@@ -287,6 +287,37 @@ async fn pushed_files(
     Ok((files, complete))
 }
 
+/// GitHub's patch of `path` in `a...b` and its counts (NEX-233, a plain
+/// push), from page 1 of the compare: the request part 2 lists the files
+/// with. `None` when GitHub sends no patch for it or does not list it.
+pub async fn pushed_patch(
+    client: &Client,
+    repo_db_id: u64,
+    a: &str,
+    b: &str,
+    path: &str,
+) -> Result<Option<ngt_core::xray::version_diff::FilePatch>> {
+    if !is_oid(a) || !is_oid(b) || a == b {
+        return Err(Error::Internal("a compare needs two object IDs".into()));
+    }
+    let (c, _) = client
+        .rest_get::<RestCompare>(&format!(
+            "/repositories/{repo_db_id}/compare/{a}...{b}?per_page=1"
+        ))
+        .await?;
+    let listed = c.files.ok_or_else(|| bad(client, "file list"))?;
+    Ok(listed
+        .into_iter()
+        .find(|f| f.filename == path)
+        .and_then(|f| {
+            Some(ngt_core::xray::version_diff::FilePatch {
+                patch: f.patch?,
+                additions: f.additions,
+                deletions: f.deletions,
+            })
+        }))
+}
+
 /// GitHub's counts of a file, when it gave them. A binary, and a diff
 /// too large to show, come with no patch and 0 added, 0 removed (live on
 /// microsoft/vscode d412f89: PNGs): that is no count, never "no change".

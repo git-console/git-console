@@ -6,8 +6,12 @@
 //! rebase (the merge bases differ) the files show without line counts:
 //! never numbers that mix the PR's work with the base's. When ngt counts
 //! the lines itself (a rewritten history), the rows say "counting" until
-//! the session's background steps arrive. The line diff of a file comes
-//! in part 3: Enter says so.
+//! the session's background steps arrive.
+//!
+//! Part 3: Enter on a file opens its line diff between the two versions
+//! (`DiffView::versions`) when they share a merge base. After a rebase
+//! that diff would mix the new base's changes into the PR's, so Enter
+//! says the line diff is not shown yet, as the counts are not.
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -504,6 +508,35 @@ impl CompareView {
         }
     }
 
+    /// Enter on file `i`: its line diff between the two versions, when
+    /// they share a merge base. Else why there is none.
+    fn open_lines(&mut self, i: usize) -> Action {
+        let Some(c) = &self.compare else {
+            return Action::Consumed;
+        };
+        let f = &c.files[i];
+        let why = match c.how {
+            _ if f.dir => Some("a whole directory: open its files on GitHub (o)"),
+            How::NewBase => Some("base moved: the line diff is not shown yet"),
+            How::BaseNotKnown => Some("base not known: the line diff is not shown"),
+            How::Pushed | How::Rewritten => None,
+        };
+        if let Some(why) = why {
+            self.message = Some(Message::info(why));
+            return Action::Consumed;
+        }
+        Action::Push(Box::new(super::diff::DiffView::versions(
+            self.pr.clone(),
+            super::diff::Versions {
+                a: self.a.head.clone(),
+                a_label: self.a.label.clone(),
+                b: self.b.head.clone(),
+                b_label: self.b.label.clone(),
+                path: f.path.clone(),
+            },
+        )))
+    }
+
     /// The page `o` opens: the change between the two heads (two dots).
     fn page(&self) -> Page {
         Page::Range {
@@ -625,9 +658,7 @@ impl Component for CompareView {
             (ENDS, _) => self.sel = last,
             (ENTER, _) => match self.rows.get(self.sel) {
                 Some(Row::Base) => self.fold_base(!self.base_open),
-                Some(Row::File(_) | Row::BaseFile(_)) => {
-                    self.message = Some(Message::info("the line diff between versions comes next"));
-                }
+                Some(&Row::File(i) | &Row::BaseFile(i)) => return self.open_lines(i),
                 None => {}
             },
             (FOLD, KeyCode::Char('l') | KeyCode::Right) => self.fold_base(true),

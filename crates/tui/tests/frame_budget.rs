@@ -1052,6 +1052,155 @@ fn a_whole_file_around_its_hunks_repaints_within_budget() {
     );
 }
 
+/// NEX-233: a versions diff of two 512 KB files (GitHub's cap on blob
+/// text) with a change every 10 lines, and one of a 4 MiB minified line
+/// (beyond the cap, so the view never meets more). Built as the session
+/// builds it, off the UI loop; the arrival and each key fit one frame.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_versions_diff_of_large_blobs_repaints_within_budget() {
+    let _serial = serial();
+    use ngt_core::diff::{Blob, FileStatus};
+    use ngt_core::session::Update;
+    use ngt_core::xray::compare::{CompareFile, Lines};
+    use ngt_core::xray::version_diff::{Text, build};
+    use ngt_tui::components::diff::{DiffView, Versions};
+    let line = |n: usize, v: &str| format!("    let value_{n} = compute(input, {n}){v}; // code\n");
+    let mut old = String::new();
+    let mut new = String::new();
+    let mut n = 0;
+    while old.len() < 512 * 1024 - 100 {
+        old.push_str(&line(n, ""));
+        new.push_str(&line(n, if n % 10 == 0 { " + 1" } else { "" }));
+        n += 1;
+    }
+    let long = format!("✓{}", "x".repeat(4 * 1024 * 1024));
+    let cases = [
+        ("versions diff, 512 KB files", "src/big.rs", old, new),
+        (
+            "versions diff, 4 MiB line",
+            "dist/bundle.js",
+            format!("{long}\n"),
+            format!("{long}y\n"),
+        ),
+    ];
+    for (what, path, old, new) in cases {
+        let f = CompareFile {
+            path: path.into(),
+            previous_path: None,
+            status: FileStatus::Modified,
+            dir: false,
+            a_blob: Some("1".repeat(40)),
+            b_blob: Some("2".repeat(40)),
+            lines: Lines::NotCounted,
+            from_base: None,
+        };
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        let start = Instant::now();
+        let (diff, job) = build(
+            &f,
+            &a,
+            &b,
+            &Text::Blob(Blob::Text(old)),
+            &Text::Blob(Blob::Text(new)),
+            None,
+            0,
+            Duration::from_secs(30),
+        );
+        eprintln!(
+            "{what}: {} rows, built by the worker in {:?}",
+            diff.rows.rows.len(),
+            start.elapsed()
+        );
+        let (mut app, mut term) = queue::app_with_full_list();
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        app.handle_action(ngt_tui::action::Action::Push(Box::new(DiffView::versions(
+            queue::pr(0),
+            Versions {
+                a: a.clone(),
+                a_label: "v2".into(),
+                b: b.clone(),
+                b_label: "v3".into(),
+                path: path.into(),
+            },
+        ))));
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        let start = Instant::now();
+        app.update(&Update::VersionDiff {
+            id: queue::pr(0).id,
+            a: a.clone(),
+            b: b.clone(),
+            path: path.into(),
+            diff: std::sync::Arc::new(diff),
+        });
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        let arrival = start.elapsed();
+        eprintln!("{what}: arrival {arrival:?}");
+        assert!(arrival < BUDGET, "arrival {arrival:?} ≥ {BUDGET:?}");
+        // The colours come after, from the colour worker.
+        let start = Instant::now();
+        let colours = job.unwrap().run();
+        eprintln!("{what}: coloured by the worker in {:?}", start.elapsed());
+        // The Rust file takes colour; the 4 MiB line is past syntax
+        // colour's line limit and stays plain.
+        assert_eq!(colours.painted.is_some(), path.ends_with(".rs"), "{what}");
+        let colour_cells = |app: &ngt_tui::app::App| {
+            let mut t =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+            t.draw(|f| app.render(f)).unwrap();
+            t.backend()
+                .buffer()
+                .content()
+                .iter()
+                .map(|c| c.fg)
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+        };
+        let before = colour_cells(&app);
+        let start = Instant::now();
+        app.update(&Update::VersionColours {
+            id: queue::pr(0).id,
+            a: "a".repeat(40),
+            b: "b".repeat(40),
+            path: path.into(),
+            colours: std::sync::Arc::new(colours),
+        });
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        let arrival = start.elapsed();
+        eprintln!("{what}: colours arrival {arrival:?}");
+        assert!(arrival < BUDGET, "colours arrival {arrival:?} ≥ {BUDGET:?}");
+        if path.ends_with(".rs") {
+            assert!(colour_cells(&app) > before, "{what}: the colours show");
+        }
+        let key = |c| KeyEvent::from(KeyCode::Char(c));
+        let keys = [
+            key('j'),
+            key(']'),
+            KeyEvent::from(KeyCode::PageDown),
+            key('l'),
+            key('G'),
+            key('g'),
+            key('E'),
+            key('w'),
+            key('s'),
+        ];
+        let times = (0..300)
+            .map(|i| {
+                let start = Instant::now();
+                app.handle_key(keys[i % keys.len()]);
+                draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+                start.elapsed()
+            })
+            .collect();
+        within_budget(what, times);
+        let mut check =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+        check.draw(|f| app.render(f)).unwrap();
+        let screen = check.backend().to_string();
+        assert!(screen.contains("v2..v3"), "{screen}");
+    }
+}
+
 /// NEX-146: the `f` file picker at GitHub's limit of 3,000 files. Each
 /// typed char, Backspace and Down fit one frame; only the rows that show
 /// are built.

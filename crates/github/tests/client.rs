@@ -4927,6 +4927,439 @@ mod xray {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // NEX-233 part 3: the line diff of one file between two versions.
+    const BLOCK: &str = "ratatui-widgets/src/block.rs";
+    const BLOCK_V2: &str = "499ba0b5a86918d54696fac10d334393db4480a7";
+    const BLOCK_V3: &str = "a6cc9e1ba749ef22b78da7707c33e534c470b34e";
+    const CLI_A: &str = "2fc237757b18c4ad69e8068693614feceaf2cd58";
+    const CLI_GO: &str = "internal/globalflags/cache.go";
+    const CLI_GO_B: &str = "837cb98007bf8d9031a51579a54d2f0211f12409";
+
+    /// One file compared, as part 2 stores it.
+    fn one_file(
+        how: ngt_core::xray::compare::How,
+        a: &str,
+        b: &str,
+        f: ngt_core::xray::compare::CompareFile,
+    ) -> ngt_core::xray::compare::Compare {
+        ngt_core::xray::compare::Compare {
+            a: a.into(),
+            b: b.into(),
+            base_oid: BASE.into(),
+            a_base: Some(MB_OLD.into()),
+            b_base: Some(MB_OLD.into()),
+            how,
+            files: vec![f],
+            complete: true,
+            fetched_at_ms: clock(),
+        }
+    }
+
+    fn compared(
+        path: &str,
+        a_blob: Option<&str>,
+        b_blob: Option<&str>,
+        lines: ngt_core::xray::compare::Lines,
+    ) -> ngt_core::xray::compare::CompareFile {
+        ngt_core::xray::compare::CompareFile {
+            path: path.into(),
+            previous_path: None,
+            status: ngt_core::diff::FileStatus::Modified,
+            dir: false,
+            a_blob: a_blob.map(String::from),
+            b_blob: b_blob.map(String::from),
+            lines,
+            from_base: None,
+        }
+    }
+
+    fn fixture_text(name: &str) -> String {
+        std::fs::read_to_string(format!(
+            "{}/tests/fixtures/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap()
+    }
+
+    /// ratatui#1997 v2 → v3 (an amend): the two real blobs of block.rs
+    /// give `git diff`'s hunks exactly (`git diff --no-index` of the two
+    /// blobs, kept as a fixture) and the compare's counts, +17 −8.
+    #[test]
+    fn two_real_blobs_give_git_diffs_hunks() {
+        use ngt_core::xray::version_diff::unified;
+        let blobs = fixture("compare_blobs_ratatui_block.json");
+        let text = |k: &str| {
+            blobs["data"]["repository"][k]["text"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let (old, new) = (text("b0"), text("b1"));
+        let long = Duration::from_secs(30);
+        let u = unified(&old, &new, long).unwrap();
+        assert_eq!((u.additions, u.deletions), (17, 8));
+        assert_eq!(
+            Some((u.additions, u.deletions)),
+            ngt_core::xray::compare::count_lines(&old, &new, long),
+            "the numbers the compare stores"
+        );
+        // git's text after the second `@@` is its guess of the function
+        // around a hunk; ngt writes none.
+        let git: Vec<String> = fixture_text("git_diff_ratatui_block_v2_v3.patch")
+            .lines()
+            .skip_while(|l| !l.starts_with("@@"))
+            .map(|l| match l.strip_prefix("@@ ") {
+                Some(rest) => format!("@@ {} @@", rest.split(" @@").next().unwrap()),
+                None => l.to_owned(),
+            })
+            .collect();
+        assert_eq!(u.patch, git.join("\n"));
+    }
+
+    /// cli/cli#14781, a plain push: GitHub's compare patch of cache.go
+    /// and the diff of its two real blobs (read through `blobs_at`) give
+    /// the same lines and counts (+4 −19): either path shows one diff.
+    #[test]
+    fn a_github_patch_and_the_blobs_give_the_same_diff() {
+        use ngt_core::diff::{Hunk, LineKind, parse_patch};
+        let compare = fixture("compare_files_cli_14781.json");
+        let f = compare["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["filename"] == CLI_GO)
+            .unwrap();
+        let github = parse_patch(f["patch"].as_str().unwrap()).unwrap();
+        let blobs = fixture("blobs_at_cli_cache_go.json");
+        let text = |k: &str| {
+            blobs["data"]["repository"][k]["text"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let u = ngt_core::xray::version_diff::unified(
+            &text("b0"),
+            &text("b1"),
+            Duration::from_secs(30),
+        )
+        .unwrap();
+        assert_eq!((u.additions, u.deletions), (4, 19));
+        let lines = |hunks: &[Hunk]| -> Vec<(LineKind, Option<u32>, Option<u32>, String)> {
+            hunks
+                .iter()
+                .flat_map(|h| &h.lines)
+                .map(|l| (l.kind, l.old, l.new, l.text.clone()))
+                .collect()
+        };
+        assert_eq!(lines(&parse_patch(&u.patch).unwrap()), lines(&github));
+    }
+
+    /// The stored v2 → v3 compare: Enter on block.rs reads both blobs by
+    /// oid in one query and builds the diff, +17 −8, with syntax colour
+    /// and the newer text. A plain push reads the older blob by its path
+    /// at the older head. Nothing is stored.
+    #[tokio::test]
+    async fn a_version_diff_reads_both_blobs_in_one_query() {
+        use ngt_core::xray::compare::{How, Lines};
+        let (dir, cache, id, _) = stored_tree("version-diff").await;
+        let (server, gh) = setup().await;
+        cache
+            .record_version_compare(
+                id.clone(),
+                one_file(
+                    How::Rewritten,
+                    V2,
+                    V3,
+                    compared(BLOCK, Some(BLOCK_V2), Some(BLOCK_V3), Lines::NotCounted),
+                ),
+            )
+            .await
+            .unwrap();
+        Mock::given(method("POST"))
+            .and(body_string_contains("object(expression: $e0)"))
+            .and(body_partial_json(
+                json!({ "variables": { "owner": "ratatui", "name": "ratatui", "e0": BLOCK_V2, "e1": BLOCK_V3 } }),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(fixture("blobs_at_ratatui_block.json")),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let before = cache
+            .version_compare(id.clone(), V2.into(), V3.into())
+            .await
+            .unwrap();
+        let (d, job) =
+            ngt_core::xray::version_diff::read(Some(&gh), &cache, &id, V2, V3, BLOCK, clock)
+                .await
+                .unwrap();
+        let file = &d.rows.diff.files[0];
+        assert_eq!((file.additions, file.deletions), (17, 8));
+        assert!(d.text.is_some());
+        let colours = job.unwrap().run();
+        assert!(colours.painted.is_some(), "Rust takes syntax colour");
+        assert!(colours.text.is_some());
+        assert_eq!(
+            cache
+                .version_compare(id.clone(), V2.into(), V3.into())
+                .await
+                .unwrap(),
+            before,
+            "nothing stored"
+        );
+        // A plain push (cli/cli#14781's cache.go): GitHub's patch and
+        // counts, the ones the compare's row shows (review of #283); only
+        // the newer blob is read, for colour and context.
+        cache
+            .record_version_compare(
+                id.clone(),
+                one_file(
+                    How::Pushed,
+                    CLI_A,
+                    V3,
+                    compared(
+                        CLI_GO,
+                        None,
+                        Some(CLI_GO_B),
+                        Lines::Counted {
+                            additions: 4,
+                            deletions: 19,
+                        },
+                    ),
+                ),
+            )
+            .await
+            .unwrap();
+        let compare = fixture("compare_files_cli_14781.json");
+        let github_patch = compare["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["filename"] == CLI_GO)
+            .unwrap()["patch"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let pushed = MockServer::start().await;
+        let gh2 = client(&pushed, fast());
+        Mock::given(method("GET"))
+            .and(path(compare_path(CLI_A, V3)))
+            .and(query_param("per_page", "1"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(compare.clone()))
+            .expect(1)
+            .mount(&pushed)
+            .await;
+        let blobs = fixture("blobs_at_cli_cache_go.json");
+        Mock::given(method("POST"))
+            .and(body_partial_json(
+                json!({ "variables": { "e0": CLI_GO_B } }),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!({ "data": { "repository": { "b0": blobs["data"]["repository"]["b1"] } } }),
+            ))
+            .expect(1)
+            .mount(&pushed)
+            .await;
+        let (d, job) =
+            ngt_core::xray::version_diff::read(Some(&gh2), &cache, &id, CLI_A, V3, CLI_GO, clock)
+                .await
+                .unwrap();
+        let file = &d.rows.diff.files[0];
+        assert_eq!((file.additions, file.deletions), (4, 19), "GitHub's counts");
+        assert_eq!(file.patch.as_deref(), Some(github_patch.as_str()));
+        assert!(d.text.is_some(), "the newer text, for the lines around");
+        assert!(job.unwrap().run().painted.is_some());
+        // No patch from GitHub for it: both blobs, the older by its path.
+        let mut no_patch = compare.clone();
+        for f in no_patch["files"].as_array_mut().unwrap() {
+            if f["filename"] == CLI_GO {
+                f.as_object_mut().unwrap().remove("patch");
+            }
+        }
+        let bare = MockServer::start().await;
+        let gh3 = client(&bare, fast());
+        Mock::given(method("GET"))
+            .and(path(compare_path(CLI_A, V3)))
+            .respond_with(ResponseTemplate::new(200).set_body_json(no_patch))
+            .mount(&bare)
+            .await;
+        Mock::given(method("POST"))
+            .and(body_partial_json(json!({ "variables": {
+                "e0": format!("{CLI_A}^{{tree}}:{CLI_GO}"),
+                "e1": CLI_GO_B,
+            } })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(blobs))
+            .expect(1)
+            .mount(&bare)
+            .await;
+        let (d, _) =
+            ngt_core::xray::version_diff::read(Some(&gh3), &cache, &id, CLI_A, V3, CLI_GO, clock)
+                .await
+                .unwrap();
+        let file = &d.rows.diff.files[0];
+        assert_eq!((file.additions, file.deletions), (4, 19));
+        drop(cache);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// git/git at v2.50.0: a Latin-1 file comes as changed text (15
+    /// bytes, 24 of text): "not UTF-8 text". A submodule has no blob; its
+    /// directory names it as a `commit` entry. A path no tree names is
+    /// missing.
+    #[tokio::test]
+    async fn other_encodings_and_submodules_say_what_they_are() {
+        use ngt_core::xray::version_diff::{BlobAt, Fetched};
+        const GIT: &str = "16bd9f20a403117f2e0d9bcda6c6e621d3763e77";
+        let (server, gh) = setup().await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("byteSize"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(fixture("blobs_at_git_latin1_submodule.json")),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("entries"))
+            .and(body_partial_json(
+                json!({ "variables": { "e0": format!("{GIT}^{{tree}}:") } }),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(fixture("blobs_at_entries_git.json")),
+            )
+            .mount(&server)
+            .await;
+        let at = |path: &str| BlobAt {
+            oid: None,
+            commit: GIT.into(),
+            path: path.into(),
+        };
+        let got = gh
+            .blobs_at(
+                "git/git",
+                &[at("t/t3900/ISO8859-1.txt"), at("sha1collisiondetection")],
+            )
+            .await
+            .unwrap();
+        assert_eq!(got, [Fetched::NotUtf8, Fetched::Submodule]);
+        // The same answer for a path the root does not name: missing.
+        let got = gh
+            .blobs_at(
+                "git/git",
+                &[at("t/t3900/ISO8859-1.txt"), at("no-such-file")],
+            )
+            .await
+            .unwrap();
+        assert_eq!(got, [Fetched::NotUtf8, Fetched::Missing]);
+    }
+
+    /// Failure paths: a blob GitHub does not have (`null`), 403, 429, a
+    /// timeout and malformed JSON each fail with their code; a compare
+    /// after a rebase is refused before anything is read. The stored
+    /// compare stays as it was.
+    #[tokio::test]
+    async fn a_failed_version_diff_says_why_and_stores_nothing() {
+        use ngt_core::xray::compare::{How, Lines};
+        let (dir, cache, id, _) = stored_tree("version-diff-fails").await;
+        let stored = one_file(
+            How::Rewritten,
+            V2,
+            V3,
+            compared(BLOCK, Some(BLOCK_V2), Some(BLOCK_V3), Lines::NotCounted),
+        );
+        cache
+            .record_version_compare(id.clone(), stored.clone())
+            .await
+            .unwrap();
+        let read = |gh: GitHub| {
+            let (cache, id) = (cache.clone(), id.clone());
+            async move {
+                ngt_core::xray::version_diff::read(Some(&gh), &cache, &id, V2, V3, BLOCK, clock)
+                    .await
+                    .unwrap_err()
+            }
+        };
+        let mut gone = fixture("compare_blobs_ratatui_block.json");
+        gone["data"]["repository"]["b0"] = Value::Null;
+        let fast_timeout = Pacing {
+            request_timeout: Duration::from_millis(150),
+            ..fast()
+        };
+        let cases: Vec<(&str, ResponseTemplate, ErrorCode, Pacing)> = vec![
+            (
+                "null blob",
+                ResponseTemplate::new(200).set_body_json(gone),
+                ErrorCode::NotFound,
+                fast(),
+            ),
+            (
+                "403",
+                ResponseTemplate::new(403).set_body_json(json!({ "message": "Forbidden" })),
+                ErrorCode::Host,
+                fast(),
+            ),
+            (
+                "429",
+                ResponseTemplate::new(429).set_body_string("slow down"),
+                ErrorCode::RateLimited,
+                fast(),
+            ),
+            (
+                "timeout",
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({}))
+                    .set_delay(Duration::from_secs(1)),
+                ErrorCode::Network,
+                fast_timeout,
+            ),
+            (
+                "malformed",
+                ResponseTemplate::new(200).set_body_string("{\"data\": {\"repository\": "),
+                ErrorCode::Host,
+                fast(),
+            ),
+        ];
+        for (name, answer, code, pacing) in cases {
+            let server = MockServer::start().await;
+            Mock::given(wiremock::matchers::any())
+                .respond_with(answer)
+                .mount(&server)
+                .await;
+            let e = read(client(&server, pacing)).await;
+            assert_eq!(e.code(), code, "{name}: {e}");
+            assert_eq!(
+                cache
+                    .version_compare(id.clone(), V2.into(), V3.into())
+                    .await
+                    .unwrap()
+                    .as_ref(),
+                Some(&stored),
+                "{name}"
+            );
+        }
+        // After a rebase: no line diff yet, and no request.
+        let mut moved = stored.clone();
+        moved.how = How::NewBase;
+        moved.b_base = Some(MB_NEW.into());
+        moved.files[0].from_base = Some(false);
+        moved.fetched_at_ms += 1;
+        cache
+            .record_version_compare(id.clone(), moved)
+            .await
+            .unwrap();
+        let server = MockServer::start().await;
+        Mock::given(wiremock::matchers::any())
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let e = read(client(&server, fast())).await;
+        assert!(e.to_string().contains("base moved"), "{e}");
+        drop(cache);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// v3 → the group after it: the group merged the base, so the merge
     /// bases differ. The four trees are walked together: 42 paths are
     /// the base's own (each head holds what its merge base holds; 20 of

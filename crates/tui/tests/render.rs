@@ -13225,18 +13225,23 @@ mod xray_view {
             assert!(!h.screen(120, 24).contains("Cargo.lock"));
         }
 
-        /// Enter on a file says the line diff comes next; `o` opens the
+        /// Enter on a file opens its line diff between the two versions,
+        /// which asks for it; Back returns to the compare. `o` opens the
         /// two-dot compare; Back tells the session.
         #[test]
         fn enter_o_and_back() {
             let mut h = shown(IconSet::Unicode, same_base(), false);
+            let _ = commands_of(&mut h);
             h.press(KeyCode::Enter);
-            assert!(
-                h.screen(120, 24)
-                    .contains("line diff between versions comes next"),
-                "{}",
-                h.screen(120, 24)
-            );
+            assert_eq!(h.app.view_name(), "Diff");
+            assert!(commands_of(&mut h).contains(&Command::VersionDiff {
+                id: with_detail(MIN).summary.id,
+                a: oid('a'),
+                b: oid('c'),
+                path: "assets/logo.png".into(),
+            }));
+            h.press(KeyCode::Esc);
+            assert_eq!(h.app.view_name(), "Versions compared");
             let _ = browsed(&mut h);
             h.press(KeyCode::Char('o'));
             assert_eq!(
@@ -13252,6 +13257,273 @@ mod xray_view {
             assert_eq!(h.app.view_name(), xray_name());
             assert!(
                 commands_of(&mut h).contains(&Command::CompareLeft(with_detail(MIN).summary.id))
+            );
+        }
+
+        /// NEX-233 part 3: the line diff of src/session.rs between v2 and
+        /// the group after it, built as the session builds it.
+        fn lines_of(
+            old: ngt_core::diff::Blob,
+        ) -> (
+            ngt_core::xray::version_diff::VersionDiff,
+            Option<ngt_core::xray::version_diff::ColourJob>,
+        ) {
+            use ngt_core::diff::Blob;
+            use ngt_core::xray::version_diff::{Text, build};
+            let f = file("src/session.rs", "modified", counted(4, 1), None);
+            let new = "use std::time::Duration;\n\n/// How long a session waits.\npub const WAIT: Duration = Duration::from_secs(30);\n\npub struct Session {\n    id: u64,\n    name: String,\n    started_ms: i64,\n    retries: u32,\n}\n\nimpl Session {\n    pub fn new(id: u64, name: String) -> Self {\n        Self { id, name, started_ms: 0, retries: 0 }\n    }\n}\n";
+            build(
+                &f,
+                &oid('a'),
+                &oid('c'),
+                &Text::Blob(old),
+                &Text::Blob(Blob::Text(new.into())),
+                None,
+                NOW - MIN,
+                std::time::Duration::from_secs(30),
+            )
+        }
+
+        fn old_session() -> ngt_core::diff::Blob {
+            ngt_core::diff::Blob::Text(
+                "use std::time::Duration;\n\n/// How long a session waits.\npub const WAIT: Duration = Duration::from_secs(10);\n\npub struct Session {\n    id: u64,\n    name: String,\n    started_ms: i64,\n}\n\nimpl Session {\n    pub fn new(id: u64, name: String) -> Self {\n        Self { id, name, started_ms: 0 }\n    }\n}\n"
+                    .into(),
+            )
+        }
+
+        /// Enter on session.rs (the fourth row), and its answer.
+        fn lines_shown(
+            icons: IconSet,
+            (diff, job): (
+                ngt_core::xray::version_diff::VersionDiff,
+                Option<ngt_core::xray::version_diff::ColourJob>,
+            ),
+        ) -> Harness {
+            let mut h = shown(icons, same_base(), false);
+            for _ in 0..3 {
+                h.press(KeyCode::Char('j'));
+            }
+            h.press(KeyCode::Enter);
+            h.app.update(&Update::VersionDiff {
+                id: with_detail(MIN).summary.id,
+                a: oid('a'),
+                b: oid('c'),
+                path: "src/session.rs".into(),
+                diff: std::sync::Arc::new(diff),
+            });
+            if let Some(job) = job {
+                h.app.update(&Update::VersionColours {
+                    id: with_detail(MIN).summary.id,
+                    a: oid('a'),
+                    b: oid('c'),
+                    path: "src/session.rs".into(),
+                    colours: std::sync::Arc::new(job.run()),
+                });
+            }
+            h
+        }
+
+        #[test]
+        fn versions_diff_80x24() {
+            insta::assert_snapshot!(
+                lines_shown(IconSet::Unicode, lines_of(old_session())).screen(80, 24)
+            );
+        }
+
+        #[test]
+        fn versions_diff_200x50() {
+            insta::assert_snapshot!(
+                lines_shown(IconSet::Unicode, lines_of(old_session())).screen(200, 50)
+            );
+        }
+
+        #[test]
+        fn versions_diff_ascii_80x24() {
+            insta::assert_snapshot!(
+                lines_shown(IconSet::Ascii, lines_of(old_session())).screen(80, 24)
+            );
+        }
+
+        /// `e` says why no lines show around a hunk: the newer text did
+        /// not match the diff, or there is none (review of #283).
+        #[test]
+        fn e_says_why_no_lines_show_around_a_hunk() {
+            use ngt_core::diff::{Blob, FileText};
+            use ngt_core::xray::version_diff::{Text, build};
+            let old: String = (1..=30).map(|i| format!("line {i}\n")).collect();
+            let new = old.replace("line 15\n", "line fifteen\n");
+            let f = file("src/session.rs", "modified", counted(1, 1), None);
+            let (diff, _) = build(
+                &f,
+                &oid('a'),
+                &oid('c'),
+                &Text::Blob(Blob::Text(old)),
+                &Text::Blob(Blob::Text(new)),
+                None,
+                NOW - MIN,
+                std::time::Duration::from_secs(30),
+            );
+            for (text, said) in [
+                (
+                    Some(std::sync::Arc::new(FileText::new(
+                        "src/session.rs",
+                        "other\n",
+                        false,
+                    ))),
+                    "the newer text does not match this diff",
+                ),
+                (None, "no text of the file at the newer version"),
+            ] {
+                let mut d = diff.clone();
+                d.text = text;
+                let mut h = shown(IconSet::Unicode, same_base(), false);
+                for _ in 0..3 {
+                    h.press(KeyCode::Char('j'));
+                }
+                h.press(KeyCode::Enter);
+                h.app.update(&Update::VersionDiff {
+                    id: with_detail(MIN).summary.id,
+                    a: oid('a'),
+                    b: oid('c'),
+                    path: "src/session.rs".into(),
+                    diff: std::sync::Arc::new(d),
+                });
+                h.press(KeyCode::Char('e'));
+                let screen = h.screen(160, 24);
+                assert!(screen.contains(said), "{screen}");
+            }
+        }
+
+        /// A versions diff offers no write even when it knows the PR's
+        /// host ID (review of #283: only the guard stands in the way).
+        #[test]
+        fn a_versions_diff_with_a_host_id_offers_no_writes() {
+            use ngt_tui::components::Component;
+            use ngt_tui::components::diff::{DiffView, Versions};
+            let pr = with_detail(MIN);
+            let mut view = DiffView::versions(
+                pr.summary.clone(),
+                Versions {
+                    a: oid('a'),
+                    a_label: "v2".into(),
+                    b: oid('c'),
+                    b_label: "v3".into(),
+                    path: "src/session.rs".into(),
+                },
+            )
+            .with_node_id(Some(pr.node_id.clone()));
+            view.update(&Update::VersionDiff {
+                id: pr.summary.id.clone(),
+                a: oid('a'),
+                b: oid('c'),
+                path: "src/session.rs".into(),
+                diff: std::sync::Arc::new(lines_of(old_session()).0),
+            });
+            let keys = view.keymap();
+            for label in [
+                "approve",
+                "comment",
+                "reply or resolve a thread",
+                "next unviewed file",
+            ] {
+                let i = keys.iter().position(|e| e.label == label).unwrap();
+                assert!(!view.available(i), "{label} is offered");
+            }
+            // The PR's diff with the same host ID offers them.
+            let plain = DiffView::new(pr.summary.clone(), &[]).with_node_id(Some(pr.node_id));
+            let i = keys.iter().position(|e| e.label == "comment").unwrap();
+            assert!(plain.available(i));
+        }
+
+        /// The versions diff is not the PR's: no writes (`v`, `c`, `a`),
+        /// no Viewed marks, its crumb names the two versions, `r` reads it
+        /// again and `o` opens the compare. Answers for another file
+        /// change nothing; a failure says why. A binary file has no
+        /// counts. After a rebase Enter says why there is no line diff.
+        #[test]
+        fn the_versions_diff_offers_no_writes_and_takes_only_its_answers() {
+            let mut h = lines_shown(IconSet::Unicode, lines_of(old_session()));
+            // The PR's detail, with its host ID and threads: the PR's
+            // diff would offer writes now.
+            h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
+            let screen = h.screen(160, 24);
+            assert!(screen.contains("diff v2..after v2"), "{screen}");
+            assert!(screen.contains("+3 −2"), "{screen}");
+            assert!(screen.contains("same base"), "{screen}");
+            assert!(!screen.contains("approve"), "{screen}");
+            assert!(!screen.contains("viewed"), "{screen}");
+            let _ = commands_of(&mut h);
+            for key in ['v', 'c', 'a', 'u'] {
+                h.press(KeyCode::Char(key));
+            }
+            let sent = commands_of(&mut h);
+            assert!(
+                !sent.iter().any(|c| matches!(c, Command::Prepare { .. })),
+                "{sent:?}"
+            );
+            h.press(KeyCode::Char('r'));
+            assert!(commands_of(&mut h).contains(&Command::VersionDiff {
+                id: with_detail(MIN).summary.id,
+                a: oid('a'),
+                b: oid('c'),
+                path: "src/session.rs".into(),
+            }));
+            h.press(KeyCode::Char('o'));
+            assert_eq!(
+                browsed(&mut h),
+                [ngt_core::web::Page::Range {
+                    repo: "org/api-gateway".into(),
+                    from: oid('a'),
+                    to: oid('c'),
+                }]
+            );
+            // Another file's answer (NEX-149), and the PR's own diff.
+            h.app.update(&Update::VersionDiff {
+                id: with_detail(MIN).summary.id,
+                a: oid('a'),
+                b: oid('c'),
+                path: "src/old.rs".into(),
+                diff: std::sync::Arc::new(lines_of(ngt_core::diff::Blob::Binary).0),
+            });
+            assert!(h.screen(160, 24).contains("+3 −2"));
+            h.app.update(&Update::VersionDiffFailed {
+                id: with_detail(MIN).summary.id,
+                a: oid('a'),
+                b: oid('c'),
+                path: "src/session.rs".into(),
+                message: "not found: the file's text at the older version on GitHub".into(),
+            });
+            let screen = h.screen(160, 24);
+            assert!(screen.contains("older version on GitHub"), "{screen}");
+            // A binary: a note, no "+0 −0".
+            let h = lines_shown(IconSet::Unicode, lines_of(ngt_core::diff::Blob::Binary));
+            let screen = h.screen(120, 24);
+            assert!(screen.contains("binary file"), "{screen}");
+            assert!(!screen.contains("+0"), "{screen}");
+            // Back to the compare: no colour jobs to drop.
+            let mut h = lines_shown(IconSet::Unicode, lines_of(old_session()));
+            let _ = commands_of(&mut h);
+            h.press(KeyCode::Esc);
+            assert_eq!(h.app.view_name(), "Versions compared");
+            assert!(
+                !commands_of(&mut h)
+                    .iter()
+                    .any(|c| matches!(c, Command::DiffLeft(_)))
+            );
+            // After a rebase: no line diff, and why.
+            let mut h = shown(IconSet::Unicode, new_base(), false);
+            let _ = commands_of(&mut h);
+            h.press(KeyCode::Enter);
+            assert_eq!(h.app.view_name(), "Versions compared");
+            let screen = h.screen(120, 24);
+            assert!(
+                screen.contains("base moved: the line diff is not shown yet"),
+                "{screen}"
+            );
+            assert!(
+                !commands_of(&mut h)
+                    .iter()
+                    .any(|c| matches!(c, Command::VersionDiff { .. }))
             );
         }
 

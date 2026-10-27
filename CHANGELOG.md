@@ -7,6 +7,18 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The line diff of a file between two versions of a PR (NEX-233, part 3
+  of 3): Enter on a file in "Versions compared" opens it in the diff
+  view (`diff v2..v3`), when both versions share a merge base. After a
+  plain push it shows GitHub's patch and counts, as the compare does;
+  after an amend or a squash ngt diffs the two blobs, with the counts
+  the compare shows (on large edits they can differ from `git diff`).
+  The lines show at once, their syntax colour after. A binary, too
+  large, too slow, not UTF-8 or submodule file says so. The view has no
+  threads, no Viewed marks and
+  no writes; `o` opens GitHub's compare. After a rebase Enter says
+  "base moved: the line diff is not shown yet". The CLI has no compare
+  yet.
 - Who acted, from GitHub's own account types (NEX-237). Each PR, review
   and comment author is a user or a bot as GitHub types the account,
   never from the login; `unknown` when GitHub gives no type. Approvals
@@ -53,8 +65,8 @@ tool copies the matching section into the GitHub release notes.
   rebase or a merge of the base the files show without counts ("base
   moved: line counts are not shown yet"), and the files only the new
   base changed fold into one row (`l` unfolds). `o` opens GitHub's
-  two-dot compare. A compare is stored (cache schema step 44). The line
-  diff of a file comes later; the CLI has no compare yet.
+  two-dot compare. A compare is stored (cache schema step 44). The CLI
+  has no compare yet.
 - The diff says where code hides characters (NEX-242), as GitHub's
   hidden-Unicode banner does. A file's header says `3 hidden
   characters`, and each line that holds some has `◌` (ascii `%`) in

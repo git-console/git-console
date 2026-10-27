@@ -107,6 +107,8 @@ pub(crate) fn documents() -> Vec<(Hosts, String, String)> {
     ]
     .map(String::from);
     out.push((All, "blobs", crate::blobs::batch_query("o", "n", &oids).0));
+    out.push((All, "blobs_at", crate::blobs::at_query(2)));
+    out.push((All, "blobs_at_entries", crate::blobs::entries_query(2)));
     let mut out: Vec<_> = out
         .into_iter()
         .map(|(h, n, d)| (h, n.to_owned(), d))
@@ -193,6 +195,12 @@ mod tests {
         ("landed.rs", "RELEASES", "landed_releases"),
         ("landed.rs", "TAGS", "landed_tags"),
         ("blobs.rs", "&query", "blobs"),
+        ("blobs.rs", "&at_query(batch.len())", "blobs_at"),
+        (
+            "blobs.rs",
+            "&entries_query(batch.len())",
+            "blobs_at_entries",
+        ),
     ];
 
     /// The first argument of each `.graphql`, `.graphql_partial` and

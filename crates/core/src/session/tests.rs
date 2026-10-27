@@ -118,6 +118,12 @@ struct State {
     blob_calls: Mutex<Vec<Vec<String>>>,
     /// Hold the next `blobs` call until the sender fires or drops.
     blobs_gate: Mutex<Option<oneshot::Receiver<()>>>,
+    /// `blobs_at` answers and calls (NEX-233).
+    blobs_at: Mutex<VecDeque<Result<Vec<crate::xray::version_diff::Fetched>>>>,
+    blobs_at_calls: Mutex<Vec<Vec<crate::xray::version_diff::BlobAt>>>,
+    /// `pushed_patch` answers and calls (NEX-233).
+    pushed_patches: Mutex<VecDeque<Result<Option<crate::xray::version_diff::FilePatch>>>>,
+    pushed_patch_calls: Mutex<Vec<String>>,
     /// Answers for `ci_retention` (NEX-75), and the repos it was asked for.
     retention: Mutex<VecDeque<Result<Option<u32>>>>,
     retention_calls: Mutex<Vec<String>>,
@@ -443,6 +449,34 @@ impl Provider for Fake {
         }
         let next = self.0.blobs.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no blobs answer".into())))
+    }
+
+    async fn blobs_at(
+        &self,
+        _full_name: &str,
+        at: &[crate::xray::version_diff::BlobAt],
+    ) -> Result<Vec<crate::xray::version_diff::Fetched>> {
+        self.0.request("blobs_at").await;
+        self.0.blobs_at_calls.lock().unwrap().push(at.to_vec());
+        let next = self.0.blobs_at.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no blobs_at answer".into())))
+    }
+
+    async fn pushed_patch(
+        &self,
+        _repo_db_id: u64,
+        _a: &str,
+        _b: &str,
+        path: &str,
+    ) -> Result<Option<crate::xray::version_diff::FilePatch>> {
+        self.0.request("pushed_patch").await;
+        self.0
+            .pushed_patch_calls
+            .lock()
+            .unwrap()
+            .push(path.to_owned());
+        let next = self.0.pushed_patches.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no pushed_patch answer".into())))
     }
 
     async fn run_of_job(&self, _full_name: &str, _job_id: u64) -> Result<crate::rerun::RunInfo> {
@@ -11709,5 +11743,200 @@ mod compare {
         run.until(|u| matches!(shown(u), Some((Some(0), false, false))))
             .await;
         assert_eq!(state.blob_calls.lock().unwrap().len(), 2);
+    }
+
+    /// A version diff's path, and its counts or why it failed.
+    type Told = (String, Result<(u64, u64), String>);
+
+    /// The version diff a session sends, by what it names.
+    fn version_diff(u: &Update) -> Option<Told> {
+        match u {
+            Update::VersionDiff {
+                path, diff, a, b, ..
+            } if *a == o('a') && *b == o('b') => {
+                let f = &diff.rows.diff.files[0];
+                Some((path.clone(), Ok((f.additions, f.deletions))))
+            }
+            Update::VersionDiffFailed {
+                path,
+                message,
+                a,
+                b,
+                ..
+            } if *a == o('a') && *b == o('b') => Some((path.clone(), Err(message.clone()))),
+            _ => None,
+        }
+    }
+
+    fn ask_lines(path: &str) -> Command {
+        Command::VersionDiff {
+            id: pr_id(1),
+            a: o('a'),
+            b: o('b'),
+            path: path.into(),
+        }
+    }
+
+    /// NEX-233 part 3: Enter on a file reads both blobs in the user lane,
+    /// in one request, and the answer names the versions and the path.
+    /// Blobs the cache holds are not read again. Nothing is stored.
+    #[tokio::test(start_paused = true)]
+    async fn a_version_diff_reads_its_blobs_for_the_user() {
+        use crate::diff::Blob;
+        use crate::xray::version_diff::{BlobAt, Fetched};
+        fresh_clock();
+        let (mut run, state, dir) = open_session("version-diff").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let c = rewritten(2);
+        cache
+            .record_version_compare(pr_id(1), c.clone())
+            .await
+            .unwrap();
+        state.blobs_at.lock().unwrap().push_back(Ok(vec![
+            Fetched::Blob(Blob::Text("x\n".into())),
+            Fetched::Blob(Blob::Text("x\ny\nz\n".into())),
+        ]));
+        run.send(ask_lines("f0.rs")).await;
+        let got = run.until(|u| version_diff(u).is_some()).await;
+        assert_eq!(version_diff(&got), Some(("f0.rs".into(), Ok((2, 0)))));
+        assert_eq!(state.lanes_of("blobs_at"), [Lane::User]);
+        assert_eq!(
+            *state.blobs_at_calls.lock().unwrap(),
+            [vec![
+                BlobAt {
+                    oid: c.files[0].a_blob.clone(),
+                    commit: o('a'),
+                    path: "f0.rs".into(),
+                },
+                BlobAt {
+                    oid: c.files[0].b_blob.clone(),
+                    commit: o('b'),
+                    path: "f0.rs".into(),
+                },
+            ]]
+        );
+        // The newer blob is stored (the PR's diff names it): only the
+        // older one is asked for.
+        let (a1, b1) = (
+            c.files[1].a_blob.clone().unwrap(),
+            c.files[1].b_blob.clone().unwrap(),
+        );
+        cache
+            .record_pr_diff(
+                pr_id(1),
+                clock(),
+                crate::diff::PrDiff {
+                    head_oid: o('b'),
+                    base_oid: o('f'),
+                    base_ref: None,
+                    files: vec![crate::diff::FileDiff {
+                        path: "f1.rs".into(),
+                        previous_path: None,
+                        status: crate::diff::FileStatus::Modified,
+                        additions: 1,
+                        deletions: 1,
+                        patch: Some("@@ -1 +1 @@\n-a\n+b".into()),
+                        blob_oid: Some(b1.clone()),
+                    }],
+                    files_total: 1,
+                    fetched_at_ms: clock(),
+                    blob_oids_known: true,
+                },
+            )
+            .await
+            .unwrap();
+        cache
+            .record_blobs(clock(), vec![(b1, Blob::Text("b\n".into()))])
+            .await
+            .unwrap();
+        state
+            .blobs_at
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![Fetched::Blob(Blob::Text("a\n".into()))]));
+        run.send(ask_lines("f1.rs")).await;
+        let got = run.until(|u| version_diff(u).is_some()).await;
+        assert_eq!(version_diff(&got), Some(("f1.rs".into(), Ok((1, 1)))));
+        assert_eq!(
+            state.blobs_at_calls.lock().unwrap()[1],
+            [BlobAt {
+                oid: Some(a1),
+                commit: o('a'),
+                path: "f1.rs".into(),
+            }]
+        );
+        // A failed read says why, for its path; the compare stays.
+        run.send(ask_lines("f0.rs")).await;
+        let got = run.until(|u| version_diff(u).is_some()).await;
+        assert!(
+            matches!(version_diff(&got), Some((p, Err(m))) if p == "f0.rs" && m.contains("no blobs_at answer")),
+            "{got:?}"
+        );
+        let stored = cache
+            .version_compare(pr_id(1), o('a'), o('b'))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored, c);
+    }
+
+    fn colours_for(u: &Update) -> Option<(String, bool)> {
+        match u {
+            Update::VersionColours { path, colours, .. } => {
+                Some((path.clone(), colours.painted.is_some()))
+            }
+            _ => None,
+        }
+    }
+
+    /// The colours follow the rows, as their own answer. A newer version
+    /// diff drops the colours of the one before: only its own come.
+    #[tokio::test(start_paused = true)]
+    async fn colours_follow_the_rows_and_a_newer_diff_drops_old_colours() {
+        use crate::diff::Blob;
+        use crate::xray::version_diff::Fetched;
+        fresh_clock();
+        let (mut run, state, dir) = open_session("version-colours").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_version_compare(pr_id(1), rewritten(2))
+            .await
+            .unwrap();
+        // f0.rs is big: its colours take a while on the blocking pool.
+        let big: String = (0..1_000)
+            .map(|i| format!("fn f{i}() -> u32 {{ let x = {i}; x * 2 }} // a comment\n"))
+            .collect();
+        let bigger = format!("{big}fn end() {{}}\n");
+        state.blobs_at.lock().unwrap().extend([
+            Ok(vec![
+                Fetched::Blob(Blob::Text(big)),
+                Fetched::Blob(Blob::Text(bigger)),
+            ]),
+            Ok(vec![
+                Fetched::Blob(Blob::Text("fn a() {}\n".into())),
+                Fetched::Blob(Blob::Text("fn b() {}\n".into())),
+            ]),
+        ]);
+        run.send(ask_lines("f0.rs")).await;
+        let got = run.until(|u| version_diff(u).is_some()).await;
+        assert_eq!(version_diff(&got), Some(("f0.rs".into(), Ok((1, 0)))));
+        // f1.rs's blobs take a second: f0.rs's colours would arrive
+        // meanwhile, were they not dropped.
+        *state.serial.lock().unwrap() = Some(Duration::from_secs(1));
+        run.send(ask_lines("f1.rs")).await;
+        let got = run.until(|u| version_diff(u).is_some()).await;
+        assert_eq!(version_diff(&got), Some(("f1.rs".into(), Ok((1, 1)))));
+        let got = run.until(|u| colours_for(u).is_some()).await;
+        assert_eq!(
+            colours_for(&got),
+            Some(("f1.rs".into(), true)),
+            "only the newer diff's colours"
+        );
+        assert!(
+            !run.seen
+                .iter()
+                .any(|u| matches!(colours_for(u), Some((p, _)) if p == "f0.rs")),
+            "the older diff's colours never came"
+        );
     }
 }

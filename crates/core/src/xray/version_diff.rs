@@ -1,0 +1,1197 @@
+//! The line diff of one file between two versions of a PR (NEX-233,
+//! part 3): Enter on a file in the compare view.
+//!
+//! Founder decisions (2026-10-24): "files first, lines next"; line
+//! counts and line diffs between blobs use `similar` (ADR 0021). Only
+//! versions that share a merge base get a line diff: there every
+//! changed line is the PR's work. After a rebase the diff of the two
+//! heads mixes the new base's changes into the PR's, so ngt shows none
+//! yet ("base moved"), as the compare shows no counts there.
+//!
+//! How, by kind of compare:
+//! - A plain push: GitHub's compare patch of the file, with GitHub's
+//!   counts, so the diff and the compare's row show the same numbers.
+//!   Only the newer blob is read, for syntax colour and the lines around
+//!   the hunks. A file GitHub sends no patch for (a binary, a diff too
+//!   large to show) is diffed from both blobs, as below.
+//! - An amend or a squash: GitHub has no patch of the two heads (its
+//!   three-dot compare diffs from the merge base). Both blobs are read
+//!   (stored ones from the cache, the rest in one query) and diffed with
+//!   Myers over lines with their newlines, as the compare counts them
+//!   (`compare::count_lines`), so the row and the diff agree. The runs
+//!   of changes are then moved as git moves them (`compact`); a moved
+//!   run keeps its counts. Myers in `similar` breaks ties unlike git's
+//!   xdiff, so on larger edits the hunks and counts can differ from
+//!   `git diff` (they equal `git diff --minimal` where checked).
+//!
+//! Hunks have three lines of context, as `git diff` writes them. The
+//! diff view lays them out as it does a PR's diff: word changes, syntax
+//! colour, hidden-character marks, and the lines around each hunk from
+//! the newer text.
+
+use std::time::{Duration, Instant};
+
+use crate::diff::rows::{DiffRows, Row};
+use crate::diff::{Blob, FileDiff, FileStatus, FileText, PrDiff};
+use crate::syntax::LineColours;
+use crate::xray::compare::{Compare, CompareFile, How, is_oid};
+use crate::{Error, Result};
+
+/// A diff that takes longer is "too slow to diff": a diff cut by a
+/// deadline is not the smallest, and its counts would differ from the
+/// compare's. Longer than the counting deadline: the user waits for
+/// this one.
+pub const DIFF_DEADLINE: Duration = Duration::from_secs(3);
+
+/// Unchanged lines around each change, as `git diff` shows.
+pub const CONTEXT: usize = 3;
+
+/// Where one side's blob is: its object ID when the compare names one
+/// (a plain push's compare names only the newer blob), and its path at
+/// its head, to find it without one or to tell a submodule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlobAt {
+    pub oid: Option<String>,
+    pub commit: String,
+    pub path: String,
+}
+
+/// One side as the host gave it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fetched {
+    Blob(Blob),
+    /// Text GitHub sent changed: its length is not the blob's size (a
+    /// file in another encoding, sent with replacement characters).
+    NotUtf8,
+    /// A submodule: a commit of another repository, with no text.
+    Submodule,
+    /// The host has no such object.
+    Missing,
+}
+
+/// GitHub's patch of one file of a plain push, with its counts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilePatch {
+    pub patch: String,
+    pub additions: u64,
+    pub deletions: u64,
+}
+
+/// One side of the file: absent (added or removed), or a blob to read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Side {
+    Absent,
+    At(BlobAt),
+}
+
+/// The sides of compared file `f`: `a` and `b` are the two heads.
+pub fn sides(f: &CompareFile, how: How, a: &str, b: &str) -> (Side, Side) {
+    let side = |blob: &Option<String>, absent: bool, commit: &str, path: &str| {
+        let at = |oid: Option<String>| {
+            Side::At(BlobAt {
+                oid,
+                commit: commit.to_owned(),
+                path: path.to_owned(),
+            })
+        };
+        match blob {
+            Some(oid) => at(Some(oid.clone())),
+            None if absent => Side::Absent,
+            // GitHub's compare of a push names only one blob of a file;
+            // the other is found by its path.
+            None if how == How::Pushed => at(None),
+            // The tree walk names every object it found: none is absent.
+            None => Side::Absent,
+        }
+    };
+    let old_path = f.previous_path.as_deref().unwrap_or(&f.path);
+    (
+        side(&f.a_blob, f.status == FileStatus::Added, a, old_path),
+        side(&f.b_blob, f.status == FileStatus::Removed, b, &f.path),
+    )
+}
+
+/// A file's unified hunks and their counts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unified {
+    /// The hunks as `git diff` writes them, without the file header and
+    /// without a newline at the end (as GitHub sends a patch).
+    pub patch: String,
+    pub additions: u64,
+    pub deletions: u64,
+}
+
+/// The unified diff from `old` to `new`: Myers over lines with their
+/// newlines, so a missing last newline is a change, as git counts it.
+/// `None` when the diff takes longer than `deadline`.
+pub fn unified(old: &str, new: &str, deadline: Duration) -> Option<Unified> {
+    use similar::{Algorithm, DiffOp, capture_diff_slices_deadline, group_diff_ops};
+    let a: Vec<&str> = old.split_inclusive('\n').collect();
+    let b: Vec<&str> = new.split_inclusive('\n').collect();
+    let start = Instant::now();
+    let ops = capture_diff_slices_deadline(Algorithm::Myers, &a, &b, Some(start + deadline));
+    if start.elapsed() >= deadline {
+        return None;
+    }
+    let ops = compact(&a, &b, &ops);
+    let mut out = Unified {
+        patch: String::new(),
+        additions: 0,
+        deletions: 0,
+    };
+    let push = |patch: &mut String, mark: char, line: &str| {
+        if !patch.is_empty() {
+            patch.push('\n');
+        }
+        patch.push(mark);
+        match line.strip_suffix('\n') {
+            Some(text) => patch.push_str(text),
+            None => {
+                patch.push_str(line);
+                patch.push_str("\n\\ No newline at end of file");
+            }
+        }
+    };
+    for group in group_diff_ops(ops, CONTEXT) {
+        let (Some(first), Some(last)) = (group.first(), group.last()) else {
+            continue;
+        };
+        let old_range = first.old_range().start..last.old_range().end;
+        let new_range = first.new_range().start..last.new_range().end;
+        let header = format!(
+            "@@ -{} +{} @@",
+            range(old_range.start, old_range.len()),
+            range(new_range.start, new_range.len())
+        );
+        if !out.patch.is_empty() {
+            out.patch.push('\n');
+        }
+        out.patch.push_str(&header);
+        for op in group {
+            match op {
+                DiffOp::Equal { old_index, len, .. } => {
+                    for line in &a[old_index..old_index + len] {
+                        push(&mut out.patch, ' ', line);
+                    }
+                }
+                DiffOp::Delete {
+                    old_index, old_len, ..
+                } => {
+                    out.deletions += old_len as u64;
+                    for line in &a[old_index..old_index + old_len] {
+                        push(&mut out.patch, '-', line);
+                    }
+                }
+                DiffOp::Insert {
+                    new_index, new_len, ..
+                } => {
+                    out.additions += new_len as u64;
+                    for line in &b[new_index..new_index + new_len] {
+                        push(&mut out.patch, '+', line);
+                    }
+                }
+                DiffOp::Replace {
+                    old_index,
+                    old_len,
+                    new_index,
+                    new_len,
+                } => {
+                    out.deletions += old_len as u64;
+                    out.additions += new_len as u64;
+                    for line in &a[old_index..old_index + old_len] {
+                        push(&mut out.patch, '-', line);
+                    }
+                    for line in &b[new_index..new_index + new_len] {
+                        push(&mut out.patch, '+', line);
+                    }
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Myers finds a smallest diff, but where a run of changes sits among
+/// equal lines is a choice: a removed block that ends in `}` can keep the
+/// first `}` or the last. git moves each run as `xdl_change_compact`
+/// does (git's `xdiff/xdiffi.c`, with its default indent heuristic), so
+/// the hunks a reviewer knows from GitHub come out the same. Moving a run
+/// never changes the counts.
+fn compact<'x>(a: &[&'x str], b: &[&'x str], ops: &[similar::DiffOp]) -> Vec<similar::DiffOp> {
+    use similar::DiffOp;
+    let mut old = Changes::new(a);
+    let mut new = Changes::new(b);
+    for op in ops {
+        match *op {
+            DiffOp::Equal { .. } => {}
+            DiffOp::Delete {
+                old_index, old_len, ..
+            } => old.mark(old_index, old_len),
+            DiffOp::Insert {
+                new_index, new_len, ..
+            } => new.mark(new_index, new_len),
+            DiffOp::Replace {
+                old_index,
+                old_len,
+                new_index,
+                new_len,
+            } => {
+                old.mark(old_index, old_len);
+                new.mark(new_index, new_len);
+            }
+        }
+    }
+    change_compact(&mut old, &new);
+    change_compact(&mut new, &old);
+    // The runs again as operations: lines unchanged on both sides pair
+    // in order.
+    let (n, m) = (a.len(), b.len());
+    let (mut i, mut j) = (0, 0);
+    let mut out: Vec<DiffOp> = Vec::new();
+    while i < n || j < m {
+        let (di, dj) = (old.run_from(i), new.run_from(j));
+        if di == 0 && dj == 0 {
+            match out.last_mut() {
+                Some(DiffOp::Equal { len, .. }) => *len += 1,
+                _ => out.push(DiffOp::Equal {
+                    old_index: i,
+                    new_index: j,
+                    len: 1,
+                }),
+            }
+            i += 1;
+            j += 1;
+            continue;
+        }
+        out.push(match (di, dj) {
+            (_, 0) => DiffOp::Delete {
+                old_index: i,
+                old_len: di,
+                new_index: j,
+            },
+            (0, _) => DiffOp::Insert {
+                old_index: i,
+                new_index: j,
+                new_len: dj,
+            },
+            _ => DiffOp::Replace {
+                old_index: i,
+                old_len: di,
+                new_index: j,
+                new_len: dj,
+            },
+        });
+        i += di;
+        j += dj;
+    }
+    out
+}
+
+/// One side's lines and which of them changed (git's `rchg`), with an
+/// unchanged line before the first and after the last.
+struct Changes<'s, 'x> {
+    lines: &'s [&'x str],
+    changed: Vec<bool>,
+}
+
+impl<'s, 'x> Changes<'s, 'x> {
+    fn new(lines: &'s [&'x str]) -> Self {
+        Self {
+            lines,
+            changed: vec![false; lines.len() + 2],
+        }
+    }
+
+    fn n(&self) -> i64 {
+        self.lines.len() as i64
+    }
+
+    fn get(&self, i: i64) -> bool {
+        self.changed[(i + 1) as usize]
+    }
+
+    fn set(&mut self, i: i64, v: bool) {
+        self.changed[(i + 1) as usize] = v;
+    }
+
+    fn mark(&mut self, from: usize, len: usize) {
+        for i in from..from + len {
+            self.changed[i + 1] = true;
+        }
+    }
+
+    /// Changed lines from `i` on.
+    fn run_from(&self, i: usize) -> usize {
+        (i..self.lines.len())
+            .take_while(|&k| self.changed[k + 1])
+            .count()
+    }
+
+    fn line(&self, i: i64) -> &'x str {
+        self.lines[i as usize]
+    }
+}
+
+/// A run of changed lines, `start..end` (git's `xdlgroup`).
+#[derive(Clone, Copy)]
+struct Group {
+    start: i64,
+    end: i64,
+}
+
+impl Group {
+    fn first(c: &Changes<'_, '_>) -> Self {
+        let mut end = 0;
+        while c.get(end) {
+            end += 1;
+        }
+        Self { start: 0, end }
+    }
+
+    /// To the next run; `false` at the end of the file.
+    fn next(&mut self, c: &Changes<'_, '_>) -> bool {
+        if self.end == c.n() {
+            return false;
+        }
+        self.start = self.end + 1;
+        self.end = self.start;
+        while c.get(self.end) {
+            self.end += 1;
+        }
+        true
+    }
+
+    fn previous(&mut self, c: &Changes<'_, '_>) -> bool {
+        if self.start == 0 {
+            return false;
+        }
+        self.end = self.start - 1;
+        self.start = self.end;
+        while c.get(self.start - 1) {
+            self.start -= 1;
+        }
+        true
+    }
+
+    fn slide_down(&mut self, c: &mut Changes<'_, '_>) -> bool {
+        if self.end < c.n() && c.line(self.start) == c.line(self.end) {
+            c.set(self.start, false);
+            c.set(self.end, true);
+            self.start += 1;
+            self.end += 1;
+            while c.get(self.end) {
+                self.end += 1;
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    fn slide_up(&mut self, c: &mut Changes<'_, '_>) -> bool {
+        if self.start > 0 && c.line(self.start - 1) == c.line(self.end - 1) {
+            self.start -= 1;
+            self.end -= 1;
+            c.set(self.start, true);
+            c.set(self.end, false);
+            while c.get(self.start - 1) {
+                self.start -= 1;
+            }
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// git's `xdl_change_compact` for side `c`, `other` being the other side.
+/// The runs of both sides stay in step: run k of one side faces run k of
+/// the other (an empty run where only one side changed).
+fn change_compact(c: &mut Changes<'_, '_>, other: &Changes<'_, '_>) {
+    const MAX_SLIDING: i64 = 100;
+    let mut g = Group::first(c);
+    let mut go = Group::first(other);
+    loop {
+        if g.end != g.start {
+            let mut earliest_end;
+            let mut end_matching_other;
+            loop {
+                let size = g.end - g.start;
+                end_matching_other = -1;
+                while g.slide_up(c) {
+                    go.previous(other);
+                }
+                earliest_end = g.end;
+                if go.end > go.start {
+                    end_matching_other = g.end;
+                }
+                while g.slide_down(c) {
+                    go.next(other);
+                    if go.end > go.start {
+                        end_matching_other = g.end;
+                    }
+                }
+                if size == g.end - g.start {
+                    break;
+                }
+            }
+            let size = g.end - g.start;
+            if g.end == earliest_end {
+                // It cannot move.
+            } else if end_matching_other != -1 {
+                // Line it up with the last run of the other side it can
+                // face.
+                while go.end == go.start {
+                    g.slide_up(c);
+                    go.previous(other);
+                }
+            } else {
+                // The indent heuristic: the place whose two splits read
+                // best.
+                let mut shift = earliest_end.max(g.end - size - 1).max(g.end - MAX_SLIDING);
+                let mut best: Option<(i64, Score)> = None;
+                while shift <= g.end {
+                    let mut score = Score::default();
+                    score.add(&measure(c, shift));
+                    score.add(&measure(c, shift - size));
+                    if best.as_ref().is_none_or(|(_, b)| score.cmp(b) <= 0) {
+                        best = Some((shift, score));
+                    }
+                    shift += 1;
+                }
+                if let Some((best, _)) = best {
+                    while g.end > best {
+                        g.slide_up(c);
+                        go.previous(other);
+                    }
+                }
+            }
+        }
+        if !g.next(c) {
+            break;
+        }
+        go.next(other);
+    }
+}
+
+/// What lies around a split before line `split` (git's
+/// `split_measurement`).
+struct Split {
+    end_of_file: bool,
+    indent: i32,
+    pre_blank: i32,
+    pre_indent: i32,
+    post_blank: i32,
+    post_indent: i32,
+}
+
+/// A line's indent, tabs to 8; `-1`: only white space.
+fn indent_of(line: &str) -> i32 {
+    const MAX_INDENT: i32 = 200;
+    let mut n = 0;
+    for c in line.bytes() {
+        match c {
+            b' ' => n += 1,
+            b'\t' => n += 8 - n % 8,
+            b'\n' | b'\r' | 0x0b | 0x0c => {}
+            _ => return n,
+        }
+        if n >= MAX_INDENT {
+            return MAX_INDENT;
+        }
+    }
+    -1
+}
+
+fn measure(c: &Changes<'_, '_>, split: i64) -> Split {
+    const MAX_BLANKS: i32 = 20;
+    let n = c.n();
+    let (end_of_file, indent) = if split >= n {
+        (true, -1)
+    } else {
+        (false, indent_of(c.line(split)))
+    };
+    let (mut pre_blank, mut pre_indent) = (0, -1);
+    let mut i = split - 1;
+    while i >= 0 {
+        pre_indent = indent_of(c.line(i));
+        if pre_indent != -1 {
+            break;
+        }
+        pre_blank += 1;
+        if pre_blank == MAX_BLANKS {
+            pre_indent = 0;
+            break;
+        }
+        i -= 1;
+    }
+    let (mut post_blank, mut post_indent) = (0, -1);
+    let mut i = split + 1;
+    while i < n {
+        post_indent = indent_of(c.line(i));
+        if post_indent != -1 {
+            break;
+        }
+        post_blank += 1;
+        if post_blank == MAX_BLANKS {
+            post_indent = 0;
+            break;
+        }
+        i += 1;
+    }
+    Split {
+        end_of_file,
+        indent,
+        pre_blank,
+        pre_indent,
+        post_blank,
+        post_indent,
+    }
+}
+
+/// git's `split_score`: lower reads better.
+#[derive(Default)]
+struct Score {
+    effective_indent: i32,
+    penalty: i32,
+}
+
+impl Score {
+    fn add(&mut self, m: &Split) {
+        if m.pre_indent == -1 && m.pre_blank == 0 {
+            self.penalty += 1; // start of file
+        }
+        if m.end_of_file {
+            self.penalty += 21;
+        }
+        let post_blank = if m.indent == -1 { 1 + m.post_blank } else { 0 };
+        let total_blank = m.pre_blank + post_blank;
+        self.penalty += -30 * total_blank + 6 * post_blank;
+        let indent = if m.indent != -1 {
+            m.indent
+        } else {
+            m.post_indent
+        };
+        let any_blanks = total_blank != 0;
+        self.effective_indent += indent;
+        if indent == -1 || m.pre_indent == -1 || indent == m.pre_indent {
+        } else if indent > m.pre_indent {
+            self.penalty += if any_blanks { 10 } else { -4 };
+        } else if m.post_indent != -1 && m.post_indent > indent {
+            self.penalty += if any_blanks { 17 } else { 24 };
+        } else {
+            self.penalty += if any_blanks { 17 } else { 23 };
+        }
+    }
+
+    fn cmp(&self, other: &Self) -> i32 {
+        let indents = i32::from(self.effective_indent > other.effective_indent)
+            - i32::from(self.effective_indent < other.effective_indent);
+        60 * indents + (self.penalty - other.penalty)
+    }
+}
+
+/// A hunk range as git writes it: `start,len`, the count left out when
+/// it is 1, and an empty range named by the line before it.
+fn range(index: usize, len: usize) -> String {
+    match len {
+        0 => format!("{index},0"),
+        1 => format!("{}", index + 1),
+        n => format!("{},{n}", index + 1),
+    }
+}
+
+/// A side's text as read, or why it has none to diff.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Text {
+    Absent,
+    Blob(Blob),
+    NotUtf8,
+    Submodule,
+}
+
+/// The line diff of one file between two versions, built off the UI
+/// loop: the diff view's rows, and the newer text, plain, for the lines
+/// around its hunks. Syntax colour comes after (`ColourJob`): it takes
+/// seconds for two 512 KB files, and the lines must not wait for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionDiff {
+    pub rows: std::sync::Arc<DiffRows>,
+    /// The file at the newer version; `None` when it has no text there.
+    pub text: Option<std::sync::Arc<FileText>>,
+}
+
+/// The syntax colour of a version diff, found after its rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Colours {
+    /// The colour of each line row, by its index into the rows, painted
+    /// onto the line as shown (`syntax::paint`); `None`: plain. Every
+    /// line or none: one file never mixes two looks (NEX-155).
+    pub painted: Option<Vec<(usize, crate::diff::Paint)>>,
+    /// The newer text with its colours; `None`: it stays plain.
+    pub text: Option<std::sync::Arc<FileText>>,
+}
+
+/// What colouring a version diff needs: its rows, its hunks and the
+/// newer text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ColourJob {
+    rows: std::sync::Arc<DiffRows>,
+    path: String,
+    patch: String,
+    new: Option<String>,
+}
+
+impl ColourJob {
+    /// Colour the hunk lines and the newer text, and paint them onto the
+    /// rows. Slow (syntect): never on the UI loop.
+    pub fn run(self) -> Colours {
+        let hunks = crate::diff::parse_patch(&self.patch).unwrap_or_default();
+        let painted = crate::syntax::colour_file(&self.path, &hunks, self.new.as_deref())
+            .ok()
+            .flatten()
+            .and_then(|colours| paint_rows(&self.rows, &colours));
+        let text = self.new.as_deref().and_then(|new| {
+            let t = FileText::new(&self.path, new, true);
+            t.paint.is_some().then(|| std::sync::Arc::new(t))
+        });
+        Colours { painted, text }
+    }
+}
+
+/// The colours of the hunk lines (in order) painted onto the line rows;
+/// `None` when a line cannot take its colour.
+fn paint_rows(
+    rows: &DiffRows,
+    colours: &[LineColours],
+) -> Option<Vec<(usize, crate::diff::Paint)>> {
+    let mut colours = colours.iter();
+    let mut out = Vec::new();
+    for (at, r) in rows.rows.iter().enumerate() {
+        let Row::Line(l) = r else { continue };
+        let runs = colours.next().and_then(Option::as_deref);
+        match runs.and_then(|runs| crate::syntax::paint(&l.raw, &l.text, runs)) {
+            Some(p) => out.push((at, p)),
+            None if l.kind == crate::diff::LineKind::NoNewline => {}
+            None => return None,
+        }
+    }
+    Some(out)
+}
+
+/// Build the diff of compared file `f` from both sides' texts, and what
+/// colours it later; `None`: nothing to colour (no lines). Slow for big
+/// files: never on the UI loop. `a` and `b` are the two heads.
+/// `patch`: GitHub's patch of the file (a plain push); then `old` is not
+/// read.
+#[allow(clippy::too_many_arguments)]
+pub fn build(
+    f: &CompareFile,
+    a: &str,
+    b: &str,
+    old: &Text,
+    new: &Text,
+    patch: Option<FilePatch>,
+    fetched_at_ms: i64,
+    deadline: Duration,
+) -> (VersionDiff, Option<ColourJob>) {
+    let file = |patch: Option<String>, additions: u64, deletions: u64| FileDiff {
+        path: f.path.clone(),
+        previous_path: f.previous_path.clone(),
+        status: f.status.clone(),
+        additions,
+        deletions,
+        patch,
+        blob_oid: f.b_blob.clone(),
+    };
+    let diff = |file: FileDiff| PrDiff {
+        head_oid: b.to_owned(),
+        base_oid: a.to_owned(),
+        base_ref: None,
+        files: vec![file],
+        files_total: 1,
+        fetched_at_ms,
+        blob_oids_known: true,
+    };
+    let text = |t: &Text| -> std::result::Result<String, &'static str> {
+        match t {
+            Text::Absent => Ok(String::new()),
+            Text::Blob(Blob::Text(s)) => Ok(s.clone()),
+            Text::Blob(Blob::Binary) => Err("binary file"),
+            Text::Blob(Blob::TooLarge) => {
+                Err("too large to diff: GitHub sends a file's text only up to about 512 KB")
+            }
+            Text::NotUtf8 => Err("not UTF-8 text: GitHub sends it changed, so no line diff"),
+            Text::Submodule => Err("submodule: no text"),
+        }
+    };
+    let noted = |note: &str| {
+        let mut rows = DiffRows::new(diff(file(None, 0, 0)));
+        for r in &mut rows.rows {
+            if let Row::Note(n) = r {
+                *n = note.to_owned();
+            }
+        }
+        (
+            VersionDiff {
+                rows: std::sync::Arc::new(rows),
+                text: None,
+            },
+            None,
+        )
+    };
+    let has_new = matches!(new, Text::Blob(Blob::Text(_)));
+    let u = match patch {
+        // GitHub's own patch and counts: the compare's row shows them too.
+        Some(p) => Unified {
+            patch: p.patch,
+            additions: p.additions,
+            deletions: p.deletions,
+        },
+        None => {
+            let (old, new_text) = match (text(old), text(new)) {
+                (Ok(o), Ok(n)) => (o, n),
+                (Err(why), _) | (_, Err(why)) => return noted(why),
+            };
+            let Some(u) = unified(&old, &new_text, deadline) else {
+                return noted(&format!(
+                    "too slow to diff (more than {} s)",
+                    deadline.as_secs()
+                ));
+            };
+            u
+        }
+    };
+    if u.patch.is_empty() {
+        // Two different objects with the same text: the bytes differ
+        // where GitHub's text does not show it.
+        let differ = f.a_blob.is_some() && f.b_blob.is_some() && f.a_blob != f.b_blob;
+        return noted(if differ {
+            "the files differ only in bytes GitHub does not send as text"
+        } else {
+            "no line differs between the two versions"
+        });
+    }
+    let new_text = match new {
+        Text::Blob(Blob::Text(t)) => t.clone(),
+        _ => String::new(),
+    };
+    let shown = has_new.then(|| std::sync::Arc::new(FileText::new(&f.path, &new_text, false)));
+    let rows = std::sync::Arc::new(DiffRows::new(diff(file(
+        Some(u.patch.clone()),
+        u.additions,
+        u.deletions,
+    ))));
+    let job = ColourJob {
+        rows: rows.clone(),
+        path: f.path.clone(),
+        patch: u.patch,
+        new: has_new.then_some(new_text),
+    };
+    (VersionDiff { rows, text: shown }, Some(job))
+}
+
+/// The line diff of `path` between versions `a` (older) and `b` of PR
+/// `id`, from the stored compare. Stored blobs come from the cache; the
+/// rest from the host, in one query. Stores nothing.
+pub async fn read<P: crate::provider::Provider>(
+    provider: Option<&P>,
+    cache: &crate::cache::Cache,
+    id: &ngt_proto::PrId,
+    a: &str,
+    b: &str,
+    path: &str,
+    clock: crate::session::Clock,
+) -> Result<(VersionDiff, Option<ColourJob>)> {
+    if !is_oid(a) || !is_oid(b) || a == b {
+        return Err(Error::Internal(
+            "a version diff needs two object IDs".into(),
+        ));
+    }
+    let compare: Compare = cache
+        .version_compare(id.clone(), a.to_owned(), b.to_owned())
+        .await?
+        .ok_or_else(|| Error::NotFound {
+            what: "the compare of the two versions in the cache".into(),
+        })?;
+    if !compare.how.same_base() {
+        return Err(Error::Usage(
+            "base moved: the line diff between these versions is not shown yet".into(),
+        ));
+    }
+    let f = compare
+        .files
+        .iter()
+        .find(|f| f.path == path)
+        .ok_or_else(|| Error::NotFound {
+            what: "the file in the stored compare".into(),
+        })?
+        .clone();
+    if f.dir {
+        return Err(Error::Usage("a whole directory has no line diff".into()));
+    }
+    let (old, new) = sides(&f, compare.how, a, b);
+    let started = clock();
+    let pr_name = || async {
+        cache
+            .get_pr(id.clone())
+            .await?
+            .map(|pr| pr.summary.pr_ref.full_name)
+            .ok_or_else(|| Error::NotFound {
+                what: "the PR in the cache".into(),
+            })
+    };
+    // A plain push: GitHub's patch and counts, as the compare's row.
+    let patch = match (compare.how, provider) {
+        (How::Pushed, Some(p)) => p.pushed_patch(id.repo_db_id, a, b, path).await?,
+        (How::Pushed, None) => {
+            return Err(Error::Internal("not connected to the host".into()));
+        }
+        _ => None,
+    };
+    let old = if patch.is_some() { Side::Absent } else { old };
+    let wanted: Vec<&BlobAt> = [&old, &new]
+        .into_iter()
+        .filter_map(|s| match s {
+            Side::At(at) => Some(at),
+            Side::Absent => None,
+        })
+        .collect();
+    let oids: Vec<String> = wanted.iter().filter_map(|at| at.oid.clone()).collect();
+    let stored = cache.get_blobs(oids).await?;
+    let stored_of = |at: &BlobAt| {
+        let oid = at.oid.as_ref()?;
+        stored
+            .iter()
+            .find(|(s, _)| s == oid)
+            .map(|(_, b)| b.clone())
+    };
+    let missing: Vec<BlobAt> = wanted
+        .iter()
+        .filter(|at| stored_of(at).is_none())
+        .map(|at| (*at).clone())
+        .collect();
+    let read: Vec<Fetched> = if missing.is_empty() {
+        Vec::new()
+    } else {
+        let provider =
+            provider.ok_or_else(|| Error::Internal("not connected to the host".into()))?;
+        let read = provider.blobs_at(&pr_name().await?, &missing).await?;
+        if read.len() != missing.len() {
+            return Err(Error::Internal("the host answered for other blobs".into()));
+        }
+        read
+    };
+    let text_of = |side: &Side, which: &str| -> Result<Text> {
+        let Side::At(at) = side else {
+            return Ok(Text::Absent);
+        };
+        if let Some(b) = stored_of(at) {
+            return Ok(Text::Blob(b));
+        }
+        let k = missing
+            .iter()
+            .position(|m| m == at)
+            .ok_or_else(|| Error::Internal("a blob was not asked for".into()))?;
+        match &read[k] {
+            Fetched::Blob(b) => Ok(Text::Blob(b.clone())),
+            Fetched::NotUtf8 => Ok(Text::NotUtf8),
+            Fetched::Submodule => Ok(Text::Submodule),
+            Fetched::Missing => Err(Error::NotFound {
+                what: format!("the file's text at the {which} version on GitHub"),
+            }),
+        }
+    };
+    let old = text_of(&old, "older")?;
+    let new = text_of(&new, "newer")?;
+    let (a, b) = (a.to_owned(), b.to_owned());
+    tokio::task::spawn_blocking(move || {
+        build(&f, &a, &b, &old, &new, patch, started, DIFF_DEADLINE)
+    })
+    .await
+    .map_err(|e| Error::stopped("the diff worker", &e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::diff::LineKind;
+
+    const LONG: Duration = Duration::from_secs(30);
+
+    #[test]
+    fn hunks_are_written_as_git_writes_them() {
+        let u = unified("a\nb\nc\n", "a\nB\nc\nd\n", LONG).unwrap();
+        assert_eq!(u.patch, "@@ -1,3 +1,4 @@\n a\n-b\n+B\n c\n+d");
+        assert_eq!((u.additions, u.deletions), (2, 1));
+        // An added and a removed file: an empty side is named by the
+        // line before it.
+        let u = unified("", "one\ntwo\n", LONG).unwrap();
+        assert_eq!(u.patch, "@@ -0,0 +1,2 @@\n+one\n+two");
+        let u = unified("one\n", "", LONG).unwrap();
+        assert_eq!(u.patch, "@@ -1 +0,0 @@\n-one");
+        // A missing last newline is a change, and git notes it.
+        let u = unified("a\nb", "a\nb\n", LONG).unwrap();
+        assert_eq!(
+            u.patch,
+            "@@ -1,2 +1,2 @@\n a\n-b\n\\ No newline at end of file\n+b"
+        );
+        assert_eq!(unified("same\n", "same\n", LONG).unwrap().patch, "");
+        // Changes more than six lines apart are two hunks.
+        let old: String = (1..=20).map(|i| format!("{i}\n")).collect();
+        let new: String = (1..=20)
+            .map(|i| match i {
+                2 => "two\n".to_owned(),
+                18 => "eighteen\n".to_owned(),
+                i => format!("{i}\n"),
+            })
+            .collect();
+        let u = unified(&old, &new, LONG).unwrap();
+        let headers: Vec<&str> = u.patch.lines().filter(|l| l.starts_with("@@")).collect();
+        assert_eq!(headers, ["@@ -1,5 +1,5 @@", "@@ -15,6 +15,6 @@"]);
+        // Every patch parses back, with the counts it claims.
+        for (old, new) in [("a\nb", "a\nb\n"), (&old[..], &new[..]), ("", "x")] {
+            let u = unified(old, new, LONG).unwrap();
+            let lines: Vec<_> = crate::diff::parse_patch(&u.patch)
+                .unwrap()
+                .into_iter()
+                .flat_map(|h| h.lines)
+                .collect();
+            let n = |k| lines.iter().filter(|l| l.kind == k).count() as u64;
+            assert_eq!(
+                (n(LineKind::Added), n(LineKind::Removed)),
+                (u.additions, u.deletions)
+            );
+        }
+    }
+
+    /// A run of changes sits where git puts it (`xdl_change_compact` and
+    /// its indent heuristic): both answers below are `git diff` 2.50's.
+    #[test]
+    fn hunks_move_as_git_moves_them() {
+        let u = unified("1\n2\na\n\nb\n3\n4\n", "1\n2\na\n\nb\na\n\nb\n3\n4\n", LONG).unwrap();
+        assert_eq!(u.patch, "@@ -2,6 +2,9 @@\n 2\n a\n \n+b\n+a\n+\n b\n 3\n 4");
+        let old = "def first\n  puts 1\nend\n\ndef second\n  puts 2\nend\n";
+        let new = "def first\n  puts 1\nend\n\ndef middle\n  puts 1.5\nend\n\ndef second\n  puts 2\nend\n";
+        let u = unified(old, new, LONG).unwrap();
+        assert_eq!(
+            u.patch,
+            "@@ -2,6 +2,10 @@\n   puts 1\n end\n \n+def middle\n+  puts 1.5\n+end\n+\n def second\n   puts 2\n end"
+        );
+    }
+
+    /// A diff that runs past its deadline gives nothing, never a cut one.
+    #[test]
+    fn a_slow_diff_gives_no_hunks() {
+        let old: String = (0..20_000).map(|i| format!("a{i}\n")).collect();
+        let new: String = (0..20_000).map(|i| format!("b{i}\n")).collect();
+        assert_eq!(unified(&old, &new, Duration::ZERO), None);
+    }
+
+    fn compared(how: How) -> CompareFile {
+        CompareFile {
+            path: "ratatui-widgets/src/block.rs".into(),
+            previous_path: None,
+            status: FileStatus::Modified,
+            dir: false,
+            a_blob: Some("499ba0b5a86918d54696fac10d334393db4480a7".into()),
+            b_blob: Some("a6cc9e1ba749ef22b78da7707c33e534c470b34e".into()),
+            lines: crate::xray::compare::Lines::NotCounted,
+            from_base: (how == How::NewBase).then_some(false),
+        }
+    }
+
+    #[test]
+    fn a_push_finds_the_older_blob_by_its_path() {
+        let (a, b) = ("a".repeat(40), "b".repeat(40));
+        let mut f = compared(How::Pushed);
+        f.status = FileStatus::Renamed;
+        f.previous_path = Some("old/block.rs".into());
+        f.a_blob = None;
+        assert_eq!(
+            sides(&f, How::Pushed, &a, &b),
+            (
+                Side::At(BlobAt {
+                    oid: None,
+                    commit: a.clone(),
+                    path: "old/block.rs".into()
+                }),
+                Side::At(BlobAt {
+                    oid: f.b_blob.clone(),
+                    commit: b.clone(),
+                    path: f.path.clone()
+                })
+            )
+        );
+        // An added file has no older side; a removed one no newer side.
+        f.status = FileStatus::Added;
+        assert_eq!(sides(&f, How::Pushed, &a, &b).0, Side::Absent);
+        let mut removed = compared(How::Pushed);
+        removed.status = FileStatus::Removed;
+        removed.b_blob = None;
+        assert_eq!(sides(&removed, How::Pushed, &a, &b).1, Side::Absent);
+        // The tree walk names every object: none means absent.
+        let mut walked = compared(How::Rewritten);
+        walked.a_blob = None;
+        assert_eq!(sides(&walked, How::Rewritten, &a, &b).0, Side::Absent);
+    }
+
+    fn built(
+        f: &CompareFile,
+        old: &Text,
+        new: &Text,
+        patch: Option<FilePatch>,
+        deadline: Duration,
+    ) -> (VersionDiff, Option<ColourJob>) {
+        build(
+            f,
+            &"a".repeat(40),
+            &"b".repeat(40),
+            old,
+            new,
+            patch,
+            1,
+            deadline,
+        )
+    }
+
+    fn text(s: &str) -> Text {
+        Text::Blob(Blob::Text(s.into()))
+    }
+
+    /// Binary, too large, too slow, not UTF-8, submodule and equal files
+    /// each say why there are no lines, and show no counts.
+    #[test]
+    fn files_without_lines_say_why() {
+        let f = compared(How::Rewritten);
+        let note_of = |f: &CompareFile, old: &Text, new: &Text, deadline| {
+            let (d, job) = built(f, old, new, None, deadline);
+            assert!(d.rows.diff.files[0].patch.is_none());
+            assert!(job.is_none(), "nothing to colour");
+            d.rows
+                .rows
+                .iter()
+                .find_map(|r| match r {
+                    Row::Note(n) => Some(n.clone()),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let note = |old: &Text, new: &Text, deadline| note_of(&f, old, new, deadline);
+        assert_eq!(
+            note(&text("a\n"), &Text::Blob(Blob::Binary), LONG),
+            "binary file"
+        );
+        assert!(note(&Text::Blob(Blob::TooLarge), &text("a\n"), LONG).starts_with("too large"));
+        assert!(note(&Text::NotUtf8, &text("a\n"), LONG).starts_with("not UTF-8 text"));
+        assert_eq!(
+            note(&text("a\n"), &Text::Submodule, LONG),
+            "submodule: no text"
+        );
+        // Two objects with the same text: their bytes differ where GitHub's
+        // text cannot show it (review of #283), never "no line differs".
+        assert_eq!(
+            note(&text("x\n"), &text("x\n"), LONG),
+            "the files differ only in bytes GitHub does not send as text"
+        );
+        let mut same = f.clone();
+        same.b_blob = same.a_blob.clone();
+        assert_eq!(
+            note_of(&same, &text("x\n"), &text("x\n"), LONG),
+            "no line differs between the two versions"
+        );
+        let old: String = (0..20_000).map(|i| format!("a{i}\n")).collect();
+        let new: String = (0..20_000).map(|i| format!("b{i}\n")).collect();
+        assert!(note(&text(&old), &text(&new), Duration::ZERO).starts_with("too slow"));
+        // An added file: every line is new, with the newer text.
+        let (d, job) = built(
+            &f,
+            &Text::Absent,
+            &text("fn x() {}\nfn y() {}\n"),
+            None,
+            LONG,
+        );
+        assert_eq!(d.rows.diff.files[0].additions, 2);
+        assert!(
+            d.text.as_ref().is_some_and(|t| t.paint.is_none()),
+            "plain first"
+        );
+        // Its colours come after, painted onto both line rows, and the
+        // text.
+        let c = job.unwrap().run();
+        let painted = c.painted.unwrap();
+        let lines: Vec<usize> = (0..d.rows.rows.len())
+            .filter(|&i| matches!(d.rows.rows[i], Row::Line(_)))
+            .collect();
+        assert_eq!(painted.iter().map(|(at, _)| *at).collect::<Vec<_>>(), lines);
+        assert!(c.text.is_some_and(|t| t.paint.is_some()));
+        // A removed file has no newer text.
+        let (d, _) = built(&f, &text("x\n"), &Text::Absent, None, LONG);
+        assert_eq!(d.rows.diff.files[0].deletions, 1);
+        assert!(d.text.is_none());
+    }
+
+    /// A plain push: GitHub's patch and counts, whatever the blobs say
+    /// (the older one is not even read); the newer text colours it.
+    #[test]
+    fn a_github_patch_gives_the_rows_and_counts() {
+        let f = compared(How::Pushed);
+        let patch = FilePatch {
+            patch: "@@ -1,2 +1,2 @@ fn f() {\n fn a() {}\n-fn b() {}\n+fn c() {}".into(),
+            additions: 1,
+            deletions: 1,
+        };
+        let (d, job) = built(
+            &f,
+            &Text::Absent,
+            &text("fn a() {}\nfn c() {}\n"),
+            Some(patch),
+            LONG,
+        );
+        let file = &d.rows.diff.files[0];
+        assert_eq!((file.additions, file.deletions), (1, 1));
+        assert!(
+            file.patch
+                .as_deref()
+                .is_some_and(|p| p.contains("fn f() {"))
+        );
+        assert!(job.unwrap().run().painted.is_some());
+    }
+
+    /// The counts a compare stores for a rewritten history
+    /// (`compare::count_lines`) are the diff's: moving runs keeps them.
+    #[test]
+    fn the_diff_counts_what_the_compare_counts() {
+        let cases = [
+            ("a\nb\nc\n", "a\nB\nc\nd\n"),
+            ("1\n2\na\n\nb\n3\n4\n", "1\n2\na\n\nb\na\n\nb\n3\n4\n"),
+            (
+                "/* c */\n/* c */\nint f() {\nint f() {\n}\nb\n}\na\n\t\treturn;",
+                "int f() {\nint f() {\n}\nb\n\tfoo();\nb\na\nb\n",
+            ),
+            ("}\n}\n}\nx\n}\n", "}\ny\n}\n}\n"),
+        ];
+        for (old, new) in cases {
+            let u = unified(old, new, LONG).unwrap();
+            assert_eq!(
+                crate::xray::compare::count_lines(old, new, LONG),
+                Some((u.additions, u.deletions)),
+                "{old:?} -> {new:?}"
+            );
+        }
+    }
+
+    /// A run that can move lines up with a change on the other side
+    /// (git's `end_matching_other`): `git diff` 2.50's answer, with and
+    /// without the indent heuristic.
+    #[test]
+    fn a_run_lines_up_with_a_change_on_the_other_side() {
+        let old = "/* c */\n/* c */\nint f() {\nint f() {\n}\nb\n}\na\n\t\treturn;";
+        let new = "int f() {\nint f() {\n}\nb\n\tfoo();\nb\na\nb\n";
+        let u = unified(old, new, LONG).unwrap();
+        assert_eq!(
+            u.patch,
+            "@@ -1,9 +1,8 @@\n-/* c */\n-/* c */\n int f() {\n int f() {\n }\n b\n-}\n+\tfoo();\n+b\n a\n-\t\treturn;\n\\ No newline at end of file\n+b"
+        );
+    }
+}

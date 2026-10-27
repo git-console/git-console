@@ -24,6 +24,12 @@
 //! thread, `a` opens a menu: reply, and resolve or unresolve when GitHub
 //! allows it. Each goes through the same prepare and confirmation as in
 //! the PR view (ADR 0019).
+//!
+//! NEX-233: the same view shows one file's line diff between two versions
+//! of the PR (`DiffView::versions`, Enter in the compare view). That diff
+//! is not the PR's: it has no writes, no Viewed marks and no threads
+//! (they belong to the PR's diff), and `r` and `o` act on the two
+//! versions.
 
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -434,8 +440,25 @@ struct Shown {
     file_hidden: Vec<usize>,
 }
 
+/// The two versions a versions diff is between, and its file (NEX-233).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Versions {
+    /// The older head and its name (`v2`).
+    pub a: String,
+    pub a_label: String,
+    /// The newer head and its name.
+    pub b: String,
+    pub b_label: String,
+    /// Host text.
+    pub path: String,
+}
+
 pub struct DiffView {
     pr: PrSummary,
+    /// A file's diff between two versions, not the PR's diff (NEX-233).
+    versions: Option<Versions>,
+    /// A versions diff's newer text came but did not match its diff.
+    text_misfit: bool,
     /// The diff and its rows, built by core (NEX-109).
     diff: Option<Arc<DiffRows>>,
     /// The diff is for the PR's latest known head.
@@ -542,6 +565,8 @@ impl DiffView {
     pub fn new(pr: PrSummary, threads: &[ThreadRecord]) -> Self {
         Self {
             pr,
+            versions: None,
+            text_misfit: false,
             diff: None,
             current: false,
             error: None,
@@ -589,6 +614,40 @@ impl DiffView {
             menu: None,
             menu_memory: Memories::new(THREADS_KEPT),
         }
+    }
+
+    /// The line diff of one file between two versions (NEX-233). It
+    /// offers no writes and shows no threads: they are the PR diff's.
+    pub fn versions(pr: PrSummary, versions: Versions) -> Self {
+        Self {
+            versions: Some(versions),
+            ..Self::new(pr, &[])
+        }
+    }
+
+    /// `v2..v3`, as git writes a range.
+    fn range_label(&self) -> Option<String> {
+        self.versions
+            .as_ref()
+            .map(|v| format!("{}..{}", v.a_label, v.b_label))
+    }
+
+    /// The command that reads a versions diff.
+    fn read_versions(&self) -> Option<Command> {
+        self.versions.as_ref().map(|v| Command::VersionDiff {
+            id: self.id().clone(),
+            a: v.a.clone(),
+            b: v.b.clone(),
+            path: v.path.clone(),
+        })
+    }
+
+    /// An answer for this versions diff (NEX-149): its PR, versions and
+    /// file.
+    fn is_mine(&self, id: &PrId, a: &str, b: &str, path: &str) -> bool {
+        self.versions
+            .as_ref()
+            .is_some_and(|v| id == self.id() && v.a == a && v.b == b && v.path == path)
     }
 
     /// The PR's host ID, when the view that opens the diff knows it: the
@@ -1491,6 +1550,15 @@ impl DiffView {
     /// place, or the whole file). One read at a time: a newer one replaces
     /// it in the session too. The header says "updating" meanwhile.
     fn read_text(&mut self, path: String, want: Option<usize>) -> Option<Command> {
+        if self.versions.is_some() {
+            // Its text came with the diff, or there is none.
+            self.note(if self.text_misfit {
+                "the newer text does not match this diff: no lines around it"
+            } else {
+                "no lines around the hunks: no text of the file at the newer version"
+            });
+            return None;
+        }
         if self.reading.as_ref().is_some_and(|(p, _)| *p == path) {
             self.reading = Some((path, want));
             return None;
@@ -1501,6 +1569,74 @@ impl DiffView {
             path,
             colour: self.syntax.get(),
         })
+    }
+
+    /// Updates for a versions diff (NEX-233): only its own answers, the
+    /// PR's summary and the account's choice to wrap. The PR's diff,
+    /// threads, marks and colours are for another diff.
+    fn update_versions(&mut self, event: &AppEvent) {
+        match event {
+            Update::VersionDiff {
+                id,
+                a,
+                b,
+                path,
+                diff,
+            } if self.is_mine(id, a, b, path) => {
+                self.set_diff(Arc::clone(&diff.rows), true);
+                self.take_text(path, diff.text.as_ref());
+            }
+            // Its colours come after its rows: the lines never wait.
+            Update::VersionColours {
+                id,
+                a,
+                b,
+                path,
+                colours,
+            } if self.is_mine(id, a, b, path) && self.diff.is_some() => {
+                // Painted off the UI loop: only placed here.
+                if let Some(painted) = &colours.painted {
+                    for (at, p) in painted {
+                        if let Some(slot) = self.paint.get_mut(*at) {
+                            *slot = Some(p.clone());
+                        }
+                    }
+                    self.coloured.insert(path.clone());
+                }
+                self.take_text(path, colours.text.as_ref());
+            }
+            Update::VersionDiffFailed {
+                id,
+                a,
+                b,
+                path,
+                message,
+            } if self.is_mine(id, a, b, path) => {
+                self.error = Some(message.clone());
+            }
+            Update::Pr(view) if view.summary.id == *self.id() => {
+                self.pr = view.summary.clone();
+            }
+            Update::Prefs(prefs) if self.wrap == prefs.diff_no_wrap => {
+                self.wrap = !prefs.diff_no_wrap;
+                self.left = 0;
+                self.reshow();
+            }
+            _ => {}
+        }
+    }
+
+    /// A versions diff's newer text, for the lines around its hunks,
+    /// when it matches the diff.
+    fn take_text(&mut self, path: &str, text: Option<&Arc<FileText>>) {
+        let Some(text) = text else { return };
+        if self.text_fits(0, text) {
+            self.texts.insert(path.to_owned(), Arc::clone(text));
+            self.text_misfit = false;
+            self.reshow();
+        } else {
+            self.text_misfit = true;
+        }
     }
 
     /// `text` is file `i`'s text at the diff's head: as long as its hunks
@@ -1655,6 +1791,9 @@ impl DiffView {
     }
 
     fn header_line(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        if let Some(v) = &self.versions {
+            return self.versions_header(v, ctx);
+        }
         let t = ctx.theme;
         let Some(d) = self.diff.as_ref().map(|d| &d.diff) else {
             return match &self.error {
@@ -1741,6 +1880,66 @@ impl DiffView {
         }
         // How the lines show (NEX-177), last: a narrow header cuts it
         // before any warning above.
+        let split = self.shown().split;
+        let layout = match (self.mode, split) {
+            (Mode::Auto, true) => "split (auto)",
+            (Mode::Auto, false) => "unified (auto)",
+            (_, true) => "split",
+            (_, false) => "unified",
+        };
+        let cut = if self.wrap { "" } else { ", lines cut" };
+        spans.push(Span::styled(format!(" · {layout}{cut}"), t.dim));
+        Line::from(spans)
+    }
+
+    /// A versions diff's header (NEX-233): the PR, the two versions, the
+    /// file's counts when it has lines, and the heads.
+    fn versions_header(&self, v: &Versions, ctx: &Ctx<'_>) -> Line<'static> {
+        let t = ctx.theme;
+        let range = self.range_label().unwrap_or_default();
+        let mut spans = vec![Span::styled(
+            format!(" {} · {range} ", self.pr.pr_ref),
+            t.title,
+        )];
+        match self.diff.as_ref().and_then(|d| d.files().first()) {
+            Some(f) => {
+                if f.patch.is_some() {
+                    spans.push(Span::raw("· "));
+                    spans.push(Span::styled(format!("+{}", f.additions), t.added));
+                    spans.push(Span::raw(" "));
+                    spans.push(Span::styled(
+                        format!("{}{}", t.icons.minus, f.deletions),
+                        t.removed,
+                    ));
+                    spans.push(Span::raw(" "));
+                }
+                let short = |o: &str| o.chars().take(7).collect::<String>();
+                spans.push(Span::styled(
+                    format!("· {}..{} · same base", short(&v.a), short(&v.b)),
+                    t.dim,
+                ));
+            }
+            None if self.error.is_none() => spans.push(Span::styled(
+                super::status::reading(
+                    &format!("the lines of {}", clean(&v.path)),
+                    t.icons.ellipsis,
+                ),
+                t.dim,
+            )),
+            None => {}
+        }
+        if let Some(e) = &self.error {
+            spans.push(Span::styled(
+                format!(" · {} {}", t.icons.bad, clean(e)),
+                t.alert,
+            ));
+        }
+        if let Some(e) = self.colour_error.as_ref().filter(|_| t.syntax) {
+            spans.push(Span::styled(
+                format!(" · no syntax colour: {}", clean(e)),
+                t.warn,
+            ));
+        }
         let split = self.shown().split;
         let layout = match (self.mode, split) {
             (Mode::Auto, true) => "split (auto)",
@@ -2265,7 +2464,13 @@ impl DiffView {
             }
             _ => clean(&f.path),
         };
-        let counts = format!("  +{} {}{}", f.additions, t.icons.minus, f.deletions);
+        // A versions diff with no lines has no counts (NEX-233): a binary
+        // or too large file is not "+0 −0".
+        let counts = if self.versions.is_some() && f.patch.is_none() {
+            String::new()
+        } else {
+            format!("  +{} {}{}", f.additions, t.icons.minus, f.deletions)
+        };
         // NEX-242: as GitHub's banner for hidden or bidirectional text.
         let hidden = match hidden {
             0 => String::new(),
@@ -2764,6 +2969,10 @@ impl Component for DiffView {
 
     /// Colour still queued for this diff waits for nobody (NEX-169).
     fn on_leave(&self) -> Option<Command> {
+        // A versions diff queues no colour jobs (NEX-233).
+        if self.versions.is_some() {
+            return None;
+        }
         Some(Command::DiffLeft(self.id().clone()))
     }
 
@@ -2810,7 +3019,10 @@ impl Component for DiffView {
     }
 
     fn crumb(&self) -> Option<String> {
-        Some("diff".into())
+        Some(match self.range_label() {
+            Some(range) => format!("diff {range}"),
+            None => "diff".into(),
+        })
     }
 
     fn thread_place(&self, pr: &PrId, thread: &str) -> Option<String> {
@@ -2832,7 +3044,8 @@ impl Component for DiffView {
     }
 
     fn reopen(&self) -> Option<Command> {
-        Some(Command::OpenDiff(self.id().clone()))
+        self.read_versions()
+            .or_else(|| Some(Command::OpenDiff(self.id().clone())))
     }
 
     fn keymap(&self) -> &'static [Entry] {
@@ -2843,6 +3056,11 @@ impl Component for DiffView {
         // The `a` menu takes every key: the header names none of the
         // diff's.
         if self.menu.is_some() {
+            return false;
+        }
+        // A versions diff is not the PR's: no writes, no Viewed marks
+        // (NEX-233).
+        if self.versions.is_some() && matches!(index, APPROVE | COMMENT | ACT | UNVIEWED) {
             return false;
         }
         match index {
@@ -2925,7 +3143,15 @@ impl Component for DiffView {
             (SIDEWAYS, KeyCode::Char('h')) => self.left = self.left.saturating_sub(SIDE_STEP),
             (SIDEWAYS, KeyCode::Char('l')) => self.left += SIDE_STEP,
             (SIDEWAYS, _) => self.left = 0,
-            (SYNC, _) => return Action::Send(Command::OpenDiff(self.id().clone())),
+            (SYNC, _) => {
+                if let Some(read) = self.read_versions() {
+                    self.error = None;
+                    // The header says "updating" until the answer comes.
+                    self.current = false;
+                    return Action::Send(read);
+                }
+                return Action::Send(Command::OpenDiff(self.id().clone()));
+            }
             (THREAD, KeyCode::Char('p')) => self.jump_thread(false, false),
             (THREAD, _) => self.jump_thread(true, false),
             (OPEN_THREAD, KeyCode::Char('N')) => self.jump_thread(false, true),
@@ -2962,6 +3188,16 @@ impl Component for DiffView {
             (ACT, _) => self.open_menu(),
             // New line comments belong in the browser (founder,
             // 2026-09-25).
+            // GitHub's compare of the two versions: a link to one file in
+            // it needs a SHA-256 of its path, which ngt has no crate for.
+            (BROWSE, _) if self.versions.is_some() => {
+                let v = self.versions.as_ref().expect("guarded");
+                return Action::Send(Command::Browse(Page::Range {
+                    repo: self.pr.pr_ref.full_name.clone(),
+                    from: v.a.clone(),
+                    to: v.b.clone(),
+                }));
+            }
             (BROWSE, _) => {
                 return Action::Send(Command::Browse(Page::Pr {
                     repo: self.pr.pr_ref.full_name.clone(),
@@ -2975,6 +3211,10 @@ impl Component for DiffView {
     }
 
     fn update(&mut self, event: &AppEvent) {
+        if self.versions.is_some() {
+            self.update_versions(event);
+            return;
+        }
         match event {
             Update::Diff { id, diff, current } if id == self.id() => {
                 self.set_diff(Arc::clone(diff), *current);
@@ -3103,6 +3343,10 @@ impl Component for DiffView {
     /// files after them, read ahead in the background lane (NEX-156). A
     /// folded file shows no lines and is not asked for.
     fn wants_colour(&mut self) -> Option<Command> {
+        // A versions diff's colours come with it (NEX-233).
+        if self.versions.is_some() {
+            return None;
+        }
         let d = self.diff.clone()?;
         let files = d.files();
         let first = self.file_at(self.top.get()).unwrap_or(0);

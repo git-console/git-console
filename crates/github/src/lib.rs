@@ -397,6 +397,24 @@ impl Provider for GitHub {
         blobs::blobs(&self.client, full_name, oids).await
     }
 
+    async fn blobs_at(
+        &self,
+        full_name: &str,
+        at: &[ngt_core::xray::version_diff::BlobAt],
+    ) -> Result<Vec<ngt_core::xray::version_diff::Fetched>> {
+        blobs::blobs_at(&self.client, full_name, at).await
+    }
+
+    async fn pushed_patch(
+        &self,
+        repo_db_id: u64,
+        a: &str,
+        b: &str,
+        path: &str,
+    ) -> Result<Option<ngt_core::xray::version_diff::FilePatch>> {
+        compare::pushed_patch(&self.client, repo_db_id, a, b, path).await
+    }
+
     async fn run_of_job(&self, full_name: &str, job_id: u64) -> Result<ngt_core::rerun::RunInfo> {
         actions::run_of_job(&self.client, full_name, job_id).await
     }

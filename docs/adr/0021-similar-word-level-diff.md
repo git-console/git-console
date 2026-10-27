@@ -76,4 +76,19 @@ blobs use `similar`; no new crate.
   (82 KB each side) took 69 µs and gave git's `--numstat` (+17 −8). A
   580 KB file with one line in ten changed took 39 ms; with every line
   changed it reached the 1 s deadline ("too slow to count").
-- The line diff between versions (part 3) uses the same crate.
+- The line diff between versions (part 3). A plain push shows
+  GitHub's patch of the file and its counts, the numbers the compare's
+  row shows. An amend or a squash has no GitHub patch: it uses the same
+  crate, Myers over lines with their newline, so its counts are the
+  ones the compare stores for that file. The runs of changes are then
+  moved as git's `xdl_change_compact` moves them (with its default
+  indent heuristic); moving keeps the counts. Myers in `similar` breaks
+  ties unlike git's xdiff, so on larger edits the hunks and counts can
+  differ from `git diff`: the review of #283 found 8 of 14 real pairs
+  equal, and the others equal to `git diff --minimal` (table.rs +365
+  −283 against git's +366 −284). Hunks have 3 lines of context and
+  git's `@@` ranges, without git's section text. A diff past 3 s is
+  "too slow to diff". Measured (release, Apple silicon, 2026-10-26):
+  two 512 KB files with one line in ten changed, 29 ms to rows; their
+  syntax colour 3.5 s more, painted off the UI loop and sent after the
+  rows.

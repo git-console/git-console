@@ -388,6 +388,27 @@ pub trait Provider {
         oids: &[String],
     ) -> impl Future<Output = Result<Vec<(String, Option<crate::diff::Blob>)>>> + Send;
 
+    /// Blobs of a repo by oid, or by path at a commit when no oid is
+    /// known, in the order asked (NEX-233: a version's file). Each says
+    /// whether it is text GitHub sent whole, a submodule, or missing.
+    fn blobs_at(
+        &self,
+        full_name: &str,
+        at: &[crate::xray::version_diff::BlobAt],
+    ) -> impl Future<Output = Result<Vec<crate::xray::version_diff::Fetched>>> + Send;
+
+    /// GitHub's patch of `path` in the compare of `a` and `b` of a repo
+    /// (by numeric ID) and its counts, when `b` descends from `a` (a
+    /// plain push, NEX-233). `None`: no patch (a binary, a diff too large
+    /// to show) or the path is not listed.
+    fn pushed_patch(
+        &self,
+        repo_db_id: u64,
+        a: &str,
+        b: &str,
+        path: &str,
+    ) -> impl Future<Output = Result<Option<crate::xray::version_diff::FilePatch>>> + Send;
+
     /// How many days the host keeps a repo's CI history (NEX-75). `None`:
     /// the token may not read it (a public repo you do not belong to
     /// answers 403).
@@ -680,6 +701,24 @@ impl<P: Provider> Provider for Guarded<P> {
         oids: &[String],
     ) -> impl Future<Output = Result<Vec<(String, Option<crate::diff::Blob>)>>> + Send {
         self.inner.blobs(full_name, oids)
+    }
+
+    fn blobs_at(
+        &self,
+        full_name: &str,
+        at: &[crate::xray::version_diff::BlobAt],
+    ) -> impl Future<Output = Result<Vec<crate::xray::version_diff::Fetched>>> + Send {
+        self.inner.blobs_at(full_name, at)
+    }
+
+    fn pushed_patch(
+        &self,
+        repo_db_id: u64,
+        a: &str,
+        b: &str,
+        path: &str,
+    ) -> impl Future<Output = Result<Option<crate::xray::version_diff::FilePatch>>> + Send {
+        self.inner.pushed_patch(repo_db_id, a, b, path)
     }
 
     fn ci_retention(&self, full_name: &str) -> impl Future<Output = Result<Option<u32>>> + Send {

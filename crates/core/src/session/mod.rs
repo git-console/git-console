@@ -308,6 +308,31 @@ pub enum Update {
         message: String,
         counting: bool,
     },
+    /// The line diff of `path` between versions `a` (older) and `b` of
+    /// PR `id` (NEX-233), built off the UI loop.
+    VersionDiff {
+        id: PrId,
+        a: String,
+        b: String,
+        path: String,
+        diff: std::sync::Arc<crate::xray::version_diff::VersionDiff>,
+    },
+    /// The syntax colour of that line diff, found after it (NEX-233).
+    VersionColours {
+        id: PrId,
+        a: String,
+        b: String,
+        path: String,
+        colours: std::sync::Arc<crate::xray::version_diff::Colours>,
+    },
+    /// The line diff could not be read or built: why. Nothing was stored.
+    VersionDiffFailed {
+        id: PrId,
+        a: String,
+        b: String,
+        path: String,
+        message: String,
+    },
     /// The viewer's Viewed marks on a PR's files (NEX-156): the stored
     /// ones when the diff opens, then a fresh read.
     Viewed {
@@ -497,6 +522,9 @@ impl Update {
             Self::XrayFailed { .. } => "XrayFailed",
             Self::Compare { .. } => "Compare",
             Self::CompareFailed { .. } => "CompareFailed",
+            Self::VersionDiff { .. } => "VersionDiff",
+            Self::VersionDiffFailed { .. } => "VersionDiffFailed",
+            Self::VersionColours { .. } => "VersionColours",
             Self::Viewed { .. } => "Viewed",
             Self::ViewedFailed { .. } => "ViewedFailed",
             Self::FilesFailed { .. } => "FilesFailed",
@@ -652,6 +680,17 @@ pub enum Command {
     /// The compare of PR `id` left the screen (NEX-233): its counting
     /// stops.
     CompareLeft(PrId),
+    /// The line diff of `path` between versions `a` (older) and `b` of PR
+    /// `id`, from their stored compare (NEX-233): blobs from the cache,
+    /// else from the host in the user lane, built on the blocking pool.
+    /// Stores nothing. One at a time; a newer one replaces it. Answered
+    /// with `VersionDiff` or `VersionDiffFailed`.
+    VersionDiff {
+        id: PrId,
+        a: String,
+        b: String,
+        path: String,
+    },
     /// Prepare re-running the failed jobs of the run this job belongs to
     /// (NEX-31, ADR 0024): read the run and its jobs. Answered with
     /// `RerunPrepared` or `RerunRefused`.
@@ -1310,6 +1349,27 @@ enum Done<P> {
         String,
         PathBuf,
         Result<crate::xray::compare::Counted>,
+    ),
+    /// A version diff (NEX-233): the PR, both heads, the path, and the
+    /// cache of the account it read.
+    VersionDiffed(
+        PrId,
+        String,
+        String,
+        String,
+        PathBuf,
+        Result<(
+            crate::xray::version_diff::VersionDiff,
+            Option<crate::xray::version_diff::ColourJob>,
+        )>,
+    ),
+    /// A version diff's colours (NEX-233), for its PR, heads and path.
+    VersionColoured(
+        PrId,
+        String,
+        String,
+        String,
+        Result<crate::xray::version_diff::Colours>,
     ),
     /// Syntax colour, and the cache of the account it read.
     Coloured(PrId, PathBuf, Result<Coloured>),
@@ -3991,6 +4051,68 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
     }
 
+    /// A version diff ended (NEX-233): send it, or why it failed, and
+    /// return the job that colours it. A result for an account no longer
+    /// on screen is dropped; one whose account never showed (`cache`
+    /// empty) says why.
+    async fn version_diffed<'a>(
+        &self,
+        id: PrId,
+        a: String,
+        b: String,
+        path: String,
+        cache: PathBuf,
+        result: Result<(
+            crate::xray::version_diff::VersionDiff,
+            Option<crate::xray::version_diff::ColourJob>,
+        )>,
+    ) -> (bool, Option<Pending<'a, P>>)
+    where
+        P: 'a,
+    {
+        let ours = cache.as_os_str().is_empty()
+            || self.shown.as_ref().is_some_and(|(c, _)| c.path() == cache);
+        if !ours {
+            return (true, None);
+        }
+        let mut colour: Option<Pending<'a, P>> = None;
+        let update = match result {
+            Ok((diff, job)) => {
+                colour = job.map(|job| {
+                    let (id, a, b, path) = (id.clone(), a.clone(), b.clone(), path.clone());
+                    Box::pin(async move {
+                        let result = tokio::task::spawn_blocking(move || job.run())
+                            .await
+                            .map_err(|e| Error::stopped("the colour worker", &e));
+                        Done::VersionColoured(id, a, b, path, result)
+                    }) as Pending<'a, P>
+                });
+                Update::VersionDiff {
+                    id,
+                    a,
+                    b,
+                    path,
+                    diff: std::sync::Arc::new(diff),
+                }
+            }
+            Err(e) => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "a version diff failed: {}",
+                    e.log_text()
+                );
+                Update::VersionDiffFailed {
+                    id,
+                    a,
+                    b,
+                    path,
+                    message: e.to_string(),
+                }
+            }
+        };
+        (self.send(update).await, colour)
+    }
+
     /// Colour files of the stored diff (NEX-72) as one job. `user`: the
     /// files are on screen, and this is the turn the user asked with
     /// (NEX-154, NEX-169); `None`: they are read ahead, in the background
@@ -4841,6 +4963,10 @@ pub async fn run<P, C, F>(
     let mut compare_pending: Option<Pending<'_, P>> = None;
     let mut compare_for: Option<(PrId, String, String)> = None;
     let mut count_pending: Option<Pending<'_, P>> = None;
+    // One version diff at a time; a newer one replaces it, and its
+    // colours, found after its rows (NEX-233).
+    let mut version_pending: Option<Pending<'_, P>> = None;
+    let mut version_colour_pending: Option<Pending<'_, P>> = None;
     let mut log_pending: Option<Pending<'_, P>> = None;
     let mut context_pending: Option<Pending<'_, P>> = None;
     let mut search_pending: Option<Pending<'_, P>> = None;
@@ -5279,6 +5405,31 @@ pub async fn run<P, C, F>(
                     count_pending = count;
                     alive && s.activity(None).await
                 }
+                Some(Command::VersionDiff { id, a, b, path }) => {
+                    version_colour_pending = None;
+                    // The user waits for the lines (NEX-154).
+                    let (provider, shown, clock) = (s.provider.clone(), s.shown.clone(), s.clock);
+                    version_pending = Some(Box::pin(as_user(async move {
+                        let (cache, result) = match shown {
+                            Some((cache, _)) => {
+                                let r = crate::xray::version_diff::read(
+                                    provider.as_deref(),
+                                    &cache,
+                                    &id,
+                                    &a,
+                                    &b,
+                                    &path,
+                                    clock,
+                                )
+                                .await;
+                                (cache.path().to_owned(), r)
+                            }
+                            None => (PathBuf::new(), Err(Error::Internal("no account yet".into()))),
+                        };
+                        Done::VersionDiffed(id, a, b, path, cache, result)
+                    })));
+                    true
+                }
                 Some(Command::CompareLeft(id)) => {
                     if s.compare_shown.as_ref().is_some_and(|(shown, ..)| *shown == id) {
                         s.compare_shown = None;
@@ -5377,6 +5528,8 @@ pub async fn run<P, C, F>(
                     | Done::CommitFilesRead(..)
                     | Done::Compared(..)
                     | Done::Counted(..)
+                    | Done::VersionDiffed(..)
+                    | Done::VersionColoured(..)
                     | Done::Coloured(..)
                     | Done::ViewedRead(..)
                     | Done::FilesRead(..)
@@ -5528,6 +5681,32 @@ pub async fn run<P, C, F>(
                         alive
                     }
                     _ => unreachable!("only compares run here"),
+                }
+            },
+            done = async { version_pending.as_mut().expect("guarded").await }, if version_pending.is_some() => {
+                version_pending = None;
+                match done {
+                    Done::VersionDiffed(id, a, b, path, cache, result) => {
+                        let (alive, colour) = s.version_diffed(id, a, b, path, cache, result).await;
+                        version_colour_pending = colour;
+                        alive
+                    }
+                    _ => unreachable!("only version diffs run here"),
+                }
+            },
+            done = async { version_colour_pending.as_mut().expect("guarded").await }, if version_colour_pending.is_some() => {
+                version_colour_pending = None;
+                match done {
+                    Done::VersionColoured(id, a, b, path, Ok(colours)) => {
+                        s.send(Update::VersionColours { id, a, b, path, colours: Arc::new(colours) }).await
+                    }
+                    Done::VersionColoured(_, _, _, _, Err(e)) => {
+                        // The lines stay plain, as a file of no known
+                        // language does.
+                        tracing::warn!("a version diff got no colour: {}", e.log_text());
+                        true
+                    }
+                    _ => unreachable!("only version colours run here"),
                 }
             },
             done = async { count_pending.as_mut().expect("guarded").await }, if count_pending.is_some() => {
