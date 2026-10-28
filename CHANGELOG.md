@@ -936,6 +936,8 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- Filter completion omits labels with pipes or double quotes, as the `f`
+  picker does. Accepting these labels could change the query's meaning.
 - Enter keeps an invalid list filter open, with its error visible, so it
   can be corrected. This applies to the PR list and all four feeds.
 - The CI board's `f` picker stays available when a filter hides every row,

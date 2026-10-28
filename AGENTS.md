@@ -183,6 +183,8 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   sides.
 
 ## Learned so far
+- Filter completion and facet pickers must use `filter::writable`: a
+  stored value with `|` or `"` changes meaning when put in the filter.
 - An invalid list filter keeps input focus after Enter. Otherwise its
   error disappears and typed letters can fire global keys such as quit.
 - List filter keys do not need a selected row. Keep them available when

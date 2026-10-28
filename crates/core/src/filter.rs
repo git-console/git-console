@@ -1163,7 +1163,8 @@ pub fn toggle_word(line: &str, word: &str) -> String {
 /// before the term and the choices before the last `|` stay. Ranked
 /// exact, prefix, then part, each in the order of its list. A value
 /// with a space is quoted, as [`quote`] writes it. A value with a
-/// character that `text::clean` changes is not offered.
+/// character that `text::clean` changes, or that the grammar cannot write
+/// as one literal value, is not offered.
 pub fn complete<R: Fields + ?Sized>(line: &str, values: &crate::complete::Values) -> Completion {
     let none = Completion::default();
     // The last word starts after the last space outside quotes; an open
@@ -1222,9 +1223,9 @@ pub fn complete<R: Fields + ?Sized>(line: &str, values: &crate::complete::Values
     };
     let mut ranked: Vec<(u8, Candidate)> = offered
         .into_iter()
-        // Host text that cleaning would change (control, bidi, invisible
-        // characters) never goes into the line; it can still be typed.
-        .filter(|v| crate::text::clean(v) == *v)
+        // Use the facet picker's rule: a value must stay one literal.
+        // Host text that cleaning changes never goes into the line either.
+        .filter(|v| writable(v) && crate::text::clean(v) == *v)
         .filter_map(|v| {
             let lower = v.to_lowercase();
             let tier = if lower == needle {
@@ -1338,6 +1339,31 @@ mod tests {
             offered::<PrSummary>("x label:\"good f"),
             (8, vec!["\"good first issue\"".into()])
         );
+    }
+
+    /// A stored label must remain one literal value when completed.
+    /// The grammar cannot quote a pipe or a double quote in a value.
+    #[test]
+    fn completion_omits_labels_that_change_the_filter_grammar() {
+        let values = crate::complete::Values {
+            labels: vec![
+                "bug|security".into(),
+                "needs \"review\"".into(),
+                "".into(),
+                "good first issue".into(),
+                "bug".into(),
+            ],
+            ..Default::default()
+        };
+        for line in ["label:", "-label:", "label:docs|"] {
+            let completion = complete::<PrSummary>(line, &values);
+            let offered: Vec<_> = completion
+                .candidates
+                .iter()
+                .map(|c| c.text.as_str())
+                .collect();
+            assert_eq!(offered, ["\"good first issue\"", "bug"], "{line}");
+        }
     }
 
     /// NEX-179: no values for a plain word, a word after a space, an

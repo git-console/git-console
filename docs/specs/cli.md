@@ -264,10 +264,12 @@ Ctrl-N) choose a value; Tab, or → and Ctrl-F at the end, put it in the
 line, and so does Enter after ↑ or ↓. A `-` before the term and the
 choices before the last `|` stay; a value with a space is quoted
 (`label:"good first issue"`). A value with a control, bidi or invisible
-character is not offered; it can still be typed. With no popup, ↑ and ↓
-move the list. As in the bar, the word before the cursor completes at
-the end of the line or of a word in it, and Tab replaces only that
-word. The lists are the bar's: the session sends them, and a
+character is not offered. Empty values and values with `|` or `"` are
+also omitted, as in the `f` picker: the grammar cannot insert them as
+one literal value. Manual input still follows the filter grammar.
+With no popup, ↑ and ↓ move the list. As in the bar, the word before
+the cursor completes at the end of the line or of a word in it, and Tab
+replaces only that word. The lists are the bar's: the session sends them, and a
 key never reads the cache. The feeds offer values for their own fields
 in the same way.
 
