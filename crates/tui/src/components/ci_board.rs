@@ -781,7 +781,7 @@ impl Component for CiBoardView {
 
     fn available(&self, index: usize) -> bool {
         match index {
-            READ | FILTER => true,
+            READ | FILTER | FACETS => true,
             CLEAR => self.query.is_some(),
             _ => self.chosen().is_some(),
         }

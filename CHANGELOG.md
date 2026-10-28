@@ -936,6 +936,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- The CI board's `f` picker stays available when a filter hides every row,
+  as in the other lists. Landed details keep failed workflow names when
+  the cache has no streak history for the commit.
 - Activity, Landed, the PR list, open PR details and `:next` now check for
   updates every 30 seconds while focused, also without key presses. Old feed data
   refreshes on return. New Activity events show before the rest of the

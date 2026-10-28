@@ -6835,6 +6835,22 @@ mod landed_view {
     }
 
     #[test]
+    fn failed_workflow_names_show_without_streak_history() {
+        let mut h = opened(IconSet::Unicode);
+        let mut f = feed();
+        // A commit outside the stored main chain has CI but no streak history.
+        f.rows[1].failed = vec!["Publish artifacts".into()];
+        f.rows[1].red.clear();
+        h.app.update(&Update::Landed(Box::new(f)));
+        h.press(KeyCode::Char('j'));
+        for width in [80, 200] {
+            let screen = h.screen(width, 24);
+            assert!(screen.contains("Failed CI: Publish artifacts"), "{screen}");
+            assert!(!screen.contains("since green"), "{screen}");
+        }
+    }
+
+    #[test]
     fn landed_red_80x24() {
         let mut h = opened(IconSet::Unicode);
         h.press(KeyCode::Char('j'));
@@ -12437,6 +12453,31 @@ mod feed_filters {
             h.press(KeyCode::Char('f'));
             h.press(KeyCode::Enter);
             assert!(!h.screen(200, 50).contains("esc clears"), "{word}");
+        }
+    }
+
+    #[test]
+    fn facet_picker_opens_when_the_filter_hides_every_row() {
+        type Open = fn(IconSet) -> Harness;
+        for (name, open) in [
+            ("activity", super::activity_view::opened as Open),
+            ("landed", super::landed_view::opened as Open),
+            ("next", super::next_view::with_queue as Open),
+            ("ci_board", super::ci_board::shown as Open),
+        ] {
+            let mut h = open(IconSet::Unicode);
+            h.press(KeyCode::Char('/'));
+            h.app.handle_paste("repo:no-such-repository");
+            h.press(KeyCode::Enter);
+            assert!(count(&h.screen(80, 24)).starts_with("(0 of "), "{name}");
+            h.press(KeyCode::Char('f'));
+            let screen = h.screen(80, 24);
+            assert!(screen.contains("Nothing to filter by"), "{name}: {screen}");
+            // The first Esc closes only the picker. The next clears the filter.
+            h.press(KeyCode::Esc);
+            assert!(h.screen(80, 24).contains("esc clears"), "{name}");
+            h.press(KeyCode::Esc);
+            assert!(!h.screen(80, 24).contains("esc clears"), "{name}");
         }
     }
 

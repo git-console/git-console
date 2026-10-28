@@ -567,6 +567,20 @@ impl LandedView {
                 .trim_end()
             )),
         ];
+        // CI names can be known without streak history, for example after
+        // a force push removes a commit from the stored main chain.
+        let unexplained: Vec<_> = row
+            .failed
+            .iter()
+            .filter(|name| !row.red.iter().any(|w| w.name == **name))
+            .map(|name| clean(name))
+            .collect();
+        if !unexplained.is_empty() {
+            out.insert(
+                0,
+                Line::styled(format!(" Failed CI: {}", unexplained.join(", ")), t.alert),
+            );
+        }
         let red: Vec<Line<'static>> = row
             .red
             .iter()
