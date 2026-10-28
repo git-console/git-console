@@ -12408,6 +12408,45 @@ mod feed_filters {
     use super::*;
 
     #[test]
+    fn an_invalid_filter_stays_open_after_enter() {
+        type Open = fn(IconSet) -> Harness;
+        fn list(icons: IconSet) -> Harness {
+            Harness::new(icons).with(normal())
+        }
+        for (name, open) in [
+            ("list", list as Open),
+            ("activity", super::activity_view::opened as Open),
+            ("landed", super::landed_view::opened as Open),
+            ("next", super::next_view::with_queue as Open),
+            ("ci_board", super::ci_board::shown as Open),
+        ] {
+            for good in ["", "repo:org"] {
+                let mut h = open(IconSet::Unicode);
+                h.press(KeyCode::Char('/'));
+                h.app.handle_paste(good);
+                h.app.handle_paste(" state:x");
+                h.press(KeyCode::Enter);
+                let screen = h.screen(200, 50);
+                assert!(
+                    screen.contains("unknown filter `state:`"),
+                    "{name}: {screen}"
+                );
+                // A letter is still input, so q cannot quit after the error.
+                h.press(KeyCode::Char('q'));
+                assert!(!h.app.should_quit(), "{name}");
+                // Correct the error without reopening or losing the good term.
+                for _ in 0.." state:xq".len() {
+                    h.press(KeyCode::Backspace);
+                }
+                h.press(KeyCode::Enter);
+                let screen = h.screen(200, 50);
+                assert!(!screen.contains("unknown filter"), "{name}: {screen}");
+                assert_eq!(screen.contains("[repo:org]"), !good.is_empty(), "{name}");
+            }
+        }
+    }
+
+    #[test]
     fn facet_picker_snapshots() {
         type Open = fn(IconSet) -> Harness;
         for (name, open) in [

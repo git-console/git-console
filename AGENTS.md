@@ -183,6 +183,8 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   sides.
 
 ## Learned so far
+- An invalid list filter keeps input focus after Enter. Otherwise its
+  error disappears and typed letters can fire global keys such as quit.
 - List filter keys do not need a selected row. Keep them available when
   no row passes. A landed commit can have `failed` names without `red`
   history when it is outside the stored main chain; show those names too.

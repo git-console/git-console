@@ -193,7 +193,9 @@ impl<R: Fields + ?Sized> FilterLine<R> {
             Outcome::Changed | Outcome::Moved => Step::Kept,
             Outcome::Submit if self.input.value().trim().is_empty() => Step::Cleared,
             Outcome::Submit => {
-                self.editing = false;
+                if self.error.is_none() {
+                    self.stop_editing();
+                }
                 Step::Kept
             }
             Outcome::Cancel => Step::Cleared,

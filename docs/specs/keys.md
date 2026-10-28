@@ -105,6 +105,7 @@ each one.
 | `/` | list, activity, landed, `:next`, `:ci` | filter |
 | `/` | search | change the search |
 | Tab, `1`-`9` | list, `:next` | section, tab |
+| Enter | list filter input | finish a valid filter; keep an invalid query open for correction |
 | Enter | most views | open the chosen item |
 
 The x-ray's `c` picker takes `j` `k` to move, Enter to compare and

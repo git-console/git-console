@@ -176,7 +176,8 @@ PR is in neither `review:required` nor `-review:required`. There is no
 `review:none`: only the PR view reads the base's rules that say "no
 review required". `ci:unknown` and `review:unknown` find the rows ngt
 does not know. An unknown field or value is an error under the input;
-the last good result stays. The header says `/text (n of m)`. A known
+the last good result stays. Enter keeps the input open until the error
+is corrected; Esc clears the filter. The header says `/text (n of m)`. A known
 field with no value yet (`repo:`, `@`, `-is:`) is no term: every row
 passes while you choose its value. An unknown name is an error with or
 without a value (`nope:`) (NEX-179).
