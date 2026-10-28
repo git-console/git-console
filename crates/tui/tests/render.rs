@@ -5558,6 +5558,7 @@ mod activity_view {
             seq: id as i64,
             pr: None,
             commits: None,
+            pr_size: None,
             // Stored after my last look: the newest ones, and event 3,
             // which GitHub timed earlier but ngt stored late.
             new: id >= 7 || id == 3,
@@ -5649,9 +5650,34 @@ mod activity_view {
         // NEX-162: a landing with its PR and commits, a force push on a
         // PR's branch, and a branch push linked by its head.
         (f.rows[1].pr, f.rows[1].commits) = (Some(14437), Some(3));
+        f.rows[1].pr_size = Some(ngt_core::cache::Size {
+            additions: 120,
+            deletions: 30,
+            changed_files: 4,
+        });
         f.rows[2].pr = Some(4812);
         f.rows[3].pr = Some(4790);
         f
+    }
+
+    #[test]
+    fn activity_keeps_pr_counts_visible_at_normal_widths() {
+        let mut h = opened(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        for width in [80, 120, 200] {
+            let screen = h.screen(width, 24);
+            let row = screen.lines().find(|line| line.contains("merged")).unwrap();
+            assert!(
+                row.contains("#14437")
+                    && row.contains("PR")
+                    && row.contains("+120")
+                    && row.contains("−30"),
+                "{width}: {screen}"
+            );
+            assert!(screen.contains("3 commits"), "{screen}");
+        }
+        h.press(KeyCode::Char('j'));
+        assert!(h.screen(80, 24).contains("PR size not known"));
     }
 
     /// NEX-162: an event names its PR and how many commits it landed.
@@ -6345,6 +6371,28 @@ mod landed_view {
         insta::assert_snapshot!(super::diff_view::painted(&h, 200, 11));
     }
 
+    #[test]
+    fn long_landed_titles_leave_room_for_line_counts() {
+        let mut h = opened(IconSet::Unicode);
+        let mut data = feed();
+        data.rows[0].pr_facts.as_mut().unwrap().title = "A very long PR title ".repeat(50);
+        h.app.update(&Update::Landed(Box::new(data)));
+        for width in [80, 119, 120, 200] {
+            let screen = h.screen(width, 24);
+            let row = screen.lines().find(|line| line.contains("#14437")).unwrap();
+            assert!(
+                row.contains("+120") && row.contains("−30"),
+                "{width}: {screen}"
+            );
+            assert_eq!(
+                row.chars().position(|c| c == '+'),
+                Some(usize::from(width) - 9),
+                "the counts stay aligned at {width}: {screen}"
+            );
+            assert!(screen.contains("CI took"), "{width}: {screen}");
+        }
+    }
+
     /// NEX-149: `:landed --repo a` is replaced by `:landed --repo b`
     /// before its answer comes. b's view drops a's late answer and a's
     /// failure, and shows its own.
@@ -6438,15 +6486,19 @@ mod landed_view {
         assert!(a.contains("Fix the lock in refresh"), "{a}");
         assert!(!a.contains("Merge pull request"), "{a}");
         assert!(a.contains("sam-k"), "the PR's author: {a}");
-        assert!(a.contains("+120 −30"), "{a}");
-        assert!(a.contains("passed on retry (Tests)"), "{a}");
-        assert!(a.contains("CI took 12m, waited 2m to start"), "{a}");
+        assert!(a.contains("+120") && a.contains("−30"), "{a}");
+        assert!(wide.contains("passed on retry (Tests)"), "{wide}");
+        assert!(wide.contains("CI took 12m, waited 2m to start"), "{wide}");
         assert!(!wide.contains("flaky"));
         assert!(line(&wide, 'c').contains("no PR"), "a direct push");
         assert!(line(&wide, 'e').contains("no PR"), "a force push");
         assert!(!line(&wide, 'b').contains("no PR"));
         // Narrow: the title stays; the author column goes.
-        let narrow = line(&h.screen(100, 24), 'a');
+        let screen = h.screen(100, 24);
+        let narrow = screen
+            .lines()
+            .find(|row| row.contains("Fix the lock"))
+            .unwrap();
         assert!(narrow.contains("Fix the lock"), "{narrow}");
         assert!(!narrow.contains("sam-k"), "{narrow}");
     }
@@ -6523,7 +6575,13 @@ mod landed_view {
     /// as a direct push; a failing commit names its workflows.
     #[test]
     fn unknown_states_say_unknown() {
-        let screen = opened(IconSet::Unicode).screen(200, 50);
+        let mut h = opened(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("Lint first failed here") && screen.contains("Tests red since"),
+            "{screen}"
+        );
         let line = |needle: &str| {
             screen
                 .lines()
@@ -6533,7 +6591,7 @@ mod landed_view {
         assert!(line("Fix the lock").contains("#14437"));
         assert!(line("Fix the lock").contains("✓ pass"));
         assert!(line("TLS crate").contains("✗ fail"));
-        assert!(line("TLS crate").contains("(Lint, Tests)"));
+
         assert!(line("Hotfix").contains("no PR"));
         assert!(line("Prepare the hotfix").contains("? PR"));
         assert!(line("Prepare the hotfix").contains("? unknown"));
@@ -6847,6 +6905,28 @@ fn every_view() -> Vec<(&'static str, Harness)> {
             ),
         ),
         ("activity", activity_view::opened(IconSet::Unicode)),
+        (
+            "activity facets",
+            with_keys(
+                activity_view::opened(IconSet::Unicode),
+                &[KeyCode::Char('f')],
+            ),
+        ),
+        (
+            "landed facets",
+            with_keys(landed_view::opened(IconSet::Unicode), &[KeyCode::Char('f')]),
+        ),
+        (
+            "next facets",
+            with_keys(
+                next_view::with_queue(IconSet::Unicode),
+                &[KeyCode::Char('f')],
+            ),
+        ),
+        (
+            "ci facets",
+            with_keys(ci_board::shown(IconSet::Unicode), &[KeyCode::Char('f')]),
+        ),
         ("landed", landed_view::opened(IconSet::Unicode)),
         ("overlap", change_areas::shown(IconSet::Unicode)),
         ("tree", xray_view::unfolded(IconSet::Unicode)),
@@ -6948,7 +7028,17 @@ fn the_cursor_sits_on_the_selection() {
             h
         }),
     ]);
-    let inputs = ["filter", "help", "bar", "file picker", "search"];
+    let inputs = [
+        "filter",
+        "help",
+        "bar",
+        "file picker",
+        "search",
+        "activity facets",
+        "landed facets",
+        "next facets",
+        "ci facets",
+    ];
     // The reviewer picker of `every_view` has no reviewers to choose.
     let none = ["diff", "confirm", "reviewer picker"];
     for (name, mut h) in views {
@@ -6990,8 +7080,18 @@ fn every_view_draws_on_tiny_terminals() {
                 let header = screen.lines().next().unwrap_or_default();
                 // While the user types, `q` goes to the input: the header
                 // offers no letter key then (NEX-73).
-                let typing =
-                    ["filter", "bar", "file picker", "confirm", "reviewer picker"].contains(name);
+                let typing = [
+                    "filter",
+                    "bar",
+                    "file picker",
+                    "confirm",
+                    "reviewer picker",
+                    "activity facets",
+                    "landed facets",
+                    "next facets",
+                    "ci facets",
+                ]
+                .contains(name);
                 assert_eq!(
                     header.contains("<q> quit"),
                     !typing,
@@ -12290,6 +12390,70 @@ mod merge_writes {
 /// is in neither a term nor its negation.
 mod feed_filters {
     use super::*;
+
+    #[test]
+    fn facet_picker_snapshots() {
+        type Open = fn(IconSet) -> Harness;
+        for (name, open) in [
+            ("activity", super::activity_view::opened as Open),
+            ("landed", super::landed_view::opened as Open),
+            ("next", super::next_view::with_queue as Open),
+            ("ci_board", super::ci_board::shown as Open),
+        ] {
+            for (icons, width, height, suffix) in [
+                (IconSet::Unicode, 80, 24, "80x24"),
+                (IconSet::Unicode, 200, 50, "200x50"),
+                (IconSet::Ascii, 80, 24, "ascii_80x24"),
+            ] {
+                let mut h = open(icons);
+                h.press(KeyCode::Char('f'));
+                insta::assert_snapshot!(format!("{name}_facets_{suffix}"), h.screen(width, height));
+            }
+        }
+    }
+
+    #[test]
+    fn facet_picker_works_in_each_filtered_view() {
+        type Open = fn(IconSet) -> Harness;
+        let views: [(Open, &str, &str); 4] = [
+            (super::activity_view::opened, "actor:lena-s", "(2 of 7)"),
+            (super::landed_view::opened, "ci:fail", "(1 of 5)"),
+            (super::next_view::with_queue, "reason:re-review", "(2 of 6)"),
+            (super::ci_board::shown, "kind:queue", "(1 of 8)"),
+        ];
+        for (open, word, expected) in views {
+            let mut h = open(IconSet::Unicode);
+            h.press(KeyCode::Char('f'));
+            assert!(
+                h.screen(200, 50).contains("enter adds or removes"),
+                "{word}"
+            );
+            type_text(&mut h, word);
+            h.press(KeyCode::Enter);
+            assert_eq!(count(&h.screen(200, 50)), expected, "{word}");
+            // Reopen on the same value, without the popup's typed text.
+            h.press(KeyCode::Char('f'));
+            h.press(KeyCode::Esc);
+            h.press(KeyCode::Char('f'));
+            h.press(KeyCode::Enter);
+            assert!(!h.screen(200, 50).contains("esc clears"), "{word}");
+        }
+    }
+
+    #[test]
+    fn a_background_feed_update_keeps_the_chosen_filter_value() {
+        let mut h = super::activity_view::opened(IconSet::Unicode);
+        h.press(KeyCode::Char('f'));
+        h.app.handle_paste("actor:");
+        h.press(KeyCode::Down); // lena-s, after BagToad in the equal counts.
+        let mut feed = super::activity_view::feed();
+        feed.rows[0].event.actor_login = Some("lena-s".into());
+        h.app.update(&Update::Activity(Box::new(feed)));
+        h.press(KeyCode::Enter);
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("[actor:lena-s]"), "{screen}");
+        assert_eq!(count(&screen), "(3 of 7)");
+    }
 
     /// `line` applied with `/` and Enter on the view `open` gives.
     fn filtered(open: fn(IconSet) -> Harness, line: &str) -> String {

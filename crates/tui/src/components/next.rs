@@ -18,6 +18,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::facets;
 use super::filter_line::{self, FilterLine};
 use super::status::Fresh;
 use super::text::{clean, fit, width, wrap_line};
@@ -109,13 +110,19 @@ const KEYS: &[Entry] = &[
         keys: &[Key::char('/')],
         hint: "/",
         label: "filter",
-        priority: 4,
+        priority: HELP_ONLY,
     },
     Entry {
         keys: &[Key::plain(KeyCode::Esc)],
         hint: "esc",
         label: "clear filter",
         priority: 0,
+    },
+    Entry {
+        keys: &[Key::char('f')],
+        hint: "f",
+        label: "filter by value",
+        priority: 3,
     },
     crate::keys::COPY,
 ];
@@ -131,6 +138,7 @@ const BROWSE: usize = 7;
 const SWITCH: usize = 8;
 const FILTER: usize = 9;
 const CLEAR: usize = 10;
+const FACETS: usize = 11;
 
 /// Older than two missed alert rounds, `:next`'s data is stale.
 const STALE_AFTER_MS: i64 = 2 * ngt_core::alert::EVERY.as_millis() as i64;
@@ -151,6 +159,7 @@ pub struct NextView {
     /// The `/` filter (NEX-159), and the positions in the tab's rows
     /// that pass it.
     query: Option<FilterLine<NextRow>>,
+    facets: facets::Picker,
     /// The values the session sent, for the filter's popup (NEX-179).
     values: std::sync::Arc<ngt_core::complete::Values>,
     passing: Vec<usize>,
@@ -175,10 +184,15 @@ impl NextView {
             top: Cell::new(0),
             page: Cell::new(20),
             query: None,
+            facets: facets::Picker::default(),
             values: std::sync::Arc::default(),
             passing: Vec::new(),
             now_ms: Cell::new(0),
         }
+    }
+
+    fn facet_data(&self) -> ngt_core::filter::Facets {
+        ngt_core::filter::Facets::for_rows(self.rows(), self.now_ms.get())
     }
 
     /// The tab's rows, before the filter.
@@ -490,17 +504,24 @@ impl Component for NextView {
 
     fn available(&self, index: usize) -> bool {
         match index {
-            SYNC | TABS | SWITCH | FILTER => true,
+            SYNC | TABS | SWITCH | FILTER | FACETS => true,
             CLEAR => self.query.is_some(),
             _ => self.chosen().is_some(),
         }
     }
 
     fn typing(&self) -> bool {
-        self.query.as_ref().is_some_and(FilterLine::editing)
+        self.facets.is_open() || self.query.as_ref().is_some_and(FilterLine::editing)
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> Action {
+        if self.facets.is_open() {
+            if let Some(word) = self.facets.key(key) {
+                let step = filter_line::toggle(&mut self.query, &word);
+                return self.filter_step(step);
+            }
+            return Action::Consumed;
+        }
         match self.query.as_mut().filter(|q| q.editing()) {
             Some(q) => {
                 let step = q.key(key, &self.values);
@@ -511,6 +532,10 @@ impl Component for NextView {
     }
 
     fn handle_paste(&mut self, text: &str) -> Action {
+        if self.facets.is_open() {
+            self.facets.paste(text);
+            return Action::Consumed;
+        }
         match self.query.as_mut().filter(|q| q.editing()) {
             Some(q) => {
                 let step = q.paste(text);
@@ -579,6 +604,7 @@ impl Component for NextView {
                 }
             }
             (SYNC, _) => return Action::Send(Command::Next { sync: true }),
+            (FACETS, _) => self.facets.open(self.facet_data()),
             (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
             (CLEAR, _) => {
                 let before = self.chosen().map(|r| r.pr.id.clone());
@@ -619,6 +645,9 @@ impl Component for NextView {
             self.syncing = false;
             self.problem = Some(problem.clone());
         }
+        if self.facets.is_open() && matches!(event, Update::Next { .. }) {
+            self.facets.refresh(self.facet_data());
+        }
     }
 
     fn render_over(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
@@ -629,6 +658,12 @@ impl Component for NextView {
             };
             q.render_popup(frame, above, ctx.theme, &self.values);
         }
+        self.facets.render(
+            frame,
+            area,
+            ctx.theme,
+            self.query.as_ref().map_or("", FilterLine::text),
+        );
     }
 
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {

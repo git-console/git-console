@@ -67,7 +67,7 @@ each one.
 | `e` | PR | reply to the chosen thread |
 | `e` | diff | 20 more lines around a hunk |
 | `E` | diff | whole file, or hunks only |
-| `f` | list | filter by repo, org, author or label |
+| `f` | list, activity, landed, `:next`, `:ci` | filter by a value of the rows shown; Enter adds or removes its term in `/` |
 | `f` | diff | files |
 | `h` `l` `0` | diff, log | scroll sideways |
 | `l` `h` | x-ray | unfold, fold |

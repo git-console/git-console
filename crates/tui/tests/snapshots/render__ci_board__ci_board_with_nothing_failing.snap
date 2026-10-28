@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt · ci   <:> command  <esc> back  <?> help +4  <q> quit       not all synced "
+" ngt · ci   <:> command  <esc> back  <?> help +3  <q> quit       not all synced "
 " CI · 0 of 3 branches red · my PRs not read yet                                 "
 "                                                                                "
 " My PRs                                                                         "

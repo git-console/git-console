@@ -1119,6 +1119,9 @@ pub struct FeedRow {
     /// `None` for other events, and for a force push: only its tip is
     /// mapped.
     pub commits: Option<u64>,
+    /// The linked PR's line counts, for this event's head or mapped landing.
+    /// These describe the whole PR, not the lines changed by this push.
+    pub pr_size: Option<crate::cache::Size>,
 }
 
 /// One look at the feed: when, and the store's insertion cursor then.

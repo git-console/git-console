@@ -14,6 +14,8 @@ pub mod completion;
 pub mod diff;
 mod doc;
 pub mod doctor;
+mod facets;
+mod feed;
 pub mod filter_line;
 pub mod input;
 pub mod landed;

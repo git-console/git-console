@@ -17,11 +17,12 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::facets;
 use super::filter_line::{self, FilterLine};
 use super::status::{
     Fresh, Message, READ_FAILED, SYNC_FAILED, count, feeds_stale_after_ms, partial_empty,
 };
-use super::text::{clean, fit};
+use super::text::{clean, fit, width, wrap_line};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -85,13 +86,19 @@ const KEYS: &[Entry] = &[
         keys: &[Key::char('/')],
         hint: "/",
         label: "filter",
-        priority: 4,
+        priority: HELP_ONLY,
     },
     Entry {
         keys: &[Key::plain(KeyCode::Esc)],
         hint: "esc",
         label: "clear filter",
         priority: 0,
+    },
+    Entry {
+        keys: &[Key::char('f')],
+        hint: "f",
+        label: "filter by value",
+        priority: 3,
     },
     crate::keys::COPY,
 ];
@@ -104,6 +111,7 @@ const SYNC: usize = 4;
 const BROWSE: usize = 5;
 const FILTER: usize = 6;
 const CLEAR: usize = 7;
+const FACETS: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Row {
@@ -134,6 +142,7 @@ pub struct ActivityView {
     pinned: Option<Option<ngt_core::events::Look>>,
     /// The `/` filter over the events read (NEX-159), and how many pass.
     query: Option<FilterLine<FeedRow>>,
+    facets: facets::Picker,
     /// The values the session sent, for the filter's popup (NEX-179).
     values: std::sync::Arc<ngt_core::complete::Values>,
     passing: usize,
@@ -187,9 +196,20 @@ impl ActivityView {
             tz,
             pinned: None,
             query: None,
+            facets: facets::Picker::default(),
             values: std::sync::Arc::default(),
             passing: 0,
         }
+    }
+
+    fn facet_data(&self) -> ngt_core::filter::Facets {
+        ngt_core::filter::Facets::for_rows(
+            self.rows.iter().filter_map(|row| match row {
+                Row::Event(i) => self.feed.as_ref()?.rows.get(*i),
+                _ => None,
+            }),
+            0,
+        )
     }
 
     /// A step of the `/` filter (NEX-159).
@@ -450,7 +470,49 @@ impl ActivityView {
         }
     }
 
-    fn event_line(r: &FeedRow, ctx: &Ctx<'_>, tz: &TimeZone, repo_w: usize) -> Line<'static> {
+    fn footer(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+        let Some(row) = self.chosen() else {
+            return Vec::new();
+        };
+        let e = &row.event;
+        let mut parts = vec![clean(&row.repo), clean(&e.git_ref)];
+        if let Some(who) = &e.actor_login {
+            parts.push(format!("by {}", clean(who)));
+        }
+        if let Some(n) = row.pr {
+            parts.push(format!("#{n}"));
+        }
+        if let Some(n) = row.commits {
+            parts.push(count(n, "commit", "commits"));
+        }
+        let first = Line::raw(format!(" {}", parts.join(" · ")));
+        let mut parts = Vec::new();
+        for (name, oid) in [("before", &e.before_oid), ("after", &e.after_oid)] {
+            if let Some(oid) = oid.as_deref().filter(|o| !o.bytes().all(|b| b == b'0')) {
+                parts.push(format!(
+                    "{name} {}",
+                    oid.chars().take(7).collect::<String>()
+                ));
+            }
+        }
+        match row.pr_size {
+            Some(size) => parts.push(super::feed::size_detail(size, ctx.theme)),
+            None if row.pr.is_some() => parts.push("PR size not known".into()),
+            None => {}
+        }
+        vec![
+            first,
+            Line::styled(format!(" {}", parts.join(" · ")), ctx.theme.dim),
+        ]
+    }
+
+    fn event_line(
+        r: &FeedRow,
+        ctx: &Ctx<'_>,
+        tz: &TimeZone,
+        repo_w: usize,
+        cols: usize,
+    ) -> Line<'static> {
         let t = ctx.theme;
         let e = &r.event;
         let time = local(e.occurred_at_ms, tz)
@@ -497,29 +559,93 @@ impl ActivityView {
         if let Some(n) = r.commits {
             links.push(count(n, "commit", "commits"));
         }
-        let links = if links.is_empty() {
-            String::new()
+        let repo_w = if cols >= 60 { repo_w.min(cols / 5) } else { 0 };
+        let time_w = if cols >= 35 { 10 } else { 0 };
+        let kind_w = if cols >= 60 {
+            15
+        } else if cols >= 35 {
+            11
         } else {
-            format!("  {}", links.join(" · "))
+            0
         };
-        Line::from(vec![
-            // New since my last look: stored after it, wherever its time.
-            if r.new {
+        let who_w = if cols >= 100 { 17 } else { 0 };
+        let shas_w = if cols >= 160 { 17 } else { 0 };
+        let links_w = if cols >= 120 {
+            25
+        } else if cols >= 60 {
+            9
+        } else {
+            0
+        };
+        let size_w = if cols >= 80 {
+            super::feed::SIZE_W + 4
+        } else {
+            0
+        };
+        let fixed = time_w
+            + kind_w
+            + who_w
+            + shas_w
+            + links_w
+            + size_w
+            + if repo_w > 0 { repo_w + 2 } else { 0 };
+        let ref_w = cols.saturating_sub(fixed);
+        let mut spans = Vec::new();
+        if time_w > 0 {
+            spans.push(if r.new {
                 Span::styled(format!(" {} ", t.icons.pending), t.new)
             } else {
                 Span::raw("   ")
-            },
-            Span::styled(format!("{time}  "), t.dim),
-            Span::raw(fit(&r.repo, repo_w, t.icons.ellipsis)),
-            Span::raw("  "),
-            Span::styled(fit(word, 14, t.icons.ellipsis), style),
-            Span::raw(" "),
-            Span::raw(fit(&git_ref, 22, t.icons.ellipsis)),
-            Span::raw(" "),
-            Span::raw(fit(&who, 16, t.icons.ellipsis)),
-            Span::styled(format!(" {shas}"), t.dim),
-            Span::raw(links),
-        ])
+            });
+            spans.push(Span::styled(format!("{time}  "), t.dim));
+        }
+        if repo_w > 0 {
+            spans.push(Span::raw(format!(
+                "{}  ",
+                fit(&r.repo, repo_w, t.icons.ellipsis)
+            )));
+        }
+        if kind_w > 0 {
+            spans.push(Span::styled(
+                format!("{} ", fit(word, kind_w - 1, t.icons.ellipsis)),
+                style,
+            ));
+        }
+        if ref_w > 0 {
+            spans.push(Span::raw(format!(
+                "{} ",
+                fit(&git_ref, ref_w - 1, t.icons.ellipsis)
+            )));
+        }
+        if who_w > 0 {
+            spans.push(Span::raw(format!(
+                "{} ",
+                fit(&who, who_w - 1, t.icons.ellipsis)
+            )));
+        }
+        if shas_w > 0 {
+            spans.push(Span::styled(
+                format!("{} ", fit(&shas, shas_w - 1, t.icons.ellipsis)),
+                t.dim,
+            ));
+        }
+        if links_w > 0 {
+            let mut text = links.join(" · ");
+            // Keep a whole fact. The selected row's footer has every link.
+            if width(&text) > links_w - 1 {
+                text = r.pr.map_or(String::new(), |n| format!("#{n}"));
+            }
+            spans.push(Span::raw(format!(
+                "{} ",
+                fit(&text, links_w - 1, t.icons.ellipsis)
+            )));
+        }
+        if size_w > 0 {
+            spans.push(Span::styled(" PR ", t.dim));
+            spans.extend(super::feed::size(r.pr_size, t));
+            spans.push(Span::raw(" "));
+        }
+        Line::from(spans)
     }
 }
 
@@ -546,10 +672,17 @@ impl Component for ActivityView {
     }
 
     fn typing(&self) -> bool {
-        self.query.as_ref().is_some_and(FilterLine::editing)
+        self.facets.is_open() || self.query.as_ref().is_some_and(FilterLine::editing)
     }
 
     fn handle_key(&mut self, key: crossterm::event::KeyEvent) -> Action {
+        if self.facets.is_open() {
+            if let Some(word) = self.facets.key(key) {
+                let step = filter_line::toggle(&mut self.query, &word);
+                return self.filter_step(step);
+            }
+            return Action::Consumed;
+        }
         match self.query.as_mut().filter(|q| q.editing()) {
             Some(q) => {
                 let step = q.key(key, &self.values);
@@ -560,6 +693,10 @@ impl Component for ActivityView {
     }
 
     fn handle_paste(&mut self, text: &str) -> Action {
+        if self.facets.is_open() {
+            self.facets.paste(text);
+            return Action::Consumed;
+        }
         match self.query.as_mut().filter(|q| q.editing()) {
             Some(q) => {
                 let step = q.paste(text);
@@ -670,6 +807,7 @@ impl Component for ActivityView {
                 Some(Err(why)) => self.note = Some(Message::info(why)),
                 None => {}
             },
+            (FACETS, _) => self.facets.open(self.facet_data()),
             (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
             (CLEAR, _) => {
                 self.query = None;
@@ -711,6 +849,11 @@ impl Component for ActivityView {
             }
             _ => {}
         }
+        if self.facets.is_open()
+            && matches!(event, Update::Activity(feed) if feed.filter == self.filter)
+        {
+            self.facets.refresh(self.facet_data());
+        }
     }
 
     fn render_over(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
@@ -721,16 +864,17 @@ impl Component for ActivityView {
             };
             q.render_popup(frame, above, ctx.theme, &self.values);
         }
+        self.facets.render(
+            frame,
+            area,
+            ctx.theme,
+            self.query.as_ref().map_or("", FilterLine::text),
+        );
     }
 
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
         let (summary, notes) = self.header(ctx);
-        let head_rows = if notes.is_some() { 2 } else { 1 };
-        let [head, body] =
-            Layout::vertical([Constraint::Length(head_rows), Constraint::Fill(1)]).areas(area);
-        let mut head_lines = vec![summary];
-        head_lines.extend(notes);
-        frame.render_widget(Paragraph::new(head_lines), head);
+        let body = super::feed::header(frame, area, summary, notes, ctx.theme);
         // The filter's row at the bottom (NEX-159): what it hides is
         // always counted.
         let body = match (&self.query, &self.feed) {
@@ -748,6 +892,27 @@ impl Component for ActivityView {
             }
             _ => body,
         };
+        let cols = usize::from(body.width.max(1));
+        let foot: Vec<_> = self
+            .footer(ctx)
+            .iter()
+            .flat_map(|l| wrap_line(l, cols))
+            .collect();
+        let foot_h = if foot.is_empty() {
+            0
+        } else {
+            (foot.len() + 1).min(usize::from(body.height) / 3)
+        };
+        let [body, foot_area] =
+            Layout::vertical([Constraint::Fill(1), Constraint::Length(foot_h as u16)]).areas(body);
+        if foot_h > 0 {
+            let mut lines = vec![Line::styled(
+                format!(" {}", ctx.theme.icons.rule.repeat(cols.saturating_sub(2))),
+                ctx.theme.dim,
+            )];
+            lines.extend(foot.into_iter().take(foot_h - 1));
+            frame.render_widget(Paragraph::new(lines), foot_area);
+        }
         let height = usize::from(body.height);
         self.page.set(height.saturating_sub(1).max(1));
         let Some(feed) = &self.feed else {
@@ -808,9 +973,9 @@ impl Component for ActivityView {
                 }
                 Row::Event(i) if at == self.sel => {
                     ctx.select_row(body, at - top);
-                    Self::event_line(&feed.rows[*i], ctx, &self.tz, repo_w).style(t.selected)
+                    Self::event_line(&feed.rows[*i], ctx, &self.tz, repo_w, cols).style(t.selected)
                 }
-                Row::Event(i) => Self::event_line(&feed.rows[*i], ctx, &self.tz, repo_w),
+                Row::Event(i) => Self::event_line(&feed.rows[*i], ctx, &self.tz, repo_w, cols),
             })
             .collect();
         frame.render_widget(Paragraph::new(lines), body);

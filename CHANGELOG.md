@@ -7,6 +7,16 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- PR command completion finds cached PRs by title and inserts their refs,
+  including in `:xray pr`. Ref matches come first.
+- `f` opens the same filter picker in activity, landed, `:next` and the
+  CI board. Values and counts follow each view's filter rules. A background
+  update keeps the chosen value.
+- Activity and landed columns fit the terminal width. Stored PR line counts
+  have coloured columns; unknown counts show `?`. The selected row's details
+  wrap below the list, and long feed notes wrap inside the view. Activity
+  labels whole PR counts as `PR` and shows them only for a matching head
+  or a completed mapped landing.
 - The PR's own change across a rebase (NEX-247). After a force push that
   moved the base, "Versions compared" shows for each file the PR changed
   the size of the PR's own change at each version, never counts that mix
@@ -297,6 +307,11 @@ tool copies the matching section into the GitHub release notes.
 - `:search` and `ngt search` take qualifiers: `author:`, `repo:`,
   `org:`, `is:pr|commit|open|closed|merged|draft`, `#123` and
   `since:7d`, alone or with terms (NEX-159).
+
+### Security
+- Update the Markdown parser to 0.13.5 and require that patch version.
+  It fixes RUSTSEC-2026-0414 and malformed Markdown panics. The wikilink
+  option affected by the advisory is off in ngt.
 
 ### Changed
 - The list marks an approval by bots alone (NEX-248). When GitHub says

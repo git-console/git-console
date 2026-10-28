@@ -306,6 +306,8 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
                 1
             } else if bare.contains(&needle) {
                 3
+            } else if arg == Some("pr") && help.to_lowercase().contains(&needle) {
+                4
             } else {
                 continue;
             };
@@ -771,6 +773,35 @@ mod tests {
                 .all(|t| !t.contains('#')),
             "no PR after the PR"
         );
+    }
+
+    #[test]
+    fn pr_titles_find_refs_in_every_pr_argument() {
+        for line in [
+            "xray pr refresh",
+            "pr show TOKEN",
+            "ci token",
+            "pr approve refresh",
+        ] {
+            let rows = with_values(line, None);
+            assert_eq!(
+                rows,
+                [("org/api#12".into(), "Fix token refresh".into())],
+                "{line}"
+            );
+        }
+        assert_eq!(
+            texts_of(with_values("xray pr \"token refresh", None)),
+            ["org/api#12"]
+        );
+        assert_eq!(
+            texts_of(with_values(
+                "xray pr flag",
+                Some(("cli/cli#7", "Add a flag"))
+            )),
+            ["cli/cli#7"]
+        );
+        assert!(with_values("pr request-review org/api#12 refresh", None).is_empty());
     }
 
     /// NEX-159: a flag given once is not offered again; one that repeats

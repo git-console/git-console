@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "asked(IconSet::Unicode).screen(80, 24)"
 ---
-" ngt · ci   <:> command  <esc> back  <?> help +4  <q> quit         not read yet "
+" ngt · ci   <:> command  <esc> back  <?> help +3  <q> quit         not read yet "
 " Reading⋯                                                                       "
 "                                                                                "
 "                                                                                "

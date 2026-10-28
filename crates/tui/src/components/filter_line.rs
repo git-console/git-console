@@ -50,6 +50,21 @@ pub struct FilterLine<R: ?Sized> {
     completer: Completer,
 }
 
+/// Add or remove a facet in the same input that `/` edits.
+pub fn toggle<R: Fields + ?Sized>(line: &mut Option<FilterLine<R>>, word: &str) -> Step {
+    let filter = line.get_or_insert_with(FilterLine::new);
+    let text = ngt_core::filter::toggle_word(filter.text(), word);
+    let changed = filter.set_text(&text);
+    filter.stop_editing();
+    if text.is_empty() {
+        Step::Cleared
+    } else if changed {
+        Step::Changed
+    } else {
+        Step::Kept
+    }
+}
+
 impl<R: Fields + ?Sized> Default for FilterLine<R> {
     fn default() -> Self {
         Self::new()

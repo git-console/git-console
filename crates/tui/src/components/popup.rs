@@ -232,6 +232,10 @@ impl Filter {
         self.choice.get()
     }
 
+    pub fn select(&mut self, row: usize) {
+        self.choice = Choice::at(row);
+    }
+
     /// A key; `rows` counts the rows that match a text.
     pub fn key(&mut self, key: KeyEvent, rows: impl Fn(&str) -> usize) -> Step {
         match self.input.handle_key(key) {

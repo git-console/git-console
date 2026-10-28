@@ -7559,6 +7559,89 @@ mod flow_rows {
         paged.sort();
         assert_eq!(paged, want);
     }
+
+    #[tokio::test]
+    async fn activity_pr_sizes_belong_to_the_event_head_or_its_landing() {
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup(
+            "activity-pr-size",
+            vec![
+                ev(1, "pr_merge", main, 'd'),
+                ev(2, "push", "refs/heads/feature", '7'),
+                ev(3, "push", "refs/heads/old", 'c'),
+                ev(4, "push", main, '7'),
+            ],
+        )
+        .await;
+        let mut d = detail(vec![], vec![]);
+        d.pr = with_shape(
+            with_ci(pr(1, 43, "Stored title", 10), Some(CiState::Success), None),
+            Some(Some(SIZE)),
+            None,
+        );
+        d.pr.details.as_mut().unwrap().head_sha = Some(oid('7'));
+        d.commits = Some(PrCommits {
+            messages: vec![CommitMessage {
+                oid: oid('c'),
+                message: "Old".into(),
+            }],
+            total: 1,
+        });
+        cache.record_pr_detail(T, d).await.unwrap();
+        cache
+            .record_landed(
+                landed(
+                    vec![
+                        commit(1, 'd', 0, PrLink::Pr(43), Some("Stored title")),
+                        commit(4, '7', 0, PrLink::None, None),
+                    ],
+                    &[1, 4],
+                    vec![],
+                ),
+                T,
+                T,
+            )
+            .await
+            .unwrap();
+        let filter = crate::events::Filter::default();
+        let window = read::Window {
+            since_ms: Some(T - 86_400_000),
+            after: None,
+            mark_after: None,
+        };
+        let feed = cache
+            .event_feed(filter.clone(), window, vec![1])
+            .await
+            .unwrap();
+        let expected = [Some(SIZE), Some(SIZE), None, None];
+        for (row, size) in feed.rows.iter().zip(expected) {
+            assert_eq!(row.pr_size, size, "{}", row.event.key);
+        }
+        let page = cache
+            .event_page(filter, None, None, vec![1], 50)
+            .await
+            .unwrap();
+        for row in &page.rows {
+            let same = feed
+                .rows
+                .iter()
+                .find(|f| f.event.key == row.event.key)
+                .unwrap();
+            assert_eq!(row.pr_size, same.pr_size);
+        }
+        // A new PR head must not lend its size to an old push.
+        let mut moved = with_ci(pr(1, 43, "Stored title", 11), Some(CiState::Success), None);
+        moved.details.as_mut().unwrap().head_sha = Some(oid('8'));
+        cache
+            .record_section_fetch(fetch("s", T + 1, true, vec![moved]))
+            .await
+            .unwrap();
+        let page = cache
+            .event_page(crate::events::Filter::default(), None, None, vec![1], 50)
+            .await
+            .unwrap();
+        assert!(page.rows.iter().all(|r| r.pr_size.is_none()));
+    }
 }
 
 // NEX-173: each open PR's changed files, change areas and the overlap map.

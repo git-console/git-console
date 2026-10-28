@@ -17,10 +17,14 @@ can carry prompt-injection payloads (NEX-77), so ngt must never drop it
 silently.
 
 ## Decision
-Depend on `pulldown-cmark` 0.13.4 with `default-features = false`, in
+Depend on `pulldown-cmark` 0.13.5 or newer in the 0.13 series with `default-features = false`, in
 `crates/core` only. That leaves out the HTML writer
 (`pulldown-cmark-escape`) and `getopts` (its command-line tool); ngt
-uses only the event parser. It brings `bitflags` and `memchr` (already
+uses only the event parser. The patch floor excludes RUSTSEC-2026-0414
+and malformed Markdown panics fixed in 0.13.5. ngt does not enable
+wikilinks, the option affected by the advisory. See the
+[upstream report](https://github.com/pulldown-cmark/pulldown-cmark/issues/1179).
+It brings `bitflags` and `memchr` (already
 in the tree) and `unicase` (new; MIT OR Apache-2.0).
 
 Core's own writer (`ngt_core::markdown`) turns the events into lines

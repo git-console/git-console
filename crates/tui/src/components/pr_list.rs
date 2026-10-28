@@ -6,9 +6,10 @@
 //! (AGENTS.md): unknown is `?`, never a state; "nothing waiting" only after a
 //! successful sync; old data stays on screen with its age after a failure.
 
+use crate::format::compact;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ngt_core::cache::{PrSummary, SectionView, SyncStatus};
-use ngt_core::filter::{Facets, facet_word};
+use ngt_core::filter::Facets;
 use ngt_core::prefs::Prefs;
 use ngt_core::session::{Command, LIST_LIMIT, Section, Update, schedule};
 use ngt_core::sort::{By, Order};
@@ -21,9 +22,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Wrap};
 use std::cell::Cell;
 
+use super::facets;
 use super::filter_line::{self, FilterLine};
 use super::list_view::{ListCursor, Viewport};
-use super::popup::{Choice, Filter as PopupFilter, Look, Memory, Step, centred, skip_to};
+use super::popup::{Choice, centred, skip_to};
 use super::status::{Fresh, Message};
 use super::text::{clean, fit, fit_middle, right, width};
 use super::{Component, Ctx};
@@ -192,13 +194,11 @@ enum Popup {
     /// `f`: the repos, orgs, authors and labels of the rows shown, each
     /// with how many rows its word keeps. Counted when it opens, and
     /// again when the rows change (NEX-181).
-    Facets(Facets, PopupFilter),
+    Facets,
     /// `s`: the orders, then "reverse".
     Sort(Choice),
 }
 
-/// The facet popup's title: its keys.
-const FACETS_TITLE: &str = "filter · type to find · enter adds or removes · esc closes";
 /// The sort popup's title: its keys.
 const SORT_TITLE: &str = "sort · j/k move · enter sorts · esc/q close";
 
@@ -231,7 +231,7 @@ pub struct PrListView {
     popup: Option<Popup>,
     /// The facet `f` last had chosen, by its word (NEX-246). `s` opens
     /// on the order on screen instead (NEX-159).
-    facet_memory: Memory<String>,
+    facets: facets::Picker,
     /// Drafts that pass the `/` filter but the switch hides.
     drafts_hidden: usize,
     /// The time of the last frame: `ci:` filters on the CI shown then
@@ -272,7 +272,7 @@ impl PrListView {
             order: Order::default(),
             prefs: Prefs::default(),
             popup: None,
-            facet_memory: Memory::default(),
+            facets: facets::Picker::default(),
             drafts_hidden: 0,
             now_ms: Cell::new(0),
             syncing: false,
@@ -393,62 +393,19 @@ impl PrListView {
         self.filter_step(step)
     }
 
-    /// The facets of the rows shown, as rows of the popup that match the
-    /// typed text: each its field, value and count.
-    fn facet_rows<'a>(facets: &'a Facets, query: &str) -> Vec<(&'static str, &'a str, usize)> {
-        let q = query.to_lowercase();
-        facets
-            .fields()
-            .into_iter()
-            .flat_map(|(field, values)| values.iter().map(move |(v, n)| (field, v.as_str(), *n)))
-            .filter(|(field, v, _)| {
-                q.is_empty() || format!("{field}:{v}").to_lowercase().contains(&q)
-            })
-            .collect()
-    }
-
-    /// The filter's text with `word` added or removed (NEX-159): the `/`
-    /// text stays the truth, and the chips show it.
-    fn toggle(&mut self, word: &str) {
-        let f = self.filter.get_or_insert_with(FilterLine::new);
-        let text = ngt_core::filter::toggle_word(f.text(), word);
-        let changed = f.set_text(&text);
-        f.stop_editing();
-        if text.is_empty() {
-            self.clear_filter();
-        } else if changed {
-            self.filter_changed();
-        }
-    }
-
     /// Keys while a popup is open: it takes every key.
     fn popup_key(&mut self, key: KeyEvent) -> Action {
         let Some(popup) = self.popup.take() else {
             return Action::None;
         };
         match popup {
-            Popup::Facets(facets, mut p) => {
-                let step = p.key(key, |q| Self::facet_rows(&facets, q).len());
-                if let Step::Closed(row) | Step::Chosen(row) = step
-                    && let Some((field, value, _)) =
-                        row.and_then(|r| Self::facet_rows(&facets, p.query()).get(r).copied())
-                {
-                    let word = facet_word(field, value);
-                    let at = Self::facet_words(&facets)
-                        .position(|w| w == word)
-                        .unwrap_or_default();
-                    self.facet_memory.keep(word, at);
+            Popup::Facets => {
+                if let Some(word) = self.facets.key(key) {
+                    let step = filter_line::toggle(&mut self.filter, &word);
+                    self.filter_step(step);
                 }
-                match step {
-                    Step::Open => self.popup = Some(Popup::Facets(facets, p)),
-                    Step::Closed(_) => {}
-                    Step::Chosen(row) => {
-                        let rows = Self::facet_rows(&facets, p.query());
-                        if let Some((field, value, _)) = row.and_then(|r| rows.get(r)) {
-                            let word = facet_word(field, value);
-                            self.toggle(&word);
-                        }
-                    }
+                if self.facets.is_open() {
+                    self.popup = Some(Popup::Facets);
                 }
             }
             Popup::Sort(mut choice) => {
@@ -510,19 +467,8 @@ impl PrListView {
     /// never a cache read on a key. It opens on the facet it last had
     /// chosen (NEX-246).
     fn open_facets(&mut self) {
-        let facets = self.facets();
-        let at = self
-            .facet_memory
-            .find(Self::facet_words(&facets))
-            .unwrap_or(0);
-        self.popup = Some(Popup::Facets(facets, PopupFilter::at(Choice::at(at))));
-    }
-
-    /// The filter word of each facet row, none filtered out.
-    fn facet_words(facets: &Facets) -> impl Iterator<Item = String> + '_ {
-        Self::facet_rows(facets, "")
-            .into_iter()
-            .map(|(field, value, _)| facet_word(field, value))
+        self.facets.open(self.facets());
+        self.popup = Some(Popup::Facets);
     }
 
     /// The facets of the rows shown.
@@ -531,64 +477,15 @@ impl PrListView {
         Facets::of(self.shown.iter().filter_map(|&i| prs.get(i)))
     }
 
-    fn render_facets(
-        &self,
-        frame: &mut Frame,
-        area: Rect,
-        ctx: &Ctx<'_>,
-        facets: &Facets,
-        p: &PopupFilter,
-    ) {
-        let t = ctx.theme;
-        let active: Vec<String> = self
-            .filter
-            .as_ref()
-            .map(|f| {
-                ngt_core::filter::words(f.text())
-                    .iter()
-                    .map(|w| ngt_core::filter::quote(w))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let mut lines: Vec<(Line<'static>, Option<usize>)> = Vec::new();
-        let mut last = "";
-        for (n, (field, value, count)) in
-            Self::facet_rows(facets, p.query()).into_iter().enumerate()
-        {
-            if field != last {
-                lines.push((Line::styled(format!(" {field}"), t.title), None));
-                last = field;
-            }
-            let word = facet_word(field, value);
-            // A word in the filter is marked; Enter takes it out again.
-            let mark = if active.contains(&word) {
-                t.icons.ok
-            } else {
-                " "
-            };
-            lines.push((
-                Line::from(vec![
-                    Span::styled(format!("  {mark} "), t.good),
-                    Span::raw(clean(value)),
-                    Span::styled(format!("  {count}"), t.dim),
-                ]),
-                Some(n),
-            ));
-        }
-        let look = Look {
-            title: FACETS_TITLE,
-            prefix: " f ",
-            max_width: 72,
-            max_rows: 18,
-            empty: " Nothing to filter by.",
-        };
-        p.render(frame, area, t, &look, lines);
-    }
-
     /// The open popup, over the list.
     fn draw_popup(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
         match &self.popup {
-            Some(Popup::Facets(facets, p)) => self.render_facets(frame, area, ctx, facets, p),
+            Some(Popup::Facets) => self.facets.render(
+                frame,
+                area,
+                ctx.theme,
+                self.filter.as_ref().map_or("", FilterLine::text),
+            ),
             Some(Popup::Sort(choice)) => self.render_sort(frame, area, ctx, *choice),
             None => {}
         }
@@ -654,7 +551,7 @@ impl PrListView {
             self.order = Order::default();
             self.prefs = Prefs::default();
             self.popup = None;
-            self.facet_memory = Memory::default();
+            self.facets = facets::Picker::default();
             self.drafts_hidden = 0;
             self.blocked = None;
             self.syncing = false;
@@ -1134,26 +1031,6 @@ fn columns(total: u16, one_repo: bool) -> Columns {
     c
 }
 
-/// A count in at most 4 cells: `340`, `1.2k`, `56k`, `1.2M` (NEX-160).
-/// It cuts, never rounds up, as ages do.
-fn compact(n: u64) -> String {
-    const UNITS: [&str; 6] = ["k", "M", "G", "T", "P", "E"];
-    if n < 1_000 {
-        return n.to_string();
-    }
-    let (mut base, mut unit) = (1_000u64, 0);
-    while n / base >= 1_000 && unit + 1 < UNITS.len() {
-        base *= 1_000;
-        unit += 1;
-    }
-    let whole = n / base;
-    if whole < 10 {
-        format!("{whole}.{}{}", (n % base) / (base / 10), UNITS[unit])
-    } else {
-        format!("{whole}{}", UNITS[unit])
-    }
-}
-
 impl Component for PrListView {
     fn name(&self) -> &'static str {
         "PR list"
@@ -1327,8 +1204,8 @@ impl Component for PrListView {
 
     fn handle_paste(&mut self, text: &str) -> Action {
         match &mut self.popup {
-            Some(Popup::Facets(_, p)) => {
-                p.paste(text);
+            Some(Popup::Facets) => {
+                self.facets.paste(text);
                 return Action::Consumed;
             }
             Some(Popup::Sort(_)) => return Action::Consumed,
@@ -1350,13 +1227,8 @@ impl Component for PrListView {
             // must never show under this title.
             Update::Section(view) if view.key == self.sections[self.active].key => {
                 self.set_view(view.clone());
-                // An open `f` counts the new rows, never the old ones.
-                if matches!(self.popup, Some(Popup::Facets(..))) {
-                    let now = self.facets();
-                    if let Some(Popup::Facets(facets, p)) = &mut self.popup {
-                        p.clamp(Self::facet_rows(&now, p.query()).len());
-                        *facets = now;
-                    }
+                if self.facets.is_open() {
+                    self.facets.refresh(self.facets());
                 }
             }
             Update::Section(_) => {}

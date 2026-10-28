@@ -26,6 +26,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::checks;
+use super::facets;
 use super::filter_line::{self, FilterLine};
 use super::status::{Fresh, count as plural};
 use super::text::{clean, fit, wrap_line};
@@ -95,13 +96,19 @@ const KEYS: &[Entry] = &[
         keys: &[Key::char('/')],
         hint: "/",
         label: "filter",
-        priority: 4,
+        priority: HELP_ONLY,
     },
     Entry {
         keys: &[Key::plain(KeyCode::Esc)],
         hint: "esc",
         label: "clear filter",
         priority: 0,
+    },
+    Entry {
+        keys: &[Key::char('f')],
+        hint: "f",
+        label: "filter by value",
+        priority: 3,
     },
     crate::keys::COPY,
 ];
@@ -114,6 +121,7 @@ const READ: usize = 4;
 const BROWSE: usize = 5;
 const FILTER: usize = 6;
 const CLEAR: usize = 7;
+const FACETS: usize = 8;
 
 /// Checks shown under one PR; the rest are counted.
 const CHECKS_SHOWN: usize = 5;
@@ -173,6 +181,7 @@ pub struct CiBoardView {
     tz: TimeZone,
     /// The `/` filter (NEX-159), and the items that pass it of all.
     query: Option<FilterLine<BoardItem<'static>>>,
+    facets: facets::Picker,
     /// The values the session sent, for the filter's popup (NEX-179).
     values: std::sync::Arc<ngt_core::complete::Values>,
     passing: (usize, usize),
@@ -193,9 +202,33 @@ impl CiBoardView {
             now_ms: Cell::new(0),
             tz,
             query: None,
+            facets: facets::Picker::default(),
             values: std::sync::Arc::default(),
             passing: (0, 0),
         }
+    }
+
+    fn facet_data(&self) -> ngt_core::filter::Facets {
+        let mut items = Vec::new();
+        if let Some(b) = &self.board {
+            for row in &self.rows {
+                let item = match *row {
+                    Row::Mine(i) => BoardItem::Mine(&b.mine[i]),
+                    Row::Queue(i) => BoardItem::Queue(&b.queue[i]),
+                    Row::Red(i) => BoardItem::Branch {
+                        row: &b.red[i],
+                        red: true,
+                    },
+                    Row::Retried(i) => BoardItem::Branch {
+                        row: &b.retried[i],
+                        red: false,
+                    },
+                    _ => continue,
+                };
+                items.push(item);
+            }
+        }
+        ngt_core::filter::Facets::for_rows(&items, self.now_ms.get())
     }
 
     /// A step of the `/` filter (NEX-159).
@@ -755,10 +788,17 @@ impl Component for CiBoardView {
     }
 
     fn typing(&self) -> bool {
-        self.query.as_ref().is_some_and(FilterLine::editing)
+        self.facets.is_open() || self.query.as_ref().is_some_and(FilterLine::editing)
     }
 
     fn handle_key(&mut self, key: crossterm::event::KeyEvent) -> Action {
+        if self.facets.is_open() {
+            if let Some(word) = self.facets.key(key) {
+                let step = filter_line::toggle(&mut self.query, &word);
+                return self.filter_step(step);
+            }
+            return Action::Consumed;
+        }
         match self.query.as_mut().filter(|q| q.editing()) {
             Some(q) => {
                 let step = q.key(key, &self.values);
@@ -769,6 +809,10 @@ impl Component for CiBoardView {
     }
 
     fn handle_paste(&mut self, text: &str) -> Action {
+        if self.facets.is_open() {
+            self.facets.paste(text);
+            return Action::Consumed;
+        }
         match self.query.as_mut().filter(|q| q.editing()) {
             Some(q) => {
                 let step = q.paste(text);
@@ -839,6 +883,7 @@ impl Component for CiBoardView {
                 }
             }
             (READ, _) => return Action::Send(Command::CiBoard),
+            (FACETS, _) => self.facets.open(self.facet_data()),
             (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
             (CLEAR, _) => {
                 let before = self.chosen().and_then(|r| self.key_of(r));
@@ -884,6 +929,9 @@ impl Component for CiBoardView {
             Update::Reading(r) => self.feeds_reading = r.feeds,
             _ => {}
         }
+        if self.facets.is_open() && matches!(event, Update::CiBoard(_)) {
+            self.facets.refresh(self.facet_data());
+        }
     }
 
     fn render_over(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
@@ -894,6 +942,12 @@ impl Component for CiBoardView {
             };
             q.render_popup(frame, above, ctx.theme, &self.values);
         }
+        self.facets.render(
+            frame,
+            area,
+            ctx.theme,
+            self.query.as_ref().map_or("", FilterLine::text),
+        );
     }
 
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {

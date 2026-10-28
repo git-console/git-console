@@ -1777,10 +1777,12 @@ pub(super) fn event_feed(
             new: w.mark_after.is_some_and(|m| seq > m),
             pr: None,
             commits: None,
+            pr_size: None,
         });
     }
     drop(stmt);
     link_events(&tx, &mut out)?;
+    event_sizes(&tx, &mut out)?;
     let (all, total, new_count): (i64, i64, i64) = tx
         .query_row(
             &feed_counts_sql(),
@@ -2041,6 +2043,7 @@ pub(super) fn event_page(
                     new: false,
                     pr: None,
                     commits: None,
+                    pr_size: None,
                 })
             },
         )
@@ -2051,6 +2054,7 @@ pub(super) fn event_page(
     let more = rows.len() > limit;
     rows.truncate(limit);
     link_events(&tx, &mut rows)?;
+    event_sizes(&tx, &mut rows)?;
     let meta = |key: &str| -> Result<Option<String>> {
         tx.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
             .optional()
@@ -2222,6 +2226,66 @@ fn link_events(conn: &Connection, rows: &mut [crate::events::FeedRow]) -> Result
             .get(&commit)
             .or_else(|| by_commit.get(&commit))
             .copied();
+    }
+    Ok(())
+}
+
+/// Read PR sizes in one batch, in the feed's read transaction. A stored
+/// commit can link an old push to a PR, but cannot give it today's size.
+fn event_sizes(conn: &Connection, rows: &mut [crate::events::FeedRow]) -> Result<()> {
+    let wanted: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(i, row)| {
+            Some((
+                i,
+                row.event.repo_db_id,
+                row.pr?,
+                &row.event.key,
+                row.event.after_oid.as_deref()?,
+            ))
+        })
+        .collect();
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let json = serde_json::to_string(&wanted).map_err(|e| Error::Internal(e.to_string()))?;
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT j.value ->> 0, p.additions, p.deletions, p.changed_files
+         FROM json_each(?1) j
+         CROSS JOIN pull_requests p
+           ON p.repo_db_id = j.value ->> 1 AND p.number = j.value ->> 2
+         WHERE p.size_head = p.head_sha
+           AND (p.head_sha = j.value ->> 4 OR EXISTS (
+             SELECT 1 FROM landed_commits c
+             JOIN landed_events l ON l.event_key = c.event_key AND l.state = 'done'
+             WHERE c.event_key = j.value ->> 3 AND c.position = 0
+               AND c.repo_db_id = p.repo_db_id AND c.pr_state = 'pr'
+               AND c.pr_number = p.number AND c.oid = j.value ->> 4))",
+        )
+        .map_err(|e| Error::cache("prepare event sizes", e))?;
+    let found = stmt
+        .query_map([json], |r| {
+            Ok((
+                r.get::<_, i64>(0)? as usize,
+                r.get::<_, Option<i64>>(1)?,
+                r.get::<_, Option<i64>>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+            ))
+        })
+        .map_err(|e| Error::cache("read event sizes", e))?;
+    for row in found {
+        let (i, additions, deletions, files) =
+            row.map_err(|e| Error::cache("read event size row", e))?;
+        rows[i].pr_size = match (additions, deletions, files) {
+            (Some(a), Some(d), Some(f)) => Some(super::Size {
+                additions: size_part(a)?,
+                deletions: size_part(d)?,
+                changed_files: size_part(f)?,
+            }),
+            _ => None,
+        };
     }
     Ok(())
 }

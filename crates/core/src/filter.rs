@@ -27,6 +27,7 @@
 //! - A known `name:` or `@` with no value yet is no term: every row
 //!   passes while a value is chosen (NEX-179).
 
+use std::borrow::Cow;
 use std::marker::PhantomData;
 
 use ngt_proto::{AuthorKind, CiState, Mergeable, PrState, ReviewDecision};
@@ -77,6 +78,8 @@ pub trait Fields {
     fn plain(&self, n: &Needle) -> bool;
     /// A text field (one of `FIELDS`).
     fn text(&self, field: &str, n: &Needle) -> Option<bool>;
+    /// Stored text values the facet picker can offer.
+    fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>);
     /// A state field has `value` (one of its values), as of `now_ms`.
     fn value(&self, field: &str, value: &str, now_ms: i64) -> Option<bool>;
 }
@@ -455,6 +458,16 @@ impl Fields for PrSummary {
     const FIELDS: &'static [Field] = PR_FIELDS;
     const AT: &'static str = "author";
 
+    fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
+        match field {
+            "repo" => out.push(self.pr_ref.full_name.as_str().into()),
+            "org" => out.extend(owner(&self.pr_ref.full_name).map(Cow::Borrowed)),
+            "author" => out.extend(self.author_login.as_deref().map(Cow::Borrowed)),
+            "label" => out.extend(self.labels.iter().map(|l| Cow::Borrowed(l.name.as_str()))),
+            _ => {}
+        }
+    }
+
     fn plain(&self, n: &Needle) -> bool {
         n.has(&self.title)
             || n.has(&self.pr_ref.full_name)
@@ -617,6 +630,17 @@ impl Fields for crate::events::FeedRow {
     const FIELDS: &'static [Field] = EVENT_FIELDS;
     const AT: &'static str = "actor";
 
+    fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
+        match field {
+            "repo" => out.push(self.repo.as_str().into()),
+            "org" => out.extend(owner(&self.repo).map(Cow::Borrowed)),
+            "actor" => out.extend(self.event.actor_login.as_deref().map(Cow::Borrowed)),
+            "ref" => out.push(short_ref(&self.event.git_ref).into()),
+            "pr" => out.extend(self.pr.map(|n| Cow::Owned(n.to_string()))),
+            _ => {}
+        }
+    }
+
     fn plain(&self, n: &Needle) -> bool {
         let e = &self.event;
         n.has(&self.repo)
@@ -676,6 +700,21 @@ impl crate::landed::LandedRow {
 impl Fields for crate::landed::LandedRow {
     const FIELDS: &'static [Field] = LANDED_FIELDS;
     const AT: &'static str = "author";
+
+    fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
+        match field {
+            "repo" => out.push(self.repo.as_str().into()),
+            "org" => out.extend(owner(&self.repo).map(Cow::Borrowed)),
+            "author" => out.extend(self.author().map(Cow::Borrowed)),
+            "actor" => out.extend(self.actor_login.as_deref().map(Cow::Borrowed)),
+            "pr" => {
+                if let crate::landed::PrLink::Pr(n) = self.pr {
+                    out.push(Cow::Owned(n.to_string()));
+                }
+            }
+            _ => {}
+        }
+    }
 
     fn plain(&self, n: &Needle) -> bool {
         use crate::landed::PrLink;
@@ -777,6 +816,10 @@ impl Fields for crate::next::NextRow {
     const FIELDS: &'static [Field] = NEXT_FIELDS;
     const AT: &'static str = "author";
 
+    fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
+        self.pr.facet_texts(field, out);
+    }
+
     fn plain(&self, n: &Needle) -> bool {
         self.pr.plain(n)
     }
@@ -857,6 +900,15 @@ impl Fields for BoardItem<'_> {
     const FIELDS: &'static [Field] = BOARD_FIELDS;
     const AT: &'static str = "author";
 
+    fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
+        match field {
+            "repo" => out.push(self.repo().into()),
+            "org" => out.extend(owner(self.repo()).map(Cow::Borrowed)),
+            "author" => out.extend(self.author().map(Cow::Borrowed)),
+            _ => {}
+        }
+    }
+
     fn plain(&self, n: &Needle) -> bool {
         match self {
             Self::Mine(r) => r.pr.plain(n),
@@ -906,73 +958,103 @@ impl Fields for BoardItem<'_> {
 /// One field's values among the rows shown, each with how many of them
 /// the word it writes would keep (NEX-159): the most first, then by name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Facets {
-    pub repo: Vec<(String, usize)>,
-    pub org: Vec<(String, usize)>,
-    pub author: Vec<(String, usize)>,
-    pub label: Vec<(String, usize)>,
-}
+pub struct Facets(Vec<(&'static str, Vec<(String, usize)>)>);
 
 impl Facets {
-    /// The facets of `prs`, each counted as the filter counts the word
-    /// it writes ([`facet_word`]): text fields match a part of the text,
-    /// so `author:lena` also counts `lenab`'s PRs. A deleted author
-    /// counts nowhere. A value the grammar cannot write as one word (it
-    /// holds `|` or `"`) is left out.
+    /// The PR list keeps its established fields and order.
     pub fn of<'a>(prs: impl IntoIterator<Item = &'a PrSummary>) -> Self {
-        let prs: Vec<&PrSummary> = prs.into_iter().collect();
-        let repo = single(&prs, |p| Some(p.pr_ref.full_name.as_str()));
-        let org = single(&prs, |p| owner(&p.pr_ref.full_name));
-        let author = single(&prs, |p| p.author_login.as_deref());
-        // Each label and the rows that have it.
-        let mut distinct: Vec<(&str, String)> = Vec::new();
-        let mut rows_of: Vec<Vec<usize>> = Vec::new();
-        let mut index = std::collections::HashMap::new();
-        for (row, p) in prs.iter().enumerate() {
-            for l in &p.labels {
-                let at = *index.entry(l.name.as_str()).or_insert_with(|| {
-                    distinct.push((l.name.as_str(), l.name.to_lowercase()));
-                    rows_of.push(Vec::new());
-                    distinct.len() - 1
-                });
-                rows_of[at].push(row);
-            }
-        }
-        // A PR counts once for a word, however many of its labels match.
-        let mut counted = vec![usize::MAX; prs.len()];
-        let mut label: Vec<(String, usize)> = holders(&distinct)
-            .into_iter()
-            .enumerate()
-            .filter(|(i, _)| writable(distinct[*i].0))
-            .map(|(i, held)| {
-                let mut count = 0;
-                for row in held.iter().flat_map(|&j| &rows_of[j]) {
-                    if counted[*row] != i {
-                        counted[*row] = i;
-                        count += 1;
-                    }
-                }
-                (distinct[i].0.to_owned(), count)
-            })
-            .collect();
-        order(&mut label);
-        Self {
-            repo,
-            org,
-            author,
-            label,
-        }
+        let rows: Vec<_> = prs.into_iter().collect();
+        Self(
+            ["repo", "org", "author", "label"]
+                .into_iter()
+                .map(|field| (field, text_facets(&rows, field)))
+                .collect(),
+        )
     }
 
-    /// Each field with its values, in the popup's order.
-    pub fn fields(&self) -> [(&'static str, &[(String, usize)]); 4] {
-        [
-            ("repo", &self.repo),
-            ("org", &self.org),
-            ("author", &self.author),
-            ("label", &self.label),
-        ]
+    /// Values of the rows shown, counted with the same rules as `/`.
+    /// Unknown states count only when the grammar names them explicitly.
+    pub fn for_rows<'a, R: Fields + 'a>(
+        rows: impl IntoIterator<Item = &'a R>,
+        now_ms: i64,
+    ) -> Self {
+        let rows: Vec<_> = rows.into_iter().collect();
+        Self(
+            R::FIELDS
+                .iter()
+                .map(|field| {
+                    let mut counts = match field.kind {
+                        Kind::Text => text_facets(&rows, field.name),
+                        Kind::Values(values) => values
+                            .iter()
+                            .filter_map(|value| {
+                                let count = rows
+                                    .iter()
+                                    .filter(|r| r.value(field.name, value, now_ms) == Some(true))
+                                    .count();
+                                (count > 0).then(|| ((*value).to_owned(), count))
+                            })
+                            .collect(),
+                    };
+                    order(&mut counts);
+                    (field.name, counts)
+                })
+                .collect(),
+        )
     }
+
+    pub fn fields(&self) -> impl Iterator<Item = (&'static str, &[(String, usize)])> {
+        self.0
+            .iter()
+            .map(|(field, values)| (*field, values.as_slice()))
+    }
+
+    #[cfg(test)]
+    fn field(&self, name: &str) -> &[(String, usize)] {
+        self.fields().find(|(field, _)| *field == name).unwrap().1
+    }
+}
+
+/// Count each row once, including when several labels match one word.
+/// Reuse the substring index so many distinct authors stay fast.
+fn text_facets<R: Fields>(rows: &[&R], field: &str) -> Vec<(String, usize)> {
+    let mut exact: std::collections::HashMap<Cow<'_, str>, Vec<usize>> = Default::default();
+    let mut texts = Vec::new();
+    for (row, r) in rows.iter().enumerate() {
+        r.facet_texts(field, &mut texts);
+        for value in texts.drain(..) {
+            exact.entry(value).or_default().push(row);
+        }
+    }
+    let (values, rows_of): (Vec<_>, Vec<_>) = exact.into_iter().unzip();
+    let distinct: Vec<_> = values
+        .iter()
+        .map(|v| (v.as_ref(), v.to_lowercase()))
+        .collect();
+    let mut counted = vec![usize::MAX; rows.len()];
+    // Unlike other text fields, `pr:` matches the whole number (`pr_is`).
+    let held = if field == "pr" {
+        (0..distinct.len()).map(|i| vec![i]).collect()
+    } else {
+        holders(&distinct)
+    };
+    let mut out = held
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| writable(distinct[*i].0))
+        .map(|(i, held)| {
+            let mut count = 0;
+            for row in held.iter().flat_map(|&j| &rows_of[j]) {
+                if counted[*row] != i {
+                    counted[*row] = i;
+                    count += 1;
+                }
+            }
+            (distinct[i].0.to_owned(), count)
+        })
+        .collect::<Vec<_>>();
+    order(&mut out);
+    out
 }
 
 /// A facet value the grammar can write as one word.
@@ -988,36 +1070,6 @@ fn needle(v: &str) -> Needle {
 /// The most rows first, then by name.
 fn order(v: &mut [(String, usize)]) {
     v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-}
-
-/// A field with one value per row: each value's word counted from the
-/// count of each distinct value, so the work grows with the values, not
-/// the rows.
-fn single<'a>(
-    prs: &[&'a PrSummary],
-    get: impl Fn(&'a PrSummary) -> Option<&'a str>,
-) -> Vec<(String, usize)> {
-    let mut exact: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-    for p in prs {
-        if let Some(v) = get(p) {
-            *exact.entry(v).or_default() += 1;
-        }
-    }
-    let (values, counts): (Vec<(&str, String)>, Vec<usize>) = exact
-        .into_iter()
-        .map(|(v, n)| ((v, v.to_lowercase()), n))
-        .unzip();
-    let mut out: Vec<(String, usize)> = holders(&values)
-        .into_iter()
-        .enumerate()
-        .filter(|(i, _)| writable(values[*i].0))
-        .map(|(i, held)| {
-            let count = held.iter().map(|&j| counts[j]).sum();
-            (values[i].0.to_owned(), count)
-        })
-        .collect();
-    order(&mut out);
-    out
 }
 
 /// For each value (as typed, and in lower case), the values whose text
@@ -1724,7 +1776,7 @@ mod tests {
         rows.push(gone);
         let f = Facets::of(&rows);
         assert_eq!(
-            f.repo,
+            f.field("repo"),
             [
                 ("org/api".to_owned(), 3),
                 ("org/web".to_owned(), 2),
@@ -1732,12 +1784,28 @@ mod tests {
                 ("other/web".to_owned(), 1),
             ]
         );
-        assert_eq!(f.org, [("org".to_owned(), 5), ("other".to_owned(), 1)]);
-        assert_eq!(f.author[0], ("lena".to_owned(), 3), "lena, lenab, Lena");
-        assert!(f.author.contains(&("Lena".to_owned(), 1)), "smart case");
-        assert!(!f.author.iter().any(|(a, _)| a == "x"), "deleted");
-        assert!(f.label.contains(&("bug".to_owned(), 2)), "a PR counts once");
-        assert!(!f.label.iter().any(|(l, _)| l == "a|b"), "not writable");
+        assert_eq!(
+            f.field("org"),
+            [("org".to_owned(), 5), ("other".to_owned(), 1)]
+        );
+        assert_eq!(
+            f.field("author")[0],
+            ("lena".to_owned(), 3),
+            "lena, lenab, Lena"
+        );
+        assert!(
+            f.field("author").contains(&("Lena".to_owned(), 1)),
+            "smart case"
+        );
+        assert!(!f.field("author").iter().any(|(a, _)| a == "x"), "deleted");
+        assert!(
+            f.field("label").contains(&("bug".to_owned(), 2)),
+            "a PR counts once"
+        );
+        assert!(
+            !f.field("label").iter().any(|(l, _)| l == "a|b"),
+            "not writable"
+        );
         for (field, values) in f.fields() {
             for (value, count) in values {
                 let word = facet_word(field, value);
@@ -1791,12 +1859,12 @@ mod tests {
             .sum();
         assert!(d * d > parts, "this test takes the parts way");
         let f = Facets::of(&rows);
-        assert!(f.author.len() > 100 && f.label.len() > 40);
+        assert!(f.field("author").len() > 100 && f.field("label").len() > 40);
         for field in ["author", "label"] {
             let values = if field == "author" {
-                &f.author
+                f.field("author")
             } else {
-                &f.label
+                f.field("label")
             };
             for (value, count) in values {
                 let word = facet_word(field, value);
@@ -1827,12 +1895,60 @@ mod tests {
             new: false,
             pr: None,
             commits: None,
+            pr_size: None,
         }
     }
 
     fn query<R: Fields>(rows: &[R], line: &str, key: impl Fn(&R) -> u64) -> Vec<u64> {
         let f = Query::<R>::parse(line).unwrap();
         rows.iter().filter(|r| f.matches(r, NOW)).map(key).collect()
+    }
+
+    #[test]
+    fn feed_facets_count_exact_pr_numbers_and_unknown_states() {
+        fn assert_counts<R: Fields>(rows: &[R]) {
+            for (field, values) in Facets::for_rows(rows, NOW).fields() {
+                for (value, count) in values {
+                    let word = facet_word(field, value);
+                    let filter = Query::<R>::parse(&word).unwrap();
+                    assert_eq!(
+                        rows.iter().filter(|r| filter.matches(r, NOW)).count(),
+                        *count,
+                        "{word}"
+                    );
+                }
+            }
+        }
+        let mut events = vec![
+            event(1, "org/api", "push", "refs/heads/main", Some("lena")),
+            event(
+                2,
+                "org/api-v2",
+                "pr_merge",
+                "refs/heads/main",
+                Some("lenab"),
+            ),
+            event(3, "other/web", "force_push", "refs/heads/fix x", None),
+        ];
+        events[0].pr = Some(1);
+        events[1].pr = Some(12);
+        assert_counts(&events);
+        let mut commits = vec![
+            landed(1, "org/api", PrLink::Pr(1), LandedCi::Fail),
+            landed(2, "org/api", PrLink::Pr(12), LandedCi::Pass),
+            landed(3, "other/web", PrLink::Unknown, LandedCi::Unknown),
+        ];
+        commits[2].release = Release::Unknown;
+        let facets = Facets::for_rows(&commits, NOW);
+        assert_eq!(
+            facets.field("ci"),
+            [
+                ("fail".into(), 1),
+                ("pass".into(), 1),
+                ("unknown".into(), 1)
+            ]
+        );
+        assert_counts(&commits);
     }
 
     /// NEX-159: the activity feed's own fields. An event whose PR is not

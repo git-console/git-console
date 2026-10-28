@@ -183,6 +183,12 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   sides.
 
 ## Learned so far
+- List filter pickers use `components/facets::Picker` and core `Facets`.
+  Add stored text values through `Fields::facet_texts`. Counts must match
+  the term: `pr:` takes a whole number; other text fields use substrings.
+- Activity's `pr_size` is the whole PR's size, not a push delta. Show it
+  only for a matching stored head or a completed landing that maps the
+  event tip to that PR. The cache reads it in the feed transaction.
 - A background Activity update must keep the selected event key before
   replacing the feed: the old row indexes refer to the old feed. Newest
   event pages can be stored early, but never advance the ETag, watermark

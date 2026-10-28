@@ -214,7 +214,11 @@ fn a_bar_keystroke_with_full_values_repaints_within_budget() {
         values,
     )));
     let mut times: Vec<Duration> = Vec::new();
-    for line in ["activity --repo service-9", "pr show service-1"] {
+    for line in [
+        "activity --repo service-9",
+        "pr show service-1",
+        "xray pr refresh",
+    ] {
         app.handle_key(KeyEvent::from(KeyCode::Char(':')));
         for _ in 0..10 {
             for c in line.chars() {
@@ -1390,6 +1394,29 @@ fn the_file_picker_at_its_limit_repaints_within_budget() {
     assert!(screen.contains("type to filter"), "{screen}");
 }
 
+/// Include opening the picker: it counts the values on a key.
+fn facet_budget(app: &mut ngt_tui::app::App, term: &mut queue::Sink) {
+    let mut times = Vec::new();
+    for _ in 0..20 {
+        let start = Instant::now();
+        app.handle_key(KeyEvent::from(KeyCode::Char('f')));
+        draw_synced(term, |f| app.render_linked(f)).unwrap();
+        times.push(start.elapsed());
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+    }
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+    app.handle_key(KeyEvent::from(KeyCode::Char('f')));
+    check.draw(|f| app.render(f)).unwrap();
+    assert!(
+        check
+            .backend()
+            .to_string()
+            .contains("enter adds or removes")
+    );
+    app.handle_key(KeyEvent::from(KeyCode::Esc));
+    within_budget("feed facet opening key to frame", times);
+}
+
 /// NEX-49: the feed at its limit (2,000 rows over 90 days): building the
 /// rows on arrival and every keystroke fit the frame budget.
 #[test]
@@ -1419,6 +1446,7 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
             seq: i as i64,
             pr: None,
             commits: None,
+            pr_size: None,
             new: i % 5 == 0,
         })
         .collect();
@@ -1457,6 +1485,7 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
     assert!(built < BUDGET, "building took {built:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    facet_budget(&mut app, &mut term);
     // NEX-159: `/` with the view's own fields, typed at the list limit.
     within_budget(
         "activity filter key to frame",
@@ -1574,6 +1603,7 @@ fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
     assert!(built < BUDGET, "building took {built:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    facet_budget(&mut app, &mut term);
     // NEX-159: `/` with the view's own fields, typed at the list limit.
     within_budget(
         "landed filter key to frame",
@@ -2059,6 +2089,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
     assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    facet_budget(&mut app, &mut term);
     // NEX-159: `/` with the view's own fields, typed at the list limit.
     within_budget(
         "ci board filter key to frame",
@@ -2294,6 +2325,7 @@ fn a_keystroke_in_a_full_next_view_repaints_within_budget() {
     assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    facet_budget(&mut app, &mut term);
     // NEX-159: `/` with the view's own fields, typed at the list limit.
     within_budget(
         "next filter key to frame",
