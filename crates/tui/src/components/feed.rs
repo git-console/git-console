@@ -9,6 +9,19 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+/// The selected row always names its local date, even when its day
+/// heading has scrolled away. Keep the year for older retained data.
+pub fn date(ms: i64, tz: &jiff::tz::TimeZone) -> String {
+    jiff::Timestamp::from_millisecond(ms)
+        .ok()
+        .map(|t| {
+            t.to_zoned(tz.clone())
+                .strftime("%Y-%m-%d %H:%M")
+                .to_string()
+        })
+        .unwrap_or_else(|| "date unknown".into())
+}
+
 /// Wrap coverage and failure notes inside the view. Leave room for rows.
 pub fn header(
     frame: &mut Frame,

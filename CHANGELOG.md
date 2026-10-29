@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `m` in Activity and Landed reads older cached rows, then extends the
+  time window up to 30 days. Opening budgets stay at 2,000 events and
+  500 commits; explicit older reads reach 5,000 and 2,000. Selection and
+  local filters stay in place. Selected rows show their full local date.
 - PR command completion finds cached PRs by title and inserts their refs,
   including in `:xray pr`. Ref matches come first.
 - `f` opens the same filter picker in activity, landed, `:next` and the

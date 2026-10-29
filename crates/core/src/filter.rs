@@ -1103,24 +1103,37 @@ fn holders(values: &[(&str, String)]) -> Vec<Vec<usize>> {
             .collect();
     }
     let mut by_text: HashMap<(&str, bool), Vec<usize>> = HashMap::new();
+    let mut lengths: [Vec<usize>; 2] = Default::default();
     for (i, n) in needles.iter().enumerate() {
         if let Some(n) = n {
+            lengths[usize::from(n.case_sensitive)].push(n.text.len());
             by_text
                 .entry((n.text.as_str(), n.case_sensitive))
                 .or_default()
                 .push(i);
         }
     }
+    for sizes in &mut lengths {
+        sizes.sort_unstable();
+        sizes.dedup();
+    }
     let mut out = vec![Vec::new(); d];
     for (j, (w, low)) in values.iter().enumerate() {
         let mut seen: Vec<usize> = Vec::new();
         // A needle with an upper-case letter matches case; others match
-        // the lower-case text.
+        // the lower-case text. Try only the byte lengths held by needles:
+        // other parts cannot match. `get` keeps UTF-8 boundaries intact.
         for (text, case_sensitive) in [(*w, true), (low.as_str(), false)] {
-            let starts: Vec<usize> = text.char_indices().map(|(at, _)| at).collect();
-            for (k, &from) in starts.iter().enumerate() {
-                for &to in starts[k + 1..].iter().chain(std::iter::once(&text.len())) {
-                    if let Some(found) = by_text.get(&(&text[from..to], case_sensitive)) {
+            let sizes = &lengths[usize::from(case_sensitive)];
+            for (from, _) in text.char_indices() {
+                for &size in sizes {
+                    let to = from + size;
+                    if to > text.len() {
+                        break;
+                    }
+                    if let Some(part) = text.get(from..to)
+                        && let Some(found) = by_text.get(&(part, case_sensitive))
+                    {
                         for &i in found {
                             if !seen.contains(&i) {
                                 seen.push(i);

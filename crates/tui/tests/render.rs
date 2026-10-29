@@ -5680,6 +5680,112 @@ mod activity_view {
         assert!(h.screen(80, 24).contains("PR size not known"));
     }
 
+    /// Older reads keep good data and selection, also across a failed read.
+    #[test]
+    fn older_activity_keeps_the_selection_and_last_good_window() {
+        let mut h = opened(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('m'));
+        let wanted = feed().filter.older(feed().total).unwrap();
+        assert!(commands_of(&mut h).contains(&Command::Activity {
+            filter: wanted.clone(),
+            pinned: Some(feed().last_looked),
+        }));
+        let pending = h.screen(200, 24);
+        assert!(pending.contains("last 7 days"), "{pending}");
+        assert!(pending.contains("reading older data"), "{pending}");
+        h.app.update(&Update::ActivityFailed {
+            filter: wanted.clone(),
+            message: "cache read failed".into(),
+        });
+        let failed = h.screen(200, 24);
+        assert!(failed.contains("last 7 days"), "{failed}");
+        assert!(failed.contains("cache read failed"), "{failed}");
+        h.press(KeyCode::Char('m'));
+        assert!(commands_of(&mut h).contains(&Command::Activity {
+            filter: wanted.clone(),
+            pinned: Some(feed().last_looked),
+        }));
+        let mut f = feed();
+        f.filter = wanted;
+        f.rows.push(row(
+            1,
+            "cli/cli",
+            "push",
+            "refs/heads/main",
+            "actor",
+            10 * DAY,
+        ));
+        h.app.update(&Update::Activity(Box::new(f)));
+        h.app.update(&Update::Activity(Box::new(feed())));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        assert!(
+            commands_of(&mut h).contains(&Command::Find(ngt_core::grammar::PrTarget::Ref {
+                host: None,
+                full_name: "cli/cli".into(),
+                number: 14437
+            }))
+        );
+        h.press(KeyCode::Char('G'));
+        let screen = h.screen(200, 24);
+        assert!(screen.contains("last 14 days"), "{screen}");
+        assert!(screen.contains("2026-09-14"), "{screen}");
+    }
+
+    /// A late opening read must not replace a larger read of the same window.
+    #[test]
+    fn a_late_activity_read_cannot_shrink_the_same_window() {
+        let mut h = opened(IconSet::Unicode);
+        let mut small = feed();
+        small.rows = (2..=2_001)
+            .rev()
+            .map(|id| {
+                row(
+                    id,
+                    "cli/cli",
+                    "push",
+                    "refs/heads/main",
+                    "actor",
+                    3_000 - id as i64,
+                )
+            })
+            .collect();
+        small.total = 2_001;
+        h.app.update(&Update::Activity(Box::new(small.clone())));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('m'));
+        let wanted = small.filter.older(small.total).unwrap();
+        assert_eq!(wanted.since, small.filter.since);
+        assert_eq!(wanted.limit, 4_000);
+        assert!(commands_of(&mut h).contains(&Command::Activity {
+            filter: wanted.clone(),
+            pinned: Some(small.last_looked.clone()),
+        }));
+        let mut large = small.clone();
+        large.filter = wanted;
+        large
+            .rows
+            .push(row(1, "cli/cli", "push", "refs/heads/main", "actor", 3_000));
+        h.app.update(&Update::Activity(Box::new(large)));
+        h.app.update(&Update::Activity(Box::new(small)));
+        h.press(KeyCode::Char('G'));
+        h.press(KeyCode::Char('o'));
+        let urls: Vec<_> = browsed(&mut h)
+            .iter()
+            .map(|p| ngt_core::web::url(p, &Host::github_com()).unwrap())
+            .collect();
+        assert_eq!(
+            urls,
+            [format!(
+                "https://github.com/cli/cli/compare/{}..{}",
+                "1".repeat(40),
+                "2".repeat(40)
+            )]
+        );
+    }
+
     /// NEX-162: an event names its PR and how many commits it landed.
     #[test]
     fn events_link_to_their_pr_and_count_commits() {
@@ -5937,6 +6043,7 @@ mod activity_view {
         assert_eq!(
             filter,
             Filter {
+                limit: ngt_core::events::FEED_LIMIT,
                 repo: Some("cli/cli".into()),
                 actor: None,
                 kinds: vec!["pr_merge".into(), "merge_queue_merge".into()],
@@ -5973,6 +6080,7 @@ mod activity_view {
         assert!(
             asked.contains(&Command::Activity {
                 filter: Filter {
+                    limit: ngt_core::events::FEED_LIMIT,
                     repo: None,
                     actor: None,
                     kinds: vec![],
@@ -6348,6 +6456,7 @@ mod landed_view {
         let asked = commands_of(&mut h);
         assert!(
             asked.contains(&Command::Landed(Filter {
+                limit: ngt_core::landed::FEED_LIMIT,
                 repo: None,
                 since: ngt_core::landed::DEFAULT_SINCE,
             })),
@@ -6640,6 +6749,7 @@ mod landed_view {
         type_text(&mut h, "landed --since 7d --repo cli/cli");
         h.press(KeyCode::Enter);
         let want = Command::Landed(Filter {
+            limit: ngt_core::landed::FEED_LIMIT,
             repo: Some("cli/cli".into()),
             since: std::time::Duration::from_secs(7 * 24 * 3600),
         });
@@ -6700,6 +6810,7 @@ mod landed_view {
         assert!(asked.contains(&Command::Close));
         assert!(
             asked.contains(&Command::Landed(Filter {
+                limit: ngt_core::landed::FEED_LIMIT,
                 repo: None,
                 since: ngt_core::landed::DEFAULT_SINCE,
             })),
@@ -6848,6 +6959,26 @@ mod landed_view {
             assert!(screen.contains("Failed CI: Publish artifacts"), "{screen}");
             assert!(!screen.contains("since green"), "{screen}");
         }
+    }
+
+    #[test]
+    fn older_landed_keeps_the_filter_and_ignores_a_late_smaller_read() {
+        let mut h = opened(IconSet::Unicode);
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "repo:cli/cli");
+        h.press(KeyCode::Enter);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('m'));
+        let mut f = feed();
+        f.filter = f.filter.older(f.total).unwrap();
+        assert!(commands_of(&mut h).contains(&Command::Landed(f.filter.clone())));
+        assert!(h.screen(200, 50).contains("last 24 hours"));
+        h.app.update(&Update::Landed(Box::new(f)));
+        h.app.update(&Update::Landed(Box::new(feed())));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("last 7 days"), "{screen}");
+        assert!(screen.contains("repo:cli/cli"), "{screen}");
+        assert!(screen.contains("2026-09-24"), "{screen}");
     }
 
     #[test]

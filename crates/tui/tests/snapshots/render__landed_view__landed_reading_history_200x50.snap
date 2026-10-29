@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "reading(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · torben@github.com · landed   <j/k> move  <enter> open PR  <:> command  <r> sync  <A> activity  <o> open in browser  <esc> back  <?> help +1  <q> quit           ✗ data from 2m ago · sync failed "
+" ngt · torben@github.com · landed   <j/k> move  <enter> open PR  <:> command  <r> sync  <m> older  <A> activity  <esc> back  <?> help +2  <q> quit                     ✗ data from 2m ago · sync failed "
 " Landed · ✗ 1 failed CI · 4 repos · last 24 hours · 5 commits                                                                                                                                           "
 " ✗ 1 repo failed to sync · ✗ releases of 1 repo failed to sync · reading history: 2 of 4 repos (microsoft/vscode from 5h ago) · 2 landings not read yet · 1 landing too deep in the history · 1 landing "
 "since removed by a force push                                                                                                                                                                           "
@@ -50,5 +50,5 @@ expression: "reading(IconSet::Unicode).screen(200, 50)"
 "                                                                                                                                                                                                        "
 "                                                                                                                                                                                                        "
 " ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── "
-" cli/cli · aaaaaaa · by sam-k · unreleased · PR +120 −30 · 4 files · CI took 12m, waited 2m to start · passed on retry (Tests) · reverted by #14462                                                     "
+" 2026-09-24 11:51 · cli/cli · aaaaaaa · by sam-k · unreleased · PR +120 −30 · 4 files · CI took 12m, waited 2m to start · passed on retry (Tests) · reverted by #14462                                  "
 " Fix the lock in refresh                                                                                                                                                                                "

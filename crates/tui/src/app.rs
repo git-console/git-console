@@ -109,6 +109,7 @@ fn activity_filter() -> ngt_core::events::Filter {
         actor: None,
         kinds: Vec::new(),
         since: ngt_core::events::Since::Ago(ngt_core::events::DEFAULT_SINCE),
+        limit: ngt_core::events::FEED_LIMIT,
     }
 }
 
@@ -117,6 +118,7 @@ fn landed_filter() -> ngt_core::landed::Filter {
     ngt_core::landed::Filter {
         repo: None,
         since: ngt_core::landed::DEFAULT_SINCE,
+        limit: ngt_core::landed::FEED_LIMIT,
     }
 }
 
@@ -3337,6 +3339,7 @@ mod tests {
                 Box::new(|| {
                     Box::new(crate::components::activity::ActivityView::new(
                         ngt_core::events::Filter {
+                            limit: ngt_core::events::FEED_LIMIT,
                             repo: None,
                             actor: None,
                             kinds: Vec::new(),
@@ -3507,6 +3510,7 @@ mod tests {
         use ngt_core::landed::{Ci, Feed, LandedRow, PrLink, Release};
         let mut view = crate::components::landed::LandedView::new(
             ngt_core::landed::Filter {
+                limit: ngt_core::landed::FEED_LIMIT,
                 repo: None,
                 since: ngt_core::landed::DEFAULT_SINCE,
             },
@@ -4220,6 +4224,7 @@ mod tests {
         app.handle_action(Action::Push(Box::new(
             crate::components::landed::LandedView::new(
                 ngt_core::landed::Filter {
+                    limit: ngt_core::landed::FEED_LIMIT,
                     repo: None,
                     since: ngt_core::landed::DEFAULT_SINCE,
                 },

@@ -74,6 +74,7 @@ each one.
 | `l` `h` | versions compared | unfold, fold the files only the new base changed |
 | `l` | checks | job log |
 | `m` | list, PR | merge, when ready |
+| `m` | activity, landed | read older cached data: more rows in a cut window first, then a longer window, up to 30 days; keep the selection and `/` filter |
 | `n` `N` | PR, diff | next, previous open thread |
 | Ctrl-N Ctrl-P | PR, diff | next, previous thread, resolved ones too |
 | `n` `N` | log | next, previous error |

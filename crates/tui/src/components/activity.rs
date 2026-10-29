@@ -100,6 +100,12 @@ const KEYS: &[Entry] = &[
         label: "filter by value",
         priority: 3,
     },
+    Entry {
+        keys: &[Key::char('m')],
+        hint: "m",
+        label: "older",
+        priority: 2,
+    },
     crate::keys::COPY,
 ];
 
@@ -112,6 +118,7 @@ const BROWSE: usize = 5;
 const FILTER: usize = 6;
 const CLEAR: usize = 7;
 const FACETS: usize = 8;
+const OLDER: usize = 9;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Row {
@@ -359,7 +366,7 @@ impl ActivityView {
             };
             return (line, None);
         };
-        let window = match self.filter.since {
+        let window = match f.filter.since {
             Since::LastLooked => "since you last looked".to_owned(),
             Since::Ago(d) => {
                 let s = d.as_secs();
@@ -395,6 +402,15 @@ impl ActivityView {
         }
         // How fresh is in the app's header (NEX-157); what failed is here.
         let mut notes: Vec<Span<'static>> = Vec::new();
+        if let Some(e) = &self.error {
+            notes.push(Span::styled(
+                format!("{} {}", t.icons.bad, clean(e)),
+                t.alert,
+            ));
+        }
+        if f.filter != self.filter && self.error.is_none() {
+            notes.push(Span::styled("reading older data", t.dim));
+        }
         // The last sync stopped or left repos out (NEX-52): first, as it
         // makes the rest less complete.
         if let Some(p) = &f.problem {
@@ -435,7 +451,15 @@ impl ActivityView {
         }
         if (f.rows.len() as u64) < f.total {
             notes.push(Span::styled(
-                format!("showing the newest {}", f.rows.len()),
+                format!(
+                    "showing the newest {} · {}",
+                    f.rows.len(),
+                    if self.filter.older(f.total).is_some() {
+                        "m reads older data"
+                    } else {
+                        "narrow with :activity --repo or --since"
+                    }
+                ),
                 t.warn,
             ));
         }
@@ -475,7 +499,11 @@ impl ActivityView {
             return Vec::new();
         };
         let e = &row.event;
-        let mut parts = vec![clean(&row.repo), clean(&e.git_ref)];
+        let mut parts = vec![
+            super::feed::date(e.occurred_at_ms, &self.tz),
+            clean(&row.repo),
+            clean(&e.git_ref),
+        ];
         if let Some(who) = &e.actor_login {
             parts.push(format!("by {}", clean(who)));
         }
@@ -667,6 +695,13 @@ impl Component for ActivityView {
             OPEN => self.chosen().is_some() && !self.typing(),
             BROWSE => self.chosen().is_some(),
             CLEAR => self.query.is_some(),
+            OLDER => self.feed.as_ref().is_some_and(|f| {
+                if f.filter == self.filter {
+                    self.filter.older(f.total).is_some()
+                } else {
+                    self.error.is_some()
+                }
+            }),
             _ => true,
         }
     }
@@ -808,6 +843,17 @@ impl Component for ActivityView {
                 None => {}
             },
             (FACETS, _) => self.facets.open(self.facet_data()),
+            (OLDER, _) => {
+                if self.feed.as_ref().is_some_and(|f| f.filter != self.filter) {
+                    self.error = None;
+                    return Action::Send(self.refresh());
+                }
+                if let Some(filter) = self.feed.as_ref().and_then(|f| self.filter.older(f.total)) {
+                    self.filter = filter;
+                    self.error = None;
+                    return Action::Send(self.refresh());
+                }
+            }
             (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
             (CLEAR, _) => {
                 self.query = None;

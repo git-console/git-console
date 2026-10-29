@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "super::diff_view::painted(&h, 200, 11)"
 ---
- ngt · torben@github.com · landed   <j/k> move  <enter> open PR  <:> command  <r> sync  <A> activity  <o> open in browser  <esc> back  <?> help +1  <q> quit           ✗ data from 2m ago · sync failed
+ ngt · torben@github.com · landed   <j/k> move  <enter> open PR  <:> command  <r> sync  <m> older  <A> activity  <esc> back  <?> help +2  <q> quit                     ✗ data from 2m ago · sync failed
 ......................................................................................................................................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
  Landed · ✗ 1 failed CI · 4 repos · last 24 hours · 5 commits
 ........rrrrrrrrrrrrrrrr
@@ -18,5 +18,5 @@ expression: "super::diff_view::painted(&h, 200, 11)"
           org/web-app      ? PR     ? unknown   ? release    ddddddd lena-s         Prepare the hotfix [reverts ccccccc]                                                                               ?
 ....................................................................................mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm
  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- cli/cli · aaaaaaa · by sam-k · unreleased · PR +120 −30 · 4 files · CI took 12m, waited 2m to start · passed on retry (Tests) · reverted by #14462
+ 2026-09-24 11:51 · cli/cli · aaaaaaa · by sam-k · unreleased · PR +120 −30 · 4 files · CI took 12m, waited 2m to start · passed on retry (Tests) · reverted by #14462
  Fix the lock in refresh

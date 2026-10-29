@@ -1417,18 +1417,18 @@ fn facet_budget(app: &mut ngt_tui::app::App, term: &mut queue::Sink) {
     within_budget("feed facet opening key to frame", times);
 }
 
-/// NEX-49: the feed at its limit (2,000 rows over 90 days): building the
+/// NEX-49: the feed at its expanded limit (5,000 rows over 90 days): building the
 /// rows on arrival and every keystroke fit the frame budget.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
     let _serial = serial();
-    use ngt_core::events::{EventRecord, FEED_LIMIT, Feed, FeedRow};
+    use ngt_core::events::{EventRecord, Feed, FeedRow, MAX_FEED_LIMIT};
     let (mut app, mut term) = queue::app_with_full_list();
     app.set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
     app.handle_key(KeyEvent::from(KeyCode::Char('A')));
-    let step = 90 * 24 * 3_600_000 / FEED_LIMIT as i64;
-    let rows = (0..FEED_LIMIT)
+    let step = 90 * 24 * 3_600_000 / MAX_FEED_LIMIT as i64;
+    let rows = (0..MAX_FEED_LIMIT)
         .map(|i| FeedRow {
             event: EventRecord {
                 key: format!("activity:{i}"),
@@ -1450,9 +1450,20 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
             new: i % 5 == 0,
         })
         .collect();
+    let mut filter = ngt_core::events::Filter::default();
+    while filter.limit < MAX_FEED_LIMIT {
+        app.update(&ngt_core::session::Update::Activity(Box::new(Feed {
+            filter: filter.clone(),
+            total: MAX_FEED_LIMIT as u64,
+            ..Feed::default()
+        })));
+        app.handle_key(KeyEvent::from(KeyCode::Char('m')));
+        filter = filter.older(MAX_FEED_LIMIT as u64).unwrap();
+    }
     let feed = Feed {
+        filter,
         rows,
-        total: FEED_LIMIT as u64,
+        total: MAX_FEED_LIMIT as u64,
         repos: 23,
         synced_at_ms: Some(queue::NOW),
         since_ms: Some(queue::NOW - 90 * 24 * 3_600_000),
@@ -1486,6 +1497,19 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
     facet_budget(&mut app, &mut term);
+    // Reopening on a remembered value far down the picker must also
+    // fit, and the selected value must remain visible after scrolling.
+    let last_ref = format!("feature-{}", MAX_FEED_LIMIT - 1);
+    app.handle_key(KeyEvent::from(KeyCode::Char('f')));
+    for c in last_ref.chars() {
+        app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+    }
+    app.handle_key(KeyEvent::from(KeyCode::Esc));
+    facet_budget(&mut app, &mut term);
+    app.handle_key(KeyEvent::from(KeyCode::Char('f')));
+    check.draw(|f| app.render(f)).unwrap();
+    assert!(check.backend().to_string().contains(&last_ref));
+    app.handle_key(KeyEvent::from(KeyCode::Esc));
     // NEX-159: `/` with the view's own fields, typed at the list limit.
     within_budget(
         "activity filter key to frame",
@@ -1497,18 +1521,18 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
     );
 }
 
-/// NEX-50: the landed list at its limit (500 commits over 30 days):
+/// NEX-50: the landed list at its expanded limit (2,000 commits over 30 days):
 /// building the rows on arrival and every keystroke fit the frame budget.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
     let _serial = serial();
-    use ngt_core::landed::{Ci, FEED_LIMIT, Feed, LandedRow, PrLink, Release};
+    use ngt_core::landed::{Ci, Feed, LandedRow, MAX_FEED_LIMIT, PrLink, Release};
     let (mut app, mut term) = queue::app_with_full_list();
     app.set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
     app.handle_key(KeyEvent::from(KeyCode::Char('L')));
-    let step = 30 * 24 * 3_600_000 / FEED_LIMIT as i64;
-    let rows = (0..FEED_LIMIT)
+    let step = 30 * 24 * 3_600_000 / MAX_FEED_LIMIT as i64;
+    let rows = (0..MAX_FEED_LIMIT)
         .map(|i| LandedRow {
             repo: format!("org/repo-{}", i % 23),
             oid: format!("{:040x}", i),
@@ -1567,9 +1591,20 @@ fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
             timing: Default::default(),
         })
         .collect();
+    let mut filter = ngt_core::landed::Filter::default();
+    while filter.limit < MAX_FEED_LIMIT {
+        app.update(&ngt_core::session::Update::Landed(Box::new(Feed {
+            filter: filter.clone(),
+            total: MAX_FEED_LIMIT as u64,
+            ..Feed::default()
+        })));
+        app.handle_key(KeyEvent::from(KeyCode::Char('m')));
+        filter = filter.older(MAX_FEED_LIMIT as u64).unwrap();
+    }
     let feed = Feed {
+        filter,
         rows,
-        total: FEED_LIMIT as u64,
+        total: MAX_FEED_LIMIT as u64,
         repos: 23,
         synced_at_ms: Some(queue::NOW),
         since_ms: queue::NOW - 30 * 24 * 3_600_000,

@@ -11,6 +11,7 @@ use super::text::clean;
 use crate::theme::Theme;
 
 const TITLE: &str = "filter · type to find · enter adds or removes · esc closes";
+const ROWS: usize = 18;
 
 #[derive(Default)]
 pub struct Picker {
@@ -114,10 +115,17 @@ impl Picker {
             .collect();
         let mut lines = Vec::new();
         let mut last = "";
+        // As in the diff file picker, format only rows that can show.
+        // Empty rows keep the full list's scroll positions and headings.
+        let near = filter.chosen().saturating_sub(ROWS)..filter.chosen() + ROWS;
         for (i, (field, value, count)) in rows(facets, filter.query()).into_iter().enumerate() {
             if field != last {
                 lines.push((Line::styled(format!(" {field}"), theme.title), None));
                 last = field;
+            }
+            if !near.contains(&i) {
+                lines.push((Line::default(), Some(i)));
+                continue;
             }
             let mark = if active.contains(&facet_word(field, value)) {
                 theme.icons.ok
@@ -141,7 +149,7 @@ impl Picker {
                 title: TITLE,
                 prefix: " f ",
                 max_width: 72,
-                max_rows: 18,
+                max_rows: ROWS,
                 empty: " Nothing to filter by.",
             },
             lines,

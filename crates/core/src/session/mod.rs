@@ -3375,7 +3375,11 @@ impl<P: Provider + Send + Sync> Session<P> {
         let since = crate::landed::REACH;
         let feed = async {
             let world = cache.world_repos(now - ms(crate::events::STAY)).await?;
-            let filter = crate::landed::Filter { repo: None, since };
+            let filter = crate::landed::Filter {
+                limit: crate::landed::FEED_LIMIT,
+                repo: None,
+                since,
+            };
             cache.landed_feed(filter, now - ms(since), world).await
         }
         .await;

@@ -101,6 +101,12 @@ const KEYS: &[Entry] = &[
         label: "filter by value",
         priority: 3,
     },
+    Entry {
+        keys: &[Key::char('m')],
+        hint: "m",
+        label: "older",
+        priority: 2,
+    },
     crate::keys::COPY,
 ];
 
@@ -126,6 +132,7 @@ const BROWSE: usize = 5;
 const FILTER: usize = 6;
 const CLEAR: usize = 7;
 const FACETS: usize = 8;
+const OLDER: usize = 9;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Row {
@@ -284,6 +291,7 @@ impl LandedView {
         };
         let mut view = Self::new(
             Filter {
+                limit: ngt_core::landed::FEED_LIMIT,
                 repo: Some(repo.to_owned()),
                 since,
             },
@@ -386,7 +394,7 @@ impl LandedView {
             };
             return (line, None);
         };
-        let s = self.filter.since.as_secs();
+        let s = f.filter.since.as_secs();
         let window = match (s % 86_400, s % 3_600) {
             (0, _) if s == 86_400 => "last 24 hours".to_owned(),
             (0, _) => format!("last {} days", s / 86_400),
@@ -413,6 +421,15 @@ impl LandedView {
         let plural = count;
         // How fresh is in the app's header (NEX-157); what failed is here.
         let mut notes: Vec<Span<'static>> = Vec::new();
+        if let Some(e) = &self.error {
+            notes.push(Span::styled(
+                format!("{} {}", t.icons.bad, clean(e)),
+                t.alert,
+            ));
+        }
+        if f.filter != self.filter && self.error.is_none() {
+            notes.push(Span::styled("reading older data", t.dim));
+        }
         // The last sync stopped or left repos out (NEX-52): first, as it
         // makes the rest less complete.
         if let Some(p) = &f.problem {
@@ -478,7 +495,15 @@ impl LandedView {
         }
         if (f.rows.len() as u64) < f.total {
             notes.push(Span::styled(
-                format!("showing the newest {}", f.rows.len()),
+                format!(
+                    "showing the newest {} · {}",
+                    f.rows.len(),
+                    if self.filter.older(f.total).is_some() {
+                        "m reads older data"
+                    } else {
+                        "narrow with :landed --repo or --since"
+                    }
+                ),
                 t.warn,
             ));
         }
@@ -508,7 +533,10 @@ impl LandedView {
             .as_ref()
             .filter(|_| row.position == 0)
             .map_or(row.headline.as_str(), |facts| facts.title.as_str());
-        let mut details = vec![format!("{} · {}", clean(&row.repo), short(&row.oid))];
+        let mut details = vec![
+            super::feed::date(row.landed_at_ms, &self.tz),
+            format!("{} · {}", clean(&row.repo), short(&row.oid)),
+        ];
         let who = row
             .pr_facts
             .as_ref()
@@ -835,6 +863,13 @@ impl Component for LandedView {
             // (NEX-231): the header must not offer "open PR".
             OPEN => !self.typing(),
             CLEAR => self.query.is_some(),
+            OLDER => self.feed.as_ref().is_some_and(|f| {
+                if f.filter == self.filter {
+                    self.filter.older(f.total).is_some()
+                } else {
+                    self.error.is_some()
+                }
+            }),
             _ => true,
         }
     }
@@ -955,6 +990,17 @@ impl Component for LandedView {
                 }));
             }
             (FACETS, _) => self.facets.open(self.facet_data()),
+            (OLDER, _) => {
+                if self.feed.as_ref().is_some_and(|f| f.filter != self.filter) {
+                    self.error = None;
+                    return Action::Send(Command::Landed(self.filter.clone()));
+                }
+                if let Some(filter) = self.feed.as_ref().and_then(|f| self.filter.older(f.total)) {
+                    self.filter = filter;
+                    self.error = None;
+                    return Action::Send(Command::Landed(self.filter.clone()));
+                }
+            }
             (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
             (CLEAR, _) => {
                 self.query = None;

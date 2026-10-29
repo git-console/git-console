@@ -5691,6 +5691,7 @@ mod events {
 
     fn all() -> crate::events::Filter {
         crate::events::Filter {
+            limit: crate::events::FEED_LIMIT,
             repo: None,
             actor: None,
             kinds: vec![],
@@ -6335,6 +6336,7 @@ mod events {
         run.until(|u| matches!(u, Update::EventsChanged)).await;
         run.send(Command::Activity {
             filter: crate::events::Filter {
+                limit: crate::events::FEED_LIMIT,
                 repo: None,
                 actor: None,
                 kinds: vec![],
@@ -6360,6 +6362,7 @@ mod events {
         run.until(|u| matches!(u, Update::EventsChanged)).await;
         run.send(Command::Activity {
             filter: crate::events::Filter {
+                limit: crate::events::FEED_LIMIT,
                 repo: None,
                 actor: None,
                 kinds: vec![],
@@ -6600,6 +6603,7 @@ mod events {
     /// The landed feed over the whole reach, as the TUI asks for it.
     async fn landed_reach(run: &mut Run) -> crate::landed::Feed {
         run.send(Command::Landed(crate::landed::Filter {
+            limit: crate::landed::FEED_LIMIT,
             repo: None,
             since: crate::landed::REACH,
         }))
@@ -6706,6 +6710,7 @@ mod events {
         assert_eq!(w.failed.len(), 2, "{w:?}");
         assert_eq!(w.history_left, 0);
         let all = crate::events::Filter {
+            limit: crate::events::FEED_LIMIT,
             repo: None,
             actor: None,
             kinds: vec!["branch_creation".into()],
@@ -6773,6 +6778,7 @@ mod activity {
 
     fn filter(since: Since) -> Filter {
         Filter {
+            limit: crate::events::FEED_LIMIT,
             repo: None,
             actor: None,
             kinds: vec![],
@@ -7094,7 +7100,11 @@ mod landed {
         let since = Duration::from_secs(24 * 3600);
         cache
             .landed_feed(
-                Filter { repo: None, since },
+                Filter {
+                    limit: crate::landed::FEED_LIMIT,
+                    repo: None,
+                    since,
+                },
                 clock() - ms_of(since),
                 vec![7],
             )
@@ -7170,6 +7180,7 @@ mod landed {
         run.send(Command::Active).await;
         run.world_synced().await;
         run.send(Command::Landed(Filter {
+            limit: crate::landed::FEED_LIMIT,
             repo: None,
             since: Duration::from_secs(24 * 3600),
         }))

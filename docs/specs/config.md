@@ -175,6 +175,25 @@ sync can continue. The sync timestamp and ETag move only after the whole
 read succeeds. An unchanged conditional REST read costs no primary rate
 limit. Events are kept for 90 days.
 
+Activity opens with the last seven days and at most 2,000 events. Landed
+opens with the last 24 hours and at most 500 commits. `G` goes to the
+oldest loaded row; its full local date shows in the details below the list.
+`m` reads older cached data. If the window has more rows than loaded,
+it doubles the row budget, up to 5,000 Activity events or 2,000 landed
+commits. Otherwise it extends the window to the next step: one, seven,
+14 or 30 days. The selection and `/` filter stay in place. At the row
+cap, use `:activity --repo OWNER/NAME --since 30d` or the same flags
+with `:landed` to narrow the read. `f` and `/` filter the loaded rows
+only; `--repo`, `--actor` and `--type` filter Activity before its row cap.
+
+Background syncs fetch 30 days of event history. A new cache can need
+several syncs: each repo reads at most ten newest pages, then 20 older
+pages per sync, with 100 events per page. Older reads continue after a
+minute while history is incomplete. The view shows the gap while it
+fills. `m` reads the cache; it does not start a separate host fetch.
+Activity also accepts `--since 90d` to read retained events. Retention
+does not mean that a new cache has fetched all 90 days.
+
 The same sync reads what landed on each repo's default branch (`:landed`,
 NEX-50): 1 GraphQL point per 100 commits of history when new landings
 arrive, 1 point for their PRs, and two Actions runs lists (REST, free when

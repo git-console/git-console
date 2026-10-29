@@ -505,7 +505,10 @@ impl Cache {
         world: Vec<u64>,
     ) -> Result<crate::events::Feed> {
         self.read(move |conn| {
-            read::event_feed(conn, &filter, window, &world, crate::events::FEED_LIMIT)
+            let limit = filter
+                .limit
+                .clamp(crate::events::FEED_LIMIT, crate::events::MAX_FEED_LIMIT);
+            read::event_feed(conn, &filter, window, &world, limit)
         })
         .await
     }
@@ -624,7 +627,10 @@ impl Cache {
         world: Vec<u64>,
     ) -> Result<crate::landed::Feed> {
         self.read(move |conn| {
-            read::landed_feed(conn, &filter, since_ms, &world, crate::landed::FEED_LIMIT)
+            let limit = filter
+                .limit
+                .clamp(crate::landed::FEED_LIMIT, crate::landed::MAX_FEED_LIMIT);
+            read::landed_feed(conn, &filter, since_ms, &world, limit)
         })
         .await
     }

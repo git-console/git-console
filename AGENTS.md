@@ -183,6 +183,15 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   sides.
 
 ## Learned so far
+- Feed row budgets are part of `events::Filter` and `landed::Filter`:
+  a late smaller read must not replace an expanded view. Label retained
+  data with its feed's window while a wider read is pending or failed.
+  Gate facet opening at `MAX_FEED_LIMIT`, not only the opening budget:
+  10,000 Activity rows passed navigation but took 23 ms to open `f`.
+  At 5,000, CI took 18.6 ms: count only actual needle byte lengths per
+  smart-case mode, and format only picker rows near the selection.
+- Let `cargo fmt` finish before editing Rust files. It can overwrite an
+  edit made while it was reading and formatting the same file.
 - Filter completion and facet pickers must use `filter::writable`: a
   stored value with `|` or `"` changes meaning when put in the filter.
 - An invalid list filter keeps input focus after Enter. Otherwise its

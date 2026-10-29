@@ -1063,6 +1063,9 @@ pub struct Filter {
     /// Host kinds; empty: every kind except branch events.
     pub kinds: Vec<String>,
     pub since: Since,
+    /// Requested row budget, bounded by `MAX_FEED_LIMIT` at the cache.
+    /// Part of the request identity, so a late smaller read is ignored.
+    pub limit: usize,
 }
 
 /// What `A` opens: every kind but branch events, the default window.
@@ -1073,6 +1076,7 @@ impl Default for Filter {
             actor: None,
             kinds: Vec::new(),
             since: Since::Ago(DEFAULT_SINCE),
+            limit: FEED_LIMIT,
         }
     }
 }
@@ -1093,8 +1097,43 @@ impl Filter {
                 .flat_map(|t| t.kinds().iter().map(|k| (*k).to_owned()))
                 .collect(),
             since,
+            limit: FEED_LIMIT,
         })
     }
+
+    /// Read more cached rows first, then extend the window within the
+    /// history that background syncs already fetch. Keep all scopes.
+    pub fn older(&self, total: u64) -> Option<Self> {
+        let since = match self.since {
+            Since::Ago(d) => Some(d),
+            Since::LastLooked => None,
+        };
+        let (since, limit) = older_window(since, self.limit, total, MAX_FEED_LIMIT)?;
+        Some(Self {
+            since: since.map_or(Since::LastLooked, Since::Ago),
+            limit,
+            ..self.clone()
+        })
+    }
+}
+
+/// A bounded next read, shared by Activity and Landed. Filling a cut
+/// window comes first: widening it cannot reveal older rows past its cap.
+pub(crate) fn older_window(
+    since: Option<Duration>,
+    limit: usize,
+    total: u64,
+    max: usize,
+) -> Option<(Option<Duration>, usize)> {
+    if total > limit as u64 {
+        return (limit < max).then(|| (since, limit.saturating_mul(2).min(max)));
+    }
+    let since = since?;
+    [1, 7, 14, 30]
+        .into_iter()
+        .map(|d| Duration::from_secs(d * 24 * 3600))
+        .find(|d| *d > since)
+        .map(|d| (Some(d), limit))
 }
 
 /// Kinds hidden unless asked for: frequent, and mostly noise (founder,
@@ -1155,7 +1194,7 @@ pub struct History {
 pub struct Feed {
     /// The request this answers: a view takes only its own (NEX-149).
     pub filter: Filter,
-    /// Newest first, at most `FEED_LIMIT`.
+    /// Newest first, at most the request's bounded row budget.
     pub rows: Vec<FeedRow>,
     /// Events that match, which can exceed `rows.len()`.
     pub total: u64,
@@ -1215,8 +1254,11 @@ pub struct EventPage {
     pub complete_since_ms: Option<i64>,
 }
 
-/// Rows a feed holds at most.
+/// Rows a feed reads at first.
 pub const FEED_LIMIT: usize = 2_000;
+
+/// Rows held after explicit older reads, at most.
+pub const MAX_FEED_LIMIT: usize = 5_000;
 
 /// "Since I last looked", per account, in the state directory: local
 /// state, not host data, so it survives a rebuilt cache.
@@ -1269,6 +1311,39 @@ pub mod looked {
 #[cfg(test)]
 mod feed_tests {
     use super::*;
+
+    #[test]
+    fn older_reads_keep_scopes_and_stop_at_the_history_and_row_bounds() {
+        let f = Filter {
+            repo: Some("org/repo".into()),
+            actor: Some("person".into()),
+            kinds: vec!["force_push".into()],
+            ..Filter::default()
+        };
+        let mut older = f.older(3).unwrap();
+        assert_eq!(older.since, Since::Ago(Duration::from_secs(14 * 86_400)));
+        older = older.older(3).unwrap();
+        assert_eq!(older.since, Since::Ago(HISTORY));
+        assert!(older.older(3).is_none());
+        assert_eq!(
+            (&older.repo, &older.actor, &older.kinds),
+            (&f.repo, &f.actor, &f.kinds)
+        );
+        let last = Filter {
+            since: Since::LastLooked,
+            ..f
+        };
+        assert!(
+            last.older(3).is_none(),
+            "never change insertion-order last-look semantics"
+        );
+        let mut cut = last.older(10_000).unwrap();
+        assert_eq!(cut.since, Since::LastLooked);
+        while let Some(next) = cut.older(10_000) {
+            cut = next;
+        }
+        assert_eq!(cut.limit, MAX_FEED_LIMIT);
+    }
 
     #[test]
     fn since_parses_and_stays_within_the_retention() {

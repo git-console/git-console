@@ -345,8 +345,11 @@ pub fn landings(chain: &[MainCommit], events: &[EventRecord], chain_complete: bo
     out
 }
 
-/// Rows `:landed` shows at most.
+/// Rows `:landed` reads at first. The CLI keeps this snapshot budget.
 pub const FEED_LIMIT: usize = 500;
+
+/// Rows held after explicit older reads, at most.
+pub const MAX_FEED_LIMIT: usize = 2_000;
 
 /// The default window of `:landed`.
 pub const DEFAULT_SINCE: Duration = Duration::from_secs(24 * 3600);
@@ -357,6 +360,8 @@ pub struct Filter {
     pub repo: Option<String>,
     /// At most `REACH`.
     pub since: Duration,
+    /// Requested row budget, bounded by `MAX_FEED_LIMIT` at the cache.
+    pub limit: usize,
 }
 
 /// What `L` opens: every repo of my world, the default window.
@@ -365,6 +370,7 @@ impl Default for Filter {
         Self {
             repo: None,
             since: DEFAULT_SINCE,
+            limit: FEED_LIMIT,
         }
     }
 }
@@ -390,6 +396,18 @@ impl Filter {
         Ok(Self {
             repo: a.repo.clone(),
             since,
+            limit: FEED_LIMIT,
+        })
+    }
+
+    /// More stored commits, then a wider window within `REACH`.
+    pub fn older(&self, total: u64) -> Option<Self> {
+        let (since, limit) =
+            crate::events::older_window(Some(self.since), self.limit, total, MAX_FEED_LIMIT)?;
+        Some(Self {
+            since: since?,
+            limit,
+            ..self.clone()
         })
     }
 }

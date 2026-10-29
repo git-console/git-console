@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "opened(IconSet::Unicode).screen(200, 50)"
 ---
-" ngt · torben@github.com · activity   <j/k> move  <enter> open PR  <:> command  <r> sync  <L> landed  <o> open in browser  <esc> back  <?> help +1  <q> quit           ✗ data from 2m ago · sync failed "
+" ngt · torben@github.com · activity   <j/k> move  <enter> open PR  <:> command  <r> sync  <m> older  <L> landed  <esc> back  <?> help +2  <q> quit                     ✗ data from 2m ago · sync failed "
 " Activity · ◉ 4 new since you looked 3h ago · 5 repos · last 7 days · 7 events                                                                                                                          "
 " ✗ 1 repo failed to sync · 312 branch events hidden (--type branch)                                                                                                                                     "
 " Today                                                                                                                                                                                                  "
@@ -50,5 +50,5 @@ expression: "opened(IconSet::Unicode).screen(200, 50)"
 "                                                                                                                                                                                                        "
 "                                                                                                                                                                                                        "
 " ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── "
-" cli/cli · refs/heads/trunk · by BagToad                                                                                                                                                                "
+" 2026-09-24 11:51 · cli/cli · refs/heads/trunk · by BagToad                                                                                                                                             "
 " before 9999999 · after aaaaaaa                                                                                                                                                                         "

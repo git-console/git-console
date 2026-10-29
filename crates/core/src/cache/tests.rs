@@ -3814,6 +3814,59 @@ mod events {
         }
     }
 
+    /// Older reads must return rows beyond the opening budget, stay
+    /// capped, and keep the total independent of the payload budget.
+    #[tokio::test]
+    async fn an_activity_read_can_grow_but_cannot_exceed_its_budget() {
+        use crate::events::{FEED_LIMIT, Filter, MAX_FEED_LIMIT};
+        let dir = Dir::new("activity-older-budget");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", NOW, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        let count = MAX_FEED_LIMIT + 1;
+        let events = (0..count)
+            .map(|i| ev(i as u64 + 1, NOW - i as i64))
+            .collect();
+        cache
+            .record_repo_events(run(events, "E", Some(NOW - count as i64)), NOW, NOW)
+            .await
+            .unwrap();
+        let window = Window {
+            since_ms: Some(NOW - count as i64),
+            after: None,
+            mark_after: Some(0),
+        };
+        let first = cache
+            .event_feed(Filter::default(), window, vec![1])
+            .await
+            .unwrap();
+        assert_eq!(first.rows.len(), FEED_LIMIT);
+        let next = first.filter.older(first.total).unwrap();
+        let more = cache
+            .event_feed(next.clone(), window, vec![1])
+            .await
+            .unwrap();
+        assert_eq!(more.rows.len(), next.limit);
+        assert_eq!(more.total, first.total);
+        assert_eq!(more.new_count, first.new_count);
+        assert!(more.rows.starts_with(&first.rows));
+        let capped = cache
+            .event_feed(
+                Filter {
+                    limit: usize::MAX,
+                    ..next
+                },
+                window,
+                vec![1],
+            )
+            .await
+            .unwrap();
+        assert_eq!(capped.rows.len(), MAX_FEED_LIMIT);
+        assert_eq!(capped.total, count as u64);
+    }
+
     async fn keys(cache: &Cache) -> Vec<String> {
         let path = cache.path().to_owned();
         tokio::task::spawn_blocking(move || {
@@ -4359,6 +4412,7 @@ mod events {
             async move { cache.event_feed(f, window, vec![1, 2]).await.unwrap() }
         };
         let all = Filter {
+            limit: crate::events::FEED_LIMIT,
             repo: None,
             actor: None,
             kinds: vec![],
@@ -4485,6 +4539,7 @@ mod events {
             mark_after: None,
         };
         let all = Filter {
+            limit: crate::events::FEED_LIMIT,
             repo: None,
             actor: None,
             kinds: vec![],
@@ -7222,6 +7277,7 @@ async fn an_old_busy_cache_reads_fast() {
     time!("list, first 50", cache.section("s".into(), 50));
     time!("next inputs", cache.next_inputs(crate::session::LIST_LIMIT));
     let feed = |since: i64| crate::events::Filter {
+        limit: crate::events::FEED_LIMIT,
         repo: None,
         actor: None,
         kinds: vec![],
@@ -7245,6 +7301,7 @@ async fn an_old_busy_cache_reads_fast() {
         cache.event_feed(feed(90 * DAY), window(90 * DAY), world.clone())
     );
     let landed = |days: u64| crate::landed::Filter {
+        limit: crate::landed::FEED_LIMIT,
         repo: None,
         since: std::time::Duration::from_secs(days * 86_400),
     };
@@ -7396,6 +7453,54 @@ mod flow_rows {
         (dir, cache)
     }
 
+    #[tokio::test]
+    async fn an_older_landed_read_grows_and_stays_bounded() {
+        use crate::landed::{FEED_LIMIT, Filter, MAX_FEED_LIMIT};
+        let (_dir, cache) = setup(
+            "landed-older-budget",
+            vec![ev(1, "pr_merge", "refs/heads/main", 'a')],
+        )
+        .await;
+        let count = MAX_FEED_LIMIT + 1;
+        let commits = (0..count)
+            .map(|i| {
+                let mut c = commit(1, 'a', i as u32, PrLink::None, None);
+                c.oid = format!("{:040x}", i + 1);
+                c
+            })
+            .collect();
+        cache
+            .record_landed(landed(commits, &[1], vec![]), T, T)
+            .await
+            .unwrap();
+        let first = cache
+            .landed_feed(Filter::default(), T - 86_400_000, vec![1])
+            .await
+            .unwrap();
+        assert_eq!(first.rows.len(), FEED_LIMIT);
+        let next = first.filter.older(first.total).unwrap();
+        let more = cache
+            .landed_feed(next.clone(), T - 86_400_000, vec![1])
+            .await
+            .unwrap();
+        assert_eq!(more.rows.len(), next.limit);
+        assert!(more.rows.starts_with(&first.rows));
+        assert_eq!(more.total, first.total);
+        let capped = cache
+            .landed_feed(
+                Filter {
+                    limit: usize::MAX,
+                    ..next
+                },
+                T - 86_400_000,
+                vec![1],
+            )
+            .await
+            .unwrap();
+        assert_eq!(capped.rows.len(), MAX_FEED_LIMIT);
+        assert_eq!(capped.total, count as u64);
+    }
+
     /// A landed row names its PR by the merged read's title and author,
     /// or by the stored PR (with its size); a direct push and a force
     /// push say "no PR"; a run that ngt saw fail and then pass on the
@@ -7431,6 +7536,7 @@ mod flow_rows {
             .unwrap();
         let rows = |cache: Cache| async move {
             let filter = crate::landed::Filter {
+                limit: crate::landed::FEED_LIMIT,
                 repo: None,
                 since: crate::landed::REACH,
             };
@@ -7518,6 +7624,7 @@ mod flow_rows {
             .await
             .unwrap();
         let filter = crate::events::Filter {
+            limit: crate::events::FEED_LIMIT,
             repo: None,
             actor: None,
             kinds: vec![],
