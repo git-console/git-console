@@ -133,7 +133,11 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
             let (sections, repos) = (sections.clone(), repos.clone());
             async move {
                 ngt_cli::run(&command, OutputMode::Json, |fetch| {
-                    session::source(dirs, account, sections, repos, read_only, fetch)
+                    // Keep the source future off the MCP call's stack. Each
+                    // CLI branch holds one; Windows has a smaller main stack.
+                    Box::pin(session::source(
+                        dirs, account, sections, repos, read_only, fetch,
+                    ))
                 })
                 .await
             }

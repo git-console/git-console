@@ -22,7 +22,7 @@ holds the amendments.
 | [0005](0005-glyphs-unicode-default.md) | Unicode glyphs by default, Nerd Font opt-in | Accepted |
 | [0006](0006-stable-ids-and-readable-refs.md) | Stable IDs plus readable references | Accepted |
 | [0007](0007-adaptive-polling.md) | Adaptive polling per data kind | Accepted |
-| [0008](0008-own-github-client.md) | Own GitHub client on reqwest, with ring | Accepted |
+| [0008](0008-own-github-client.md) | Own GitHub client on reqwest, with aws-lc-rs | Accepted |
 | [0009](0009-release-ci-and-workflow.md) | Release tooling, CI baseline and change workflow | Accepted |
 | [0010](0010-cache-layout-and-fts.md) | Cache per account, membership model, external-content FTS | Accepted 2026-09-24 |
 | [0011](0011-binary-grammar-and-foundations.md) | One binary, one clap grammar, and app foundations | Accepted 2026-09-24 |

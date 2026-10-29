@@ -42,7 +42,7 @@ serde_json = "1"
 schemars = { version = "1", default-features = false, features = ["derive", "std"] }
 rusqlite = { version = "0.40", features = ["bundled"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "gzip", "json", "system-proxy"] }
-rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }  # >= 0.23.46: RUSTSEC-2026-0285, -0346 to -0349
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }  # >= 0.23.46: RUSTSEC-2026-0285, -0346 to -0349
 secrecy = "0.10"
 tokio = { version = "1", features = ["rt", "rt-multi-thread", "macros", "sync", "time", "signal"] }
 tracing = { version = "0.1", default-features = false, features = ["std"] }

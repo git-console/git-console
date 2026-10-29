@@ -47,7 +47,7 @@ Five decisions are locked, three are explicitly open, and the rest are defaults 
 | Timestamps | Decided 2026-09-24 | INTEGER Unix milliseconds, UTC, in STRICT tables; host timestamp string kept verbatim for sync watermarks | ADR 0004. Hosts give second precision; nanoseconds add nothing |
 | Glyphs | Decided 2026-09-24 | Unicode by default; `icons = "nerd"` opt-in; `icons = "ascii"` fallback | ADR 0005. No tool detects Nerd Fonts reliably; broken glyphs are the top anti-pattern |
 | Stable IDs | Decided 2026-09-24 | `pr:gh:<repo_db_id>:<number>` frozen; readable `ref` shown and accepted everywhere | ADR 0006 |
-| GitHub client | Decided 2026-09-24 | Own client on reqwest + rustls/ring in `crates/github` | ADR 0008. octocrab hides the headers we need |
+| GitHub client | Decided 2026-09-24 | Own client on reqwest + rustls/aws-lc-rs in `crates/github` (ring until 2026-10-26) | ADR 0008. octocrab hides the headers we need |
 | Release and CI | Decided 2026-09-24 | dist, SHA-pinned actions, cargo-deny, gitleaks, zizmor, one PR per Linear issue | ADR 0009 |
 | GitHub Pro for rulesets while private | Decided 2026-09-24 | Stay on Free until open-sourcing | Rules on `main` by discipline; rulesets in NEX-19 |
 | One binary for TUI and CLI | Decided 2026-09-24 | One binary; no subcommand on a TTY opens the TUI, otherwise usage and exit 2 | ADR 0011, NEX-16 |

@@ -62,7 +62,7 @@ rusqlite = { version = "0.40.2", features = ["bundled"] }
 
 # GitHub client (ADR 0008)
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "http2", "gzip", "json", "system-proxy"] }
-rustls = { version = "0.23.45", default-features = false, features = ["ring", "std", "tls12"] }  # >= 0.23.45: RUSTSEC-2026-0285
+rustls = { version = "0.23.45", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] }  # >= 0.23.45: RUSTSEC-2026-0285. Provider: aws-lc-rs since 2026-10-26, was ring (ADR 0008)
 secrecy = "0.10.3"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

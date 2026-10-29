@@ -32,6 +32,17 @@ older run, never a run on `main`):
   Windows (`--no-fail-fast`, NEX-165: Windows minutes cost 2x, so weekly,
   not per PR) and the fixture contract (NEX-92), which opens a Linear issue when
   GitHub's answers no longer match `crates/github/tests/fixtures`.
+- Before a build-dependency change is merged, the same workflow can run
+  with `portability=true` on its branch: Windows tests and native builds
+  of both musl targets with the `dist` profile, followed by a static-link
+  check and a `--version` smoke test. This mode skips advisories and the
+  fixture contract. It adds no scheduled or per-PR jobs and publishes
+  nothing. Use it when a change affects the release toolchain, as the
+  switch to aws-lc-rs does (ADR 0008).
+  Manual Windows runs cache their build for follow-up checks. A separate
+  job reports the combined result as the commit status `Native portability`,
+  since dispatch jobs do not appear in the PR check rollup. Only this
+  reporting job has `statuses: write`; it checks out no repository code.
 Dependabot for actions, cargo and the toolchain.
 
 CI minutes (NEX-54): GitHub bills each job by the started minute, and the

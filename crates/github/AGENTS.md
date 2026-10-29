@@ -276,3 +276,5 @@ actionable.
 - GitHub's compare and commit files give a binary 0 added, 0 removed
   and no `patch` (microsoft/vscode d412f89). That is no count, not "no
   change"; a rename with no change has no patch and 0/0 too.
+
+- The rustls provider is aws-lc-rs; `AWS_LC_SYS_USE_SYSTEM=0` disables system AWS-LC discovery when reproducible static builds are required.

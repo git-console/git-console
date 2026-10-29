@@ -37,12 +37,10 @@ wildcards = "deny"
 # Path dependencies between our own unpublished crates are not wildcards.
 allow-wildcard-paths = true
 deny = [
-    # ADR 0008: rustls with ring only.
-    { crate = "openssl", reason = "ADR 0008: rustls with ring" },
-    { crate = "openssl-sys", reason = "ADR 0008: rustls with ring" },
-    { crate = "native-tls", reason = "ADR 0008: rustls with ring" },
-    { crate = "aws-lc-rs", reason = "ADR 0008: ring, not aws-lc-rs" },
-    { crate = "aws-lc-sys", reason = "ADR 0008: ring, not aws-lc-rs" },
+    # ADR 0008: rustls with aws-lc-rs only.
+    { crate = "openssl", reason = "ADR 0008: rustls with aws-lc-rs" },
+    { crate = "openssl-sys", reason = "ADR 0008: rustls with aws-lc-rs" },
+    { crate = "native-tls", reason = "ADR 0008: rustls with aws-lc-rs" },
     # ADR 0011: own small code instead.
     { crate = "anyhow", reason = "ADR 0011: map errors to core::Error" },
     { crate = "color-eyre", reason = "ADR 0011: JSON errors, no rich diagnostics" },

@@ -948,6 +948,8 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 60 s while open, and says when a fetch failed.
 
 ### Fixed
+- MCP commands use less stack space when they read the host or cache,
+  to fit the Windows main thread stack in debug builds.
 - Filter completion omits labels with pipes or double quotes, as the `f`
   picker does. Accepting these labels could change the query's meaning.
 - Enter keeps an invalid list filter open, with its error visible, so it
@@ -1487,6 +1489,11 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Security
+- TLS uses rustls's aws-lc-rs provider instead of ring and offers the
+  post-quantum hybrid key exchange X25519MLKEM768 first (ADR 0008). A
+  host that takes it keeps recorded traffic safe from a future quantum
+  computer. GitHub does not take it yet and still agrees on X25519. The
+  binary grows by about 1.4 MB.
 - Code blocks in PR descriptions and comments say where they hide
   characters (NEX-243), as the diff does (NEX-242). A block that holds
   some starts with a row that counts them, and each such line has `◌`

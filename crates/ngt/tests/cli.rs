@@ -2898,7 +2898,7 @@ mod mcp {
     //! lines on stdin, one answer per line on stdout.
 
     use super::*;
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -2969,7 +2969,15 @@ mod mcp {
                 let line = self
                     .lines
                     .recv_timeout(Duration::from_secs(30))
-                    .unwrap_or_else(|e| panic!("no answer to {method}: {e}"));
+                    .unwrap_or_else(|e| {
+                        let _ = self.child.kill();
+                        let status = self.child.wait();
+                        let mut stderr = String::new();
+                        if let Some(mut pipe) = self.child.stderr.take() {
+                            let _ = pipe.read_to_string(&mut stderr);
+                        }
+                        panic!("no answer to {method}: {e}; child: {status:?}; stderr: {stderr}")
+                    });
                 self.seen.push(line.clone());
                 let v: serde_json::Value = serde_json::from_str(&line).unwrap_or_else(|e| {
                     panic!("stdout holds a line that is not JSON ({e}): {line}")
@@ -4303,11 +4311,21 @@ mod mcp {
         let env = gh.env();
         let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
         let body = "é".repeat(33_000);
-        let dry = sb.run(&["--json", "pr", "comment", PR, "--body", &body], &env);
-        assert_eq!(dry.status.code(), Some(6), "the CLI has no such limit");
-        let plan: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
-        let plan_id = plan["meta"]["plan_id"].as_str().unwrap().to_owned();
-        let asked = gh.requests().len();
+        // Windows cannot pass this body as a command-line argument (the
+        // OS limit is below the 66,000-byte UTF-8 argument). The MCP
+        // request below uses stdin and still exercises the large-result
+        // guard. Keep the CLI plan check on systems that can represent it.
+        let (plan_id, asked) = if cfg!(windows) {
+            ("p1.windows-large-body".to_owned(), 0)
+        } else {
+            let dry = sb.run(&["--json", "pr", "comment", PR, "--body", &body], &env);
+            assert_eq!(dry.status.code(), Some(6), "the CLI has no such limit");
+            let plan: serde_json::Value = serde_json::from_slice(&dry.stdout).unwrap();
+            (
+                plan["meta"]["plan_id"].as_str().unwrap().to_owned(),
+                gh.requests().len(),
+            )
+        };
 
         let mut c = Client::start(&sb, &["--allow-writes"], &env);
         c.initialize();

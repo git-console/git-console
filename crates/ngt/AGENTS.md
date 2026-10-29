@@ -6,6 +6,10 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- Keep the MCP source future boxed at its CLI boundary. Native Windows
+  debug tests hit a main-thread stack overflow on tool calls when the
+  CLI stored the full source future in each command branch. The CLI
+  integration tests report child status and stderr for such exits.
 - The terminal slow-frame test uses a debug-only budget override. It is
   ignored in release; the release startup and key timing tests still run.
   Any test that needs an `NGT_DEBUG_*` override gets the same

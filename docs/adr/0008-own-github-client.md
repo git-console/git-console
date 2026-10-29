@@ -1,7 +1,7 @@
-# 0008. Own GitHub client on reqwest, with ring
+# 0008. Own GitHub client on reqwest, with aws-lc-rs
 
 Date: 2026-09-24
-Status: Accepted. M1 uses GraphQL only (0013); ETag and Link handling wait for a REST endpoint. Amended 2026-09-27 (NEX-57), as built: REST now serves activity, PR files, Actions runs and compares (ETag and Link in use); one 16 MiB body cap for every answer, counted by chunk; no `X-GitHub-Api-Version` header yet (pinning it is NEX-63); a refused token stops automatic tries until `r` (ADR 0015) instead of re-reading it once. Amended 2026-09-29 (NEX-31): job logs, see the note at the end. Amended 2026-10-04 (NEX-154): two lanes, the user first. Amended 2026-10-09 (NEX-169): one request in flight per lane. Amended 2026-10-24 (NEX-220): the walk on screen first in the background lane.
+Status: Accepted. M1 uses GraphQL only (0013); ETag and Link handling wait for a REST endpoint. Amended 2026-09-27 (NEX-57), as built: REST now serves activity, PR files, Actions runs and compares (ETag and Link in use); one 16 MiB body cap for every answer, counted by chunk; no `X-GitHub-Api-Version` header yet (pinning it is NEX-63); a refused token stops automatic tries until `r` (ADR 0015) instead of re-reading it once. Amended 2026-09-29 (NEX-31): job logs, see the note at the end. Amended 2026-10-04 (NEX-154): two lanes, the user first. Amended 2026-10-09 (NEX-169): one request in flight per lane. Amended 2026-10-24 (NEX-220): the walk on screen first in the background lane. Amended 2026-10-26: rustls uses aws-lc-rs instead of ring, with post-quantum key exchange first.
 
 ## Context
 The sync design depends on raw response headers: ETags, rate-limit headers,
@@ -13,8 +13,8 @@ calls and a few GraphQL queries.
   `Provider` trait lives in `crates/core`; `crates/github` implements it.
 - Dependencies: `reqwest` 0.13 (`default-features = false`, features
   `rustls-no-provider`, `http2`, `gzip`, `json`, `system-proxy`), `rustls`
-  with the `ring` provider, `serde`, `serde_json`, `secrecy`. Test only:
-  `wiremock`.
+  with the `aws-lc-rs` provider (`ring` until 2026-10-26, see the
+  amendment), `serde`, `serde_json`, `secrecy`. Test only: `wiremock`.
 - GraphQL queries are hand-written `const` strings with serde structs. A test
   validates each query against a vendored copy of GitHub's schema.
 - One pipeline for every request:
@@ -36,10 +36,11 @@ calls and a few GraphQL queries.
 ## Why
 - reqwest is the common choice (Codex CLI, atuin, rootle) and gives us h2,
   pooling, gzip and safe cross-host redirect handling.
-- ring over aws-lc-rs, measured on the founder's Mac: 3.90 MB vs 5.34 MB
-  binary, 15 s vs 25 s clean build. aws-lc-rs has a history of zigbuild and
-  musl cross-build failures, and dist uses zigbuild. TLS speed does not
-  matter at one request per second.
+- ring over aws-lc-rs (superseded 2026-10-26, see the amendment),
+  measured on the founder's Mac: 3.90 MB vs 5.34 MB binary, 15 s vs 25 s
+  clean build. aws-lc-rs has a history of zigbuild and musl cross-build
+  failures, and dist uses zigbuild. TLS speed does not matter at one
+  request per second.
 - GitHub sends gzip but not brotli (measured), so only `gzip` is enabled.
 - Deserializing only needed fields takes 0.33 ms for 100 PRs (measured).
   No faster JSON crate is needed.
@@ -55,7 +56,8 @@ Details: `docs/research/engineering/08-http-client.md`.
 - Logs contain only method, host, path, status and duration. Never headers,
   bodies, query strings or raw reqwest error text.
 - `cargo deny` in CI watches rustls, h2 and friends for advisories.
-- Switching to aws-lc-rs later is a feature flag change if ever needed.
+- Switching to aws-lc-rs later is a feature flag change if ever needed
+  (done 2026-10-26).
 
 ## Amended 2026-09-29 (NEX-31): job logs
 GitHub answers a job-log request with a 302 to a signed link on its log
@@ -130,3 +132,69 @@ rows fill a screen) and only while the section is on screen
 and `:next` back. The walk's later reads (waiting workflows,
 file lists) and `ngt sync` keep arrival order. One walk runs at a time
 in a session, so walks never take turns with each other.
+
+## Amended 2026-10-26: aws-lc-rs instead of ring
+rustls now uses its aws-lc-rs provider, with the features `aws_lc_rs` and
+`prefer-post-quantum`. `install_crypto_provider` in
+`crates/github/src/client.rs` installs it. `deny.toml` no longer bans
+`aws-lc-rs` and `aws-lc-sys`.
+
+Why (facts checked on 2026-10-26):
+- Post-quantum key exchange. Of the two built-in rustls providers, only
+  aws-lc-rs has the hybrid group X25519MLKEM768. The ring provider has
+  X25519, P-256 and P-384 only (rustls 0.23.46 source). The hybrid keeps
+  recorded traffic safe from a future quantum computer and is still as
+  strong as X25519 today.
+  `prefer-post-quantum` puts it first: the first ClientHello carries its
+  key share and an X25519 share. Without the feature, rustls lists it last
+  and sends no share for it (rustls 0.23.22, 2025-01-30).
+- It is the rustls default: aws-lc-rs since rustls 0.23.0 (2024-02-29),
+  `prefer-post-quantum` since 0.23.27 (2025-05-05). Go's TLS offers
+  X25519MLKEM768 by default since Go 1.24 (February 2025).
+- The build tool reasons of 2026-09-24 no longer hold (the size and
+  build time costs do; see below). aws-lc-sys needs no CMake on any
+  target since aws-lc-rs 1.15.3 (2026-01-14), only a C compiler. Its
+  bindings come pregenerated, so it needs no clang or bindgen; Go is for
+  FIPS builds only. The `aws_lc_rs` feature of rustls
+  turns on `prebuilt-nasm`, so Windows x86_64 needs no NASM. The zigbuild
+  issue (aws/aws-lc-rs#931) closed on 2026-05-13, and our release does
+  not use zigbuild: the last Release run (v0.0.1-rc.1, 2026-10-19) built
+  both musl targets on native Ubuntu runners with `musl-tools`.
+- getrandom 0.2 and windows-sys 0.52 came only through ring. They are no
+  longer duplicates.
+
+GitHub does not take X25519MLKEM768 yet. On 2026-10-26, api.github.com
+and github.com refused a handshake that offered only that group (alert
+40), and chose X25519 when both were offered. So today the change on the
+wire is a ClientHello about 1.2 KB larger. A network device that cannot
+read a ClientHello split over two TCP segments breaks such a handshake
+(tldr.fail). Go clients have sent hellos of this size since Go 1.24.
+
+Costs (measured 2026-10-26, release, Apple M3 Pro, 12 cores):
+- Build time. rustls with its provider takes 20.5 s from clean, against
+  8.8 s. The aws-lc-sys build script takes 13.1 s; ring took 2.6 s for
+  its build script and 1.2 s for the library. A clean `ngt` build took
+  119 s against 118 s (one run each), because aws-lc-sys builds next to
+  the bundled SQLite and the final link (68 s) is the longest step. CPU
+  time: 356 s against 321 s.
+- Binary size: 20.14 MB against 18.70 MB (+1.44 MB, +7.7%).
+- Crates in `ngt`'s normal and build tree: 230 against 226 on macOS,
+  277 against 283 for all targets. New: aws-lc-rs, aws-lc-sys, cmake,
+  dunce, fs_extra, jobserver. Gone: ring, getrandom 0.2 (and windows-sys
+  0.52 with its target crates). New build scripts: aws-lc-rs and
+  aws-lc-sys; ring's is gone. The licences are in the allow list.
+- More C. AWS-LC is a large C and assembly library. aws-lc-sys had five
+  advisories in 2026 (RUSTSEC-2026-0044 to -0048: X.509, PKCS7, CRL and
+  AES-CCM). rustls uses none of those parts; rustls-webpki checks
+  certificates. `cargo deny` reports such advisories all the same.
+- Since aws-lc-rs 1.17.1 (2026-06-30), aws-lc-sys links a system AWS-LC
+  when `OPENSSL_DIR`, `OPENSSL_LIB_DIR` or pkg-config points to one,
+  instead of building its own copy. It rejects OpenSSL (seen here with
+  Homebrew's OpenSSL 4), so it builds and links AWS-LC statically unless
+  a build machine has a real AWS-LC install. `AWS_LC_SYS_USE_SYSTEM=0`
+  turns the search off.
+- Windows and both musl targets must pass the Scheduled workflow's
+  manual `portability=true` mode before merge (ADR 0009). It runs the
+  Windows tests and builds both musl binaries with the release profile
+  on native runners. Ordinary PR CI covers Linux x86_64 with glibc.
+  macOS aarch64 was built and checked live (`ngt doctor --online`).
