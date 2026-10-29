@@ -6245,10 +6245,35 @@ mod events {
         b.drain();
         assert!(b_state.activity_calls.lock().unwrap().is_empty());
 
-        // A section's limit, with no world-sync limit stored.
-        let (mut run, state, dir) = open_session("events-held-section").await;
-        let other = Cache::open(&dir.0, &owner()).unwrap();
-        other
+        // A section's limit, with no world-sync limit stored. Mark the repo's
+        // event state fresh before starting the session, so its automatic
+        // first-run follow-up cannot race the limit written below. The manual
+        // world sync then proves that the stored section limit holds it.
+        let dir = Dir::new("events-held-section");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], 10 * MIN).await;
+        cache
+            .record_repo_events(
+                crate::events::RepoEvents {
+                    repo_db_id: 7,
+                    events: Vec::new(),
+                    etag: Some("E".into()),
+                    complete_since_ms: Some(clock() - crate::events::RETENTION.as_millis() as i64),
+                    not_modified: false,
+                    older_cursor: Some(None),
+                },
+                clock(),
+                clock(),
+            )
+            .await
+            .unwrap();
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+        run.sync_done().await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
             .hold_sections(Section::review_queue().key, clock() + 600_000)
             .await
             .unwrap();

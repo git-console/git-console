@@ -169,6 +169,9 @@ actionable.
   `Syncing(true)` may quit before the call: a fake's gate or queued
   answer it set for that call is then left for the next start. Take it
   back after the quit (`quitting_mid_sync_releases_the_claim`).
+- `Update::Syncing(false)` is sent before the session's first-run event
+  follow-up. Tests that write a section rate-limit hold after that update
+  must make the automatic follow-up quiescent before testing a manual read.
 - A search term goes to FTS5 quoted (`"…"*`); unquoted, `pr-list` and
   `--json` are syntax errors. FTS5 `snippet()` reads each body again: build
   snippets from the row (`search::snippet`).
