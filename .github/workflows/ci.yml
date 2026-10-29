@@ -39,8 +39,8 @@ jobs:
           persist-credentials: false
       # rustup is on the runner and installs the version in rust-toolchain.toml.
       - run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-      - uses: taiki-e/install-action@1168f6810a3cb30a3514bf5756a3b7f0422c6df8 # v2.87.28
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@a4d3f3f761dcd95cce1b72cb61cb6d1963438177 # v2.87.30
         with:
           tool: cargo-deny,cargo-shear
       - run: cargo fmt --all --check
@@ -68,7 +68,7 @@ jobs:
       # The key changes when the job builds other crates: rust-cache keys
       # only on the lock file and toolchain, and a hit saves nothing, so
       # new dependencies were built again on every run (NEX-147).
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-terminal
       - name: Install Valgrind and tmux
