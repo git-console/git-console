@@ -36,7 +36,7 @@ New dev-dependencies:
 - `gungraun` 0.20.0 (was 0.19.4, 25 crates). `gungraun-runner` must be the
   same version; CI installs it with `cargo install` on each run, which skips
   the version rust-cache kept and replaces another.
-- `vt100` 0.16.2 (7 crates, also used by Codex): turns terminal output into a
+- `vt100` 0.18.1 (7 crates, also used by Codex): turns terminal output into a
   screen grid.
 - `rustix` (already in the tree through crossterm): the `pty` and `termios`
   features, in dev builds only.
@@ -102,4 +102,3 @@ The founder chose to gate the median at the budget (100 ms) and keep the
 p95 as a coarse stall gate at 500 ms. A real regression moves the median;
 a stall of the app still fails. Precision stays with the instruction
 counts of the frame bench.
-

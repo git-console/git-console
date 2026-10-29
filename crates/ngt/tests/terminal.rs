@@ -185,7 +185,11 @@ impl Pty {
             child,
             master,
             output,
-            screen: vt100::Parser::new(ROWS, COLS, 0),
+            screen: vt100::Parser::new(
+                std::num::NonZeroU16::new(ROWS).expect("test rows are non-zero"),
+                std::num::NonZeroU16::new(COLS).expect("test columns are non-zero"),
+                0,
+            ),
             bytes: Vec::new(),
             answer: Some(LEGACY),
         }

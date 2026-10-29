@@ -72,7 +72,7 @@ gungraun = "0.20"
 # Crates add the features they use: `process` in the TUI (ADR 0016),
 # `pty` and `termios` in tests (ADR 0014).
 rustix = { version = "1", default-features = false, features = ["std"] }
-vt100 = "0.16"
+vt100 = "0.18"
 proptest = { version = "1", default-features = false, features = ["std"] }  # ADR 0023
 
 [workspace.lints.rust]
