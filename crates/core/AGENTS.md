@@ -1,0 +1,386 @@
+# Notes for agents: crates/core
+
+The rules are in the root `AGENTS.md`; read it first. These notes hold
+for work in `crates/core`. Add a note here when you learn something about
+this part that the next agent needs. Keep it short, factual and
+actionable.
+
+## Learned so far
+- Child stdin can fill a pipe before a timeout loop starts. Send input on
+  a worker so the caller can enforce the deadline, kill and reap the child.
+- Test both manual and daily pruning when you check that private text
+  leaves the file. Both paths must rewrite the FTS indexes in the prune
+  transaction. A partial commit list cannot prove that a cached commit
+  is gone; compare its length with the host's total before deleting.
+- Snooze fingerprints use CI at its stored read time, including waiting
+  workflows. The host rollup alone can stay green while shown CI changes.
+- SQLite gives its `-wal` and `-shm` files the main file's mode. Create the
+  DB file 0600 before opening it and the side files follow.
+- `libsqlite3-sys` is built with `opt-level = 3` in dev and test
+  (`[profile.dev.package.libsqlite3-sys]`), so local timings match release.
+- `Cache::open` rebuilds a cache whose owner or version does not match,
+  in place (NEX-108). A command that fetches nothing uses
+  `Cache::open_existing`, which never creates or rebuilds. To only look
+  at a cache, use `cache::inspect` (read-only). Never unlink a SQLite file
+  another process may have open: it keeps the old file. SQLite's
+  `RESET_DATABASE` makes other connections read "malformed" until the
+  tables exist again; drop and create in one transaction instead. A read-only WAL
+  reader still creates empty `-wal` and `-shm` files; that changes no data.
+- Session tests run on tokio's paused clock. It jumps to the next timer
+  whenever the runtime is idle, also while another thread (the cache)
+  works. Core's test build therefore waits for the cache through
+  `spawn_blocking`, which holds the clock. Do not sleep in a test while a
+  session should be working; wait on its updates.
+- The session takes its clock (`session::Clock`). Never call `now_ms()`
+  inside the session; tests would mix two clocks.
+- Clean host text with `ngt_core::text::clean` (control, bidi and
+  zero-width characters become spaces; every other default-ignorable
+  character goes, except one U+FE0E/FE0F after a char that shows); diff
+  lines with `clean_code` (`shown_code` for a terminal). The TUI
+  re-exports `clean`. `clean` and `hidden_in_sent_text` read the same
+  tables (`text::ignorable`, `text::odd_space` for spaces other than
+  U+0020): add a character there, never to one side (NEX-240, NEX-242).
+  A code line's hidden-character count (`text::hidden_chars`) is what
+  `hidden_in_sent_text` refuses, less controls: count it with the rows,
+  never per frame. `check_body` makes odd spaces plain and counts them
+  (`Body::spaces_replaced`); the plan is of that text. Log errors with
+  `Error::log_text()`, never `{e}`: host messages must not reach the
+  log file (ADR 0008).
+- Two `spawn_blocking` tasks that read, change and write one file lose
+  updates. Await such writes in order (the session's history save does).
+- Read-only mode (NEX-82): the binary wraps every provider in
+  `provider::Guarded`, which refuses `write` and `rerun_failed`. A new
+  write method on `Provider` must be refused there too, and get a test in
+  `read_only_refuses_every_write_before_it_is_sent`.
+- Each new schema step must also be undone in
+  `a_step_two_cache_upgrades_and_keeps_its_data`.
+- Never use SQLite `rowid` as a cursor: it restarts in a rebuilt cache and
+  can be reused after a delete. Events have `seq` and the cache has
+  `cache_id` (NEX-66).
+- SQLite 3.53.0 (we bundle 3.53.2) adds `ALTER TABLE … ADD CONSTRAINT …
+  CHECK (…)` and `DROP CONSTRAINT`; the ADD fails if a stored row breaks
+  the rule. Use it for new rules; schema step 10 used triggers with
+  `RAISE(ABORT, …)` because older SQLite could not (doc 25).
+- Randomness and IDs in SQL: `lower(hex(randomblob(16)))` (the `cache_id`).
+  Counters that must only grow live in `meta` (`event_seq`).
+- A cache from a newer ngt is rebuilt by an older build on purpose: the old
+  build cannot write the newer rules. Say so in docs; never "accept" it.
+- A list fetch that did not ask for a field keeps the stored value (`CASE
+  WHEN known …`, `coalesce`). "Not asked" is not "none".
+- Pass the fetch start time into every cache write as a parameter; never
+  trust a time the provider echoes back.
+- Show why a feed is stale: the session keeps `events_problem` and puts it
+  into both feeds. A problem that only reaches the log is a silent failure.
+- `Error::may_have_applied()` decides "unknown" after a failed write;
+  `Error::log_text()` is the only form of an error for the log.
+  It prints `Cache` contexts and `Internal` messages whole: give them
+  fixed words and numbers (repo ID, PR number), never a repo name, path,
+  check key or tag (NEX-238).
+- An agent cursor pages by insertion order (`events.seq`), never by host
+  time: a page sorted by time and cut by a limit skips rows, and a late
+  event has an old host time. With a cursor, apply no default window.
+- Never order fetches by wall clock alone: after a backward clock step
+  every new fetch looks older. A stored time more than
+  `time::CLOCK_STEP_MS` ahead is from before the step (NEX-91). A new
+  column that a write sets must be set in the INSERT too, not only in
+  `ON CONFLICT DO UPDATE`: the first sync inserts.
+- SQLite keeps deleted text in free pages, the WAL and FTS segments
+  unless told otherwise: `secure_delete`, an FTS5 `optimize` of both
+  search indexes after a prune (NEX-32 replaced FTS5 `secure-delete`) and
+  a `wal_checkpoint(TRUNCATE)` after the prune (NEX-83). Prove it by
+  searching the file bytes. A checkpoint shrinks the WAL only at its next
+  reset; `journal_size_limit` alone leaves a big write's WAL in place.
+- A session job that the loop wakes at a time (`*_wake_ms`) must move
+  that time on at every early return of its start function. Otherwise
+  the loop wakes at once again and again: the paused test clock then
+  never advances, and the test hangs (NEX-94).
+- An old, busy cache reads fast (NEX-114, NEX-219, release, Apple
+  silicon, 2026-10-24): 30 repos, 90 days of events (108,000), 30 days of
+  landed commits with runs, 10,000 PRs: 44 MB, opened again so the
+  planner has statistics. p95: list 0.4 ms, `:next` inputs 0.2 ms,
+  activity 1 day 1.6 ms (7 days 9.3 ms, 90 days 46 ms), landed 1 day
+  4.9 ms (30 days 31 ms), CI board 15 ms, search 14 ms
+  (`an_old_busy_cache_reads_fast`, ignored; run by hand). A PR opened
+  during zephyr's 2,028-PR sync showed its detail after 4.8 s: one search
+  page, not the whole sync.
+- Feed reads do one statement per kind of fact, not one per row
+  (NEX-219): 2,000 rows times three link lookups cost 18 ms. Pass the
+  rows' keys as JSON and join `json_each`; put `CROSS JOIN` after it, or
+  the planner reads every PR of the repo for each key. A window filter
+  `?1 IS NULL OR col >= ?1` hides the range from the planner (it reads
+  every row); write `col >= coalesce(?1, <min>)`. A range over all rows
+  (90 days) costs about twice a scan, with or without statistics. A
+  plan that must not depend on statistics gets `INDEXED BY`: an agent's
+  page after a cursor walks `events_seq` and stops at the limit; with
+  big-table statistics the planner read every event and sorted it
+  (#258 review). Test plans on a fresh cache and on one with statistics
+  (fake `sqlite_stat1` rows, then `ANALYZE sqlite_schema`).
+- FTS5 plans its own page lookups with the statistics of its shadow
+  tables. `PRAGMA optimize` on a new cache records them while the index
+  is nearly empty, and every later write of that connection gets slower
+  as the index grows (3,000 PRs: 11 s against 2 s). Deleting the rows is
+  not enough: FTS5 keeps its statements prepared, so open the connection
+  again (`forget_index_statistics`, NEX-32). Profile with `sample <pid>`;
+  a cache thread busy in `pread` is reading pages it should not need.
+  Because of the forget, every `optimize` analyzes those tables again:
+  run it only when due (`statistics_due`, NEX-216; also when a big
+  table outgrew its `sqlite_stat1` rows, NEX-223). Opening a current
+  cache writes nothing; a write there (a migrate's foreign key check read
+  all 44 MB of a busy cache) costs every start and every CLI command.
+  Prove it with `PRAGMA data_version` on a second connection.
+- `PRAGMA optimize` analyzes a table only after its row count changed
+  about ten times since its last ANALYZE: 20 → 60 PRs left
+  `sqlite_stat1` at 20. A rule that takes statistics when a table grew
+  must `ANALYZE <table>` itself, or it stays true on every open. Count
+  growth as rowids above a mark, never as the rowid range (a kept PR
+  holds a low rowid). Move a table's mark only when that table was
+  analyzed: a daily run moved it, and 20 → 96 PRs in steps of 19 kept
+  `sqlite_stat1` at 20 (NEX-229).
+- One timed FTS write is not a stable sample: FTS5 merges index segments
+  in some writes, so the next write of the same size can take half the
+  time, and a CI runner can stall for most of a second (NEX-137: 180 ms
+  usual, 900 ms twice). Gate wall-clock writes on the median of several.
+- FTS5 `secure-delete` makes a changed body cost a page write per term:
+  50 changed bodies in 10,000 PRs took 0.5 s (2 s with trigrams) against
+  30 ms without. Remove deleted text with `optimize` after a prune.
+- FTS5 external content over a table without an `INTEGER PRIMARY KEY`
+  (`landed_commits`) keys on its implicit rowid. Upserts keep it; a
+  VACUUM can renumber it, so rebuild those indexes after one (NEX-32).
+  Every prune that deletes indexed text rewrites the indexes (`optimize`)
+  and empties the WAL; the events prune did not until NEX-32 part 3.
+- A section's key is its normalized query, so a built-in search with a
+  configured section's query shares its rows (`:next`, NEX-64). The daily
+  prune forgets every section it is not told about: pass built-in
+  searches through `session::kept_sections`, or their rows vanish.
+- Every section sync in the TUI reads through
+  `Provider::search_prs_paged` (NEX-169; every sync since NEX-220, not
+  only the first): a 10-PR first page (1.8 s against 4.0 s for 25 on
+  cli/cli), each page stored by `record_section_page` and sent while its
+  section is on screen (`Early`, NEX-27). The walk runs in
+  `provider::as_walk`: its next page goes before waiting background
+  requests for its first 3 pages, while on screen (`Walk::end`). A
+  member seen after the last stored sync reads "checking"
+  (`section_rows`); that temporary unknown holds a `:next` snooze
+  (`snooze::holds`), or a walk would drop snoozes for good. A sequence test sees a page's `Section` before the
+  synced one. A new provider implements `search_prs_paged`;
+  `search_prs` calls it.
+- `Syncing(true)` comes before the sync's first provider call: the loop
+  polls the sync only in its next round. A test that quits at
+  `Syncing(true)` may quit before the call: a fake's gate or queued
+  answer it set for that call is then left for the next start. Take it
+  back after the quit (`quitting_mid_sync_releases_the_claim`).
+- A search term goes to FTS5 quoted (`"…"*`); unquoted, `pr-list` and
+  `--json` are syntax errors. FTS5 `snippet()` reads each body again: build
+  snippets from the row (`search::snippet`).
+- Job logs (NEX-31): an expired log answers HTTP 410 with the body
+  "Server Error". Real failed jobs often mark only the runner's "Process
+  completed with exit code 1."; the cause is the output above it
+  (gofmt diffs, cargo's `failures:`). Rust panics read `thread 'x'
+  (12921) panicked at`. Fixtures: `crates/core/tests/fixtures/job_log_*`.
+- The PR list changes only on `Update::Section` (NEX-200). A session
+  step that stores a PR read from the host (the open PR's detail, a
+  write, a re-run, a merge prepare) sends it through `show_fresh_pr`:
+  the PR, then the section as stored. Else the list keeps the old row
+  until the next sync. A thread the user chose stays chosen by its ID,
+  never by its place: a resolve moves it down the order. Only a choice
+  the user made follows its thread (and scrolls); the default choice
+  keeps its place, or each 60 s refresh could scroll the view.
+- Agent records are types in `crates/core/src/records.rs` (NEX-82, ADR
+  0025); `agent.rs` fills them. A new field is a struct field, then
+  `UPDATE_SCHEMA=1 cargo test -p ngt-core --lib records` records it in
+  `docs/specs/schema.json`. The gate refuses a removed, renamed or
+  narrowed field even then. Never enable schemars' `preserve_order`: it
+  reorders every record's keys.
+- CI logs (NEX-81): about 60 failed public Rust jobs held no rustc
+  `error[E…]`; CI fails mostly on tests and lints. The runner ends a
+  failing step with "Process completed with exit code N." and then logs
+  its own cleanup (about 18 lines of git config): the cause is above
+  that line, never after it. Most check-run annotations are the runner's
+  own, on `.github`.
+- The agent skill (`skills/ngt`) must name only real commands:
+  `the_agent_skill_is_valid_and_names_real_commands` walks clap's tree
+  for every `ngt …` in its code. `ngt <cmd> --help` is no such check: a
+  command with an optional argument (`ci [PR]`) parses a wrong
+  subcommand as that argument. `gh skill publish --dry-run` validates
+  the spec locally (its only warning: no `license`, NEX-8).
+- `ngt skill install` (NEX-164) writes the files of `ngt_core::skill::FILES`,
+  built in with `include_str!`. A new file in `skills/ngt` goes there too
+  (`the_bundle_holds_every_file_of_the_skill`). Claude Code does not read
+  `.agents/skills`; Codex and Copilot share it. An error kind needs a
+  `remediation` (`every_error_names_a_next_step`).
+- Writes from the CLI bind to their dry run (NEX-45): the dry run prints
+  a `plan_id` (`plan.rs`), and `--confirm <plan_id>` sends only when the
+  plan is the same now (else exit 11, `plan_stale`). Review writes go
+  through `ngt_core::writes::run`; a new write kind or a new field it
+  sends must go into `writes::plan_id`.
+- A cache handle refuses every job after another process rebuilt the
+  file (`Error::CacheReplaced`, NEX-125). It compares owner, scopes and
+  schema version, not `cache_id`: a resync renews `cache_id` on purpose
+  (cursors answer `cursor_gone`), and other handles must go on working.
+- A session never rebuilds a cache another ngt just rebuilt: two ngts
+  of other versions or token scopes would delete each other's rows in
+  turn (NEX-129). The connect closure gets a `cache::Rebuild` policy.
+- `Error::stops_all()` (a rate limit or a refused token) is the rule for
+  any loop over host requests: stop there, every next request fails too.
+- A write reads the PR before it checks the plan, so after `plan_stale`
+  the rows are the same but their read times moved. Compare the rows
+  without read times there; after a rate limit or a refused token,
+  compare them whole (NEX-174).
+- Requests the user waits for go in the client's user lane (NEX-154):
+  wrap the future in `provider::as_user`. Each lane has one request in
+  flight, so a user request never waits for a background one (NEX-169,
+  ADR 0008). Background requests go in arrival order, except the next
+  page of the walk on screen for its first 3 pages (`provider::as_walk`,
+  NEX-220); in the user
+  lane the newest `as_user` goes first (`provider::turn`). The turn is taken
+  when `as_user` is called: work queued or started on a timer takes
+  `provider::next_turn()` when the user acts and runs in `as_user_at`
+  (colour jobs, the open PR's detail, a diff's Viewed marks). Work in the
+  background lane gets its own slot, never one a user job waits for
+  (colour read ahead: `ahead_pending`). In the session: write steps,
+  the open PR's detail on open and `r`, the diff, syntax colour, job logs
+  and `Find`. Syncs, scheduled refreshes, prefetch, events and `:next`
+  are background. The lane is a task-local: work handed to
+  `tokio::spawn` or `spawn_blocking` is background again.
+- clap is built without `wrap_help`, so it never wraps: the shell's
+  `--help` goes through `grammar::wrap_help` (100 columns), the bar's
+  help through `wrap_help_line`. Write each help paragraph as one line.
+  The bar's help is the short help of `bar_command()`, which hides
+  shell-only commands and flags (`SHELL_ONLY`); they still parse
+  (NEX-153). Usage errors go through `grammar::usage_error`.
+- clap's `mut_subcommand` and `mut_arg` move the changed item to the
+  end: the popup's order changed, and a moved positional takes another
+  index. Change items in place with `mut_subcommands` and `mut_args`
+  (`grammar::bar_command`, NEX-153).
+- `:doctor` runs the binary's doctor (`doctor::Runner`) on the blocking
+  pool; the runner drives `--online` with `Handle::block_on`, which is
+  allowed there. Doctor text is core's `doctor::human`, for the shell
+  and the TUI alike.
+- Review state (NEX-151): `reviewDecision: null` does not mean "no
+  review required". It was `null` with an approval on a PR whose ruleset
+  asks for one (hol-guard#3537). `latestReviews` keeps each person's last
+  review, so a reply after an approval reads COMMENTED; each person's
+  opinion is in `latestOpinionatedReviews`. Show the decision through
+  `PrDetailsView::review_now()`, never `review()` alone.
+- `/` filter terms answer yes, no or unknown (NEX-159): an unknown value
+  fails the term and its negation, so `-is:conflict` never shows a PR as
+  clean. A new state term must keep that. `ci:` reads `PrDetailsView::ci`
+  at the frame's time, never the stored field.
+- The bar's values (`complete::Values`) come from the session after
+  connect, sync and new events (`Update::Values`). A GROUP BY over every
+  stored event took 55 ms on the busy cache; bound such reads by time.
+  An update the session sends at connect shows in the sequences of
+  `paints_from_cache_then_syncs` and the account-switch test.
+- Merge, close, reopen (NEX-167, private Free-plan sandbox, 2026-10-07):
+  `closePullRequest` on a closed PR, `reopenPullRequest` on an open
+  one, and `requestReviews` for the author or a user without access
+  all answer success and change nothing. Refuse them in core from the
+  write context; offer only `assignableUsers` as reviewers. A wrong
+  `expectedHeadOid` fails ("Head branch was modified"). Free private
+  repos have no auto-merge and no merge queue, so their success answers
+  cannot be cut there. A merge is planned from the merge line core
+  computes after reading the PR again (`review::merge_how`).
+- A secondary read must return a typed `stops_all()` error after storing
+  its outcome, so callers stop later sections too: only a rate limit or a
+  refused token. A stored cooldown alone does not stop requests already in
+  the current operation. An SSO denial of some nodes is not a refusal:
+  read node batches through `graphql_partial`, or one hidden PR stops the
+  whole sync (NEX-143). Such a stop sets `Failure::listed` when the list
+  was stored first, so `ngt sync` keeps the list's facts.
+- The `/` grammar is `ngt_core::filter::Query<R>` over a `Fields` kind
+  of row (NEX-159): a new list adds an `impl Fields`, never its own
+  parser, and shares `components/filter_line.rs`. A row type that
+  borrows (`BoardItem<'a>`) keeps `Query<…<'static>>` and `cast`s it.
+  `:search` qualifiers are SQL with three-valued logic: an unknown value
+  is `NULL`, so `NOT` keeps it out too.
+- A claim renewed while a long sync runs goes back to its first end when
+  the sync ends (`sync_claim_first`): else the schedule moves with the
+  last renewal and the section syncs less often (NEX-149 review).
+- Read a PR's review through `review_now()`, never `review()` alone:
+  GitHub's `null` decision also comes where a ruleset asks for an
+  approval (hol-guard#3537). Say "none" only when the base's rules, read
+  whole, ask for no approval (NEX-168). A test that stores a real answer
+  and reads it back through core (`:next`, snooze) can live in
+  `crates/github` with a scratch `Cache` (`detail::opinion_tests::stored`).
+- Diff colours (NEX-155): code never takes `syntax::DIFF_COLOURS` (red
+  and green mark lines, cyan the hunk header). Core changes the `ansi`
+  theme when it loads; a new theme rule passes through `code_colour`.
+  Changed lines are marked in their line numbers, not in the code. Word
+  likeness ignores spaces: shared indent paired a comment with code.
+- PR descriptions (NEX-161): the cache read parses the body into
+  `PrView::doc` (`ngt_core::markdown`, off the UI loop). A test that
+  changes `PrView::body` must set `doc` too, or the view shows the old
+  text. Hidden text (HTML comments, `<details>`) stays in the doc as
+  folds; never drop it.
+- The world sync's claim (`sync_state` scope `events`) is the shared
+  schedule. To sync sooner, move this process's own claim
+  (`Cache::move_events_claim`, only if it is still the one it wrote);
+  setting `events_next_ms` alone meets the held claim and syncs nothing.
+  Its rate limit is stored on that row too (`hold_events`), and
+  `sync_world_with` sends nothing while it or a section's limit holds
+  (`world_hold`, NEX-183).
+- The cache has a writer and a reader thread (ADR 0029, NEX-187). A
+  `read` sees what a finished write committed, not a write still queued:
+  await the write first. A test that reads while the session writes
+  waits for the session's step (a fake's signal), never for the cache's
+  queue. A read job cannot write (`query_only`).
+- Two PRs open at once can take the same schema step: the one that
+  merges second renumbers its step after `git merge origin/main`, in
+  `schema.rs`, the upgrade test and `cache-schema.md`. A test that sets
+  `user_version` back to an older step (`unreached_events_are_mapped_
+  again_after_the_upgrade`) must undo every later step too.
+- Run programs that ngt waits for through `ngt_core::child::run`: a
+  limit, a capped output, a stop and reap (NEX-148). The binary runs
+  each runtime through `block_on` in `main.rs`, which calls
+  `child::stop_all` first: a dropped tokio runtime waits for its
+  blocking tasks, and a gh on a locked keyring held the exit for 60 s.
+- Landed history (NEX-175, 2026-10-10): a busy branch holds more than
+  one sync's 1,000 commits in 30 days (vscode 2,450, nixpkgs 16,475).
+  `object(oid:) { history }` reads below a stored commit at 1 point a
+  page, the same answer in every sync. `landed_sync.frontier_oid` must
+  be a `main_chain` row (triggers): a walk that sets it must also put
+  its chain under the stored one, which is pruned to the oldest landing.
+  A test whose first sync starts with an empty chain hides that; the
+  live run found it. Merged PRs ordered by update time do not reach
+  two-week-old merges there; search `merged:<from>..<to>` takes UTC
+  times (0.8 s per 50 PRs), `associatedPullRequests` 6 s per 25 commits.
+- On Windows the blocking pool often answers before the runtime turns
+  to the test: the session ran several cache steps ahead of a test that
+  an update woke (NEX-165). Core's test build yields once after each
+  cache job (`Cache::run`), so a test sees each update before the
+  session's next step. To reproduce the Windows order on macOS, wait
+  for the cache inline (a `std::thread` joined in `Cache::run`) without
+  that yield.
+- `:xray pr` (NEX-33): a thread's first comment's `originalCommit` can
+  name a commit a force push removed (3 of 12 threads on
+  ratatui/ratatui#1997). Call it "no longer in the PR" only when the
+  commit list is whole and for the PR's head: GitHub lists at most 250
+  commits, and a list read before a push lacks the new commit; both are
+  "not known" (`beyond_list`, `old_list`). REST `commits/{sha}` pages its files
+  with `?page=` (300 a page without `per_page`, at most 3,000); at the
+  cap the list may be cut without a `next` link, so a list that reaches
+  it is never whole.
+- A rate limit another process stored reaches the session's own
+  `events_hold_ms` only after the world sync looked. Check a stored
+  limit of any process with `Cache::world_hold` (the diff fetched
+  ahead does, NEX-217). The client's debug log names no path: find a
+  request of a live run by the fetch start stored with its rows.
+- Markdown for agents (`agent-context`, NEX-236): headings, states,
+  counts, IDs and next commands are ngt's words; host text goes only
+  through `context::fenced` (info string `untrusted-<nonce>`, the line
+  `untrusted-<nonce> ends` after it, a fence longer than any backtick
+  run in the text; a text that holds the nonce draws a new one). Golden tests mask the
+  nonce (`masked_md`) and check lines outside fences
+  (`outside_fences`). Host times there use `time::utc_minute`, never
+  "ago": an age of fixture data ages the snapshot.
+- The detail stores `authorAssociation` only for review-thread
+  comments, not for conversation comments or reviews: filters on it
+  (`--trusted-only`) apply to threads only (NEX-236).
+- Write bodies (NEX-230) go through `review::check_body`, which refuses
+  what `text::hidden_in_sent_text` finds: what `clean` would change and
+  every other default-ignorable char (VS1–16 runs carry 4 bits each;
+  Hangul fillers are blank), except line breaks, tabs, one FE0E/FE0F
+  after a char that shows, a joiner between two visible non-ASCII
+  chars (emoji sequences, Persian) and the three subdivision flags.
+  `clean` alone would refuse 👩‍💻: it makes the joiner a space. `clean`
+  itself still keeps VS1–16 in host text (NEX-240).

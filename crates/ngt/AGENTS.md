@@ -1,0 +1,118 @@
+# Notes for agents: crates/ngt
+
+The rules are in the root `AGENTS.md`; read it first. These notes hold
+for work in `crates/ngt`. Add a note here when you learn something about
+this part that the next agent needs. Keep it short, factual and
+actionable.
+
+## Learned so far
+- The terminal slow-frame test uses a debug-only budget override. It is
+  ignored in release; the release startup and key timing tests still run.
+  Any test that needs an `NGT_DEBUG_*` override gets the same
+  `cfg_attr(not(debug_assertions), ignore)`: the speed gates job runs
+  `terminal.rs` in release (NEX-191).
+- Terminal tests find a frame's end (`ESC[?2026l`) and the probe
+  (`ESC[c`) across reads (`arrived`, NEX-211): a marker split over two
+  reads was missed before. A key test waits for the frame that shows
+  the key's effect (the selected PR), never for any changed screen: a
+  sync's frame passed it. `scripts/soak [minutes]` runs ngt in tmux on
+  your own account and writes RSS, CPU, idle wakeups, cache and WAL size
+  per minute (numbers only, never the screen). One hour on 2026-10-23
+  (release, Apple silicon, live account, public sections): RSS 37 to
+  58 MB with no growth, 0.64 CPU s a minute (median), cache 2.7 to
+  8.1 MB, WAL at most 1.8 MB. 2,555 frames, p95 2.7 ms; the 23 over
+  16 ms all spent it writing to tmux (draw at most 11 ms, write up to
+  299 ms). Keys p95 9.3 ms, 51 of 1,498 over 16 ms: most waited for a
+  tokio timer under the CPU load of other builds (NEX-221, fixed). top's
+  IDLEW is a total since start, not a rate: that soak saw 42 idle
+  wakeups in the hour. The script now prints the difference of two
+  samples. A settled live list: about 10 context switches per 30 s,
+  about 160 per section sync (NEX-221).
+- A wall-clock gate in the debug check job needs a debug bound
+  (`KEY_BUDGET`, NEX-214): a shared runner made five debug starts take
+  44 to 231 ms with no change. Prove an order with the log instead of a
+  clock: the silent-terminal test checks that `phase="first_frame"`
+  comes before the probe's "no answer … in time" line.
+- tmux runs its command through `sh`. Quote paths: this repo's path holds a
+  space.
+- End-to-end tests set `PATH` to an empty directory. A cleared environment
+  is not enough: without `PATH` the system searches /bin and /usr/bin and
+  finds a real, logged-in `gh` (CI has one in /usr/bin).
+- Terminal tests spawn ngt with `process_group(0)`: Ctrl-Z stops the whole
+  process group, and must never stop the test runner. Tests in
+  `crates/ngt/tests/terminal.rs` hold one lock, so the timing test never
+  shares the CPU. macOS `openpt` has no close-on-exec flag: set it with
+  `fcntl_setfd`, or the child keeps its own master, never sees a
+  hang-up, and outlives a failed test. `Pty`'s `Drop` kills the child
+  (NEX-113).
+- A pty that is not the process's controlling terminal behaves differently
+  on hang-up than a real window. The Rust pty harness cannot make one
+  without `unsafe`; reproduce such cases with `pty.fork()` in a scratch
+  python script.
+- vt100 keeps a cell that was never written apart from a written space:
+  `contents_formatted` can differ with no visible change. Compare text or
+  cell attributes (`selected` in `crates/ngt/tests/terminal.rs`). tmux
+  shows a pane's mouse modes in `#{mouse_standard_flag}` and
+  `#{mouse_sgr_flag}`; crossterm parses SGR wheel bytes whether or not ngt
+  asked for them, so test the modes sent, not only the keys.
+- Speed where users are (NEX-93, release build, Apple silicon,
+  2026-09-29). `ngt doctor` and `<state>/last-run.json` show your own.
+  - Warm cache: cached rows in 3 ms, first frame at 5 ms.
+  - First run: first frame at about 55 ms; the first (empty) section
+    update at about 450 ms, after the new cache exists.
+  - First fresh data (a review queue, 5 runs each): median 6.8 s on
+    macOS (token from gh), 6.3 s on Linux (Docker on the same Mac,
+    `GH_TOKEN`). The search query is most of it (NEX-99). A 705-PR
+    section took 134 s (28 pages).
+  - Keys during that sync: p95 2.1 ms, max 9.5 ms to the frame.
+  - A 3-hour session cycling every view: RSS 20 to 220 MB, no upward
+    trend. About 0.45% of frames took over 16 ms, loaded or quiet
+    (NEX-116).
+- Speed under load (NEX-150, release, Apple silicon, 2026-10-10). Keys
+  written at 30 and 60 a second without waiting for frames, on a PTY,
+  quiet or during a section sync: median 2 ms, p95 under 4 ms to the
+  screen, and every run ended on the right PR. Its filter check was the
+  harness's own fault (tmux read Esc and `/` as Alt+`/`; all 12 raw
+  samples say `filter_right: false`), so it proved nothing about the
+  filter (NEX-211). `a_burst_of_keys_reaches_the_screen_within_budget`
+  now checks a 60-a-second burst in every CI run: each key timed to the
+  first frame that selects its PR or a later one. A reader that
+  drains 80 KB/s coalesces a burst into fewer frames (one 340 ms frame,
+  no backlog). Idle: under 0.15 CPU s a minute, 30 MB. (The "3 to 4
+  wakeups a minute" read then may have been top's IDLEW total; see the
+  soak note above.)
+  An hour cycling views in tmux: RSS 37 to 52 MB, no growth.
+  Reads waited for the write before them when one thread ran the cache:
+  the daily prune held them about 0.5 s at 10,000 PRs. Since NEX-187 a
+  reader thread runs them (ADR 0029): under 16 ms behind any write;
+  measure with `cache::tests::a_search_waits_behind_cache_work`. A PTY harness
+  in Python must not busy-wait its writer: it starves the reader thread
+  (GIL), and ngt's frames then wait on the PTY write.
+- Slow frames and keys in live runs come from outside ngt (NEX-116,
+  2026-09-30). Slow frames spend their time writing to the pty (15 to
+  31 ms for 4.5 to 9 KB into tmux), never drawing (under 6 ms). Three
+  30-minute runs side by side (tmux; a pty whose reader never waits;
+  tmux with one write per frame) had no slow frame at all. Their only
+  slow keys (73 ms, frame 1.6 ms, steps 0.01 ms) came in two processes
+  at the same moment: a machine-wide pause. Before you blame ngt for a
+  slow key, check `steps_ms` and another process's log. Keep the Mac
+  awake in long runs (`caffeinate -i`): idle sleep stops the key cycle
+  and compresses memory, so RSS drops.
+- Agent mode (NEX-82) refuses the TUI when `CLAUDECODE` or another agent
+  variable is set, and tmux passes the session's environment on. A live
+  check of the TUI from an agent session starts ngt with
+  `env -u CLAUDECODE -u CLAUDE_CODE -u AI_AGENT -u CLAUDE_CODE_CHILD_SESSION …`
+  (NEX-164 added the last one; a Claude Code subagent sets it); the log
+  says "an agent runs ngt with a command" when this was missed.
+- `serde_json::Value`'s `v["key"]` on a missing key inserts `null`: a
+  golden test that masks fields must use `get_mut`.
+- The CLI's `FakeGitHub` (`crates/ngt/tests/cli.rs`) tells requests
+  apart by their query and variables; a new query with an `id`
+  variable is answered as the write context until it gets its own kind.
+- In agent mode a CLI `--confirm` needs `NGT_ALLOW_WRITES=1` or
+  `[safety] agent_writes` (NEX-230; checked in `main.rs`, so `ngt mcp`
+  is not affected). An e2e test that sends with an agent variable set
+  must set it. The default `tools/list` holds 13,284 of its 13,312
+  bytes after NEX-233 (ADR 0028; record types in an output schema
+  count too): a new argument must trim text
+  elsewhere. A tool's `title` may change, its hints may not.

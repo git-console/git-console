@@ -1,0 +1,278 @@
+# Notes for agents: crates/github
+
+The rules are in the root `AGENTS.md`; read it first. These notes hold
+for work in `crates/github`. Add a note here when you learn something about
+this part that the next agent needs. Keep it short, factual and
+actionable.
+
+## Learned so far
+- REST Search items carry no repository ID, only `repository_url`. PR rows need
+  the repo's numeric ID from GraphQL. The review queue therefore uses one
+  GraphQL `search` (ADR 0013): 25 PRs per page, 1 point each, `graphql`
+  bucket (NEX-99).
+- GraphQL rate limits arrive as HTTP 200 with `errors`; the wait time is in
+  the `x-ratelimit-reset` header. Cursor pages are not one snapshot.
+- The test server always sends Content-Length; real GitHub answers are gzip,
+  so the chunk-counting body cap is the check that matters in production.
+  Test it with a raw `std::net` server that sends a chunked answer
+  (`failure_paths` in `crates/github/tests/client.rs`). Timeouts and the
+  cap are `Pacing` fields, so tests make them small.
+- GraphQL cost counts connection requests / 100, not nodes: nested lists are
+  cheap. Measure a query with `rateLimit(dryRun: true) { cost }` before
+  worrying about it.
+- GraphQL reports a missing node as HTTP 200 with `errors[].type ==
+  "NOT_FOUND"` and `data.node: null`. The client maps it to `not_found`;
+  fixtures must use GitHub's real shape, not only `node: null`.
+- GitHub's search `issueCount` can exceed the rows it returns. Claim hidden
+  rows only when the list stopped at `LIST_LIMIT`.
+- Writes go prepare, confirm, send once (ADR 0019). Mutations use
+  `Client::mutate`, which never retries; never send one through `graphql`.
+- GitHub's REST compare is three-dot only (`a..b` is 404): after a force
+  push it diffs from the merge base and shows old changes as new. Compare
+  two commits by walking their trees (`github/src/since.rs`).
+- Force-pushed commits have no rolling retention (doc 34, 2026-10-24):
+  each repo lost them once, at its own date (kubernetes about 2023-11).
+  Then `beforeCommit`, `afterCommit` and `PullRequestReview.commit` read
+  `null` and REST `commits/{sha}` answers 422: "unknown", never "no
+  change". `PULL_REQUEST_COMMIT` sorts by commit date, not push time;
+  `pushedDate` is always `null`; a normal push to a fork leaves no
+  trace. Inside one push only the newest commit has CI (`null` = not
+  run); a superseded commit can stay PENDING for good.
+- `timelineItems(itemTypes: …).totalCount` counts every kind, not the
+  kinds asked (57 against 2 force pushes on ratatui#1997): the count of
+  the kinds asked is `filteredCount` (NEX-233). Versions are built in
+  the cache read (`xray::Versions::derive`), never on the UI loop; only
+  push facts set a boundary, and a number only goes to a version whose
+  commits are known exactly. `event_sync.complete_since_ms` is the
+  start of a whole history only since the prune moves it up to the
+  90-day limit; before NEX-233 it stayed older than the kept events.
+- `blame` and `history` with inline `associatedPullRequests` answer 502
+  on vscode; nixpkgs' biggest file answers 502 even without it. `blame`
+  has no line range, and a missing path gives `ranges: []` with no
+  error. `dependency-graph/compare` answers 200 `[]` for a SHA that does
+  not exist. REST compare pages commits (`per_page`, `page`) past 250;
+  files come only on page 1. `releases(orderBy: CREATED_AT)` is not
+  version order. Every repo has a `copilot` deployment environment.
+- A GraphQL field that is `null` differs from one that is missing (not
+  asked for). Keep both apart (`Option<Option<T>>`, see `search::present`);
+  missing is unknown, never "none".
+- REST calls go through `Client::rest_get` (same token rules, cap and
+  retries as GraphQL). Build paths only from checked parts
+  (`files::checked_name`, numbers).
+- A PR's patches come from REST `pulls/{n}/files` (GraphQL has none);
+  research and choices: `docs/research/engineering/18-diff-view-and-highlighting.md`.
+- Repository activity: `GET /repositories/{id}/activity` (by database
+  ID, survives renames), newest first, `after=` cursor pages; a 304 on
+  the ETag costs no rate limit. Use `Client::rest_get_if` for polls.
+- CI of a commit: read the Actions runs list (`event=push&branch=`,
+  `event=merge_group`), not check suites. Issue and comment workflows add
+  dozens of suites to a commit (160 on one cli/cli commit), and a
+  100-commit query with suites fails with HTTP 502.
+- GraphQL `history` cursors hold a space (`<oid> 1`). Send them only as
+  query variables.
+- A write GitHub refuses as it is is `Error::HostRefused` (`host_refused`,
+  exit 12, NEX-196): a mutation's first GraphQL error of type
+  `UNPROCESSABLE` (`decode` with `Asked::Mutation`), or HTTP 422 from
+  `mutate` or `rest_post_once`. Reads keep `host`. Every refusal in
+  `write_sandbox_answers.json` is `UNPROCESSABLE`; a re-run's 403 stays
+  `host` (it can be a missing permission).
+- Review threads have one permission per direction (NEX-199): a
+  resolved thread says `viewerCanResolve: false` and
+  `viewerCanUnresolve: true`. Check a thread write with
+  `review::thread_refusal`; the CLI and the TUI's prepare both use it.
+- GitHub facts from `:landed` (NEX-50): `associatedPullRequests` is the slow
+  field (about 4 s for 50 commits); match merged PRs on `mergeCommit.oid`
+  first. Merge-queue runs sit on `gh-readonly-queue/<branch>/…` with the
+  commit that lands. A query over several repos with history timed out
+  (HTTP 502): one repo per query.
+- GitHub notifications need the `repo` or `notifications` scope; fine-grained
+  and App tokens cannot read them. Done or saved states are not in the API.
+- A private repo on the Free plan answers 403 for branch protection and
+  rulesets. Required check names are therefore free to change.
+- Releases (NEX-65): the activity feed has no tag events; poll the list.
+  Compare `tip...tag`, never `tag...tip`: both give the merge base, but
+  the second lists every file changed since the tag (835 KB on cli/cli).
+  A release page of 50 reaches years back: drop what was published
+  before the reach, or each old release costs a compare.
+- `pulls/{n}/files` diffs from the merge base, not from `base.sha` (the
+  base tip). The old side of a file is the new text with the hunks undone
+  (`diff::sides`, NEX-72). Each file's `sha` is its blob at the head; for
+  a removed file it is the old blob.
+- GraphQL `Blob.text` stops at about 512 KB and sets `isTruncated`.
+  `object(oid:)` gives `{}` for a non-blob and `null` for a missing oid.
+- A revert merged with a merge commit names the reverted commit only in
+  its merged branch tip, not in the merge's own message (cli/cli#14462).
+  The history query asks for both bodies at the same cost.
+- SAML SSO and OAuth-app restrictions (NEX-63): GraphQL answers HTTP 200
+  with a `null` per blocked node and a FORBIDDEN error each
+  (`extensions.saml_failure` for SAML). Only `Client::graphql_partial`
+  returns such an answer, with its denials; `graphql` makes it an error.
+  Keep host text (the org, the SSO link) out of `Error::Auth` messages:
+  `log_text` logs the message; put them in the remediation.
+  A search with SSO-hidden rows is never complete, but `read_all` says
+  it read every page: an unseen member the token can still read has
+  left (NEX-140). Read such members through `graphql_partial`; a hidden
+  one is unknown, never gone.
+- A `rest_get` path refuses only `.` and `..` segments, so a compare's
+  `a...b` passes. Keep building paths from checked parts.
+- GraphQL `search(type: ISSUE)` returns 0 rows, with no error, for a
+  query with `OR` or parentheses; `ISSUE_ADVANCED` returns them (NEX-76).
+- From 2026-10-01 GitHub deletes checks, runs and statuses older than the
+  repo's retention (default 90 days). No CI data for an old commit is
+  "unknown", never "none" (NEX-75). Deleted history looks like no CI,
+  never an error (NEX-95): `statusCheckRollup` and `status` are `null`,
+  `checkSuites.totalCount` is 0, REST check-runs, check-suites and
+  `actions/runs?head_sha=` give `total_count: 0`, and the combined
+  `/status` says `pending` with 0 statuses (ngt does not read it).
+  Before the change, GitHub kept CI for about 400 days; older commits
+  already answer like this (cli/cli, kubernetes). On 2026-10-01 at
+  11:00 UTC no public repo had lost CI younger than that yet. The
+  weekly contract stops checking a fixture's CI shapes once its head's
+  history is gone: a `null` hides what is below it.
+- A repo's CI retention (`/repos/{o}/{r}/actions/permissions/artifact-and-log-retention`)
+  answers only for repos you belong to; a public repo you do not belong
+  to answers 403 (NEX-75). Any repo, public too, can set 1 to 90 days,
+  so an unread setting counts as 1 day (NEX-104). Resolve "no checks" through
+  `PrDetailsView::ci(now)` and a landed row through `LandedRow::ci_at(now)`,
+  never from the stored field alone.
+- gh sends usage telemetry for most commands (not `gh auth`). Run gh with
+  `GH_TELEMETRY=0`; check with `GH_TELEMETRY=log` (NEX-77).
+- GitHub's `statusCheckRollup.state` depends on the query: alone it
+  counts only the newest run of each check (the merge box's answer);
+  next to `contexts` it counts every run, and a replaced cancelled run
+  makes it FAILURE. Ask for contexts through an alias (`ci.graphql`).
+  Neither form counts workflows that wait for approval (NEX-89). The
+  list query already takes 8-10 s on big repos: check suites in it gave
+  HTTP 502; read them in a query of their own.
+- GitHub stops a query at 10 s with HTTP 502 or 504, and charges extra
+  rate-limit points for an hour after each. The client never sends such a
+  query again; ask for less (`client::asked_too_much` also covers
+  `RESOURCE_LIMITS_EXCEEDED`, which nested connections such as a run count
+  per check suite reach: 20 zephyr PRs did). `reviewDecision`
+  and `commits(last:1)` are the slow PR fields (NEX-99). macOS `sed` has
+  no `0,/re/`: a script that edits a query silently did nothing once.
+- Why a PR waits (NEX-79): `mergeStateStatus` never names the blocker,
+  is computed lazily (UNKNOWN first, a value seconds later), stays
+  UNKNOWN in a merge queue, and is slow in batches (detail query only).
+  A non-member can read `baseRef.refUpdateRule` and `baseRef.rules`
+  (required checks, approvals); `branchProtectionRule` is null for them.
+  Merge-queue positions start at 1 (servo/servo has a live queue).
+- `nodes(ids:)` with one gone ID answers partial data plus a
+  `NOT_FOUND` error per missing path; the client makes the whole batch
+  `not_found`. Read such a batch in halves (`github/src/states.rs`).
+  On busy repos a walk of hundreds of PRs is rarely stable in either sort
+  order: PRs open and close during it (NEX-100).
+- A new fixture in `crates/github/tests/fixtures` joins the weekly
+  contract (`crates/github/src/contract.rs`): add its query and
+  variables to `cases()`, or put it in `SKIPPED` with the reason
+  (`every_fixture_is_replayed_or_skipped`, NEX-92). GitHub deletes CI
+  history after at most 90 days on public repos, and a `null` hides the
+  shape below it: the weekly report asks for a fresh fixture when no
+  replay compared check runs, statuses or check suites (`MUST_COVER`,
+  NEX-130).
+- A job's log (NEX-31): `GET /actions/jobs/{id}/logs` needs the token
+  even on a public repo and answers 302 to a signed Azure blob link
+  (10 minutes). Read it only through `Client::job_log`: no token, allowed
+  hosts, the link never logged. The blob sends no gzip, honours `Range:
+  bytes=a-b` (206, `Content-Range: …/total`) but ignores `bytes=-N`. A
+  log starts with a BOM; a tail read starts mid-line. A check run's
+  `databaseId` is the job ID; the step-log endpoint answers 404.
+- Native stacks (NEX-39): `PullRequest.stack` and `stackEntry` need no
+  preview header; position 1 is next to the base; merged and closed
+  layers stay and count in `size`. Adding a PR to a stack does not move
+  its `updatedAt`, so stack data goes with the details (fetch-start
+  order). Search has no stack qualifier. A layer's own base is the layer
+  below; the stack base's rules apply to every layer (NEX-131).
+- `PullRequest.isReadByViewer` (NEX-119) follows the notification
+  thread: `true` also means "no notification" (every open cli/cli PR,
+  never opened). Only `false` says something. Reading a PR does not
+  move `updatedAt`, and the detail query does not ask for it: it has
+  its own fetch-start time (`read_by_viewer_at_ms`). A field that only
+  some fetches ask for needs its own time, not the details' one.
+- GraphQL refuses a query that defines a fragment it does not use
+  (`useAndDefineFragment`). Keep each fragment in its own `.graphql`
+  file; `every_query_uses_each_fragment_it_defines` checks the queries.
+- GitHub Enterprise Server (3.19 to 3.22) has no native stacks (NEX-193).
+  A host refuses a whole query that names a field it does not have, and
+  `@include(if:)` does not help: validation runs first. Queries that
+  differ by host are in `Queries` (`github/src/lib.rs`), picked once from
+  the host: github.com and `*.ghe.com` ask for stacks, any other host is
+  GHES and does not. A stack not asked stays unknown; only the merge
+  rule may read `MergeContext::no_stacks`. Each week `scheduled.yml`
+  validates every document of `github/src/documents.rs` against the
+  github.com, GHE.com and supported GHES schemas from github/docs
+  (`scripts/check_graphql_schemas.py`). A new query or a built one goes
+  into `documents()`, with the hosts it is for, and its call site into
+  `SENT` (`every_call_site_sends_a_listed_document`, NEX-197).
+- Check a URL's host by parsing it (`reqwest::Url`), never by prefix:
+  in `http://localhost:x@evil.example/` the host is `evil.example`
+  (`Client::for_local_test`, NEX-174).
+- Merged-PR `title` and `author` cost no point and no time; `additions`,
+  `deletions` and `changedFiles` cost no point but 0.1 to 2 s per page
+  of 50 (cli/cli, NEX-162). Time a field with real queries, not only a
+  `dryRun`.
+- The runs list gives only a run's newest attempt. "Passed on retry"
+  needs the failed attempt ngt stored before the re-run
+  (`workflow_runs.failed_attempt`); never infer it from `run_attempt >
+  1` alone (NEX-162).
+- Size and conflicts (NEX-160): a dry run of 1 point says nothing about
+  time. `additions deletions changedFiles` in the search kept 1 point but
+  made a 25-PR page about 0.45 s slower (median of 8). Time 8 interleaved
+  runs before and after; 4 runs were within noise once.
+- GitHub computes `mergeable` when a query asks for it: the next read
+  says MERGEABLE or CONFLICTING. Many open nixpkgs PRs say UNKNOWN. To
+  record UNKNOWN, list the IDs without `mergeable`, then read them once.
+  A stored `mergeable` holds only for its head (`mergeable_head`).
+- GitHub's `actions/runs` list (by branch or event) sometimes answers
+  from a copy days or weeks old (NEX-152). Seen live on
+  microsoft/vscode on 2026-10-04: newest run 2026-08-17, current again
+  seconds later. Lists by `head_sha` were reported current. A run's
+  stored state never goes back, and a list older than the stored runs
+  changes nothing (`write::old_copy`). Old copies cannot be fetched on
+  demand: test with a real list cut for an earlier date range.
+- `viewerViewedState` is per viewer and per head: show marks only when
+  their `head_oid` is the diff's head. ngt may not set marks to record a
+  fixture (read-only): the VIEWED and DISMISSED cases change values of
+  a real answer in the test.
+- GitHub hides ("minimizes") comments often: bots minimize their old
+  comments (rust-lang/rust, nodejs/node), maintainers mark spam.
+  `minimizedReason` comes in either case (`OUTDATED`, `outdated`,
+  `spam`): compare without case. A hidden comment keeps its text.
+- Activity history (NEX-162, measured 2026-10-05): the `after` cursor
+  is base64 of `cursor:v2:` and a time and an event ID, so a stored
+  cursor gives the same older page later. `ref=<branch>` gives the same
+  events (IDs and fields) as the full list on that ref. 30 days of
+  microsoft/vscode: about 107 pages for every ref (60 pages reached 16.9
+  days), 17 pages for `main` alone; cli/cli: 3 pages. `time_period=month`
+  ends the list at 30 days. ngt reads the full list: the activity feed
+  shows every ref. Older events get new insertion numbers, so they count
+  as new since my last look when in the window.
+- File lists (NEX-173): `files(first: 100)` on 50 PRs in `nodes(ids:)`
+  costs 1 point. In the section search it cost no time we could measure,
+  but the search reads every PR at each sync; a query of its own reads
+  only PRs with a new head or base. A list holds for its head and its
+  base (a retarget moves the merge base). A cut list never replaces a
+  longer one for the same head and base. Areas are stored with the list
+  (`areas_json`), so the list reads no files.
+- `mergeStateStatus` never says DRAFT (deprecated since 2021): a draft
+  that no rule blocks reads CLEAN or UNSTABLE (2 and 10 of 16 public
+  drafts, 2026-10-08). A merged or closed PR reads UNKNOWN for good:
+  never retry "still computing" for a PR that is not open (NEX-180).
+- A REST compare's page 2 (`compare/{a}...{b}?per_page=1&page=2`)
+  holds `status`, `ahead_by`, `behind_by` and `merge_base_commit` but no
+  `files` (only page 1 has them: up to 300 files, 2.7 MB on big repos),
+  also when page 2 has no commit. Undocumented: a fixture and the weekly
+  contract guard it, and ngt falls back to page 1 (NEX-233). A head that
+  is its own merge base is in the base (a merged PR): its base is not
+  known. github.com's web compare takes two dots (`compare/a..b`), as
+  its own force-push links do. The merge base's tree is in the answer
+  (`merge_base_commit.commit.tree.sha`). To tell a new base's files from
+  a PR's, walk the four trees (each head and its merge base) together:
+  a directory where each head holds its merge base's tree is the base's
+  alone and needs no read. On ratatui#1997 that gave the PR's 6 files
+  and 42 base paths (19 whole directories) with no path lookups. A
+  submodule reads as `null` from `object(expression:)`, as an absent
+  path does: read tree entries (`type: commit`) instead (#277 review).
+- GitHub's compare and commit files give a binary 0 added, 0 removed
+  and no `patch` (microsoft/vscode d412f89). That is no count, not "no
+  change"; a rename with no change has no patch and 0/0 too.

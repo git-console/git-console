@@ -1,0 +1,235 @@
+# Notes for agents: crates/tui
+
+The rules are in the root `AGENTS.md`; read it first. These notes hold
+for work in `crates/tui`. Add a note here when you learn something about
+this part that the next agent needs. Keep it short, factual and
+actionable.
+
+## Learned so far
+- Check the real screen with a terminal emulator (pyte in a scratch venv), not
+  by searching the byte stream: ratatui redraws only changed cells.
+- Unoptimized ratatui is about 13x slower than release. Time frames only
+  in release builds.
+- The diff's writes (`v`, `c`, the `a` thread menu; NEX-231) build the
+  PR view's `Prepare` through `pr_detail::prepare` and `offered`; never
+  a second copy. The diff needs the PR's node ID: the PR view passes it
+  (`DiffView::with_node_id`); else it comes with the next `Update::Pr`
+  (the x-ray's diff waits for it). The head a diff write names is the
+  diff's, so a write from an old diff stops in the dialog.
+- Keys live in one table per view (`Component::keymap`) plus `GLOBAL` in
+  `app.rs` (NEX-44). Dispatch, the `?` help and the header hints all read
+  these tables; a key outside them is a test failure
+  (`keys_work_only_through_the_registry`). Add a key by adding an entry.
+- A view gives its breadcrumb part in `Component::crumb` and the command
+  that refreshes it after `]` in `Component::reopen` (NEX-43). `Back` keeps
+  the popped view for `]`; opening a view or switching account clears it.
+- Top-level views (activity, landed, `:next`, `:ci`, search; NEX-158)
+  return `Component::view_key` and open through `Action::Top`, never
+  `Action::Push`: `App::open_top` replaces the stack above the list, or
+  goes back to the same view. Their breadcrumb leaves out the list.
+  Every removal from the stack goes through `App::pop_to`, which sends
+  each leaving view's `Component::on_leave` (the activity feed saves the
+  look there, not when it reads).
+- The `:` bar parses with `ngt_core::grammar` and completes from the same
+  clap tree (`ngt_core::complete`), so a new subcommand or flag appears in
+  completion and help by itself. Run it in `App::run_command`; the CLI gets
+  it through `ngt_cli::run` (NEX-42).
+- Overlays take keys and pastes in the order they are drawn, top
+  first: a write dialog, the help, the bar, then the view (NEX-138).
+- Popups that filter a list (help, file picker) use `popup::Filter`;
+  a list with a chosen row uses `popup::Choice` (NEX-135). A new popup
+  uses them too, so keys, paste, clamp and scroll stay the same.
+- The diff view scrolls the rows on screen (`Shown`, NEX-205): the
+  layout's rows with thread rows, unfolded thread text, wrapped pieces
+  and split pairs (NEX-177) between them. `top` (a `Cell`) is a place in
+  it; a rebuild (after `reshow()`, or a new width) moves `top` to the
+  same line (`place_of`), because wrapping changes the row count above
+  it. Never measure a whole line on the UI loop: ASCII lines are one
+  cell per byte, a line that fits at two cells per char takes one row,
+  and only long non-ASCII lines are measured, up to `WRAP_ROWS`, at
+  build, with byte offsets (`Starts`). A 4 MiB line took 2.5 s before.
+  Lines around hunks (NEX-206) are `Item::Ctx` rows from the file's
+  text at the head (`diff::FileText`: cleaned and coloured in core).
+  Every line row draws through `Drawn`, so a new kind of line fills one
+  instead of a second drawing path. A text shows only when each line
+  the diff shows of the file matches it (`text_fits`).
+- VHS screenshots can show a mix of two frames after a jump (rows of
+  the old frame below the new one), while tmux and the frame buffer are
+  right. Check positions in tmux; use VHS for colour only.
+- Completion under a line input (ghost text, chosen row, popup) is
+  `components/completion.rs`; the `:` bar and the `/` filter share it
+  (NEX-179). A popup over a view's rows draws in
+  `Component::render_over`, which the app calls after `render`. A view
+  with `/` keeps the `Update::Values` it gets and passes them to its
+  `FilterLine`; the app gives each pushed view the current ones.
+- Text inputs use `components/input.rs` (ADR 0018), never tui-input's own
+  crossterm key map. A view that captures keys returns `Action::Consumed`, so
+  global keys (`q`) never fire while the user types.
+- crossterm's `EventStream` reader thread holds crossterm's global reader
+  lock while it waits. Drop the stream before `EventStream::new()` (the
+  editor hand-off in `lib.rs`), or `new()` blocks until the next key.
+- pyte has no alternate screen and does not answer cursor-position
+  queries. Do not use ratatui's `Terminal::clear` outside the first frame;
+  clear through the backend.
+- ratatui's `Terminal` drop prints to stderr when it cannot show the
+  cursor, and `eprintln!` panics when the terminal is gone. Exit through
+  `terminal::release`; never print with `eprintln!` in exit or panic paths.
+- Local times come from `jiff` (ADR 0020): the App loads the zone before
+  the first frame; views take it at creation. Core and the cache stay UTC.
+  Tests use a fixed offset (`TimeZone::fixed`), with an event near
+  midnight so a UTC day and a local day differ.
+- ratatui's `Wrap` and a row count by cell width disagree: words move to
+  the next row. Wrap with `text::wrap_line`, render without `Wrap`, and
+  draw only the visible rows. Cache the wrapped text per width when it is
+  large; the PR view missed the frame budget until it did.
+- Glyphs: the unicode set must stay free of East Asian Ambiguous code
+  points (`theme.rs` test). Never guess the width from the locale (k9s
+  #1091).
+- Emoji sequences have no single width: terminals with grapheme
+  clustering (Ghostty, WezTerm, iTerm2) draw 👋🏽 in 2 cells, tmux and
+  Terminal.app in 4, while ratatui assumes 2. The TUI's `text::clean`
+  drops skin tones and emoji variation selectors, so every terminal agrees
+  (NEX-67). Test widths per code point, not only in ratatui's buffer.
+- The header gives room to the main keys (priority 0 and 1) first, then
+  the breadcrumb, then the other keys (NEX-231; `WIDE_HEADER` = 120).
+  Views that show their own ref return `shows_its_ref() == true`; a
+  narrow header passes the account to views through `Ctx::account`.
+  The header leaves out `A`/`L` inside the view they open
+  (`App::opens_the_top`); the keys still work.
+- An overlay that takes keys outside the `Entry` tables (dialogs, help,
+  file picker) must name each key in its hints; the render test
+  `every_key_an_overlay_takes_is_in_its_hints` presses every key and
+  checks. A view with a text input returns `typing() == true`, so the
+  header hides the letter keys.
+- Text snapshots do not show colour. Use `painted` (colour letters under
+  each row) or `marked` (reverse video) in `crates/tui/tests/render.rs`.
+- ratatui drops control characters (ESC, BEL) from cells, so a TUI
+  screen test cannot catch a missing `clean`. Test `clean` itself, and
+  test printed CLI output, where escape sequences do reach the terminal.
+- Never call crossterm's `supports_keyboard_enhancement`: it waits 2 s when
+  the terminal does not answer. `terminal::send_probe` and `read_probe`
+  ask once per run, with a 250 ms limit, while the first frame draws; no
+  `EventStream` may exist while `read_probe` reads (NEX-78). What ngt
+  sends to a terminal is in `docs/specs/terminals.md`.
+- crossterm 0.29 does not read OSC (NEX-61): a late `ESC ] 11;rgb:…
+  ESC \` arrives as Alt+`]`, plain keys and Alt+`\` (Ctrl-G after BEL),
+  and the `:` opened the bar. `Probe::may_answer_late` (not in tmux
+  for a missing colour answer alone, NEX-213) arms
+  `Events::guard_late_reply`: a late attributes answer, a cut answer, or
+  none at all (GNU screen answers DA1 itself). A read can stop between
+  ESC and `]` or `\`: crossterm then sends Esc and a plain key.
+  `NGT_DEBUG_PROBE_EXTRA_MS` sets a debug build's read-on time. Never send `CSI ? … n` queries (`996 n`):
+  crossterm keeps an answer it does not know and drops every key until a
+  `u` or a `c`. The pty harness answers on `CSI c` only; an e2e test
+  that needs the background sets `COLORTERM=truecolor` (the sandbox has
+  none, so the other tests never ask).
+- Size bugs are integer underflows. Debug builds panic on them, release
+  builds wrap: run size sweeps in debug. Most of a debug frame is ratatui's
+  layout solver (`kasuari`); the dev profile builds ratatui and its caches
+  at `opt-level = 1`, which keeps overflow checks. The 0x0 to 120x40 sweep
+  still runs one thread per view. Measure a new slow test on CI before
+  merging: the runner has fewer cores (the sweep took 111 s there at
+  first).
+- tmux with `mouse on` (the default from 3.8) swallows the wheel in an
+  alternate-screen app that asks for no mouse events. Check it with an
+  attached client in a python pty and SGR wheel bytes (`\x1b[<64;10;5M`).
+- A view's `update` runs on the UI loop. Work that grows with host data
+  (parse, clean, word changes) belongs in the session's blocking worker;
+  send the result in an `Arc`, so the view swaps it in without a clone
+  (`diff::rows::DiffRows`, NEX-109). The frame-budget tests time the
+  arrival too, not only keys on a ready view.
+- A pushed view sends its `reopen()` command at once: a view that asks
+  for data on its own must not ask again when it is pushed (the search
+  view once sent two queries and dropped the answer to the first).
+- A view built from cached rows (the `:ci` board) reads again through
+  `Component::on_section_changed`: after each `Update::Section` and on
+  Back to it. Otherwise it shows "not read yet" for a PR the next view
+  just read. GitHub search's `status:` filter lags the real rollup (3
+  vs 5 failing on cli/cli); compare with `statusCheckRollup` instead.
+- Terminal links (NEX-84): views report `ctx.link(area, label, page)`;
+  `App::render_linked` turns the first place each label shows into one
+  OSC 8 cell (`ForcedWidth`, covered cells `Skip`). Snapshots use
+  `App::render`, so they never hold escapes; the terminal and the speed
+  gates use `render_linked`. Bytes are tested in `ngt/tests/terminal.rs`.
+- A view that draws a selected row (`t.selected`) also calls
+  `ctx.select_row` there: `[ui] cursor = "selection"` puts the cursor on
+  it for screen readers (NEX-85). Add a new view to
+  `the_cursor_sits_on_the_selection`. `t.selected` is not the only
+  reverse video: the diff's changed words use it too.
+- A `:` bar command that needs a PR's node ID waits for `Update::Pr`:
+  `Found` carries only the summary (`BarWrite` in `app.rs`).
+- Messages and freshness are in the header row (NEX-157, founder
+  2026-10-06: every body row stays the view's). Views never draw
+  messages: they return them from `take_message` (`status::Message`
+  info, success or failure). The app takes it only from the view on
+  top; a view below keeps it until it is on top again (NEX-202). It shows
+  one in place of the key
+  hints, never over the freshness, and drops it at
+  the next key or after `MESSAGE_MS` (a failure only at a key). A view
+  says how fresh it is in `status()` with `status::Fresh` (synced,
+  updating, STALE in warn, red when the last read failed); the app puts
+  it at the right end in a room of fixed width (`STATUS_NARROW`;
+  wide, by state, never by width: `STATUS_USUAL` for every line that is
+  not in `alert`, `STATUS_WIDE` for a failure, NEX-231), so changing
+  words never move a key. A new usual line must fit `STATUS_USUAL`
+  after "updating · " or "connecting · ". A wide message too long for
+  the rest takes the room of a breadcrumb that was placed, until the
+  next key. Failure words are `status::SYNC_FAILED` (host)
+  and `status::READ_FAILED` (cache); loading text is
+  `status::reading`. `warn` (yellow) is for doubt only: running and
+  waiting CI and open threads are `Theme::pending`. Keep it short and
+  put the age first: the room cuts the end. Why a read failed goes in
+  the view, not the header. "Updating" comes from `Update::Reading`,
+  `Update::Syncing` or the view's own flag; the list says "connecting"
+  while `Reading::connecting` holds (NEX-182). Warn (yellow) is only for
+  data that may be incomplete or untrue: "new" is `Theme::new`,
+  attention is `Theme::notable`.
+- Frame fixtures must vary line length as well as total bytes. One 4 MiB
+  ASCII line missed 16 ms while a log of short lines passed; one `✓`
+  before it missed again (NEX-146). Never measure a whole line to draw
+  part of it: cut it with `text::visible` (any text, any script), then
+  `fit`. Ranges a row draws (changed words, colours) are sorted: walk
+  them once per line, never once per char.
+- An overlay whose keys depend on what the last frame showed (the bar's
+  PgDn) must be drawn once in its opener in
+  `every_key_an_overlay_takes_is_in_its_hints`, or the key changes
+  nothing and the test passes without proving the hint.
+- To check Cmd (SUPER) keys live, run ngt in a python pty that answers
+  the probe (`CSI ? 0 u` then `CSI ? 62 ; 22 c`), then send kitty
+  sequences: `CSI 127 ; 9 u` is Cmd+Backspace. tmux cannot pass them.
+- A view that reads on both `on_section_changed` and `on_events_changed`
+  (the CI board) gets one read on Back: the app drops the same command
+  twice. `:next`'s syncs reach other views through `on_next_changed`;
+  never route `Update::Next` to `on_section_changed` (`:next` would ask
+  again and again).
+- An answer names its request (NEX-149): `Searched` its query number
+  (one counter per App, `App::queries`), `Activity`/`Landed` and their
+  failures their filter. A view takes only answers for its own query or
+  filter; a late answer for a replaced view with another filter is
+  dropped (one with the same filter is the same data, a moment older).
+  A new request/answer pair names its request too.
+- The header leaves out a global key that the top view runs itself
+  (`keys::shadowed` in `global_available`): Esc says "clear filter",
+  not "back", while a feed has a filter (NEX-159).
+- Diff positions (NEX-156): the view scrolls a `diff::rows::Layout`
+  (generated files folded or open), not `DiffRows::rows`. `top` is a
+  place in `layout().rows`; threads and syntax colour stay keyed by the
+  row index. The first line is the file's header when the top row is
+  inside a file, so a jump to a hunk puts `top` one place before it.
+- A view key wins over a `GLOBAL` key: the diff's `[`/`]` are hunks, not
+  back and forward. The help leaves out a global entry the top view
+  takes (`keys::shadowed`).
+- The TUI never loses a command to a full session queue (NEX-145):
+  `App::send` keeps what the user did (`Sent::Kept`, sent later in
+  order) and marks a lost read, which `App::resend` asks again for the
+  view on top. A new user-action `Command` goes into `Sent::of`'s kept
+  list; anything else counts as a read. Cache reads use `Cache::read`,
+  which skips a job whose caller left; writes use `call`.
+- `Stdout` is a `LineWriter` of 1 KB: a 9 KB frame went out in about 9
+  writes. `terminal::Out` keeps every byte until a flush and writes it
+  in one write (NEX-218). ratatui flushes after its cursor commands,
+  inside a frame; `draw_synced` marks the frame open, and `Out` holds
+  those flushes until the end marker. A new write to the terminal must
+  flush, or it waits for the next frame. Input asks for a frame with
+  `Events::request_input_frame` (at once); updates and timers with
+  `request_frame` (at most 120 a second).
