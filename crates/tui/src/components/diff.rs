@@ -225,6 +225,13 @@ const KEYS: &[Entry] = &[
         label: "reply or resolve a thread",
         priority: 3,
     },
+    // NEX-234: the file on top as a path of its repo.
+    Entry {
+        keys: &[Key::char('T')],
+        hint: "T",
+        label: "path: open PRs, merges, owners",
+        priority: 7,
+    },
     crate::keys::COPY,
 ];
 
@@ -250,6 +257,7 @@ const WHOLE: usize = 18;
 const APPROVE: usize = 19;
 const COMMENT: usize = 20;
 const ACT: usize = 21;
+const PATH: usize = 22;
 
 /// The `a` menu's title: its keys (NEX-231).
 const MENU_TITLE: &str = "thread · j/k move · enter picks · esc/q close";
@@ -3203,7 +3211,7 @@ impl Component for DiffView {
             HUNK => !self.shown().hunks.is_empty(),
             MORE => self.shown().gaps > 0,
             WHOLE => !self.gaps.is_empty(),
-            FILE | PICK | TREE => !self.files().is_empty(),
+            FILE | PICK | TREE | PATH => !self.files().is_empty(),
             UNVIEWED => self.viewed_known(),
             FOLD => self.has_generated(),
             THREAD => self.shown().threads > 0,
@@ -3326,6 +3334,21 @@ impl Component for DiffView {
             // 2026-09-25).
             // GitHub's compare of the two versions: a link to one file in
             // it needs a SHA-256 of its path, which ngt has no crate for.
+            (PATH, _) => {
+                let Some(i) = self.file_at(self.top.get()) else {
+                    self.note("no file on screen");
+                    return Action::Consumed;
+                };
+                let path = self.files()[i].path.clone();
+                return match ngt_core::xray::path::Ask::new(&self.pr.pr_ref.full_name, &path, None)
+                {
+                    Ok(ask) => Action::Push(Box::new(super::xray_path::PathView::new(ask))),
+                    Err(e) => {
+                        self.note(&e.to_string());
+                        Action::Consumed
+                    }
+                };
+            }
             (BROWSE, _) if self.versions.is_some() => {
                 let v = self.versions.as_ref().expect("guarded");
                 return Action::Send(Command::Browse(Page::Range {

@@ -1,0 +1,1387 @@
+{
+ "data": {
+  "search": {
+   "issueCount": 20,
+   "pageInfo": {
+    "hasNextPage": false,
+    "endCursor": "Y3Vyc29yOjIw"
+   },
+   "nodes": [
+    {
+     "__typename": "PullRequest",
+     "number": 14782,
+     "title": "Document expiring tokens in the gh skill",
+     "mergedAt": "2026-10-21T15:08:29Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "babakks"
+     },
+     "mergeCommit": {
+      "oid": "7948e8056e45ac3c729b829e0eafe2d0797a95c6"
+     },
+     "files": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "path": "skills/gh/SKILL.md"
+       }
+      ]
+     },
+     "latestReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-10-21T14:50:27Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "sergiou87"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-10-21T15:02:15Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 14770,
+     "title": "Merge v2.102.1 release branch into trunk",
+     "mergedAt": "2026-10-20T19:47:10Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "BagToad"
+     },
+     "mergeCommit": {
+      "oid": "ad27e286ab6eb101f192176defdfea7475e2a267"
+     },
+     "files": {
+      "totalCount": 0,
+      "nodes": []
+     },
+     "latestReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-10-20T19:37:06Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "tidy-dev"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-10-20T19:40:45Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 14768,
+     "title": "Refreshable tokens: bump cli/oauth to v1.3.0 and fix `gh status` column width",
+     "mergedAt": "2026-10-21T12:29:58Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "babakks"
+     },
+     "mergeCommit": {
+      "oid": "99750e1576b40a29afc3cb9e9737eef14fa2bcda"
+     },
+     "files": {
+      "totalCount": 6,
+      "nodes": [
+       {
+        "path": "go.mod"
+       },
+       {
+        "path": "go.sum"
+       },
+       {
+        "path": "internal/authflow/refresh.go"
+       },
+       {
+        "path": "internal/authflow/refresh_test.go"
+       },
+       {
+        "path": "pkg/cmd/status/status.go"
+       },
+       {
+        "path": "pkg/cmd/status/status_test.go"
+       }
+      ]
+     },
+     "latestReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-10-21T09:54:44Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "williammartin"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-10-21T09:56:22Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 14767,
+     "title": "Bump Go to 1.27.3",
+     "mergedAt": "2026-10-20T15:18:23Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "Bot",
+      "login": "github-actions"
+     },
+     "mergeCommit": {
+      "oid": "5cfe30624ffccf88c319f1e6528a033657b00c99"
+     },
+     "files": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "path": ".github/golangci-lint-version"
+       },
+       {
+        "path": "go.mod"
+       }
+      ]
+     },
+     "latestReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "User",
+         "login": "valorjesson-commits"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-10-21T02:22:49Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "williammartin"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-10-20T15:06:45Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 14766,
+     "title": "chore(deps): bump github.com/gabriel-vasile/mimetype from 1.4.15 to 1.4.16",
+     "mergedAt": "2026-10-21T07:45:12Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "Bot",
+      "login": "dependabot"
+     },
+     "mergeCommit": {
+      "oid": "401854ece831e121c046e94566c7f5195fc559f6"
+     },
+     "files": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "path": "go.mod"
+       },
+       {
+        "path": "go.sum"
+       }
+      ]
+     },
+     "latestReviews": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "User",
+         "login": "williammartin"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-10-20T15:07:53Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 14752,
+     "title": "Refreshable tokens: build-gated debug overrides for testing token expiry",
+     "mergedAt": "2026-10-21T12:06:47Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "babakks"
+     },
+     "mergeCommit": {
+      "oid": "ae7b9715976c5508398b11dc8546e1279e10f6fc"
+     },
+     "files": {
+      "totalCount": 15,
+      "nodes": [
+       {
+        "path": ".github/workflows/go.yml"
+       },
+       {
+        "path": "Makefile"
+       },
+       {
+        "path": "internal/config/refreshable.go"
+       },
+       {
+        "path": "internal/debug/config.go"
+       },
+       {
+        "path": "internal/debug/config_disabled.go"
+       },
+       {
+        "path": "internal/debug/config_disabled_test.go"
+       },
+       {
+        "path": "internal/debug/config_enabled.go"
+       },
+       {
+        "path": "internal/debug/config_enabled_test.go"
+       },
+       {
+        "path": "internal/debug/config_test.go"
+       },
+       {
+        "path": "pkg/cmd/factory/default.go"
+       },
+       {
+        "path": "pkg/cmd/version/version.go"
+       },
+       {
+        "path": "pkg/cmd/version/version_test.go"
+       },
+       {
+        "path": "script/build.go"
+       },
+       {
+        "path": "script/refreshable-token-e2e.sh"
+       },
+       {
+        "path": "script/refreshable-token-gitcredential-e2e.sh"
+       }
+      ]
+     },
+     "latestReviews": {
+      "totalCount": 1,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-10-19T15:51:40Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 14745,
+     "title": "Refreshable tokens: show relative time-to-expiry in `gh auth status`",
+     "mergedAt": "2026-10-21T11:56:08Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "babakks"
+     },
+     "mergeCommit": {
+      "oid": "547bf81aa5d68f6b4274abb6926c75252f254750"
+     },
+     "files": {
+      "totalCount": 4,
+      "nodes": [
+       {
+        "path": "internal/text/text.go"
+       },
+       {
+        "path": "internal/text/text_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/status/status.go"
+       },
+       {
+        "path": "pkg/cmd/auth/status/status_test.go"
+       }
+      ]
+     },
+     "latestReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-10-19T12:45:51Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "williammartin"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-10-19T13:31:05Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 14717,
+     "title": "Refreshable tokens: review fixes (round 2)",
+     "mergedAt": "2026-10-21T11:45:19Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "babakks"
+     },
+     "mergeCommit": {
+      "oid": "6314d776e1e33d9b12679b73711e0cace56c8c2f"
+     },
+     "files": {
+      "totalCount": 16,
+      "nodes": [
+       {
+        "path": "internal/config/config.go"
+       },
+       {
+        "path": "internal/config/refreshable.go"
+       },
+       {
+        "path": "internal/config/refreshable_test.go"
+       },
+       {
+        "path": "internal/config/test.go"
+       },
+       {
+        "path": "internal/gh/gh.go"
+       },
+       {
+        "path": "internal/gh/mock/config.go"
+       },
+       {
+        "path": "pkg/cmd/auth/login/login.go"
+       },
+       {
+        "path": "pkg/cmd/auth/login/login_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/refresh/refresh.go"
+       },
+       {
+        "path": "pkg/cmd/auth/refresh/refresh_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/gitcredentials/fake_helper_config.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/login_flow.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/login_flow_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/token/token.go"
+       },
+       {
+        "path": "pkg/cmd/auth/token/token_test.go"
+       },
+       {
+        "path": "pkg/cmd/config/list/list_test.go"
+       }
+      ]
+     },
+     "latestReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-10-19T12:27:08Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "williammartin"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-10-19T12:33:07Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 14673,
+     "title": "Refreshable tokens: capture `auth_invocation` telemetry on `login` and `refresh`",
+     "mergedAt": "2026-10-21T11:34:57Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "babakks"
+     },
+     "mergeCommit": {
+      "oid": "abf0e0c25ae01573738adc9e9c59407b857f49b0"
+     },
+     "files": {
+      "totalCount": 12,
+      "nodes": [
+       {
+        "path": "pkg/cmd/auth/auth.go"
+       },
+       {
+        "path": "pkg/cmd/auth/login/login.go"
+       },
+       {
+        "path": "pkg/cmd/auth/login/login_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/refresh/refresh.go"
+       },
+       {
+        "path": "pkg/cmd/auth/refresh/refresh_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/git_credential.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/git_credential_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/login_flow.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/login_flow_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/telemetry.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/telemetry_test.go"
+       },
+       {
+        "path": "pkg/cmd/root/root.go"
+       }
+      ]
+     },
+     "latestReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-10-16T10:36:31Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "williammartin"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-10-16T13:19:04Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 14672,
+     "title": "Refreshable tokens: add `prefer_expiring_credentials` config option",
+     "mergedAt": "2026-10-21T11:18:34Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "babakks"
+     },
+     "mergeCommit": {
+      "oid": "56682b6faff1646a02246f0ed3ce56f8bcc78c18"
+     },
+     "files": {
+      "totalCount": 11,
+      "nodes": [
+       {
+        "path": "internal/config/config.go"
+       },
+       {
+        "path": "internal/config/test.go"
+       },
+       {
+        "path": "internal/gh/gh.go"
+       },
+       {
+        "path": "internal/gh/mock/config.go"
+       },
+       {
+        "path": "pkg/cmd/auth/login/login.go"
+       },
+       {
+        "path": "pkg/cmd/auth/login/login_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/refresh/refresh.go"
+       },
+       {
+        "path": "pkg/cmd/auth/refresh/refresh_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/login_flow.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/login_flow_test.go"
+       },
+       {
+        "path": "pkg/cmd/config/list/list_test.go"
+       }
+      ]
+     },
+     "latestReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-10-21T09:37:09Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "williammartin"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-10-20T14:30:24Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 14665,
+     "title": "Refreshable tokens: rename `--short-lived` flag to `--expiring`",
+     "mergedAt": "2026-10-21T11:08:06Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "babakks"
+     },
+     "mergeCommit": {
+      "oid": "e62e84ca88f79e8cb1b26a07fe358687ca28a865"
+     },
+     "files": {
+      "totalCount": 24,
+      "nodes": [
+       {
+        "path": "api/http_client.go"
+       },
+       {
+        "path": "internal/authflow/flow.go"
+       },
+       {
+        "path": "internal/authflow/refresh.go"
+       },
+       {
+        "path": "internal/authflow/refresh_test.go"
+       },
+       {
+        "path": "internal/config/refreshable.go"
+       },
+       {
+        "path": "internal/config/refreshable_test.go"
+       },
+       {
+        "path": "pkg/cmd/agent-task/agent_task.go"
+       },
+       {
+        "path": "pkg/cmd/agent-task/capi/client.go"
+       },
+       {
+        "path": "pkg/cmd/agent-task/shared/capi.go"
+       },
+       {
+        "path": "pkg/cmd/auth/gitcredential/helper.go"
+       },
+       {
+        "path": "pkg/cmd/auth/gitcredential/helper_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/login/login.go"
+       },
+       {
+        "path": "pkg/cmd/auth/login/login_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/refresh/refresh.go"
+       },
+       {
+        "path": "pkg/cmd/auth/refresh/refresh_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/git_credential.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/git_credential_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/login_flow.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/login_flow_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/status/status.go"
+       },
+       {
+        "path": "pkg/cmd/auth/status/status_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/token/token.go"
+       },
+       {
+        "path": "script/refreshable-token-e2e.sh"
+       },
+       {
+        "path": "script/refreshable-token-gitcredential-e2e.sh"
+       }
+      ]
+     },
+     "latestReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-10-13T20:42:36Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "williammartin"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-10-14T11:03:40Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 14663,
+     "title": "Refreshable tokens: review fixes across the stack",
+     "mergedAt": "2026-10-21T10:56:14Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "babakks"
+     },
+     "mergeCommit": {
+      "oid": "4a289a9e19cac88013626378185f8debb690a59c"
+     },
+     "files": {
+      "totalCount": 31,
+      "nodes": [
+       {
+        "path": "api/client_test.go"
+       },
+       {
+        "path": "api/http_client.go"
+       },
+       {
+        "path": "api/http_client_test.go"
+       },
+       {
+        "path": "api/request_test.go"
+       },
+       {
+        "path": "internal/attachments/client_test.go"
+       },
+       {
+        "path": "internal/authflow/flow.go"
+       },
+       {
+        "path": "internal/authflow/refresh.go"
+       },
+       {
+        "path": "internal/authflow/refresh_test.go"
+       },
+       {
+        "path": "internal/config/auth_config_test.go"
+       },
+       {
+        "path": "internal/config/config.go"
+       },
+       {
+        "path": "internal/config/refreshable.go"
+       },
+       {
+        "path": "internal/config/refreshable_test.go"
+       },
+       {
+        "path": "internal/gh/gh.go"
+       },
+       {
+        "path": "pkg/auth/credential.go"
+       },
+       {
+        "path": "pkg/cmd/agent-task/agent_task.go"
+       },
+       {
+        "path": "pkg/cmd/agent-task/agent_task_test.go"
+       },
+       {
+        "path": "pkg/cmd/agent-task/capi/client_test.go"
+       },
+       {
+        "path": "pkg/cmd/api/api.go"
+       },
+       {
+        "path": "pkg/cmd/auth/refresh/refresh.go"
+       },
+       {
+        "path": "pkg/cmd/auth/refresh/refresh_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/git_credential.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/git_credential_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/login_flow.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/login_flow_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/status/status.go"
+       },
+       {
+        "path": "pkg/cmd/auth/status/status_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/token/token.go"
+       },
+       {
+        "path": "pkg/cmd/auth/token/token_test.go"
+       },
+       {
+        "path": "pkg/cmd/factory/default.go"
+       },
+       {
+        "path": "script/refreshable-token-e2e.sh"
+       },
+       {
+        "path": "script/refreshable-token-gitcredential-e2e.sh"
+       }
+      ]
+     },
+     "latestReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-10-13T16:38:24Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "williammartin"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-10-20T14:30:22Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 14456,
+     "title": "Refreshable tokens (7/7): guided end-to-end verification scripts",
+     "mergedAt": "2026-10-21T10:45:04Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "babakks"
+     },
+     "mergeCommit": {
+      "oid": "316e7a80fba9ba68b45cb55e0ade5ab707a54cbd"
+     },
+     "files": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "path": "script/refreshable-token-e2e.sh"
+       },
+       {
+        "path": "script/refreshable-token-gitcredential-e2e.sh"
+       }
+      ]
+     },
+     "latestReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-10-21T09:47:27Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "williammartin"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-10-20T14:30:21Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 14455,
+     "title": "Refreshable tokens (6/7): agent-task and CAPI per-request refresh",
+     "mergedAt": "2026-10-21T10:33:25Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "babakks"
+     },
+     "mergeCommit": {
+      "oid": "d8474903cf4f3456713d3bf0508bdc8c5a61c8c1"
+     },
+     "files": {
+      "totalCount": 4,
+      "nodes": [
+       {
+        "path": "pkg/cmd/agent-task/capi/client.go"
+       },
+       {
+        "path": "pkg/cmd/agent-task/capi/job_test.go"
+       },
+       {
+        "path": "pkg/cmd/agent-task/capi/sessions_test.go"
+       },
+       {
+        "path": "pkg/cmd/agent-task/shared/capi.go"
+       }
+      ]
+     },
+     "latestReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-10-06T10:46:20Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "williammartin"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-10-20T14:30:18Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 14454,
+     "title": "Refreshable tokens (5/7): gh auth status short-lived token details",
+     "mergedAt": "2026-10-21T10:24:20Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "babakks"
+     },
+     "mergeCommit": {
+      "oid": "bd0b0e085fac756c1f521ade256a2cbeb9346398"
+     },
+     "files": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "path": "pkg/cmd/auth/status/status.go"
+       },
+       {
+        "path": "pkg/cmd/auth/status/status_test.go"
+       }
+      ]
+     },
+     "latestReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-10-06T10:47:15Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "williammartin"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-10-20T14:30:17Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 14453,
+     "title": "Refreshable tokens (4/7): gh auth token refresh and secure-storage handling",
+     "mergedAt": "2026-10-21T10:13:25Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "babakks"
+     },
+     "mergeCommit": {
+      "oid": "b7887068cb6f883edee92181227a302e3a4fd6ae"
+     },
+     "files": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "path": "pkg/cmd/auth/token/token.go"
+       },
+       {
+        "path": "pkg/cmd/auth/token/token_test.go"
+       }
+      ]
+     },
+     "latestReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-10-06T10:46:47Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "williammartin"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-10-20T14:30:15Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 14452,
+     "title": "Refreshable tokens (3/7): short-lived login, refresh, and git credential path",
+     "mergedAt": "2026-10-21T09:58:17Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "babakks"
+     },
+     "mergeCommit": {
+      "oid": "a81663f7d80d620b092dab3056778a79ff3e279c"
+     },
+     "files": {
+      "totalCount": 14,
+      "nodes": [
+       {
+        "path": "internal/authflow/flow.go"
+       },
+       {
+        "path": "internal/authflow/refresh.go"
+       },
+       {
+        "path": "pkg/cmd/auth/gitcredential/helper.go"
+       },
+       {
+        "path": "pkg/cmd/auth/gitcredential/helper_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/login/login.go"
+       },
+       {
+        "path": "pkg/cmd/auth/login/login_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/refresh/refresh.go"
+       },
+       {
+        "path": "pkg/cmd/auth/refresh/refresh_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/git_credential.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/git_credential_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/gitcredentials/updater.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/gitcredentials/updater_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/login_flow.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/login_flow_test.go"
+       }
+      ]
+     },
+     "latestReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-10-06T10:46:48Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "williammartin"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-10-20T14:30:13Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 14451,
+     "title": "Refreshable tokens (2/7): refresher domain, OAuth refresher, storage, and wiring",
+     "mergedAt": "2026-10-21T09:46:01Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "babakks"
+     },
+     "mergeCommit": {
+      "oid": "4f168ce66da877f231bb30958e1e970b95885953"
+     },
+     "files": {
+      "totalCount": 16,
+      "nodes": [
+       {
+        "path": "api/http_client.go"
+       },
+       {
+        "path": "api/http_client_test.go"
+       },
+       {
+        "path": "internal/attachments/client_test.go"
+       },
+       {
+        "path": "internal/authflow/flow.go"
+       },
+       {
+        "path": "internal/authflow/refresh.go"
+       },
+       {
+        "path": "internal/authflow/refresh_test.go"
+       },
+       {
+        "path": "internal/config/auth_config_test.go"
+       },
+       {
+        "path": "internal/config/config.go"
+       },
+       {
+        "path": "internal/config/migrate_test.go"
+       },
+       {
+        "path": "internal/config/refreshable.go"
+       },
+       {
+        "path": "internal/config/refreshable_test.go"
+       },
+       {
+        "path": "internal/config/test.go"
+       },
+       {
+        "path": "internal/gh/gh.go"
+       },
+       {
+        "path": "internal/gh/mock/token_refresher.go"
+       },
+       {
+        "path": "pkg/cmd/factory/default.go"
+       },
+       {
+        "path": "pkg/cmd/factory/default_test.go"
+       }
+      ]
+     },
+     "latestReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-10-02T13:08:06Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "williammartin"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-10-20T14:30:11Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 14450,
+     "title": "Refreshable tokens (1/7): foundation credential model, storage migration, and file lock",
+     "mergedAt": "2026-10-21T09:34:05Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "babakks"
+     },
+     "mergeCommit": {
+      "oid": "ad4a6456e16c09623a0867a175a2cf83f1afc88e"
+     },
+     "files": {
+      "totalCount": 24,
+      "nodes": [
+       {
+        "path": ".gitignore"
+       },
+       {
+        "path": "api/http_client.go"
+       },
+       {
+        "path": "api/http_client_test.go"
+       },
+       {
+        "path": "go.mod"
+       },
+       {
+        "path": "go.sum"
+       },
+       {
+        "path": "internal/attachments/client_test.go"
+       },
+       {
+        "path": "internal/authflow/flow.go"
+       },
+       {
+        "path": "internal/config/auth_config_test.go"
+       },
+       {
+        "path": "internal/config/config.go"
+       },
+       {
+        "path": "internal/flock/flock.go"
+       },
+       {
+        "path": "internal/flock/flock_test.go"
+       },
+       {
+        "path": "internal/gh/gh.go"
+       },
+       {
+        "path": "internal/ghcmd/cmd.go"
+       },
+       {
+        "path": "pkg/cmd/agent-task/agent_task.go"
+       },
+       {
+        "path": "pkg/cmd/agent-task/shared/capi.go"
+       },
+       {
+        "path": "pkg/cmd/auth/gitcredential/helper.go"
+       },
+       {
+        "path": "pkg/cmd/auth/gitcredential/helper_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/logout/logout_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/refresh/refresh.go"
+       },
+       {
+        "path": "pkg/cmd/auth/refresh/refresh_test.go"
+       },
+       {
+        "path": "pkg/cmd/auth/shared/writeable.go"
+       },
+       {
+        "path": "pkg/cmd/auth/status/status.go"
+       },
+       {
+        "path": "pkg/cmd/auth/token/token.go"
+       },
+       {
+        "path": "pkg/cmd/config/get/get.go"
+       }
+      ]
+     },
+     "latestReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-09-15T01:33:17Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "williammartin"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-10-20T14:30:10Z"
+       }
+      ]
+     }
+    },
+    {
+     "__typename": "PullRequest",
+     "number": 14148,
+     "title": "Update glamour to v2",
+     "mergedAt": "2026-10-21T08:50:05Z",
+     "baseRefName": "trunk",
+     "author": {
+      "__typename": "User",
+      "login": "heaths"
+     },
+     "mergeCommit": {
+      "oid": "1531837d8578fecd64eb8050d44a3665d85f9219"
+     },
+     "files": {
+      "totalCount": 9,
+      "nodes": [
+       {
+        "path": "go.mod"
+       },
+       {
+        "path": "go.sum"
+       },
+       {
+        "path": "pkg/cmd/agent-task/shared/testdata/log-1-want.txt"
+       },
+       {
+        "path": "pkg/cmd/agent-task/shared/testdata/log-2-want.txt"
+       },
+       {
+        "path": "pkg/cmd/extension/browse/model.go"
+       },
+       {
+        "path": "pkg/cmd/pr/view/view_test.go"
+       },
+       {
+        "path": "pkg/cmd/status/status.go"
+       },
+       {
+        "path": "pkg/cmd/status/status_test.go"
+       },
+       {
+        "path": "pkg/markdown/markdown.go"
+       }
+      ]
+     },
+     "latestReviews": {
+      "totalCount": 2,
+      "nodes": [
+       {
+        "author": {
+         "__typename": "Bot",
+         "login": "copilot-pull-request-reviewer"
+        },
+        "state": "COMMENTED",
+        "submittedAt": "2026-08-15T00:12:35Z"
+       },
+       {
+        "author": {
+         "__typename": "User",
+         "login": "babakks"
+        },
+        "state": "APPROVED",
+        "submittedAt": "2026-10-21T08:47:13Z"
+       }
+      ]
+     }
+    }
+   ]
+  }
+ }
+}

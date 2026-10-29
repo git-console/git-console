@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "with_tree(IconSet::Ascii).screen(80, 24)"
 ---
-" ngt   <j/k> scroll  <esc> back  <?> help +20  <q> quit           synced 2m ago "
+" ngt   <j/k> scroll  <esc> back  <?> help +21  <q> quit           synced 2m ago "
 " org/api-gateway#4812 · 7 files · +40910 -40017 · 2/7 viewed, 1 not known · on 3"
 " assets/                                                                  +0 -0 "
 "     logo.png                                                             +0 -0 "

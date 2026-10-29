@@ -360,6 +360,41 @@ ALTER TABLE version_compare_files ADD COLUMN own_additions INTEGER;  -- newer he
 ALTER TABLE version_compare_files ADD COLUMN own_deletions INTEGER;
 ALTER TABLE version_compare_files ADD COLUMN was_additions INTEGER;  -- older head vs its merge base
 ALTER TABLE version_compare_files ADD COLUMN was_deletions INTEGER;
+-- Schema step 48 (NEX-234): `:xray path`. CHECKs as in `schema.rs`.
+CREATE TABLE merged_windows (            -- merge times stored whole, per repo
+  repo_db_id INTEGER PRIMARY KEY REFERENCES repos ON DELETE CASCADE,
+  branch TEXT NOT NULL,                  -- the default branch they are for
+  from_ms INTEGER NOT NULL, to_ms INTEGER NOT NULL,  -- to_ms >= from_ms
+  fetched_at_ms INTEGER NOT NULL);       -- the newest read that added to it
+CREATE TABLE merged_prs (                -- PRs merged into the default branch
+  repo_db_id INTEGER NOT NULL REFERENCES repos ON DELETE CASCADE,
+  number INTEGER NOT NULL, branch TEXT NOT NULL,
+  title TEXT NOT NULL, author_login TEXT,
+  author_kind TEXT,                      -- 'user', 'bot'; NULL: not known (NEX-237)
+  merged_at_ms INTEGER NOT NULL,
+  merge_oid TEXT,                        -- NULL: GitHub names none
+  listed INTEGER NOT NULL,               -- 0 to 100 files read
+  total INTEGER NOT NULL,                -- GitHub's count; >= listed
+  reviews_json TEXT NOT NULL,            -- each reviewer's last: login, kind, state, at_ms
+  reviews_total INTEGER NOT NULL,        -- >= the reviews listed
+  fetched_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (repo_db_id, number));
+CREATE INDEX merged_prs_time ON merged_prs (repo_db_id, merged_at_ms);
+CREATE TABLE merged_pr_files (repo_db_id INTEGER NOT NULL, number INTEGER NOT NULL,
+  path TEXT NOT NULL, PRIMARY KEY (repo_db_id, number, path),
+  FOREIGN KEY (repo_db_id, number) REFERENCES merged_prs ON DELETE CASCADE);
+CREATE INDEX merged_pr_files_path ON merged_pr_files (repo_db_id, path);
+CREATE TABLE path_facts (                -- one read of a repo's facts
+  repo_db_id INTEGER PRIMARY KEY REFERENCES repos ON DELETE CASCADE,
+  branch TEXT,                           -- NULL: no default branch (empty repo)
+  owners TEXT NOT NULL,                  -- 'none', 'text', 'too_large', 'binary'
+  owners_place TEXT,                     -- NULL only with 'none'
+  owners_text TEXT,                      -- only with 'text': host text
+  owner_errors TEXT,                     -- JSON lines GitHub reports; NULL: no list
+  fetched_at_ms INTEGER NOT NULL);
+CREATE TABLE path_kinds (repo_db_id INTEGER NOT NULL REFERENCES path_facts ON DELETE CASCADE,
+  path TEXT NOT NULL, kind TEXT NOT NULL,  -- 'file', 'folder', 'missing', 'other'
+  fetched_at_ms INTEGER NOT NULL, PRIMARY KEY (repo_db_id, path));
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -435,6 +470,13 @@ Schema step 47 (NEX-247) stores, after a new base, the size of the PR's
 own change to each file it changed at each version (`own_additions`,
 `own_deletions`, `was_additions`, `was_deletions`); rule 47 says how
 they are written and read.
+
+Schema step 48 (NEX-234) adds, for `:xray path`, the PRs merged into
+each viewed repo's default branch with their first 100 files and
+reviews (`merged_prs`, `merged_pr_files`), the merge times stored whole
+(`merged_windows`), and the repo's facts and each path's kind
+(`path_facts`, `path_kinds`); rule 48 says how they are written and
+read.
 
 Schema step 41 (NEX-199) adds each thread's `viewer_can_unresolve` (0
 or 1). GitHub gives one permission for each direction: a resolved
@@ -1286,6 +1328,39 @@ only when the stored field of its own direction is 0.
       512 KB. No blob text is stored. Each blob is read with its size
       (`byteSize`): text whose length is not that size is `not_utf8`
       (rule 46).
+48. A path (schema step 48, NEX-234).
+    - One read of a path's facts is one transaction: the repo, its
+      facts and the path's kind. Facts read before the stored ones change
+      nothing. A new default branch (or none) drops the merged PRs and the
+      window of the old one.
+    - Merged PRs come from GitHub's search, in slices of merge times,
+      newest first. A slice is stored only when every page of it was
+      read, in one transaction with the window: a failure keeps what
+      came before and stores nothing of its slice. A slice that holds more
+      than the search lists (1,000) is read in halves; one read takes at
+      most 20 pages. The window grows only by a slice that meets it;
+      otherwise the newer window stays. A PR read before its stored row
+      changes nothing; a slice of another branch than the stored facts'
+      is dropped. A new read starts an hour before the window's end:
+      search can list a fresh merge a few minutes late.
+    - A merged PR's file list holds its first 100 files (`listed`
+      fewer than `total`: cut). A cut list that does not name a path may
+      still have touched it: it is counted as such, never as "not on it".
+    - The open PRs section reads the open PRs' file lists of rule 37.
+      Merge commits join the landed feed (`landed_commits.oid`) for CI on
+      the branch, reverts and release; a merge commit the feed does not
+      hold is "not known".
+    - The daily prune drops facts older than 30 days and, with them, the
+      window and merged PRs; merged PRs older than 90 days go, and a
+      window starts at that age at most. A repo with stored facts stays.
+      Rows it deletes count, so the WAL is emptied after: pruned titles,
+      paths and CODEOWNERS text leave the file.
+    - A read runs the newer gap first. When a newer slice did not meet
+      the stored window and replaced it, the read takes the window as
+      stored now and reads its old part again; it says it is complete only
+      when the stored window covers what was asked.
+    - A path's kind has its own read time (`path_kinds.fetched_at_ms`).
+      Owners need it: only a path read as a file gets a rule.
 47. The PR's own change after a new base (schema step 47, NEX-247;
     founder decision 2026-10-27).
     - Only for a file the PR changed (`from_base` 0) of a `new_base`

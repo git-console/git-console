@@ -301,6 +301,31 @@ pub trait Provider {
         started_ms: i64,
     ) -> impl Future<Output = Result<crate::xray::CommitFiles>> + Send;
 
+    /// What `:xray path` reads besides the merged PRs (NEX-234): the
+    /// repo, its default branch, what `path` is on it, and the CODEOWNERS
+    /// file that applies with the errors GitHub reports in it.
+    fn path_facts(
+        &self,
+        _full_name: &str,
+        _path: &str,
+    ) -> impl Future<Output = Result<crate::xray::path::Facts>> + Send {
+        async { Err(crate::Error::NotImplemented("xray path")) }
+    }
+
+    /// One search page of PRs merged into `branch` from `from_ms` to
+    /// `to_ms`, each with its first files and reviews (NEX-234).
+    /// `after`: the cursor of the page before.
+    fn merged_with_files(
+        &self,
+        _full_name: &str,
+        _branch: &str,
+        _from_ms: i64,
+        _to_ms: i64,
+        _after: Option<String>,
+    ) -> impl Future<Output = Result<crate::xray::path::MergedPage>> + Send {
+        async { Err(crate::Error::NotImplemented("xray path")) }
+    }
+
     /// What a write on this PR depends on, read just before it (NEX-37).
     /// `login`: a person to ask for a review; the people the repo can
     /// assign are then searched for it, not only the first page (NEX-167).
@@ -620,6 +645,26 @@ impl<P: Provider> Provider for Guarded<P> {
         started_ms: i64,
     ) -> impl Future<Output = Result<crate::xray::CommitFiles>> + Send {
         self.inner.commit_files(full_name, oid, started_ms)
+    }
+
+    fn path_facts(
+        &self,
+        full_name: &str,
+        path: &str,
+    ) -> impl Future<Output = Result<crate::xray::path::Facts>> + Send {
+        self.inner.path_facts(full_name, path)
+    }
+
+    fn merged_with_files(
+        &self,
+        full_name: &str,
+        branch: &str,
+        from_ms: i64,
+        to_ms: i64,
+        after: Option<String>,
+    ) -> impl Future<Output = Result<crate::xray::path::MergedPage>> + Send {
+        self.inner
+            .merged_with_files(full_name, branch, from_ms, to_ms, after)
     }
 
     fn write_context(

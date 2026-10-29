@@ -251,6 +251,18 @@ pub enum Update {
     /// The overlap map of my world's open PRs (NEX-173).
     Overlap(std::sync::Arc<crate::overlap::Map>),
     OverlapFailed(String),
+    /// `:xray path` (NEX-234): the path as stored now. `reading`: a read
+    /// from the host runs now.
+    XrayPath {
+        view: std::sync::Arc<crate::xray::path::View>,
+        reading: bool,
+    },
+    /// Reading the path failed, from the cache or the host. What is
+    /// stored stays.
+    XrayPathFailed {
+        ask: crate::xray::path::Ask,
+        message: String,
+    },
     /// New events, landed commits or runs arrived: an open activity or
     /// landed view may read again.
     EventsChanged,
@@ -515,6 +527,8 @@ impl Update {
             Self::CiBoardFailed(_) => "CiBoardFailed",
             Self::Overlap(_) => "Overlap",
             Self::OverlapFailed(_) => "OverlapFailed",
+            Self::XrayPath { .. } => "XrayPath",
+            Self::XrayPathFailed { .. } => "XrayPathFailed",
             Self::EventsChanged => "EventsChanged",
             Self::Diff { .. } => "Diff",
             Self::DiffFailed { .. } => "DiffFailed",
@@ -649,6 +663,15 @@ pub enum Command {
     /// The overlap map from the cache, of every repo or one `owner/name`
     /// (NEX-173). Answered with `Overlap` or `OverlapFailed`.
     Overlap(Option<String>),
+    /// `:xray path` (NEX-234): send the path as stored, then read it from
+    /// the host in the user lane when it is not read, older than
+    /// `xray::path::FRESH_MS`, or `refresh` (`r`) asks. One read at a
+    /// time; one for another path replaces it. Answered with `XrayPath`
+    /// or `XrayPathFailed`.
+    XrayPath {
+        ask: crate::xray::path::Ask,
+        refresh: bool,
+    },
     /// Show a PR's diff: the stored one at once, then a fetch if it is not
     /// for the PR's current head. Answered with `Diff` or `DiffFailed`.
     OpenDiff(PrId),
@@ -1337,6 +1360,12 @@ enum Done<P> {
     DiffAhead(PathBuf, Result<()>),
     /// A PR's commits read (NEX-33), and the cache it wrote to.
     XrayRead(PrId, PathBuf, Result<()>),
+    /// A path read (NEX-234), and the cache it wrote to.
+    PathRead(
+        crate::xray::path::Ask,
+        PathBuf,
+        Result<crate::xray::path::Outcome>,
+    ),
     /// One commit's files read (NEX-33), and the cache it wrote to.
     CommitFilesRead(PrId, String, PathBuf, Result<()>),
     /// A compare of two versions read (NEX-233): the PR, both heads, and
@@ -2873,6 +2902,110 @@ impl<P: Provider + Send + Sync> Session<P> {
                 );
                 self.send(Update::CiBoardFailed(e.to_string())).await
             }
+        }
+    }
+
+    /// `:xray path` (NEX-234): send the path as stored, and start a read
+    /// from the host when it is due and none runs for it (`running`).
+    /// Returns whether the front-end still listens, and the read.
+    async fn open_path<'a>(
+        &self,
+        ask: crate::xray::path::Ask,
+        refresh: bool,
+        running: bool,
+    ) -> (bool, Option<Pending<'a, P>>)
+    where
+        P: 'a,
+    {
+        let Some((cache, _)) = self.shown.clone() else {
+            let failed = Update::XrayPathFailed {
+                ask,
+                message: "no account yet".into(),
+            };
+            return (self.send(failed).await, None);
+        };
+        let view = match cache.xray_path(ask.clone(), (self.clock)()).await {
+            Ok(view) => view,
+            Err(e) => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "cannot read a path: {}",
+                    e.log_text()
+                );
+                let failed = Update::XrayPathFailed {
+                    ask,
+                    message: e.to_string(),
+                };
+                return (self.send(failed).await, None);
+            }
+        };
+        let start = !running && (refresh || view.wants_read());
+        let read = self.provider.clone().filter(|_| start).map(|provider| {
+            let clock = self.clock;
+            let path = cache.path().to_owned();
+            let ask = ask.clone();
+            let read: Pending<'a, P> = Box::pin(crate::provider::as_user(async move {
+                let result = crate::xray::path::read(&*provider, &cache, &ask, clock).await;
+                Done::PathRead(ask, path, result)
+            }));
+            read
+        });
+        let sent = self
+            .send(Update::XrayPath {
+                view: Arc::new(view),
+                reading: running || read.is_some(),
+            })
+            .await;
+        (sent, read)
+    }
+
+    /// A path read ended (NEX-234): send what is stored now, then why the
+    /// read failed. A read for another account's cache is dropped.
+    async fn path_done(
+        &self,
+        ask: crate::xray::path::Ask,
+        cache_path: PathBuf,
+        result: Result<crate::xray::path::Outcome>,
+    ) -> bool {
+        let Some((cache, _)) = self.shown.clone() else {
+            return true;
+        };
+        if cache.path() != cache_path {
+            return true;
+        }
+        match &result {
+            Ok(out) => tracing::info!(pages = out.pages, complete = out.complete, "path read"),
+            Err(e) => tracing::warn!(
+                code = e.code().as_str(),
+                "path read failed: {}",
+                e.log_text()
+            ),
+        }
+        let sent = match cache.xray_path(ask.clone(), (self.clock)()).await {
+            Ok(view) => {
+                self.send(Update::XrayPath {
+                    view: Arc::new(view),
+                    reading: false,
+                })
+                .await
+            }
+            Err(e) => {
+                self.send(Update::XrayPathFailed {
+                    ask: ask.clone(),
+                    message: e.to_string(),
+                })
+                .await
+            }
+        };
+        match result {
+            Err(e) if sent => {
+                self.send(Update::XrayPathFailed {
+                    ask,
+                    message: e.to_string(),
+                })
+                .await
+            }
+            _ => sent,
         }
     }
 
@@ -5004,6 +5137,9 @@ pub async fn run<P, C, F>(
     let mut version_pending: Option<Pending<'_, P>> = None;
     let mut version_colour_pending: Option<Pending<'_, P>> = None;
     let mut log_pending: Option<Pending<'_, P>> = None;
+    // `:xray path` (NEX-234): one read at a time, and the path it is for.
+    let mut path_pending: Option<Pending<'_, P>> = None;
+    let mut path_for: Option<crate::xray::path::Ask> = None;
     let mut context_pending: Option<Pending<'_, P>> = None;
     let mut search_pending: Option<Pending<'_, P>> = None;
     // One `:next` sync at a time (NEX-64).
@@ -5294,6 +5430,15 @@ pub async fn run<P, C, F>(
                 }
                 Some(Command::CiBoard) => s.ci_board().await,
                 Some(Command::Overlap(repo)) => s.overlap(repo).await,
+                Some(Command::XrayPath { ask, refresh }) => {
+                    let running = path_for.as_ref() == Some(&ask);
+                    let (sent, read) = s.open_path(ask.clone(), refresh, running).await;
+                    if let Some(read) = read {
+                        path_pending = Some(read);
+                        path_for = Some(ask);
+                    }
+                    sent
+                }
                 Some(Command::SyncEvents) => {
                     // A rate limit holds `r` too: the next sync waits for
                     // it. One stored by another process stops the sync
@@ -5561,6 +5706,7 @@ pub async fn run<P, C, F>(
                     | Done::Diffed(..)
                     | Done::DiffAhead(..)
                     | Done::XrayRead(..)
+                    | Done::PathRead(..)
                     | Done::CommitFilesRead(..)
                     | Done::Compared(..)
                     | Done::Counted(..)
@@ -5643,6 +5789,14 @@ pub async fn run<P, C, F>(
                 match done {
                     Done::Searched(seq, cache, found) => s.searched(seq, cache, found).await,
                     _ => unreachable!("only searches run here"),
+                }
+            },
+            done = async { path_pending.as_mut().expect("guarded").await }, if path_pending.is_some() => {
+                path_pending = None;
+                path_for = None;
+                match done {
+                    Done::PathRead(ask, cache, result) => s.path_done(ask, cache, result).await,
+                    _ => unreachable!("only path reads run here"),
                 }
             },
             done = async { log_pending.as_mut().expect("guarded").await }, if log_pending.is_some() => {

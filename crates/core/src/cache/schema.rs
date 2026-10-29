@@ -1381,6 +1381,75 @@ BEGIN
   SELECT RAISE(ABORT, 'a compared file does not fit its compare');
 END;
 "#,
+    // Step 48 (NEX-234): `:xray path`. PRs merged into a repo's default
+    // branch, from GitHub's search, with their first 100 files and each
+    // reviewer's last review: a merged PR's files never change. A window
+    // per repo says which merge times are stored whole, for one branch;
+    // a new default branch drops both. Authors and reviewers keep their
+    // kind as GitHub types the account (NEX-237; NULL, `null`: not
+    // known). `path_facts`: the repo's default
+    // branch and the CODEOWNERS file that applies, as one read found it
+    // (`none`: no file in the three places; `too_large`, `binary`: a file
+    // ngt cannot read), with the lines GitHub reports errors on (NULL:
+    // no list). `path_kinds`: what a path is on the default branch.
+    r#"
+CREATE TABLE merged_windows (
+  repo_db_id    INTEGER PRIMARY KEY REFERENCES repos ON DELETE CASCADE,
+  branch        TEXT NOT NULL CHECK (branch <> ''),
+  from_ms       INTEGER NOT NULL,
+  to_ms         INTEGER NOT NULL CHECK (to_ms >= from_ms),
+  fetched_at_ms INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE merged_prs (
+  repo_db_id    INTEGER NOT NULL REFERENCES repos ON DELETE CASCADE,
+  number        INTEGER NOT NULL CHECK (number > 0),
+  branch        TEXT NOT NULL CHECK (branch <> ''),
+  title         TEXT NOT NULL,
+  author_login  TEXT CHECK (author_login <> ''),
+  author_kind   TEXT
+                CHECK (author_kind IS NULL OR (author_kind IN ('user', 'bot') AND author_login IS NOT NULL)),
+  merged_at_ms  INTEGER NOT NULL,
+  merge_oid     TEXT CHECK (merge_oid IS NULL
+                  OR (length(merge_oid) IN (40, 64) AND merge_oid NOT GLOB '*[^0-9a-f]*')),
+  listed        INTEGER NOT NULL CHECK (listed BETWEEN 0 AND 100),
+  total         INTEGER NOT NULL CHECK (total >= listed),
+  reviews_json  TEXT NOT NULL
+                CHECK (json_valid(reviews_json) AND json_type(reviews_json) = 'array'),
+  reviews_total INTEGER NOT NULL CHECK (reviews_total >= json_array_length(reviews_json)),
+  fetched_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (repo_db_id, number)
+) STRICT;
+CREATE INDEX merged_prs_time ON merged_prs (repo_db_id, merged_at_ms);
+
+CREATE TABLE merged_pr_files (
+  repo_db_id INTEGER NOT NULL,
+  number     INTEGER NOT NULL,
+  path       TEXT NOT NULL CHECK (path <> ''),
+  PRIMARY KEY (repo_db_id, number, path),
+  FOREIGN KEY (repo_db_id, number) REFERENCES merged_prs (repo_db_id, number) ON DELETE CASCADE
+) STRICT, WITHOUT ROWID;
+CREATE INDEX merged_pr_files_path ON merged_pr_files (repo_db_id, path);
+
+CREATE TABLE path_facts (
+  repo_db_id    INTEGER PRIMARY KEY REFERENCES repos ON DELETE CASCADE,
+  branch        TEXT CHECK (branch <> ''),
+  owners        TEXT NOT NULL CHECK (owners IN ('none', 'text', 'too_large', 'binary')),
+  owners_place  TEXT CHECK ((owners = 'none') = (owners_place IS NULL)),
+  owners_text   TEXT CHECK ((owners = 'text') = (owners_text IS NOT NULL)),
+  owner_errors  TEXT CHECK (owner_errors IS NULL OR (owners = 'text' AND json_valid(owner_errors)
+                                                     AND json_type(owner_errors) = 'array')),
+  fetched_at_ms INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE path_kinds (
+  repo_db_id    INTEGER NOT NULL REFERENCES path_facts ON DELETE CASCADE,
+  path          TEXT NOT NULL CHECK (path <> ''),
+  kind          TEXT NOT NULL CHECK (kind IN ('file', 'folder', 'missing', 'other')),
+  fetched_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (repo_db_id, path)
+) STRICT, WITHOUT ROWID;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

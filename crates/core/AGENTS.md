@@ -384,3 +384,5 @@ actionable.
   chars (emoji sequences, Persian) and the three subdivision flags.
   `clean` alone would refuse 👩‍💻: it makes the joiner a space. `clean`
   itself still keeps VS1–16 in host text (NEX-240).
+
+- `:xray path` (NEX-234): merged PRs are read in merge-time slices. GitHub search caps a query at 1,000 results, so large windows are split and each complete slice is stored. A path view uses `view_key` and opens as a top-level view; `T` and co-change Enter push it so Back returns to its source.

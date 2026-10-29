@@ -215,6 +215,20 @@ pub async fn source(
                     .await?;
                 tracing::info!("PR detail and commits read for a command");
             }
+            ngt_cli::Fetch::XrayPath(ask) => {
+                let out = ngt_core::agent::read_xray_path(
+                    &c.provider,
+                    &c.cache,
+                    ask,
+                    ngt_core::time::now_ms,
+                )
+                .await?;
+                tracing::info!(
+                    pages = out.pages,
+                    complete = out.complete,
+                    "path facts and merged PRs read for a command"
+                );
+            }
             ngt_cli::Fetch::Pr(target) => {
                 ngt_core::agent::fetch_pr(&c.provider, &c.cache, target, ngt_core::time::now_ms)
                     .await?;

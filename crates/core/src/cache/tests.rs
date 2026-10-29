@@ -25,12 +25,15 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes steps 47, 46 and 45, as a cache from an older release holds
-/// them. Step 47 (NEX-247): no counts of the PR's own change. Step 46
-/// (NEX-244): commit files with counts always (0 for none), and compared
-/// files without `not_utf8`. Step 45 (NEX-237): `author_is_bot` flags and
+/// Undoes steps 48 to 45, as a cache from an older release holds them.
+/// Step 48 (NEX-234): merged PRs with their files, and path facts. Step
+/// 47 (NEX-247): no counts of the PR's own change. Step 46 (NEX-244):
+/// commit files with counts always (0 for none), and compared files
+/// without `not_utf8`. Step 45 (NEX-237): `author_is_bot` flags and
 /// `bot` in stored reviews and comments.
-const UNDO_46: &str = "
+const UNDO_48: &str = "
+DROP TABLE path_kinds; DROP TABLE path_facts; DROP TABLE merged_pr_files;
+DROP TABLE merged_prs; DROP TABLE merged_windows;
 DROP TRIGGER version_compare_files_fit_insert;
 DROP TRIGGER version_compare_files_fit_update;
 ALTER TABLE version_compares DROP COLUMN own_complete;
@@ -2886,7 +2889,7 @@ async fn unreached_events_are_mapped_again_after_the_upgrade() {
         .to_owned();
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_46).unwrap();
+    conn.execute_batch(UNDO_48).unwrap();
     conn.execute_batch(&format!(
         "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
            VALUES (7, 'R_7', 'o/r', 0, 1);
@@ -2982,7 +2985,7 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
     wait_until_closed(&path);
     // Undo steps 46 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_46).unwrap();
+    conn.execute_batch(UNDO_48).unwrap();
     conn.execute_batch(
         "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -3232,7 +3235,7 @@ async fn step_45_keeps_who_wrote_each_row() {
     };
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_46).unwrap();
+    conn.execute_batch(UNDO_48).unwrap();
     let flags: Vec<(i64, bool)> = conn
         .prepare("SELECT number, author_is_bot FROM pull_requests ORDER BY number")
         .unwrap()
@@ -8486,7 +8489,7 @@ mod xray {
         drop(cache);
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_46).unwrap();
+        conn.execute_batch(UNDO_48).unwrap();
         conn.execute_batch(
             "UPDATE commit_files SET additions = 0, deletions = 0 WHERE path <> 'lib.rs';
              UPDATE commit_files SET status = 'renamed' WHERE path = 'moved.rs';
@@ -8651,7 +8654,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_46).unwrap();
+        conn.execute_batch(UNDO_48).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -8872,7 +8875,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_46).unwrap();
+        conn.execute_batch(UNDO_48).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -9325,6 +9328,250 @@ mod xray {
             ] {
                 conn.execute_batch(&good).unwrap();
             }
+        }
+    }
+}
+
+/// NEX-234: merged PRs come in slices read whole. A slice that meets the
+/// window grows it; one that does not leaves the newer window; a read
+/// older than a stored PR changes nothing; a slice of another branch is
+/// dropped; a new default branch drops the old branch's PRs; the daily
+/// prune keeps merged PRs as far back as a window may reach. The schema
+/// refuses a list longer than the search reads.
+#[tokio::test]
+async fn merged_slices_grow_one_window_and_old_reads_change_nothing() {
+    use crate::xray::path::{Facts, MergedPr, OwnersFile, PathKind, Slice};
+    let dir = Dir::new("xray-path-window");
+    let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let facts = |branch: &str| Facts {
+        repo: write::RepoRecord {
+            db_id: 7,
+            node_id: "R_7".into(),
+            full_name: "o/r".into(),
+            is_private: false,
+        },
+        branch: Some(branch.into()),
+        kind: PathKind::File,
+        owners: OwnersFile::None,
+        owner_errors: None,
+    };
+    let day = 86_400_000;
+    let now = 200 * day;
+    assert!(
+        c.record_path_facts("a.rs".into(), facts("main"), now)
+            .await
+            .unwrap()
+    );
+    let pr = |title: &str| MergedPr {
+        number: 1,
+        title: title.into(),
+        author: Some("lena".into()),
+        author_kind: ngt_proto::AuthorKind::User,
+        merged_at_ms: now - 5 * day,
+        merge_oid: None,
+        files: vec!["a.rs".into(), "b.rs".into()],
+        files_total: 2,
+        reviews: Vec::new(),
+        reviews_total: 0,
+    };
+    let slice = |branch: &str, from: i64, to: i64, prs: Vec<MergedPr>, at: i64| Slice {
+        branch: branch.into(),
+        from_ms: from,
+        to_ms: to,
+        prs,
+        fetched_at_ms: at,
+    };
+    let window = || async {
+        c.merged_window(7, "main".into())
+            .await
+            .unwrap()
+            .map(|w| (w.from_ms, w.to_ms))
+    };
+    assert!(
+        c.record_merged_slice(7, slice("main", now - 10 * day, now, vec![pr("new")], now))
+            .await
+            .unwrap()
+    );
+    assert_eq!(window().await, Some((now - 10 * day, now)));
+    // Older and apart: the newer window stays.
+    c.record_merged_slice(
+        7,
+        slice("main", now - 30 * day, now - 20 * day, vec![], now),
+    )
+    .await
+    .unwrap();
+    assert_eq!(window().await, Some((now - 10 * day, now)));
+    // Meets it: it grows.
+    c.record_merged_slice(
+        7,
+        slice("main", now - 20 * day, now - 10 * day, vec![], now),
+    )
+    .await
+    .unwrap();
+    assert_eq!(window().await, Some((now - 20 * day, now)));
+    // A read that started before the stored row changes nothing.
+    c.record_merged_slice(7, slice("main", now - day, now, vec![pr("old")], now - 1))
+        .await
+        .unwrap();
+    let title = || async {
+        c.call(|conn| {
+            conn.query_row("SELECT title FROM merged_prs WHERE number = 1", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .optional()
+            .map_err(|e| Error::cache("t", e))
+        })
+        .await
+        .unwrap()
+    };
+    assert_eq!(title().await.as_deref(), Some("new"));
+    // Another branch than the facts': dropped.
+    assert!(
+        !c.record_merged_slice(7, slice("dev", now - day, now, vec![pr("dev")], now + 1))
+            .await
+            .unwrap()
+    );
+    assert_eq!(title().await.as_deref(), Some("new"));
+    // The schema refuses more files than the search reads.
+    let refused = c
+        .call(move |conn| {
+            conn.execute(
+                "INSERT INTO merged_prs (repo_db_id, number, branch, title, merged_at_ms, listed,
+                   total, reviews_json, reviews_total, fetched_at_ms)
+                 VALUES (7, 2, 'main', 't', 1, 101, 101, '[]', 0, 1)",
+                [],
+            )
+            .map_err(|e| Error::cache("t", e))
+        })
+        .await;
+    assert!(refused.is_err());
+    // The daily prune keeps what a window may reach (90 days).
+    c.prune(now, vec!["s".into()]).await.unwrap();
+    assert_eq!(title().await.as_deref(), Some("new"));
+    assert_eq!(window().await, Some((now - 20 * day, now)));
+    // Facts read with another path: `a.rs` keeps its own kind's time.
+    assert!(
+        c.record_path_facts("b.rs".into(), facts("main"), now + 1)
+            .await
+            .unwrap()
+    );
+    let ask = crate::xray::path::Ask::new("o/r", "a.rs", None).unwrap();
+    let view = c.xray_path(ask, now + 1).await.unwrap();
+    assert_eq!(view.kind, Some((PathKind::File, now)));
+    assert_eq!(view.owners_at_ms, Some(now + 1));
+    // A new default branch: the old branch's PRs and window go.
+    assert!(
+        c.record_path_facts("a.rs".into(), facts("trunk"), now + 2)
+            .await
+            .unwrap()
+    );
+    assert_eq!(title().await, None);
+    assert_eq!(window().await, None);
+}
+
+/// NEX-234: the prune keeps merged PRs only as far back as a window may
+/// reach (90 days), and a repo's facts for 30 days: older facts take the
+/// window and its merged PRs with them. Pruned titles, paths and the
+/// CODEOWNERS text leave the file and the WAL, by the manual and the
+/// daily prune.
+#[tokio::test]
+async fn pruned_path_data_leaves_the_file() {
+    use crate::xray::path::{Facts, MergedPr, OwnersFile, PathKind, Slice};
+    for daily in [false, true] {
+        let dir = Dir::new(if daily {
+            "xray-path-prune-daily"
+        } else {
+            "xray-path-prune"
+        });
+        let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let day = 86_400_000;
+        let t0 = 400 * day;
+        let facts = Facts {
+            repo: write::RepoRecord {
+                db_id: 7,
+                node_id: "R_7".into(),
+                full_name: "o/r".into(),
+                is_private: true,
+            },
+            branch: Some("main".into()),
+            kind: PathKind::File,
+            owners: OwnersFile::Text {
+                place: ".github/CODEOWNERS".into(),
+                text: "* @qpzmownerword\n".into(),
+            },
+            owner_errors: Some(vec![]),
+        };
+        c.record_path_facts("a.rs".into(), facts, t0).await.unwrap();
+        let pr = |number: u64, ago: i64, title: &str, path: &str| MergedPr {
+            number,
+            title: title.into(),
+            author: Some("lena".into()),
+            author_kind: ngt_proto::AuthorKind::User,
+            merged_at_ms: t0 - ago * day,
+            merge_oid: None,
+            files: vec!["a.rs".into(), path.into()],
+            files_total: 2,
+            reviews: Vec::new(),
+            reviews_total: 0,
+        };
+        c.record_merged_slice(
+            7,
+            Slice {
+                branch: "main".into(),
+                from_ms: t0 - 120 * day,
+                to_ms: t0,
+                prs: vec![
+                    pr(1, 100, "zqxoldtitleword", "zqxoldpathword.rs"),
+                    pr(2, 10, "wvbnewtitleword", "wvbnewpathword.rs"),
+                ],
+                fetched_at_ms: t0,
+            },
+        )
+        .await
+        .unwrap();
+        let prune = |at: i64| {
+            let c = &c;
+            async move {
+                if daily {
+                    c.prune_if_due(at, vec!["s".into()]).await.unwrap();
+                } else {
+                    c.prune(at, vec!["s".into()]).await.unwrap();
+                }
+            }
+        };
+        let numbers = || async {
+            c.call(|conn| {
+                conn.prepare("SELECT number FROM merged_prs ORDER BY number")
+                    .and_then(|mut s| {
+                        s.query_map([], |r| r.get::<_, i64>(0))?
+                            .collect::<rusqlite::Result<Vec<i64>>>()
+                    })
+                    .map_err(|e| Error::cache("t", e))
+            })
+            .await
+            .unwrap()
+        };
+        let before = file_bytes(&c);
+        for word in ["zqxoldtitleword", "zqxoldpathword", "qpzmownerword"] {
+            assert!(holds(&before, word), "the test sees `{word}`");
+        }
+        // Over 90 days: PR 1 goes; the window starts 90 days back.
+        prune(t0 + day).await;
+        assert_eq!(numbers().await, [2]);
+        let w = c.merged_window(7, "main".into()).await.unwrap().unwrap();
+        assert_eq!(w.from_ms, t0 + day - 90 * day);
+        let after = file_bytes(&c);
+        for word in ["zqxoldtitleword", "zqxoldpathword"] {
+            assert!(!holds(&after, word), "`{word}` is still in the file");
+        }
+        assert!(holds(&after, "wvbnewtitleword"));
+        // Facts over 30 days: the window and the merged PRs go too.
+        prune(t0 + 31 * day).await;
+        assert_eq!(numbers().await, Vec::<i64>::new());
+        assert_eq!(c.merged_window(7, "main".into()).await.unwrap(), None);
+        let after = file_bytes(&c);
+        for word in ["wvbnewtitleword", "wvbnewpathword", "qpzmownerword"] {
+            assert!(!holds(&after, word), "`{word}` is still in the file");
         }
     }
 }

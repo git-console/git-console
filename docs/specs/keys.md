@@ -84,6 +84,7 @@ each one.
 | `r` | versions compared | compares again from GitHub |
 | `r` | line diff of two versions | reads it again |
 | `r` | `:ci`, overlap | read again |
+| `r` | path | reads the path's facts and new merged PRs from GitHub |
 | `r` | doctor | run again |
 | `R` | PR | request a review |
 | `R` | checks | re-run failed jobs |
@@ -94,6 +95,8 @@ each one.
 | `t` | diff | file tree |
 | `t` | log | times |
 | `T` | PR | tree: commits, files, threads |
+| `T` | diff, x-ray | path: the file on top (diff), or the file or thread's file under the cursor (x-ray): open PRs, merges, owners, files that change with it |
+| `{` `}` | path | previous, next section |
 | `u` | diff | next unviewed file |
 | `v` | PR, diff | approve |
 | `w` | diff | wrap or cut long lines |

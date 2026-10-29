@@ -30,6 +30,7 @@ pub mod search;
 pub mod status;
 pub(crate) mod text;
 pub mod xray;
+pub mod xray_path;
 
 use crossterm::event::KeyEvent;
 use ratatui::Frame;

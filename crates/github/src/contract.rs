@@ -277,6 +277,33 @@ fn cases() -> Vec<Case> {
                 json!({ "id": CLI_REPO, "branch": "trunk", "after": null }),
             ),
         },
+        // NEX-234: a path's facts (CODEOWNERS with a team and globs; a
+        // repo without one, and a folder), and merged PRs with their
+        // files in a past window.
+        Case {
+            fixtures: &["path_facts_cli.json"],
+            replay: Replay::Graphql(
+                crate::paths::FACTS.into(),
+                json!({ "owner": "cli", "name": "cli", "path": "HEAD:pkg/cmd/pr/list/list.go" }),
+            ),
+        },
+        Case {
+            fixtures: &["path_facts_kubernetes.json"],
+            replay: Replay::Graphql(
+                crate::paths::FACTS.into(),
+                json!({ "owner": "kubernetes", "name": "kubernetes", "path": "HEAD:pkg/kubelet" }),
+            ),
+        },
+        Case {
+            fixtures: &["merged_files_cli.json"],
+            replay: Replay::Graphql(
+                crate::paths::MERGED_FILES.into(),
+                json!({
+                    "q": "repo:cli/cli is:pr is:merged base:trunk merged:2026-10-20T00:00:00Z..2026-10-22T00:00:00Z",
+                    "after": null,
+                }),
+            ),
+        },
         // NEX-156: the viewer's Viewed marks of a PR's files.
         Case {
             fixtures: &["viewed_cli_14578.json"],

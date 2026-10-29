@@ -1892,6 +1892,209 @@ pub struct ContextEnd {
     pub next: Option<String>,
 }
 
+// `ngt xray path` (NEX-234)
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum XrayPathRecord {
+    Meta(XrayPathMeta),
+    Section(XrayPathSection),
+    OpenPr(Box<XrayPathOpenPr>),
+    OpenNotKnown(XrayPathNotKnown),
+    MergedPr(Box<XrayPathMergedPr>),
+    Owners(XrayPathOwners),
+    Hand(XrayPathHand),
+    CoChange(XrayPathCoChange),
+    End(OneEnd),
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct XrayPathMeta {
+    pub schema: u32,
+    pub command: &'static str,
+    pub account: String,
+    pub read_at_ms: i64,
+    /// `owner/name` and the path, as asked (normalized).
+    pub repo: String,
+    pub path: String,
+    /// The window of merge times: how far back, and its start.
+    pub since_ms: i64,
+    pub from_ms: i64,
+    /// What the path is on the default branch: `file`, `folder`,
+    /// `missing` (deleted, renamed or never there) or `other` (a
+    /// submodule); `unknown` when not read for this path.
+    pub path_kind: OrUnknown<&'static str>,
+    pub path_kind_read_at_ms: Option<i64>,
+    /// The default branch as last read; `null`: not read, or none.
+    pub branch: Option<String>,
+    /// Always `false`: a file under an old name is another path.
+    pub renames_followed: bool,
+    pub untrusted_fields: Untrusted,
+    pub trust: Trust,
+}
+
+/// One section, before its rows: `open_prs`, `merged_prs`, `owners`,
+/// `recent_hands` or `co_change`.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct XrayPathSection {
+    pub name: &'static str,
+    /// `complete`, `partial`, `cut`, `unknown` or `not_read`.
+    pub state: &'static str,
+    /// When its data was read; `null`: not read.
+    pub read_at_ms: Option<i64>,
+    /// Why it is not complete, in a word; `null` when it is.
+    pub why: Option<&'static str>,
+    /// `--sync` would read what it lacks.
+    pub sync_needed: bool,
+    /// The rows of this section that follow.
+    pub rows: usize,
+    /// open_prs: the repo's open PRs in my sections that ngt looked at,
+    /// those whose files it does not know, and why the last file-list
+    /// read of a section failed.
+    pub looked_at: Option<usize>,
+    pub not_known: Option<usize>,
+    pub problems: Vec<String>,
+    /// merged_prs: the merge times stored whole (later than `from_ms`
+    /// when `partial`), and PRs whose cut file list does not name the
+    /// path.
+    pub covered_from_ms: Option<i64>,
+    pub covered_to_ms: Option<i64>,
+    pub cut: Option<usize>,
+    /// recent_hands: reviews left out (GitHub listed 20 per PR).
+    pub reviews_cut: Option<usize>,
+    /// co_change: merged PRs that count, PRs left out for their size,
+    /// files at or over the minimum before the row cap, and the limits.
+    pub base: Option<usize>,
+    pub left_out: Option<usize>,
+    pub total: Option<usize>,
+    pub min_prs: Option<usize>,
+    pub max_pr_files: Option<u64>,
+}
+
+/// An open PR whose stored file list holds the path.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct XrayPathOpenPr {
+    pub id: String,
+    pub number: u64,
+    pub title: String,
+    pub author: Option<String>,
+    pub author_kind: &'static str,
+    pub draft: bool,
+    /// As in `pr list`.
+    pub ci: OrUnknown<&'static str>,
+    pub review: OrUnknown<&'static str>,
+    pub mergeable: OrUnknown<String>,
+    /// Its files that are the path or under it.
+    pub paths: Vec<String>,
+    pub files_read_at_ms: i64,
+    pub updated_at_ms: i64,
+    pub trust: Trust,
+}
+
+/// An open PR whose files ngt does not know: it may touch the path.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct XrayPathNotKnown {
+    pub id: String,
+    pub number: u64,
+    pub title: String,
+    /// `not_read`, `cut` or `no_base`, as in `pr overlap`.
+    pub why: &'static str,
+    pub listed: Option<u64>,
+    pub total: Option<u64>,
+    pub trust: Trust,
+}
+
+/// A PR merged into the default branch that touched the path.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct XrayPathMergedPr {
+    /// `owner/name#N`.
+    pub pr: String,
+    pub number: u64,
+    pub title: String,
+    pub author: Option<String>,
+    /// As in `pr show` (NEX-237): `user`, `bot` or `unknown`.
+    pub author_kind: &'static str,
+    pub merged_at_ms: i64,
+    pub merge_oid: Option<String>,
+    /// Its files that are the path or under it.
+    pub paths: Vec<String>,
+    pub files_listed: usize,
+    pub files_total: u64,
+    /// Whether `ngt landed` holds its merge commit: CI on the branch,
+    /// reverts and release come from there. `false`: all three are
+    /// `unknown`.
+    pub landed: bool,
+    pub ci_on_branch: OrUnknown<&'static str>,
+    pub release: OrUnknown<Release>,
+    pub reverts: Option<OrUnknown<CommitLink>>,
+    pub reverted_by: Option<OrUnknown<CommitLink>>,
+    pub trust: Trust,
+}
+
+/// What CODEOWNERS says about the path.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct XrayPathOwners {
+    /// `rule`, `no_rule` (no owner), `no_file` (the repo has none),
+    /// `file_errors`, `errors_not_read`, `lines_not_read`, `unreadable`,
+    /// `folder`, `not_a_file` (not on the default branch now, or a
+    /// submodule) or `not_read` (also when the path's kind was not read).
+    pub verdict: &'static str,
+    /// The CODEOWNERS file that applies: `.github/CODEOWNERS`,
+    /// `CODEOWNERS` or `docs/CODEOWNERS`.
+    pub file: Option<&'static str>,
+    /// The rule that decides: its line, pattern and owners. No owners:
+    /// the rule leaves the path without one.
+    pub line: Option<usize>,
+    pub pattern: Option<String>,
+    pub owners: Vec<String>,
+    /// file_errors: the lines GitHub reports; lines_not_read: the lines
+    /// ngt cannot read as GitHub does.
+    pub lines: Vec<u64>,
+    /// unreadable: `too_large` or `binary`; not_a_file: `missing` or
+    /// `other`.
+    pub why: Option<&'static str>,
+    pub trust: Trust,
+}
+
+/// One person's hand in the merged PRs on the path: dated facts.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct XrayPathHand {
+    pub login: String,
+    /// How GitHub types the account (NEX-237): `user`, `bot` or
+    /// `unknown`.
+    pub kind: &'static str,
+    pub wrote: Vec<XrayPathWrote>,
+    pub reviewed: Vec<XrayPathReviewed>,
+    pub last_at_ms: i64,
+    pub trust: Trust,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct XrayPathWrote {
+    pub number: u64,
+    pub merged_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct XrayPathReviewed {
+    pub number: u64,
+    /// GitHub's state, verbatim: `APPROVED`, `CHANGES_REQUESTED`,
+    /// `COMMENTED` or `DISMISSED`.
+    pub state: String,
+    pub at_ms: Option<i64>,
+}
+
+/// A file that changed with the path: `count` of `of` merged PRs.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct XrayPathCoChange {
+    pub path: String,
+    pub count: usize,
+    pub of: usize,
+    /// The PRs that changed both, newest merge first.
+    pub prs: Vec<u64>,
+    pub trust: Trust,
+}
+
 /// A record as the printers take it: keys sorted.
 pub fn value(record: impl Serialize) -> serde_json::Value {
     serde_json::to_value(record).expect("records hold only strings, numbers and lists")
@@ -1912,6 +2115,7 @@ pub const COMMANDS: &[&str] = &[
     "pr threads",
     "agent-context",
     "xray pr",
+    "xray path",
     "ci rerun",
     "ci failures",
     "sync",
@@ -1977,6 +2181,7 @@ pub fn schema_of(command: &str) -> Option<schemars::Schema> {
         "pr overlap" => generator().into_root_schema_for::<OverlapRecord>(),
         "pr threads" => generator().into_root_schema_for::<ThreadsRecord>(),
         "xray pr" => generator().into_root_schema_for::<XrayRecord>(),
+        "xray path" => generator().into_root_schema_for::<XrayPathRecord>(),
         "ci rerun" => generator().into_root_schema_for::<RerunRecord>(),
         "ci failures" => generator().into_root_schema_for::<FailuresRecord>(),
         "watch pr" => generator().into_root_schema_for::<WatchRecord>(),

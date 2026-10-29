@@ -446,6 +446,254 @@ pub async fn xray(
     Ok(xray_human(meta, &rows, end, src.now_ms, &src.account))
 }
 
+/// `ngt xray path` (NEX-234): the records, or the four sections for
+/// people. Cache only; `--sync` read the host before.
+pub async fn xray_path(
+    ask: &ngt_core::xray::path::Ask,
+    out: OutputMode,
+    src: &Source,
+) -> Result<String> {
+    let view = src.cache.xray_path(ask.clone(), src.now_ms).await?;
+    let vis = src.cache.visibility().await?;
+    let records = agent::xray_path_records(&src.account, &view, &vis);
+    let (meta, end) = (&records[0], &records[records.len() - 1]);
+    let rows = records[1..records.len() - 1].to_vec();
+    if out != OutputMode::Human {
+        return Ok(render(out, meta.clone(), rows, end.clone(), None));
+    }
+    Ok(xray_path_human(meta, &rows, src.now_ms))
+}
+
+/// `xray path` for people: each section's heading with its state and
+/// age, then its rows. Values are cleaned already.
+fn xray_path_human(meta: &Value, rows: &[Value], now_ms: i64) -> String {
+    let ago = |v: &Value| v.as_i64().map(|at| ngt_core::time::ago(now_ms, at));
+    let s = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    let branch = meta["branch"].as_str().unwrap_or("the default branch");
+    let kind = match meta["path_kind"].as_str() {
+        Some("file") => format!("a file on {branch}"),
+        Some("folder") => format!("a folder on {branch}"),
+        Some("missing") => format!("not on {branch} now (deleted or renamed?)"),
+        Some("other") => format!("a submodule or link on {branch}"),
+        _ => "not read on the default branch".to_owned(),
+    };
+    let mut lines = vec![format!(
+        "{} {} · {kind} · renames not followed",
+        s(&meta["repo"]),
+        s(&meta["path"])
+    )];
+    let state_note = |r: &Value| -> String {
+        let read = ago(&r["read_at_ms"]).map_or(String::new(), |a| format!(" · read {a}"));
+        let state = match r["state"].as_str().unwrap_or_default() {
+            "complete" => String::new(),
+            "not_read" => " · not read: run with --sync".to_owned(),
+            "partial" if r["name"] == "open_prs" => " · some files not known".to_owned(),
+            "partial" => format!(
+                " · whole only from {}: run with --sync",
+                ago(&r["covered_from_ms"]).unwrap_or_default()
+            ),
+            "cut" => format!(
+                " · {} PRs with more than 100 files may touch it too",
+                r["cut"]
+            ),
+            _ => format!(" · unknown ({})", s(&r["why"]).replace('_', " ")),
+        };
+        format!("{read}{state}")
+    };
+    let since = ngt_core::xray::path::since_text(meta["since_ms"].as_i64().unwrap_or_default());
+    for r in rows {
+        match r["type"].as_str().unwrap_or_default() {
+            "section" => {
+                lines.push(String::new());
+                lines.push(match r["name"].as_str().unwrap_or_default() {
+                    "open_prs" => format!(
+                        "Open PRs on it: {} of {} open PRs in your sections and `next`'s searches{}",
+                        r["rows"].as_u64().unwrap_or(0) - r["not_known"].as_u64().unwrap_or(0),
+                        r["looked_at"],
+                        state_note(r)
+                    ),
+                    "merged_prs" => format!(
+                        "Merged PRs on it, last {since}: {}{}",
+                        r["rows"],
+                        state_note(r)
+                    ),
+                    "owners" => format!("Owners (CODEOWNERS){}", state_note(r)),
+                    "recent_hands" => format!(
+                        "Recent hands: who wrote and reviewed those merged PRs{}",
+                        if r["reviews_cut"].as_u64().unwrap_or(0) > 0 {
+                            format!(" ({} reviews not listed)", r["reviews_cut"])
+                        } else {
+                            String::new()
+                        }
+                    ),
+                    _ => format!(
+                        "Files that change with it: of {} merged PRs with at most {} files, from {} PRs on{}{}",
+                        r["base"],
+                        r["max_pr_files"],
+                        r["min_prs"],
+                        match r["left_out"].as_u64() {
+                            Some(n) if n > 0 => format!(" ({n} larger PRs left out)"),
+                            _ => String::new(),
+                        },
+                        match (r["total"].as_u64(), r["rows"].as_u64()) {
+                            (Some(t), Some(n)) if t > n => format!(" · {} of {t} files shown", n),
+                            _ => String::new(),
+                        }
+                    ),
+                });
+            }
+            "open_pr" => {
+                let review = s(&r["review"]).replace('_', " ");
+                let conflict = if r["mergeable"] == "CONFLICTING" {
+                    " · conflicts with base"
+                } else {
+                    ""
+                };
+                lines.push(format!(
+                    "  #{} {} · {} · CI {} · review {review}{conflict}",
+                    r["number"],
+                    s(&r["title"]),
+                    r["author"].as_str().unwrap_or("ghost"),
+                    s(&r["ci"]),
+                ));
+            }
+            "open_not_known" => lines.push(format!(
+                "  #{} {} · files not known ({}): it may touch the path",
+                r["number"],
+                s(&r["title"]),
+                s(&r["why"]).replace('_', " ")
+            )),
+            "merged_pr" => {
+                let mut parts = vec![
+                    format!("#{} {}", r["number"], s(&r["title"])),
+                    match (r["author"].as_str(), r["author_kind"].as_str()) {
+                        (Some(a), Some("bot")) => format!("{a} (bot)"),
+                        (Some(a), _) => a.to_owned(),
+                        (None, _) => "ghost".to_owned(),
+                    },
+                    format!("merged {}", ago(&r["merged_at_ms"]).unwrap_or_default()),
+                ];
+                if r["landed"] == true {
+                    parts.push(format!(
+                        "CI on {branch} {}",
+                        s(&r["ci_on_branch"]).replace('_', " ")
+                    ));
+                    match &r["release"] {
+                        Value::String(w) => parts.push(w.replace('_', " ")),
+                        Value::Object(o) => parts.push(format!(
+                            "in {}",
+                            o.get("tag").and_then(Value::as_str).unwrap_or_default()
+                        )),
+                        _ => {}
+                    }
+                    if let Some(oid) = r["reverted_by"]["oid"].as_str() {
+                        parts.push(format!("reverted by {}", &oid[..oid.len().min(7)]));
+                    }
+                } else {
+                    parts.push("CI, reverts and release not known (not in `ngt landed`)".into());
+                }
+                lines.push(format!("  {}", parts.join(" · ")));
+            }
+            "owners" => lines.push(match r["verdict"].as_str().unwrap_or_default() {
+                "rule" => {
+                    let owners: Vec<String> = r["owners"]
+                        .as_array()
+                        .map_or(&[][..], Vec::as_slice)
+                        .iter()
+                        .map(s)
+                        .collect();
+                    format!(
+                        "  {} line {}: {} → {}",
+                        s(&r["file"]),
+                        r["line"],
+                        s(&r["pattern"]),
+                        if owners.is_empty() {
+                            "no owner (the rule leaves it without one)".to_owned()
+                        } else {
+                            owners.join(" ")
+                        }
+                    )
+                }
+                "no_rule" => format!("  no owner: no rule in {} matches", s(&r["file"])),
+                "no_file" => "  no owner: the repo has no CODEOWNERS file".to_owned(),
+                "file_errors" => format!(
+                    "  unknown: GitHub reports errors in {} (lines {})",
+                    s(&r["file"]),
+                    r["lines"]
+                ),
+                "errors_not_read" => {
+                    format!("  unknown: GitHub gave no error list for {}", s(&r["file"]))
+                }
+                "lines_not_read" => format!(
+                    "  unknown: ngt cannot read lines {} of {} as GitHub does",
+                    r["lines"],
+                    s(&r["file"])
+                ),
+                "unreadable" => format!(
+                    "  unknown: {} is {}",
+                    s(&r["file"]),
+                    s(&r["why"]).replace('_', " ")
+                ),
+                "folder" => "  rules apply to files: give a file to see its owners".to_owned(),
+                "not_a_file" if r["why"] == "missing" => {
+                    "  unknown: the path is not on the default branch now".to_owned()
+                }
+                "not_a_file" => "  unknown: the path is a submodule or a link".to_owned(),
+                _ => "  not read: run with --sync".to_owned(),
+            }),
+            "hand" => {
+                let mut parts = Vec::new();
+                let wrote: Vec<String> = r["wrote"]
+                    .as_array()
+                    .map_or(&[][..], Vec::as_slice)
+                    .iter()
+                    .map(|w| {
+                        format!(
+                            "#{} ({})",
+                            w["number"],
+                            ago(&w["merged_at_ms"]).unwrap_or_default()
+                        )
+                    })
+                    .collect();
+                if !wrote.is_empty() {
+                    parts.push(format!("wrote {}", wrote.join(", ")));
+                }
+                let reviewed: Vec<String> = r["reviewed"]
+                    .as_array()
+                    .map_or(&[][..], Vec::as_slice)
+                    .iter()
+                    .map(|w| {
+                        format!(
+                            "#{} {}{}",
+                            w["number"],
+                            s(&w["state"]).to_ascii_lowercase().replace('_', " "),
+                            ago(&w["at_ms"]).map_or(String::new(), |a| format!(" ({a})"))
+                        )
+                    })
+                    .collect();
+                if !reviewed.is_empty() {
+                    parts.push(format!("reviewed {}", reviewed.join(", ")));
+                }
+                let bot = if r["kind"] == "bot" { " (bot)" } else { "" };
+                lines.push(format!("  {}{bot}: {}", s(&r["login"]), parts.join("; ")));
+            }
+            "co_change" => lines.push(format!(
+                "  {:>3} of {:<3} {}",
+                r["count"].as_u64().unwrap_or(0),
+                r["of"].as_u64().unwrap_or(0),
+                s(&r["path"])
+            )),
+            _ => {}
+        }
+    }
+    lines.push(String::new());
+    lines.push(format!(
+        "from the cache · {}",
+        meta["account"].as_str().unwrap_or_default()
+    ));
+    lines.join("\n")
+}
+
 /// One `version` record of `xray pr` for people (NEX-233), in the TUI's
 /// words.
 fn version_human(r: &Value, now_ms: i64) -> String {

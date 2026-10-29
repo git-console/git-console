@@ -1972,6 +1972,298 @@ pub async fn read_xray<P: crate::provider::Provider>(
     Ok(())
 }
 
+// `ngt xray path` (NEX-234): a path's open PRs, merged PRs, owners and
+// files that change with it.
+
+/// Fields of an `xray path` record that hold host text. The path is the
+/// user's, but `T` takes it from a PR's files.
+pub const UNTRUSTED_XRAY_PATH: &[&str] = &[
+    "repo", "path", "branch", "title", "author", "paths", "pattern", "owners", "login", "problems",
+];
+
+/// Read a path from the host and store it (`xray path --sync`).
+pub async fn read_xray_path<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    ask: &crate::xray::path::Ask,
+    clock: crate::session::Clock,
+) -> Result<crate::xray::path::Outcome> {
+    crate::xray::path::read(provider, cache, ask, clock).await
+}
+
+/// The records of `ngt xray path`: `meta`, then for each section its
+/// `section` record and its rows (`open_pr` and `open_not_known`,
+/// `merged_pr`, one `owners`, `hand`, `co_change`), and `end`.
+pub fn xray_path_records(
+    account: &str,
+    view: &crate::xray::path::View,
+    vis: &Visibility,
+) -> Vec<Value> {
+    use crate::records::{
+        XrayPathCoChange, XrayPathHand, XrayPathMergedPr, XrayPathMeta, XrayPathNotKnown,
+        XrayPathOpenPr, XrayPathOwners, XrayPathRecord as R, XrayPathReviewed, XrayPathSection,
+        XrayPathWrote,
+    };
+    use crate::xray::path::{State, Verdict};
+    let now = view.read_at_ms;
+    let trust = Trust::host_text(
+        view.repo_id
+            .map_or(Confidentiality::Unknown, |id| vis.of_id(id)),
+    );
+    let why = |state: State, word: &'static str| (state != State::Complete).then_some(word);
+    let section = |name, state: State, read_at_ms, why, rows| XrayPathSection {
+        name,
+        state: state.as_str(),
+        read_at_ms,
+        why,
+        sync_needed: matches!(state, State::NotRead | State::Partial) && name != "open_prs",
+        rows,
+        looked_at: None,
+        not_known: None,
+        problems: Vec::new(),
+        covered_from_ms: None,
+        covered_to_ms: None,
+        cut: None,
+        reviews_cut: None,
+        base: None,
+        left_out: None,
+        total: None,
+        min_prs: None,
+        max_pr_files: None,
+    };
+    let mut out = vec![value(R::Meta(XrayPathMeta {
+        schema: SCHEMA,
+        command: "xray path",
+        account: account.to_owned(),
+        read_at_ms: now,
+        repo: clean(&view.ask.repo),
+        path: clean(&view.ask.path),
+        since_ms: view.ask.since_ms,
+        from_ms: view.from_ms,
+        path_kind: view
+            .kind
+            .map_or(OrUnknown::UNKNOWN, |(k, _)| OrUnknown::Known(k.as_str())),
+        path_kind_read_at_ms: view.kind.map(|(_, at)| at),
+        branch: view.merged.branch.as_deref().map(clean),
+        renames_followed: false,
+        untrusted_fields: UNTRUSTED_XRAY_PATH,
+        trust,
+    }))];
+    // Open PRs.
+    let o = &view.open;
+    out.push(value(R::Section(XrayPathSection {
+        looked_at: Some(o.looked_at),
+        not_known: Some(o.not_known.len()),
+        problems: o.problems.iter().map(|p| clean(p)).collect(),
+        ..section(
+            "open_prs",
+            o.state,
+            o.read_at_ms,
+            why(o.state, "files_not_known"),
+            o.prs.len() + o.not_known.len(),
+        )
+    })));
+    for p in &o.prs {
+        let row = p.pr.details.as_ref();
+        out.push(value(R::OpenPr(Box::new(XrayPathOpenPr {
+            id: p.pr.id.to_string(),
+            number: p.pr.id.number,
+            title: clean(&p.pr.title),
+            author: p.pr.author_login.as_deref().map(clean),
+            author_kind: p.pr.author_kind.as_str(),
+            draft: p.pr.is_draft,
+            ci: ci_code(row, now),
+            review: review_code(row),
+            mergeable: mergeable_record(crate::merge::mergeable(&p.pr, None)),
+            paths: p.paths.iter().map(|x| clean(x)).collect(),
+            files_read_at_ms: p.files_at_ms,
+            updated_at_ms: p.pr.updated_at_ms,
+            trust,
+        }))));
+    }
+    for n in &o.not_known {
+        let (listed, total) = match n.why {
+            crate::overlap::Why::Cut { listed, total } => (Some(listed), Some(total)),
+            _ => (None, None),
+        };
+        out.push(value(R::OpenNotKnown(XrayPathNotKnown {
+            id: n.pr.id.to_string(),
+            number: n.pr.id.number,
+            title: clean(&n.pr.title),
+            why: n.why.code(),
+            listed,
+            total,
+            trust,
+        })));
+    }
+    // Merged PRs.
+    let m = &view.merged;
+    let merged_why = match m.state {
+        State::NotRead => Some("not_read"),
+        State::Partial => Some("window_not_read_whole"),
+        State::Cut => Some("file_lists_cut"),
+        _ => None,
+    };
+    out.push(value(R::Section(XrayPathSection {
+        covered_from_ms: m.covered_from_ms,
+        covered_to_ms: m.covered_to_ms,
+        cut: Some(m.cut.len()),
+        ..section(
+            "merged_prs",
+            m.state,
+            m.read_at_ms,
+            merged_why,
+            m.rows.len(),
+        )
+    })));
+    for row in &m.rows {
+        let pr = &row.pr;
+        let l = row.landed.as_ref();
+        out.push(value(R::MergedPr(Box::new(XrayPathMergedPr {
+            pr: format!("{}#{}", clean(&view.ask.repo), pr.number),
+            number: pr.number,
+            title: clean(&pr.title),
+            author: pr.author.as_deref().map(clean),
+            author_kind: pr.author_kind.as_str(),
+            merged_at_ms: pr.merged_at_ms,
+            merge_oid: pr.merge_oid.clone(),
+            paths: row.paths.iter().map(|x| clean(x)).collect(),
+            files_listed: pr.files.len(),
+            files_total: pr.files_total,
+            landed: l.is_some(),
+            ci_on_branch: l.map_or(OrUnknown::UNKNOWN, |l| OrUnknown::Known(ci(l.ci_at(now)))),
+            release: l.map_or(OrUnknown::UNKNOWN, |l| {
+                OrUnknown::Known(release(&l.release))
+            }),
+            reverts: l.map_or(Some(OrUnknown::UNKNOWN), |l| revert(&l.reverts)),
+            reverted_by: l.map_or(Some(OrUnknown::UNKNOWN), |l| revert(&l.reverted_by)),
+            trust,
+        }))));
+    }
+    // Owners.
+    let v = &view.owners;
+    let owners_why = match v.state() {
+        State::Complete => None,
+        _ => Some(v.code()),
+    };
+    out.push(value(R::Section(section(
+        "owners",
+        v.state(),
+        view.owners_at_ms,
+        owners_why,
+        1,
+    ))));
+    let file = v.place().and_then(|p| {
+        crate::xray::codeowners::PLACES
+            .iter()
+            .copied()
+            .find(|known| *known == p)
+    });
+    let (line, pattern, owners, lines, unreadable) = match v {
+        Verdict::Rule {
+            line,
+            pattern,
+            owners,
+            ..
+        } => (
+            Some(*line),
+            Some(clean(pattern)),
+            owners.iter().map(|o| clean(o)).collect(),
+            Vec::new(),
+            None,
+        ),
+        Verdict::Errors { lines, .. } => (
+            None,
+            None,
+            Vec::new(),
+            lines.iter().map(|l| u64::from(*l)).collect(),
+            None,
+        ),
+        Verdict::Skipped { lines, .. } => (
+            None,
+            None,
+            Vec::new(),
+            lines.iter().map(|l| *l as u64).collect(),
+            None,
+        ),
+        Verdict::Unreadable { why, .. } => (None, None, Vec::new(), Vec::new(), Some(*why)),
+        Verdict::NotAFile { kind, .. } => (None, None, Vec::new(), Vec::new(), Some(kind.as_str())),
+        _ => (None, None, Vec::new(), Vec::new(), None),
+    };
+    out.push(value(R::Owners(XrayPathOwners {
+        verdict: v.code(),
+        file,
+        line,
+        pattern,
+        owners,
+        lines,
+        why: unreadable,
+        trust,
+    })));
+    // Recent hands: as whole as the merged PRs they come from.
+    out.push(value(R::Section(XrayPathSection {
+        reviews_cut: Some(view.reviews_cut),
+        ..section(
+            "recent_hands",
+            m.state,
+            m.read_at_ms,
+            merged_why,
+            view.hands.len(),
+        )
+    })));
+    for h in &view.hands {
+        out.push(value(R::Hand(XrayPathHand {
+            login: clean(&h.login),
+            kind: h.kind.as_str(),
+            wrote: h
+                .wrote
+                .iter()
+                .map(|(number, at)| XrayPathWrote {
+                    number: *number,
+                    merged_at_ms: *at,
+                })
+                .collect(),
+            reviewed: h
+                .reviewed
+                .iter()
+                .map(|(number, state, at)| XrayPathReviewed {
+                    number: *number,
+                    state: clean(state),
+                    at_ms: *at,
+                })
+                .collect(),
+            last_at_ms: h.last_at_ms,
+            trust,
+        })));
+    }
+    // Files that change with it.
+    let c = &view.co_change;
+    out.push(value(R::Section(XrayPathSection {
+        base: Some(c.base),
+        left_out: Some(c.big),
+        total: Some(c.total),
+        min_prs: Some(crate::xray::path::MIN_CO_CHANGE),
+        max_pr_files: Some(crate::xray::path::MAX_PR_FILES),
+        ..section("co_change", m.state, m.read_at_ms, merged_why, c.rows.len())
+    })));
+    for r in &c.rows {
+        out.push(value(R::CoChange(XrayPathCoChange {
+            path: clean(&r.path),
+            count: r.prs.len(),
+            of: c.base,
+            prs: r.prs.clone(),
+            trust,
+        })));
+    }
+    let count = out.len() - 1;
+    out.push(value(R::End(r::OneEnd {
+        count,
+        more: false,
+        next: None,
+    })));
+    out
+}
+
 /// The records of `ngt xray pr`: `meta`, one `version` before its
 /// commits (NEX-233), one `commit` per listed commit, one `gone` per
 /// commit threads name that left the PR, one `not_known` per reason a

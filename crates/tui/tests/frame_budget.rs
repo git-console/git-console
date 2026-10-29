@@ -3003,3 +3003,137 @@ fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::s
     };
     (app, term, arrive)
 }
+
+/// NEX-234: the path view at its limits: 300 open PRs on the path, 500
+/// merged PRs on it with 50 files each (from 1,000 search results, at the
+/// page budget), 200 co-change rows (the cap) and a hand per author. The
+/// arrival (rows laid out on the UI loop) and every key, folds and
+/// section jumps too, fit the budget. The view is built on the cache
+/// thread; its time is printed.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_full_path_view_repaints_within_budget() {
+    use ngt_core::overlap::{Files, Input};
+    use ngt_core::xray::path::{
+        Ask, MergedPr, OwnersFile, PathKind, Review, Stored, StoredFacts, Window, build,
+    };
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    let path = "src/session/refresh.rs";
+    for c in format!(":xray path example-org/service {path}").chars() {
+        app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+    }
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    let ask = Ask::new("example-org/service", path, None).unwrap();
+    let open: Vec<Input> = (0..300u64)
+        .map(|i| {
+            let mut pr = queue::pr(i);
+            pr.id.repo_db_id = 1;
+            Input {
+                pr,
+                base: Some("main".into()),
+                files: Ok(Files {
+                    paths: vec![path.into(), format!("src/other_{i}.rs")],
+                    fetched_at_ms: 1,
+                }),
+            }
+        })
+        .collect();
+    let merged: Vec<MergedPr> = (0..500u64)
+        .map(|i| {
+            let mut files: Vec<String> = (0..49)
+                .map(|k| format!("crates/area_{}/src/file_{k}.rs", (i + k) % 230))
+                .collect();
+            files.push(path.into());
+            MergedPr {
+                number: 10_000 + i,
+                title: format!("Refresh the session token before it expires ({i}) ").repeat(3),
+                author: Some(format!("author-{}", i % 60)),
+                author_kind: ngt_proto::AuthorKind::User,
+                merged_at_ms: queue::NOW - i as i64 * 3_600_000,
+                merge_oid: None,
+                files,
+                files_total: 50,
+                reviews: (0..20)
+                    .map(|r| Review {
+                        login: Some(format!("reviewer-{}", (i + r) % 80)),
+                        kind: ngt_proto::AuthorKind::Bot,
+                        state: "APPROVED".into(),
+                        at_ms: Some(queue::NOW - i as i64 * 3_600_000 - 1),
+                    })
+                    .collect(),
+                reviews_total: 20,
+            }
+        })
+        .collect();
+    let stored = Stored {
+        repo_id: Some(1),
+        facts: Some(StoredFacts {
+            branch: Some("main".into()),
+            kind: Some((PathKind::File, queue::NOW)),
+            owners: OwnersFile::Text {
+                place: ".github/CODEOWNERS".into(),
+                text: (0..5_000)
+                    .map(|i| format!("/crates/area_{i}/ @org/team-{i}\n"))
+                    .collect(),
+            },
+            owner_errors: Some(vec![]),
+            fetched_at_ms: queue::NOW,
+        }),
+        window: Some(Window {
+            from_ms: 0,
+            to_ms: queue::NOW,
+            fetched_at_ms: queue::NOW,
+        }),
+        open,
+        merged,
+        ..Stored::default()
+    };
+    let start = Instant::now();
+    let view = build(&ask, &stored, queue::NOW + 1);
+    let built = start.elapsed();
+    assert_eq!(
+        view.co_change.rows.len(),
+        ngt_core::xray::path::CO_CHANGE_ROWS
+    );
+    assert_eq!((view.open.prs.len(), view.merged.rows.len()), (300, 500));
+    let mut arrivals: Vec<Duration> = (0..20)
+        .map(|_| {
+            let update = ngt_core::session::Update::XrayPath {
+                view: std::sync::Arc::new(view.clone()),
+                reading: false,
+            };
+            let start = Instant::now();
+            app.update(&update);
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    arrivals.sort();
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::Char('G'),
+        KeyCode::Char('k'),
+        KeyCode::Char('{'),
+        KeyCode::Enter,
+        KeyCode::Enter,
+        KeyCode::Char('g'),
+        KeyCode::Char('}'),
+        KeyCode::PageDown,
+    ];
+    let times: Vec<Duration> = (0..270)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    let arrival = arrivals[arrivals.len() / 2];
+    eprintln!(
+        "path: built in {built:?}; arrival median {arrival:?}, max {:?}",
+        arrivals[arrivals.len() - 1]
+    );
+    assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
+    within_budget("path view key to frame", times);
+}

@@ -1278,6 +1278,18 @@ impl App {
                 self.xray_target = None;
                 self.send(Command::Find(target));
             }
+            // NEX-234: a path of a repo, a top-level view.
+            grammar::Command::Xray(grammar::XrayCommand::Path(args)) => {
+                let ask =
+                    ngt_core::xray::path::Ask::new(&args.repo, &args.path, args.since.as_deref())
+                        .map_err(|e| e.to_string())?;
+                self.bar = None;
+                // Opened, the view asks for the path (`reopen`).
+                self.handle_action(Action::Top(Box::new(
+                    crate::components::xray_path::PathView::new(ask),
+                )));
+                return Ok(());
+            }
             // NEX-33: the tree opens when the PR is found.
             grammar::Command::Xray(grammar::XrayCommand::Pr(args)) => {
                 let target = self.bar_target(&args.pr)?;

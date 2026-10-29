@@ -1,0 +1,28 @@
+{
+ "data": {
+  "repository": {
+   "databaseId": 212613049,
+   "id": "MDEwOlJlcG9zaXRvcnkyMTI2MTMwNDk=",
+   "nameWithOwner": "cli/cli",
+   "isPrivate": false,
+   "defaultBranchRef": {
+    "name": "trunk"
+   },
+   "github": {
+    "__typename": "Blob",
+    "byteSize": 787,
+    "isBinary": false,
+    "isTruncated": false,
+    "text": "* @cli/code-reviewers\n\npkg/cmd/codespace/ @cli/codespaces @cli/code-reviewers\ninternal/codespaces/ @cli/codespaces @cli/code-reviewers\n\n# Limit Package Security team ownership to the attestation command package and related integration tests\npkg/cmd/attestation/ @cli/package-security @cli/code-reviewers\npkg/cmd/release/verify/ @cli/package-security @cli/code-reviewers\npkg/cmd/release/verify-asset/ @cli/package-security @cli/code-reviewers\npkg/cmd/release/shared/ @cli/package-security @cli/code-reviewers\n\ntest/integration/attestation-cmd @cli/package-security @cli/code-reviewers\n\npkg/cmd/attestation/verification/embed/tuf-repo.github.com/ @cli/tuf-root-reviewers @cli/code-reviewers\n\npkg/cmd/skills/ @cli/skills @cli/code-reviewers\ninternal/skills/ @cli/skills @cli/code-reviewers\n\n"
+   },
+   "root": null,
+   "docs": null,
+   "path": {
+    "__typename": "Blob"
+   },
+   "codeowners": {
+    "errors": []
+   }
+  }
+ }
+}

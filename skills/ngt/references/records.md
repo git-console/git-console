@@ -254,6 +254,28 @@ without `--after`.
 | `not_known` | `oid` (`null`), `why` (`not_read`: stored before ngt read thread commits, `--sync` tells; `no_commit`: GitHub names none; `beyond_list`: the list was cut at 250; `old_list`: the commits were read for an older head, or the PR's head is not known, so a commit pushed since may be the thread's; `--sync` tells), `threads`, `open_threads`, `thread_ids`, `trust` |
 | `end` | `count`, `more` (`true`: commits after this page), `next` (the cursor for `--after`; `null` on the last page) |
 
+## `ngt xray path <OWNER/NAME> <PATH>` (NEX-234)
+
+A path of a repo, from the cache (`--sync` reads GitHub first): the open
+PRs that touch it, the PRs merged on the default branch in the window
+(`--since`, 30 days by default, by merge time), its CODEOWNERS rule, who
+wrote and reviewed those PRs, and the files that change with it. A path
+matches a file that is the path or under it. Renames are not followed.
+`meta`, then for each section a `section` record and its rows, `end`.
+Never read "nothing" into a section that is not `complete`.
+
+| Record | Fields |
+|---|---|
+| `meta` | `schema`, `command` (`"xray path"`), `account`, `read_at_ms`, `repo`, `path`, `since_ms`, `from_ms` (the window's start), `path_kind` (`file`, `folder`, `missing`: not on the default branch now, `other`: a submodule; `"unknown"`: not read for this path), `path_kind_read_at_ms`, `branch`, `renames_followed` (`false`), `untrusted_fields`, `trust` |
+| `section` | `name` (`open_prs`, `merged_prs`, `owners`, `recent_hands`, `co_change`), `state` (`complete`, `partial`, `cut`, `unknown`, `not_read`), `read_at_ms`, `why` (`files_not_known`, `not_read`, `window_not_read_whole`, `file_lists_cut`, or the owners verdict; `null` when complete), `sync_needed`, `rows`; open_prs: `looked_at` (the repo's open PRs in your sections), `not_known`, `problems`; merged_prs: `covered_from_ms`, `covered_to_ms`, `cut` (PRs with more than 100 files that do not list the path: they may touch it); recent_hands: `reviews_cut`; co_change: `base` (the PRs that count), `left_out` (larger PRs), `total`, `min_prs` (3), `max_pr_files` (50). Other fields `null` |
+| `open_pr` | `id`, `number`, `title`, `author`, `author_kind`, `draft`, `ci`, `review`, `mergeable` (as in `pr list`), `paths` (its files on the path; a PR whose cut file list names the path is here), `files_read_at_ms`, `updated_at_ms`, `trust` |
+| `open_not_known` | `id`, `number`, `title`, `why` (`not_read`, `cut`, `no_base`), `listed`, `total`, `trust`: it may touch the path |
+| `merged_pr` | `pr` (`owner/name#N`), `number`, `title`, `author`, `author_kind` (`user`, `bot`, `unknown`), `merged_at_ms`, `merge_oid`, `paths`, `files_listed`, `files_total`, `landed` (whether `ngt landed` holds its merge commit), `ci_on_branch`, `release`, `reverts`, `reverted_by` (as in `landed`; `"unknown"` when `landed` is false), `trust` |
+| `owners` | `verdict` (`rule`, `no_rule`: no owner, `no_file`: the repo has no CODEOWNERS, `file_errors`, `errors_not_read`, `lines_not_read`, `unreadable`, `folder`: rules apply to files, `not_a_file`: not on the default branch now, or a submodule, `not_read`: the facts or the path's kind not read), `file`, `line`, `pattern`, `owners` (empty with `rule`: the rule leaves the path without an owner), `lines` (the lines with errors, or that ngt cannot read as GitHub does), `why` (`too_large`, `binary`; for `not_a_file`: `missing`, `other`), `trust` |
+| `hand` | `login`, `kind` (`user`, `bot`, `unknown`, as GitHub types the account), `wrote` (`number`, `merged_at_ms`), `reviewed` (`number`, `state` verbatim, `at_ms`), `last_at_ms`, `trust`: dated facts, newest first, not a ranking |
+| `co_change` | `path`, `count` of `of` merged PRs that changed both, `prs`, `trust`: counts, never a probability |
+| `end` | `count`, `more` (`false`), `next` (`null`) |
+
 ## `ngt watch pr <PR> --until <state>` (NEX-81)
 
 A stream, one record per line, flushed as they come: `meta`, a `state`

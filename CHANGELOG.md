@@ -7,6 +7,14 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- A path as a view of its own (NEX-234, part 1): `:xray path
+  OWNER/NAME PATH` (and `T` on a file in the diff or the PR tree) shows
+  the open PRs that touch it, the PRs merged on the default branch in
+  the last 30 days (`--since`) with CI, release and reverts, its
+  CODEOWNERS rule (file and line; unknown when GitHub reports errors),
+  who wrote and reviewed those PRs, and the files that change with it
+  as counts ("7 of 9"). Each section says how whole and how old it is.
+  `ngt xray path` prints the same as records.
 - `m` in Activity and Landed reads older cached rows, then extends the
   time window up to 30 days. Opening budgets stay at 2,000 events and
   500 commits; explicit older reads reach 5,000 and 2,000. Selection and

@@ -101,6 +101,13 @@ const KEYS: &[Entry] = &[
         label: "compare with another version",
         priority: 3,
     },
+    // NEX-234: a file or a thread's file as a path of the repo.
+    Entry {
+        keys: &[Key::char('T')],
+        hint: "T",
+        label: "path: open PRs, merges, owners",
+        priority: 5,
+    },
     crate::keys::COPY,
 ];
 
@@ -111,6 +118,7 @@ const ENDS: usize = 3;
 const READ: usize = 4;
 const BROWSE: usize = 5;
 const COMPARE: usize = 6;
+const PATH: usize = 7;
 
 /// `c`: the other versions to compare with (NEX-233).
 #[derive(Debug, Clone)]
@@ -581,6 +589,15 @@ impl XrayView {
             // Enter on "files not read" reads them (again).
             Some(Row::Files(g)) => self.unfold(g),
             None => Action::Consumed,
+        }
+    }
+
+    /// The path of the file, or of the thread's file, under the cursor.
+    fn path_here(&self) -> Option<String> {
+        match self.rows.get(self.sel).copied()? {
+            Row::File(g, f) => Some(self.tree.groups[g].files[f].path.clone()),
+            Row::Thread(_, _, t) => Some(self.threads[t].path.clone()),
+            _ => None,
         }
     }
 
@@ -1390,6 +1407,7 @@ impl Component for XrayView {
         match index {
             MOVE | ENTER | FOLD | ENDS => !self.rows.is_empty(),
             COMPARE => self.version_here().is_some(),
+            PATH => self.path_here().is_some(),
             _ => true,
         }
     }
@@ -1434,6 +1452,15 @@ impl Component for XrayView {
             }
             (BROWSE, _) => return Action::Send(Command::Browse(self.page())),
             (COMPARE, _) => self.open_picker(),
+            (PATH, _) => {
+                let Some(path) = self.path_here() else {
+                    return Action::Consumed;
+                };
+                return ngt_core::xray::path::Ask::new(&self.pr.pr_ref.full_name, &path, None)
+                    .map_or(Action::Consumed, |ask| {
+                        Action::Push(Box::new(super::xray_path::PathView::new(ask)))
+                    });
+            }
             _ => return Action::None,
         }
         Action::Consumed

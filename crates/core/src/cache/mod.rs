@@ -793,6 +793,69 @@ impl Cache {
         self.read(move |conn| read::xray(conn, &host, &id)).await
     }
 
+    /// What `:xray path` read about a repo and a path (NEX-234). See
+    /// [`write::record_path_facts`]. Returns whether it was stored.
+    pub async fn record_path_facts(
+        &self,
+        path: String,
+        facts: crate::xray::path::Facts,
+        started_ms: i64,
+    ) -> Result<bool> {
+        self.call(move |conn| write::record_path_facts(conn, &path, &facts, started_ms))
+            .await
+    }
+
+    /// One slice of merged PRs read whole (NEX-234). See
+    /// [`write::record_merged_slice`].
+    pub async fn record_merged_slice(
+        &self,
+        repo_db_id: u64,
+        slice: crate::xray::path::Slice,
+    ) -> Result<bool> {
+        self.call(move |conn| write::record_merged_slice(conn, repo_db_id, &slice))
+            .await
+    }
+
+    /// The merge times stored whole for a repo's `branch` (NEX-234).
+    pub async fn merged_window(
+        &self,
+        repo_db_id: u64,
+        branch: String,
+    ) -> Result<Option<crate::xray::path::Window>> {
+        self.read(move |conn| {
+            conn.query_row(
+                "SELECT from_ms, to_ms, fetched_at_ms FROM merged_windows
+                 WHERE repo_db_id = ?1 AND branch = ?2",
+                rusqlite::params![write::to_i64(repo_db_id, "repo ID")?, branch],
+                |r| {
+                    Ok(crate::xray::path::Window {
+                        from_ms: r.get(0)?,
+                        to_ms: r.get(1)?,
+                        fetched_at_ms: r.get(2)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| Error::cache("read the merged window", e))
+        })
+        .await
+    }
+
+    /// `:xray path` as stored now (NEX-234).
+    pub async fn xray_path(
+        &self,
+        ask: crate::xray::path::Ask,
+        now_ms: i64,
+    ) -> Result<crate::xray::path::View> {
+        let host = self.account.host.clone();
+        self.read(move |conn| {
+            let from = now_ms - ask.since_ms;
+            let stored = read::path_stored(conn, &host, &ask.repo, &ask.path, from)?;
+            Ok(crate::xray::path::build(&ask, &stored, now_ms))
+        })
+        .await
+    }
+
     /// Why a section's last file-list read failed; `None` after a good
     /// read (NEX-173).
     pub async fn record_files_error(

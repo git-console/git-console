@@ -90,8 +90,8 @@ pub struct Cli {
     #[arg(long, global = true, value_name = "N")]
     pub limit: Option<usize>,
 
-    /// activity, landed, next, pr status, pr threads, xray pr: read the
-    /// host first. Default: the cache only.
+    /// activity, landed, next, pr status, pr threads, xray pr, xray path:
+    /// read the host first. Default: the cache only.
     #[arg(long, global = true)]
     pub sync: bool,
 
@@ -151,6 +151,9 @@ pub enum Fetch {
     Detail(ngt_core::grammar::PrTarget),
     /// One PR's detail and its commits (`xray pr`, NEX-33).
     Xray(ngt_core::grammar::PrTarget),
+    /// A path's facts and the merged PRs of its repo (`xray path`,
+    /// NEX-234).
+    XrayPath(ngt_core::xray::path::Ask),
     /// Every section and my world (`sync`, NEX-92); with `--full` also
     /// the resync.
     All(ngt_core::grammar::SyncArgs),
@@ -283,7 +286,22 @@ where
                 .into(),
         ));
     }
-    let xray = matches!(command, Command::Xray(_));
+    let xray = matches!(
+        command,
+        Command::Xray(ngt_core::grammar::XrayCommand::Pr(_))
+    );
+    // NEX-234: every section whole, or say why.
+    let xray_path = matches!(
+        command,
+        Command::Xray(ngt_core::grammar::XrayCommand::Path(_))
+    );
+    if xray_path && paging {
+        return Err(Error::Usage(
+            "`xray path` prints every section: it takes --since, --sync, --json and --ndjson; \
+             --after, --fields and --limit work only with the list commands"
+                .into(),
+        ));
+    }
     if xray && cli.fields.is_some() {
         return Err(Error::Usage(
             "`xray pr` takes --after, --limit, --sync, --json and --ndjson; --fields works only \
@@ -423,6 +441,7 @@ where
         && !next
         && !overlap
         && !xray
+        && !xray_path
         && !show
         && !list
         && !context
@@ -431,7 +450,7 @@ where
         return Err(Error::Usage(
             "--ndjson, --after, --fields, --limit and --sync work only with the commands that \
              print records: `activity`, `landed`, `search`, `next`, `pr status`, `pr show`, \
-             `pr list`, `pr threads`, `pr overlap`, `xray pr`, `agent-context`, `ci rerun`, \
+             `pr list`, `pr threads`, `pr overlap`, `xray pr`, `xray path`, `agent-context`, `ci rerun`, \
              `ci failures`, `sync` and the review writes"
                 .into(),
         ));
@@ -582,6 +601,17 @@ where
             feeds::xray(&target, (after.as_ref(), cli.limit), out, &src)
                 .await
                 .map(Printed::from)
+        }
+        Command::Xray(ngt_core::grammar::XrayCommand::Path(args)) => {
+            let ask =
+                ngt_core::xray::path::Ask::new(&args.repo, &args.path, args.since.as_deref())?;
+            let src = source(if cli.sync {
+                Fetch::XrayPath(ask.clone())
+            } else {
+                Fetch::Nothing
+            })
+            .await?;
+            feeds::xray_path(&ask, out, &src).await.map(Printed::from)
         }
         Command::Pr(PrCommand::Status(args)) => {
             let target = ngt_core::grammar::PrTarget::parse(&args.pr)?;

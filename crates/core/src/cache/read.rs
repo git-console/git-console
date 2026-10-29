@@ -4413,10 +4413,23 @@ pub(super) fn overlap_map(
     repo: Option<u64>,
     now_ms: i64,
 ) -> Result<crate::overlap::Map> {
-    use crate::overlap::{Files, Input, Why};
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
+    let (inputs, problems) = open_inputs(&tx, host, repo)?;
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(crate::overlap::map(inputs, now_ms, problems))
+}
+
+/// The open PRs in my world, of every repo or one, each with its files
+/// for its head and base or why they are not known (NEX-173), and why
+/// the last file-list read of a section failed.
+fn open_inputs(
+    tx: &Connection,
+    host: &Host,
+    repo: Option<u64>,
+) -> Result<(Vec<crate::overlap::Input>, Vec<String>)> {
+    use crate::overlap::{Files, Input, Why};
     let repo = repo.map(|r| to_i64(r, "repo ID")).transpose()?;
     let sql = format!(
         "SELECT {COLUMNS}, o.pk,
@@ -4492,8 +4505,7 @@ pub(super) fn overlap_map(
                 .collect::<rusqlite::Result<Vec<String>>>()
         })
         .map_err(|e| Error::cache("read file-list errors", e))?;
-    tx.commit().map_err(|e| Error::cache("end read", e))?;
-    Ok(crate::overlap::map(inputs, now_ms, problems))
+    Ok((inputs, problems))
 }
 
 /// A stored compare of two versions of PR `id` (NEX-233), by their
@@ -4642,4 +4654,280 @@ pub(super) fn version_compare(
         fetched_at_ms,
         own_complete,
     }))
+}
+
+/// What the cache holds for `:xray path` (NEX-234): the repo's facts and
+/// the path's kind, the merged window, the open PRs of my sections with
+/// their files, the merged PRs from `from_ms` on that touched the path
+/// (or may have: cut lists), and the landed rows of their merges.
+pub(super) fn path_stored(
+    conn: &Connection,
+    host: &Host,
+    full_name: &str,
+    path: &str,
+    from_ms: i64,
+) -> Result<crate::xray::path::Stored> {
+    use crate::xray::path::{OwnersFile, PathKind, Stored, StoredFacts, Window};
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let Some(repo_id) = repo_id(&tx, full_name)? else {
+        return Ok(Stored::default());
+    };
+    let repo = to_i64(repo_id, "repo ID")?;
+    #[allow(clippy::type_complexity)]
+    let facts: Option<(
+        Option<String>,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        i64,
+    )> = tx
+        .query_row(
+            "SELECT branch, owners, owners_place, owners_text, owner_errors, fetched_at_ms
+             FROM path_facts WHERE repo_db_id = ?1",
+            [repo],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| Error::cache("read path facts", e))?;
+    let kind: Option<(String, i64)> = tx
+        .query_row(
+            "SELECT kind, fetched_at_ms FROM path_kinds WHERE repo_db_id = ?1 AND path = ?2",
+            params![repo, path],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read a path's kind", e))?;
+    let bad = |what: &str| Error::Internal(format!("stored path facts hold a bad {what}"));
+    let facts = match facts {
+        None => None,
+        Some((branch, owners, place, text, errors, fetched_at_ms)) => {
+            let owners = match (owners.as_str(), place, text) {
+                ("none", _, _) => OwnersFile::None,
+                ("text", Some(place), Some(text)) => OwnersFile::Text { place, text },
+                ("too_large", Some(place), _) => OwnersFile::Unreadable {
+                    place,
+                    why: "too_large",
+                },
+                ("binary", Some(place), _) => OwnersFile::Unreadable {
+                    place,
+                    why: "binary",
+                },
+                _ => return Err(bad("CODEOWNERS state")),
+            };
+            let owner_errors = errors
+                .map(|e| serde_json::from_str::<Vec<u32>>(&e).map_err(|_| bad("error list")))
+                .transpose()?;
+            Some(StoredFacts {
+                branch,
+                kind: kind
+                    .as_ref()
+                    .map(|(k, at)| {
+                        PathKind::parse(k)
+                            .map(|k| (k, *at))
+                            .ok_or_else(|| bad("path kind"))
+                    })
+                    .transpose()?,
+                owners,
+                owner_errors,
+                fetched_at_ms,
+            })
+        }
+    };
+    let branch = facts.as_ref().and_then(|f| f.branch.clone());
+    let window = match &branch {
+        None => None,
+        Some(b) => tx
+            .query_row(
+                "SELECT from_ms, to_ms, fetched_at_ms FROM merged_windows
+                 WHERE repo_db_id = ?1 AND branch = ?2",
+                params![repo, b],
+                |r| {
+                    Ok(Window {
+                        from_ms: r.get(0)?,
+                        to_ms: r.get(1)?,
+                        fetched_at_ms: r.get(2)?,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| Error::cache("read the merged window", e))?,
+    };
+    let (open, open_problems) = open_inputs(&tx, host, Some(repo_id))?;
+    let (merged, merged_cut) = match &branch {
+        None => (Vec::new(), Vec::new()),
+        Some(b) => merged_on_path(&tx, repo, b, path, from_ms)?,
+    };
+    let oids: Vec<&str> = merged
+        .iter()
+        .filter_map(|p| p.merge_oid.as_deref())
+        .collect();
+    let landed = if oids.is_empty() {
+        Vec::new()
+    } else {
+        let json = serde_json::to_string(&oids).map_err(|e| Error::Internal(e.to_string()))?;
+        landed_rows(
+            &tx,
+            "WHERE c.repo_db_id = ?1 AND c.oid IN (SELECT value FROM json_each(?2))",
+            "",
+            params![repo, json],
+        )?
+    };
+    // Open PRs whose cut list names the path touch it (rule 37: a cut
+    // list counts only for the PR's head and base).
+    let mut open_cut_touching = std::collections::HashMap::new();
+    {
+        let mut stmt = tx
+            .prepare_cached(
+                "SELECT f.path, l.fetched_at_ms FROM pr_file_list_files f
+                 JOIN pr_file_lists l ON l.pr_pk = f.pr_pk
+                 JOIN pull_requests p ON p.pk = f.pr_pk
+                 WHERE p.repo_db_id = ?1 AND p.number = ?2
+                   AND (f.path = ?3 OR (f.path >= ?3 || '/' AND f.path < ?3 || '0'))
+                 ORDER BY f.path",
+            )
+            .map_err(|e| Error::cache("prepare cut file lists", e))?;
+        for i in &open {
+            if !matches!(i.files, Err(crate::overlap::Why::Cut { .. })) {
+                continue;
+            }
+            let number = to_i64(i.pr.id.number, "PR number")?;
+            let rows: Vec<(String, i64)> = stmt
+                .query_map(params![repo, number, path], |r| Ok((r.get(0)?, r.get(1)?)))
+                .and_then(|rows| rows.collect::<rusqlite::Result<_>>())
+                .map_err(|e| Error::cache("read a cut file list", e))?;
+            if let Some(at) = rows.first().map(|r| r.1) {
+                let paths = rows.into_iter().map(|r| r.0).collect();
+                open_cut_touching.insert((i.pr.id.repo_db_id, i.pr.id.number), (paths, at));
+            }
+        }
+    }
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok(Stored {
+        open_cut_touching,
+        repo_id: Some(repo_id),
+        facts,
+        window,
+        open,
+        open_problems,
+        merged,
+        merged_cut,
+        landed: landed.into_iter().map(|r| (r.oid.clone(), r)).collect(),
+    })
+}
+
+/// The merged PRs into `branch` from `from_ms` on that touched `path`,
+/// newest merge first, with all their files; and those whose cut list
+/// does not name it.
+fn merged_on_path(
+    tx: &Connection,
+    repo: i64,
+    branch: &str,
+    path: &str,
+    from_ms: i64,
+) -> Result<(
+    Vec<crate::xray::path::MergedPr>,
+    Vec<crate::xray::path::MergedPr>,
+)> {
+    use crate::xray::path::{MergedPr, Review};
+    // A file is the path, or under it: `path/` up to `path0` ('0' comes
+    // after '/'), so the index on (repo, path) serves both.
+    let touching = "EXISTS (SELECT 1 FROM merged_pr_files f
+        WHERE f.repo_db_id = m.repo_db_id AND f.number = m.number
+          AND (f.path = ?3 OR (f.path >= ?3 || '/' AND f.path < ?3 || '0')))";
+    let sql = format!(
+        "SELECT m.number, m.title, m.author_login, m.merged_at_ms, m.merge_oid, m.total,
+                m.reviews_json, m.reviews_total, {touching}, m.author_kind
+         FROM merged_prs m
+         WHERE m.repo_db_id = ?1 AND m.branch = ?2 AND m.merged_at_ms >= ?4
+           AND ({touching} OR m.listed < m.total)
+         ORDER BY m.merged_at_ms DESC, m.number DESC"
+    );
+    let mut stmt = tx
+        .prepare_cached(&sql)
+        .map_err(|e| Error::cache("prepare merged PRs on a path", e))?;
+    let rows = stmt
+        .query_map(params![repo, branch, path, from_ms], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, Option<String>>(4)?,
+                r.get::<_, i64>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, i64>(7)?,
+                r.get::<_, bool>(8)?,
+                r.get::<_, Option<String>>(9)?,
+            ))
+        })
+        .map_err(|e| Error::cache("read merged PRs on a path", e))?;
+    let mut read = Vec::new();
+    for row in rows {
+        read.push(row.map_err(|e| Error::cache("read a merged PR", e))?);
+    }
+    drop(stmt);
+    let mut files = tx
+        .prepare_cached(
+            "SELECT path FROM merged_pr_files WHERE repo_db_id = ?1 AND number = ?2 ORDER BY path",
+        )
+        .map_err(|e| Error::cache("prepare merged PR files", e))?;
+    let (mut on, mut cut) = (Vec::new(), Vec::new());
+    for (
+        number,
+        title,
+        author,
+        merged_at_ms,
+        merge_oid,
+        total,
+        reviews,
+        reviews_total,
+        touches,
+        kind,
+    ) in read
+    {
+        let list: Vec<String> = files
+            .query_map(params![repo, number], |r| r.get(0))
+            .and_then(|rows| rows.collect::<rusqlite::Result<_>>())
+            .map_err(|e| Error::cache("read merged PR files", e))?;
+        let reviews: Vec<serde_json::Value> = serde_json::from_str(&reviews)
+            .map_err(|_| Error::Internal("stored reviews are not a list".into()))?;
+        let pr = MergedPr {
+            number: positive(number, "PR number")?,
+            title,
+            author,
+            author_kind: stored_kind(kind.as_deref())?,
+            merged_at_ms,
+            merge_oid,
+            files: list,
+            files_total: u64::try_from(total).unwrap_or(0),
+            reviews: reviews
+                .iter()
+                .map(|v| Review {
+                    login: v["login"].as_str().map(str::to_owned),
+                    kind: json_kind(&v["kind"]).unwrap_or(ngt_proto::AuthorKind::Unknown),
+                    state: v["state"].as_str().unwrap_or_default().to_owned(),
+                    at_ms: v["at_ms"].as_i64(),
+                })
+                .collect(),
+            reviews_total: u64::try_from(reviews_total).unwrap_or(0),
+        };
+        if touches {
+            on.push(pr);
+        } else {
+            cut.push(pr);
+        }
+    }
+    Ok((on, cut))
 }

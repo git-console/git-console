@@ -155,11 +155,31 @@ pub enum XrayCommand {
     /// A pull request's commits, each with its review threads.
     #[command(long_about = XRAY_HELP)]
     Pr(XrayPrArgs),
+    /// A path of a repo: open PRs on it, merged PRs, owners, and files
+    /// that change with it.
+    #[command(long_about = XRAY_PATH_HELP)]
+    Path(XrayPathArgs),
 }
+
+const XRAY_PATH_HELP: &str = "A path of a repo: open PRs on it, merged PRs, owners, and files that change with it.
+
+From the cache; --sync reads GitHub first: the repo's default branch, what the path is there and its CODEOWNERS file (1 point), then the PRs merged into the default branch in the window that the cache does not hold yet, each with its first 100 files and reviews (1 point and about 3 s for each 50 PRs, at most 20 pages; the newest first). A path matches a file that is the path or under it, so a folder works too. Renames are not followed: a file under its old name is another path. Four sections, each a `section` record with its state (complete, partial, cut, unknown or not_read) and its own read time, then its rows. open_prs: the open PRs in your sections and `ngt next`'s searches whose stored file list holds the path, with CI, review and conflict state; a PR whose files ngt does not know is `open_not_known`: it may touch the path. merged_prs: the PRs merged in the window (--since 30d by default, 12h to 90d, by merge time), newest first, with CI on the branch, reverts and release from `ngt landed` when it holds the merge commit; a PR with more than 100 files that does not list the path is counted as cut. owners: the CODEOWNERS rule that matches (file, line, pattern, owners; the last match wins), `no_rule` (no owner), or unknown when GitHub reports errors in the file, a line uses syntax GitHub does not take, the file cannot be read, or the path is a folder. recent_hands: who wrote and who reviewed the merged PRs on the path, with dates, newest first: facts, not a ranking. co_change: files that the same merged PRs changed, as counts (`7 of 9`), from 3 PRs on, from PRs with at most 50 files; never a probability. In the TUI, `T` on a file opens the same view.";
 
 const XRAY_HELP: &str = "A pull request's commits, each with its review threads.
 
 From the cache; --sync reads the PR and its commits from GitHub first (1 point for the PR, 1 for each 100 commits). One record per commit, oldest first: its oid, headline, author, times, lines added and removed, how many files it changes (\"unknown\" when GitHub does not count them), and its review threads with their IDs. A thread goes under the commit its first comment was written on. A thread whose commit is no longer in the PR (a force push) is in a `gone` record of that commit; a thread whose commit ngt does not know is in a `not_known` record that says why. --limit N prints at most N commits (1 to 250); --after takes the `next` of the last `end` record and goes on from there. GitHub lists at most 250 commits of a PR. In the TUI, `:xray pr` opens the tree, which also reads a commit's files when you unfold it.";
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct XrayPathArgs {
+    /// The repo: owner/name.
+    pub repo: String,
+    /// A file or folder in it, such as src/main.rs.
+    pub path: String,
+    /// How far back merged PRs reach, by merge time: 12h, 30d or 2w, at
+    /// most 90d. Default: 30d.
+    #[arg(long, value_name = "WHEN")]
+    pub since: Option<String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct XrayPrArgs {

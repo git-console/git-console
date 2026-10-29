@@ -2626,6 +2626,13 @@ pub(super) fn record_repo(conn: &Connection, repo: &RepoRecord, started_ms: i64)
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin write", e))?;
+    upsert_repo(&tx, repo, started_ms)?;
+    tx.commit().map_err(|e| Error::cache("commit repo", e))?;
+    Ok(())
+}
+
+/// A repo and its name, inside the caller's transaction.
+fn upsert_repo(tx: &Connection, repo: &RepoRecord, started_ms: i64) -> Result<()> {
     tx.execute(
         "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
          VALUES (?1, ?2, ?3, ?4, ?5)
@@ -2654,7 +2661,6 @@ pub(super) fn record_repo(conn: &Connection, repo: &RepoRecord, started_ms: i64)
         params![repo.full_name, to_i64(repo.db_id, "repo ID")?, started_ms],
     )
     .map_err(|e| Error::cache(format!("store the name of repo {}", repo.db_id), e))?;
-    tx.commit().map_err(|e| Error::cache("commit repo", e))?;
     Ok(())
 }
 
@@ -2883,10 +2889,37 @@ fn prune_in(
             [],
         )
         .map_err(|e| Error::cache("prune commit files", e))?;
+    // `:xray path` (NEX-234): a repo's facts (with its CODEOWNERS text)
+    // stay as long as a PR does; merged PRs as far back as a window may
+    // reach. Each deleted row counts, so the WAL is emptied after.
+    let merged_cutoff = now_ms - crate::xray::path::MAX_SINCE_MS;
+    let mut path_rows = 0;
+    for (sql, cut) in [
+        ("DELETE FROM path_facts WHERE fetched_at_ms < ?1", cutoff),
+        (
+            "DELETE FROM merged_windows WHERE to_ms < ?1
+               OR repo_db_id NOT IN (SELECT repo_db_id FROM path_facts)",
+            merged_cutoff,
+        ),
+        (
+            "UPDATE merged_windows SET from_ms = ?1 WHERE from_ms < ?1",
+            merged_cutoff,
+        ),
+        (
+            "DELETE FROM merged_prs WHERE merged_at_ms < ?1
+               OR repo_db_id NOT IN (SELECT repo_db_id FROM merged_windows)",
+            merged_cutoff,
+        ),
+    ] {
+        path_rows += tx
+            .execute(sql, [cut])
+            .map_err(|e| Error::cache("prune merged PRs", e))?;
+    }
     tx.execute(
         "DELETE FROM repos WHERE repo_db_id NOT IN (SELECT repo_db_id FROM pull_requests)
            AND repo_db_id NOT IN (SELECT repo_db_id FROM events)
-           AND repo_db_id NOT IN (SELECT repo_db_id FROM world)",
+           AND repo_db_id NOT IN (SELECT repo_db_id FROM world)
+           AND repo_db_id NOT IN (SELECT repo_db_id FROM path_facts)",
         [],
     )
     .map_err(|e| Error::cache("prune repos", e))?;
@@ -2896,7 +2929,7 @@ fn prune_in(
         // About 1 s at 10,000 PRs, at most once a day in the session.
         rewrite_indexes(tx, super::schema::SEARCH_INDEXES)?;
     }
-    Ok((deleted, commit_files))
+    Ok((deleted, commit_files + path_rows))
 }
 
 fn labels_json(labels: &[Label]) -> String {
@@ -3376,4 +3409,207 @@ pub(super) fn record_retention(
     )
     .map_err(|e| Error::cache("store CI retention", e))?;
     Ok(())
+}
+
+/// Store what one `:xray path` read found besides the merged PRs
+/// (NEX-234), in one transaction: the repo, the facts and the path's
+/// kind. Facts read before the stored ones change nothing. A new default
+/// branch drops the merged PRs of the old one and their window.
+pub(super) fn record_path_facts(
+    conn: &mut Connection,
+    path: &str,
+    f: &crate::xray::path::Facts,
+    started_ms: i64,
+) -> Result<bool> {
+    use crate::xray::path::OwnersFile;
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    upsert_repo(&tx, &f.repo, started_ms)?;
+    let repo = to_i64(f.repo.db_id, "repo ID")?;
+    let (owners, place, text) = match &f.owners {
+        OwnersFile::None => ("none", None, None),
+        OwnersFile::Text { place, text } => ("text", Some(place.as_str()), Some(text.as_str())),
+        OwnersFile::Unreadable { place, why } => (*why, Some(place.as_str()), None),
+    };
+    let errors = match (&f.owners, &f.owner_errors) {
+        (OwnersFile::Text { .. }, Some(lines)) => {
+            Some(serde_json::to_string(lines).map_err(|e| Error::Internal(e.to_string()))?)
+        }
+        _ => None,
+    };
+    let written = tx
+        .execute(
+            "INSERT INTO path_facts (repo_db_id, branch, owners, owners_place, owners_text,
+               owner_errors, fetched_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT (repo_db_id) DO UPDATE SET
+               branch = excluded.branch, owners = excluded.owners,
+               owners_place = excluded.owners_place, owners_text = excluded.owners_text,
+               owner_errors = excluded.owner_errors, fetched_at_ms = excluded.fetched_at_ms
+             WHERE excluded.fetched_at_ms >= path_facts.fetched_at_ms
+                OR path_facts.fetched_at_ms > excluded.fetched_at_ms + ?8",
+            params![
+                repo,
+                f.branch,
+                owners,
+                place,
+                text,
+                errors,
+                started_ms,
+                CLOCK_STEP_MS
+            ],
+        )
+        .map_err(|e| Error::cache("store path facts", e))?;
+    if written == 0 {
+        return Ok(false);
+    }
+    tx.execute(
+        "INSERT INTO path_kinds (repo_db_id, path, kind, fetched_at_ms) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT (repo_db_id, path) DO UPDATE SET
+           kind = excluded.kind, fetched_at_ms = excluded.fetched_at_ms",
+        params![repo, path, f.kind.as_str(), started_ms],
+    )
+    .map_err(|e| Error::cache("store a path's kind", e))?;
+    for table in ["merged_windows", "merged_prs"] {
+        tx.execute(
+            &format!("DELETE FROM {table} WHERE repo_db_id = ?1 AND branch IS NOT ?2"),
+            params![repo, f.branch],
+        )
+        .map_err(|e| Error::cache("drop merged PRs of an old branch", e))?;
+    }
+    tx.commit()
+        .map_err(|e| Error::cache("commit path facts", e))?;
+    Ok(true)
+}
+
+/// Store one slice of merged PRs read whole (NEX-234), in one
+/// transaction: each PR with its files and reviews, and the window grows
+/// by the slice when they meet. A PR read before its stored row changes
+/// nothing. A slice of another branch than the stored facts' is dropped.
+pub(super) fn record_merged_slice(
+    conn: &mut Connection,
+    repo_db_id: u64,
+    slice: &crate::xray::path::Slice,
+) -> Result<bool> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let repo = to_i64(repo_db_id, "repo ID")?;
+    let branch: Option<Option<String>> = tx
+        .query_row(
+            "SELECT branch FROM path_facts WHERE repo_db_id = ?1",
+            [repo],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read path facts", e))?;
+    if branch.flatten().as_deref() != Some(slice.branch.as_str()) {
+        return Ok(false);
+    }
+    {
+        let mut row = tx
+            .prepare_cached(
+                "INSERT INTO merged_prs (repo_db_id, number, branch, title, author_login,
+                   merged_at_ms, merge_oid, listed, total, reviews_json, reviews_total,
+                   fetched_at_ms, author_kind)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?14)
+                 ON CONFLICT (repo_db_id, number) DO UPDATE SET
+                   branch = excluded.branch, title = excluded.title,
+                   author_login = excluded.author_login, author_kind = excluded.author_kind,
+                   merged_at_ms = excluded.merged_at_ms,
+                   merge_oid = excluded.merge_oid, listed = excluded.listed,
+                   total = excluded.total, reviews_json = excluded.reviews_json,
+                   reviews_total = excluded.reviews_total, fetched_at_ms = excluded.fetched_at_ms
+                 WHERE excluded.fetched_at_ms >= merged_prs.fetched_at_ms
+                    OR merged_prs.fetched_at_ms > excluded.fetched_at_ms + ?13",
+            )
+            .map_err(|e| Error::cache("prepare merged PRs", e))?;
+        let mut clear = tx
+            .prepare_cached("DELETE FROM merged_pr_files WHERE repo_db_id = ?1 AND number = ?2")
+            .map_err(|e| Error::cache("prepare merged PR files", e))?;
+        let mut file = tx
+            .prepare_cached(
+                "INSERT OR IGNORE INTO merged_pr_files (repo_db_id, number, path)
+                 VALUES (?1, ?2, ?3)",
+            )
+            .map_err(|e| Error::cache("prepare merged PR files", e))?;
+        for pr in &slice.prs {
+            let number = to_i64(pr.number, "PR number")?;
+            let reviews: Vec<serde_json::Value> = pr
+                .reviews
+                .iter()
+                .map(|r| {
+                    serde_json::json!({
+                        "login": r.login,
+                        "kind": kind_param(r.login.as_deref(), r.kind),
+                        "state": r.state,
+                        "at_ms": r.at_ms,
+                    })
+                })
+                .collect();
+            let reviews = serde_json::Value::Array(reviews).to_string();
+            let written = row
+                .execute(params![
+                    repo,
+                    number,
+                    slice.branch,
+                    pr.title,
+                    pr.author.as_deref().filter(|a| !a.is_empty()),
+                    pr.merged_at_ms,
+                    pr.merge_oid,
+                    pr.files.len() as i64,
+                    to_i64(pr.files_total, "file count")?,
+                    reviews,
+                    to_i64(pr.reviews_total, "review count")?,
+                    slice.fetched_at_ms,
+                    CLOCK_STEP_MS,
+                    kind_param(pr.author.as_deref(), pr.author_kind)
+                ])
+                .map_err(|e| Error::cache(format!("store merged PR {}", pr.number), e))?;
+            if written == 0 {
+                continue;
+            }
+            clear
+                .execute(params![repo, number])
+                .map_err(|e| Error::cache("clear merged PR files", e))?;
+            for path in pr.files.iter().filter(|p| !p.is_empty()) {
+                file.execute(params![repo, number, path])
+                    .map_err(|e| Error::cache("store a merged PR file", e))?;
+            }
+        }
+    }
+    // The window grows only by a slice that meets it; else the newer
+    // one stays.
+    let stored: Option<(i64, i64, i64)> = tx
+        .query_row(
+            "SELECT from_ms, to_ms, fetched_at_ms FROM merged_windows WHERE repo_db_id = ?1",
+            [repo],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read the merged window", e))?;
+    let window = match stored {
+        Some((from, to, at)) if slice.from_ms <= to && slice.to_ms >= from => Some((
+            from.min(slice.from_ms),
+            to.max(slice.to_ms),
+            at.max(slice.fetched_at_ms),
+        )),
+        Some((_, to, _)) if slice.to_ms <= to => None,
+        _ => Some((slice.from_ms, slice.to_ms, slice.fetched_at_ms)),
+    };
+    if let Some((from, to, at)) = window {
+        tx.execute(
+            "INSERT INTO merged_windows (repo_db_id, branch, from_ms, to_ms, fetched_at_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (repo_db_id) DO UPDATE SET
+               branch = excluded.branch, from_ms = excluded.from_ms, to_ms = excluded.to_ms,
+               fetched_at_ms = excluded.fetched_at_ms",
+            params![repo, slice.branch, from, to, at],
+        )
+        .map_err(|e| Error::cache("store the merged window", e))?;
+    }
+    tx.commit()
+        .map_err(|e| Error::cache("commit merged PRs", e))?;
+    Ok(true)
 }

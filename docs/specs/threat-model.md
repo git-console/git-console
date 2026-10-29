@@ -215,6 +215,25 @@ Controls:
   merge bases by the same expression with a checked merge-base oid; the
   path stays in a variable. A patch line starts with its patch's mark,
   which ngt writes; the rest is the host's line, cleaned when drawn.
+- `:xray path` (NEX-234) adds host text: merged PRs' titles, authors,
+  file paths and reviewers' logins, a repo's default branch name, and
+  its CODEOWNERS file (patterns and owners, stored whole in the cache).
+  The view cleans them when it draws them
+  (`crates/tui/src/components/xray_path.rs`); `ngt xray path` cleans
+  them in its records and names them in `untrusted_fields` (`title`,
+  `author`, `paths`, `path`, `branch`, `pattern`, `owners`, `login`).
+  The path (typed, or taken from a PR's files with `T`) goes only in a
+  GraphQL variable (`HEAD:<path>`) and in SQL as a bound value, never in
+  a query text, a REST path or a URL. The search query holds the repo
+  name and the branch only when they are plain names (letters, digits,
+  `-`, `_`, `.`, `/`); anything else is not searched
+  (`crates/github/src/paths.rs`). The CODEOWNERS matcher is an automaton
+  that reads each character of a path once, so a pattern built to make
+  a backtracking matcher slow costs nothing
+  (`crates/core/src/xray/codeowners.rs`, test
+  `a_hostile_pattern_stays_fast`). Records carry no next command built
+  from the path: `sync_needed` says to run the same command with
+  `--sync`.
 
 Limits: `clean` keeps look-alike letters; they cannot start an escape
 sequence. A copied title is still host text. Hidden characters in host
@@ -441,6 +460,11 @@ Controls:
   (`crates/core/src/xray/version_diff.rs`); after a rebase two compare
   pages (at most 300 files each, GitHub's cap) and four blobs for
   colour, with the same limits (`crates/core/src/xray/interdiff.rs`).
+  `:xray path` reads at most 20 search pages of 50 merged PRs a run,
+  each with its first 100 files and 20 reviews, and a CODEOWNERS file of
+  at most about 512 KB (GitHub cuts the text there; a cut or a binary
+  file is "unknown"); it keeps at most 200 co-change rows
+  (`crates/core/src/xray/path.rs`).
 - Job logs: only the last 4 MiB, by `Range` (`LOG_WINDOW`). `ci
   failures`, `pr threads`, `pr show` and `agent-context` print 32 KB by
   default (`crates/core/src/failures.rs:17`, `threads.rs:14`); a section

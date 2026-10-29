@@ -6503,3 +6503,374 @@ mod xray {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+mod xray_path {
+    //! NEX-234: a path's facts and the merged PRs with their files, from
+    //! real answers (cli/cli, kubernetes, 2026-10-27), stored through
+    //! core and read back; every failure leaves the cache as it was.
+
+    use super::*;
+    use ngt_core::cache::{Cache, Owner};
+    use ngt_core::xray::path::{Ask, OwnersFile, PathKind, State, Verdict};
+
+    /// 2026-10-22T00:00:00Z: the fixture's window ends here.
+    const NOW: i64 = 1_792_627_200_000;
+    const Q: &str = "repo:cli/cli is:pr is:merged base:trunk \
+                     merged:2026-10-20T00:00:00Z..2026-10-22T00:00:00Z";
+
+    fn fixture(name: &str) -> Value {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name);
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    fn clock() -> i64 {
+        NOW
+    }
+
+    fn scratch(name: &str) -> Cache {
+        let dir = std::env::temp_dir().join(format!(
+            "ngt-github-xray-path-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let owner = Owner {
+            account: ngt_proto::AccountId {
+                host: ngt_proto::Host::github_com(),
+                user_db_id: 1,
+            },
+            login: "user1".into(),
+            scopes: "repo".into(),
+        };
+        Cache::open(&dir, &owner).unwrap()
+    }
+
+    async fn good(server: &MockServer) {
+        Mock::given(method("POST"))
+            .and(body_partial_json(
+                json!({ "variables": { "owner": "cli", "name": "cli" } }),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(fixture("path_facts_cli.json")))
+            .mount(server)
+            .await;
+        Mock::given(method("POST"))
+            .and(body_partial_json(
+                json!({ "variables": { "q": Q, "after": null } }),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(fixture("merged_files_cli.json")),
+            )
+            .mount(server)
+            .await;
+    }
+
+    /// The facts: the repo, its default branch, what the path is, the
+    /// CODEOWNERS file that applies and GitHub's error list.
+    #[tokio::test]
+    async fn facts_come_from_one_query() {
+        let (server, gh) = setup().await;
+        good(&server).await;
+        Mock::given(method("POST"))
+            .and(body_partial_json(
+                json!({ "variables": { "owner": "kubernetes", "path": "HEAD:pkg/kubelet" } }),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(fixture("path_facts_kubernetes.json")),
+            )
+            .mount(&server)
+            .await;
+        let f = gh
+            .path_facts("cli/cli", "pkg/cmd/pr/list/list.go")
+            .await
+            .unwrap();
+        assert_eq!(
+            (f.repo.db_id, f.repo.full_name.as_str()),
+            (212_613_049, "cli/cli")
+        );
+        assert_eq!(f.branch.as_deref(), Some("trunk"));
+        assert_eq!(f.kind, PathKind::File);
+        assert_eq!(f.owner_errors, Some(vec![]));
+        let OwnersFile::Text { place, text } = &f.owners else {
+            panic!("{:?}", f.owners)
+        };
+        assert_eq!(place, ".github/CODEOWNERS");
+        assert!(text.starts_with("* @cli/code-reviewers"));
+        // No file in any of the three places, and no error list.
+        let f = gh
+            .path_facts("kubernetes/kubernetes", "pkg/kubelet")
+            .await
+            .unwrap();
+        assert_eq!(f.owners, OwnersFile::None);
+        assert_eq!(f.owner_errors, None);
+        assert_eq!(f.kind, PathKind::Folder);
+    }
+
+    /// One page: each PR with its files (one with none) and reviews; a
+    /// name the search query cannot hold is never sent.
+    #[tokio::test]
+    async fn merged_prs_come_with_their_files() {
+        let (server, gh) = setup().await;
+        good(&server).await;
+        let page = gh
+            .merged_with_files("cli/cli", "trunk", NOW - 2 * 86_400_000, NOW, None)
+            .await
+            .unwrap();
+        assert_eq!((page.count, page.prs.len(), page.next), (20, 20, None));
+        let first = &page.prs[0];
+        assert_eq!(
+            (first.number, first.author.as_deref()),
+            (14782, Some("babakks"))
+        );
+        assert_eq!(first.files.len() as u64, first.files_total);
+        assert_eq!(
+            first.merge_oid.as_deref(),
+            Some("7948e8056e45ac3c729b829e0eafe2d0797a95c6")
+        );
+        assert!(
+            page.prs
+                .iter()
+                .any(|p| p.number == 14770 && p.files.is_empty() && p.files_total == 0)
+        );
+        assert!(first.reviews.iter().all(|r| r.at_ms.is_some()));
+        // NEX-237: GitHub's type, never read from a login.
+        let kind = |n: u64| page.prs.iter().find(|p| p.number == n).unwrap().author_kind;
+        assert_eq!(kind(14766), ngt_proto::AuthorKind::Bot);
+        assert_eq!(kind(14782), ngt_proto::AuthorKind::User);
+        assert!(page.prs.iter().flat_map(|p| &p.reviews).any(|r| {
+            r.kind == ngt_proto::AuthorKind::Bot
+                && r.login.as_deref() == Some("copilot-pull-request-reviewer")
+        }));
+        for (repo, branch) in [
+            ("cli/cli is:open", "trunk"),
+            ("cli/cli", "trunk base:x"),
+            ("cli", "trunk"),
+        ] {
+            assert!(
+                gh.merged_with_files(repo, branch, 0, NOW, None)
+                    .await
+                    .is_err()
+            );
+        }
+    }
+
+    /// Days since 1970-01-01 of a civil date (Howard Hinnant's method).
+    fn days(y: i64, m: i64, d: i64) -> i64 {
+        let y = if m <= 2 { y - 1 } else { y };
+        let era = y.div_euclid(400);
+        let yoe = y - era * 400;
+        let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        era * 146_097 + doe - 719_468
+    }
+
+    /// `2026-10-22T00:00:00Z` in ms.
+    fn ms(t: &str) -> i64 {
+        let n = |a: usize, b: usize| t[a..b].parse::<i64>().unwrap();
+        let secs = days(n(0, 4), n(5, 7), n(8, 10)) * 86_400
+            + n(11, 13) * 3600
+            + n(14, 16) * 60
+            + n(17, 19);
+        secs * 1000
+    }
+
+    /// The newer gap of a later read is read in halves, and its newest
+    /// slice does not meet the stored window: it replaces it. The read
+    /// then reads the window's old part again, and says it is complete
+    /// only when the stored window covers what was asked.
+    #[tokio::test]
+    async fn a_newer_gap_read_in_halves_keeps_the_window_whole() {
+        let (server, gh) = setup().await;
+        good(&server).await;
+        let cache = scratch("halves");
+        let ask = Ask::new("cli/cli", "pkg/cmd/auth/refresh/refresh.go", Some("2d")).unwrap();
+        ngt_core::xray::path::read(&gh, &cache, &ask, clock)
+            .await
+            .unwrap();
+        // Four days later, ten days back: a slice longer than two days
+        // holds more than the search lists, so each is read in halves;
+        // the slices that fit hold no new merge.
+        let later = MockServer::start().await;
+        let facts = fixture("path_facts_cli.json");
+        Mock::given(method("POST"))
+            .respond_with(move |req: &wiremock::Request| {
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                if body["query"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("codeowners")
+                {
+                    return ResponseTemplate::new(200).set_body_json(facts.clone());
+                }
+                let q = body["variables"]["q"].as_str().unwrap_or_default();
+                let range = q.rsplit("merged:").next().unwrap_or_default();
+                let (a, b) = range.split_once("..").unwrap();
+                let count = if ms(b) - ms(a) > 2 * 86_400_000 {
+                    5_000
+                } else {
+                    0
+                };
+                ResponseTemplate::new(200).set_body_json(json!({ "data": { "search": {
+                    "issueCount": count,
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [] } } }))
+            })
+            .mount(&later)
+            .await;
+        let gh = GitHub::new(
+            Client::for_local_test(
+                &format!("{}/graphql", later.uri()),
+                SecretString::from(TOKEN.to_owned()),
+                fast(),
+            )
+            .unwrap(),
+        );
+        fn four_days_later() -> i64 {
+            NOW + 4 * 86_400_000
+        }
+        let wide = Ask::new("cli/cli", "pkg/cmd/auth/refresh/refresh.go", Some("10d")).unwrap();
+        let out = ngt_core::xray::path::read(&gh, &cache, &wide, four_days_later)
+            .await
+            .unwrap();
+        let at = four_days_later();
+        let w = cache
+            .merged_window(212_613_049, "trunk".into())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((w.from_ms, w.to_ms), (at - 10 * 86_400_000, at), "{out:?}");
+        assert!(out.complete);
+        let view = cache.xray_path(wide, at).await.unwrap();
+        assert_eq!(view.merged.state, State::Complete);
+        // The merged PRs read before stay.
+        assert_eq!(view.merged.rows.len(), 7);
+    }
+
+    /// A read stores the facts and the window's PRs; the view counts
+    /// what changed with the path and names the CODEOWNERS rule. Then
+    /// each failure path leaves the stored view as it was.
+    #[tokio::test]
+    async fn a_read_is_stored_and_failures_keep_the_cache() {
+        let (server, gh) = setup().await;
+        good(&server).await;
+        let cache = scratch("read");
+        let ask = Ask::new("cli/cli", "pkg/cmd/auth/refresh/refresh.go", Some("2d")).unwrap();
+        let out = ngt_core::xray::path::read(&gh, &cache, &ask, clock)
+            .await
+            .unwrap();
+        assert_eq!((out.pages, out.complete), (1, true));
+        let view = cache.xray_path(ask.clone(), NOW).await.unwrap();
+        assert_eq!(view.merged.state, State::Complete);
+        assert_eq!(view.merged.rows.len(), 7);
+        assert_eq!(view.merged.read_at_ms, Some(NOW));
+        let Verdict::Rule { line, owners, .. } = &view.owners else {
+            panic!("{:?}", view.owners)
+        };
+        assert_eq!(
+            (*line, owners.as_slice()),
+            (1, &["@cli/code-reviewers".to_owned()][..])
+        );
+        let test = view
+            .co_change
+            .rows
+            .iter()
+            .find(|r| r.path == "pkg/cmd/auth/refresh/refresh_test.go")
+            .unwrap();
+        assert_eq!(test.prs.len(), 7);
+        assert!(
+            view.hands
+                .iter()
+                .any(|h| h.login == "babakks" && !h.wrote.is_empty())
+        );
+        // Read again: only the last hour of the window, again (search
+        // can list a merge late), and nothing new.
+        Mock::given(method("POST"))
+            .and(body_string_contains("merged:2026-10-21T23:00:00Z..2026-10-22T00:00:00Z"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": { "search": {
+                "issueCount": 0, "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] } } })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let again = ngt_core::xray::path::read(&gh, &cache, &ask, clock)
+            .await
+            .unwrap();
+        assert_eq!((again.pages, again.complete), (1, true));
+        assert_eq!(
+            cache
+                .xray_path(ask.clone(), NOW)
+                .await
+                .unwrap()
+                .merged
+                .rows
+                .len(),
+            7
+        );
+
+        // A later read whose first request fails stores nothing; one
+        // whose search fails keeps the merged PRs and their window.
+        let later = || NOW + 3_600_000;
+        let ask_later = ask.clone();
+        let rate = ResponseTemplate::new(200)
+            .insert_header("x-ratelimit-reset", "2000000000")
+            .set_body_json(json!({ "errors": [ { "type": "RATE_LIMITED", "message": "API rate limit exceeded" } ] }));
+        let failures = [
+            ("403", ResponseTemplate::new(403).set_body_json(json!({ "message": "Resource not accessible by integration" }))),
+            ("429", rate),
+            ("malformed", ResponseTemplate::new(200).set_body_string("{\"data\": {\"search\": ")),
+            ("not_found", ResponseTemplate::new(200).set_body_json(json!({
+                "data": { "repository": null, "search": null },
+                "errors": [ { "type": "NOT_FOUND", "path": ["repository"], "message": "Could not resolve to a Repository with the name 'cli/cli'." } ]
+            }))),
+            ("timeout", ResponseTemplate::new(200).set_body_json(json!({})).set_delay(Duration::from_secs(1))),
+        ];
+        for (name, answer) in failures {
+            for facts_fail in [true, false] {
+                let before = cache.xray_path(ask_later.clone(), later()).await.unwrap();
+                let server = MockServer::start().await;
+                if !facts_fail {
+                    Mock::given(method("POST"))
+                        .and(body_partial_json(
+                            json!({ "variables": { "owner": "cli" } }),
+                        ))
+                        .respond_with(
+                            ResponseTemplate::new(200)
+                                .set_body_json(fixture("path_facts_cli.json")),
+                        )
+                        .mount(&server)
+                        .await;
+                }
+                Mock::given(method("POST"))
+                    .respond_with(answer.clone())
+                    .mount(&server)
+                    .await;
+                let gh = GitHub::new(
+                    Client::for_local_test(
+                        &format!("{}/graphql", server.uri()),
+                        SecretString::from(TOKEN.to_owned()),
+                        Pacing {
+                            request_timeout: Duration::from_millis(150),
+                            ..fast()
+                        },
+                    )
+                    .unwrap(),
+                );
+                fn later_clock() -> i64 {
+                    NOW + 3_600_000
+                }
+                let err = ngt_core::xray::path::read(&gh, &cache, &ask_later, later_clock)
+                    .await
+                    .unwrap_err();
+                let now = cache.xray_path(ask_later.clone(), later()).await.unwrap();
+                if facts_fail {
+                    assert_eq!(now, before, "{name}: {err}");
+                } else {
+                    // The facts read was good: only it moved on.
+                    assert_eq!(now.merged, before.merged, "{name}: {err}");
+                    assert_eq!(now.co_change, before.co_change, "{name}");
+                    assert_eq!(now.hands, before.hands, "{name}");
+                    assert_eq!(now.owners, before.owners, "{name}");
+                }
+            }
+        }
+    }
+}

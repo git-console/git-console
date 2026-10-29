@@ -18,6 +18,7 @@ pub mod file_lists;
 pub mod files;
 mod gate;
 pub mod landed;
+pub mod paths;
 pub mod search;
 pub mod since;
 pub mod states;
@@ -296,6 +297,21 @@ impl Provider for GitHub {
         started_ms: i64,
     ) -> Result<ngt_core::xray::CommitFiles> {
         commits::commit_files(&self.client, full_name, oid, started_ms).await
+    }
+
+    async fn path_facts(&self, full_name: &str, path: &str) -> Result<ngt_core::xray::path::Facts> {
+        paths::facts(&self.client, full_name, path).await
+    }
+
+    async fn merged_with_files(
+        &self,
+        full_name: &str,
+        branch: &str,
+        from_ms: i64,
+        to_ms: i64,
+        after: Option<String>,
+    ) -> Result<ngt_core::xray::path::MergedPage> {
+        paths::merged_with_files(&self.client, full_name, branch, from_ms, to_ms, after).await
     }
 
     async fn write_context(

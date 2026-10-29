@@ -140,6 +140,7 @@ ngt sync      --ndjson
   against its base. A `not_known` record is a PR whose files ngt has not
   read: it may overlap, so never call it clear. Only the cache: run
   `ngt sync` first when `meta.files_read_at_ms` is old.
+- **Before editing a file:** `ngt xray path OWNER/NAME PATH --ndjson --sync`.
 - **Which commit did a review thread start on?** `ngt xray pr
   OWNER/NAME#N --ndjson --sync`: each commit, oldest first, with its
   threads (`thread_ids`); a `gone` record is a commit a force push took

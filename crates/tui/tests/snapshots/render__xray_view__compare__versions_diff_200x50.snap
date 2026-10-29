@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "lines_shown(IconSet::Unicode, lines_of(old_session())).screen(200, 50)"
 ---
-" ngt · torben@github.com · Needs my review › org/api-gateway#481⋯ee › v2..after v2 › diff v2..after v2   <j/k> scroll  <:> command  <esc> back  <?> help +11  <q> quit                    synced 1m ago "
+" ngt · torben@github.com · Needs my review › org/api-gateway#481⋯ee › v2..after v2 › diff v2..after v2   <j/k> scroll  <:> command  <esc> back  <?> help +12  <q> quit                    synced 1m ago "
 " org/api-gateway#4812 · v2..after v2 · +3 −2 · aaaaaaa..ccccccc · same base · split (auto)                                                                                                              "
 "─ M src/session.rs  +3 −2 · file 1/1 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
 " @@ -1,16 +1,17 @@                                                                                                                                                                                      "

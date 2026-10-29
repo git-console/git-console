@@ -7077,6 +7077,7 @@ fn every_view() -> Vec<(&'static str, Harness)> {
         ("landed", landed_view::opened(IconSet::Unicode)),
         ("overlap", change_areas::shown(IconSet::Unicode)),
         ("tree", xray_view::unfolded(IconSet::Unicode)),
+        ("path", xray_path_view::shown(IconSet::Unicode)),
         (
             "compare",
             xray_view::compare::shown(IconSet::Unicode, xray_view::compare::same_base(), true),
@@ -15233,5 +15234,343 @@ mod diff_writes {
         let screen = h.screen(200, 50);
         assert!(screen.contains("Threads 0 open · 2 resolved"), "{screen}");
         assert!(screen.contains("✓ src/session.rs:84 resolved"), "{screen}");
+    }
+}
+
+/// NEX-234: `:xray path`, one path in foldable sections.
+mod xray_path_view {
+    use super::*;
+    use ngt_core::landed::{Ci, LandedRow, PrLink, Release, RevertLink};
+    use ngt_core::overlap::{Files, Input, Why};
+    use ngt_core::xray::path::{
+        Ask, MergedPr, OwnersFile, PathKind, Review, Stored, StoredFacts, View, Window, build,
+    };
+    use ngt_proto::Mergeable;
+
+    pub(super) const PATH: &str = "src/session/refresh.rs";
+
+    pub(super) fn ask() -> Ask {
+        Ask::new("org/api-gateway", PATH, None).unwrap()
+    }
+
+    fn open_pr(number: u64, title: &str, mergeable: Option<Mergeable>) -> PrSummary {
+        let mut p = pr(
+            "org/api-gateway",
+            number,
+            title,
+            Some("mkoenig"),
+            number as i64 * MIN,
+            Some((Some(CiState::Success), Some(ReviewDecision::Approved))),
+        );
+        p.id.repo_db_id = 7;
+        let d = p.details.as_mut().unwrap();
+        d.base_ref = Some("main".into());
+        d.mergeable = mergeable.map(|m| (m, NOW - 2 * MIN));
+        p
+    }
+
+    pub(super) fn merged(number: u64, ago: i64, files: &[&str], total: u64) -> MergedPr {
+        MergedPr {
+            number,
+            title: format!("Session change {number}"),
+            author_kind: ngt_proto::AuthorKind::User,
+            author: Some(
+                if number.is_multiple_of(2) {
+                    "lena-s"
+                } else {
+                    "mkoenig"
+                }
+                .into(),
+            ),
+            merged_at_ms: NOW - ago,
+            merge_oid: Some(format!("{:0>40}", number)),
+            files: files.iter().map(|f| (*f).to_owned()).collect(),
+            files_total: total,
+            reviews: vec![Review {
+                login: Some("sam".into()),
+                kind: ngt_proto::AuthorKind::User,
+                state: "APPROVED".into(),
+                at_ms: Some(NOW - ago - HOUR),
+            }],
+            reviews_total: 1,
+        }
+    }
+
+    fn landed(oid: String, ci: Ci, release: Release, reverted: bool) -> LandedRow {
+        LandedRow {
+            repo: "org/api-gateway".into(),
+            oid,
+            headline: "x".into(),
+            author_login: None,
+            landed_at_ms: NOW - DAY,
+            kind: "merge".into(),
+            actor_login: None,
+            position: 0,
+            pr: PrLink::Unknown,
+            ci,
+            failed: vec![],
+            red: vec![],
+            release,
+            reverts: RevertLink::None,
+            reverted_by: if reverted {
+                RevertLink::Commit {
+                    oid: "f".repeat(40),
+                    pr: PrLink::Pr(99),
+                }
+            } else {
+                RevertLink::None
+            },
+            retention: ngt_core::ci::Retention::default(),
+            pr_facts: None,
+            size: None,
+            passed_on_retry: vec![],
+            timing: Default::default(),
+        }
+    }
+
+    /// Two open PRs on the path (one conflicting), one not known; four
+    /// merged PRs, two in the landed feed (one reverted), one with a cut
+    /// list; CODEOWNERS with a team on the folder; files that change with
+    /// it.
+    pub(super) fn stored() -> Stored {
+        let files = |paths: &[&str]| {
+            Ok(Files {
+                paths: paths.iter().map(|p| (*p).to_owned()).collect(),
+                fetched_at_ms: NOW - 3 * MIN,
+            })
+        };
+        let open = vec![
+            Input {
+                pr: open_pr(21, "Fix token refresh race", Some(Mergeable::Conflicting)),
+                base: Some("main".into()),
+                files: files(&[PATH, "tests/session.rs"]),
+            },
+            Input {
+                pr: open_pr(22, "Retry refresh with backoff", Some(Mergeable::Mergeable)),
+                base: Some("main".into()),
+                files: files(&["src/session/refresh.rs"]),
+            },
+            Input {
+                pr: open_pr(23, "Unrelated docs", Some(Mergeable::Mergeable)),
+                base: Some("main".into()),
+                files: files(&["README.md"]),
+            },
+            Input {
+                pr: open_pr(24, "Rename the crate", None),
+                base: Some("main".into()),
+                files: Err(Why::Cut {
+                    listed: 100,
+                    total: 412,
+                }),
+            },
+        ];
+        let co = [PATH, "tests/session.rs", "src/session/store.rs"];
+        let mut bot = merged(33, 3 * DAY, &co, 3);
+        bot.author = Some("dependabot".into());
+        bot.author_kind = ngt_proto::AuthorKind::Bot;
+        let prs = vec![
+            merged(31, 2 * HOUR, &co, 3),
+            merged(32, DAY, &co, 3),
+            bot,
+            merged(34, 9 * DAY, &[PATH, "tests/session.rs"], 2),
+        ];
+        let mut landed_rows = std::collections::HashMap::new();
+        for (m, ci, release, reverted) in [
+            (&prs[0], Ci::Running, Release::NotYet, false),
+            (
+                &prs[1],
+                Ci::Fail,
+                Release::Tag {
+                    name: "v2.4.0".into(),
+                    prerelease: false,
+                },
+                true,
+            ),
+        ] {
+            let oid = m.merge_oid.clone().unwrap();
+            landed_rows.insert(oid.clone(), landed(oid, ci, release, reverted));
+        }
+        Stored {
+            repo_id: Some(7),
+            facts: Some(StoredFacts {
+                branch: Some("main".into()),
+                kind: Some((PathKind::File, NOW - 20 * MIN)),
+                owners: OwnersFile::Text {
+                    place: ".github/CODEOWNERS".into(),
+                    text: "* @org/maintainers\n/src/session/ @org/auth-team @lena-s\n".into(),
+                },
+                owner_errors: Some(vec![]),
+                fetched_at_ms: NOW - 20 * MIN,
+            }),
+            window: Some(Window {
+                from_ms: NOW - 40 * DAY,
+                to_ms: NOW - 20 * MIN,
+                fetched_at_ms: NOW - 20 * MIN,
+            }),
+            open,
+            open_problems: vec![],
+            merged: prs,
+            merged_cut: vec![merged(35, 5 * DAY, &["Cargo.lock"], 412)],
+            landed: landed_rows,
+            open_cut_touching: Default::default(),
+        }
+    }
+
+    pub(super) fn view() -> View {
+        build(&ask(), &stored(), NOW)
+    }
+
+    /// The bar, then the session's answer.
+    pub(super) fn shown(icons: IconSet) -> Harness {
+        shown_with(icons, view())
+    }
+
+    fn shown_with(icons: IconSet, view: View) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, &format!("xray path org/api-gateway {PATH}"));
+        h.press(KeyCode::Enter);
+        assert!(
+            commands_of(&mut h).contains(&Command::XrayPath {
+                ask: ask(),
+                refresh: false
+            }),
+            "asked for the path"
+        );
+        h.app.update(&Update::XrayPath {
+            view: std::sync::Arc::new(view),
+            reading: false,
+        });
+        h
+    }
+
+    #[test]
+    fn path_80x24() {
+        insta::assert_snapshot!(shown(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn path_200x50() {
+        insta::assert_snapshot!(shown(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn path_ascii_80x24() {
+        insta::assert_snapshot!(shown(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// Nothing read yet: each section says so and how to read it, never
+    /// "none".
+    #[test]
+    fn a_path_never_read_says_so_in_each_section() {
+        let stored = Stored {
+            repo_id: None,
+            ..Stored::default()
+        };
+        let h = shown_with(IconSet::Unicode, build(&ask(), &stored, NOW));
+        let screen = h.screen(120, 30);
+        assert!(
+            screen.contains("not read on the default branch"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("not read: r reads the merged PRs"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("no open PR of this repo in your sections"),
+            "{screen}"
+        );
+        assert!(!screen.contains("no merged PR touched it"), "{screen}");
+        assert!(!screen.contains("no owner"), "{screen}");
+    }
+
+    /// Enter opens an open PR, finds a merged one, folds a section and
+    /// opens the path view of a file that changes with it; `r` reads
+    /// again from the host.
+    #[test]
+    fn enter_opens_and_folds_and_r_reads_again() {
+        let mut h = shown(IconSet::Unicode);
+        let _ = h.screen(120, 40);
+        // The first row is the open PRs' heading; then #21.
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Enter);
+        assert_eq!(h.opened_id().map(|id| id.number), Some(21));
+
+        let mut h = shown(IconSet::Unicode);
+        let _ = h.screen(120, 40);
+        h.press(KeyCode::Char('}'));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Enter);
+        assert!(commands_of(&mut h).iter().any(|c| matches!(
+            c,
+            Command::Find(ngt_core::grammar::PrTarget::Ref { number: 31, full_name, .. }) if full_name == "org/api-gateway"
+        )));
+
+        let mut h = shown(IconSet::Unicode);
+        let _ = h.screen(120, 40);
+        h.press(KeyCode::Enter);
+        let folded = h.screen(120, 40);
+        assert!(!folded.contains("Fix token refresh race"), "{folded}");
+        h.press(KeyCode::Char('G'));
+        h.press(KeyCode::Enter);
+        let cmds = commands_of(&mut h);
+        assert!(
+            cmds.iter().any(|c| matches!(c, Command::XrayPath { ask, refresh: false } if ask.path == "src/session/store.rs")),
+            "{cmds:?}"
+        );
+        h.press(KeyCode::Char('r'));
+        let cmds = commands_of(&mut h);
+        assert!(
+            cmds.iter()
+                .any(|c| matches!(c, Command::XrayPath { refresh: true, .. })),
+            "{cmds:?}"
+        );
+    }
+
+    /// A read that adds a newer merge keeps the cursor on the same PR:
+    /// Enter acts on what the user chose, not on its old place.
+    #[test]
+    fn the_cursor_stays_on_its_pr_when_a_newer_merge_arrives() {
+        let mut h = shown(IconSet::Unicode);
+        let _ = h.screen(120, 40);
+        h.press(KeyCode::Char('}'));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        let _ = commands_of(&mut h);
+        let mut more = stored();
+        more.merged.insert(0, merged(36, HOUR, &[PATH], 1));
+        h.app.update(&Update::XrayPath {
+            view: std::sync::Arc::new(build(&ask(), &more, NOW)),
+            reading: false,
+        });
+        let _ = h.screen(120, 40);
+        h.press(KeyCode::Enter);
+        let cmds = commands_of(&mut h);
+        assert!(
+            cmds.iter().any(|c| matches!(
+                c,
+                Command::Find(ngt_core::grammar::PrTarget::Ref { number: 32, .. })
+            )),
+            "{cmds:?}"
+        );
+    }
+
+    /// `T` in the diff opens the path view of the file on top.
+    #[test]
+    fn t_in_the_diff_opens_the_file_as_a_path() {
+        let mut h = diff_view::diff_open(IconSet::Unicode);
+        let _ = h.screen(120, 40);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('T'));
+        let cmds = commands_of(&mut h);
+        assert!(
+            cmds.iter().any(
+                |c| matches!(c, Command::XrayPath { ask, .. } if ask.repo == "org/api-gateway")
+            ),
+            "{cmds:?}"
+        );
+        assert!(h.screen(120, 40).contains("Reading the path"));
     }
 }

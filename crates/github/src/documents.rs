@@ -100,6 +100,8 @@ pub(crate) fn documents() -> Vec<(Hosts, String, String)> {
         (All, "landed_tags", crate::landed::TAGS.into()),
         (All, "landed_commit_prs", crate::landed::commit_prs_query(2)),
         (All, "write_context", crate::write::CONTEXT.into()),
+        (All, "path_facts", crate::paths::FACTS.into()),
+        (All, "path_merged_files", crate::paths::MERGED_FILES.into()),
     ];
     let oids = [
         "e2d5ae54e7d03ea4268e2536ecd9cf3a08efdf47",
@@ -194,6 +196,8 @@ mod tests {
         ("landed.rs", "&query", "landed_commit_prs"),
         ("landed.rs", "RELEASES", "landed_releases"),
         ("landed.rs", "TAGS", "landed_tags"),
+        ("paths.rs", "FACTS", "path_facts"),
+        ("paths.rs", "MERGED_FILES", "path_merged_files"),
         ("blobs.rs", "&query", "blobs"),
         ("blobs.rs", "&at_query(batch.len())", "blobs_at"),
         (

@@ -3444,6 +3444,10 @@ mod mcp {
         let vars = &body["variables"];
         let kind = if query.trim_start().starts_with("mutation") {
             "mutation"
+        } else if query.contains("codeowners") {
+            "path_facts"
+        } else if query.contains("latestReviews(first: 20)") {
+            "path_merged"
         } else if query.contains("changedFilesIfAvailable") {
             "commits"
         } else if vars.get("number").is_some() {
@@ -3471,6 +3475,26 @@ mod mcp {
                 );
             }
             "pr" => serde_json::json!({ "repository": { "pullRequest": s.node } }),
+            // NEX-234: cli/cli's real answers. Every merged PR comes at the
+            // end of the window asked, so the answer fits any date.
+            "path_facts" => serde_json::from_str::<serde_json::Value>(include_str!(
+                "../../github/tests/fixtures/path_facts_cli.json"
+            ))
+            .unwrap()["data"]
+                .clone(),
+            "path_merged" => {
+                let q = vars["q"].as_str().unwrap_or_default();
+                let to = q.rsplit("..").next().unwrap_or_default().to_owned();
+                let mut data = serde_json::from_str::<serde_json::Value>(include_str!(
+                    "../../github/tests/fixtures/merged_files_cli.json"
+                ))
+                .unwrap()["data"]
+                    .clone();
+                for n in data["search"]["nodes"].as_array_mut().unwrap() {
+                    n["mergedAt"] = to.clone().into();
+                }
+                data
+            }
             // NEX-33: one commit, the head. NEX-233: the first page also
             // names the base, the PR's creation, no force push and no
             // review.
@@ -3580,6 +3604,81 @@ mod mcp {
             assert_eq!(out.status.code(), Some(exit), "{out:?}");
             assert_eq!(json_error(&out)["error"]["code"], code);
             assert_eq!(cached(), before, "{code}: the stored commits stay");
+        }
+    }
+
+    /// NEX-234: `xray path --sync` reads the path's facts and the merged
+    /// PRs (cli/cli's real answers) and prints each section; the records
+    /// are golden. A read that fails says so with its exit status, and
+    /// what is stored stays.
+    #[test]
+    fn xray_path_syncs_is_golden_and_a_failed_sync_keeps_the_cache() {
+        let sb = Sandbox::new("xray-path-sync");
+        let gh = FakeGitHub::start();
+        let env = gh.env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let args = ["xray", "path", "cli/cli", "pkg/cmd/auth/refresh/refresh.go"];
+        let run = |extra: &[&str], env: &[(&str, &str)]| {
+            let mut a = args.to_vec();
+            a.extend_from_slice(extra);
+            sb.run(&a, env)
+        };
+        // Not read yet: there is no cache to read.
+        let out = run(&["--json"], &[]);
+        assert_eq!(out.status.code(), Some(4), "{out:?}");
+        let out = run(&["--sync", "--json"], &env);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(gh.requests(), ["viewer", "path_facts", "path_merged"]);
+        let masked = |out: &std::process::Output| {
+            fn mask(v: &mut serde_json::Value) {
+                match v {
+                    serde_json::Value::Object(m) => {
+                        for (k, x) in m.iter_mut() {
+                            if k.ends_with("_ms") && k != "since_ms" && !x.is_null() {
+                                *x = "[time]".into();
+                            } else {
+                                mask(x);
+                            }
+                        }
+                    }
+                    serde_json::Value::Array(a) => a.iter_mut().for_each(mask),
+                    _ => {}
+                }
+            }
+            let mut v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            mask(&mut v);
+            v
+        };
+        let synced = masked(&out);
+        insta::assert_json_snapshot!(synced);
+        // From the cache, the same records.
+        let out = run(&["--json"], &[]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        assert_eq!(masked(&out), synced);
+        for (status, header, code, exit) in [
+            (429, Some(("retry-after", "30")), "rate_limited", 5),
+            (502, None, "host", 1),
+        ] {
+            gh.fail_next(
+                "path_merged",
+                status,
+                header,
+                serde_json::json!({ "message": "no" }),
+            );
+            let out = run(&["--sync", "--json"], &env);
+            assert_eq!(out.status.code(), Some(exit), "{out:?}");
+            assert_eq!(json_error(&out)["error"]["code"], code);
+            let out = run(&["--json"], &[]);
+            assert_eq!(masked(&out), synced, "{code}: what is stored stays");
+        }
+        // Flags it does not take.
+        for bad in [
+            &["--limit", "3"][..],
+            &["--after", "x"],
+            &["--since", "91d"],
+        ] {
+            let out = run(bad, &[]);
+            assert_eq!(out.status.code(), Some(2), "{bad:?}: {out:?}");
         }
     }
 

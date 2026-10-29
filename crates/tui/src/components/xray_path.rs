@@ -1,0 +1,902 @@
+//! `:xray path` and `T` on a file (NEX-234): one path of a repo, in
+//! foldable sections (founder, 2026-10-27): open PRs that touch it, PRs
+//! merged on it, its owners and recent hands, and files that change
+//! with it. Each section heading says how whole it is and how old.
+//! Enter opens a PR, folds a heading, or opens the path view of a file
+//! that changes with it.
+
+use std::cell::Cell;
+use std::sync::Arc;
+
+use crossterm::event::KeyCode;
+use ngt_core::cache::PrSummary;
+use ngt_core::grammar::PrTarget;
+use ngt_core::session::{Command, Update};
+use ngt_core::web::Page;
+use ngt_core::xray::path::{Ask, PathKind, State, Verdict, View};
+use ngt_proto::Mergeable;
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::Paragraph;
+
+use super::status::{Fresh, count as plural};
+use super::text::{clean, fit, fit_middle, width, wrap_line};
+use super::{Component, Ctx};
+use crate::action::Action;
+use crate::event::AppEvent;
+use crate::format::ago;
+use crate::keys::{Entry, HELP_ONLY, Key};
+
+pub const NAME: &str = "path";
+
+const KEYS: &[Entry] = &[
+    Entry {
+        keys: &[
+            Key::char('j'),
+            Key::plain(KeyCode::Down),
+            Key::char('k'),
+            Key::plain(KeyCode::Up),
+        ],
+        hint: "j/k",
+        label: "move",
+        priority: 1,
+    },
+    Entry {
+        keys: &[Key::plain(KeyCode::Enter)],
+        hint: "enter",
+        label: "open, or fold a section",
+        priority: 1,
+    },
+    Entry {
+        keys: &[Key::char('{'), Key::char('}')],
+        hint: "{/}",
+        label: "previous/next section",
+        priority: 3,
+    },
+    Entry {
+        keys: &[
+            Key::char('g'),
+            Key::plain(KeyCode::Home),
+            Key::char('G'),
+            Key::plain(KeyCode::End),
+        ],
+        hint: "g/G",
+        label: "first/last",
+        priority: HELP_ONLY,
+    },
+    Entry {
+        keys: &[
+            Key::plain(KeyCode::PageDown),
+            Key::char(' '),
+            Key::plain(KeyCode::PageUp),
+        ],
+        hint: "pgdn/pgup",
+        label: "page",
+        priority: HELP_ONLY,
+    },
+    Entry {
+        keys: &[Key::char('r')],
+        hint: "r",
+        label: "sync",
+        priority: 2,
+    },
+    Entry {
+        keys: &[Key::char('o')],
+        hint: "o",
+        label: "open in browser",
+        priority: 4,
+    },
+    crate::keys::COPY,
+];
+
+const MOVE: usize = 0;
+const OPEN: usize = 1;
+const SECTION: usize = 2;
+const ENDS: usize = 3;
+const PAGE: usize = 4;
+const READ: usize = 5;
+const BROWSE: usize = 6;
+
+/// The author's cells in a PR row.
+const AUTHOR_CELLS: usize = 18;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sec {
+    Open,
+    Merged,
+    Owners,
+    Hands,
+    Co,
+}
+
+const SECTIONS: [Sec; 5] = [Sec::Open, Sec::Merged, Sec::Owners, Sec::Hands, Sec::Co];
+
+/// A chosen row by what it shows (`PathView::pick_of`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Pick {
+    Head(Sec),
+    Pr(ngt_proto::PrId),
+    Merged(u64),
+    Co(String),
+}
+
+/// One row of the view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Row {
+    Head(Sec),
+    Open(usize),
+    NotKnown(usize),
+    Merged(usize),
+    /// Merged PRs whose cut file list may hold the path.
+    Cut,
+    Owners,
+    Hand(usize),
+    Co(usize),
+    /// Nothing in a section, and why.
+    Empty(Sec),
+    Blank,
+}
+
+impl Row {
+    fn chosen(self) -> bool {
+        matches!(
+            self,
+            Self::Head(_) | Self::Open(_) | Self::NotKnown(_) | Self::Merged(_) | Self::Co(_)
+        )
+    }
+}
+
+pub struct PathView {
+    ask: Ask,
+    view: Option<Arc<View>>,
+    error: Option<String>,
+    reading: bool,
+    folded: [bool; 5],
+    rows: Vec<Row>,
+    /// The rows the cursor stops on.
+    items: Vec<usize>,
+    sel: usize,
+    top: Cell<usize>,
+    page: Cell<usize>,
+}
+
+impl PathView {
+    pub fn new(ask: Ask) -> Self {
+        Self {
+            ask,
+            view: None,
+            error: None,
+            reading: false,
+            folded: [false; 5],
+            rows: Vec::new(),
+            items: Vec::new(),
+            sel: 0,
+            top: Cell::new(0),
+            page: Cell::new(20),
+        }
+    }
+
+    fn read(&self, refresh: bool) -> Command {
+        Command::XrayPath {
+            ask: self.ask.clone(),
+            refresh,
+        }
+    }
+
+    fn sec_index(s: Sec) -> usize {
+        SECTIONS.iter().position(|x| *x == s).unwrap_or(0)
+    }
+
+    fn chosen_row(&self) -> Option<Row> {
+        self.items.get(self.sel).map(|i| self.rows[*i])
+    }
+
+    fn chosen(&self) -> Option<&PrSummary> {
+        let v = self.view.as_ref()?;
+        match self.chosen_row()? {
+            Row::Open(i) => Some(&v.open.prs[i].pr),
+            Row::NotKnown(i) => Some(&v.open.not_known[i].pr),
+            _ => None,
+        }
+    }
+
+    /// Lay out the rows; keep the cursor on the same row kind and place.
+    /// What the chosen row shows, by identity: a new read can add rows
+    /// above it, and Enter must still act on the same PR or file.
+    fn pick_of(&self, row: Row) -> Option<Pick> {
+        let v = self.view.as_ref()?;
+        Some(match row {
+            Row::Head(sec) => Pick::Head(sec),
+            Row::Open(i) => Pick::Pr(v.open.prs.get(i)?.pr.id.clone()),
+            Row::NotKnown(i) => Pick::Pr(v.open.not_known.get(i)?.pr.id.clone()),
+            Row::Merged(i) => Pick::Merged(v.merged.rows.get(i)?.pr.number),
+            Row::Co(i) => Pick::Co(v.co_change.rows.get(i)?.path.clone()),
+            _ => return None,
+        })
+    }
+
+    fn chosen_pick(&self) -> Option<Pick> {
+        self.chosen_row().and_then(|r| self.pick_of(r))
+    }
+
+    /// Lay out the rows; keep the cursor on `before` when it still shows.
+    fn build(&mut self, before: Option<Pick>) {
+        self.rows.clear();
+        self.items.clear();
+        let Some(v) = self.view.clone() else {
+            return;
+        };
+        for (n, sec) in SECTIONS.iter().enumerate() {
+            if n > 0 {
+                self.rows.push(Row::Blank);
+            }
+            self.rows.push(Row::Head(*sec));
+            if self.folded[n] {
+                continue;
+            }
+            let start = self.rows.len();
+            match sec {
+                Sec::Open => {
+                    self.rows.extend((0..v.open.prs.len()).map(Row::Open));
+                    self.rows
+                        .extend((0..v.open.not_known.len()).map(Row::NotKnown));
+                }
+                Sec::Merged => {
+                    self.rows.extend((0..v.merged.rows.len()).map(Row::Merged));
+                    if !v.merged.cut.is_empty() {
+                        self.rows.push(Row::Cut);
+                    }
+                }
+                Sec::Owners => self.rows.push(Row::Owners),
+                Sec::Hands => self.rows.extend((0..v.hands.len()).map(Row::Hand)),
+                Sec::Co => self.rows.extend((0..v.co_change.rows.len()).map(Row::Co)),
+            }
+            if self.rows.len() == start {
+                self.rows.push(Row::Empty(*sec));
+            }
+        }
+        for (i, r) in self.rows.iter().enumerate() {
+            if r.chosen() {
+                self.items.push(i);
+            }
+        }
+        self.sel = before
+            .and_then(|b| {
+                self.items
+                    .iter()
+                    .position(|i| self.pick_of(self.rows[*i]).as_ref() == Some(&b))
+            })
+            .unwrap_or(self.sel)
+            .min(self.items.len().saturating_sub(1));
+    }
+
+    fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+        let t = ctx.theme;
+        let mut out = vec![Line::from(vec![
+            Span::styled(format!(" {} ", clean(&self.ask.repo)), t.title),
+            Span::styled(clean(&self.ask.path), t.title),
+        ])];
+        if let Some(v) = &self.view {
+            let branch = v
+                .merged
+                .branch
+                .as_deref()
+                .map_or_else(|| "the default branch".to_owned(), clean);
+            let kind = match v.kind.map(|(k, _)| k) {
+                Some(PathKind::File) => format!("a file on {branch}"),
+                Some(PathKind::Folder) => format!("a folder on {branch}"),
+                Some(PathKind::Missing) => format!("not on {branch} now: deleted or renamed?"),
+                Some(PathKind::Other) => format!("a submodule or link on {branch}"),
+                None => "not read on the default branch".to_owned(),
+            };
+            let style = if matches!(v.kind, Some((PathKind::Missing, _)) | None) {
+                t.warn
+            } else {
+                t.dim
+            };
+            out.push(Line::styled(
+                format!(" {kind} · renames are not followed"),
+                style,
+            ));
+        } else if self.error.is_none() {
+            out.push(Line::styled(
+                super::status::reading("the path", t.icons.ellipsis),
+                t.dim,
+            ));
+        }
+        if let Some(e) = &self.error {
+            out.push(Line::styled(
+                format!(" {} {}", t.icons.bad, clean(e)),
+                t.alert,
+            ));
+        }
+        out
+    }
+
+    /// The words after a heading: how whole, how old.
+    fn state_words(state: State, read: Option<i64>, ctx: &Ctx<'_>) -> (String, bool) {
+        let age = read.map_or(String::new(), |at| {
+            format!(" · read {}", ago(ctx.now_ms, at))
+        });
+        match state {
+            State::Complete => (age, false),
+            State::NotRead => (" · not read: r reads it".to_owned(), true),
+            State::Partial => (format!("{age} · not whole"), true),
+            State::Cut => (format!("{age} · cut"), true),
+            State::Unknown => (format!("{age} · unknown"), true),
+        }
+    }
+
+    fn head(&self, sec: Sec, v: &View, ctx: &Ctx<'_>) -> Line<'static> {
+        let t = ctx.theme;
+        let fold = if self.folded[Self::sec_index(sec)] {
+            t.icons.folded
+        } else {
+            t.icons.unfolded
+        };
+        let (title, detail, (words, warn)) = match sec {
+            Sec::Open => (
+                "Open PRs on it",
+                format!(
+                    "{} of {} in your sections and :next's searches{}",
+                    v.open.prs.len(),
+                    plural(v.open.looked_at as u64, "open PR", "open PRs"),
+                    if v.open.not_known.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", {} not known", v.open.not_known.len())
+                    }
+                ),
+                Self::state_words(v.open.state, v.open.read_at_ms, ctx),
+            ),
+            Sec::Merged => (
+                "Merged PRs on it",
+                format!(
+                    "{} · last {}",
+                    v.merged.rows.len(),
+                    ngt_core::xray::path::since_text(v.ask.since_ms)
+                ),
+                Self::state_words(v.merged.state, v.merged.read_at_ms, ctx),
+            ),
+            Sec::Owners => (
+                "Owners",
+                "CODEOWNERS".to_owned(),
+                Self::state_words(v.owners.state(), v.owners_at_ms, ctx),
+            ),
+            Sec::Hands => (
+                "Recent hands",
+                format!(
+                    "who wrote and reviewed those PRs{}",
+                    if v.reviews_cut > 0 {
+                        format!(", {} reviews not listed", v.reviews_cut)
+                    } else {
+                        String::new()
+                    }
+                ),
+                Self::state_words(v.merged.state, v.merged.read_at_ms, ctx),
+            ),
+            Sec::Co => (
+                "Files that change with it",
+                format!(
+                    "of {} PRs with at most {} files, from {} on{}",
+                    v.co_change.base,
+                    ngt_core::xray::path::MAX_PR_FILES,
+                    ngt_core::xray::path::MIN_CO_CHANGE,
+                    if v.co_change.total > v.co_change.rows.len() {
+                        format!(
+                            ", first {} of {}",
+                            v.co_change.rows.len(),
+                            v.co_change.total
+                        )
+                    } else {
+                        String::new()
+                    }
+                ),
+                Self::state_words(v.merged.state, v.merged.read_at_ms, ctx),
+            ),
+        };
+        Line::from(vec![
+            Span::styled(format!(" {fold} {title}"), t.title),
+            Span::styled(format!("  {detail}"), t.dim),
+            Span::styled(words, if warn { t.warn } else { t.dim }),
+        ])
+    }
+
+    fn open_line(
+        pr: &PrSummary,
+        note: Option<String>,
+        cols: usize,
+        ctx: &Ctx<'_>,
+    ) -> Line<'static> {
+        let t = ctx.theme;
+        let d = pr.details.as_ref();
+        let (mark, style) = match d.and_then(|d| d.mergeable) {
+            Some((Mergeable::Conflicting, _)) => (t.icons.conflict, t.alert),
+            Some((Mergeable::Mergeable, _)) => (" ", t.dim),
+            Some((Mergeable::Unknown, _)) | None => (t.icons.unknown, t.dim),
+        };
+        let ci = match d.map(|d| d.ci(ctx.now_ms)) {
+            Some(ngt_core::ci::CiNow::Known(Some(c))) => format!("CI {}", c.as_str()),
+            Some(ngt_core::ci::CiNow::Known(None)) => "no CI".to_owned(),
+            _ => "CI unknown".to_owned(),
+        };
+        let review = match d.map(|d| d.review_now()) {
+            Some(ngt_core::review::ReviewNow::Decision(r)) => match r {
+                ngt_proto::ReviewDecision::Approved => "approved",
+                ngt_proto::ReviewDecision::ChangesRequested => "changes requested",
+                ngt_proto::ReviewDecision::ReviewRequired => "review required",
+            },
+            _ => "review unknown",
+        };
+        let facts = note.unwrap_or(format!("{ci} · {review}"));
+        let number = format!("#{}", pr.pr_ref.number);
+        let author = pr
+            .author_login
+            .as_deref()
+            .map_or_else(|| "ghost".to_owned(), clean);
+        let age = ago(ctx.now_ms, pr.updated_at_ms);
+        let fixed = 3 + 2 + number.len() + 2 + 2 + width(&facts) + 2 + AUTHOR_CELLS + 2 + age.len();
+        let title_w = cols.saturating_sub(fixed).max(4);
+        let draft = if pr.is_draft { "[draft] " } else { "" };
+        Line::from(vec![
+            Span::raw("   "),
+            Span::styled(mark, style),
+            Span::raw(" "),
+            Span::styled(number, t.title),
+            Span::raw("  "),
+            Span::raw(fit(
+                &format!("{draft}{}", clean(&pr.title)),
+                title_w,
+                t.icons.ellipsis,
+            )),
+            Span::styled(format!("  {facts}"), t.dim),
+            Span::raw("  "),
+            Span::styled(fit(&author, AUTHOR_CELLS, t.icons.ellipsis), t.dim),
+            Span::styled(format!("  {age}"), t.dim),
+        ])
+    }
+
+    fn line(&self, row: Row, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
+        let t = ctx.theme;
+        let Some(v) = &self.view else {
+            return Line::default();
+        };
+        match row {
+            Row::Head(sec) => self.head(sec, v, ctx),
+            Row::Blank => Line::default(),
+            Row::Open(i) => Self::open_line(&v.open.prs[i].pr, None, cols, ctx),
+            Row::NotKnown(i) => {
+                let n = &v.open.not_known[i];
+                let why = match n.why {
+                    ngt_core::overlap::Why::NotRead => "files not read".to_owned(),
+                    ngt_core::overlap::Why::Cut { listed, total } => {
+                        format!("{listed} of {total} files read")
+                    }
+                    ngt_core::overlap::Why::NoBase => "base not known".to_owned(),
+                };
+                let mut line =
+                    Self::open_line(&n.pr, Some(format!("{why}: may touch it")), cols, ctx);
+                line.spans[1] = Span::styled(t.icons.unknown, t.warn);
+                line
+            }
+            Row::Merged(i) => {
+                let r = &v.merged.rows[i];
+                let mut facts = Vec::new();
+                match &r.landed {
+                    Some(l) => {
+                        facts.push(format!(
+                            "CI {}",
+                            l.ci_at(ctx.now_ms).as_str().replace('_', " ")
+                        ));
+                        match &l.release {
+                            ngt_core::landed::Release::Tag { name, .. } => facts.push(clean(name)),
+                            ngt_core::landed::Release::NotYet => facts.push("not released".into()),
+                            _ => {}
+                        }
+                        if matches!(l.reverted_by, ngt_core::landed::RevertLink::Commit { .. }) {
+                            facts.push("reverted".into());
+                        }
+                    }
+                    None => facts.push("CI not known".into()),
+                }
+                let facts = facts.join(" · ");
+                let number = format!("#{}", r.pr.number);
+                let author = match (r.pr.author.as_deref(), r.pr.author_kind) {
+                    (Some(a), ngt_proto::AuthorKind::Bot) => format!("{} (bot)", clean(a)),
+                    (Some(a), _) => clean(a),
+                    (None, _) => "ghost".to_owned(),
+                };
+                let age = ago(ctx.now_ms, r.pr.merged_at_ms);
+                let fixed =
+                    5 + number.len() + 2 + 2 + width(&facts) + 2 + AUTHOR_CELLS + 2 + age.len();
+                let title_w = cols.saturating_sub(fixed).max(4);
+                let reverted = r.landed.as_ref().is_some_and(|l| {
+                    matches!(l.reverted_by, ngt_core::landed::RevertLink::Commit { .. })
+                });
+                Line::from(vec![
+                    Span::raw("     "),
+                    Span::styled(number, t.title),
+                    Span::raw("  "),
+                    Span::raw(fit(&clean(&r.pr.title), title_w, t.icons.ellipsis)),
+                    Span::styled(format!("  {facts}"), if reverted { t.warn } else { t.dim }),
+                    Span::raw("  "),
+                    Span::styled(fit(&author, AUTHOR_CELLS, t.icons.ellipsis), t.dim),
+                    Span::styled(format!("  {age}"), t.dim),
+                ])
+            }
+            Row::Cut => Line::styled(
+                format!(
+                    "     {} with more than {} files may touch it too",
+                    plural(v.merged.cut.len() as u64, "PR", "PRs"),
+                    ngt_core::xray::path::FILES_LISTED
+                ),
+                t.warn,
+            ),
+            Row::Owners => {
+                let place = |p: &str| clean(p);
+                let (text, style) = match &v.owners {
+                    Verdict::Rule {
+                        place: p,
+                        line,
+                        pattern,
+                        owners,
+                    } => (
+                        format!(
+                            "{}:{line}  {}  owners: {}",
+                            place(p),
+                            clean(pattern),
+                            if owners.is_empty() {
+                                "none (the rule leaves it without one)".to_owned()
+                            } else {
+                                owners
+                                    .iter()
+                                    .map(|o| clean(o))
+                                    .collect::<Vec<_>>()
+                                    .join(" ")
+                            }
+                        ),
+                        t.title,
+                    ),
+                    Verdict::NoRule { place: p } => {
+                        (format!("no owner: no rule in {} matches", place(p)), t.dim)
+                    }
+                    Verdict::NoFile => ("no owner: the repo has no CODEOWNERS file".into(), t.dim),
+                    Verdict::Errors { place: p, lines } => (
+                        format!(
+                            "unknown: GitHub reports errors in {} (line {})",
+                            place(p),
+                            lines
+                                .iter()
+                                .map(u32::to_string)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        ),
+                        t.warn,
+                    ),
+                    Verdict::ErrorsNotRead { place: p } => (
+                        format!("unknown: GitHub gave no error list for {}", place(p)),
+                        t.warn,
+                    ),
+                    Verdict::Skipped { place: p, lines } => (
+                        format!(
+                            "unknown: ngt cannot read line {} of {} as GitHub does",
+                            lines
+                                .iter()
+                                .map(usize::to_string)
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                            place(p)
+                        ),
+                        t.warn,
+                    ),
+                    Verdict::Unreadable { place: p, why } => (
+                        format!("unknown: {} is {}", place(p), why.replace('_', " ")),
+                        t.warn,
+                    ),
+                    Verdict::Folder { .. } => (
+                        "rules apply to files: open a file to see its owners".into(),
+                        t.dim,
+                    ),
+                    Verdict::NotAFile { kind, .. } => (
+                        match kind {
+                            PathKind::Missing => {
+                                "unknown: the path is not on the default branch now".into()
+                            }
+                            _ => "unknown: the path is a submodule or a link".into(),
+                        },
+                        t.warn,
+                    ),
+                    Verdict::NotRead => ("not read: r reads it".into(), t.warn),
+                };
+                Line::styled(fit(&format!("     {text}"), cols, t.icons.ellipsis), style)
+            }
+            Row::Hand(i) => {
+                let h = &v.hands[i];
+                let mut parts = Vec::new();
+                if !h.wrote.is_empty() {
+                    let w: Vec<String> = h
+                        .wrote
+                        .iter()
+                        .map(|(n, at)| format!("#{n} {}", ago(ctx.now_ms, *at)))
+                        .collect();
+                    parts.push(format!("wrote {}", w.join(", ")));
+                }
+                if !h.reviewed.is_empty() {
+                    let w: Vec<String> = h
+                        .reviewed
+                        .iter()
+                        .map(|(n, state, at)| {
+                            format!(
+                                "#{n} {}{}",
+                                clean(state).to_ascii_lowercase().replace('_', " "),
+                                at.map_or(String::new(), |at| format!(" {}", ago(ctx.now_ms, at)))
+                            )
+                        })
+                        .collect();
+                    parts.push(format!("reviewed {}", w.join(", ")));
+                }
+                Line::from(vec![
+                    Span::raw("     "),
+                    Span::styled(
+                        fit(
+                            &if h.kind == ngt_proto::AuthorKind::Bot {
+                                format!("{} (bot)", clean(&h.login))
+                            } else {
+                                clean(&h.login)
+                            },
+                            AUTHOR_CELLS,
+                            t.icons.ellipsis,
+                        ),
+                        t.title,
+                    ),
+                    Span::raw("  "),
+                    Span::styled(
+                        fit(
+                            &parts.join(" · "),
+                            cols.saturating_sub(7 + AUTHOR_CELLS),
+                            t.icons.ellipsis,
+                        ),
+                        t.dim,
+                    ),
+                ])
+            }
+            Row::Co(i) => {
+                let r = &v.co_change.rows[i];
+                let count = format!("{:>3} of {:<3}", r.prs.len(), v.co_change.base);
+                Line::from(vec![
+                    Span::raw("     "),
+                    Span::styled(count.clone(), t.title),
+                    Span::raw("  "),
+                    Span::raw(fit_middle(
+                        &clean(&r.path),
+                        cols.saturating_sub(7 + count.len()).max(8),
+                        t.icons.ellipsis,
+                    )),
+                ])
+            }
+            Row::Empty(sec) => {
+                let words = match sec {
+                    Sec::Open if v.open.looked_at == 0 => {
+                        "no open PR of this repo in your sections"
+                    }
+                    Sec::Open => "no open PR whose files are known touches it",
+                    Sec::Merged | Sec::Hands | Sec::Co if v.merged.state == State::NotRead => {
+                        "not read: r reads the merged PRs"
+                    }
+                    Sec::Merged => "no merged PR touched it in the window",
+                    Sec::Hands => "no merged PR on it, so no hands",
+                    Sec::Co => "no file changed with it often enough",
+                    Sec::Owners => "",
+                };
+                Line::styled(format!("     {words}"), t.dim)
+            }
+        }
+    }
+
+    /// The path view of a file that changes with this path.
+    fn co_view(&self, i: usize) -> Option<Action> {
+        let v = self.view.as_ref()?;
+        let row = v.co_change.rows.get(i)?;
+        let ask = Ask {
+            repo: self.ask.repo.clone(),
+            path: row.path.clone(),
+            since_ms: self.ask.since_ms,
+        };
+        Some(Action::Push(Box::new(Self::new(ask))))
+    }
+}
+
+impl Component for PathView {
+    fn name(&self) -> &'static str {
+        NAME
+    }
+
+    fn crumb(&self) -> Option<String> {
+        Some(format!("path {}", clean(&self.ask.path)))
+    }
+
+    fn view_key(&self) -> Option<String> {
+        Some(format!(
+            "xray path {} {} {}",
+            self.ask.repo, self.ask.path, self.ask.since_ms
+        ))
+    }
+
+    fn chosen_pr(&self) -> Option<&PrSummary> {
+        self.chosen()
+    }
+
+    fn reopen(&self) -> Option<Command> {
+        Some(self.read(false))
+    }
+
+    fn keymap(&self) -> &'static [Entry] {
+        KEYS
+    }
+
+    fn available(&self, index: usize) -> bool {
+        match index {
+            READ => true,
+            BROWSE => matches!(
+                self.chosen_row(),
+                Some(Row::Open(_) | Row::NotKnown(_) | Row::Merged(_))
+            ),
+            _ => !self.items.is_empty(),
+        }
+    }
+
+    fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
+        let v = self.view.as_ref();
+        // As old as its oldest section read from the host.
+        let at_ms = v.and_then(|v| match (v.owners_at_ms, v.merged.read_at_ms) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            _ => None,
+        });
+        Fresh {
+            at_ms,
+            reading: self.reading,
+            connecting: false,
+            failed: self.error.as_ref().map(|_| super::status::READ_FAILED),
+            stale_after_ms: ngt_core::xray::path::FRESH_MS,
+            ended_ms: None,
+            no_age: None,
+            no_age_short: None,
+        }
+        .line(ctx)
+    }
+
+    fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
+        let last = self.items.len().saturating_sub(1);
+        match (index, key.code) {
+            (MOVE, KeyCode::Char('k') | KeyCode::Up) => self.sel = self.sel.saturating_sub(1),
+            (MOVE, _) => self.sel = (self.sel + 1).min(last),
+            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.sel = 0,
+            (ENDS, _) => self.sel = last,
+            (PAGE, KeyCode::PageUp) => self.sel = self.sel.saturating_sub(self.page.get()),
+            (PAGE, _) => self.sel = (self.sel + self.page.get()).min(last),
+            (SECTION, code) => {
+                let heads: Vec<usize> = (0..self.items.len())
+                    .filter(|i| matches!(self.rows[self.items[*i]], Row::Head(_)))
+                    .collect();
+                self.sel = if code == KeyCode::Char('{') {
+                    heads
+                        .iter()
+                        .rev()
+                        .find(|h| **h < self.sel)
+                        .copied()
+                        .unwrap_or(0)
+                } else {
+                    heads
+                        .iter()
+                        .find(|h| **h > self.sel)
+                        .copied()
+                        .unwrap_or(self.sel)
+                };
+            }
+            (OPEN, _) => match self.chosen_row() {
+                Some(Row::Head(sec)) => {
+                    let i = Self::sec_index(sec);
+                    self.folded[i] = !self.folded[i];
+                    self.build(Some(Pick::Head(sec)));
+                }
+                Some(Row::Open(_) | Row::NotKnown(_)) => {
+                    return self
+                        .chosen()
+                        .map_or(Action::Consumed, |p| Action::Open(Box::new(p.clone())));
+                }
+                Some(Row::Merged(i)) => {
+                    let Some(r) = self.view.as_ref().and_then(|v| v.merged.rows.get(i)) else {
+                        return Action::Consumed;
+                    };
+                    return Action::Find(PrTarget::Ref {
+                        host: None,
+                        full_name: self.ask.repo.clone(),
+                        number: r.pr.number,
+                    });
+                }
+                Some(Row::Co(i)) => return self.co_view(i).unwrap_or(Action::Consumed),
+                _ => {}
+            },
+            (READ, _) => return Action::Send(self.read(true)),
+            (BROWSE, _) => {
+                let number = match self.chosen_row() {
+                    Some(Row::Merged(i)) => self.view.as_ref().map(|v| v.merged.rows[i].pr.number),
+                    _ => self.chosen().map(|p| p.pr_ref.number),
+                };
+                return number.map_or(Action::Consumed, |number| {
+                    Action::Send(Command::Browse(Page::Pr {
+                        repo: self.ask.repo.clone(),
+                        number,
+                        files: false,
+                    }))
+                });
+            }
+            _ => return Action::None,
+        }
+        Action::Consumed
+    }
+
+    fn update(&mut self, event: &AppEvent) {
+        match event {
+            Update::XrayPath { view, reading } if view.ask == self.ask => {
+                let before = self.chosen_pick();
+                self.view = Some(Arc::clone(view));
+                self.reading = *reading;
+                if !*reading {
+                    self.error = None;
+                }
+                self.build(before);
+            }
+            Update::XrayPathFailed { ask, message } if *ask == self.ask => {
+                self.error = Some(message.clone());
+                self.reading = false;
+            }
+            _ => {}
+        }
+    }
+
+    fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
+        let cols = usize::from(area.width.max(1));
+        let head: Vec<Line<'static>> = self
+            .header(ctx)
+            .iter()
+            .flat_map(|l| wrap_line(l, cols))
+            .collect();
+        let head_h = u16::try_from(head.len() + 1).unwrap_or(u16::MAX);
+        let [top, body] =
+            Layout::vertical([Constraint::Length(head_h), Constraint::Fill(1)]).areas(area);
+        frame.render_widget(Paragraph::new(head), top);
+        let t = ctx.theme;
+        let height = usize::from(body.height);
+        self.page.set(height.saturating_sub(1).max(1));
+        if height == 0 || self.rows.is_empty() {
+            return;
+        }
+        let chosen = self.items.get(self.sel).copied();
+        let mut top_row = self.top.get().min(self.rows.len() - 1);
+        if let Some(c) = chosen {
+            if c < top_row {
+                top_row = c;
+            } else if c >= top_row + height {
+                top_row = c + 1 - height;
+            }
+        }
+        self.top.set(top_row);
+        let end = (top_row + height).min(self.rows.len());
+        let lines: Vec<Line<'static>> = (top_row..end)
+            .map(|i| {
+                let line = self.line(self.rows[i], cols, ctx);
+                if Some(i) == chosen {
+                    line.style(t.selected)
+                } else {
+                    line
+                }
+            })
+            .collect();
+        frame.render_widget(Paragraph::new(lines), body);
+        if let Some(c) = chosen {
+            ctx.select_row(body, c - top_row);
+        }
+    }
+}

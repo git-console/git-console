@@ -18,8 +18,10 @@ use std::collections::BTreeMap;
 use crate::cache::ThreadRecord;
 use crate::{Error, Result};
 
+pub mod codeowners;
 pub mod compare;
 pub mod interdiff;
+pub mod path;
 pub mod version_diff;
 pub mod versions;
 
