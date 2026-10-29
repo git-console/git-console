@@ -108,6 +108,8 @@ struct State {
     /// fires or drops.
     commit_list_gate: Mutex<Option<oneshot::Receiver<()>>>,
     commit_files_gate: Mutex<Option<oneshot::Receiver<()>>>,
+    /// Sends when the fake provider has started the next `pr_commits` call.
+    commit_list_started: Mutex<Option<oneshot::Sender<()>>>,
     /// Answers for `compare_versions` (NEX-233), what each call asked
     /// for, and a gate that holds the next call.
     compares: Mutex<VecDeque<Result<crate::xray::compare::Compare>>>,
@@ -394,6 +396,9 @@ impl Provider for Fake {
             .lock()
             .unwrap()
             .push(node_id.to_owned());
+        if let Some(started) = self.0.commit_list_started.lock().unwrap().take() {
+            let _ = started.send(());
+        }
         let gate = self.0.commit_list_gate.lock().unwrap().take();
         if let Some(gate) = gate {
             let _ = gate.await;
@@ -1098,6 +1103,19 @@ impl Run {
 
     async fn send(&self, c: Command) {
         self.commands.send(c).await.unwrap();
+    }
+
+    /// Wait for a fake provider call without relying on the paused clock.
+    /// The real-time watchdog still fails a test whose worker never starts.
+    async fn provider_started(&mut self, started: oneshot::Receiver<()>) {
+        tokio::select! {
+            result = started => {
+                result.expect("the provider start signal was dropped");
+            }
+            _ = self.dog.wait_for(|stalled| *stalled) => {
+                panic!("session stalled or ended; seen: {:#?}", self.seen);
+            }
+        }
     }
 
     /// Updates until one matches; returns it.
@@ -11701,6 +11719,8 @@ mod xray {
         run.sync_done().await;
         let (_release, gate) = oneshot::channel::<()>();
         *state.commit_list_gate.lock().unwrap() = Some(gate);
+        let (started, wait_started) = oneshot::channel();
+        *state.commit_list_started.lock().unwrap() = Some(started);
         run.send(Command::Xray {
             id: pr_id(2),
             refresh: false,
@@ -11711,13 +11731,9 @@ mod xray {
             .await;
         assert_eq!(tree(&two), Some((None, true, 0)));
         // PR 2's read starts and waits at the gate, before it takes an
-        // answer.
-        for _ in 0..1_000 {
-            if !state.commit_list_calls.lock().unwrap().is_empty() {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
+        // answer. The signal is sent by the fake provider itself, so this
+        // does not depend on how often the scheduler yields this task.
+        run.provider_started(wait_started).await;
         assert_eq!(state.commit_list_calls.lock().unwrap().len(), 1);
         state
             .commit_lists

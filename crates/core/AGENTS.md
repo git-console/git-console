@@ -169,6 +169,9 @@ actionable.
   `Syncing(true)` may quit before the call: a fake's gate or queued
   answer it set for that call is then left for the next start. Take it
   back after the quit (`quitting_mid_sync_releases_the_claim`).
+- Tests that need to observe a provider request use a fake-provider start
+  signal; an `Update` or a fixed `yield_now()` count does not prove the call
+  reached the provider under concurrent test load.
 - `Update::Syncing(false)` is sent before the session's first-run event
   follow-up. Tests that write a section rate-limit hold after that update
   must make the automatic follow-up quiescent before testing a manual read.
