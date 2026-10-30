@@ -6,6 +6,12 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- Keep a section timer until it runs. Recomputing it after a feed update
+  can skip data another process stored before the next host fetch. The
+  follower test covers this with the faster feed timer.
+- A running sync lease must exceed `RENEW_BEFORE_MS`. The 15-second feed
+  poll uses a 30-second lease, then restores its poll deadline on completion.
+  A shorter lease made renewal run continuously and starved the fetch.
 - Child stdin can fill a pipe before a timeout loop starts. Send input on
   a worker so the caller can enforce the deadline, kill and reap the child.
 - Test both manual and daily pruning when you check that private text

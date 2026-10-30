@@ -7,6 +7,11 @@ use crate::Error;
 
 /// Sync interval while the user is here.
 pub const FOCUSED: Duration = Duration::from_secs(30);
+/// Activity and landed feed interval while the user is here. These reads use
+/// conditional REST requests, so a quiet feed does not spend primary quota.
+pub const FEED_FOCUSED: Duration = Duration::from_secs(15);
+/// Open PR detail interval while the user is here.
+pub const DETAIL_FOCUSED: Duration = Duration::from_secs(15);
 /// Sync interval while the terminal is unfocused.
 pub const AWAY: Duration = Duration::from_secs(10 * 60);
 /// No activity for this long while unfocused stops polling.

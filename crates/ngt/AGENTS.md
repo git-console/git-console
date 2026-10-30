@@ -6,6 +6,10 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- The local mbx Cargo wrapper can move the `target` symlink between
+  commands. Use Cargo's JSON `executable` path and copy that binary before
+  another Cargo command. A retained target can hold an older binary; check
+  its build time and checksum before a live check.
 - Keep the MCP source future boxed at its CLI boundary. Native Windows
   debug tests hit a main-thread stack overflow on tool calls when the
   CLI stored the full source future in each command branch. The CLI
@@ -106,8 +110,10 @@ actionable.
   variable is set, and tmux passes the session's environment on. A live
   check of the TUI from an agent session starts ngt with
   `env -u CLAUDECODE -u CLAUDE_CODE -u AI_AGENT -u CLAUDE_CODE_CHILD_SESSION …`
-  (NEX-164 added the last one; a Claude Code subagent sets it); the log
-  says "an agent runs ngt with a command" when this was missed.
+  (NEX-164 added the last one; a Claude Code subagent sets it). Codex
+  live checks also clear the names in `cli/src/output.rs::agent`, such as
+  `CODEX_THREAD_ID` and `CODEX_SANDBOX`; each name needs its own `-u`.
+  The log says "an agent runs ngt with a command" when this was missed.
 - `serde_json::Value`'s `v["key"]` on a missing key inserts `null`: a
   golden test that masks fields must use `get_mut`.
 - The CLI's `FakeGitHub` (`crates/ngt/tests/cli.rs`) tells requests

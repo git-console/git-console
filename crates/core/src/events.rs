@@ -309,12 +309,13 @@ where
 }
 
 /// How often my world's events are read, by presence (ADR 0015): every
-/// 30 seconds while the user is here, 15 minutes while away, not once gone.
-/// A 304 costs no rate limit, so this is cheap when nothing happens.
+/// 15 seconds while the user is here, 15 minutes while away, not once gone.
+/// A conditional 304 costs no primary rate limit, so this is cheap when
+/// nothing happens.
 pub fn interval(presence: crate::session::schedule::Presence) -> Option<Duration> {
     use crate::session::schedule::Presence;
     match presence {
-        Presence::Here => Some(crate::session::schedule::FOCUSED),
+        Presence::Here => Some(crate::session::schedule::FEED_FOCUSED),
         Presence::Away => Some(Duration::from_secs(15 * 60)),
         Presence::Gone => None,
     }

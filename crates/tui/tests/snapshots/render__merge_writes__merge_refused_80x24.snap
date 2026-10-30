@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt   ✗ blocked: changes requested (org/api-gateway#4812)        synced 1m ago "
+" ngt   ✗ blocked: changes requested (org/api-gateway#4812)       STALE · 1m ago "
 " Fix token refresh race in session middleware                                   "
 " org/api-gateway#4812 · open · by mkoenig · head 0123456789ab                   "
 " size unknown (not read for this head yet)                                      "

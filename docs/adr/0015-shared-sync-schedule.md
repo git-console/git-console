@@ -23,6 +23,11 @@ continued polling while focused without keys. Sections, open PR detail
 and world feeds now target 30 s; an open `:next` follows the same cadence.
 Feeds show the newest page before the rest of a sync ends. See engineering research 37.
 
+Amended 2026-10-29: the founder requested faster focused updates. Feeds
+and open PR detail target 15 s. Sections and `:next` retain 30 s to bound
+GraphQL cost. A running feed sync keeps a lease of at least 30 s, longer
+than the renewal window; completion restores its 15 s polling deadline.
+
 ## Context
 ADR 0007 planned four pollers (review queue, pending CI, PR on screen,
 review and merge state), a cap of 10 search requests per minute across
@@ -45,13 +50,13 @@ Research: `docs/research/engineering/07-polling.md` and the NEX-15 comments
 
   | User | Interval |
   |---|---|
-  | Here: focused, also without keys | 30 s |
+  | Here: focused, also without keys | 30 s (feeds and open PR detail: 15 s) |
   | Away: terminal unfocused | 10 min (feeds: 15 min) |
   | Gone: 30 min unfocused without activity | none |
 
   Each section attempt draws jitter once, from 90 to 100 % of the
   interval, so it never extends the 30 s target. Feeds and PR detail use
-  30 s. No focus events (tmux sends none by default) counts as focused.
+  15 s. No focus events (tmux sends none by default) counts as focused.
   Watching needs no key presses. Coming back refreshes old data at once,
   including the feeds: only this process's completed claim can move, and
   another process's claim and rate limits still apply.

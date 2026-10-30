@@ -163,12 +163,13 @@ repos = ["cli/cli", "org/service"]
 |---|---|
 | `repos` | More repos, as `owner/name`. Anything else is a config error. |
 
-Events are checked every 30 seconds while the terminal is focused, also
+Events are checked every 15 seconds while the terminal is focused, also
 without keys. Without focus events, ngt assumes it is focused. An
 unfocused terminal checks every 15 minutes and stops after 30 minutes
 without activity. Returning brings old data forward at once. The PR list
-and open PR detail also target 30 seconds while focused. A host delay, a
-long sync or a rate limit can make an update take longer.
+sync remains on a 30-second focused schedule. Open PR detail refreshes every
+15 seconds while focused. A host delay, a long sync or a rate limit can make
+an update take longer.
 
 The newest events show as soon as their page is stored; the rest of a
 sync can continue. The sync timestamp and ETag move only after the whole

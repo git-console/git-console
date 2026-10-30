@@ -326,6 +326,10 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- Focused Activity and Landed feeds, plus an open PR detail, refresh every
+  15 seconds. Section and search syncs keep their 30-second schedule to
+  protect GitHub query budget. A startup capability probe hands the terminal
+  back when a key arrives, so a silent terminal cannot delay the first key.
 - The list marks an approval by bots alone (NEX-248). When GitHub says
   approved but every approval is a bot's, the review column shows `✓ᵇ`
   (`+b` with `icons = "ascii"`): GitHub said "approved" with only a
@@ -945,9 +949,11 @@ tool copies the matching section into the GitHub release notes.
 - Ctrl-Z suspends the TUI; `fg` brings it back (Unix).
 - The PR view shows checks (failed and running first, the rest counted),
   reviews, requested reviewers and review threads with their code. It loads
-  on open, refreshes every 60 s while open, and says when a fetch failed.
+  on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Fixed
+- A feed update keeps the pending section timer, so data stored by another
+  instance reaches the list before its next host fetch.
 - MCP commands use less stack space when they read the host or cache,
   to fit the Windows main thread stack in debug builds.
 - Filter completion omits labels with pipes or double quotes, as the `f`
@@ -957,8 +963,9 @@ tool copies the matching section into the GitHub release notes.
 - The CI board's `f` picker stays available when a filter hides every row,
   as in the other lists. Landed details keep failed workflow names when
   the cache has no streak history for the commit.
-- Activity, Landed, the PR list, open PR details and `:next` now check for
-  updates every 30 seconds while focused, also without key presses. Old feed data
+- Activity, Landed and open PR details check for updates every 15 seconds
+  while focused, also without key presses. The PR list and `:next` keep
+  their 30-second schedule. Old feed data
   refreshes on return. New Activity events show before the rest of the
   sync ends, and the cursor stays on the same event when new rows arrive.
   Failed pages keep known events and the last good sync time. Open cache

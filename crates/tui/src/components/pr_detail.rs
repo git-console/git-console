@@ -2047,7 +2047,7 @@ impl Component for PrDetailView {
                 .detail_error
                 .as_ref()
                 .map(|_| super::status::SYNC_FAILED),
-            stale_after_ms: super::pr_list::STALE_AFTER_MS,
+            stale_after_ms: 2 * ngt_core::session::schedule::DETAIL_FOCUSED.as_millis() as i64,
             ended_ms: None,
             no_age: None,
             no_age_short: None,

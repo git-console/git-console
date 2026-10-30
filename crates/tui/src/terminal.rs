@@ -269,6 +269,13 @@ pub fn read_probe(deadline: Instant, background: bool) -> Probe {
         if answer.done {
             return finish(&got, answer);
         }
+        // A key is more urgent than capability detection. Keep one reader
+        // of stdin, then replay the key through the normal event loop.
+        // The existing guard still consumes a background answer sent late.
+        if answer.cut == Cut::None && !typed_keys(&got).is_empty() {
+            tracing::info!(bytes = got.len(), "terminal probe handed back for input");
+            return finish(&got, answer);
+        }
         let mut left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() && answer.cut != Cut::None && !extended {
             // The terminal may be in the middle of its answer (NEX-61).

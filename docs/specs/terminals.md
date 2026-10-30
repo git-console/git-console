@@ -28,11 +28,12 @@ At start, in this order:
 3. The first frame, drawn from the cache. It does not wait for the probe.
    It waits up to 50 ms for the cached rows, so it never shows an empty
    list first; only the rows or a key draw it sooner (NEX-111).
-4. When the answer comes, or after 250 ms: if the terminal reported its
-   flags, ngt pushes `CSI > 5 u` (disambiguate escape codes and report
-   alternate keys). Then ngt reads keys. When the 250 ms end in the
-   middle of the background answer, or just after an ESC that can start
-   it, ngt reads on for at most 100 ms.
+4. When the answer or a complete key comes, or after 250 ms: if the
+   terminal reported its flags, ngt pushes `CSI > 5 u` (disambiguate
+   escape codes and report alternate keys). Then ngt reads keys. A complete
+   key avoids the probe timeout. When the 250 ms end in the middle of the
+   background answer, or just after an ESC that can start it, ngt reads on
+   for at most 100 ms.
 
 crossterm's own probe waits up to 2 s when nothing answers; Codex found the
 same and reads the answer itself with a 250 ms limit. ngt probes once per
@@ -74,7 +75,7 @@ draws no tint, never a guess. The log says what ngt found and why
 (`terminal background`). tmux 3.4 and later answers the query itself.
 
 A late answer is a problem: crossterm 0.29 does not read OSC, so an
-answer that comes after the 250 ms arrives as keys (Alt+`]`, `11;rgb:…`,
+answer that comes after the probe ends arrives as keys (Alt+`]`, `11;rgb:…`,
 Alt+`\` or Ctrl-G), and the `:` opened the command bar. ngt watches for
 10 s whenever such an answer can still come: the attributes answer was
 late, the probe's bytes stop inside the answer, or no background answer

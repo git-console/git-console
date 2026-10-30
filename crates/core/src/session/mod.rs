@@ -1634,8 +1634,8 @@ pub const PREFETCH_PER_HOUR: usize = 300;
 /// this. A section sync also looks again at once.
 const PREFETCH_RECHECK: Duration = Duration::from_secs(60);
 
-/// A PR detail older than this is fetched again when opened.
-const DETAIL_ON_OPEN: Duration = Duration::from_secs(30);
+/// A commit list older than this is fetched again when opened.
+const COMMITS_ON_OPEN: Duration = Duration::from_secs(30);
 
 struct Session<P> {
     /// Every section, in order; `visible` is the one on screen.
@@ -2130,14 +2130,15 @@ impl<P: Provider + Send + Sync> Session<P> {
         });
         match cache.get_pr(id.clone()).await {
             Ok(Some(pr)) => {
-                // Cached detail first; fetch again if it is older than 30 s.
+                // Cached detail first; fetch again if it is older than 15 s.
                 let now = (self.clock)();
                 let fresh = pr
                     .detail
                     .as_ref()
                     .map(|d| d.fetched_at_ms)
-                    .filter(|at| now - at < ms(DETAIL_ON_OPEN));
-                self.detail_next_ms = Some(fresh.map_or(now, |at| at + ms(schedule::FOCUSED)));
+                    .filter(|at| now - at < ms(schedule::DETAIL_FOCUSED));
+                self.detail_next_ms =
+                    Some(fresh.map_or(now, |at| at + ms(schedule::DETAIL_FOCUSED)));
                 self.detail_user = fresh.is_none().then(crate::provider::next_turn);
                 self.open_pr = Some((id.clone(), pr.node_id.clone()));
                 // "Updating" comes before the stored PR, so the view never
@@ -3063,10 +3064,13 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
         let provider = self.provider.clone()?;
         let (cache, _) = self.shown.clone()?;
-        match cache.claim_events(now, now + ms(every), manual).await {
+        // A running read needs a lease longer than the renewal window.
+        // Restore the polling deadline when it ends, as for a long sync.
+        let lease_until = now + ms(every.max(schedule::FOCUSED));
+        match cache.claim_events(now, lease_until, manual).await {
             Ok(true) => {
                 self.events_last_ms = Some(now);
-                self.events_claim = Some((cache.clone(), now + ms(every)));
+                self.events_claim = Some((cache.clone(), lease_until));
                 self.events_claim_first = Some(now + ms(every));
             }
             Ok(false) => {
@@ -3682,7 +3686,7 @@ impl<P: Provider + Send + Sync> Session<P> {
 
     /// `:xray pr` (NEX-33), after the PR opened: send the stored commits
     /// and files, and read the commits when the stored list is not for
-    /// the PR's head, older than `DETAIL_ON_OPEN`, or `refresh` asks.
+    /// the PR's head, older than `COMMITS_ON_OPEN`, or `refresh` asks.
     /// `running`: a read of commits started before runs still.
     async fn open_xray<'a>(
         &mut self,
@@ -3728,7 +3732,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let head = pr.summary.details.as_ref().and_then(|d| d.head_sha.clone());
         let due = refresh
             || stored.commits.as_ref().is_none_or(|l| {
-                now - l.fetched_at_ms >= ms(DETAIL_ON_OPEN)
+                now - l.fetched_at_ms >= ms(COMMITS_ON_OPEN)
                     || head.as_ref().is_some_and(|h| *h != l.head_oid)
             });
         let read = if due {
@@ -4881,7 +4885,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         match result {
             Ok(()) => {
                 if still_open {
-                    self.detail_next_ms = Some(now + ms(schedule::FOCUSED));
+                    self.detail_next_ms = Some(now + ms(schedule::DETAIL_FOCUSED));
                     // A failed read skips the fast retry below; the next
                     // refresh reads again (NEX-212).
                     if let Some((cache, _)) = &self.shown
@@ -4938,8 +4942,8 @@ impl<P: Provider + Send + Sync> Session<P> {
                 }
                 if still_open {
                     // A PR that is gone is not asked for again.
-                    self.detail_next_ms =
-                        (e.code() != ErrorCode::NotFound).then_some(now + ms(schedule::FOCUSED));
+                    self.detail_next_ms = (e.code() != ErrorCode::NotFound)
+                        .then_some(now + ms(schedule::DETAIL_FOCUSED));
                 }
                 self.send(Update::DetailFailed {
                     id,
@@ -4968,7 +4972,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             let now = (self.clock)();
             let at = self
                 .events_last_ms
-                .map_or(now, |last| last + ms(schedule::FOCUSED))
+                .map_or(now, |last| last + ms(schedule::FEED_FOCUSED))
                 .max(now)
                 .max(self.events_hold_ms.unwrap_or(now));
             if self.events_claim.is_none()
@@ -6072,6 +6076,11 @@ pub async fn run<P, C, F>(
                     }
                 }
                 let manual = manual_ms.is_some_and(|m| m <= now);
+                // Consume this wake only when its timer ran. A feed update
+                // must not postpone the cache read promised by this timer.
+                if section_wake.is_some_and(|w| w <= now) {
+                    due_ms = None;
+                }
                 if !feed_alive {
                     false
                 } else if section_wake.is_none_or(|w| w > now) {
@@ -6116,7 +6125,12 @@ pub async fn run<P, C, F>(
             return;
         }
         due_ms = if pending.is_none() {
-            s.due_ms().await
+            match (due_ms, s.due_ms().await) {
+                // Another process may have synced since this timer was
+                // set. Keep the earlier wake to show its cached data.
+                (Some(earlier), Some(next)) => Some(earlier.min(next)),
+                (_, next) => next,
+            }
         } else {
             None
         };

@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "opened_with(rich()).screen(200, 50)"
 ---
-" ngt · torben@github.com · Needs my review › org/api-gateway#4812   <j/k> scroll  <:> command  <r> sync  <d> diff  <A> activity  <esc> back  <?> help +9  <q> quit                        synced 1m ago "
+" ngt · torben@github.com · Needs my review › org/api-gateway#4812   <j/k> scroll  <:> command  <r> sync  <d> diff  <A> activity  <esc> back  <?> help +9  <q> quit             STALE · data from 1m ago "
 " Fix token refresh race in session middleware                                                                                                                                                           "
 " org/api-gateway#4812 · open · by mkoenig · head abc                                                                                                                                                    "
 " size unknown (not read for this head yet)                                                                                                                                                              "

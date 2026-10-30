@@ -532,6 +532,37 @@ fn a_key_typed_before_the_probe_answer_is_kept() {
     }
 }
 
+/// A silent terminal must not make the first key wait for the full
+/// capability-probe timeout.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_key_after_the_first_frame_is_ready_without_probe_reply() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("probe-ready");
+    let mut warm = Pty::spawn(&sb);
+    assert!(warm.until(Duration::from_secs(5), shows_the_list));
+    assert_eq!(warm.quit().0, Some(0));
+
+    let mut pty = Pty::spawn(&sb);
+    pty.answer = None;
+    assert!(pty.until(Duration::from_secs(5), shows_the_list));
+    let start = Instant::now();
+    pty.master.write_all(b"j").unwrap();
+    assert!(
+        pty.until(Duration::from_secs(1), |s| selected(s)
+            == Some(FIRST_ROW + 1)),
+        "the key did not reach the list:\n{}",
+        pty.screen.screen().contents()
+    );
+    let elapsed = start.elapsed();
+    eprintln!("first key without probe reply: {elapsed:?}");
+    assert!(
+        elapsed < KEY_BUDGET,
+        "key to frame: {elapsed:?} ≥ {KEY_BUDGET:?}"
+    );
+    assert_eq!(pty.quit().0, Some(0));
+}
+
 /// NEX-78: from a key written to the pty to the end of the frame that
 /// shows it, in the real binary. In-process benches miss what only the
 /// whole program does: the input thread, the event loop, a frame asked for

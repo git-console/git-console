@@ -103,6 +103,8 @@ actionable.
   header hides the letter keys.
 - Text snapshots do not show colour. Use `painted` (colour letters under
   each row) or `marked` (reverse video) in `crates/tui/tests/render.rs`.
+  `painted` omits an empty colour row; search adjacent lines with `windows`,
+  never assume text and colour rows always come in pairs.
 - ratatui drops control characters (ESC, BEL) from cells, so a TUI
   screen test cannot catch a missing `clean`. Test `clean` itself, and
   test printed CLI output, where escape sequences do reach the terminal.
@@ -111,6 +113,8 @@ actionable.
   ask once per run, with a 250 ms limit, while the first frame draws; no
   `EventStream` may exist while `read_probe` reads (NEX-78). What ngt
   sends to a terminal is in `docs/specs/terminals.md`.
+- A complete key ends the startup probe at once. Keep the late-answer
+  guard when handing stdin back; never start a second reader beside it.
 - crossterm 0.29 does not read OSC (NEX-61): a late `ESC ] 11;rgb:…
   ESC \` arrives as Alt+`]`, plain keys and Alt+`\` (Ctrl-G after BEL),
   and the `:` opened the bar. `Probe::may_answer_late` (not in tmux

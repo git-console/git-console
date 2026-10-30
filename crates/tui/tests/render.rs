@@ -1640,7 +1640,7 @@ fn a_narrow_header_keeps_keys_and_counts_the_rest() {
     let screen = h.screen(80, 24);
     let header = screen.lines().next().unwrap_or_default();
     // The freshness keeps its room (NEX-157): `r sync` gives way.
-    for want in ["<j/k> scroll", "<esc> back", "<q> quit", "synced 1m ago"] {
+    for want in ["<j/k> scroll", "<esc> back", "<q> quit", "STALE · 1m ago"] {
         assert!(header.contains(want), "{want}: {header}");
     }
     assert!(!header.contains("Needs my review"), "{header}");
@@ -1881,7 +1881,7 @@ fn type_text(h: &mut Harness, text: &str) {
 fn colour_of(h: &Harness, text: &str) -> char {
     let painted = diff_view::painted(h, 200, 50);
     let lines: Vec<&str> = painted.lines().collect();
-    for pair in lines.chunks(2) {
+    for pair in lines.windows(2) {
         if let [row, marks] = pair
             && let Some(at) = row.find(text)
         {
@@ -3969,7 +3969,7 @@ mod writes {
             kind: w.kind,
             refresh_failed: Some("cannot reach github.com: timed out".into()),
         });
-        let screen = h.screen(200, 50);
+        let screen = h.screen(240, 50);
         assert!(!screen.contains("is fresh"), "{screen}");
         assert!(
             screen.contains("fetching the PR again failed (cannot reach github.com: timed out)"),
@@ -7723,12 +7723,14 @@ fn rows_the_last_sync_did_not_see_are_dim_and_say_so() {
     assert_eq!(rows, [false, true, false, false]);
 }
 
-/// NEX-91 (G8): the PR view turns STALE by the list's rule: data older
+/// NEX-91 (G8): the PR view turns STALE by its own interval: data older
 /// than two missed polls, or a failed fetch.
 #[test]
 fn the_pr_view_says_when_its_data_is_stale() {
-    let fresh = opened_with(with_detail(MIN)).screen(80, 24);
+    let fresh = opened_with(with_detail(30_000)).screen(80, 24);
     assert!(!fresh.contains("STALE"), "{fresh}");
+    let missed = opened_with(with_detail(31_000)).screen(80, 24);
+    assert!(missed.contains("STALE"), "{missed}");
     let old = opened_with(with_detail(45 * MIN)).screen(80, 24);
     assert!(
         old.lines()
@@ -11749,7 +11751,7 @@ mod status_row {
             let mut h = activity_view::opened(IconSet::Unicode);
             let mut f = activity_view::feed();
             f.failing = 0;
-            f.synced_at_ms = Some(NOW - MIN);
+            f.synced_at_ms = Some(NOW - 30_000);
             if !synced {
                 f.synced_at_ms = None;
             }
@@ -11772,7 +11774,7 @@ mod status_row {
             (
                 "activity",
                 vec![
-                    (activity(true, false), "synced 1m ago"),
+                    (activity(true, false), "synced just now"),
                     (activity(false, false), "not all synced"),
                     (activity(false, true), "updating · not all synced"),
                 ],

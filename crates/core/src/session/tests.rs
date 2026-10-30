@@ -2442,7 +2442,9 @@ async fn a_follower_shows_another_processs_sync() {
         .await;
     assert!(
         matches!(u, Update::Section(_)),
-        "fetched again instead of showing the other process's data"
+        "fetched again instead of showing the other process's data; calls {:?}, other at {now}, now {}",
+        state.calls.lock().unwrap(),
+        clock(),
     );
     assert_eq!(state.calls.lock().unwrap().len(), 1);
 }
@@ -2833,7 +2835,7 @@ async fn detail_calls_reach(state: &State, n: usize, within: Duration) {
 
 /// NEX-94: the session prefetches the wanted PRs whose detail is missing
 /// or older than their list row. Opening one then shows that detail at
-/// once and fetches nothing: it is younger than the 30 s open rule.
+/// once and fetches nothing: it is younger than the 15 s open rule.
 #[tokio::test(start_paused = true)]
 async fn a_prefetched_pr_opens_without_a_fetch() {
     fresh_clock();
@@ -2851,13 +2853,13 @@ async fn a_prefetched_pr_opens_without_a_fetch() {
         Some("SUCCESS"),
         "the prefetched detail"
     );
-    tokio::time::sleep(Duration::from_secs(20)).await;
+    tokio::time::sleep(Duration::from_secs(10)).await;
     assert_eq!(
         state.detail_calls.lock().unwrap().len(),
         2,
         "no fetch at open"
     );
-    // Closed (an open PR refreshes every 60 s), the same wish again, and
+    // Closed (an open PR refreshes every 15 s), the same wish again, and
     // a sync: nothing changed, so nothing is read.
     run.send(Command::Close).await;
     run.send(Command::Prefetch(vec![pr_id(3), pr_id(2)])).await;
@@ -2962,7 +2964,7 @@ async fn prefetch_keeps_to_its_hourly_budget() {
 }
 
 /// NEX-26: opening a PR shows the cache at once, then fetches the detail;
-/// while it stays open and the user is here, it refreshes every 30 s; after
+/// while it stays open and the user is here, it refreshes every 15 s; after
 /// Close it stops.
 #[tokio::test(start_paused = true)]
 async fn an_open_pr_fetches_and_refreshes_its_detail() {
@@ -2991,7 +2993,7 @@ async fn an_open_pr_fetches_and_refreshes_its_detail() {
     assert!(matches!(refreshed, Update::Pr(_)));
     let calls = state.detail_calls.lock().unwrap().clone();
     let gap = calls[1] - calls[0];
-    assert!((29_000..=31_000).contains(&gap), "refresh after {gap} ms");
+    assert!((14_000..=16_000).contains(&gap), "refresh after {gap} ms");
 
     run.send(Command::Close).await;
     run.send(Command::Active).await;
@@ -3005,7 +3007,7 @@ async fn an_open_pr_fetches_and_refreshes_its_detail() {
     );
 }
 
-/// A detail fetched less than 30 s ago is not fetched again at open.
+/// A detail fetched less than 15 s ago is not fetched again at open.
 #[tokio::test(start_paused = true)]
 async fn a_fresh_detail_is_not_fetched_again_at_open() {
     fresh_clock();
@@ -3026,11 +3028,11 @@ async fn a_fresh_detail_is_not_fetched_again_at_open() {
     assert_eq!(conclusion(&first).as_deref(), Some("SUCCESS"));
     run.until(|u| conclusion(u).as_deref() == Some("FAILURE"))
         .await;
-    // Stored 10 s before the open: the next fetch is due 30 s after the
-    // store, 20 s after the open. Not at once.
+    // Stored 10 s before the open: the next fetch is due 15 s after the
+    // store, 5 s after the open. Not at once.
     let wait = state.detail_calls.lock().unwrap()[0] - opened_at;
     assert!(
-        (19_000..=21_000).contains(&wait),
+        (4_000..=6_000).contains(&wait),
         "fetched {wait} ms after the open"
     );
 }
@@ -5870,7 +5872,7 @@ mod events {
             filter: all(),
             pinned: Some(None),
         };
-        let end = tokio::time::Instant::now() + Duration::from_secs(60);
+        let end = tokio::time::Instant::now() + Duration::from_secs(30);
         let mut told = 0;
         while let Ok(Some(u)) = tokio::time::timeout_at(end, run.updates.recv()).await {
             match u {
@@ -5885,8 +5887,8 @@ mod events {
                 break;
             }
         }
-        // 3 with the fix; 10 or more (once 51, with no request) without.
-        assert!(told <= 5, "{told} feed tells in a minute");
+        // A bounded number of scheduled tells; a feedback loop gives over 50.
+        assert!(told <= 5, "{told} feed tells in 30 seconds");
         let repos: std::collections::BTreeSet<u64> = state
             .activity_calls
             .lock()
@@ -5915,7 +5917,7 @@ mod events {
         *state.fallback.lock().unwrap() = Some((1..=10).map(pr).collect());
         let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
         let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
-        let end = tokio::time::Instant::now() + Duration::from_secs(60);
+        let end = tokio::time::Instant::now() + Duration::from_secs(30);
         let mut told = 0;
         while let Ok(Some(u)) = tokio::time::timeout_at(end, run.updates.recv()).await {
             match u {
@@ -5932,7 +5934,7 @@ mod events {
                 break;
             }
         }
-        assert!(told <= 5, "{told} feed tells in a minute");
+        assert!(told <= 5, "{told} feed tells in 30 seconds");
         assert!(state.activity_calls.lock().unwrap().is_empty());
     }
 
@@ -6065,8 +6067,8 @@ mod events {
         run.send(Command::Focus(true)).await;
         answer_feeds(&mut run, 40 * MIN).await;
         assert!(
-            state.activity_calls.lock().unwrap().len() >= 79,
-            "watching keeps the 30-second poll beyond the old idle stop"
+            state.activity_calls.lock().unwrap().len() >= 159,
+            "watching keeps the 15-second poll beyond the old idle stop"
         );
     }
 
@@ -6094,7 +6096,7 @@ mod events {
         let waiting = clock();
         run.world_synced().await;
         assert!(
-            clock() - waiting <= 30_000,
+            clock() - waiting <= 15_000,
             "focus return keeps the cadence"
         );
         let limited = calls();
@@ -6129,9 +6131,9 @@ mod events {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn an_open_activity_feed_gets_new_events_within_thirty_seconds() {
+    async fn an_open_activity_feed_gets_new_events_within_fifteen_seconds() {
         fresh_clock();
-        let (mut run, state, _dir) = open_session("events-thirty-seconds").await;
+        let (mut run, state, _dir) = open_session("events-fifteen-seconds").await;
         run.world_synced().await;
         let first = clock();
         state
@@ -6161,7 +6163,7 @@ mod events {
             }
         }
         assert!(
-            clock() - first <= 30_000,
+            clock() - first <= 15_000,
             "new events arrived after {} ms",
             clock() - first
         );
@@ -9098,17 +9100,17 @@ async fn a_rate_limited_waiting_read_holds_the_sections() {
 
 /// NEX-79: GitHub computes the merge state lazily. An open PR whose state
 /// is UNKNOWN is read again after 5 s, at most 3 times in a row; then the
-/// usual 30 seconds.
+/// usual 15 seconds.
 #[tokio::test(start_paused = true)]
 async fn an_unknown_merge_state_is_read_again_soon() {
     assert_eq!(
         merge_read_gaps("merge-unknown", PrState::Open).await,
-        [5, 5, 5, 30]
+        [5, 5, 5, 15]
     );
     // NEX-180: a merged PR says UNKNOWN for good: the usual interval.
     assert_eq!(
         merge_read_gaps("merge-unknown-merged", PrState::Merged).await,
-        [30, 30, 30, 30]
+        [15, 15, 15, 15]
     );
 }
 

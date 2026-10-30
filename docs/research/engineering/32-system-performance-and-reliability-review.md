@@ -55,7 +55,7 @@ claim. Priority 3 means a follow-up after the higher priorities.
 |---|---|---|---|---|
 | R1 | 1 | A child that does not read stdin bypasses the timeout | Runtime reproduction and `core/src/child.rs` | Corrected with concurrent stdin delivery and a regression test |
 | R2 | 1 | Xray follow-up hides cache failures | `core/src/session/mod.rs`, `xray_followup` | Corrected to report the failure; regression makes a required cache table unavailable |
-| R3 | 2 | A painted startup screen can wait on the terminal probe before handling a key | Measured with a no-reply PTY probe: 230–250 ms in debug | Add the no-reply startup-input test before changing probe ownership |
+| R3 | 2 | A painted startup screen can wait on the terminal probe before handling a key | Measured with a no-reply PTY probe: 230–250 ms in debug | Corrected by handing stdin back at the first key; release PTY regression passes |
 | R4 | 2 | Speed gates exclude important queueing and output delays | Test harness inspection | Extend the real-loop benchmark matrix below |
 | R5 | 2 | MCP output bounds do not bound incoming requests or total work | Transport and handler inspection | Measure and define request size and in-flight work limits |
 | R6 | 2 | No matched competitor timing study supports a speed-lead claim | Current tests and upstream evidence | Run the comparison protocol below before making that claim |
@@ -118,12 +118,26 @@ A temporary real-binary PTY probe withheld replies, waited for the cached
 list, sent `j` at once, and required selection to move to the next row. Five
 debug-build samples were 235.838, 230.103, 249.571, 239.433 and 240.572 ms.
 This confirms the startup input delay; these are not release render times.
-The probe was removed after measurement. Add a permanent regression when
-fixing the input path. Also
-cover Escape: the late-reply guard can hold a possible reply prefix for
-100 ms. Record both delays. Do not remove the guard or start two readers:
+The follow-up below records the fix and its permanent regression. The
+late-reply guard can still hold a possible Escape prefix for 100 ms. Do not
+remove the guard or start two readers:
 late OSC replies and crossterm's shared input lock already caused real bugs.
 A solution must preserve reply filtering and one owner of terminal input.
+
+### R3 follow-up: first-frame input handoff
+
+2026-10-29. The probe now returns as soon as it reads a complete key.
+The TUI applies its answer, replays the key and starts one crossterm event
+stream. Without input, the terminal still has the full 250 ms to answer.
+A possible late background answer still goes through the existing guard.
+The release PTY regression
+`a_key_after_the_first_frame_is_ready_without_probe_reply` checks the
+16 ms budget; the old path measured about 247 ms and failed. The fixed
+path measured 0.706 ms in the local macOS release run. All 23 release
+terminal tests passed. Cached startup was 15.2 ms median and 16.0 ms p95;
+normal key to frame was 2.75 ms median and 4.31 ms p95. With 24 busy
+threads, key to frame was 1.40 ms median, 6.81 ms p95 and 13.88 ms maximum.
+These are local gates, not a matched timing comparison with k9s.
 
 ### R4. Measure the complete interaction
 

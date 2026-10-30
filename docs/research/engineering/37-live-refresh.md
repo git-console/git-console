@@ -1,9 +1,11 @@
 # Live refresh
 
-2026-10-27. The founder reported stale Activity data and requested
+2026-10-27; updated 2026-10-29. The founder reported stale Activity data and requested
 updates within 15 to 30 seconds, flowing into the UI as they arrive.
 The founder also requested continued polling while focused without keys,
 and allowed this work without a Linear issue.
+On 2026-10-29, the founder asked for faster focused refresh and k9s-level
+responsiveness. The feed and open-detail targets below now use 15 seconds.
 
 ## Evidence
 
@@ -29,6 +31,16 @@ and allowed this work without a Linear issue.
 - PR list syncs already publish search pages. Open PR details and CI
   share one scheduled detail read. Activity and Landed consume cache
   reads after worker notifications. These paths need no render-path I/O.
+- The lease renewal starts 20 seconds before expiry. A 15-second running
+  lease made the session renew continuously before polling its fetch.
+  Keep the running lease at least 30 seconds and restore the 15-second
+  polling deadline after completion. Delayed-page tests reproduce the
+  starvation with a shorter lease and pass with the separate deadlines.
+
+- Faster feed timers exposed a shared-cache delay: recalculating a section
+  deadline after a feed update skipped the earlier cache read when another
+  process had synced. Keep that earlier wake until its timer runs. The
+  existing follower test fails without this change and passes with it.
 
 ## External research
 
@@ -54,12 +66,21 @@ and allowed this work without a Linear issue.
   network work off the UI path and preserving the user's position.
   [gh-dash source](https://github.com/dlvhdr/gh-dash/blob/main/internal/tui/ui.go),
   [lazygit source](https://github.com/jesseduffield/lazygit/blob/master/pkg/gui/controllers/helpers/refresh_helper.go)
+- k9s exposes a two-second refresh setting, but its main data path uses
+  Kubernetes watch and informer semantics. Its own issue tracker warns that
+  frequent refreshes can overload an API server. GitHub search and detail
+  polling has different cost and rate-limit behaviour, so the same interval
+  is not safe here.
+  [k9s README](https://github.com/derailed/k9s),
+  [k9s refresh discussion](https://github.com/derailed/k9s/issues/1715)
 
 ## Decisions
 
-- Use a 30-second focused target for sections, open PR detail and feeds.
-  Section jitter must not extend it. Keep existing shared claims,
-  conditional requests, bounded page walks and host rate-limit waits.
+- Use a 30-second focused target for section and search syncs. Use 15 seconds
+  for Activity and Landed feeds, which use conditional REST reads, and for an
+  open PR detail. Section jitter must not extend its target. Keep existing
+  shared claims, conditional requests, bounded page walks and host rate-limit
+  waits.
 - Treat a focused terminal as active without keys. A terminal that sends
   no focus events also counts as focused. Slow down when unfocused;
   stop after 30 minutes away without activity. Start that away timer
@@ -78,6 +99,14 @@ and allowed this work without a Linear issue.
   a round costs about 33 GraphQL points: about 3,960 points per hour at
   30 seconds, before other reads or pagination. Large queues can reach
   the host limit; existing host pacing and rate-limit waits still apply.
+- A 15-second open-detail target adds at most 240 scheduled detail reads
+  per hour before slow reads and host waits. Making every full `:next`
+  round twice as frequent could cost about 7,920 points per hour, above
+  GitHub's standard 5,000-point user limit. Keep that search cadence at
+  30 seconds. A feed target makes up to 240 newest-page checks per repo
+  per hour; conditional 304s save primary quota, but still use network
+  time and count toward secondary limits.
+  [GitHub GraphQL limits](https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api)
 
 This is automatic polling with immediate delivery of stored results,
 not a guaranteed host-to-screen deadline. Host indexing, network delay,
@@ -85,3 +114,21 @@ a long sync and rate limits can extend the time. There is no new service,
 dependency or recurring service cost. Unchanged requests still use
 network and worker time. Conditional reads limit primary API cost;
 the existing page caps and shared scheduler bound work across sessions.
+
+## Verification on 2026-10-29
+
+The local workspace suite passed 1,805 tests. All 39 release frame gates
+and 23 release terminal tests passed. The Activity and open-detail cadence
+tests fail when their intervals return to 30 seconds. The PR stale-data
+test fails with the old 60-second threshold. The existing follower test
+fails without preserving the earlier section timer.
+
+A live tmux run used an isolated cache, public `cli/cli` data and the
+current release executable (SHA-256 prefix `a94aeb67afaf`). An empty
+section query kept section updates from changing the PR's detail timestamp.
+With PR 14846 open, fresh detail reads were 16.088 and 15.948 seconds
+apart, including host time. Fresh feed reads were 15.002 seconds apart.
+The first cached timestamps came from an earlier run and are excluded
+from these intervals. The stored PR head and state, and the newest
+Activity event's type, before/after commits and host time, matched GitHub.
+These samples verify this path; they are not a host-to-screen guarantee.
