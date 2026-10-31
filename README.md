@@ -15,9 +15,11 @@ Until the first release, build from source (Rust 1.99.1, pinned in
 `rust-toolchain.toml`):
 
 ```sh
-cargo build --release --locked
-./target/release/ngt
+cargo run --release --locked --bin ngt
 ```
+
+For local runs, see [Test a checkout](CONTRIBUTING.md#test-a-checkout).
+It explains the runner's modes, update commands, and optional `mbx` support.
 
 From the first release on: binaries with checksums for macOS, Linux and
 Windows, and a Homebrew tap. A shell installer is one choice, never the
