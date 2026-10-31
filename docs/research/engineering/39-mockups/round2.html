@@ -1,0 +1,216 @@
+<!doctype html><html><head><meta charset="utf-8"><title>NEX-251 round 2</title><style>
+body{margin:0}
+.wrap{display:flex;flex-direction:column;gap:26px}
+.bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-family:var(--font-sans,system-ui,sans-serif);font-size:12.5px}
+.bar .lbl{color:var(--muted-foreground,#888);min-width:112px}
+.bar button,.ctl button{font:inherit;padding:3px 9px;border-radius:var(--radius,6px);border:1px solid var(--border,#555);background:var(--secondary,#2a2a2a);color:var(--secondary-foreground,#eee);cursor:pointer}
+.bar button.on{background:var(--primary,#4a9eff);color:var(--primary-foreground,#000);border-color:var(--primary,#4a9eff)}
+.ctl{display:flex;gap:10px;align-items:center;font-family:var(--font-sans,system-ui,sans-serif);font-size:12.5px;margin:0 0 8px}
+.ctl label{color:var(--muted-foreground,#888);display:flex;gap:5px;align-items:center}
+h3{font-family:var(--font-sans,system-ui,sans-serif);font-size:13.5px;margin:0 0 6px;font-weight:600}
+p.cap{font-family:var(--font-sans,system-ui,sans-serif);font-size:12.5px;color:var(--muted-foreground,#888);margin:6px 0 0;line-height:1.45}
+.term{padding:14px 16px;border-radius:var(--radius,6px);background:var(--t-bg);color:var(--t-fg);font-family:"JetBrains Mono","SF Mono",Menlo,var(--font-mono,monospace),monospace;font-size:11px;line-height:1.42;overflow-x:auto}
+.l{white-space:pre}
+.fg{color:var(--t-fg)}.muted{color:var(--t-muted)}.faint{color:var(--t-faint)}.rule{color:var(--t-rule)}.accent{color:var(--t-accent)}
+.ok{color:var(--t-ok)}.bad{color:var(--t-bad)}.run{color:var(--t-run)}.warn{color:var(--t-warn)}.new{color:var(--t-new)}
+.strong{font-weight:600}.i{font-style:italic}
+.u{text-decoration:underline;text-decoration-color:var(--t-accent);text-underline-offset:3px}
+.match{text-decoration:underline;text-decoration-color:var(--t-warn);text-underline-offset:3px}
+.chip{background:var(--t-surface);color:var(--t-fg)}
+.chipa{background:color-mix(in srgb,var(--t-accent) 22%,var(--t-bg));color:var(--t-fg)}
+.l.sel,.bsel{background:var(--t-sel)}
+.l.surf,.bsurf{background:var(--t-surface)}
+.l.add,.badd{background:color-mix(in srgb,var(--t-ok) 16%,var(--t-bg))}
+.l.del,.bdel{background:color-mix(in srgb,var(--t-bad) 16%,var(--t-bg))}
+.eadd{background:color-mix(in srgb,var(--t-ok) 40%,var(--t-bg))}
+.edel{background:color-mix(in srgb,var(--t-bad) 40%,var(--t-bg))}
+</style></head><body><div class="wrap">
+<div><div class="bar" id="pv1"><span class="lbl">Default look on:</span></div><div class="bar" id="pv2" style="margin-top:6px"><span class="lbl">Built-in themes:</span></div>
+<p class="cap" id="pinfo"></p></div>
+
+<div><h3>1 · Large header, easier to read (≥ 120×35)</h3><div class="term" id="hb"></div>
+<p class="cap">Hints grouped by what they do, with faint group names. Plain keys in body tone, labels muted, no angle brackets. Context is a block of facts; freshness and API budget sit on the top line. Below 120 columns this folds to the calm line and footer.</p></div>
+
+<div><h3>2 · Live change indication (press “Simulate a sync”)</h3><div class="ctl"><button id="sync">Simulate a sync</button><button id="reset">Reset</button><label><input type="checkbox" id="rm"> Reduced motion</label></div><div class="term" id="fd"></div>
+<p class="cap">#4807: CI turned red, an escalation: red tint, 2 s hold, 1 s fade. #311: a new push, an update: accent tint, 1.5 s hold, 1 s fade. The fade has 8 eased steps, so it draws only about 8 frames. The ● mark and the “2 updated” chip stay until you look at the row. Reduced motion keeps the tint for 2.5 s with no fade.</p></div>
+
+<div><h3>3 · Command palette: “:” with empty input, then “#48”</h3><div class="term" id="pa"></div>
+<p class="cap">One key. Empty input lists this view's actions with their keys, then views, recent PRs and history. A disabled action stays visible with its reason from stored data. Typed commands such as “:pr list --mine” work as today. “#48” jumps to PRs in the cache; “@repo” to a repo.</p></div>
+
+<div><h3>4 · Preview pane (p toggles; auto from 120 columns)</h3><div class="term" id="pv"></div>
+<p class="cap">Focus stays on the list. The preview reads only the cache, and the latest selection wins. Every fact carries its age or “unknown”. Below 120 columns or 30 rows it hides and the hint says why.</p></div>
+
+<div><h3>5 · Diff with files, seen-coverage and an overview rail</h3><div class="term" id="dt"></div>
+<p class="cap">Seen marks are local (no GitHub write): a hunk counts as seen once it has been on screen. A hunk that changes loses its mark. n jumps to the next unseen hunk. Generated files and lockfiles fold to one row. o switches the order: path, largest first, tests last. The right edge maps the whole PR: + − changes, ● threads, ┃ where you are.</p></div>
+</div>
+<script>
+const S=(t,c="")=>[t,c];
+const len=s=>s.reduce((n,x)=>n+[...x[0]].length,0);
+const pad=(s,n)=>{const a=[...s];return a.length>n?a.slice(0,Math.max(0,n-1)).join("")+"…":s+" ".repeat(n-a.length)};
+const lpad=(s,n)=>{const a=[...s];return a.length>=n?s:" ".repeat(n-a.length)+s};
+const fitTo=(segs,W)=>{const n=len(segs);return n<W?[...segs,S(" ".repeat(W-n))]:segs};
+const bg=(segs,b)=>segs.map(([t,c])=>[t,c+" "+b]);
+function K(W){const line=(segs,cls="",style="")=>({segs:fitTo(segs,W),cls,style});
+ return {W,line,spread:(l,r,cls="",fill=" ",fc="rule")=>line([...l,S(fill.repeat(Math.max(1,W-len(l)-len(r))),fc),...r],cls),blank:()=>line([]),rule:()=>line([S("─".repeat(W),"rule")])}}
+const esc=t=>t.replace(/&/g,"&amp;").replace(/</g,"&lt;");
+function draw(id,W,lines){const el=document.getElementById(id);el.dataset.w=W;el.innerHTML=lines.map(l=>`<div class="l ${l.cls||""}" style="${l.style||""}">`+l.segs.map(([t,c])=>`<span class="${c}">${esc(t)}</span>`).join("")+"</div>").join("");fit(el)}
+function fit(el){const W=+el.dataset.w;if(!W)return;el.style.fontSize=Math.min(11.2,(el.clientWidth-32)/(W*0.606))+"px"}
+window.addEventListener("resize",()=>document.querySelectorAll(".term").forEach(fit));
+// colour maths
+const hx=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
+const toh=c=>"#"+c.map(v=>Math.round(Math.max(0,Math.min(255,v))).toString(16).padStart(2,"0")).join("");
+const mix=(a,b,t)=>toh(hx(a).map((v,i)=>v*t+hx(b)[i]*(1-t)));
+const lum=h=>{const [r,g,b]=hx(h).map(v=>{v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4)});return .2126*r+.7152*g+.0722*b};
+const cr=(a,b)=>{const x=lum(a),y=lum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
+function derive(T){const dark=lum(T.bg)<.184;const floor=(c,t)=>{for(let a=0;a<=1.0001;a+=.04){const x=mix(T.fg,c,a);if(cr(x,T.bg)>=t)return x}return T.fg};
+ const tone=(a0,t)=>{for(let a=a0;a<=.92;a+=.02){const x=mix(T.fg,T.bg,a);if(cr(x,T.bg)>=t)return x}return mix(T.fg,T.bg,.92)};
+ const acc=floor(dark?T.cyan:T.blue,4.5);
+ return {bg:T.bg,fg:T.fg,muted:tone(.62,4.5),faint:tone(.45,3),rule:mix(T.fg,T.bg,.22),surface:mix(T.fg,T.bg,dark?.07:.05),sel:mix(T.fg,T.bg,dark?.16:.11),accent:acc,run:acc,ok:floor(T.green,4.5),bad:floor(T.red,4.5),warn:floor(T.yellow,4.5),new:floor(T.magenta,4.5),dark}}
+const V={
+"iTerm2 (dark)":{fg:"#dcdcdc",bg:"#15191f",red:"#b43c2a",green:"#00c200",yellow:"#c7c400",blue:"#2744c7",magenta:"#c040be",cyan:"#00c5c7"},
+"iTerm2 (light)":{fg:"#101010",bg:"#fafafa",red:"#b43c2a",green:"#00c200",yellow:"#c7c400",blue:"#2744c7",magenta:"#c040be",cyan:"#00c5c7"},
+"Terminal.app (light)":{fg:"#000000",bg:"#ffffff",red:"#990000",green:"#00a600",yellow:"#999900",blue:"#0000b2",magenta:"#b200b2",cyan:"#00a6b2"},
+"Terminal.app (dark)":{fg:"#ffffff",bg:"#1e1e1e",red:"#c65339",green:"#6ac44b",yellow:"#b8b74a",blue:"#6444ed",magenta:"#d357db",cyan:"#69c1cf"},
+"Ghostty":{fg:"#ffffff",bg:"#282c34",red:"#cc6666",green:"#b5bd68",yellow:"#f0c674",blue:"#81a2be",magenta:"#b294bb",cyan:"#8abeb7"},
+"Windows Terminal":{fg:"#cccccc",bg:"#0c0c0c",red:"#c50f1f",green:"#13a10e",yellow:"#c19c00",blue:"#0037da",magenta:"#881798",cyan:"#3a96dd"},
+"VS Code (dark)":{fg:"#cccccc",bg:"#191a1b",red:"#cd3131",green:"#0dbc79",yellow:"#e5e510",blue:"#2472c8",magenta:"#bc3fbc",cyan:"#11a8cd"}};
+const B={
+"GitHub dimmed":{bg:"#22272e",fg:"#adbac7",muted:"#768390",faint:"#636e7b",rule:"#444c56",surface:"#2d333b",sel:"#373e47",accent:"#539bf5",ok:"#57ab5a",bad:"#e5534b",run:"#6bc3cf",warn:"#c69026",new:"#b083f0",dark:1},
+"Kanagawa dragon":{bg:"#181616",fg:"#c5c9c5",muted:"#9e9b93",faint:"#737c73",rule:"#393836",surface:"#282727",sel:"#393836",accent:"#8ba4b0",ok:"#87a987",bad:"#c4746e",run:"#8ea4a2",warn:"#c4b28a",new:"#a292a3",dark:1},
+"Everforest":{bg:"#2d353b",fg:"#d3c6aa",muted:"#9da9a0",faint:"#859289",rule:"#475258",surface:"#343f44",sel:"#3d484d",accent:"#7fbbb3",ok:"#a7c080",bad:"#e67e80",run:"#83c092",warn:"#dbbc7f",new:"#d699b6",dark:1},
+"Catppuccin mocha":{bg:"#1e1e2e",fg:"#cdd6f4",muted:"#a6adc8",faint:"#7f849c",rule:"#45475a",surface:"#313244",sel:"#45475a",accent:"#89b4fa",ok:"#a6e3a1",bad:"#f38ba8",run:"#94e2d5",warn:"#f9e2af",new:"#cba6f7",dark:1},
+"GitHub light":{bg:"#ffffff",fg:"#1f2328",muted:"#59636e",faint:"#818b98",rule:"#d1d9e0",surface:"#f6f8fa",sel:"#ddf4ff",accent:"#0969da",ok:"#1a7f37",bad:"#cf222e",run:"#0550ae",warn:"#9a6700",new:"#8250df",dark:0}};
+let cur=null;
+// data
+const R0=[
+{ci:"bad",rv:"exp",repo:"api-gateway",num:4812,title:"Fix token refresh race in session middleware",au:"mkoenig",age:"12m"},
+{ci:"run",rv:"exp",repo:"web-app",num:9921,title:"Migrate settings page to the new form kit",au:"lena-s",age:"1h",draft:1},
+{ci:"ok",rv:"ok",repo:"api-gateway",num:4807,title:"Add rate-limit headers to public endpoints",au:"jdoe",age:"3h"},
+{ci:"ok",rv:"exp",repo:"infra-terraform-modules",num:311,title:"Bump aws provider to 6.14",au:"renovate",bot:1,age:"5h"},
+{ci:"err",rv:"exp",repo:"billing",num:1204,title:"Handle Stripe webhook retries idempotently",au:"akira",age:"23h"},
+{ci:"none",rv:"none",repo:"dotfiles-shared",num:57,title:"Document the new zsh prompt setup",au:"",unk:1,age:"4d"},
+{ci:"unk",rv:"unk",repo:"mobile-ios",num:2210,title:"Cache avatar images on disk",au:"nina",age:"2w"}];
+const G={ok:["✓","ok"],bad:["✗","bad"],run:["◉","run"],exp:["◦","muted"],err:["!","bad"],none:["-","faint"],unk:["?","warn"]};
+function prRow(r,W,o={}){const g=G[r.ci],h=G[r.rv],compact=o.compact;
+ const lead=o.sel?S("▌","accent"):o.mark?S("●",o.mark):S(" ");
+ const fixed=compact?35:50,TW=W-fixed;
+ const title=r.draft?[S("draft ","faint"),S(pad(r.title,TW-6),"muted")]:[S(pad(r.title,TW),"fg")];
+ const au=compact?[]:[S(r.bot?pad(r.au+" ᵇ",12):r.unk?pad("unknown",12):pad(r.au,12),r.bot||r.unk?"faint i":"muted"),S(" ")];
+ let segs=[lead,S(" "),S(g[0],g[1]),S(" "),S(h[0],h[1]),S("  "),S(pad(r.repo,compact?14:16),"muted"),S(" "),S(lpad("#"+r.num,6),"muted"),S("  "),...title,S(" "),...au,S(lpad(r.age,4),o.mark?o.mark:"muted")];
+ return o.sel?bg(segs,"bsel"):segs}
+function colhead(W,compact){const TW=W-(compact?35:50);return [S("  "),S("C","faint"),S(" "),S("R","faint"),S("  "),S(pad("REPO",compact?14:16),"faint"),S(" "),S(lpad("#",6),"faint"),S("  "),S(pad("TITLE",TW),"faint"),S(" "),...(compact?[]:[S(pad("AUTHOR",12),"faint"),S(" ")]),S(lpad("AGE",4),"faint")]}
+const hdr=(k,where,right)=>k.spread([S(" "),S("ngt","accent strong"),S("  "),S("torben","fg"),S(" · github.com","muted"),S("  ›  ","faint"),...where],right);
+const tabs=k=>k.spread([S("  "),S("Needs my review","fg u"),S(" 7","accent"),S("     Mine","muted"),S(" 3","faint"),S("     Team","muted"),S(" 12","faint"),S("     Bots","muted"),S(" 24","faint")],[S("sort ","faint"),S("updated ▾ ","muted")]);
+const hints=(hs)=>{const o=[S(" ")];hs.forEach((h,i)=>{if(i)o.push(S(" · ","faint"));o.push(S(h[0],"fg"),S(" "+h[1],"muted"))});return o};
+// 1 header
+function mHB(){const k=K(120),L=[];
+ L.push(k.spread([S(" "),S("ngt","accent strong"),S("   "),S("PR list","fg"),S("  ›  ","faint"),S("Needs my review","fg")],[S("● ","ok"),S("synced 1m ago","muted"),S("  ·  ","faint"),S("API 4 812 of 5 000 left ","muted")]));
+ L.push(k.blank());
+ const ctx=[["account",[S(pad("torben · github.com",21),"fg")]],["scope",[S(pad("4 repos · 7 PRs",21),"fg")]],["sort",[S(pad("updated ▾",21),"fg")]],["filter",[S(pad("none",21),"faint")]]];
+ const grp=[["NAVIGATE",[["enter","open"],["esc","back"],["j k","move"],["tab","next section"]]],["ACT ON PR",[["v","approve"],["m","merge"],["c","comment"],["o","open in browser"]]],["THIS LIST",[["/","filter"],["f","pick values"],["s","sort"],["d","diff"]]],["GO TO",[["A","activity"],["L","landed"],[":","command"],["?","all keys"]]]];
+ L.push(k.line([S("  "),S(pad("CONTEXT",30),"faint"),...grp.map(g=>S(pad(g[0],22),"faint"))]));
+ for(let i=0;i<4;i++)L.push(k.line([S("  "),S(pad(ctx[i][0],9),"muted"),...ctx[i][1],...grp.flatMap(g=>[S(pad(g[1][i][0],6),"fg"),S(pad(g[1][i][1],16),"muted")])]));
+ L.push(k.blank());L.push(tabs(k));L.push(k.rule());L.push(k.line(colhead(120)));
+ R0.forEach((r,i)=>L.push(k.line(prRow(r,120,{sel:i==1}),i==1?"sel":"")));
+ while(L.length<19)L.push(k.blank());
+ L.push(k.spread([S(" 7 PRs · 4 repos","muted")],[S("ctrl-h ","fg"),S("smaller header ","muted")]));
+ draw("hb",120,L)}
+// 2 fade
+let F={rows:JSON.parse(JSON.stringify(R0)),marks:{},start:null,timer:null};
+const KIND={2:{c:"bad",hold:2000,fade:1000,str:.30},3:{c:"accent",hold:1500,fade:1000,str:.22}};
+function alphaFor(kind,t,reduced){if(reduced)return t<2500?1:0;if(t<kind.hold)return 1;const p=Math.min(1,(t-kind.hold)/kind.fade);if(p>=1)return 0;const s=p*p*(3-2*p);return Math.round((1-s)*8)/8}
+function mFD(){const k=K(96),L=[],now=performance.now(),t=F.start?now-F.start:1e9,red=document.getElementById("rm").checked;
+ const right=F.start?[S(" 2 updated ","chipa"),S("   "),S("● ","ok"),S("synced just now ","muted")]:[S("● ","ok"),S("synced 1m ago ","muted")];
+ L.push(hdr(k,[S("PR list","fg")],right));L.push(k.blank());L.push(tabs(k));L.push(k.rule());L.push(k.line(colhead(96)));
+ F.rows.forEach((r,i)=>{const mk=F.marks[i];let style="";if(mk){const kd=KIND[i];const a=alphaFor(kd,t,red);if(a>0)style="background:"+mix(cur[kd.c],cur.bg,kd.str*a)}
+  L.push(k.line(prRow(r,96,{sel:i==1,mark:mk}),i==1?"sel":"",style))});
+ while(L.length<15)L.push(k.blank());
+ L.push(k.spread(hints([["enter","open"],["d","diff"],["v","approve"],["m","merge"],["/","filter"],[":","command"],["?","all keys"]]),[S("7 PRs ","muted")]));
+ draw("fd",96,L);
+ if(F.start&&t>3200&&F.timer){clearInterval(F.timer);F.timer=null}}
+document.getElementById("sync").onclick=()=>{F.rows[2].ci="bad";F.rows[2].age="now";F.rows[3].age="now";F.marks={2:"bad",3:"accent"};F.start=performance.now();if(F.timer)clearInterval(F.timer);F.timer=setInterval(mFD,60);mFD()};
+document.getElementById("reset").onclick=()=>{if(F.timer)clearInterval(F.timer);F={rows:JSON.parse(JSON.stringify(R0)),marks:{},start:null,timer:null};mFD()};
+// 3 palette
+function box(k,off,IW,title,items,foot){const L=[];const top=[S(" ".repeat(off)),S("╭─ ","faint"),...title];L.push(k.line([...top,S("─".repeat(IW-len(title)-2),"faint"),S("╮","faint")]));
+ items.forEach(it=>{let inner;if(it.r){inner=fitTo([S(" "),...it.l],IW-len(it.r)-1).concat(it.r,[S(" ")])}else inner=fitTo([S(" "),...it.l],IW);if(it.sel)inner=bg(inner,"bsel");L.push(k.line([S(" ".repeat(off)),S("│","faint"),...inner,S("│","faint")]))});
+ if(foot){L.push(k.line([S(" ".repeat(off)),S("│","faint"),...fitTo([S(" "),...foot[0]],IW-len(foot[1])-1).concat(foot[1],[S(" ")]),S("│","faint")]))}
+ L.push(k.line([S(" ".repeat(off)),S("╰"+"─".repeat(IW)+"╯","faint")]));return L}
+function mPA(){const k=K(96),L=[],IW=76,off=9;
+ L.push(hdr(k,[S("PR list","fg")],[S("● ","ok"),S("synced 1m ago ","muted")]));L.push(k.blank());
+ const h=t=>({l:[S(t,"faint")]});
+ L.push(...box(k,off,IW,[S(":","accent"),S(" ","")],[
+  {l:[S(":","accent"),S("█","muted")]},h("THIS VIEW · PR LIST"),
+  {l:[S("▌","accent"),S("open diff","fg")],r:[S("d","fg")],sel:1},
+  {l:[S(" checks","fg")],r:[S("C","fg")]},
+  {l:[S(" approve","fg")],r:[S("v","fg")]},
+  {l:[S(" merge","faint"),S("        not ready: 1 check failing","warn")],r:[S("m","faint")]},
+  h("GO TO"),{l:[S(" activity","fg")],r:[S("A","fg")]},{l:[S(" landed","fg")],r:[S("L","fg")]},{l:[S(" review queue","fg")],r:[S(":next","muted")]},
+  h("RECENT"),{l:[S(" api-gateway#4812","muted"),S("  Fix token refresh race in session middleware","fg")],r:[S("12m","muted")]},
+  h("HISTORY"),{l:[S(" :pr list --mine","muted")]}],
+  [[S("↑↓ choose · enter run · tab complete · #123 PR · @repo · esc","faint")],[S("14 of 63","muted")]]));
+ L.push(k.blank());
+ L.push(...box(k,off,IW,[S(":","accent"),S(" ","")],[
+  {l:[S(":","accent"),S("#48","fg"),S("█","muted")]},h("PULL REQUESTS · FROM CACHE"),
+  {l:[S("▌","accent"),S("#","muted"),S("48","match"),S("12","muted"),S("  api-gateway","muted"),S("  Fix token refresh race in session…","fg")],r:[S("12m","muted")],sel:1},
+  {l:[S(" #","muted"),S("48","match"),S("07","muted"),S("  api-gateway","muted"),S("  Add rate-limit headers to public…","fg")],r:[S("3h","muted")]}],
+  [[S("enter opens · tab completes the ref · esc closes","faint")],[S("2 of 312 cached","muted")]]));
+ draw("pa",96,L)}
+// 4 preview
+function mPV(){const W=140,k=K(W),L=[],LW=82,RW=57;
+ L.push(hdr(k,[S("PR list","fg")],[S("● ","ok"),S("synced 1m ago ","muted")]));L.push(k.blank());L.push(tabs(k));L.push(k.rule());
+ const left=[colhead(LW,1),...R0.map((r,i)=>prRow(r,LW,{compact:1,sel:i==0}))];
+ const P=[[S(" Fix token refresh race in session middleware","fg strong")],[S(" api-gateway#4812 · mkoenig · opened 5d · data 2m ago","muted")],[],
+ [S(" CI      ","faint"),S("✗ ","bad"),S("1 failed","bad"),S(" · 1 running · 3 passed","muted")],[S("         test (linux)","muted")],
+ [S(" Review  ","faint"),S("◦ ","muted"),S("required","fg"),S(" · lena-s requested changes 1h","muted")],
+ [S(" Merge   ","faint"),S("? ","warn"),S("unknown","warn"),S(" · not read for this head","muted")],
+ [S(" Size    ","faint"),S("+42","ok"),S(" "),S("−7","bad"),S(" · 5 files · 1 open thread","muted")],
+ [S(" Labels  ","faint"),S("bug · session","muted")],[],
+ [S(" ── ","rule"),S("Description","muted"),S(" "+"─".repeat(40),"rule")],
+ [S(" Adds a mutex around the refresh. Two tabs could","fg")],[S(" refresh the same token at once and log the user","fg")],[S(" out. The lock is held only for the swap.","fg")],[],
+ [S(" J K scroll · enter open · p hide","faint")]];
+ for(let i=0;i<16;i++){const l=left[i]?fitTo(left[i],LW):[S(" ".repeat(LW))];L.push(k.line([...l,S("│","rule"),...fitTo(P[i]||[],RW)]))}
+ L.push(k.spread(hints([["enter","open"],["p","preview"],["J K","scroll preview"],["/","filter"],[":","command"],["?","all keys"]]),[S("7 PRs ","muted")]));
+ draw("pv",W,L)}
+// 5 diff + tree
+function mDT(){const W=140,k=K(W),L=[],TW=36,DW=103,CW=101;
+ L.push(hdr(k,[S("#4812","muted"),S(" › ","faint"),S("diff","fg")],[S("2 of 5 files seen","muted"),S(" · ","faint"),S("18 of 52 changed lines ","muted")]));L.push(k.blank());
+ const fr=(st,sc,seen,name,a,d,extra,o={})=>{let s=[o.sel?S("▌","accent"):S(" "),S("  "+st+" ",sc),S(seen[0]+" ",seen[1]),S(pad(name,13),o.dim?"muted":"fg"),S(lpad(a,5),"ok"),S(lpad(d,4),"bad"),...(extra||[])];return o.sel?bg(fitTo(s,TW),"bsel"):s};
+ const T=[[S(" FILES ","faint"),S("5","muted"),S("        order ","faint"),S("path ▾","fg")],[],[S(" ▾ src/","muted")],
+ fr("M","warn",["◐","accent"],"session.rs","+2","−1",[S(" ●1","run")],{sel:1}),fr("A","ok",["○","faint"],"lock.rs","+3","−0"),fr("M","warn",["✓","ok"],"app.rs","+12","−3",[],{dim:1}),
+ [S(" ▾ docs/","muted")],fr("R","new",["○","faint"],"SESSION.md","+1","−0"),[],
+ [S(" ▸ generated · 2 files ","faint"),S("+40k −40k","faint")],[S("     fixtures/big.json","faint")],[S("     Cargo.lock","faint")],[],
+ [S(" ✓ seen  ◐ partly  ○ not yet","faint")]];
+ const kw=t=>S(t,"new"),fn=t=>S(t,"accent");
+ const D=[];const dl=(kd,o,n,code)=>{const rail=kd=="del"?S("▌","bad"):kd=="add"?S("▌","ok"):S(" ");const oc=kd=="del"?"bad":"faint",nc=kd=="add"?"ok":"faint",sg=kd=="del"?S("−","bad"):kd=="add"?S("+","ok"):S(" ");let s=fitTo([rail,S(lpad(o,4),oc),S(lpad(n,5),nc),S(" │ ","rule"),sg,S(" "),...code],CW);D.push(kd=="ctx"?s:bg(s,kd=="add"?"badd":"bdel"))};
+ D.push(fitTo([S("─ ","rule"),S("M","warn"),S(" "),S("src/session.rs","fg strong"),S("  "),S("+2","ok"),S(" "),S("−1","bad"),S(" · 1 thread · ","muted"),S("◐ 1 of 2 hunks seen ","accent"),S("─".repeat(31),"rule"),S(" file 1/5 ","muted"),S("─","rule")],CW));
+ D.push([S("           ── lines 81–86 · hunk 1/2 · ","rule"),S("impl Session › fn refresh","muted"),S(" · ","rule"),S("✓ seen","ok"),S(" ──","rule")]);
+ dl("ctx","82","82",[S("    "),kw("fn"),S(" "),fn("refresh"),S("(&"),kw("mut"),S(" self) {")]);
+ dl("ctx","83","83",[S("        "),kw("let"),S(" token = cache."),fn("get"),S("();")]);
+ dl("del","84","",[S("        "),kw("let"),S(" "),S("_guard","edel"),S(" = lock."),fn("lock"),S("();")]);
+ dl("add","","84",[S("        "),kw("let"),S(" "),S("guard","eadd"),S(" = lock."),fn("lock"),S("();")]);
+ D.push([S("            ┆   ","rule"),S("◉","run"),S(" lena-s","fg"),S(" · 1h ago   ","muted"),S("This lock is held across the await.","fg"),S("  · 1 reply","muted")]);
+ dl("add","","85",[S("        "),fn("drop"),S("(guard);")]);
+ dl("ctx","85","86",[S("        "),kw("if"),S(" token."),fn("expired"),S("() {")]);
+ D.push([S("            ⋯ 54 unchanged lines","faint")]);
+ D.push([S("           ── lines 140–146 · hunk 2/2 · ","rule"),S("impl Drop for Session › fn drop","muted"),S(" · ","rule"),S("○ not seen","accent"),S(" ──","rule")]);
+ dl("ctx","140","141",[S("    "),kw("fn"),S(" "),fn("drop"),S("(&"),kw("mut"),S(" self) {")]);
+ dl("del","141","",[S("        "),S("log::"),fn("debug"),S("!(\"dropped\");")]);
+ dl("ctx","142","142",[S("        "),kw("self"),S(".lock."),fn("release"),S("();")]);
+ D.push([]);
+ D.push(fitTo([S("─ ","rule"),S("A","ok"),S(" "),S("src/lock.rs","fg strong"),S("  "),S("+3","ok"),S(" "),S("−0","bad"),S(" · ","muted"),S("○ not seen ","accent"),S("─".repeat(53),"rule"),S(" file 2/5 ","muted"),S("─","rule")],CW));
+ D.push([S("           ── new file · 3 lines ──","rule")]);
+ dl("add","","1",[kw("pub struct"),S(" Lock {")]);dl("add","","2",[S("    inner: "),fn("Mutex"),S("<()>,")]);dl("add","","3",[S("}")]);
+ const rail="┃┃┃┃┃┃┃┃·−·+··+++··●·−+···";const rc={"┃":"accent","·":"rule","+":"ok","−":"bad","●":"run"};
+ for(let i=0;i<20;i++){const t=fitTo(T[i]||[],TW);const d=fitTo(D[i]||[],CW);L.push(k.line([...t,S("│","rule"),...d,S(" "),S(rail[i],rc[rail[i]])]))}
+ L.push(k.spread(hints([["n","next unseen"],["]","next hunk"],["}","next file"],["t","files"],["o","order"],["e","context"],["?","all keys"]]),[S("unified ","muted")]));
+ draw("dt",W,L)}
+function setVars(p){document.querySelectorAll(".term").forEach(e=>{for(const k in p)if(k!="dark")e.style.setProperty("--t-"+k,p[k])})}
+function choose(name,src){cur=src[name]&&src===V?derive(V[name]):B[name];setVars(cur);
+ document.querySelectorAll(".bar button").forEach(b=>b.classList.toggle("on",b.textContent==name));
+ document.getElementById("pinfo").textContent=src===V?`Computed from ${name}'s own defaults: muted ${cur.muted} (${cr(cur.muted,cur.bg).toFixed(1)}:1), faint ${cur.faint} (${cr(cur.faint,cur.bg).toFixed(1)}:1); every colour raised to at least 4.5:1 against the background.`:`A built-in theme: a fixed palette that ignores the terminal's colours.`;
+ mFD()}
+const b1=document.getElementById("pv1"),b2=document.getElementById("pv2");
+Object.keys(V).forEach(n=>{const b=document.createElement("button");b.textContent=n;b.onclick=()=>choose(n,V);b1.appendChild(b)});
+Object.keys(B).forEach(n=>{const b=document.createElement("button");b.textContent=n;b.onclick=()=>choose(n,B);b2.appendChild(b)});
+cur=derive(V["iTerm2 (dark)"]);setVars(cur);mHB();mFD();mPA();mPV();mDT();choose("iTerm2 (dark)",V);
+</script></body></html>

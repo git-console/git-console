@@ -1,0 +1,170 @@
+<!doctype html><html><head><meta charset="utf-8"><title>NEX-251 round 3</title><style>
+body{margin:0}
+.wrap{display:flex;flex-direction:column;gap:26px}
+.bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-family:var(--font-sans,system-ui,sans-serif);font-size:12.5px}
+.bar .lbl{color:var(--muted-foreground,#888);min-width:96px}
+.bar button{font:inherit;padding:3px 9px;border-radius:var(--radius,6px);border:1px solid var(--border,#555);background:var(--secondary,#2a2a2a);color:var(--secondary-foreground,#eee);cursor:pointer}
+.bar button.on{background:var(--primary,#4a9eff);color:var(--primary-foreground,#000);border-color:var(--primary,#4a9eff)}
+h3{font-family:var(--font-sans,system-ui,sans-serif);font-size:13.5px;margin:0 0 6px;font-weight:600}
+h4{font-family:var(--font-sans,system-ui,sans-serif);font-size:12px;margin:10px 0 4px;font-weight:500;color:var(--muted-foreground,#888)}
+p.cap{font-family:var(--font-sans,system-ui,sans-serif);font-size:12.5px;color:var(--muted-foreground,#888);margin:6px 0 0;line-height:1.45}
+.term{padding:14px 16px;border-radius:var(--radius,6px);background:var(--t-bg);color:var(--t-fg);font-family:"JetBrains Mono","SF Mono",Menlo,var(--font-mono,monospace),monospace;font-size:11px;line-height:1.42;overflow-x:auto}
+.l{white-space:pre}
+.fg{color:var(--t-fg)}.muted{color:var(--t-muted)}.faint{color:var(--t-faint)}.rule{color:var(--t-rule)}.accent{color:var(--t-accent)}
+.ok{color:var(--t-ok)}.bad{color:var(--t-bad)}.run{color:var(--t-run)}.warn{color:var(--t-warn)}.new{color:var(--t-new)}
+.strong{font-weight:600}.i{font-style:italic}
+.u{text-decoration:underline;text-decoration-color:var(--t-accent);text-underline-offset:3px}
+.chip{background:var(--t-surface);color:var(--t-fg)}
+.l.sel,.bsel{background:var(--t-sel)}
+.l.add2{background:var(--t-addl)}.l.del2{background:var(--t-dell)}.eadd2{background:var(--t-addw)}.edel2{background:var(--t-delw)}
+</style></head><body><div class="wrap">
+<div><h3>1 · Built-in themes, dark and light</h3><div class="bar" id="tb"><span class="lbl">Theme:</span></div>
+<h4 id="dn"></h4><div class="term" id="td"></div><h4 id="ln"></h4><div class="term" id="tl"></div>
+<p class="cap">Exact upstream colours (MIT). Where a light theme fails contrast, the colour moves toward the text colour until it passes (Kanagawa lotus, Everforest light, Catppuccin latte). With appearance = auto, the pair follows the terminal.</p></div>
+
+<div><div class="bar" id="pb"><span class="lbl">Palette below:</span></div></div>
+<div><h3>2 · Review queue for the agent era (:next)</h3><div class="term" id="q"></div>
+<p class="cap">Lanes by what you must do, not by repo. Every reason is a host fact: workflows waiting for your approval, pushes since your review (forced or not), an approval a push dismissed, approval by bots only. “for torben” comes from the co-author trailer; unknown stays unknown. ≈ groups open PRs that link the same issue. Waits past your limit turn amber.</p></div>
+
+<div><h3>3 · Effects that earn their place</h3><div class="bar" id="eb"></div><div class="term" id="e"></div>
+<p class="cap">Only results and escalations move. A write you confirmed: ✓ with a short accent tint. Main turns red: the badge pulses twice, then stays. A slow read: nothing for 300 ms, then a counting label. A count that changes: tinted, then faded. Navigation, popups and tabs never animate.</p></div>
+
+<div><h3>4 · Calm data views</h3><div class="term" id="v"></div>
+<p class="cap">Throughput per hour in landed (red hours in red, unknown hours as ·, never 0). A PR's life on a time scale. CI jobs as bars against their median. People and bots counted apart. Activity by weekday and hour. Each has an ascii fallback.</p></div>
+</div>
+<script>
+const S=(t,c="",st="")=>[t,c,st];
+const len=s=>s.reduce((n,x)=>n+[...x[0]].length,0);
+const pad=(s,n)=>{const a=[...s];return a.length>n?a.slice(0,Math.max(0,n-1)).join("")+"…":s+" ".repeat(n-a.length)};
+const lpad=(s,n)=>{const a=[...s];return a.length>=n?s:" ".repeat(n-a.length)+s};
+const fitTo=(segs,W)=>{const n=len(segs);return n<W?[...segs,S(" ".repeat(W-n))]:segs};
+const bg=(segs,b)=>segs.map(([t,c,st])=>[t,c+" "+b,st]);
+function K(W){const line=(segs,cls="",style="")=>({segs:fitTo(segs,W),cls,style});
+ return {W,line,spread:(l,r,cls="",fill=" ",fc="rule")=>line([...l,S(fill.repeat(Math.max(1,W-len(l)-len(r))),fc),...r],cls),blank:()=>line([]),rule:()=>line([S("─".repeat(W),"rule")])}}
+const esc=t=>t.replace(/&/g,"&amp;").replace(/</g,"&lt;");
+function draw(id,W,lines){const el=document.getElementById(id);el.dataset.w=W;el.innerHTML=lines.map(l=>`<div class="l ${l.cls||""}" style="${l.style||""}">`+l.segs.map(([t,c,st])=>`<span class="${c}"${st?` style="${st}"`:""}>${esc(t)}</span>`).join("")+"</div>").join("");fit(el)}
+function fit(el){const W=+el.dataset.w;if(!W)return;el.style.fontSize=Math.min(11.2,(el.clientWidth-32)/(W*0.606))+"px"}
+window.addEventListener("resize",()=>document.querySelectorAll(".term").forEach(fit));
+const hx=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
+const toh=c=>"#"+c.map(v=>Math.round(Math.max(0,Math.min(255,v))).toString(16).padStart(2,"0")).join("");
+const mix=(a,b,t)=>toh(hx(a).map((v,i)=>v*t+hx(b)[i]*(1-t)));
+const lum=h=>{const [r,g,b]=hx(h).map(v=>{v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4)});return .2126*r+.7152*g+.0722*b};
+const cr=(a,b)=>{const x=lum(a),y=lum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
+const T={
+Primer:{dark:["GitHub dark dimmed (Primer v11)",{bg:"#212830",fg:"#d1d7e0",muted:"#9198a1",faint:"#6a717b",rule:"#3d444d",surface:"#262c36",sel:"#2c333d",accent:"#6cb6ff",ok:"#57ab5a",bad:"#f47067",warn:"#c69026",run:"#07ace4",new:"#b687f7",addl:"#273834",addw:"#30543a",dell:"#352c33",delw:"#6f393b"}],
+ light:["GitHub light (Primer v11)",{bg:"#ffffff",fg:"#1f2328",muted:"#59636e",faint:"#818b98",rule:"#d1d9e0",surface:"#f6f8fa",sel:"#eceef0",accent:"#0969da",ok:"#1a7f37",bad:"#d1242f",warn:"#9a6700",run:"#006a80",new:"#8250df",addl:"#dafbe1",addw:"#aceebb",dell:"#ffebe9",delw:"#ffcecb"}]},
+Kanagawa:{dark:["Kanagawa dragon",{bg:"#181616",fg:"#c5c9c5",muted:"#9e9b93",faint:"#737c73",rule:"#393836",surface:"#282727",sel:"#223249",accent:"#8ba4b0",ok:"#98bb6c",bad:"#e46876",warn:"#ff9e3b",run:"#8ea4a2",new:"#a292a3",addl:"#2b3328",addw:"#49443c",dell:"#43242b",delw:"#49443c"}],
+ light:["Kanagawa lotus (colours raised to pass contrast)",{bg:"#f2ecbc",fg:"#545464",muted:"#6d6a61",faint:"#88877f",rule:"#a09cac",surface:"#e7dba0",sel:"#c9cbd1",accent:"#4d699b",ok:"#6f894e",bad:"#c84053",warn:"#cc6d00",run:"#5a7785",new:"#624c83",addl:"#d8daa9",addw:"#f9d791",dell:"#edcba5",delw:"#f9d791"}]},
+Everforest:{dark:["Everforest dark (medium)",{bg:"#2d353b",fg:"#d3c6aa",muted:"#9da9a0",faint:"#859289",rule:"#4f585e",surface:"#343f44",sel:"#3d484d",accent:"#7fbbb3",ok:"#a7c080",bad:"#e67e80",warn:"#dbbc7f",run:"#83c092",new:"#d699b6",addl:"#425047",addw:"#48584e",dell:"#514045",delw:"#59464c"}],
+ light:["Everforest light (medium, colours raised to 3:1)",{bg:"#fdf6e3",fg:"#5c6a72",muted:"#667476",faint:"#829181",rule:"#e0dcc7",surface:"#f4f0d9",sel:"#eaedc8",accent:"#3a94c5",ok:"#849715",bad:"#f85552",warn:"#ac8b2c",run:"#39a07b",new:"#d369b4",addl:"#f0f1d2",addw:"#e5e6c5",dell:"#fde3da",delw:"#fadbd0"}]},
+Catppuccin:{dark:["Catppuccin mocha",{bg:"#1e1e2e",fg:"#cdd6f4",muted:"#a6adc8",faint:"#7f849c",rule:"#45475a",surface:"#313244",sel:"#3b3d4f",accent:"#89b4fa",ok:"#a6e3a1",bad:"#f38ba8",warn:"#f9e2af",run:"#94e2d5",new:"#cba6f7",addl:"#394545",addw:"#475950",dell:"#493446",delw:"#5e3f53"}],
+ light:["Catppuccin latte (subtext1, overlay2, darker ok and warn)",{bg:"#eff1f5",fg:"#4c4f69",muted:"#5c5f77",faint:"#7c7f93",rule:"#bcc0cc",surface:"#ccd0da",sel:"#dee0e6",accent:"#1e66f5",ok:"#409e2c",bad:"#d20f39",warn:"#ba7e30",run:"#179299",new:"#8839ef",addl:"#cce1cd",addw:"#bad9b8",dell:"#e9c4cf",delw:"#e8b8c6"}]}};
+function derive(t){const dark=lum(t.bg)<.184;const floor=(c,g)=>{for(let a=0;a<=1.0001;a+=.04){const x=mix(t.fg,c,a);if(cr(x,t.bg)>=g)return x}return t.fg};
+ const tone=(a0,g)=>{for(let a=a0;a<=.92;a+=.02){const x=mix(t.fg,t.bg,a);if(cr(x,t.bg)>=g)return x}return mix(t.fg,t.bg,.92)};const acc=floor(dark?t.cyan:t.blue,4.5);
+ return {bg:t.bg,fg:t.fg,muted:tone(.62,4.5),faint:tone(.45,3),rule:mix(t.fg,t.bg,.22),surface:mix(t.fg,t.bg,dark?.07:.05),sel:mix(t.fg,t.bg,dark?.16:.11),accent:acc,run:acc,ok:floor(t.green,4.5),bad:floor(t.red,4.5),warn:floor(t.yellow,4.5),new:floor(t.magenta,4.5)}}
+const iterm=derive({fg:"#dcdcdc",bg:"#15191f",red:"#b43c2a",green:"#00c200",yellow:"#c7c400",blue:"#2744c7",magenta:"#c040be",cyan:"#00c5c7"});
+const P2={"Terminal default (iTerm2 dark)":iterm,"Primer dimmed":T.Primer.dark[1],"Kanagawa dragon":T.Kanagawa.dark[1],"Catppuccin mocha":T.Catppuccin.dark[1],"Primer light":T.Primer.light[1]};
+let cur=iterm;
+function setVars(el,p){for(const k in p)el.style.setProperty("--t-"+k,p[k])}
+const G={ok:["✓","ok"],bad:["✗","bad"],run:["◉","run"],exp:["◦","muted"],err:["!","bad"],unk:["?","warn"]};
+const hdr=(k,where,right)=>k.spread([S(" "),S("ngt","accent strong"),S("  "),S("torben","fg"),S(" · github.com","muted"),S("  ›  ","faint"),...where],right);
+const hints=hs=>{const o=[S(" ")];hs.forEach((h,i)=>{if(i)o.push(S(" · ","faint"));o.push(S(h[0],"fg"),S(" "+h[1],"muted"))});return o};
+// 1 themes
+const R=[{ci:"bad",rv:"exp",repo:"api-gateway",num:4812,t:"Fix token refresh race in session middleware",au:"mkoenig",age:"12m"},{ci:"run",rv:"exp",repo:"web-app",num:9921,t:"Migrate settings page to the new form kit",au:"lena-s",age:"1h"},{ci:"ok",rv:"ok",repo:"api-gateway",num:4807,t:"Add rate-limit headers to public endpoints",au:"jdoe",age:"3h"},{ci:"unk",rv:"unk",repo:"mobile-ios",num:2210,t:"Cache avatar images on disk",au:"renovate",bot:1,age:"2w"}];
+function themeMock(id){const W=96,k=K(W),L=[];
+ L.push(hdr(k,[S("PR list","fg")],[S("● ","ok"),S("synced 1m ago ","muted")]));
+ L.push(k.spread([S("  "),S("Needs my review","fg u"),S(" 4","accent"),S("     Mine","muted"),S(" 3","faint"),S("     Bots","muted"),S(" 24","faint")],[S("/ ","accent"),S(" ci:fail ","chip"),S("  1 of 4 ","warn")]));
+ L.push(k.rule());
+ R.forEach((r,i)=>{const g=G[r.ci],h=G[r.rv];let s=[i==1?S("▌","accent"):i==0?S("●","bad"):S(" "),S(" "),S(g[0],g[1]),S(" "),S(h[0],h[1]),S("  "),S(pad(r.repo,13),"muted"),S(lpad("#"+r.num,6),"muted"),S("  "),S(pad(r.t,46),i==1?"fg strong":"fg"),S(" "),S(pad(r.au+(r.bot?" ᵇ":""),11),r.bot?"faint i":"muted"),S(lpad(r.age,4),"muted")];L.push(k.line(i==1?bg(s,"bsel"):s,i==1?"sel":""))});
+ L.push(k.blank());
+ L.push(k.spread([S("─ ","rule"),S("M","warn"),S(" "),S("src/session.rs","fg strong"),S("  "),S("+2","ok"),S(" "),S("−1","bad"),S(" · ","muted"),S("◐ 1 of 2 hunks seen ","accent")],[S(" file 1/5 ","muted"),S("─","rule")],"","─"));
+ const kw=t=>S(t,"new"),fn=t=>S(t,"accent");
+ L.push(k.line([S("   83   83 │   ","faint"),S("    "),kw("let"),S(" token = cache."),fn("get"),S("();")]));
+ L.push(k.line([S("▌","bad"),S("  84      ","bad"),S("│ ","rule"),S("− ","bad"),S("    "),kw("let"),S(" "),S("_guard","edel2"),S(" = lock."),fn("lock"),S("();")],"del2"));
+ L.push(k.line([S("▌","ok"),S("       84 ","ok"),S("│ ","rule"),S("+ ","ok"),S("    "),kw("let"),S(" "),S("guard","eadd2"),S(" = lock."),fn("lock"),S("();")],"add2"));
+ L.push(k.line([S("▌","ok"),S("       85 ","ok"),S("│ ","rule"),S("+ ","ok"),S("    "),fn("drop"),S("(guard);  "),S("// ","faint"),S("released before the await","faint")],"add2"));
+ L.push(k.blank());
+ L.push(k.spread(hints([["enter","open"],["d","diff"],["v","approve"],["/","filter"],[":","command"],["?","all keys"]]),[S("! ","bad"),S("1 failing ","muted")]));
+ draw(id,W,L)}
+function showTheme(n){const t=T[n];document.getElementById("dn").textContent=t.dark[0];document.getElementById("ln").textContent=t.light[0];
+ const d=document.getElementById("td"),l=document.getElementById("tl");setVars(d,t.dark[1]);setVars(l,t.light[1]);themeMock("td");themeMock("tl");
+ const fails=p=>["muted","faint","accent","ok","bad","warn"].map(r=>r+" "+cr(p[r],p.bg).toFixed(1)).join(" · ");
+ document.getElementById("dn").textContent=t.dark[0]+"  —  "+fails(t.dark[1]);document.getElementById("ln").textContent=t.light[0]+"  —  "+fails(t.light[1]);
+ document.querySelectorAll("#tb button").forEach(b=>b.classList.toggle("on",b.textContent==n))}
+Object.keys(T).forEach(n=>{const b=document.createElement("button");b.textContent=n;b.onclick=()=>showTheme(n);document.getElementById("tb").appendChild(b)});
+// 2 queue
+function mQ(){const W=120,k=K(W),L=[];
+ L.push(hdr(k,[S("review queue","fg")],[S("4 wait on you","warn"),S(" · ","faint"),S("oldest 17h","warn"),S("   ● ","ok"),S("synced 40s ago ","muted")]));
+ L.push(k.blank());
+ const TW=W-98;
+ const row=(o)=>{let s=[o.sel?S("▌","accent"):o.mark?S("●",o.mark):S(" "),S(" "),S(G[o.ci][0],G[o.ci][1]),S(" "),S(G[o.rv][0],G[o.rv][1]),S("  "),S(pad(o.ref,22),"muted"),S("  "),S(pad(o.t,TW),o.sel?"fg strong":"fg"),S("  "),...o.why,S(" ".repeat(Math.max(0,38-len(o.why)))),S("  "),...o.who,S(" ".repeat(Math.max(0,18-len(o.who)))),S(" "),S(lpad(o.w,6),o.wc||"muted")];return k.line(o.sel?bg(s,"bsel"):s,o.sel?"sel":"")};
+ const lane=(n,c,cc)=>k.line([S("  "),S(n,"faint"),S("  "),S(c,cc||"muted")]);
+ L.push(k.line([S("  "),S("  "),S("   "),S(pad("PR",22),"faint"),S("  "),S(pad("TITLE",TW),"faint"),S("  "),S(pad("WHY IT IS HERE",38),"faint"),S("  "),S(pad("WHO",18),"faint"),S(" "),S(lpad("WAITS",6),"faint")]));
+ L.push(lane("WAITING ON YOU","4","accent"));
+ L.push(row({ci:"exp",rv:"exp",ref:"api-gateway#4831",t:"Retry token refresh on 401",why:[S("workflows wait for your approval","warn")],who:[S("copilot ᵇ","faint i"),S(" for torben","muted")],w:"17h",wc:"warn",sel:1}));
+ L.push(row({ci:"bad",rv:"exp",ref:"billing#1204",t:"Handle Stripe webhook retries",why:[S("3 pushes since your review","fg"),S(" · 1 forced","notable new")],who:[S("akira","muted")],w:"2h",mark:"accent"}));
+ L.push(row({ci:"ok",rv:"exp",ref:"web-app#9930",t:"Move settings to the form kit",why:[S("your approval dismissed by a push","fg")],who:[S("claude ᵇ","faint i"),S(" for lena-s","muted")],w:"40m"}));
+ L.push(row({ci:"ok",rv:"ok",ref:"infra-modules#311",t:"Bump aws provider to 6.14",why:[S("approved by bots only","warn")],who:[S("renovate ᵇ","faint i")],w:"5h"}));
+ L.push(k.line([S("      "),S("≈ ","accent"),S("3 open PRs link issue #4402 · 2 by bots · ","muted"),S("o","fg"),S(" overlap","muted")]));
+ L.push(lane("YOURS · FAILING","2"));
+ L.push(row({ci:"bad",rv:"exp",ref:"api-gateway#4812",t:"Fix token refresh race",why:[S("test (linux) failed","bad"),S(" · 2 pushes since","muted")],who:[S("torben","muted")],w:"12m"}));
+ L.push(row({ci:"err",rv:"ok",ref:"mobile-ios#2210",t:"Cache avatar images on disk",why:[S("conflicts with main","bad")],who:[S("torben","muted")],w:"1d"}));
+ L.push(lane("WORKING","3"));
+ L.push(row({ci:"run",rv:"exp",ref:"web-app#9921",t:"Migrate settings page",why:[S("CI running · draft","muted")],who:[S("copilot ᵇ","faint i"),S(" for torben","muted")],w:"8m"}));
+ L.push(lane("READY TO MERGE","1"));
+ L.push(row({ci:"ok",rv:"ok",ref:"api-gateway#4807",t:"Add rate-limit headers",why:[S("approved · CI passed · up to date","ok")],who:[S("jdoe","muted")],w:"3h"}));
+ L.push(k.blank());
+ L.push(k.spread(hints([["enter","open"],["i","since you looked"],["s","snooze"],["space","mark"],["o","overlap"],[":","command"],["?","all keys"]]),[S("10 PRs · 3 lanes hidden ","muted")]));
+ draw("q",W,L)}
+// 3 effects
+let E={};let timer=null;
+const now=()=>performance.now();
+function tint(c,str,a){return "background:"+mix(cur[c],cur.bg,str*a)}
+function fadeA(t,hold,fade){if(t<hold)return 1;const p=(t-hold)/fade;if(p>=1)return 0;const s=p*p*(3-2*p);return Math.round((1-s)*8)/8}
+function mE(){const W=96,k=K(W),L=[],n=now();
+ let right=[S("● ","ok"),S("synced 1m ago ","muted")];
+ if(E.load){const t=n-E.load;if(t<300)right=[S("● ","ok"),S("synced 1m ago ","muted")];else if(t<3300)right=[S("reading GitHub… "+Math.floor(t/1000)+"s ","muted")];else right=[S("● ","ok"),S("synced just now ","muted")]}
+ let badge=[];if(E.red){const t=n-E.red;let a;if(t<1200){const ph=(t%600)/600;a=.55-.35*Math.sin(ph*Math.PI)}else a=.32;badge=[S(" ✗ main is red · cli/cli ","fg","background:"+mix(cur.bad,cur.bg,a)),S("   ")]}
+ L.push(hdr(k,[S("PR list","fg")],[...badge,...right]));
+ L.push(k.blank());
+ let cnt=E.cnt?"8":"7",cst="";if(E.cnt){const a=fadeA(n-E.cnt,1500,1000);if(a>0)cst=tint("accent",.35,a)}
+ L.push(k.spread([S("  "),S("Needs my review","fg u"),S(" "),S(cnt,"accent",cst),S("     Mine","muted"),S(" 3","faint"),S("     Bots","muted"),S(" 24","faint")],[S("sort ","faint"),S("updated ▾ ","muted")]));
+ L.push(k.rule());
+ const rows=[...R];if(E.cnt)rows.unshift({ci:"run",rv:"exp",repo:"billing",num:1210,t:"Add idempotency keys to refunds",au:"akira",age:"now"});
+ rows.forEach((r,i)=>{let rv=r.rv,style="",lead=S(" ");if(r.num==4807&&E.ok){rv="ok";const a=fadeA(n-E.ok,150,600);if(a>0)style=tint("accent",.32,a);lead=S("✓","ok")}
+  if(E.cnt&&i==0){const a=fadeA(n-E.cnt,1500,1000);if(a>0)style=tint("accent",.22,a);lead=S("●","accent")}
+  const g=G[r.ci],h=G[r.num==4807&&E.ok?"ok":rv];L.push(k.line([lead,S(" "),S(g[0],g[1]),S(" "),S(h[0],h[1]),S("  "),S(pad(r.repo,13),"muted"),S(lpad("#"+r.num,6),"muted"),S("  "),S(pad(r.t,46),"fg"),S(" "),S(pad(r.au+(r.bot?" ᵇ":""),11),r.bot?"faint i":"muted"),S(lpad(r.age,4),"muted")],"",style))});
+ while(L.length<11)L.push(k.blank());
+ L.push(k.rule());
+ L.push(E.ok&&n-E.ok<6000?k.line([S(" ✓ ","ok"),S("approved api-gateway#4807","fg"),S(" · sent to GitHub 2s ago","muted")]):k.spread(hints([["enter","open"],["v","approve"],["/","filter"],[":","command"],["?","all keys"]]),[S("4 PRs ","muted")]));
+ draw("e",W,L);
+ const busy=Object.values(E).some(t=>n-t<6500);if(!busy&&timer){clearInterval(timer);timer=null}}
+function fire(key){E[key]=now();if(!timer)timer=setInterval(mE,50);mE()}
+[["A write succeeds","ok"],["Main turns red","red"],["A slow read","load"],["A count changes","cnt"],["Reset",null]].forEach(([l,key])=>{const b=document.createElement("button");b.textContent=l;b.onclick=()=>{if(key)fire(key);else{E={};mE()}};document.getElementById("eb").appendChild(b)});
+// 4 viz
+function mV(){const W=120,k=K(W),L=[];
+ L.push(hdr(k,[S("landed","fg")],[S("● ","ok"),S("synced 2m ago ","muted")]));L.push(k.blank());
+ L.push(k.line([S("  "),S("Landed","fg strong"),S(" · last 24 h · ","muted"),S("41 commits","fg"),S(" · ","faint"),S("3 red on main","bad"),S(" · ","faint"),S("CI median 9m, p90 21m","muted")]));
+ const spark="▁▂▁··▃▅▇█▆▅▃▂▃▅▆▄▃▂▁▁▁▂▃";const redh=[8,13];
+ const sp=[S("  per hour  ","faint")];[...spark].forEach((c,i)=>sp.push(S(c,c=="·"?"faint":redh.includes(i)?"bad":"accent")));sp.push(S("  now","faint"),S("     · not read  ","faint"),S("▇","bad"),S(" hour with red on main","faint"));
+ L.push(k.line(sp));
+ L.push(k.blank());
+ L.push(k.line([S("  "),S("#4812","muted"),S("  life  ","faint"),S("○","muted"),S("──────────","rule"),S("●","accent"),S("─────────────","rule"),S("●","new"),S("──────","rule"),S("◉","run"),S("   opened 5d · first review after 9h · changes requested 3d · new push 12m","muted")]));
+ L.push(k.blank());
+ const bar=(g,gc,name,frac,med,txt,tc)=>{const n=Math.floor(frac*30),rest=frac*30-n;const parts=["","▏","▎","▍","▌","▋","▊","▉"];const b="█".repeat(n)+(rest>0.06?parts[Math.min(7,Math.round(rest*8))]:"");const mpos=Math.round(med*30);let barS=[S(pad(b,32),gc)];return k.line([S("  "),S(g,gc),S(" "),S(pad(name,16),"fg"),...barS,S(pad(txt,14),tc||"muted"),S("median ","faint"),S(lpad(Math.round(med*20)+"m",3),"muted")])};
+ L.push(k.line([S("  "),S("CI · head abc1234","faint")]));
+ L.push(bar("✓","ok","lint",.06,.07,"1m 12s"));
+ L.push(bar("✗","bad","test (linux)",.6,.45,"12m 03s","bad"));
+ L.push(bar("◉","run","test (macos)",.38,.5,"7m 40s, runs","run"));
+ L.push(k.line([S("  "),S("?","warn"),S(" "),S(pad("deploy-preview",16),"fg"),S(pad("·",32),"faint"),S("not reported","warn")]));
+ L.push(k.blank());
+ L.push(k.line([S("  "),S("Review  ","faint"),S("people ","muted"),S("✓ ✓ ","ok"),S("◦","muted"),S("   bots ","muted"),S("✓","ok"),S("   2 of 3 people approved · the bot approval counts apart","muted")]));
+ L.push(k.blank());
+ L.push(k.line([S("  "),S("Activity by hour · last 4 weeks · your repos","faint")]));
+ const days=["Mon","Tue","Wed","Thu","Fri","Sat","Sun"],sh=" ░▒▓█";
+ days.forEach((d,di)=>{const s=[S("  "+d+"  ","faint")];for(let h=0;h<24;h++){let v=di>4?(h>9&&h<18?1:0):(h<7||h>21?0:(h>8&&h<12)||(h>13&&h<17)?4:h>=7&&h<=20?2:1);if(di==2&&h==3)v=-1;const c=v<0?"·":sh[v];s.push(S(c+c,v<0?"faint":"accent",v>0?"opacity:"+(.35+v*.16):""))}if(di==0)s.push(S("   ░ few  █ many  · not read","faint"));L.push(k.line(s))});
+ draw("v",W,L)}
+function apply2(n){cur=P2[n];["q","e","v"].forEach(id=>setVars(document.getElementById(id),cur));mQ();mE();mV();document.querySelectorAll("#pb button").forEach(b=>b.classList.toggle("on",b.textContent==n))}
+Object.keys(P2).forEach(n=>{const b=document.createElement("button");b.textContent=n;b.onclick=()=>apply2(n);document.getElementById("pb").appendChild(b)});
+showTheme("Kanagawa");apply2("Terminal default (iTerm2 dark)");
+</script></body></html>

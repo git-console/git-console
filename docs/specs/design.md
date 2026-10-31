@@ -16,6 +16,30 @@ faint, rule, surface and accent exist, but views take them up in NEX-253,
 NEX-254 and NEX-259. Each child issue marks its part as built here when
 it merges.
 
+## Mockups
+
+The founder chose the look from interactive mockups (open them in a
+browser; buttons switch terminal palettes and options). They are in
+`docs/research/engineering/39-mockups/`. A built part follows this
+contract where the two differ; the table says where.
+
+| Mockup | Section | Issue | State |
+| --- | --- | --- | --- |
+| `round2.html` | 1 Large header | NEX-253 | built; the API budget on the top line waits for rate-limit data in the TUI |
+| `round2.html` | 2 Live change indication | NEX-255 | planned |
+| `round2.html` | 3 Command palette | NEX-257 | planned |
+| `round2.html` | 4 Preview pane | NEX-254 | built; below 120x30 `p` is not offered, so no hint says why |
+| `round2.html` | 5 Diff: files, seen marks, overview rail | NEX-258 | planned |
+| `round3.html` | 1 Built-in themes, dark and light | NEX-256 | planned |
+| `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | planned |
+| `round3.html` | 3 Effects that earn their place | NEX-255 | planned |
+| `round3.html` | 4 Calm data views | NEX-262 (landed per hour), NEX-263 (the others) | planned |
+| `landed.html` | Landed at 120x35 | NEX-262 | part 1 built (strip, red line, rows, `n`/`N`); the hourly bar and the tabs next |
+
+Real frames of built views, with the terminal's tones, come from the
+shots tool (`crates/tui/AGENTS.md`); compare them with these mockups
+before a design PR.
+
 ## Principles
 
 - Calm and matte. Most text is in the terminal's own foreground. Colour

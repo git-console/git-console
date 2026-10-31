@@ -39,6 +39,7 @@ the founder are tracked in Linear, not here.
 | `37-live-refresh.md` | Activity refresh gaps, focused watching, early event delivery, selection, API constraints | Founder request; no issue |
 | `38-feed-history.md` | Feed windows, row and history bounds, cache evidence, on-demand older reads and speed gates | Founder request; no issue |
 | `39-design-ui-ux.md` | Design refresh: k9s and peers, PR and agent TUIs, text tones, colour, motion, key hints, filters, live data, diffs, ratatui ecosystem (tachyonfx, ratcn, ratzilla) | NEX-251 |
+| `39-mockups/` | The interactive design mockups the founder chose from (rounds 2 and 3, landed); their state per section is in `docs/specs/design.md` | NEX-251 |
 
 ## Corrections to the handoff brief found by this research
 - Synchronized output is not automatic in ratatui 0.30. We wrap every draw in

@@ -1,0 +1,86 @@
+<!doctype html><html><head><meta charset="utf-8"><title>NEX-262 landed</title><style>
+body{margin:0}
+.bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font:12.5px var(--font-sans,system-ui,sans-serif);margin:0 0 8px}
+.bar .lbl{color:var(--muted-foreground,#888);min-width:86px}
+.bar button{font:inherit;padding:3px 9px;border-radius:var(--radius,6px);border:1px solid var(--border,#555);background:var(--secondary,#2a2a2a);color:var(--secondary-foreground,#eee);cursor:pointer}
+.bar button.on{background:var(--primary,#4a9eff);color:var(--primary-foreground,#000);border-color:var(--primary,#4a9eff)}
+.term{padding:12px 14px;border-radius:var(--radius,6px);background:var(--t-bg);color:var(--t-fg);font-family:"JetBrains Mono","SF Mono",Menlo,monospace;font-size:7.3px;line-height:1.36;overflow:hidden}
+.l{white-space:pre}
+.fg{color:var(--t-fg)}.muted{color:var(--t-muted)}.faint{color:var(--t-faint)}.rule{color:var(--t-rule)}.accent{color:var(--t-accent)}
+.ok{color:var(--t-ok)}.bad{color:var(--t-bad)}.run{color:var(--t-run)}.warn{color:var(--t-warn)}.notable{color:var(--t-notable)}
+.b{font-weight:700}.i{font-style:italic}.u{text-decoration:underline;text-underline-offset:2px}
+.sel{background:var(--t-sel)}.surf{background:var(--t-surface)}
+p.cap{font:12.5px var(--font-sans,system-ui,sans-serif);color:var(--muted-foreground,#888);margin:8px 0 0;line-height:1.45}
+</style></head><body>
+<div class="bar"><span class="lbl">Terminal</span><button data-k="pal" data-v="dark" class="on">iTerm2 dark</button><button data-k="pal" data-v="light">Terminal.app light</button></div>
+<div class="bar"><span class="lbl">Hourly bar</span><button data-k="spark" data-v="1" class="on">on</button><button data-k="spark" data-v="0">off</button>
+<span class="lbl" style="margin-left:14px;min-width:0">Quick filters</span><button data-k="tabs" data-v="1" class="on">tabs</button><button data-k="tabs" data-v="0">none</button>
+<span class="lbl" style="margin-left:14px;min-width:0">Icons</span><button data-k="ascii" data-v="0" class="on">unicode</button><button data-k="ascii" data-v="1">ascii</button></div>
+<div class="term" id="t"></div>
+<p class="cap">120x35, large header. Every number from the cache: the strip over the whole window, the bar per hour (· not read, blank for none, ✗ under an hour with red on main), the red line only while a repo's main is red. n/N jump between red landings; Tab and 1-5 switch the quick filters.</p>
+<script>
+const PAL={dark:{bg:"#15191f",fg:"#dcdcdc",muted:"#a2a3a5",faint:"#828487",rule:"#414449",sel:"#35383d",surface:"#23272c",accent:"#00c5c7",ok:"#00c200",bad:"#dd7975",run:"#00c5c7",warn:"#c7c400",notable:"#e17ee1"},
+light:{bg:"#ffffff",fg:"#000000",muted:"#616161",faint:"#7d7d7d",rule:"#c7c7c7",sel:"#e3e3e3",surface:"#f2f2f2",accent:"#006a80",ok:"#1a7f37",bad:"#990000",run:"#006a80",warn:"#9a6700",notable:"#b200b2"}};
+const st={pal:"dark",spark:"1",tabs:"1",ascii:"0"};
+const W=120,S=(t,c="")=>[t,c],len=s=>s.reduce((n,x)=>n+[...x[0]].length,0);
+const pad=(s,n)=>{const a=[...s];return a.length>n?a.slice(0,n-1).join("")+(st.ascii=="1"?"~":"⋯"):s+" ".repeat(n-a.length)};
+const lp=(s,n)=>{const a=[...s];return a.length>=n?s:" ".repeat(n-a.length)+s};
+function draw(){
+ const A=st.ascii=="1",I=A?{bad:"x",ok:"+",run:"*",unk:"?",none:"-",cur:">",rule:"-",vr:"|",dot:"?",minus:"-",tri:"v",ell:"~"}:{bad:"✗",ok:"✓",run:"◉",unk:"?",none:"-",cur:"›",rule:"─",vr:"│",dot:"·",minus:"−",tri:"▾",ell:"⋯"};
+ const ramp=A?" .:-=+*#":" ▁▂▃▄▅▆▇█";
+ const p=PAL[st.pal],el=document.getElementById("t");for(const k in p)el.style.setProperty("--t-"+k,p[k]);
+ const L=[];const line=(segs,cls="")=>{const n=len(segs);L.push({segs:n<W?[...segs,S(" ".repeat(W-n))]:segs,cls})};
+ const spread=(l,r)=>line([...l,S(" ".repeat(Math.max(1,W-len(l)-len(r)))),...r]);
+ spread([S(" ngt ","accent")],[S(I.bad+" main red in cli/cli","bad"),S(" · synced 2m ago ","muted")]);
+ line([]);
+ line([S("  CONTEXT                       NAVIGATE              ACT                   VIEW                  GO TO","faint")]);
+ const g=(k,v)=>[S(pad(k,8),"fg"),S(pad(v,14),"muted")];
+ line([S("  account  ","muted"),S("torben@github.com    ","fg"),...g("enter","open PR"),S("o ","fg"),S(pad("open in browser",20),"muted"),...g("/","filter"),S(": ","fg"),S("command","muted")]);
+ line([S("  showing  ","muted"),S("41 commits, 7 repos  ","fg"),...g("j/k","move"),S("y ","fg"),S(pad("copy",20),"muted"),...g("r","sync"),S("A ","fg"),S("activity","muted")]);
+ line([S("  window   ","muted"),S("last 24 hours        ","fg"),...g("n/N","next red"),S(pad("",22)),...g("m","older"),S("? ","fg"),S("all keys","muted")]);
+ line([S("  filter   ","muted"),S("none                 ","fg"),...(st.tabs=="1"?g("tab/1-5","view"):g("g/G","first/last")),S(pad("",22)),...g("f","values")]);
+ line([]);
+ // strip
+ line([S(" Landed","fg b"),S(" · last 24 hours · 41 commits in 7 repos · ","muted"),S(I.bad+" 3 failed","bad"),S(" · ","muted"),S("1 reverted","warn"),S(" · CI median ","muted"),S("9m","fg"),S(" · p90 ","muted"),S("21m","fg"),S(" (38 commits)","faint")]);
+ if(st.spark=="1"){
+  const h=[1,2,1,-1,-1,3,5,7,8,6,5,3,2,3,5,6,4,3,2,1,0,1,2,3];const red=new Set([10,15]);
+  const segs=[S(" per hour  ","faint")];h.forEach((v,i)=>{segs.push(v<0?S(I.dot,"faint"):S(ramp[v],red.has(i)?"bad":"muted"))});
+  segs.push(S(" now","faint"),S("        "),S(I.dot,"faint"),S(" not read   ","faint"),S(I.bad,"bad"),S(" red on main   ","faint"),S(ramp[1]+" 1 to "+ramp[8]+" 9 landings an hour","faint"));line(segs);
+  const m=[S("   -24h    ","faint")];h.forEach((v,i)=>m.push(red.has(i)?S(I.bad,"bad"):S(" ")));line(m);
+ }
+ if(st.tabs=="1"){
+  const t=[S(" "),S("1 All","fg u"),S(" 41","accent"),S("   "),S("2 ","faint"),S("Red ","muted"),S("3","bad"),S("   3 ","faint"),S("Reverts 1","muted"),S("   4 ","faint"),S("Direct 2","muted"),S("   5 ","faint"),S("Bots 12  ","muted")];
+  t.push(S(I.rule.repeat(W-len(t)),"rule"));line(t);
+ } else line([S(" "+I.rule.repeat(W-2),"rule")]);
+ line([S(" "+I.bad+" cli/cli red for 2h","bad"),S(" · Tests first failed at #14437 · 3 changes since green at 9a8b7c6: ","muted"),S("#14437, #14440, 1f2e3d4","fg")]);
+ line([S("   CI         TIME   REPO           PR      AUTHOR       TITLE                                   RELEASE           SIZE","faint")]);
+ line([S("   Today","faint")]);
+ const R=(sel,ci,cic,word,time,repo,pr,prc,au,auc,title,tag,tagc,rel,relc,add,del)=>{
+  const segs=[S(sel?" "+I.cur+" ":"   ",sel?"accent":""),S(ci,cic),S(" "+pad(word,9),"muted"),S(time+"  ","muted"),S(pad(repo,15),"muted"),S(pad(pr,8),prc),S(pad(au,13),auc)];
+  const tw=40,room=tw-1-(tag?tag.length+2:0),tt=[...title].length>room?pad(title,room):title;segs.push(S(tt,"fg"));if(tag)segs.push(S("  "+tag,tagc));segs.push(S(" ".repeat(Math.max(1,tw-[...tt].length-(tag?tag.length+2:0)))));
+  segs.push(S(pad(rel,12),relc));segs.push(add?S(lp(add,6),"ok"):S(lp("",6)));segs.push(del?S(" "+del,"bad"):S(lp(add?"":"-",4),"faint"));
+  line(segs,sel?"sel":"")};
+ R(1,I.bad,"bad","fail","11:51","cli/cli","#14437","muted","sam-k","muted","Fix the lock in refresh","reverted","warn","unreleased","faint","+120",I.minus+"30");
+ R(0,I.ok,"ok","pass","11:02","org/api","#4812","muted","jdoe","muted","Bump the TLS crate to 0.24","","", "v3.1.0","muted","+12",I.minus+"9");
+ R(0,I.run,"run","running","10:40","org/web","no PR","notable","lena-s","muted","Hotfix: header height","","","unreleased","faint","","");
+ R(0,I.ok,"ok","pass","10:15","cli/cli","#14462","muted","mkoenig","muted","Revert \"Fix the lock in refresh\"","reverts #14437","faint","unreleased","faint","+30",I.minus+"120");
+ R(0,I.ok,"ok","pass","09:58","org/infra","#311","muted","(renovate)","faint i","Bump aws provider to 6.14","","","no releases","faint","+4",I.minus+"4");
+ R(0,I.unk,"muted","unknown","09:12","org/web","? PR","muted","lena-s","muted","Prepare the hotfix","","","? release","muted","","");
+ R(0,I.ok,"ok","pass","08:30","org/api","#4808","muted","(copilot)","faint i","Retry token refresh on 401","retry","run","v3.1.0","muted","+22",I.minus+"3");
+ line([S("   Yesterday","faint")]);
+ R(0,I.ok,"ok","pass","23:40","cli/cli","#14431","muted","akira","muted","Add retry to the update check","","","v2.62.0","muted","+40",I.minus+"8");
+ R(0,I.bad,"bad","fail","22:05","org/api","#4801","muted","jdoe","muted","Move session store to Redis","","","v3.1.0","muted","+310",I.minus+"95");
+ R(0,I.ok,"ok","pass","21:12","org/web","#9918","muted","lena-s","muted","Lazy-load the settings router","","","v8.4.1","muted","+57",I.minus+"12");
+ const used=L.length;for(let i=used;i<29;i++)line([]);
+ line([S(" "+I.rule.repeat(W-2),"rule")]);
+ line([S(" Today 11:51 · cli/cli · aaaaaaa · by sam-k · merged by sam-k · unreleased · ","muted"),S("+120","ok"),S(" "),S(I.minus+"30","bad"),S(" · 4 files","muted")]);
+ line([S(" "+I.bad+" fail","bad"),S(" · CI took 12m (median 9m), waited 2m to start · ","muted"),S("reverted by #14462 at 10:15, 1h 36m later","warn")]);
+ line([S(" Tests first failed here · 3 changes since green at 9a8b7c6: #14437, #14440, 1f2e3d4 · still red at the newest run","muted")]);
+ line([S(" Fix the lock in refresh","fg")]);
+ const esc=t=>t.replace(/&/g,"&amp;").replace(/</g,"&lt;");
+ el.innerHTML=L.map(l=>`<div class="l ${l.cls}">`+l.segs.map(([t,c])=>`<span class="${c}">${esc(t)}</span>`).join("")+"</div>").join("");
+ el.style.fontSize=Math.min(11,(el.clientWidth-28)/(W*0.602))+"px";
+}
+document.querySelectorAll("button").forEach(b=>b.onclick=()=>{st[b.dataset.k]=b.dataset.v;document.querySelectorAll(`button[data-k=${b.dataset.k}]`).forEach(x=>x.classList.toggle("on",x===b));draw()});
+window.addEventListener("resize",draw);draw();
+</script></body></html>
