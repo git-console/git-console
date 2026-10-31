@@ -9,7 +9,9 @@ Status: decided 2026-10-31 by the founder. Built (NEX-252): the roles,
 tones and hues below, bold off, key labels muted. Built (NEX-253): the
 large header with its context block and grid, the small header with its
 footer, whole hints, Ctrl-E. The API budget in the context block is not
-built: the TUI has no rate-limit data yet. The roles
+built: the TUI has no rate-limit data yet. Built (NEX-254, part 1): the
+PR list's row hierarchy, tabs, chips, banner and cursor below; the
+preview pane is part 2. The roles
 faint, rule, surface and accent exist, but views take them up in NEX-253,
 NEX-254 and NEX-259. Each child issue marks its part as built here when
 it merges.
@@ -40,7 +42,7 @@ Views take every style from a role in `Theme`, never a literal colour.
 | rule | separators and borders | none (decoration) |
 | surface | chips, panels | none |
 | selection | the selected row | body, muted on it: 4.5:1; faint 3:1 |
-| accent | the one accent: active tab, cursor bar, links, the update tint | 4.5:1 |
+| accent | the one accent: active tab, cursor, links, the update tint | 4.5:1 |
 | good | CI passed, added lines | 4.5:1 |
 | alert | CI failed, removed lines, errors, the escalation tint | 4.5:1 |
 | warn | stale, unknown, cut, a narrowed list's count | 4.5:1 |
@@ -112,9 +114,25 @@ Palettes are MIT; their notices ship with ngt.
   switches to the small header, saved per account.
 - Smaller terminals: one context line on top, one footer line of whole
   hints joined by `·`. A hint is never cut; `? all keys` always shows.
-- Lists: section tabs with counts; the title column takes the free
-  width; status columns are glyphs; a filter shows as chips with
-  "N of M" in warn.
+- Lists: section tabs with counts; the active tab underlined, its count
+  in the accent (brackets without colour); the title column takes the
+  free width; status columns are glyphs. The title is the strongest
+  text; repo, number, author, age and counts are muted; a bot or an
+  unknown author faint and italic; a tag on the title (`draft`,
+  `merged`, `re-review`) in its own tone, in brackets without colour; a
+  draft's title muted. Tags and chips lose their brackets only with the
+  terminal's tones (in the basic tier `faint` and `muted` are both
+  `DIM`), and a row the last sync did not see keeps them. The selected
+  row: the cursor `›` in the accent on the selection tone (`▌` is East
+  Asian Ambiguous, ADR 0005). Column heads and rules faint.
+- A filter shows as chips on the surface tone with "N of M" in warn.
+- A failed sync: a banner over the rows says why the sync failed, when
+  it tries again and how old the rows are; the rows stay. It is in warn
+  (the rows may be out of date); a list that cannot be read at all is
+  in alert. The rows move down a line while it shows. The row under the
+  list shows only what makes the list incomplete (and the account when
+  narrow); the count is in the tab.
+- An empty list says why and names the keys that help.
 - Preview pane on the PR list from 120 columns and 30 rows (`p`).
 - Popups: a box over a statically dimmed view, at once, with no
   transition.

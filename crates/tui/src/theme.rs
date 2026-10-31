@@ -380,6 +380,12 @@ impl Theme {
         self.background
     }
 
+    /// Colour is on (`NO_COLOR` is not set): marks that need no colour,
+    /// such as brackets around a chip, can give way to tones.
+    pub fn has_colour(&self) -> bool {
+        self.color
+    }
+
     /// The tones come from the terminal's colours (the full tier).
     pub fn toned(&self) -> bool {
         self.tones().is_some()

@@ -4,10 +4,11 @@ expression: painted
 ---
  ngt                                                              synced 1m ago
 ccccc
- [1 Needs my review (9)]  2  3  4  ── sort: updated ▾ ──────────────────────────
+ 1 Needs my review 9   2  3  4  ── sort updated ▾ ──────────────────────────────
+..................cc
  C R       # TITLE in org/api-gateway                           AUTHOR      UPD
- ✓ ✓      #1 GitHub says approved                               mkoenig      1h
-.g.g
+›✓ ✓      #1 GitHub says approved                               mkoenig      1h
+cg.g
  ✓ ☑      #2 Approved, no decision                              mkoenig      1h
 .g.g
  ✓ ✗      #3 Changes requested, no decision                     mkoenig      1h
@@ -22,5 +23,5 @@ ccccc
 .g.gm
  ✓ ✓      #8 Approved by a person and a bot                     mkoenig      1h
 .g.g
- 9 PRs                                                        torben@github.com
+                                                              torben@github.com
  enter open · : command · j/k move · / filter · q quit · ? all keys

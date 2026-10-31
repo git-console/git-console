@@ -462,7 +462,7 @@ fn list_marks_data_stale_after_two_missed_polls() {
         "{old}"
     );
     // Fresh data, but the last attempt failed: red in the header, and why
-    // under the list.
+    // in the banner over the rows, which stay (NEX-254).
     let failed = Harness::new(IconSet::Unicode)
         .with(SectionView {
             key: ngt_core::session::Section::review_queue().key,
@@ -473,8 +473,9 @@ fn list_marks_data_stale_after_two_missed_polls() {
     let header = failed.lines().next().unwrap_or_default();
     assert!(header.contains("✗ failed · 1m ago"), "{failed}");
     assert!(!header.contains("STALE"), "{failed}");
+    let banner = failed.lines().nth(2).unwrap_or_default();
     assert!(
-        failed.contains("✗ sync failed 3m ago: timed out"),
+        banner.contains("sync failed 3m ago: timed out · showing data from 1m ago"),
         "{failed}"
     );
 }
@@ -2469,8 +2470,9 @@ fn old_ci_history_reads_unknown_and_kept_states_their_age() {
     };
     let expired = list(old(None));
     let row = expired.lines().nth(3).unwrap_or_default();
+    // The selected row starts with the cursor (NEX-254).
     assert!(
-        row.starts_with("\" ? "),
+        row.starts_with("\">? "),
         "no checks on an old head is unknown: {expired}"
     );
     let fresh = list(pr(
@@ -2483,7 +2485,7 @@ fn old_ci_history_reads_unknown_and_kept_states_their_age() {
     ));
     let row = fresh.lines().nth(3).unwrap_or_default();
     assert!(
-        row.starts_with("\" - "),
+        row.starts_with("\">- "),
         "a young head has no checks: {fresh}"
     );
 
@@ -2532,7 +2534,7 @@ fn a_review_ngt_could_not_read_is_unknown() {
     };
     let screen = Harness::new(IconSet::Ascii).with(view).screen(80, 6);
     let row = screen.lines().nth(3).unwrap_or_default();
-    assert!(row.starts_with("\" + ? "), "{screen}");
+    assert!(row.starts_with("\">+ ? "), "{screen}");
     let mut v = with_detail(MIN);
     v.summary.details.as_mut().unwrap().review_known = false;
     let screen = opened_with(v).screen(120, 30);
@@ -15833,5 +15835,411 @@ mod header_size {
     fn diff_120x35() {
         let h = diff_view::diff_open(IconSet::Unicode);
         insta::assert_snapshot!(h.screen(120, 35));
+    }
+}
+
+/// Screens in colour for design review (NEX-251): `NGT_SHOTS=<dir> cargo
+/// test -p ngt-tui --test render -- --ignored shots` writes HTML pages
+/// of real frames with the terminal's tones, as on iTerm2's dark and
+/// Terminal.app's light defaults. Text snapshots cannot show colour.
+mod shots {
+    use super::*;
+    use ngt_tui::theme::{Background, Colours};
+    use ratatui::style::{Color, Modifier};
+
+    /// A terminal's default colours: fg, bg, then ANSI 0–15.
+    struct Palette {
+        name: &'static str,
+        kind: Background,
+        fg: [u8; 3],
+        bg: [u8; 3],
+        ansi: [u32; 16],
+    }
+
+    const ITERM_DARK: Palette = Palette {
+        name: "iterm2-dark",
+        kind: Background::Dark,
+        fg: [0xdc, 0xdc, 0xdc],
+        bg: [0x15, 0x19, 0x1f],
+        ansi: [
+            0x14191e, 0xb43c2a, 0x00c200, 0xc7c400, 0x2744c7, 0xc040be, 0x00c5c7, 0xc7c7c7,
+            0x686868, 0xdd7975, 0x58e790, 0xece100, 0xa7abf2, 0xe17ee1, 0x60fdff, 0xffffff,
+        ],
+    };
+
+    const TERMINAL_LIGHT: Palette = Palette {
+        name: "terminal-light",
+        kind: Background::Light,
+        fg: [0, 0, 0],
+        bg: [0xff, 0xff, 0xff],
+        ansi: [
+            0x000000, 0x990000, 0x00a600, 0x999900, 0x0000b2, 0xb200b2, 0x00a6b2, 0xbfbfbf,
+            0x666666, 0xe50000, 0x00d900, 0xbfbf00, 0x0000ff, 0xe500e5, 0x00d8d8, 0xe5e5e5,
+        ],
+    };
+
+    fn hex(c: [u8; 3]) -> String {
+        format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
+    }
+
+    fn colour(c: Color, p: &Palette, default: [u8; 3]) -> String {
+        let named = |i: usize| {
+            let v = p.ansi[i];
+            [(v >> 16) as u8, (v >> 8) as u8, v as u8]
+        };
+        hex(match c {
+            Color::Reset => default,
+            Color::Rgb(r, g, b) => [r, g, b],
+            Color::Black => named(0),
+            Color::Red => named(1),
+            Color::Green => named(2),
+            Color::Yellow => named(3),
+            Color::Blue => named(4),
+            Color::Magenta => named(5),
+            Color::Cyan => named(6),
+            Color::Gray => named(7),
+            Color::DarkGray => named(8),
+            Color::LightRed => named(9),
+            Color::LightGreen => named(10),
+            Color::LightYellow => named(11),
+            Color::LightBlue => named(12),
+            Color::LightMagenta => named(13),
+            Color::LightCyan => named(14),
+            Color::White => named(15),
+            Color::Indexed(i) if usize::from(i) < 16 => named(usize::from(i)),
+            _ => default,
+        })
+    }
+
+    /// One frame as an HTML block, cell by cell; `classes` collects one
+    /// CSS class per look.
+    fn page(h: &Harness, w: u16, rows: u16, p: &Palette, classes: &mut Vec<String>) -> String {
+        let backend = h.drawn(w, rows);
+        let buf = backend.buffer();
+        let mut out = format!(
+            "<pre style=\"background:{};color:{};padding:12px;margin:0 0 18px;font:12px/1.35 Menlo,monospace\">",
+            hex(p.bg),
+            hex(p.fg)
+        );
+        for y in 0..rows {
+            let mut run: Option<(String, String)> = None;
+            for x in 0..w {
+                let cell = &buf[(x, y)];
+                let (mut fg, mut bg) = (colour(cell.fg, p, p.fg), colour(cell.bg, p, p.bg));
+                if cell.modifier.contains(Modifier::REVERSED) {
+                    std::mem::swap(&mut fg, &mut bg);
+                }
+                let mut style = format!("color:{fg};background:{bg};");
+                if cell.modifier.contains(Modifier::BOLD) {
+                    style.push_str("font-weight:bold;");
+                }
+                if cell.modifier.contains(Modifier::DIM) {
+                    style.push_str("opacity:.55;");
+                }
+                if cell.modifier.contains(Modifier::ITALIC) {
+                    style.push_str("font-style:italic;");
+                }
+                if cell.modifier.contains(Modifier::UNDERLINED) {
+                    style.push_str("text-decoration:underline;");
+                }
+                let text = cell
+                    .symbol()
+                    .replace('&', "&amp;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;");
+                // One span per run of cells that look the same.
+                if run.as_ref().is_some_and(|(s, _)| *s == style) {
+                    run.as_mut().unwrap().1.push_str(&text);
+                } else {
+                    if let Some((s, t)) = run.take() {
+                        out.push_str(&span(classes, &s, &t));
+                    }
+                    run = Some((style, text));
+                }
+            }
+            if let Some((s, t)) = run.take() {
+                out.push_str(&span(classes, &s, &t));
+            }
+            out.push('\n');
+        }
+        out.push_str("</pre>");
+        out
+    }
+
+    fn span(classes: &mut Vec<String>, style: &str, text: &str) -> String {
+        let n = classes.iter().position(|c| c == style).unwrap_or_else(|| {
+            classes.push(style.to_owned());
+            classes.len() - 1
+        });
+        format!("<i class=c{n}>{text}</i>")
+    }
+
+    fn themed(p: &Palette) -> Theme {
+        Theme::new(IconSet::Unicode, true)
+            .truecolor(true)
+            .with_background(Some(p.kind), Some(Colours { fg: p.fg, bg: p.bg }))
+    }
+
+    #[test]
+    #[ignore = "writes HTML for design review; set NGT_SHOTS"]
+    // A review tool, not the render path: it writes its pages to disk.
+    #[allow(clippy::disallowed_methods)]
+    fn shots() {
+        let Ok(dir) = std::env::var("NGT_SHOTS") else {
+            return;
+        };
+        std::fs::create_dir_all(&dir).unwrap();
+        for p in [&ITERM_DARK, &TERMINAL_LIGHT] {
+            let screens: Vec<(&str, Harness, u16, u16)> = vec![
+                ("list", Harness::themed(themed(p)).with(normal()), 120, 35),
+                ("list", Harness::themed(themed(p)).with(normal()), 96, 24),
+                (
+                    "filtered",
+                    {
+                        let mut h = Harness::themed(themed(p)).with(normal());
+                        h.press(KeyCode::Char('/'));
+                        type_text(&mut h, "author:mkoenig fix");
+                        h.press(KeyCode::Enter);
+                        h
+                    },
+                    96,
+                    14,
+                ),
+                // Colour without the terminal's tones: the basic tier.
+                (
+                    "basic tier",
+                    Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal()),
+                    96,
+                    14,
+                ),
+                (
+                    "failed sync",
+                    Harness::themed(themed(p)).with(SectionView {
+                        key: ngt_core::session::Section::review_queue().key,
+                        sync: Some(synced(14 * MIN, Some("rate limited (403)"))),
+                        prs: queue(),
+                    }),
+                    96,
+                    14,
+                ),
+                (
+                    "pr",
+                    {
+                        let mut h = Harness::themed(themed(p)).with(normal());
+                        h.press(KeyCode::Enter);
+                        h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
+                        h
+                    },
+                    120,
+                    35,
+                ),
+            ];
+            let mut classes = Vec::new();
+            let mut body = String::new();
+            for (name, h, w, rows) in &screens {
+                body.push_str(&format!("<h3>{name} {w}x{rows}</h3>"));
+                body.push_str(&page(h, *w, *rows, p, &mut classes));
+            }
+            let css: String = classes
+                .iter()
+                .enumerate()
+                .map(|(n, c)| format!(".c{n}{{{c}}}"))
+                .collect();
+            let html = format!(
+                "<!doctype html><meta charset=utf-8><style>i{{font-style:normal}}h3{{font:13px sans-serif}}{css}</style><body style=\"margin:16px\">{body}"
+            );
+            std::fs::write(format!("{dir}/{}.html", p.name), html).unwrap();
+        }
+    }
+}
+
+/// NEX-254: the PR list as the first slice of the new design.
+mod list_slice {
+    use super::*;
+    use ngt_tui::theme::{Background, Colours};
+    use ratatui::buffer::Buffer;
+    use ratatui::style::Modifier;
+
+    fn toned() -> Theme {
+        Theme::new(IconSet::Unicode, true)
+            .truecolor(true)
+            .with_background(
+                Some(Background::Dark),
+                Some(Colours {
+                    fg: [0xdc; 3],
+                    bg: [0x15, 0x19, 0x1f],
+                }),
+            )
+    }
+
+    fn draw(h: &Harness, w: u16, rows: u16) -> Buffer {
+        h.drawn(w, rows).buffer().clone()
+    }
+
+    /// The first cell of `text` on row `y`.
+    fn at(buf: &Buffer, y: u16, text: &str) -> u16 {
+        let line: String = (0..buf.area.width)
+            .map(|x| buf[(x, y)].symbol().to_owned())
+            .collect();
+        let byte = line
+            .find(text)
+            .unwrap_or_else(|| panic!("{text:?} in {line:?}"));
+        line[..byte].chars().count() as u16
+    }
+
+    fn row_of(buf: &Buffer, text: &str) -> u16 {
+        (0..buf.area.height)
+            .find(|&y| {
+                (0..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol().to_owned())
+                    .collect::<String>()
+                    .contains(text)
+            })
+            .unwrap_or_else(|| panic!("no row with {text:?}"))
+    }
+
+    /// The title is the strongest text; repo, number, author and age are
+    /// muted; a bot or an unknown author faint and italic; a draft's tag
+    /// faint and its title muted. The active tab is underlined with its
+    /// count in the accent, not in brackets; the cursor is `›`.
+    #[test]
+    fn the_list_reads_by_tone() {
+        let t = toned();
+        let h = Harness::themed(t).with(normal());
+        let buf = draw(&h, 120, 24);
+        let y = row_of(&buf, "#4807");
+        let fg = |x: u16| buf[(x, y)].fg;
+        assert_eq!(
+            fg(at(&buf, y, "Add rate-limit")),
+            ratatui::style::Color::Reset
+        );
+        for text in ["api-gateway", "#4807", "jdoe"] {
+            assert_eq!(fg(at(&buf, y, text)), t.muted.fg.unwrap(), "{text}");
+        }
+        let bot = row_of(&buf, "#311");
+        let cell = &buf[(at(&buf, bot, "(renovate)"), bot)];
+        assert_eq!(cell.fg, t.faint.fg.unwrap());
+        assert!(cell.modifier.contains(Modifier::ITALIC));
+        let draft = row_of(&buf, "#9921");
+        assert_eq!(
+            buf[(at(&buf, draft, "draft"), draft)].fg,
+            t.faint.fg.unwrap()
+        );
+        assert_eq!(
+            buf[(at(&buf, draft, "Migrate"), draft)].fg,
+            t.muted.fg.unwrap()
+        );
+        assert!(!row_text(&buf, draft).contains("[draft]"));
+
+        let tabs = 1;
+        let tab = &buf[(at(&buf, tabs, "1 Needs my review"), tabs)];
+        assert!(tab.modifier.contains(Modifier::UNDERLINED));
+        assert!(!row_text(&buf, tabs).contains('['));
+        assert_eq!(
+            buf[(at(&buf, tabs, " 7") + 1, tabs)].fg,
+            t.accent.fg.unwrap()
+        );
+
+        let selected = row_of(&buf, "#4812");
+        assert_eq!(buf[(0, selected)].symbol(), t.icons.cursor);
+        assert_eq!(buf[(0, selected)].fg, t.accent.fg.unwrap());
+    }
+
+    fn row_text(buf: &Buffer, y: u16) -> String {
+        (0..buf.area.width)
+            .map(|x| buf[(x, y)].symbol().to_owned())
+            .collect()
+    }
+
+    /// With colour, filter terms are chips on the surface tone and the
+    /// narrowed count is in warn; without colour, brackets and the count
+    /// in parentheses, as before.
+    #[test]
+    fn filter_terms_are_chips() {
+        let t = toned();
+        let mut h = Harness::themed(t).with(normal());
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "author:mkoenig");
+        h.press(KeyCode::Enter);
+        let buf = draw(&h, 120, 24);
+        let chip = at(&buf, 1, " author:mkoenig ");
+        assert_eq!(buf[(chip, 1)].bg, t.surface.bg.unwrap());
+        assert_eq!(buf[(at(&buf, 1, "1 of 7"), 1)].fg, t.warn.fg.unwrap());
+
+        let mut plain = Harness::new(IconSet::Unicode).with(normal());
+        plain.press(KeyCode::Char('/'));
+        type_text(&mut plain, "author:mkoenig");
+        plain.press(KeyCode::Enter);
+        let screen = plain.screen(120, 24);
+        assert!(screen.contains("/[author:mkoenig] (1 of 7)"), "{screen}");
+    }
+
+    /// With colour but without the terminal's tones (`faint` and `muted`
+    /// are both dim there), tags and chips keep their brackets; so does
+    /// a row the last sync did not see, dimmed as a whole, with tones.
+    #[test]
+    fn brackets_stay_where_the_tones_cannot_show() {
+        let mut basic = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        let screen = basic.screen(120, 24);
+        assert!(screen.contains("[draft] Migrate"), "{screen}");
+        basic.press(KeyCode::Char('/'));
+        type_text(&mut basic, "author:mkoenig");
+        basic.press(KeyCode::Enter);
+        let screen = basic.screen(120, 24);
+        assert!(screen.contains("[author:mkoenig]"), "{screen}");
+
+        let mut p = pr("org/app", 7, "Gone change", Some("lena"), MIN, None);
+        p.is_draft = true;
+        p.seen_ms = Some(NOW - 3 * 60 * MIN);
+        let h = Harness::themed(toned()).with(SectionView {
+            key: ngt_core::session::Section::review_queue().key,
+            sync: Some(synced(MIN, None)),
+            prs: vec![p],
+        });
+        let screen = h.screen(120, 24);
+        assert!(
+            screen.contains("[not seen 3h] [draft] Gone change"),
+            "{screen}"
+        );
+    }
+
+    /// The banner leads with why the sync failed and when it tries again:
+    /// at 80 columns the right end is cut, and the header says the age.
+    #[test]
+    fn the_banner_says_why_first() {
+        let h = Harness::new(IconSet::Unicode).with(SectionView {
+            key: ngt_core::session::Section::review_queue().key,
+            sync: Some(synced(14 * MIN, Some("rate limited (403)"))),
+            prs: queue(),
+        });
+        let screen = h.screen(80, 24);
+        let banner = screen.lines().nth(2).unwrap_or_default();
+        assert!(
+            banner.starts_with("\" ! sync failed 3m ago: rate limited (403)"),
+            "{screen}"
+        );
+        assert!(banner.contains("showing data from 14m ago"), "{screen}");
+    }
+
+    /// The row under the list shows only what makes the list incomplete
+    /// and, when narrow, the account: the count is in the tab. With
+    /// nothing to say it gives its line to the rows.
+    #[test]
+    fn the_row_under_the_list_shows_only_what_is_needed() {
+        let h = Harness::new(IconSet::Unicode).with(normal());
+        let wide = h.screen(120, 24);
+        let lines: Vec<&str> = wide.lines().collect();
+        assert!(!wide.contains("7 PRs"), "{wide}");
+        // The footer, and just above it the last body row: no status.
+        assert!(
+            lines[lines.len() - 2].trim_matches(['"', ' ']).is_empty(),
+            "{wide}"
+        );
+        let narrow = h.screen(80, 24);
+        let lines: Vec<&str> = narrow.lines().collect();
+        assert!(
+            lines[lines.len() - 2].contains("torben@github.com"),
+            "{narrow}"
+        );
     }
 }

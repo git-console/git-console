@@ -229,13 +229,18 @@ impl<R: Fields + ?Sized> FilterLine<R> {
     /// While the text does not parse, the count is the last good
     /// filter's, and says so (NEX-55).
     pub fn chips(&self, t: &Theme, shown: usize, total: usize) -> Vec<Span<'static>> {
-        let mut spans = vec![Span::styled("/", t.key)];
+        // Chips need the surface tone; without it, brackets (NEX-254).
+        let colour = t.toned();
+        let mut spans = vec![Span::styled("/", if colour { t.accent } else { t.key })];
         for (i, w) in shown_words::<R>(self.input.value()).into_iter().enumerate() {
-            if i > 0 {
+            if i > 0 || colour {
                 spans.push(Span::raw(" "));
             }
             let text = clean(&w.text);
-            if w.field {
+            if colour {
+                // A chip on the surface tone (NEX-254).
+                spans.push(Span::styled(format!(" {text} "), t.surface.patch(t.title)));
+            } else if w.field {
                 // Brackets mark a chip without colour (ADR 0005).
                 spans.push(Span::styled(format!("[{text}]"), t.key));
             } else {
@@ -247,10 +252,14 @@ impl<R: Fields + ?Sized> FilterLine<R> {
         } else {
             ""
         };
-        spans.push(Span::styled(
-            format!(" ({last_good}{shown} of {total}) "),
-            t.key,
-        ));
+        // The narrowed count in warn: a filtered list never looks like the
+        // whole set (NEX-254, ku).
+        let count = if colour {
+            Span::styled(format!("  {last_good}{shown} of {total} "), t.warn)
+        } else {
+            Span::styled(format!(" ({last_good}{shown} of {total}) "), t.key)
+        };
+        spans.push(count);
         spans
     }
 

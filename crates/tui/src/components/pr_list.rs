@@ -17,7 +17,7 @@ use ngt_core::web::Page;
 use ngt_proto::{Mergeable, PrId, PrState};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph, Wrap};
 use std::cell::Cell;
@@ -659,6 +659,7 @@ impl PrListView {
             Some(SyncStatus {
                 total: Some(total), ..
             }) if cut_at_limit(n, *total) => (format!("({n} of {total})"), t.warn),
+            Some(_) if t.has_colour() => (n.to_string(), t.accent),
             Some(_) => (format!("({n})"), t.title),
         };
         let mut spans = self.tabs(ctx, &count, count_style, false);
@@ -672,11 +673,20 @@ impl PrListView {
         } else {
             t.icons.sort_asc
         };
-        let note = Span::raw(format!(" sort: {} {arrow} ", self.order.by.name()));
-        let tabs_width = |spans: &[Span]| spans.iter().map(|s| width(&s.content)).sum::<usize>();
-        let too_wide = |spans: &[Span]| {
-            tabs_width(spans) + 2 + width(&note.content) > usize::from(width_cells)
+        let note = if t.has_colour() {
+            vec![
+                Span::styled(" sort ", t.faint),
+                Span::styled(format!("{} {arrow} ", self.order.by.name()), t.muted),
+            ]
+        } else {
+            vec![Span::raw(format!(
+                " sort: {} {arrow} ",
+                self.order.by.name()
+            ))]
         };
+        let tabs_width = |spans: &[Span]| spans.iter().map(|s| width(&s.content)).sum::<usize>();
+        let note_w = tabs_width(&note);
+        let too_wide = |spans: &[Span]| tabs_width(spans) + 2 + note_w > usize::from(width_cells);
         if too_wide(&spans) {
             // Narrow: other sections by number only; the note keeps its place.
             spans = self.tabs(ctx, &count, count_style, true);
@@ -691,11 +701,11 @@ impl PrListView {
             }
             spans.extend(self.drafts_span(ctx));
         }
-        let used = tabs_width(&spans) + 2 + width(&note.content);
-        spans.push(Span::raw(t.icons.rule.repeat(2)));
-        spans.push(note);
+        let used = tabs_width(&spans) + 2 + note_w;
+        spans.push(Span::styled(t.icons.rule.repeat(2), t.rule));
+        spans.extend(note);
         let rest = usize::from(width_cells).saturating_sub(used);
-        spans.push(Span::raw(t.icons.rule.repeat(rest)));
+        spans.push(Span::styled(t.icons.rule.repeat(rest), t.rule));
         Line::from(spans)
     }
 
@@ -736,10 +746,21 @@ impl PrListView {
             }
             return spans;
         }
-        // Brackets mark the active tab without colour (ADR 0005).
+        // With colour the active tab is underlined (NEX-254); without,
+        // brackets mark it (ADR 0005).
+        let colour = t.has_colour();
         let mut spans = vec![Span::raw(" ")];
         for (i, s) in self.sections.iter().enumerate() {
-            if i == self.active {
+            if i == self.active && colour {
+                spans.push(Span::styled(
+                    format!("{} {}", i + 1, s.title),
+                    t.title.add_modifier(Modifier::UNDERLINED),
+                ));
+                if !count.is_empty() {
+                    spans.push(Span::styled(format!(" {count}"), count_style));
+                }
+                spans.push(Span::raw("   "));
+            } else if i == self.active {
                 spans.push(Span::styled(format!("[{} {}", i + 1, s.title), t.title));
                 if !count.is_empty() {
                     spans.push(Span::styled(format!(" {count}"), count_style));
@@ -747,6 +768,9 @@ impl PrListView {
                 spans.push(Span::styled("]  ", t.title));
             } else if short {
                 spans.push(Span::styled(format!("{}  ", i + 1), t.muted));
+            } else if colour {
+                spans.push(Span::styled(format!("{} ", i + 1), t.faint));
+                spans.push(Span::styled(format!("{}   ", s.title), t.muted));
             } else {
                 spans.push(Span::styled(format!("{} {}  ", i + 1, s.title), t.muted));
             }
@@ -754,8 +778,8 @@ impl PrListView {
         spans
     }
 
-    /// The header's freshness line (NEX-157). The row under the list
-    /// says why a sync failed.
+    /// The header's freshness line (NEX-157). The banner over the rows
+    /// says why a sync failed (NEX-254).
     fn fresh_line(&self, ctx: &Ctx<'_>) -> Line<'static> {
         let s = self.sync();
         let failed = match (&self.blocked, s.and_then(|s| s.last_error.as_ref())) {
@@ -776,45 +800,67 @@ impl PrListView {
         .line(ctx)
     }
 
-    /// The row under the list (as before NEX-157): its size, then what
-    /// makes it incomplete, in warn; or why the sync failed, in red.
+    /// The banner over the rows (NEX-254): why the list cannot be read,
+    /// in red; or, when a sync failed, that the rows are the last good
+    /// ones and how old they are, why it failed and when it tries again.
+    /// The rows stay (cooldeck's STALE banner).
+    fn banner(&self, ctx: &Ctx<'_>) -> Option<Line<'static>> {
+        let t = ctx.theme;
+        let i = &t.icons;
+        let now = ctx.now_ms;
+        let on = |style: Style| t.surface.patch(style);
+        if let Some((message, hint)) = &self.blocked {
+            let mut text = format!(" {} {}", i.bad, clean(message));
+            if let Some(h) = hint {
+                text.push_str(&format!(" · {}", clean(h)));
+            }
+            return Some(
+                Line::from(Span::styled(format!("{text} "), on(t.alert))).style(t.surface),
+            );
+        }
+        let s = self.sync()?;
+        let err = s.last_error.as_ref()?;
+        // Why first: a narrow banner cuts at the right end, and the
+        // header already says how old the data is.
+        let mut why = format!(
+            " {} sync failed {}: {}",
+            i.error,
+            ago(now, s.last_attempt_at_ms),
+            clean(&err.message)
+        );
+        if let Some(at) = s.next_allowed_at_ms.filter(|at| *at > now) {
+            why.push_str(&format!(" · next try in {}", wait(now, at)));
+        }
+        let mut spans = vec![Span::styled(why, on(t.warn))];
+        if let Some(at) = s.last_synced_at_ms {
+            spans.push(Span::styled(
+                format!(" · showing data from {} ", ago(now, at)),
+                on(t.title),
+            ));
+        }
+        Some(Line::from(spans).style(t.surface))
+    }
+
+    /// The row under the list (as before NEX-157): what makes it
+    /// incomplete, in warn. The count is in the section's tab; a failed
+    /// sync is in the banner over the rows (NEX-254).
     fn status_line(&self, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
         let i = &t.icons;
         let now = ctx.now_ms;
-        if let Some((message, hint)) = &self.blocked {
-            let mut text = format!(" {} {}", i.bad, clean(message));
-            if let Some(h) = hint {
-                text.push_str(&format!(" {} {}", "·", clean(h)));
-            }
-            // Only the text is red: the account may follow (NEX-55).
-            return Line::from(Span::styled(text, t.alert));
+        if self.blocked.is_some() {
+            return Line::default();
         }
         let Some(s) = self.sync() else {
             return Line::default();
         };
         let warn = |text: String| Span::styled(text, t.warn);
         // The next try, when a backoff or the host's rate limit holds it.
-        let next = s.next_allowed_at_ms.filter(|at| *at > now);
-        if let Some(err) = &s.last_error {
-            let next = next.map_or(String::new(), |at| {
-                format!(" · next try in {}", wait(now, at))
-            });
-            return Line::from(Span::styled(
-                format!(
-                    " {} sync failed {}: {}{next}",
-                    i.bad,
-                    ago(now, s.last_attempt_at_ms),
-                    clean(&err.message)
-                ),
-                t.alert,
-            ));
-        }
+        let next = s
+            .next_allowed_at_ms
+            .filter(|at| *at > now && s.last_error.is_none());
         let n = self.prs().len();
-        let mut spans = Vec::new();
-        if s.last_synced_at_ms.is_some() {
-            spans.push(Span::raw(format!(" {}", count(n, "PR"))));
-        }
+        let mut spans: Vec<Span<'static>> = Vec::new();
         if let Some(h) = &s.hidden {
             // Organizations keep some PRs from the token (NEX-63): the list
             // is incomplete for that reason; say why and what to do.
@@ -856,6 +902,12 @@ impl PrListView {
         if unseen > 0 {
             // Short: at 80 columns the incomplete note comes first.
             spans.push(warn(format!(" · {unseen} not in last sync")));
+        }
+        // No count before them now: the first note needs no separator.
+        if let Some(first) = spans.first_mut()
+            && let Some(rest) = first.content.strip_prefix(" · ")
+        {
+            first.content = format!(" {rest}").into();
         }
         Line::from(spans)
     }
@@ -1338,17 +1390,27 @@ impl Component for PrListView {
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
         let t = ctx.theme;
         self.now_ms.set(ctx.now_ms);
-        let [title, body, status] = Layout::vertical([
+        // The banner and the row under the list take a line only when
+        // they have something to say (NEX-254).
+        let banner = self.banner(ctx);
+        let editing = self.filter.as_ref().is_some_and(FilterLine::editing);
+        let status_line = self.status_line(ctx);
+        let has_status = editing || status_line.width() > 0 || ctx.account.is_some();
+        let [title, banner_area, body, status] = Layout::vertical([
             Constraint::Length(1),
+            Constraint::Length(u16::from(banner.is_some())),
             Constraint::Fill(1),
-            Constraint::Length(1),
+            Constraint::Length(u16::from(has_status)),
         ])
         .areas(area);
         frame.render_widget(self.title_line(ctx, title.width), title);
+        if let Some(line) = banner {
+            frame.render_widget(line, banner_area);
+        }
         match &self.filter {
             Some(f) if f.editing() => f.render_input(frame, status, t, &self.values),
             _ => {
-                let line = self.status_line(ctx);
+                let line = status_line;
                 // A narrow header leaves the account out; it goes at the
                 // right end here, if the status leaves room (NEX-55).
                 let used = line.width();
@@ -1389,8 +1451,15 @@ impl Component for PrListView {
                     t.muted,
                 ));
             }
+            // The keys that help, as keys (NEX-254).
             if query.is_some() {
-                lines.push(Line::styled("   Esc to clear the filter.", t.muted));
+                lines.push(Line::from(vec![
+                    Span::raw("   "),
+                    Span::styled("esc", t.key),
+                    Span::styled(" clears the filter · ", t.muted),
+                    Span::styled("f", t.key),
+                    Span::styled(" picks values that match", t.muted),
+                ]));
             }
             frame.render_widget(Paragraph::new(lines), body);
             self.draw_popup(frame, area, ctx);
@@ -1453,7 +1522,7 @@ impl Component for PrListView {
                 header.push(' ');
             }
         }
-        frame.render_widget(Line::styled(header, t.muted), head);
+        frame.render_widget(Line::styled(header, t.faint), head);
         let marks = self
             .filter
             .as_ref()
@@ -1465,9 +1534,13 @@ impl Component for PrListView {
             .filter_map(|pos| self.shown_pr(pos).map(|pr| (pos, pr)))
             .map(|(pos, pr)| {
                 let me = self.account.as_deref().and_then(|a| a.split('@').next());
-                let line = row(pr, &c, ctx, &marks, me, synced);
+                let mut line = row(pr, &c, ctx, &marks, me, synced);
                 if Some(pos) == self.cursor.selected() {
                     ctx.select_row(rows, pos - view.range().start);
+                    // The cursor in the first cell (NEX-254).
+                    if let Some(first) = line.spans.first_mut() {
+                        *first = Span::styled(t.icons.cursor, t.accent);
+                    }
                     line.style(t.selected)
                 } else {
                     line
@@ -1499,9 +1572,15 @@ impl Component for PrListView {
     }
 }
 
-/// `text` as spans, with the filter's matches marked. Matching is done on
-/// the text as shown, so the marks are where the eye sees the match.
-fn marked(text: String, needles: &[(&str, bool)], mark: Style) -> Vec<Span<'static>> {
+/// `text` as spans, with the filter's matches marked and `base` for the
+/// text around them (NEX-254: muted metadata keeps its tone). Matching is
+/// done on the text as shown, so the marks are where the eye sees them.
+fn marked_as(
+    text: String,
+    needles: &[(&str, bool)],
+    mark: Style,
+    base: Style,
+) -> Vec<Span<'static>> {
     let mut ranges: Vec<(usize, usize)> = Vec::new();
     for (needle, case_sensitive) in needles {
         if needle.is_empty() || (!case_sensitive && !needle.is_ascii()) {
@@ -1524,7 +1603,7 @@ fn marked(text: String, needles: &[(&str, bool)], mark: Style) -> Vec<Span<'stat
         }
     }
     if ranges.is_empty() {
-        return vec![Span::raw(text)];
+        return vec![Span::styled(text, base)];
     }
     ranges.sort_unstable();
     let mut spans = Vec::new();
@@ -1535,15 +1614,48 @@ fn marked(text: String, needles: &[(&str, bool)], mark: Style) -> Vec<Span<'stat
             continue;
         }
         if start > at {
-            spans.push(Span::raw(text[at..start].to_owned()));
+            spans.push(Span::styled(text[at..start].to_owned(), base));
         }
-        spans.push(Span::styled(text[start..end].to_owned(), mark));
+        spans.push(Span::styled(text[start..end].to_owned(), base.patch(mark)));
         at = end;
     }
     if at < text.len() {
-        spans.push(Span::raw(text[at..].to_owned()));
+        spans.push(Span::styled(text[at..].to_owned(), base));
     }
     spans
+}
+
+/// `spans` with the chars in each of `ranges` (start, end, by char)
+/// patched with its style: the title's tags in their own tone.
+fn restyle(spans: Vec<Span<'static>>, ranges: &[(usize, usize, Style)]) -> Vec<Span<'static>> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    for span in spans {
+        let chars: Vec<char> = span.content.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            let pos = at + i;
+            let range = ranges.iter().find(|(a, b, _)| *a <= pos && pos < *b);
+            let end = match range {
+                Some((_, b, _)) => b - at,
+                None => ranges
+                    .iter()
+                    .map(|(a, _, _)| *a)
+                    .filter(|a| *a > pos)
+                    .min()
+                    .map_or(chars.len(), |a| a - at),
+            }
+            .min(chars.len());
+            let style = range.map_or(span.style, |(_, _, style)| span.style.patch(*style));
+            out.push(Span::styled(
+                chars[i..end].iter().collect::<String>(),
+                style,
+            ));
+            i = end;
+        }
+        at += chars.len();
+    }
+    out
 }
 
 /// One list row. `me` is the viewer's login: their own PRs never ask for
@@ -1621,35 +1733,38 @@ fn row(
         } else {
             name.rsplit('/').next().unwrap_or(name)
         };
-        spans.extend(marked(fit(short, c.repo, ell), marks, mark));
+        spans.extend(marked_as(fit(short, c.repo, ell), marks, mark, t.muted));
         spans.push(Span::raw(" "));
     }
-    spans.extend(marked(
+    spans.extend(marked_as(
         right(&format!("#{}", pr.id.number), c.number, ell),
         marks,
         mark,
+        t.muted,
     ));
     spans.push(Span::raw(" "));
     // Not seen by the last sync: say how long ago a sync saw it (NEX-91).
     let stale = unseen(pr, synced);
-    let mut title = match pr.seen_ms.filter(|_| stale) {
-        Some(seen) => format!("[not seen {}] ", age(ctx.now_ms, seen)),
-        None => String::new(),
-    };
+    // The title's tags, each in its tone (NEX-254); brackets mark them
+    // without colour (ADR 0005).
+    let mut tags: Vec<(String, Style)> = Vec::new();
+    if let Some(seen) = pr.seen_ms.filter(|_| stale) {
+        tags.push((format!("not seen {}", age(ctx.now_ms, seen)), t.warn));
+    }
     // What the host says about the PR's state, even in an `is:open` section:
     // the search index can lag behind during GitHub incidents.
-    title.push_str(match (pr.state, pr.is_draft) {
-        (PrState::Merged, _) => "[merged] ",
-        (PrState::Closed, _) => "[closed] ",
-        (PrState::Open, true) => "[draft] ",
-        (PrState::Open, false) => "",
-    });
+    match (pr.state, pr.is_draft) {
+        (PrState::Merged, _) => tags.push(("merged".into(), t.faint)),
+        (PrState::Closed, _) => tags.push(("closed".into(), t.faint)),
+        (PrState::Open, true) => tags.push(("draft".into(), t.faint)),
+        (PrState::Open, false) => {}
+    }
     if conflicts && !c.conflict {
-        title.push_str("[conflict] ");
+        tags.push(("conflict".into(), t.alert));
     }
     // NEX-39: its layer in a native stack.
     if let Some(Some(place)) = pr.details.as_ref().and_then(|d| d.stack.as_ref()) {
-        title.push_str(&format!("[stack {}/{}] ", place.position, place.size));
+        tags.push((format!("stack {}/{}", place.position, place.size), t.muted));
     }
     // NEX-38: new commits or a force push since your latest review.
     let mine = me.is_some() && pr.author_login.as_deref() == me;
@@ -1659,23 +1774,53 @@ fn row(
             .as_ref()
             .is_some_and(|d| d.changed_since_my_review())
     {
-        title.push_str("[re-review] ");
+        tags.push(("re-review".into(), t.new));
+    }
+    // Tags lose their brackets only where their tone shows: with the
+    // terminal's tones, and not on a row dimmed as a whole below.
+    let bare = t.toned() && !stale;
+    let mut title = String::new();
+    let mut ranges = Vec::new();
+    for (tag, style) in &tags {
+        let text = if bare {
+            format!("{tag} ")
+        } else {
+            format!("[{tag}] ")
+        };
+        let start = title.chars().count();
+        title.push_str(&text);
+        ranges.push((start, start + text.chars().count() - 1, *style));
     }
     title.push_str(&pr.title);
-    spans.extend(marked(fit(&title, c.title, ell), marks, mark));
+    // A draft's title is quieter than a ready PR's.
+    let base = if pr.is_draft { t.muted } else { t.title };
+    spans.extend(restyle(
+        marked_as(fit(&title, c.title, ell), marks, mark, base),
+        &ranges,
+    ));
     spans.push(Span::raw(" "));
     if c.labels > 0 {
         let labels: Vec<&str> = pr.labels.iter().map(|l| l.name.as_str()).collect();
-        spans.extend(marked(fit(&labels.join(","), c.labels, ell), marks, mark));
+        spans.extend(marked_as(
+            fit(&labels.join(","), c.labels, ell),
+            marks,
+            mark,
+            t.muted,
+        ));
         spans.push(Span::raw(" "));
     }
     if c.author > 0 {
-        let author = match (&pr.author_login, pr.author_kind) {
-            (None, _) => "(unknown)".to_owned(),
-            (Some(a), ngt_proto::AuthorKind::Bot) => format!("({a})"),
-            (Some(a), _) => a.clone(),
+        let (author, style) = match (&pr.author_login, pr.author_kind) {
+            (None, _) => (
+                "(unknown)".to_owned(),
+                t.faint.add_modifier(Modifier::ITALIC),
+            ),
+            (Some(a), ngt_proto::AuthorKind::Bot) => {
+                (format!("({a})"), t.faint.add_modifier(Modifier::ITALIC))
+            }
+            (Some(a), _) => (a.clone(), t.muted),
         };
-        spans.extend(marked(fit(&author, c.author, ell), marks, mark));
+        spans.extend(marked_as(fit(&author, c.author, ell), marks, mark, style));
         spans.push(Span::raw(" "));
     }
     if c.area > 0 {
@@ -1716,7 +1861,10 @@ fn row(
         let files = pr.details.as_ref().and_then(|d| d.size);
         match files {
             None => spans.push(Span::styled(right("?", c.files, ell), t.muted)),
-            Some(s) => spans.push(Span::raw(right(&s.changed_files.to_string(), c.files, ell))),
+            Some(s) => spans.push(Span::styled(
+                right(&s.changed_files.to_string(), c.files, ell),
+                t.muted,
+            )),
         }
         spans.push(Span::raw(" "));
     }
@@ -1730,7 +1878,7 @@ fn row(
         text.push(' ');
     }
     text.push_str(&right(&age(ctx.now_ms, pr.updated_at_ms), c.updated, ell));
-    spans.push(Span::raw(text));
+    spans.push(Span::styled(text, t.muted));
     if stale {
         // Dim as a whole: its marks may be old too.
         for s in &mut spans {

@@ -118,6 +118,10 @@ actionable.
   `shows_its_ref() == true`; a narrow header passes the account to views
   through `Ctx::account`. The keys leave out `A`/`L` inside the view
   they open (`App::opens_the_top`); the keys still work.
+- Colour review: `NGT_SHOTS=<dir> cargo test -p ngt-tui --test render
+  -- --ignored shots` writes HTML pages of real frames with the
+  terminal's tones (iTerm2 dark, Terminal.app light). Look at them
+  against the mockups before a design PR: text snapshots show no colour.
 - Tests: at 24 rows the keys are in the last line; from 120x35 the large
   header moves the view down by `LARGE_ROWS` (8). A test that reads a
   view's rows by index draws below 35 rows (200x34).

@@ -858,7 +858,7 @@ only when the stored field of its own direction is 0.
       saw the row in the section. The list reads it (`PrSummary::seen_ms`):
       older than the section's `last_synced_at_ms` means the last sync
       did not see the row (it was incomplete, so it removed nothing). The
-      row stays, dim, with `[not seen 3h]`, and the status line counts
+      row stays, dim, with `[not seen 3h]` (its title tag), and the status line counts
       such rows. `:next` does the same for a row that the last sync of a
       search that gives one of its reasons did not see, since that reason
       may be gone;

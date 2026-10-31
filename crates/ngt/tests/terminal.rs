@@ -294,14 +294,31 @@ const HEADER_ROWS: u16 = 8;
 /// The screen row of the first PR in the list.
 const FIRST_ROW: u16 = HEADER_ROWS + 2;
 
-/// The selected list row: in reverse video, or on the selection tone
-/// once the terminal has said its background colour (NEX-252).
-fn selected(screen: &vt100::Screen) -> Option<u16> {
-    (FIRST_ROW..ROWS).find(|&r| {
+/// The screen row of the list's first PR: under its column heads, which
+/// move down a line while a banner says the sync failed (NEX-254; the
+/// sandbox has no token).
+fn first_row(screen: &vt100::Screen) -> u16 {
+    (HEADER_ROWS..ROWS)
+        .find(|&r| row(screen, r).starts_with(" C R"))
+        .map_or(FIRST_ROW, |r| r + 1)
+}
+
+/// The screen row of the selected list row: in reverse video, or on the
+/// selection tone once the terminal has said its background colour
+/// (NEX-252).
+fn selected_row(screen: &vt100::Screen) -> Option<u16> {
+    (first_row(screen)..ROWS).find(|&r| {
         screen
             .cell(r, 1)
             .is_some_and(|c| c.inverse() || c.bgcolor() != vt100::Color::Default)
     })
+}
+
+/// The selected row as if the list started at `FIRST_ROW`, so a banner
+/// does not move it.
+fn selected(screen: &vt100::Screen) -> Option<u16> {
+    let first = first_row(screen);
+    selected_row(screen).map(|r| FIRST_ROW + (r - first))
 }
 
 /// The fixture's first PR, on the list's first row; each next row holds
@@ -310,7 +327,7 @@ const FIRST_NUMBER: u64 = 10_000;
 
 /// The selected row shows `number` (`"#10001 "`).
 fn shows_selected(screen: &vt100::Screen, number: &str) -> bool {
-    selected(screen).is_some_and(|r| row(screen, r).contains(number))
+    selected_row(screen).is_some_and(|r| row(screen, r).contains(number))
 }
 
 fn shows_the_list(screen: &vt100::Screen) -> bool {
@@ -342,7 +359,7 @@ fn cold_start_paints_the_cached_list_within_budget() {
                 screen.contents()
             );
             assert!(
-                row(screen, FIRST_ROW).contains("#10"),
+                row(screen, first_row(screen)).contains("#10"),
                 "{}",
                 screen.contents()
             );
@@ -619,7 +636,7 @@ fn a_key_reaches_the_screen_within_budget() {
 
 /// The number of the selected PR on screen.
 fn selected_number(screen: &vt100::Screen) -> Option<u64> {
-    let text = row(screen, selected(screen)?);
+    let text = row(screen, selected_row(screen)?);
     let digits: String = text
         .split('#')
         .nth(1)?
@@ -1035,7 +1052,8 @@ fn a_background_answer_cut_at_the_deadline_is_read_whole() {
             pty.screen.screen().contents()
         );
         // NEX-252: the answer's colour gives the selection its tone.
-        let cell = pty.screen.screen().cell(FIRST_ROW + 1, 1).cloned();
+        let screen = pty.screen.screen();
+        let cell = screen.cell(first_row(screen) + 1, 1).cloned();
         assert!(
             cell.as_ref()
                 .is_some_and(|c| !c.inverse() && matches!(c.bgcolor(), vt100::Color::Rgb(..))),
@@ -1218,14 +1236,15 @@ fn the_cursor_follows_the_selection_when_asked() {
     assert!(pty.until(Duration::from_secs(5), shows_the_list));
     pty.until(Duration::from_millis(500), |_| false);
     let at = pty.screen.screen().cursor_position();
+    let screen = pty.screen.screen();
     assert_eq!(
-        on_selection(pty.screen.screen()),
-        Some(FIRST_ROW),
+        (on_selection(screen), selected(screen)),
+        (selected_row(screen), Some(FIRST_ROW)),
         "cursor at {at:?}"
     );
     pty.master.write_all(b"j").unwrap();
     let moved = pty.until(Duration::from_secs(2), |s| {
-        on_selection(s) == Some(FIRST_ROW + 1) && selected(s) == Some(FIRST_ROW + 1)
+        on_selection(s) == selected_row(s) && selected(s) == Some(FIRST_ROW + 1)
     });
     assert!(
         moved,
@@ -1248,7 +1267,7 @@ fn y_and_y_send_the_url_and_ref_to_the_terminal_clipboard() {
     assert!(pty.until(Duration::from_secs(5), shows_the_list));
     pty.until(Duration::from_millis(500), |_| false);
     // The selected row names its repo and number.
-    let line = row(pty.screen.screen(), FIRST_ROW);
+    let line = row(pty.screen.screen(), first_row(pty.screen.screen()));
     let repo = line
         .split_whitespace()
         .find(|w| w.starts_with("example-org/"))
@@ -1293,7 +1312,7 @@ fn refs_are_links_in_the_terminal() {
     let sb = Sandbox::new("links");
     let mut pty = Pty::spawn(&sb);
     assert!(pty.until(Duration::from_secs(5), shows_the_list));
-    let line = row(pty.screen.screen(), FIRST_ROW);
+    let line = row(pty.screen.screen(), first_row(pty.screen.screen()));
     let repo = line
         .split_whitespace()
         .find(|w| w.starts_with("example-org/"))

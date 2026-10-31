@@ -326,6 +326,15 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- The PR list in the new design (NEX-254, part 1). The title is the
+  strongest text; repo, number, author and ages are quieter; bots and
+  unknown authors are faint and italic; tags such as `draft` or
+  `re-review` take their own tone. The active tab is underlined with its
+  count, filter terms are chips with "N of M", and the selected row has
+  a cursor. A failed sync shows a banner over the rows with their age,
+  the reason and the next try, instead of a red line under them. The row
+  under the list no longer repeats the count. Without colour, brackets
+  mark the tab, the chips and the tags as before.
 - A new header (NEX-253). From 120x35 it shows where you are, the
   account and the view's facts (the PR list: how many PRs show, the
   order, the filter), and a grid of keys by what they do: navigate, act,
