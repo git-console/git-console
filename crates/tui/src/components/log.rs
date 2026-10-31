@@ -26,7 +26,7 @@ use super::text::{clean, fit, visible, wrap_line};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
-use crate::keys::{Entry, HELP_ONLY, Key};
+use crate::keys::{Entry, Group, HELP_ONLY, Key};
 
 pub const NAME: &str = "Log";
 
@@ -41,18 +41,24 @@ const KEYS: &[Entry] = &[
         hint: "j/k",
         label: "scroll",
         priority: 1,
+        group: Group::Navigate,
+        short: "scroll",
     },
     Entry {
         keys: &[Key::char('n'), Key::char('N')],
         hint: "n/N",
         label: "next/previous error",
         priority: 1,
+        group: Group::Navigate,
+        short: "errors",
     },
     Entry {
         keys: &[Key::char('t')],
         hint: "t",
         label: "times",
         priority: 2,
+        group: Group::View,
+        short: "times",
     },
     Entry {
         keys: &[
@@ -63,6 +69,8 @@ const KEYS: &[Entry] = &[
         hint: "pgdn/pgup",
         label: "page",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "page",
     },
     Entry {
         keys: &[
@@ -74,12 +82,16 @@ const KEYS: &[Entry] = &[
         hint: "g/G",
         label: "start/end",
         priority: 2,
+        group: Group::Navigate,
+        short: "ends",
     },
     Entry {
         keys: &[Key::char('h'), Key::char('l'), Key::char('0')],
         hint: "h/l/0",
         label: "left/right/back",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "sideways",
     },
     Entry {
         keys: &[Key::char('r')],
@@ -88,12 +100,16 @@ const KEYS: &[Entry] = &[
         // asks the host (NEX-231, docs/specs/keys.md).
         label: "sync",
         priority: 3,
+        group: Group::View,
+        short: "sync",
     },
     Entry {
         keys: &[Key::char('o')],
         hint: "o",
         label: "open in browser",
         priority: 4,
+        group: Group::Act,
+        short: "browser",
     },
     crate::keys::COPY,
 ];

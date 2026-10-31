@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt   <:> command  <esc> back  <?> help +4  <q> quit        updating · no data "
+" ngt                                                         updating · no data "
 " org/api-gateway#4812 · v2..after v2  Fix token refresh race in session         "
 "middleware                                                                      "
 " comparing v2 and after v2⋯                                                     "
@@ -25,4 +25,4 @@ expression: "h.screen(80, 24)"
 "                                                                                "
 "                                                                                "
 "                                                                                "
-"                                                                                "
+" : command · A activity · L landed · r sync · esc back · q quit · ? all keys    "

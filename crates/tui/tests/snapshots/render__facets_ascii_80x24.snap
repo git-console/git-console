@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(w, ht)"
 ---
-" ngt   <enter> open                                               synced 1m ago "
+" ngt                                                              synced 1m ago "
 " [1 Needs my review (7)]  2  3  4  -- sort: updated v --------------------------"
 " C R+ filter · type to find · enter adds or removes · esc closes ----------+UPD "
 " x o| f                                                                    |12m "
@@ -23,6 +23,6 @@ expression: "h.screen(w, ht)"
 "    |    mkoenig  1                                                        |    "
 "    |    nina  1                                                           |    "
 "    |    renovate  1                                                       |    "
-"    | label                                                                |    "
 "    +----------------------------------------------------------------------+    "
 " 7 PRs                                                        torben@github.com "
+" enter open                                                                     "

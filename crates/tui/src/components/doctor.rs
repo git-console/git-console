@@ -23,7 +23,7 @@ use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::ago;
-use crate::keys::{Entry, HELP_ONLY, Key};
+use crate::keys::{Entry, Group, HELP_ONLY, Key};
 use crate::theme::Theme;
 
 pub const NAME: &str = "Doctor";
@@ -39,18 +39,24 @@ const KEYS: &[Entry] = &[
         hint: "j/k",
         label: "scroll",
         priority: 1,
+        group: Group::Navigate,
+        short: "scroll",
     },
     Entry {
         keys: &[Key::char('r')],
         hint: "r",
         label: "run again",
         priority: 1,
+        group: Group::View,
+        short: "run",
     },
     Entry {
         keys: &[Key::char('y')],
         hint: "y",
         label: "copy the report",
         priority: 2,
+        group: Group::Act,
+        short: "copy",
     },
     Entry {
         keys: &[
@@ -61,6 +67,8 @@ const KEYS: &[Entry] = &[
         hint: "pgdn/pgup",
         label: "page",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "page",
     },
     Entry {
         keys: &[
@@ -72,6 +80,8 @@ const KEYS: &[Entry] = &[
         hint: "g/G",
         label: "start/end",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "ends",
     },
 ];
 

@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(w, ht)"
 ---
-" ngt · activity   <esc> clear filter  <?> help +8  <q> quit   ✗ failed · 2m ago "
+" ngt · activity                                               ✗ failed · 2m ago "
 " Activity · ◉ 4 new since you looked 3h ago · 5 repos · last 7 days · 7 events  "
 " ✗ 1 repo failed to sync · 312 branch events hidden (--type branch)             "
 " Today                                                                          "
@@ -21,8 +21,8 @@ expression: "h.screen(w, ht)"
 "                                                                                "
 "                                                                                "
 "                                                                                "
-"                                                                                "
 " ────────────────────────────────────────────────────────────────────────────── "
 " 2026-09-24 10:11 · org/api-gateway · refs/heads/fix-race · by lena-s · #4812   "
 " before 7777777 · after 8888888 · PR size not known                             "
 " /[org:org] [-kind:push] (2 of 7) · esc clears                                  "
+" esc clear filter · j/k move · enter open PR · : command · q quit · ? all keys  "

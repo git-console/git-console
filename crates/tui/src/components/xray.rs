@@ -39,7 +39,7 @@ use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::ago;
-use crate::keys::{Entry, HELP_ONLY, Key};
+use crate::keys::{Entry, Group, HELP_ONLY, Key};
 
 pub const NAME: &str = "PR tree";
 
@@ -54,12 +54,16 @@ const KEYS: &[Entry] = &[
         hint: "j/k",
         label: "move",
         priority: 1,
+        group: Group::Navigate,
+        short: "move",
     },
     Entry {
         keys: &[Key::plain(KeyCode::Enter)],
         hint: "enter",
         label: "unfold, or open in the PR's diff",
         priority: 1,
+        group: Group::Navigate,
+        short: "open",
     },
     Entry {
         keys: &[
@@ -71,6 +75,8 @@ const KEYS: &[Entry] = &[
         hint: "l/h",
         label: "unfold/fold",
         priority: 2,
+        group: Group::Navigate,
+        short: "unfold/fold",
     },
     Entry {
         keys: &[
@@ -82,24 +88,32 @@ const KEYS: &[Entry] = &[
         hint: "g/G",
         label: "first/last",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "ends",
     },
     Entry {
         keys: &[Key::char('r')],
         hint: "r",
         label: "sync",
         priority: 3,
+        group: Group::View,
+        short: "sync",
     },
     Entry {
         keys: &[Key::char('o')],
         hint: "o",
         label: "open in browser",
         priority: 4,
+        group: Group::Act,
+        short: "browser",
     },
     Entry {
         keys: &[Key::char('c')],
         hint: "c",
         label: "compare with another version",
         priority: 3,
+        group: Group::Act,
+        short: "compare",
     },
     // NEX-234: a file or a thread's file as a path of the repo.
     Entry {
@@ -107,6 +121,8 @@ const KEYS: &[Entry] = &[
         hint: "T",
         label: "path: open PRs, merges, owners",
         priority: 5,
+        group: Group::GoTo,
+        short: "path",
     },
     crate::keys::COPY,
 ];

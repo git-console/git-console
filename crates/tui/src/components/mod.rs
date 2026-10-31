@@ -166,6 +166,13 @@ pub trait Component {
         None
     }
 
+    /// Facts about what the view shows, for the context block of the
+    /// large header (NEX-253): a short label and its value, at most three,
+    /// from the data the view holds. None by default.
+    fn facts(&self) -> Vec<(&'static str, String)> {
+        Vec::new()
+    }
+
     /// This view's part of the breadcrumb: the section, or the PR.
     fn crumb(&self) -> Option<String> {
         None

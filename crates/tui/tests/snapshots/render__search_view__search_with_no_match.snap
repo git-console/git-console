@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt · search   <esc> leave the input                                           "
+" ngt · search                                                                   "
 " search zzz                                                                     "
 " No cached PR or landed commit matches.                                         "
 "                                                                                "
@@ -25,4 +25,4 @@ expression: "h.screen(80, 24)"
 "                                                                                "
 "                                                                                "
 "                                                                                "
-"                                                                                "
+" esc leave the input                                                            "

@@ -6,7 +6,10 @@ for NEX-251 and its children (NEX-252 to NEX-259). Evidence is in
 `crates/tui/src/theme.rs` (ADR 0005); keys are in `docs/specs/keys.md`.
 
 Status: decided 2026-10-31 by the founder. Built (NEX-252): the roles,
-tones and hues below, bold off, header key labels muted. The roles
+tones and hues below, bold off, key labels muted. Built (NEX-253): the
+large header with its context block and grid, the small header with its
+footer, whole hints, Ctrl-E. The API budget in the context block is not
+built: the TUI has no rate-limit data yet. The roles
 faint, rule, surface and accent exist, but views take them up in NEX-253,
 NEX-254 and NEX-259. Each child issue marks its part as built here when
 it merges.
@@ -105,8 +108,8 @@ Palettes are MIT; their notices ship with ngt.
 ## Layout
 
 - Large terminals (120x35 and up): a header with a context block and a
-  hint grid grouped by purpose (navigate, act on PR, this list, go to).
-  Ctrl-E switches to the small header.
+  hint grid grouped by purpose (navigate, act, view, go to). Ctrl-E
+  switches to the small header, saved per account.
 - Smaller terminals: one context line on top, one footer line of whole
   hints joined by `·`. A hint is never cut; `? all keys` always shows.
 - Lists: section tabs with counts; the title column takes the free

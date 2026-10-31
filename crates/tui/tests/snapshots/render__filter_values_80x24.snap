@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt   <esc> clear filter  <enter> open                           synced 1m ago "
+" ngt                                                              synced 1m ago "
 " [1 Needs my review (7)]  2  3  4  /repo: (7 of 7) ── sort: updated ▾ ──────────"
 " C R  REPO                # TITLE                               AUTHOR      UPD "
 " ✗ ◦  api-gateway     #4812 Fix token refresh race in session ⋯ mkoenig     12m "
@@ -21,8 +21,8 @@ expression: screen
 "                                                                                "
 "                                                                                "
 "                                                                                "
-"                                                                                "
 " up/down choose · tab accepts · esc clears ─────────────────────────────────────"
 " › org/api-gateway  repo                                                        "
 "   org/billing      repo                                                        "
 " /repo:org/api-gateway                                                          "
+" esc clear filter · enter open                                                  "

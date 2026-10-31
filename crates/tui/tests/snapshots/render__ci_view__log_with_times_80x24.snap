@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt   <j/k> scroll  <esc> back  <?> help +8  <q> quit             job finished "
+" ngt · log test (linux)                                            job finished "
 " test (linux) org/api-gateway#4812 · CI                                         "
 " 29 lines · error 1 of 3                                                        "
 "                                                                                "
@@ -25,4 +25,4 @@ expression: "h.screen(80, 24)"
 "10:02:31       goroutine 4 [running]:                                           "
 "10:02:31       goroutine 5 [running]:                                           "
 "10:02:32 ✗ Process completed with exit code 1.                                  "
-"10:02:33 › Post job cleanup.                                                    "
+" j/k scroll · n/N errors · : command · t times · esc back · q quit · ? all keys "

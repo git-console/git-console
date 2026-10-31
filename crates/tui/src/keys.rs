@@ -52,10 +52,105 @@ pub struct Entry {
     pub label: &'static str,
     /// Header order: lower first; `HELP_ONLY` never shows in the header.
     pub priority: u8,
+    /// The header's column for the key (NEX-253).
+    pub group: Group,
+    /// The label when the footer is short of room: one or two words.
+    /// The same as `label` when that is short already.
+    pub short: &'static str,
+}
+
+/// What a key does, for the header's grid of hints (NEX-253). The order
+/// is the grid's, left to right.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Group {
+    /// Move, go in, go back.
+    Navigate,
+    /// Act on the chosen item: writes, the browser, copy.
+    Act,
+    /// Change what the view shows: filter, sort, sync, toggles.
+    View,
+    /// Open another view, the command bar, every key.
+    GoTo,
+}
+
+impl Group {
+    pub const ALL: [Self; 4] = [Self::Navigate, Self::Act, Self::View, Self::GoTo];
+
+    /// The grid's heading.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Navigate => "NAVIGATE",
+            Self::Act => "ACT",
+            Self::View => "VIEW",
+            Self::GoTo => "GO TO",
+        }
+    }
 }
 
 /// Shown in the `?` help only.
 pub const HELP_ONLY: u8 = u8::MAX;
+
+/// The cells between two hints in the footer: ` · `.
+const SEP: usize = 3;
+
+/// How the header offers a key (NEX-253).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hint {
+    /// A key of the view's mode (clear a filter, leave an input): first,
+    /// in the accent colour, always shown.
+    Mode,
+    Plain,
+    /// Back, quit and help: always shown, last (NEX-44, NEX-73).
+    Pinned,
+}
+
+/// The hints that fit `room` cells on one line (NEX-253), as Codex and
+/// Zellij fit theirs: every hint with its long label; else, with short
+/// labels, the mode keys, the pinned keys and the others in order up to
+/// the first that does not fit (all of them when all fit).
+/// A hint is never cut. Returns the indexes kept, in order, and whether
+/// each takes its short label.
+pub fn fit(hints: &[(&Entry, Hint)], room: usize) -> Vec<(usize, bool)> {
+    let cells = |e: &Entry, short: bool| {
+        let label = if short { e.short } else { e.label };
+        e.hint.chars().count() + 1 + label.chars().count()
+    };
+    let total = |kept: &[usize], short: bool| {
+        kept.iter()
+            .map(|&i| cells(hints[i].0, short))
+            .sum::<usize>()
+            + SEP * kept.len().saturating_sub(1)
+    };
+    let all: Vec<usize> = (0..hints.len()).collect();
+    if total(&all, false) <= room {
+        return all.into_iter().map(|i| (i, false)).collect();
+    }
+    let must = |i: &usize| hints[*i].1 != Hint::Plain;
+    let mut kept: Vec<usize> = all.iter().copied().filter(must).collect();
+    for i in all.into_iter().filter(|i| !must(i)) {
+        let mut more = kept.clone();
+        more.push(i);
+        more.sort_unstable();
+        if total(&more, true) > room {
+            break;
+        }
+        kept = more;
+    }
+    // Too narrow for the mode keys too: the pinned keys alone (back,
+    // quit, help, as `App::hints` orders them), and while they do not
+    // fit, back gives way, then help: quit stays the longest.
+    if total(&kept, true) > room {
+        kept.retain(|&i| hints[i].1 == Hint::Pinned);
+        while total(&kept, true) > room && !kept.is_empty() {
+            if kept.len() > 2 {
+                kept.remove(0);
+            } else {
+                kept.pop();
+            }
+        }
+    }
+    kept.into_iter().map(|i| (i, true)).collect()
+}
 
 /// The entry that `event` runs, if any.
 pub fn find(entries: &[Entry], event: &KeyEvent) -> Option<usize> {
@@ -75,6 +170,8 @@ pub const COPY: Entry = Entry {
     label: "copy menu / copy ref",
     // Help only: in the header it would take the breadcrumb's room.
     priority: HELP_ONLY,
+    group: Group::Act,
+    short: "copy",
 };
 
 /// The `o` entry that `COPY` at `i` stands for; `None` for other entries.
@@ -160,5 +257,87 @@ mod tests {
         assert!(Key::ctrl('c').matches(&KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
         let back_tab = Key::plain(KeyCode::BackTab);
         assert!(back_tab.matches(&KeyEvent::new(KeyCode::BackTab, KeyModifiers::SHIFT)));
+    }
+
+    const fn entry(hint: &'static str, label: &'static str, short: &'static str) -> Entry {
+        Entry {
+            keys: &[],
+            hint,
+            label,
+            priority: 1,
+            group: Group::Navigate,
+            short,
+        }
+    }
+
+    const MOVE: Entry = entry("j/k", "move up and down", "move");
+    const SORT: Entry = entry("s", "sort the section", "sort");
+    const SYNC: Entry = entry("r", "sync with GitHub", "sync");
+    const CLEAR: Entry = entry("esc", "clear the filter", "clear");
+    const HELP: Entry = entry("?", "all keys", "all keys");
+
+    /// The width of `kept` hints joined by ` · `.
+    fn width(hints: &[(&Entry, Hint)], kept: &[(usize, bool)]) -> usize {
+        kept.iter()
+            .map(|&(i, short)| {
+                let e = hints[i].0;
+                e.hint.len() + 1 + if short { e.short } else { e.label }.len()
+            })
+            .sum::<usize>()
+            + 3 * kept.len().saturating_sub(1)
+    }
+
+    /// NEX-253: long labels when all fit, else short labels for all, else
+    /// the first hints whole; the mode key and the pinned key always stay,
+    /// and nothing is ever wider than the room.
+    #[test]
+    fn hints_fit_whole_with_long_then_short_labels() {
+        let hints = [
+            (&CLEAR, Hint::Mode),
+            (&MOVE, Hint::Plain),
+            (&SORT, Hint::Plain),
+            (&SYNC, Hint::Plain),
+            (&HELP, Hint::Pinned),
+        ];
+        let long = width(
+            &hints,
+            &[(0, false), (1, false), (2, false), (3, false), (4, false)],
+        );
+        let all = |short| (0..5).map(|i| (i, short)).collect::<Vec<_>>();
+        assert_eq!(fit(&hints, long), all(false));
+        assert_eq!(fit(&hints, long - 1), all(true));
+        // Short of room for all: the first plain hints that fit, in order,
+        // between the mode key and the pinned one.
+        let short = width(&hints, &all(true));
+        let kept = fit(&hints, short - 1);
+        assert_eq!(kept, [(0, true), (1, true), (2, true), (4, true)]);
+        for room in 0..=long + 5 {
+            let kept = fit(&hints, room);
+            assert!(
+                width(&hints, &kept) <= room || kept.is_empty(),
+                "{room}: {kept:?}"
+            );
+            if !kept.is_empty() {
+                assert!(kept.iter().any(|&(i, _)| i == 4), "{room}: help stays");
+            }
+            assert!(kept.windows(2).all(|w| w[0].0 < w[1].0), "{room}: in order");
+        }
+        // Room for the help key alone: it stays, the mode key gives way.
+        assert_eq!(fit(&hints, 10), [(4, true)]);
+        assert!(fit(&hints, 3).is_empty());
+        // Back, quit and help pinned: back gives way first, then help;
+        // quit stays the longest.
+        const BACK: Entry = entry("esc", "back", "back");
+        const QUIT: Entry = entry("q", "quit", "quit");
+        let pinned = [
+            (&MOVE, Hint::Plain),
+            (&BACK, Hint::Pinned),
+            (&QUIT, Hint::Pinned),
+            (&HELP, Hint::Pinned),
+        ];
+        assert_eq!(fit(&pinned, 19), [(2, true), (3, true)]);
+        assert_eq!(fit(&pinned, 18), [(2, true)]);
+        assert_eq!(fit(&pinned, 6), [(2, true)]);
+        assert!(fit(&pinned, 5).is_empty());
     }
 }

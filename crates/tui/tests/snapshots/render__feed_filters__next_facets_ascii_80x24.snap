@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(width, height)"
 ---
-" ngt · next   <enter> open                                        synced 3m ago "
+" ngt · next                                                       synced 3m ago "
 " [1 Waiting on me (6)]  2 Snoozed (1) · 2 not known                             "
 "    + filter · type to find · enter adds or removes · esc closes ----------+    "
 " rev| f                                                                    |ago "
@@ -23,6 +23,6 @@ expression: "h.screen(width, height)"
 "    |    org/infra-terraform-modules  1                                    |    "
 "    |    org/mobile-ios  1                                                 |    "
 "    |    org/web-app  1                                                    |    "
-"    | org                                                                  |    "
 "    +----------------------------------------------------------------------+    "
 "                                                                                "
+" enter open                                                                     "

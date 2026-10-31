@@ -2,20 +2,20 @@
 source: crates/tui/tests/render.rs
 expression: "emoji_list().screen(200, 50)"
 ---
-" ngt · torben@github.com   <enter> open  <:> command  <j/k> move  </> filter  <A> activity  <L> landed  <r> sync  <tab/1-9> section  <C> checks  <?> help +6  <q> quit                    synced 1m ago "
+" ngt                                                                                                                                                                                      synced 1m ago "
+"                                                                                                                                                                                                        "
+"  CONTEXT                       NAVIGATE                                  ACT                                       VIEW                                      GO TO                                     "
+"  account  torben@github.com    enter   open                              o open in browser                         /      filter        s      sort          : command            d diff               "
+"  showing  4 PRs                j/k     move                                                                        r      sync          ctrl-e header        A activity           O overlap            "
+"  sort     newest update first  tab/1-9 section                                                                     ctrl-d drafts                             L landed             ? all keys           "
+"  filter   none                 q       quit                                                                        f      values                             C checks                                  "
+"                                                                                                                                                                                                        "
 " [1 Needs my review (4)]  2 My PRs  3 Failing checks  4 Involved  ── sort: updated ▾ ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
 " C R  M REPO                               # TITLE                                                                            LABELS                  AUTHOR                  SIZE FILES  CMT  AGE  UPD "
 " ? ?  ? org/web                          #10 👋 Add a greeting for new users of the web app and the docs                                              lena                       ?     ?    3   5d   1h " Hidden by multi-width symbols: [(46, " ")]
 " ? ?  ? org/web                          #11 ❤ Thank-you page                                                                                         lena                       ?     ?    3   5d   1h "
 " ? ?  ? org/web                          #12 Fix the 👩 💻 icon in the header                                                                         lena                       ?     ?    3   5d   1h " Hidden by multi-width symbols: [(54, " "), (57, " ")]
 " ? ?  ? org/web                          #13 Plain title for comparison                                                                               lena                       ?     ?    3   5d   1h "
-"                                                                                                                                                                                                        "
-"                                                                                                                                                                                                        "
-"                                                                                                                                                                                                        "
-"                                                                                                                                                                                                        "
-"                                                                                                                                                                                                        "
-"                                                                                                                                                                                                        "
-"                                                                                                                                                                                                        "
 "                                                                                                                                                                                                        "
 "                                                                                                                                                                                                        "
 "                                                                                                                                                                                                        "

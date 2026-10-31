@@ -288,8 +288,11 @@ fn row(screen: &vt100::Screen, n: u16) -> String {
     screen.rows(0, COLS).nth(usize::from(n)).unwrap_or_default()
 }
 
+/// The rows of the large header at `COLS`x`ROWS` (NEX-253): the list's
+/// section line is the first row under it.
+const HEADER_ROWS: u16 = 8;
 /// The screen row of the first PR in the list.
-const FIRST_ROW: u16 = 3;
+const FIRST_ROW: u16 = HEADER_ROWS + 2;
 
 /// The selected list row: in reverse video, or on the selection tone
 /// once the terminal has said its background colour (NEX-252).
@@ -311,7 +314,7 @@ fn shows_selected(screen: &vt100::Screen, number: &str) -> bool {
 }
 
 fn shows_the_list(screen: &vt100::Screen) -> bool {
-    row(screen, 1).contains(LOADED)
+    row(screen, HEADER_ROWS).contains(LOADED)
 }
 
 #[test]
@@ -332,12 +335,17 @@ fn cold_start_paints_the_cached_list_within_budget() {
         if run == 0 {
             // The smoke checks, once.
             let screen = pty.screen.screen();
+            // The large header's context block names the account.
             assert!(
-                row(screen, 0).contains("speed@github.com"),
+                row(screen, 3).contains("account  speed@github.com"),
                 "{}",
                 screen.contents()
             );
-            assert!(row(screen, 3).contains("#10"), "{}", screen.contents());
+            assert!(
+                row(screen, FIRST_ROW).contains("#10"),
+                "{}",
+                screen.contents()
+            );
             let (status, bytes) = pty.quit();
             assert_eq!(status, Some(0));
             assert_frames_are_synced(&bytes);

@@ -1,6 +1,6 @@
 //! How the user set up the views, one file per account (NEX-159):
-//! whether the PR list hides drafts, each section's sort order, and
-//! whether the diff wraps long lines (NEX-177).
+//! whether the PR list hides drafts, each section's sort order, whether
+//! the diff wraps long lines (NEX-177), and the header's size (NEX-253).
 //!
 //! It lives in the state directory, next to the command-bar history: the
 //! cache can be rebuilt from the host, these choices cannot. The file is
@@ -31,6 +31,10 @@ pub struct Prefs {
     /// Default: lines wrap.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub diff_no_wrap: bool,
+    /// The TUI keeps its small header on large terminals (Ctrl-E,
+    /// NEX-253). Default: the large header from 120x35.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub small_header: bool,
 }
 
 impl Prefs {

@@ -28,14 +28,36 @@ same change as a key.
   - "read again": `r` reads the cache only. No request goes to GitHub.
   - "run again": `r` runs the doctor's checks again.
 
+## The header and the footer (NEX-253)
+
+From 120x35 the header is large: a top line (`ngt`, where you are,
+freshness), a context block (the account and the view's facts) and a
+grid of keys in four groups: navigate, act, view, go to. Each group
+shows up to four keys by priority, eight from 192 columns (two
+sub-columns); the `?` overlay lists the rest. Below 120x35, or after
+Ctrl-E, the header is one line and the keys are in a footer line,
+joined by `·`.
+
+A hint is never cut. The footer shows every key with its long label
+when all fit; else short labels, the view's mode keys (`esc clear
+filter`, in the accent colour) first, then keys by priority up to the
+first that does not fit. `esc back`, `q quit` and `? all keys` always
+show (NEX-44, NEX-73); below about 30 columns back gives way first,
+then help, and quit stays. The `?` overlay lists every key. While you
+type, letter keys and Ctrl-E go to the input and are not offered. The
+bar, the help, the copy menu and the write dialogs show their own keys:
+the header offers none under them. Each key has its group
+and short label in its table (`Entry::group`, `Entry::short`).
+
 ## Every view
 
 | Key | Meaning |
 | --- | --- |
 | `esc` | back (in a view with a filter: clear the filter first; in search, while you type: leave the input) |
-| `?` | help: every key that works now |
+| `?` | all keys: every key that works now |
 | `q`, Ctrl-C | quit; Ctrl-C also cancels what you type |
 | Ctrl-Z | suspend (`fg` returns) |
+| Ctrl-E | small or large header (NEX-253); kept per account |
 | `:` | command bar |
 | `[` `]` | back, forward (the diff uses them for hunks) |
 | `-` | last view |

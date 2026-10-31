@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(w, ht)"
 ---
-" ngt   <esc> clear filter  <?> help +15  <q> quit                 synced 1m ago "
+" ngt                                                              synced 1m ago "
 " [1 Needs my review (7)]  2  3  4  /~ (1 of 7) -- sort: created ^ --------------"
 " C R       # TITLE in org/api-gateway                           AUTHOR      UPD "
 " x o   #4812 Fix token refresh race in session middleware       mkoenig     12m "
@@ -24,5 +24,5 @@ expression: "h.screen(w, ht)"
 "                                                                                "
 "                                                                                "
 "                                                                                "
-"                                                                                "
 " 7 PRs                                                        torben@github.com "
+" esc clear filter · enter open · : command · j/k move · q quit · ? all keys     "

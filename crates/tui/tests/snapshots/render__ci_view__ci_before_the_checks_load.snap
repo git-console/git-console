@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt   <j/k> move  <esc> back  <?> help +6  <q> quit               not read yet "
+" ngt · ci #4812                                                    not read yet "
 " org/api-gateway#4812 Fix token refresh race in session middleware              "
 " Reading the checks⋯                                                            "
 "                                                                                "
@@ -25,4 +25,4 @@ expression: "h.screen(80, 24)"
 "                                                                                "
 "                                                                                "
 "                                                                                "
-"                                                                                "
+" j/k move · l log · : command · r sync · esc back · q quit · ? all keys         "

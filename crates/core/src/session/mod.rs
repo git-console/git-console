@@ -635,6 +635,9 @@ pub enum Command {
     /// The diff wraps long lines (`true`) or cuts them: save it for the
     /// account on screen (NEX-177).
     DiffWrap(bool),
+    /// The TUI keeps its small header (`true`) or shows the large one
+    /// where it fits: save it for the account on screen (NEX-253).
+    SmallHeader(bool),
     /// The PR list sorts the section with this key so (NEX-159): save it
     /// for the account on screen. The list sorts in memory; nothing is
     /// read again.
@@ -5408,6 +5411,10 @@ pub async fn run<P, C, F>(
                 }
                 Some(Command::DiffWrap(wrap)) => {
                     s.save_prefs(move |p| p.diff_no_wrap = !wrap).await;
+                    true
+                }
+                Some(Command::SmallHeader(small)) => {
+                    s.save_prefs(move |p| p.small_header = small).await;
                     true
                 }
                 Some(Command::Sort { section, order }) => {

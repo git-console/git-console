@@ -326,6 +326,14 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- A new header (NEX-253). From 120x35 it shows where you are, the
+  account and the view's facts (the PR list: how many PRs show, the
+  order, the filter), and a grid of keys by what they do: navigate, act,
+  view, go to. Smaller terminals get one header line and a footer of
+  whole keys joined by `·`; there is no `+N` count any more. `esc back`,
+  `q quit` and `? all keys` always show. Ctrl-E switches between the
+  small and the large header; ngt keeps the choice per account. The `?`
+  key is now labelled "all keys".
 - A calmer look (NEX-252): titles and keys are no longer bold, and key
   labels in the header are muted. When the terminal reports its
   text and background colours (OSC 10 and 11, with 24-bit colour), labels

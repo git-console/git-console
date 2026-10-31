@@ -105,17 +105,27 @@ actionable.
   Terminal.app in 4, while ratatui assumes 2. The TUI's `text::clean`
   drops skin tones and emoji variation selectors, so every terminal agrees
   (NEX-67). Test widths per code point, not only in ratatui's buffer.
-- The header gives room to the main keys (priority 0 and 1) first, then
-  the breadcrumb, then the other keys (NEX-231; `WIDE_HEADER` = 120).
-  Views that show their own ref return `shows_its_ref() == true`; a
-  narrow header passes the account to views through `Ctx::account`.
-  The header leaves out `A`/`L` inside the view they open
-  (`App::opens_the_top`); the keys still work.
+- The header (NEX-253): from 120x35 (`LARGE_HEADER`) a top line, a
+  context block (`Component::facts`) and a grid of keys by
+  `Entry::group`; smaller, or after Ctrl-E (`Prefs::small_header`), one
+  line and a footer of whole hints (`keys::fit`). `App::hints` is the one
+  list both draw from: mode keys (view priority 0), others by priority,
+  then the pinned `esc back`, `q quit`, `? all keys`. A new `Entry` needs
+  a group and a short label of at most 14 cells
+  (`every_hint_has_a_short_label`). The top line has no keys: where the
+  user is, a message, the freshness (`WIDE_HEADER` = 120 still adds the
+  account and the whole breadcrumb). Views that show their own ref return
+  `shows_its_ref() == true`; a narrow header passes the account to views
+  through `Ctx::account`. The keys leave out `A`/`L` inside the view
+  they open (`App::opens_the_top`); the keys still work.
+- Tests: at 24 rows the keys are in the last line; from 120x35 the large
+  header moves the view down by `LARGE_ROWS` (8). A test that reads a
+  view's rows by index draws below 35 rows (200x34).
 - An overlay that takes keys outside the `Entry` tables (dialogs, help,
   file picker) must name each key in its hints; the render test
   `every_key_an_overlay_takes_is_in_its_hints` presses every key and
   checks. A view with a text input returns `typing() == true`, so the
-  header hides the letter keys.
+  footer and the grid hide the letter keys.
 - Text snapshots do not show colour. Use `painted` (colour letters under
   each row) or `marked` (reverse video) in `crates/tui/tests/render.rs`.
   `painted` omits an empty colour row; search adjacent lines with `windows`,

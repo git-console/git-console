@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(w, ht)"
 ---
-" ngt · landed   <esc> clear filter                            ✗ failed · 2m ago "
+" ngt · landed                                                 ✗ failed · 2m ago "
 " Landed · ✗ 1 failed CI · 4 repos · last 24 hours · 5 commits                   "
 " ✗ 1 repo failed to sync · ✗ releases of 1 repo failed to sync · 2 landings not "
 "read yet · 1 landing too deep in the history · 1 landing since removed by a     "
@@ -21,8 +21,8 @@ expression: "h.screen(w, ht)"
 "                                                                                "
 "                                                                                "
 "                                                                                "
-"                                                                                "
 " ────────────────────────────────────────────────────────────────────────────── "
 " 2026-09-24 09:11 · org/web-app · ccccccc · by lena-s · v2.101.0                "
 " Hotfix: header height                                                          "
 " /-ci:fail @lena-s                                                              "
+" esc clear filter                                                               "

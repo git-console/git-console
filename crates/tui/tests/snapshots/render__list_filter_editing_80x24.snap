@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt   <esc> clear filter  <enter> open                           synced 1m ago "
+" ngt                                                              synced 1m ago "
 " [1 Needs my review (7)]  2  3  4  /api (2 of 7) ── sort: updated ▾ ────────────"
 " C R       # TITLE in org/api-gateway                           AUTHOR      UPD "
 " ✗ ◦   #4812 Fix token refresh race in session middleware       mkoenig     12m "
@@ -24,5 +24,5 @@ expression: "h.screen(80, 24)"
 "                                                                                "
 "                                                                                "
 "                                                                                "
-"                                                                                "
 " /api                                                                           "
+" esc clear filter · enter open                                                  "

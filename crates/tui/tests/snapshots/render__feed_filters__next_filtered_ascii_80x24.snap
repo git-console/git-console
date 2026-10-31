@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(w, ht)"
 ---
-" ngt · next   <esc> clear filter  <?> help +10  <q> quit          synced 3m ago "
+" ngt · next                                                       synced 3m ago "
 " [1 Waiting on me (6)]  2 Snoozed (1) · 2 not known                             "
 "                                                                                "
 " review requested · re-r~  org/api-gateway#4812  [new activity] Fix t~  12m ago "
@@ -24,5 +24,5 @@ expression: "h.screen(w, ht)"
 "                                                                                "
 "                                                                                "
 "                                                                                "
-"                                                                                "
 " /[reason:re-review|blocked] (3 of 6) · esc clears                              "
+" esc clear filter · j/k move · enter open · : command · q quit · ? all keys     "

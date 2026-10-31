@@ -2,7 +2,8 @@
 source: crates/tui/tests/render.rs
 expression: "changes_painted(Palette::Default)"
 ---
- ngt   <j/k> scroll  <:> command  <esc> back  <?> help +11  <q> quit                  synced 1m ago
+ ngt                                                                                  synced 1m ago
+ccccc
  org/api-gateway#4812 · v2..v3 · own change +6 −1 (was +2 −1) · + new, - dropped · aaaaaaa..ccccccc
 ............................................gg.rr
 ─ M src/session.rs  +6 −1 (was +2 −1) · file 1/1 ───────────────────────────────────────────────────
@@ -37,3 +38,6 @@ ccccccccccccccccccccccccccccccccccc
 .ggggggggg.....................mm.y
  16 21        }
  17 22    }
+
+
+ j/k scroll · : command · ]/[ hunks · }/{ files · A activity · esc back · q quit · ? all keys

@@ -1526,8 +1526,12 @@ fn r_in_the_pr_view_asks_for_a_sync() {
     h.press(KeyCode::Char('r'));
     let got: Vec<Command> = std::iter::from_fn(|| h.commands.try_recv().ok()).collect();
     assert!(got.contains(&Command::Refresh), "{got:?}");
-    // The breadcrumb comes before `r` (NEX-231): 200 columns hold both.
-    assert!(h.screen(200, 24).contains("<r> sync"));
+    // The footer offers it (NEX-253).
+    let screen = h.screen(200, 24);
+    assert!(
+        screen.lines().last().unwrap().contains("r sync"),
+        "{screen}"
+    );
 }
 
 /// NEX-35: holding `j` never scrolls past the content into a blank screen.
@@ -1631,41 +1635,47 @@ fn the_end_of_a_body_of_long_words_is_reachable() {
     assert!(seen, "{}", h.screen(80, 24));
 }
 
-/// NEX-55: below 120 columns the header gives its room to keys. The PR
-/// view drops the crumb (it shows its ref), the list shows the account on
-/// its status line, and hidden keys are counted.
+/// NEX-55, NEX-253: below 120x35 the header is one line and the keys go
+/// to the footer, whole: no `+N`, and quit and help always show. The PR
+/// view drops the crumb (it shows its ref), and the list shows the
+/// account on its status line. From 120x35 the large header has the
+/// account in its context block.
 #[test]
 fn a_narrow_header_keeps_keys_and_counts_the_rest() {
     let mut h = opened_with(with_detail(MIN));
     let screen = h.screen(80, 24);
     let header = screen.lines().next().unwrap_or_default();
-    // The freshness keeps its room (NEX-157): `r sync` gives way.
-    for want in ["<j/k> scroll", "<esc> back", "<q> quit", "STALE · 1m ago"] {
-        assert!(header.contains(want), "{want}: {header}");
-    }
+    assert!(header.contains("STALE · 1m ago"), "{header}");
     assert!(!header.contains("Needs my review"), "{header}");
     assert!(!header.contains("torben@github.com"), "{header}");
-    assert!(header.contains("<?> help +"), "{header}");
+    let footer = screen.lines().last().unwrap_or_default();
+    for want in ["j/k scroll", "q quit", "? all keys"] {
+        assert!(footer.contains(want), "{want}: {footer}");
+    }
+    assert!(
+        footer.trim_end_matches(['"', ' ']).ends_with("? all keys"),
+        "{footer}"
+    );
+    assert!(!footer.contains('+') && !footer.contains('<'), "{footer}");
     h.press(KeyCode::Esc);
 
     let list = h.screen(80, 24);
-    let status = list.lines().last().unwrap_or_default();
-    assert!(status.contains("torben@github.com"), "{list}");
+    let lines: Vec<&str> = list.lines().collect();
     assert!(
-        list.lines()
-            .next()
-            .unwrap_or_default()
-            .contains("<enter> open"),
+        lines[lines.len() - 2].contains("torben@github.com"),
         "{list}"
     );
+    assert!(lines[lines.len() - 1].contains("enter open"), "{list}");
 
     let wide = h.screen(200, 50);
     assert!(
-        wide.lines()
+        !wide
+            .lines()
             .next()
             .unwrap_or_default()
             .contains("torben@github.com")
     );
+    assert!(wide.contains("account  torben@github.com"), "{wide}");
     assert!(
         !wide
             .lines()
@@ -2643,26 +2653,25 @@ fn help_filters_and_runs() {
     );
 }
 
-/// NEX-44: `back`, `help` and `quit` stay in the header at every width
-/// from 60 columns; view keys give way first.
+/// NEX-44, NEX-253: `back`, `help` and `quit` stay in the footer at
+/// every width from 60 columns; view keys give way first.
 #[test]
 fn the_header_always_shows_help_and_quit() {
     for width in [60u16, 72, 80, 100, 140, 200] {
         let h = Harness::new(IconSet::Unicode).with(normal());
         let screen = h.screen(width, 6);
-        let header = screen.lines().next().unwrap();
+        let footer = screen.lines().last().unwrap();
         assert!(
-            header.contains("<?> help") && header.contains("<q> quit"),
-            "{width}: {header}"
+            footer.contains("? all keys") && footer.contains("q quit"),
+            "{width}: {footer}"
         );
-        let mut d = opened_with(with_detail(MIN));
+        let d = opened_with(with_detail(MIN));
         let screen = d.screen(width, 6);
-        let header = screen.lines().next().unwrap();
+        let footer = screen.lines().last().unwrap();
         assert!(
-            header.contains("<esc> back") && header.contains("<?> help"),
-            "{width}: {header}"
+            footer.contains("esc back") && footer.contains("? all keys"),
+            "{width}: {footer}"
         );
-        let _ = &mut d;
     }
 }
 
@@ -4500,11 +4509,13 @@ mod diff_view {
         }
         // The sample's 1-to-2 change pairs by likeness (NEX-155): only the
         // renamed binding is reversed, and the added `drop` line is not.
-        let screen = marked(&open_with(IconSet::Unicode, false, sample()), 120, 40);
+        let screen = marked(&open_with(IconSet::Unicode, false, sample()), 120, 34);
         assert!(screen.contains("let [_guard] = lock.lock();"), "{screen}");
         assert!(screen.contains("let [guard] = lock.lock();"), "{screen}");
         assert!(screen.contains("        drop(guard);"), "{screen}");
-        let body: String = screen.lines().skip(1).collect();
+        // Between the header and the footer, whose `]/[` is a key.
+        let lines: Vec<&str> = screen.lines().collect();
+        let body: String = lines[1..lines.len() - 2].concat();
         assert_eq!(body.matches('[').count(), 2, "{screen}");
     }
 
@@ -5398,13 +5409,13 @@ mod diff_view {
         h.press(KeyCode::Char('?'));
         type_text(&mut h, "forward");
         assert!(
-            !h.screen(120, 40).contains("]          forward"),
+            !h.screen(120, 34).contains("]          forward"),
             "{}",
-            h.screen(120, 40)
+            h.screen(120, 34)
         );
         let mut h = diff_open(IconSet::Unicode);
         h.press(KeyCode::Char(']'));
-        let shot = h.screen(120, 40);
+        let shot = h.screen(120, 34);
         assert!(
             shot.lines().nth(2).is_some_and(|l| l.contains("file 2/5")),
             "] moved to the next hunk: {shot}"
@@ -5413,9 +5424,9 @@ mod diff_view {
         h.press(KeyCode::Char('?'));
         type_text(&mut h, "forward");
         assert!(
-            h.screen(120, 40).contains("]          forward"),
+            h.screen(120, 34).contains("]          forward"),
             "{}",
-            h.screen(120, 40)
+            h.screen(120, 34)
         );
     }
 
@@ -5964,7 +5975,7 @@ mod activity_view {
     /// rule sits between the events after and before the last look.
     #[test]
     fn days_are_local_and_new_rows_are_marked_by_insertion() {
-        let screen = opened(IconSet::Unicode).screen(200, 50);
+        let screen = opened(IconSet::Unicode).screen(200, 34);
         let lines: Vec<&str> = screen.lines().collect();
         let at = |needle: &str| {
             lines
@@ -6001,7 +6012,7 @@ mod activity_view {
         let mut f = feed();
         f.problem = Some("[changes] repos not found or not visible: org/gone".into());
         h.app.update(&Update::Activity(Box::new(f)));
-        let screen = h.screen(200, 50);
+        let screen = h.screen(200, 34);
         let notes = screen.lines().nth(2).unwrap_or_default();
         assert!(
             notes.starts_with("\" ✗ [changes] repos not found or not visible: org/gone"),
@@ -6182,7 +6193,7 @@ mod activity_view {
     fn the_header_says_the_scope() {
         let h = opened(IconSet::Unicode);
         let head = h
-            .screen(200, 50)
+            .screen(200, 34)
             .lines()
             .nth(1)
             .unwrap_or_default()
@@ -6203,7 +6214,7 @@ mod activity_view {
             ..feed()
         })));
         let head = h
-            .screen(200, 50)
+            .screen(200, 34)
             .lines()
             .nth(1)
             .unwrap_or_default()
@@ -6732,7 +6743,7 @@ mod landed_view {
         let mut f = feed();
         f.problem = Some("the last event sync stopped: token revoked".into());
         h.app.update(&Update::Landed(Box::new(f)));
-        let screen = h.screen(200, 50);
+        let screen = h.screen(200, 34);
         let notes = screen.lines().nth(2).unwrap_or_default();
         assert!(
             notes.starts_with("\" ✗ the last event sync stopped: token revoked"),
@@ -7216,7 +7227,7 @@ fn the_cursor_sits_on_the_selection() {
 }
 
 /// NEX-73: every view and overlay draws on a tiny terminal without a panic;
-/// at 40 columns the header still shows `q`.
+/// at 40 columns the footer still shows `q` (NEX-253).
 #[test]
 fn every_view_draws_on_tiny_terminals() {
     let views = every_view();
@@ -7226,11 +7237,13 @@ fn every_view_draws_on_tiny_terminals() {
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| h.screen(w, rows)))
                     .unwrap_or_else(|_| panic!("{name} panicked at {w}x{rows}"));
             if w == 40 {
-                let header = screen.lines().next().unwrap_or_default();
-                // While the user types, `q` goes to the input: the header
-                // offers no letter key then (NEX-73).
+                let header = screen.lines().last().unwrap_or_default();
+                // While the user types, `q` goes to the input: the footer
+                // offers no letter key then (NEX-73); the help shows its
+                // own keys (NEX-253).
                 let typing = [
                     "filter",
+                    "help",
                     "bar",
                     "file picker",
                     "confirm",
@@ -7242,7 +7255,7 @@ fn every_view_draws_on_tiny_terminals() {
                 ]
                 .contains(name);
                 assert_eq!(
-                    header.contains("<q> quit"),
+                    header.contains("q quit"),
                     !typing,
                     "{name} at 40x10:\n{screen}"
                 );
@@ -7332,15 +7345,23 @@ fn the_header_offers_no_letter_key_while_typing() {
     h.press(KeyCode::Char('/'));
     h.press(KeyCode::Char('q'));
     assert!(!h.app.should_quit());
-    let header = h
+    let footer = h
         .screen(80, 6)
         .lines()
-        .next()
+        .last()
         .unwrap_or_default()
         .to_owned();
-    assert!(header.contains("<esc> clear filter"), "{header}");
-    for letter in ["<q>", "<:>", "<j/k>", "<?>", "</>"] {
-        assert!(!header.contains(letter), "{letter} in {header}");
+    assert!(footer.contains("esc clear filter"), "{footer}");
+    // Nor Ctrl-E: the input keeps it, to go to the end (NEX-253).
+    for letter in [
+        "q quit",
+        ": command",
+        "j/k",
+        "? all keys",
+        "/ filter",
+        "ctrl-e",
+    ] {
+        assert!(!footer.contains(letter), "{letter} in {footer}");
     }
 }
 
@@ -8170,19 +8191,20 @@ mod ci_view {
             start: 0,
         };
         let mut h = with_log(IconSet::Unicode, log);
-        let screen = h.screen(80, 24);
+        let screen = h.screen(80, 25);
         let rows: Vec<&str> = screen.lines().collect();
         let at = rows
             .iter()
             .position(|r| r.contains("Process completed with exit code 1."))
             .unwrap_or_else(|| panic!("{screen}"));
-        assert_eq!(at, rows.len() - 1, "at the bottom: {screen}");
+        // The last row of the log, above the footer (NEX-253).
+        assert_eq!(at, rows.len() - 2, "at the bottom: {screen}");
         assert!(
             rows[at - 1].contains("scopes = append(scopes, scope)"),
             "{screen}"
         );
         h.press(KeyCode::Char('k'));
-        let moved = h.screen(80, 24);
+        let moved = h.screen(80, 25);
         assert!(!moved.contains("Process completed"), "one row up: {moved}");
         assert!(moved.contains("scopes = append(scopes, scope)"), "{moved}");
     }
@@ -8733,17 +8755,17 @@ mod ci_board_scroll {
         })));
         // 24 rows: the header, its gap, the part's heading, then PRs of 2
         // lines each.
-        assert_eq!(numbers_on(&h.screen(80, 24)).first(), Some(&1));
+        assert_eq!(numbers_on(&h.screen(80, 25)).first(), Some(&1));
         for _ in 0..10 {
             h.press(KeyCode::Char('j'));
         }
-        let screen = h.screen(80, 24);
+        let screen = h.screen(80, 25);
         let shown = numbers_on(&screen);
         // #11 and its line fit only one PR lower; #12 starts below.
         assert_eq!(shown.first(), Some(&2), "{screen}");
         assert_eq!(shown.last(), Some(&12), "{screen}");
         h.press(KeyCode::Char('G'));
-        let screen = h.screen(80, 24);
+        let screen = h.screen(80, 25);
         assert!(
             screen.contains("none known to be in a merge queue"),
             "{screen}"
@@ -11613,19 +11635,17 @@ mod status_row {
         h.app.update(&copied());
     }
 
-    /// The header's parts: the title and breadcrumb before the first key,
-    /// and the freshness after `<q> quit`.
-    fn parts(row: &str) -> (&str, &str) {
-        let keys = row.find(" <").unwrap_or(row.len());
-        let after = row
-            .rfind("<q> quit")
-            .map_or(row.len(), |i| i + "<q> quit".len());
-        (&row[..keys], row[after..].trim())
+    /// The freshness at the end of the top line: its last words, after a
+    /// gap; empty when the view shows none.
+    fn fresh(row: &str) -> &str {
+        let row = row.trim_end_matches(['"', ' ']);
+        row.rsplit_once("   ").map_or("", |(_, f)| f.trim())
     }
 
-    /// `y` says what it copied in the header, where the keys were, in
-    /// every view, at 80 and 200 columns. The breadcrumb and the
-    /// freshness stay where they were, and no other row changes.
+    /// `y` says what it copied in the header's top line, in every view,
+    /// at 80 and 200 columns (NEX-253: in the breadcrumb's room when it
+    /// needs it). `ngt` and the freshness stay where they were, and no
+    /// other row changes: the footer keeps its keys.
     #[test]
     fn a_copy_is_said_in_the_header_and_no_row_moves() {
         for w in [80, 200] {
@@ -11640,14 +11660,14 @@ mod status_row {
                     b[1..],
                     "{name} at {w}: a row moved\n{before}\n{after}"
                 );
-                let (title, fresh) = parts(b[0]);
+                assert!(a[0].starts_with("\" ngt "), "{name} at {w}\n{after}");
+                // At 200 columns the message fits beside the breadcrumb.
+                if w == 200 {
+                    let crumb = b[0].split("   ").next().unwrap_or_default();
+                    assert!(a[0].starts_with(crumb), "{name}: the crumb moved\n{after}");
+                }
                 assert!(
-                    a[0].starts_with(title),
-                    "{name} at {w}: the breadcrumb moved\n{after}"
-                );
-                assert!(
-                    a[0].trim_end_matches(['"', ' '])
-                        .ends_with(fresh.trim_end_matches(['"', ' '])),
+                    a[0].trim_end_matches(['"', ' ']).ends_with(fresh(b[0])),
                     "{name} at {w}: the freshness moved\n{before}\n{after}"
                 );
                 let want = if w == 200 {
@@ -11656,18 +11676,13 @@ mod status_row {
                     "✓ copied https://".to_owned()
                 };
                 assert!(a[0].contains(&want), "{name} at {w}: {after}");
-                assert!(
-                    !a[0].contains("<q> quit"),
-                    "{name} at {w}: the keys give way"
-                );
             }
         }
     }
 
-    /// NEX-231 (founder, 2026-10-24): the breadcrumb comes before the
-    /// minor keys, so every view on top of the list says where the user
-    /// is at 200 columns. At 80 columns a short crumb shows where the main
-    /// keys leave room for it.
+    /// NEX-231, NEX-253: every view on top of the list says where the
+    /// user is: at 200 and 140 columns with the account, at 80 columns
+    /// the crumb's last part, unless the view shows its own ref.
     #[test]
     fn every_view_shows_its_breadcrumb() {
         let header = |h: &Harness, w: u16| {
@@ -11702,16 +11717,19 @@ mod status_row {
         for (name, h, crumb) in &wide {
             let head = header(h, 200);
             assert!(head.contains(crumb), "{name} at 200: {head}");
-            // At 140 the crumb shows, cut in the middle when long. In the
-            // log, the doctor and overlap the main keys (priority 1) take
-            // the room first, as the founder's rule says.
+            // At 140 the crumb shows, cut in the middle when long.
             let head = header(h, 140);
-            let main_keys_win = ["log", "doctor", "overlap"].contains(name);
-            assert_eq!(
+            assert!(
                 head.contains("torben@github.com · "),
-                !main_keys_win,
                 "{name} at 140: {head}"
             );
+            let last = crumb
+                .trim()
+                .rsplit(['›', '·'])
+                .next()
+                .unwrap_or_default()
+                .trim();
+            assert!(head.contains(last), "{name} at 140: {head}");
         }
         for (name, h, crumb) in wide
             .iter()
@@ -11722,10 +11740,10 @@ mod status_row {
         }
     }
 
-    /// NEX-231 keeps NEX-157's rule: the usual freshness words (synced,
-    /// updating, STALE) never move a key, now that the room is smaller.
+    /// NEX-157's rule, now for the breadcrumb (NEX-253): the usual
+    /// freshness words (synced, updating, STALE) never move or cut it.
     #[test]
-    fn the_usual_freshness_words_move_no_key() {
+    fn the_usual_freshness_words_move_no_crumb() {
         let list = |sync: SyncStatus| {
             Harness::new(IconSet::Unicode).with(SectionView {
                 key: ngt_core::session::Section::review_queue().key,
@@ -11793,8 +11811,8 @@ mod status_row {
                 let screen = h.screen(w, 24);
                 let head = screen.lines().next().unwrap_or_default().to_owned();
                 assert!(head.contains(words), "{w}: {head}");
-                let end = head.rfind("<q> quit").expect("the keys") + "<q> quit".len();
-                head[..end].to_owned()
+                // Left of the widest freshness room: the breadcrumb.
+                head.chars().take(usize::from(w) - 41).collect::<String>()
             };
             for (name, states) in &groups {
                 let (first, words) = &states[0];
@@ -11806,31 +11824,32 @@ mod status_row {
         }
     }
 
-    /// NEX-231: a message takes the breadcrumb's room only when the
-    /// crumb was there: a short one never brings a crumb the main keys
-    /// left out (the log at 140 columns).
+    /// NEX-231, NEX-253: a short message keeps the breadcrumb beside it
+    /// (the log at 140 columns); one too long for both takes its room.
     #[test]
-    fn a_message_brings_no_crumb_the_keys_left_out() {
+    fn a_short_message_keeps_the_crumb() {
         let mut h = ci_view::with_log(IconSet::Unicode, ci_view::job_log(0));
-        let head = |h: &Harness| {
-            h.screen(140, 24)
+        let head = |h: &Harness, w: u16| {
+            h.screen(w, 24)
                 .lines()
                 .next()
                 .unwrap_or_default()
                 .to_owned()
         };
-        let before = head(&h);
-        assert!(!before.contains("log test"), "{before}");
+        assert!(head(&h, 140).contains("log test"));
         h.app.update(&Update::CopyFailed {
             message: "no clipboard tool".into(),
         });
-        let after = head(&h);
+        let after = head(&h, 140);
         assert!(after.contains("no clipboard tool"), "{after}");
-        assert!(!after.contains("log test"), "{after}");
+        assert!(after.contains("log test"), "{after}");
+        let narrow = head(&h, 60);
+        assert!(narrow.contains("no clipboard tool"), "{narrow}");
+        assert!(!narrow.contains("log test"), "{narrow}");
     }
 
     /// The message goes at the next key, or after 5 s on the app's clock;
-    /// the keys come back.
+    /// the screen is as before.
     #[test]
     fn the_message_goes_at_the_next_key_or_after_five_seconds() {
         for (name, mut h, menu) in views() {
@@ -11846,9 +11865,10 @@ mod status_row {
             h.app.set_now(NOW + 5_000);
             let late = h.screen(80, 24);
             assert!(!late.contains("copied"), "{name}: gone after 5 s\n{late}");
-            assert!(
-                late.contains("<q> quit"),
-                "{name}: the keys are back\n{late}"
+            assert_eq!(
+                late.lines().skip(1).collect::<Vec<_>>(),
+                before.lines().skip(1).collect::<Vec<_>>(),
+                "{name}: the rows as before\n{late}"
             );
             assert_eq!(h.app.message_until_ms(), None, "{name}");
             h.app.set_now(NOW);
@@ -13259,16 +13279,17 @@ mod xray_view {
         let status = screen.lines().next().unwrap();
         assert!(status.contains("threads not read"), "{screen}");
         assert!(!screen.contains("not all synced"), "{screen}");
-        // NEX-231: the words do not move keys, wide or narrow; the
-        // breadcrumb ends in "tree".
+        // NEX-231: the words do not move the breadcrumb, wide or narrow;
+        // it ends in "tree".
         let keys = |h: &Harness, w: u16| {
             let screen = h.screen(w, 24);
             let head = screen.lines().next().unwrap_or_default().to_owned();
             if w >= 120 {
                 assert!(head.contains(" tree "), "{w}: {head}");
             }
-            let end = head.rfind("<q> quit").expect("the keys") + "<q> quit".len();
-            head[..end].to_owned()
+            // Left of the freshness room (NEX-253: no keys on this line).
+            let room = if w >= 120 { 41 } else { 22 };
+            head.chars().take(usize::from(w) - room).collect::<String>()
         };
         let widths = [80, 120, 140, 200];
         for w in widths {
@@ -14677,10 +14698,20 @@ mod review_fixes {
     use super::*;
     use ngt_core::grammar::PrTarget;
 
-    fn header(h: &Harness, w: u16) -> String {
+    /// The header's top line: messages and freshness.
+    fn top(h: &Harness, w: u16) -> String {
         h.screen(w, 24)
             .lines()
             .next()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    /// The line of keys: the footer below 120x35 (NEX-253).
+    fn header(h: &Harness, w: u16) -> String {
+        h.screen(w, 24)
+            .lines()
+            .last()
             .unwrap_or_default()
             .to_owned()
     }
@@ -14705,12 +14736,13 @@ mod review_fixes {
     fn page_keys_work_in_every_list() {
         let mut search = search_view::shown(IconSet::Unicode);
         search.press(KeyCode::Esc);
+        // Heights with the footer line (NEX-253): the bodies of before.
         let lists = vec![
-            ("list", Harness::new(IconSet::Unicode).with(normal()), 11),
-            (":next", next_view::with_queue(IconSet::Unicode), 9),
-            ("search", search, 14),
-            ("overlap", change_areas::shown(IconSet::Unicode), 14),
-            (":ci", ci_board::shown(IconSet::Unicode), 16),
+            ("list", Harness::new(IconSet::Unicode).with(normal()), 12),
+            (":next", next_view::with_queue(IconSet::Unicode), 10),
+            ("search", search, 15),
+            ("overlap", change_areas::shown(IconSet::Unicode), 15),
+            (":ci", ci_board::shown(IconSet::Unicode), 17),
         ];
         for (name, mut h, rows) in lists {
             let w = 120;
@@ -14788,9 +14820,9 @@ mod review_fixes {
         h.press(KeyCode::Enter);
         assert!(commands_of(&mut h).is_empty());
         assert!(
-            header(&h, 200).contains("this event's PR is not known"),
+            top(&h, 200).contains("this event's PR is not known"),
             "{}",
-            header(&h, 200)
+            top(&h, 200)
         );
         h.press(KeyCode::Char('j'));
         h.press(KeyCode::Enter);
@@ -14811,34 +14843,34 @@ mod review_fixes {
         let mut h = Harness::new(IconSet::Unicode).with(normal());
         let ctrl_d = KeyEvent::new(KeyCode::Char('d'), crossterm::event::KeyModifiers::CONTROL);
         h.app.handle_key(ctrl_d);
-        assert!(header(&h, 120).contains("drafts hidden · ctrl-d shows them"));
+        assert!(top(&h, 120).contains("drafts hidden · ctrl-d shows them"));
         h.app.handle_key(ctrl_d);
-        assert!(header(&h, 120).contains("drafts shown · ctrl-d hides them"));
+        assert!(top(&h, 120).contains("drafts shown · ctrl-d hides them"));
     }
 
-    /// While the search input has the keys, the header says how to leave
+    /// While the search input has the keys, the footer says how to leave
     /// it; after Esc it says how to go back.
     #[test]
     fn search_says_how_to_leave_its_input() {
         let mut h = search_view::shown(IconSet::Unicode);
         let typing = header(&h, 80);
-        assert!(typing.contains("<esc> leave the input"), "{typing}");
+        assert!(typing.contains("esc leave the input"), "{typing}");
         h.press(KeyCode::Esc);
         let done = header(&h, 80);
         assert!(!done.contains("leave the input"), "{done}");
-        assert!(done.contains("<esc> back"), "{done}");
+        assert!(done.contains("esc back"), "{done}");
     }
 
-    /// `A` and `L` are left out of the header inside their own view; the
+    /// `A` and `L` are left out of the keys inside their own view; the
     /// other one stays.
     #[test]
     fn a_and_l_are_not_offered_inside_their_own_view() {
         let a = header(&activity_view::opened(IconSet::Unicode), 200);
-        assert!(!a.contains("<A> activity"), "{a}");
-        assert!(a.contains("<L> landed"), "{a}");
+        assert!(!a.contains("A activity"), "{a}");
+        assert!(a.contains("L landed"), "{a}");
         let l = header(&landed_view::opened(IconSet::Unicode), 200);
-        assert!(!l.contains("<L> landed"), "{l}");
-        assert!(l.contains("<A> activity"), "{l}");
+        assert!(!l.contains("L landed"), "{l}");
+        assert!(l.contains("A activity"), "{l}");
     }
 
     /// A merged or closed PR offers no review, draft switch, review
@@ -14846,9 +14878,9 @@ mod review_fixes {
     /// nothing.
     #[test]
     fn a_closed_or_merged_pr_offers_no_review_writes() {
-        // 260 columns hold `v approve` for an open PR.
+        // The footer holds `v approve` for an open PR.
         let open = header(&opened_with(with_detail(MIN)), 260);
-        assert!(open.contains("<v> approve"), "{open}");
+        assert!(open.contains("v approve"), "{open}");
         for state in [PrState::Merged, PrState::Closed] {
             let mut v = with_detail(MIN);
             v.summary.state = state;
@@ -15580,7 +15612,7 @@ mod xray_path_view {
 
 /// NEX-252: with 24-bit colour and the terminal's own colours, the list
 /// draws the selected row on a selection tone instead of reverse video,
-/// and the header's key labels in the muted tone, on dark and on light.
+/// and the key labels in the muted tone, on dark and on light.
 /// Without the colours it falls back to reverse video and dim text.
 #[test]
 fn the_list_takes_its_tones_from_the_terminal() {
@@ -15606,16 +15638,13 @@ fn the_list_takes_its_tones_from_the_terminal() {
         .filter(|&x| plain[(x, y)].modifier.contains(Modifier::REVERSED))
         .collect();
     assert!(reversed.len() > 40, "{reversed:?}");
-    // The header's first key label, by cell: glyphs before it can be
-    // wider than a byte.
-    let label_at = |buf: &ratatui::buffer::Buffer| {
-        (1..80u16)
-            .find(|&x| buf[(x - 1, 0)].symbol() == ">" && buf[(x, 0)].symbol() == " ")
-            .map(|x| x + 1)
-            .expect("a key label")
-    };
-    let open = label_at(&plain);
-    assert!(plain[(open, 0)].modifier.contains(Modifier::DIM));
+    // The footer's first key label (NEX-253): ` enter open · …`.
+    let (footer, open) = (23, 7);
+    let label: String = (open..open + 4)
+        .map(|x| plain[(x, footer)].symbol().to_owned())
+        .collect();
+    assert_eq!(label, "open");
+    assert!(plain[(open, footer)].modifier.contains(Modifier::DIM));
     for (kind, colours) in [
         (
             Background::Dark,
@@ -15643,7 +15672,166 @@ fn the_list_takes_its_tones_from_the_terminal() {
             .collect();
         assert_eq!(toned_cells, reversed, "{kind:?}");
         assert!((0..80).all(|x| !buf[(x, y)].modifier.contains(Modifier::REVERSED)));
-        assert_eq!(buf[(open, 0)].fg, toned.muted.fg.unwrap(), "{kind:?}");
+        assert_eq!(buf[(open, footer)].fg, toned.muted.fg.unwrap(), "{kind:?}");
         assert!(matches!(toned.muted.fg, Some(Color::Rgb(..))));
+    }
+}
+
+/// NEX-253: the header by the terminal's size, and Ctrl-E.
+mod header_size {
+    use super::*;
+    use crossterm::event::KeyModifiers;
+
+    fn ctrl_e(h: &mut Harness) {
+        h.app
+            .handle_key(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::CONTROL));
+    }
+
+    /// The large header's heading row, if it shows.
+    fn grid(screen: &str) -> bool {
+        screen
+            .lines()
+            .nth(2)
+            .is_some_and(|l| l.contains("NAVIGATE") && l.contains("GO TO"))
+    }
+
+    /// From 120x35 every view has the large header: the context block,
+    /// the four groups, and no label cut in the key columns. One column
+    /// or one row less, the header is one line and the keys are in the
+    /// footer. Quit and help always show where keys show.
+    #[test]
+    fn large_terminals_get_the_grid_and_small_ones_the_footer() {
+        for (name, h) in every_view() {
+            let screen = h.screen(120, 35);
+            let lines: Vec<&str> = screen.lines().collect();
+            let keys: String = lines[3..7]
+                .iter()
+                .map(|l| l.chars().skip(32).collect::<String>())
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(!keys.contains('⋯'), "{name}: a cut label\n{keys}");
+            // Overlays and inputs show their own keys; every other view
+            // offers quit and help (NEX-44, NEX-73).
+            let own_keys = [
+                "filter",
+                "help",
+                "bar",
+                "file picker",
+                "activity facets",
+                "landed facets",
+                "next facets",
+                "ci facets",
+                "confirm",
+                "reviewer picker",
+                "compare picker",
+                "diff thread",
+                "search",
+                "reviewers",
+            ];
+            if !own_keys.contains(&name) {
+                assert!(grid(&screen), "{name}:\n{screen}");
+                assert!(
+                    keys.contains("? all keys") && keys.contains(" quit "),
+                    "{name}\n{screen}"
+                );
+            }
+            for (w, rows) in [(119, 35), (120, 34)] {
+                let screen = h.screen(w, rows);
+                assert!(!grid(&screen), "{name} at {w}x{rows}:\n{screen}");
+            }
+        }
+        let list = Harness::new(IconSet::Unicode)
+            .with(normal())
+            .screen(120, 35);
+        for want in [
+            "account  torben@github.com",
+            "showing  7 PRs",
+            "? all keys",
+            " quit ",
+        ] {
+            assert!(list.contains(want), "{want}:\n{list}");
+        }
+    }
+
+    /// Ctrl-E keeps the small header on a large terminal and back; the
+    /// session saves the choice for the account, and a saved choice
+    /// applies when the views come. On a small terminal it says why the
+    /// large header does not show.
+    #[test]
+    fn ctrl_e_switches_the_header_and_the_choice_is_kept() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        assert!(grid(&h.screen(200, 50)));
+        let _ = commands_of(&mut h);
+        ctrl_e(&mut h);
+        assert!(commands_of(&mut h).contains(&Command::SmallHeader(true)));
+        let small = h.screen(200, 50);
+        assert!(!grid(&small), "{small}");
+        assert!(
+            small.lines().next().unwrap().contains("small header"),
+            "{small}"
+        );
+        assert!(
+            small.lines().last().unwrap().contains("? all keys"),
+            "{small}"
+        );
+        ctrl_e(&mut h);
+        assert!(commands_of(&mut h).contains(&Command::SmallHeader(false)));
+        assert!(grid(&h.screen(200, 50)));
+
+        let mut saved = Harness::new(IconSet::Unicode).with(normal());
+        saved.app.update(&Update::Prefs(ngt_core::prefs::Prefs {
+            small_header: true,
+            ..Default::default()
+        }));
+        assert!(!grid(&saved.screen(200, 50)));
+
+        let mut narrow = Harness::new(IconSet::Unicode).with(normal());
+        let _ = narrow.screen(100, 30);
+        ctrl_e(&mut narrow);
+        ctrl_e(&mut narrow);
+        let screen = narrow.screen(100, 30);
+        assert!(
+            screen.contains("the large header shows from 120x35"),
+            "{screen}"
+        );
+    }
+
+    /// The help and the bar take every key: no key shows under them, and
+    /// the grid shows no group names over empty columns.
+    #[test]
+    fn overlays_offer_no_keys_under_them() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('?'));
+        let small = h.screen(80, 24);
+        assert!(!small.lines().last().unwrap().contains("q quit"), "{small}");
+        let large = h.screen(200, 50);
+        assert!(!grid(&large), "{large}");
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char(':'));
+        assert!(!grid(&h.screen(200, 50)));
+    }
+
+    #[test]
+    fn list_120x35() {
+        let h = Harness::new(IconSet::Unicode).with(normal());
+        insta::assert_snapshot!(h.screen(120, 35));
+    }
+
+    #[test]
+    fn list_ascii_120x35() {
+        let h = Harness::new(IconSet::Ascii).with(normal());
+        insta::assert_snapshot!(h.screen(120, 35));
+    }
+
+    #[test]
+    fn pr_view_120x35() {
+        let h = opened_with(with_detail(MIN));
+        insta::assert_snapshot!(h.screen(120, 35));
+    }
+
+    #[test]
+    fn diff_120x35() {
+        let h = diff_view::diff_open(IconSet::Unicode);
+        insta::assert_snapshot!(h.screen(120, 35));
     }
 }

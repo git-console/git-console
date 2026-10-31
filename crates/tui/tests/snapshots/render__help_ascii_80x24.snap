@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt   <enter> open  <:> command  <?> help +13  <q> quit          synced 1m ago "
+" ngt                                                              synced 1m ago "
 " [1 Needs my review (7)]  2  3  4  -- sort: updated v --------------------------"
 " C R  REPO+ keys · type to filter · enter runs · esc closes ---------+      UPD "
 " x o  api-| ?                                                        |g     12m "
@@ -23,6 +23,6 @@ expression: "h.screen(80, 24)"
 "          |   ctrl-d     hide/show drafts                            |          "
 "          |   f          filter by repo, org, author, label          |          "
 "          |   s          sort                                        |          "
-"          |   m          merge, when ready                           |          "
 "          +----------------------------------------------------------+          "
 " 7 PRs                                                        torben@github.com "
+"                                                                                "

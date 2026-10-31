@@ -24,7 +24,7 @@ use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::ago;
-use crate::keys::{Entry, HELP_ONLY, Key};
+use crate::keys::{Entry, Group, HELP_ONLY, Key};
 
 pub const NAME: &str = "overlap";
 
@@ -39,12 +39,16 @@ const KEYS: &[Entry] = &[
         hint: "j/k",
         label: "move",
         priority: 1,
+        group: Group::Navigate,
+        short: "move",
     },
     Entry {
         keys: &[Key::plain(KeyCode::Enter)],
         hint: "enter",
         label: "open",
         priority: 1,
+        group: Group::Navigate,
+        short: "open",
     },
     Entry {
         keys: &[
@@ -56,6 +60,8 @@ const KEYS: &[Entry] = &[
         hint: "g/G",
         label: "first/last",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "ends",
     },
     Entry {
         keys: &[
@@ -66,18 +72,24 @@ const KEYS: &[Entry] = &[
         hint: "pgdn/pgup",
         label: "page",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "page",
     },
     Entry {
         keys: &[Key::char('r')],
         hint: "r",
         label: "read again",
         priority: 2,
+        group: Group::View,
+        short: "read",
     },
     Entry {
         keys: &[Key::char('o')],
         hint: "o",
         label: "open in browser",
         priority: 3,
+        group: Group::Act,
+        short: "browser",
     },
     crate::keys::COPY,
 ];

@@ -68,7 +68,7 @@ use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::ago;
-use crate::keys::{self, Entry, HELP_ONLY, Key};
+use crate::keys::{self, Entry, Group, HELP_ONLY, Key};
 
 const KEYS: &[Entry] = &[
     Entry {
@@ -81,42 +81,56 @@ const KEYS: &[Entry] = &[
         hint: "j/k",
         label: "scroll",
         priority: 1,
+        group: Group::Navigate,
+        short: "scroll",
     },
     Entry {
         keys: &[Key::char(']'), Key::char('[')],
         hint: "]/[",
         label: "next/previous hunk",
         priority: 2,
+        group: Group::Navigate,
+        short: "hunks",
     },
     Entry {
         keys: &[Key::char('}'), Key::char('{')],
         hint: "}/{",
         label: "next/previous file",
         priority: 2,
+        group: Group::Navigate,
+        short: "files",
     },
     Entry {
         keys: &[Key::char('f')],
         hint: "f",
         label: "files",
         priority: 3,
+        group: Group::View,
+        short: "files",
     },
     Entry {
         keys: &[Key::char('t')],
         hint: "t",
         label: "file tree",
         priority: 3,
+        group: Group::View,
+        short: "file tree",
     },
     Entry {
         keys: &[Key::char('u')],
         hint: "u",
         label: "next unviewed file",
         priority: 4,
+        group: Group::Navigate,
+        short: "unviewed",
     },
     Entry {
         keys: &[Key::char('z')],
         hint: "z",
         label: "show/fold generated files",
         priority: 4,
+        group: Group::View,
+        short: "generated",
     },
     Entry {
         keys: &[
@@ -129,6 +143,8 @@ const KEYS: &[Entry] = &[
         hint: "pgdn/pgup",
         label: "page",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "page",
     },
     Entry {
         keys: &[
@@ -140,6 +156,8 @@ const KEYS: &[Entry] = &[
         hint: "g/G",
         label: "first/last line",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "ends",
     },
     Entry {
         keys: &[Key::char('h'), Key::char('l'), Key::char('0')],
@@ -147,18 +165,24 @@ const KEYS: &[Entry] = &[
         label: "scroll sideways",
         // Shown when there is room: a cut line ends in the ellipsis glyph.
         priority: 5,
+        group: Group::Navigate,
+        short: "sideways",
     },
     Entry {
         keys: &[Key::char('r')],
         hint: "r",
         label: "sync",
         priority: 4,
+        group: Group::View,
+        short: "sync",
     },
     Entry {
         keys: &[Key::char('o')],
         hint: "o",
         label: "open in browser",
         priority: 5,
+        group: Group::Act,
+        short: "browser",
     },
     // NEX-161: as in the PR view, where they visit every thread.
     Entry {
@@ -166,6 +190,8 @@ const KEYS: &[Entry] = &[
         hint: "ctrl-n/ctrl-p",
         label: "next/previous thread",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "threads",
     },
     // NEX-205: as in the PR view.
     Entry {
@@ -173,12 +199,16 @@ const KEYS: &[Entry] = &[
         hint: "n/N",
         label: "next/previous open thread",
         priority: 2,
+        group: Group::Navigate,
+        short: "threads",
     },
     Entry {
         keys: &[Key::plain(KeyCode::Enter)],
         hint: "enter",
         label: "open/fold a thread, or show lines",
         priority: 3,
+        group: Group::Navigate,
+        short: "open",
     },
     // NEX-177.
     Entry {
@@ -186,12 +216,16 @@ const KEYS: &[Entry] = &[
         hint: "w",
         label: "wrap or cut long lines",
         priority: 4,
+        group: Group::View,
+        short: "wrap",
     },
     Entry {
         keys: &[Key::char('s')],
         hint: "s",
         label: "split, unified or by width",
         priority: 4,
+        group: Group::View,
+        short: "split",
     },
     // NEX-206.
     Entry {
@@ -199,12 +233,16 @@ const KEYS: &[Entry] = &[
         hint: "e",
         label: "20 more lines around a hunk",
         priority: 4,
+        group: Group::View,
+        short: "more lines",
     },
     Entry {
         keys: &[Key::char('E')],
         hint: "E",
         label: "whole file or hunks only",
         priority: 5,
+        group: Group::View,
+        short: "whole file",
     },
     // NEX-231: the PR view's review writes, and a menu for a thread.
     Entry {
@@ -212,18 +250,24 @@ const KEYS: &[Entry] = &[
         hint: "v",
         label: "approve",
         priority: 6,
+        group: Group::Act,
+        short: "approve",
     },
     Entry {
         keys: &[Key::char('c')],
         hint: "c",
         label: "comment",
         priority: 6,
+        group: Group::Act,
+        short: "comment",
     },
     Entry {
         keys: &[Key::char('a')],
         hint: "a",
         label: "reply or resolve a thread",
         priority: 3,
+        group: Group::Act,
+        short: "thread",
     },
     // NEX-234: the file on top as a path of its repo.
     Entry {
@@ -231,6 +275,8 @@ const KEYS: &[Entry] = &[
         hint: "T",
         label: "path: open PRs, merges, owners",
         priority: 7,
+        group: Group::GoTo,
+        short: "path",
     },
     crate::keys::COPY,
 ];

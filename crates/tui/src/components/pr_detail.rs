@@ -27,7 +27,7 @@ use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::ago;
-use crate::keys::{Entry, HELP_ONLY, Key};
+use crate::keys::{Entry, Group, HELP_ONLY, Key};
 
 /// The view's name; the app closes a PR's refresh when it leaves one.
 pub const NAME: &str = "Pull request";
@@ -43,6 +43,8 @@ const KEYS: &[Entry] = &[
         hint: "j/k",
         label: "scroll",
         priority: 1,
+        group: Group::Navigate,
+        short: "scroll",
     },
     // NEX-231: the diff's paging keys.
     Entry {
@@ -56,6 +58,8 @@ const KEYS: &[Entry] = &[
         hint: "pgdn/pgup",
         label: "page",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "page",
     },
     Entry {
         keys: &[
@@ -67,12 +71,16 @@ const KEYS: &[Entry] = &[
         hint: "g/G",
         label: "top/end",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "ends",
     },
     Entry {
         keys: &[Key::char('r')],
         hint: "r",
         label: "sync",
         priority: 2,
+        group: Group::View,
+        short: "sync",
     },
     // Review writes (NEX-37, gh-dash keys). Each asks before it sends.
     Entry {
@@ -80,30 +88,40 @@ const KEYS: &[Entry] = &[
         hint: "v",
         label: "approve",
         priority: 3,
+        group: Group::Act,
+        short: "approve",
     },
     Entry {
         keys: &[Key::char('X')],
         hint: "X",
         label: "request changes",
         priority: HELP_ONLY,
+        group: Group::Act,
+        short: "changes",
     },
     Entry {
         keys: &[Key::char('c')],
         hint: "c",
         label: "comment",
         priority: 4,
+        group: Group::Act,
+        short: "comment",
     },
     Entry {
         keys: &[Key::char('W')],
         hint: "W",
         label: "ready for review / draft",
         priority: HELP_ONLY,
+        group: Group::Act,
+        short: "ready/draft",
     },
     Entry {
         keys: &[Key::char('R')],
         hint: "R",
         label: "request review",
         priority: HELP_ONLY,
+        group: Group::Act,
+        short: "request review",
     },
     // NEX-161: `n`/`N` skip resolved threads, as GitLab's do;
     // Ctrl-n/Ctrl-p visit every thread.
@@ -112,60 +130,80 @@ const KEYS: &[Entry] = &[
         hint: "n/N",
         label: "next/previous open thread",
         priority: 5,
+        group: Group::Navigate,
+        short: "threads",
     },
     Entry {
         keys: &[Key::ctrl('n'), Key::ctrl('p')],
         hint: "ctrl-n/ctrl-p",
         label: "next/previous thread, resolved ones too",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "all threads",
     },
     Entry {
         keys: &[Key::char('t')],
         hint: "t",
         label: "thread outline",
         priority: 5,
+        group: Group::View,
+        short: "outline",
     },
     Entry {
         keys: &[Key::plain(KeyCode::Enter)],
         hint: "enter",
         label: "diff at the thread's line",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "diff",
     },
     Entry {
         keys: &[Key::char('b')],
         hint: "b",
         label: "all text / folded",
         priority: 6,
+        group: Group::View,
+        short: "fold",
     },
     Entry {
         keys: &[Key::char('e')],
         hint: "e",
         label: "reply to the thread",
         priority: HELP_ONLY,
+        group: Group::Act,
+        short: "reply",
     },
     Entry {
         keys: &[Key::char('s')],
         hint: "s",
         label: "resolve/unresolve the thread",
         priority: HELP_ONLY,
+        group: Group::Act,
+        short: "resolve",
     },
     Entry {
         keys: &[Key::char('d')],
         hint: "d",
         label: "diff",
         priority: 2,
+        group: Group::GoTo,
+        short: "diff",
     },
     Entry {
         keys: &[Key::char('o')],
         hint: "o",
         label: "open in browser",
         priority: 6,
+        group: Group::Act,
+        short: "browser",
     },
     Entry {
         keys: &[Key::char('C')],
         hint: "C",
         label: "checks",
         priority: 7,
+        group: Group::GoTo,
+        short: "checks",
     },
     // NEX-167: lowercase acts on the PR (NEX-158). Each asks first.
     Entry {
@@ -173,12 +211,16 @@ const KEYS: &[Entry] = &[
         hint: "m",
         label: "merge, when ready",
         priority: HELP_ONLY,
+        group: Group::Act,
+        short: "merge",
     },
     Entry {
         keys: &[Key::char('x')],
         hint: "x",
         label: "close / reopen",
         priority: HELP_ONLY,
+        group: Group::Act,
+        short: "close / reopen",
     },
     // NEX-33: Shift and a letter opens a view (NEX-158).
     Entry {
@@ -186,6 +228,8 @@ const KEYS: &[Entry] = &[
         hint: "T",
         label: "tree: commits, files, threads",
         priority: 7,
+        group: Group::GoTo,
+        short: "tree",
     },
     crate::keys::COPY,
 ];

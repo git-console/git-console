@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt   <j/k> move  <esc> back  <?> help +7  <q> quit           threads not read "
+" ngt                                                           threads not read "
 " org/api-gateway#4812 · 3 commits · threads not read  Fix token refresh race in "
 "session middleware                                                              "
 " commits read 1m ago · for an older head: r reads them again                    "
@@ -25,4 +25,4 @@ expression: screen
 "                                                                                "
 "                                                                                "
 "                                                                                "
-"                                                                                "
+" j/k move · enter open · : command · esc back · q quit · ? all keys             "

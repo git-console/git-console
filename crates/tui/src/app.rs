@@ -25,7 +25,7 @@ use crate::components::status::{MESSAGE_MS, Message, Tone};
 use crate::components::text::{clean, fit, fit_middle, wrap};
 use crate::components::{Component, Ctx};
 use crate::event::AppEvent;
-use crate::keys::{self, Entry, HELP_ONLY, Key};
+use crate::keys::{self, Entry, Group, HELP_ONLY, Hint, Key};
 use crate::theme::Theme;
 
 /// Keys that work in every view (NEX-44). The index is the action in
@@ -36,18 +36,24 @@ const GLOBAL: &[Entry] = &[
         hint: "esc",
         label: "back",
         priority: 0,
+        group: Group::Navigate,
+        short: "back",
     },
     Entry {
         keys: &[Key::char('?')],
         hint: "?",
-        label: "help",
+        label: "all keys",
         priority: 0,
+        group: Group::GoTo,
+        short: "all keys",
     },
     Entry {
         keys: &[Key::char('q')],
         hint: "q",
         label: "quit",
         priority: 0,
+        group: Group::Navigate,
+        short: "quit",
     },
     // Raw mode turns Ctrl-C and Ctrl-Z into keys; they are ours to handle.
     Entry {
@@ -55,36 +61,48 @@ const GLOBAL: &[Entry] = &[
         hint: "ctrl-c",
         label: "quit, or cancel what you type",
         priority: HELP_ONLY,
+        group: Group::View,
+        short: "quit",
     },
     Entry {
         keys: &[Key::ctrl('z')],
         hint: "ctrl-z",
         label: "suspend (fg to return)",
         priority: HELP_ONLY,
+        group: Group::View,
+        short: "suspend",
     },
     Entry {
         keys: &[Key::char(':')],
         hint: ":",
         label: "command",
         priority: 1,
+        group: Group::GoTo,
+        short: "command",
     },
     Entry {
         keys: &[Key::char('[')],
         hint: "[",
         label: "back",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "back",
     },
     Entry {
         keys: &[Key::char(']')],
         hint: "]",
         label: "forward",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "forward",
     },
     Entry {
         keys: &[Key::char('-')],
         hint: "-",
         label: "last view",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "last view",
     },
     // Shift opens a view; lowercase acts on the chosen item (founder,
     // 2026-10-04, NEX-158).
@@ -93,12 +111,26 @@ const GLOBAL: &[Entry] = &[
         hint: "A",
         label: "activity",
         priority: 2,
+        group: Group::GoTo,
+        short: "activity",
     },
     Entry {
         keys: &[Key::char('L')],
         hint: "L",
         label: "landed",
         priority: 2,
+        group: Group::GoTo,
+        short: "landed",
+    },
+    // NEX-253: as k9s's Ctrl-E. Not Ctrl-H: legacy terminals send it as
+    // Backspace.
+    Entry {
+        keys: &[Key::ctrl('e')],
+        hint: "ctrl-e",
+        label: "small or large header",
+        priority: 9,
+        group: Group::View,
+        short: "header",
     },
 ];
 
@@ -158,6 +190,25 @@ const FORWARD: usize = 7;
 const LAST: usize = 8;
 const ACTIVITY: usize = 9;
 const LANDED: usize = 10;
+const HEADER: usize = 11;
+
+/// From this size the header is large: a context block and a grid of
+/// hints by group (NEX-253, k9s). Smaller, or after Ctrl-E, it is one
+/// line, and the hints go to a footer line.
+const LARGE_HEADER: (u16, u16) = (120, 35);
+/// The large header: its top line, a blank, the grid's heading and its
+/// rows, and a blank before the view.
+const GRID_ROWS: usize = 4;
+const LARGE_ROWS: u16 = 4 + GRID_ROWS as u16;
+/// The context block's width in the large header.
+const CONTEXT_W: usize = 30;
+/// A key and its label in the grid need this many cells; a column twice
+/// as wide holds two of them side by side.
+const GRID_SUB: usize = 20;
+
+/// A key in the large header's grid: its entry, how it is offered, and
+/// the label that fits its column (NEX-253).
+type GridKey = (&'static Entry, Hint, &'static str);
 
 /// A write on its way (NEX-37). One at a time; each step waits for the
 /// one before, so nothing is sent that the user did not confirm.
@@ -304,6 +355,12 @@ pub struct App {
     active_sent_ms: Option<i64>,
     /// The `?` overlay: a filter over every key that works now.
     help: Option<Filter>,
+    /// The user keeps the small header on large terminals (Ctrl-E,
+    /// NEX-253), saved per account.
+    small_header: bool,
+    /// The terminal's size at the last frame: Ctrl-E says when the large
+    /// header does not fit.
+    size: std::cell::Cell<(u16, u16)>,
     /// The `y` menu, while it is open.
     copy: Option<CopyMenu>,
     /// The row each popup the app owns last had chosen (NEX-246): the
@@ -411,6 +468,7 @@ impl Sent {
             | Command::Remember(_)
             | Command::HideDrafts(_)
             | Command::DiffWrap(_)
+            | Command::SmallHeader(_)
             | Command::Sort { .. }
             | Command::Looked { .. }
             | Command::SyncEvents
@@ -477,6 +535,8 @@ impl App {
             clipboard: None,
             links: crate::components::Links::default(),
             selection: std::cell::Cell::new(None),
+            small_header: false,
+            size: std::cell::Cell::new((0, 0)),
             cursor: ngt_core::config::Cursor::default(),
             alerts: std::collections::VecDeque::new(),
             drafts: HashMap::new(),
@@ -1554,7 +1614,8 @@ impl App {
         // While the user types (the bar, a dialog, a filter), printable keys
         // go to the input: a global letter key does nothing (NEX-73).
         // Esc belongs to the input then too (it clears or closes it).
-        if self.typing() && (has_letter(&GLOBAL[index]) || index == BACK) {
+        // Inputs and menus keep Ctrl-E too: "go to the end" (NEX-253).
+        if self.typing() && (has_letter(&GLOBAL[index]) || index == BACK || index == HEADER) {
             return false;
         }
         // The view runs this key itself now (Esc clears a feed's filter,
@@ -1605,6 +1666,22 @@ impl App {
                 Action::Consumed
             }
             SUSPEND => Action::Suspend,
+            HEADER => {
+                self.small_header = !self.small_header;
+                self.send(Command::SmallHeader(self.small_header));
+                let (w, h) = self.size.get();
+                let fits = w >= LARGE_HEADER.0 && h >= LARGE_HEADER.1;
+                self.say(Message::info(match (self.small_header, fits) {
+                    (true, true) => "small header; ctrl-e brings back the large one".to_owned(),
+                    (true, false) => "small header kept on large terminals too".to_owned(),
+                    (false, true) => "large header".to_owned(),
+                    (false, false) => format!(
+                        "the large header shows from {}x{}; this terminal is {w}x{h}",
+                        LARGE_HEADER.0, LARGE_HEADER.1
+                    ),
+                }));
+                Action::Consumed
+            }
             _ => Action::Quit,
         }
     }
@@ -1892,6 +1969,7 @@ impl App {
                     (Command::Focus(_), Command::Focus(_))
                         | (Command::HideDrafts(_), Command::HideDrafts(_))
                         | (Command::DiffWrap(_), Command::DiffWrap(_))
+                        | (Command::SmallHeader(_), Command::SmallHeader(_))
                         | (Command::Show(_), Command::Show(_))
                 )
                 && !matches!(
@@ -2211,7 +2289,10 @@ impl App {
             }
             Update::History(lines) => self.history.clone_from(lines),
             Update::Values(values) => self.values = values.clone(),
-            Update::Prefs(prefs) => self.prefs = Some(prefs.clone()),
+            Update::Prefs(prefs) => {
+                self.small_header = prefs.small_header;
+                self.prefs = Some(prefs.clone());
+            }
             // What `o` did (NEX-70): the view on top asked.
             // Never over a failure: why a read failed matters more. The
             // line after quit still says it (NEX-191).
@@ -2302,8 +2383,22 @@ impl App {
     }
 
     pub fn render(&self, frame: &mut Frame) {
-        let [header, body] =
-            Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(frame.area());
+        let area = frame.area();
+        self.size.set((area.width, area.height));
+        let large = self.large_header(area);
+        let (header, body, below) = if large {
+            let [header, body] =
+                Layout::vertical([Constraint::Length(LARGE_ROWS), Constraint::Fill(1)]).areas(area);
+            (header, body, None)
+        } else {
+            let [header, body, footer] = Layout::vertical([
+                Constraint::Length(1),
+                Constraint::Fill(1),
+                Constraint::Length(1),
+            ])
+            .areas(area);
+            (header, body, Some(footer))
+        };
         self.links.take();
         self.selection.set(None);
         let ctx = Ctx {
@@ -2319,7 +2414,14 @@ impl App {
         };
         // Messages and freshness are in the header (NEX-157): a message
         // never moves the view's rows.
-        self.render_header(frame, header, &ctx);
+        let hints = self.hints();
+        let [top_line, grid] =
+            Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(header);
+        self.render_header(frame, top_line, &ctx, large);
+        match below {
+            Some(footer) => self.render_footer(frame, footer, &hints),
+            None => self.render_grid(frame, grid, &hints),
+        }
         self.top().render(frame, body, &ctx);
         self.top().render_over(frame, body, &ctx);
         // An overlay covers the view's refs: no links under it.
@@ -2327,6 +2429,8 @@ impl App {
             self.links.take();
         }
         if let Some(bar) = &self.bar {
+            // The bar takes the footer's line: it shows its own keys.
+            let body = below.map_or(body, |footer| body.union(footer));
             let chosen = self.bar_chosen();
             let ctx = Context {
                 aliases: &self.aliases,
@@ -2781,51 +2885,38 @@ impl App {
         help.render(frame, area, t, &look, lines);
     }
 
-    /// The title and the keys that work now (k9s pattern), from the key
-    /// tables. It never wraps: the view's keys (and `:`) give way first,
-    /// from the lowest priority; `back`, `help` and `quit` always stay.
-    /// The header line (NEX-55, NEX-231). The main keys (priority 1) get
-    /// the room first, then the breadcrumb, then the other keys: where
-    /// the user is matters more than a minor key (founder, 2026-10-24).
-    /// Below `WIDE_HEADER` the account moves to the status line and the
-    /// breadcrumb shrinks to its last part, or goes where the view shows
-    /// its own ref. Hidden keys are counted on the help hint.
+    /// The header is large on large terminals unless the user keeps it
+    /// small (NEX-253).
+    fn large_header(&self, area: Rect) -> bool {
+        !self.small_header && area.width >= LARGE_HEADER.0 && area.height >= LARGE_HEADER.1
+    }
+
+    /// The header's top line (NEX-55, NEX-157, NEX-253): `ngt`, the
+    /// account when wide, where the user is, and at the right end the
+    /// view's freshness. The keys are in the grid or the footer.
     ///
-    /// NEX-157 (lazygit's bottom line: status, options, information): the
-    /// view's freshness sits at the right end, in a room of fixed width
-    /// for its usual words, so a change between them never moves a key.
-    /// A message takes the room of the keys and the free cells after
-    /// them; the freshness stays where it is, and so does the breadcrumb
-    /// unless the message needs its room.
-    fn render_header(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
-        // The bar and the write dialogs take every key and show their own
-        // (enter runs, esc closes): the header offers no view key then.
-        let overlay = self.bar.is_some() || self.dialog_open() || self.copy.is_some();
-        let fixed: Vec<&Entry> = GLOBAL
-            .iter()
-            .enumerate()
-            .filter(|(i, e)| e.priority == 0 && self.global_available(*i) && !overlay)
-            .map(|(_, e)| e)
-            .collect();
+    /// The freshness sits in a room of fixed width for its usual words, so
+    /// a change between them never moves the breadcrumb (NEX-231). A
+    /// message takes the breadcrumb's room until the next key; a long one
+    /// takes all of it.
+    fn render_header(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>, large: bool) {
         let wide = area.width >= WIDE_HEADER;
         let top = self.top();
         let width = usize::from(area.width);
 
-        let mut spans = vec![Span::styled(" ngt ", self.theme.title)];
-        // After an account switch the header always says so.
+        let mut spans = vec![Span::styled(" ngt ", self.theme.accent)];
+        // After an account switch the header always says so. The large
+        // header has it in its context block.
         if let Some(account) = &self.account
-            && (wide || self.previous_account.is_some())
+            && ((wide && !large) || self.previous_account.is_some())
         {
-            spans.push(Span::raw(format!("· {account} ")));
+            spans.push(Span::styled(format!("· {account} "), self.theme.muted));
             if let Some(previous) = &self.previous_account {
                 spans.push(Span::styled(format!("(was {previous}) "), self.theme.warn));
             }
         }
-        let cells = |e: &&Entry| 2 + e.hint.chars().count() + 3 + e.label.chars().count();
-        // The freshness room: by state, never by width, so changing words
-        // never move a key (NEX-231). A failure line is the one in
-        // `alert` (`status::Fresh`). The title and back, help and quit
-        // come first; a terminal too small for both shows no freshness.
+        // The freshness room: by state, never by width (NEX-231). A
+        // failure line is the one in `alert` (`status::Fresh`).
         let line = top.status(ctx);
         let failed = line.spans.iter().any(|s| s.style == self.theme.alert);
         let want = match (wide, failed) {
@@ -2833,21 +2924,15 @@ impl App {
             (true, false) => STATUS_USUAL,
             (true, true) => STATUS_WIDE,
         };
-        let reserve = want.min(
-            width
-                .saturating_sub(spans.iter().map(|s| s.width()).sum::<usize>())
-                .saturating_sub(fixed.iter().map(cells).sum::<usize>()),
-        );
+        let used = spans.iter().map(|s| s.width()).sum::<usize>();
+        let reserve = want.min(width.saturating_sub(used));
         let status = if reserve < STATUS_MIN {
             Line::default()
         } else {
             crate::components::status::fit_line(line, reserve - 1, self.theme.icons.ellipsis)
         };
         let reserve = if status.width() == 0 { 0 } else { reserve };
-        let mut room = width
-            .saturating_sub(spans.iter().map(|s| s.width()).sum::<usize>())
-            .saturating_sub(reserve)
-            .saturating_sub(fixed.iter().map(cells).sum::<usize>());
+        let room = width.saturating_sub(used).saturating_sub(reserve);
         // Where the user is, once a view is open on top of the list. A
         // top-level view starts the breadcrumb: it does not depend on the
         // list's section (NEX-158).
@@ -2866,121 +2951,34 @@ impl App {
         } else {
             last_crumb.clone()
         };
-        // The view's keys, then global ones that may give way (`:`).
-        // While the user types, letter keys go to the input: not offered.
-        let typing = self.typing();
-        let mut own: Vec<&Entry> = top
-            .keymap()
-            .iter()
-            .enumerate()
-            .filter(|(i, e)| {
-                e.priority != HELP_ONLY
-                    && keys::available(top, *i)
-                    && !(typing && has_letter(e))
-                    && !overlay
-            })
-            .map(|(_, e)| e)
-            .chain(
-                GLOBAL
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, e)| {
-                        e.priority != 0
-                            && e.priority != HELP_ONLY
-                            && self.global_available(*i)
-                            && !self.opens_the_top(*i)
-                    })
-                    .map(|(_, e)| e),
-            )
-            .collect();
-        own.sort_by_key(|e| e.priority);
-        // The main keys come before the breadcrumb; the others after it.
-        let mut minor = own.split_off(own.partition_point(|e| e.priority <= 1));
-        let mut hidden = 0usize;
-        // " +N" on the help hint takes room too, as wide as N is.
-        let count = |n: usize| if n > 0 { format!(" +{n}").len() } else { 0 };
-        let keys_w = |keys: &[&Entry]| keys.iter().map(cells).sum::<usize>();
-        // Until the minor keys are placed, their count is kept free as if
-        // none of them fit.
-        while !own.is_empty() && keys_w(&own) + count(hidden + minor.len()) > room {
-            own.pop();
-            hidden += 1;
-        }
-        room = room.saturating_sub(keys_w(&own));
-        // The breadcrumb gets what the main keys left, cut in the middle.
-        let mut crumb_span = None;
-        if let Some(c) = crumb {
-            let free = room.saturating_sub(count(hidden + minor.len()));
-            let text = fit_middle(&c, free.saturating_sub(3), self.theme.icons.ellipsis);
-            // A crumb cut to a letter or two tells nothing: leave it out.
+        // The breadcrumb, cut in the middle to `free`; one cut to a letter
+        // or two tells nothing and is left out. Narrow, the crumb is one
+        // short part: whole, or not at all.
+        let crumb_in = |c: &str, free: usize| {
+            let text = fit_middle(c, free.saturating_sub(3), self.theme.icons.ellipsis);
             let kept = text
                 .chars()
                 .count()
                 .saturating_sub(if text == c { 0 } else { 1 });
-            // Narrow, the crumb is one short part: whole, or not at all
-            // (NEX-157: the freshness room leaves less for it).
-            if text == c || (wide && kept >= 3) {
-                let span = Span::styled(format!("· {text} "), self.theme.title);
-                room = room.saturating_sub(span.width());
-                crumb_span = Some(span);
-            }
-        }
-        // The other keys get what is left.
-        while !minor.is_empty() && keys_w(&minor) + count(hidden) > room {
-            minor.pop();
-            hidden += 1;
-        }
-        own.append(&mut minor);
-        // With no view key left, the count gives way before `q quit` does.
-        let hidden = if own.is_empty() && count(hidden) > room {
-            0
-        } else {
-            hidden
+            (text == c || (wide && kept >= 3))
+                .then(|| Span::styled(format!("· {text} "), self.theme.title))
         };
         match self.message() {
-            // The message takes the keys' room and the free cells up to
-            // the freshness line. A message too long for the rest gets
-            // the breadcrumb's room too: first all but its last part,
-            // then all of it, until the next key (NEX-231; wide only). A
-            // failure the user cannot read is a silent failure.
             Some(m) => {
-                let used = spans.iter().map(|s| s.width()).sum::<usize>();
-                let free = width
-                    .saturating_sub(used)
-                    .saturating_sub(status.width() + 1 + 2);
                 let need = m.span(ctx, width).width();
-                // Only a crumb the keys left room for gives way: a short
-                // message never brings one that was not there.
-                let last = last_crumb.filter(|_| crumb_span.is_some()).map(|c| {
-                    let c = fit_middle(&c, width, self.theme.icons.ellipsis);
-                    Span::styled(format!("· {c} "), self.theme.title)
-                });
-                // Narrow, the crumb is one short part already: it stays.
-                let crumb = if wide {
-                    [crumb_span, last]
-                        .into_iter()
-                        .flatten()
-                        .find(|c| c.width() + need <= free)
-                } else {
-                    crumb_span
-                };
-                let free = free.saturating_sub(crumb.as_ref().map_or(0, Span::width));
+                // The whole breadcrumb, its last part, or none: the first
+                // that leaves the message its room (NEX-231; wide only).
+                let crumb = [crumb.as_deref(), last_crumb.as_deref().filter(|_| wide)]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|c| crumb_in(c, room))
+                    .find(|c| c.width() + need < room);
+                let free = room.saturating_sub(crumb.as_ref().map_or(0, Span::width) + 1);
                 spans.extend(crumb);
                 spans.push(Span::raw(" "));
                 spans.push(m.span(ctx, free));
             }
-            None => {
-                spans.extend(crumb_span);
-                for e in own.into_iter().chain(fixed) {
-                    spans.push(Span::raw("  "));
-                    spans.push(Span::styled(format!("<{}>", e.hint), self.theme.key));
-                    let label = match (e.hint, hidden) {
-                        ("?", n) if n > 0 => format!(" {} +{n}", e.label),
-                        _ => format!(" {}", e.label),
-                    };
-                    spans.push(Span::styled(label, self.theme.muted));
-                }
-            }
+            None => spans.extend(crumb.as_deref().and_then(|c| crumb_in(c, room))),
         }
         frame.render_widget(Line::from(spans), area);
         // Right-aligned, one cell from the edge.
@@ -2994,6 +2992,194 @@ impl App {
             frame.render_widget(Clear, at);
             frame.render_widget(status, at);
         }
+    }
+
+    /// The keys the header offers now (NEX-253), in order: the view's
+    /// mode keys (priority 0: clear a filter, leave an input), then the
+    /// other keys by priority, then back, quit and help: those always
+    /// show (NEX-44, NEX-73), help last.
+    /// The bar, a write dialog, the copy menu and the help show their own
+    /// keys: then none. While the user types, letter keys go to the input: not
+    /// offered.
+    fn hints(&self) -> Vec<(&'static Entry, Hint)> {
+        if self.bar.is_some() || self.dialog_open() || self.copy.is_some() || self.help.is_some() {
+            return Vec::new();
+        }
+        let top = self.top();
+        let typing = self.typing();
+        let mut mode = Vec::new();
+        let mut main = Vec::new();
+        for (i, e) in top.keymap().iter().enumerate() {
+            if e.priority == HELP_ONLY || !keys::available(top, i) || (typing && has_letter(e)) {
+                continue;
+            }
+            if e.priority == 0 {
+                mode.push((e, Hint::Mode));
+            } else {
+                main.push((e, Hint::Plain));
+            }
+        }
+        let mut pinned = Vec::new();
+        for (i, e) in GLOBAL.iter().enumerate() {
+            if e.priority == HELP_ONLY || !self.global_available(i) || self.opens_the_top(i) {
+                continue;
+            }
+            if e.priority == 0 {
+                pinned.push((e, Hint::Pinned));
+            } else {
+                main.push((e, Hint::Plain));
+            }
+        }
+        main.sort_by_key(|(e, _)| e.priority);
+        // Back, quit, then help: help ends the line.
+        pinned.sort_by_key(|(e, _)| e.hint == GLOBAL[HELP].hint);
+        mode.into_iter().chain(main).chain(pinned).collect()
+    }
+
+    /// The footer of the small header (NEX-253): whole hints joined by
+    /// `·` (Codex, Zellij). Never a cut hint; the help key always shows.
+    fn render_footer(&self, frame: &mut Frame, area: Rect, hints: &[(&'static Entry, Hint)]) {
+        let t = &self.theme;
+        let room = usize::from(area.width).saturating_sub(2);
+        let mut spans = vec![Span::raw(" ")];
+        for (n, (i, short)) in keys::fit(hints, room).into_iter().enumerate() {
+            let (e, hint) = hints[i];
+            if n > 0 {
+                spans.push(Span::styled(" · ", t.faint));
+            }
+            let key = if hint == Hint::Mode { t.accent } else { t.key };
+            spans.push(Span::styled(e.hint, key));
+            let label = if short { e.short } else { e.label };
+            spans.push(Span::styled(format!(" {label}"), t.muted));
+        }
+        frame.render_widget(Line::from(spans), area);
+    }
+
+    /// The large header's grid (NEX-253, k9s): a context block, then one
+    /// column per group of keys (navigate, act, view, go to), each with
+    /// up to `GRID_ROWS` keys by priority. The help key always shows.
+    /// A key whose label does not fit its column takes its short label,
+    /// or is left out: never cut.
+    fn render_grid(&self, frame: &mut Frame, area: Rect, hints: &[(&'static Entry, Hint)]) {
+        let t = &self.theme;
+        let width = usize::from(area.width);
+        let ctx_w = CONTEXT_W.min(width / 4);
+        let col = width.saturating_sub(2 + ctx_w) / Group::ALL.len();
+        let mut context: Vec<(&str, String)> = Vec::new();
+        if let Some(account) = &self.account {
+            context.push(("account", account.clone()));
+        }
+        context.extend(self.top().facts());
+        context.truncate(GRID_ROWS);
+        // A wide column holds two sub-columns of keys: twice the keys.
+        let subs = if col >= 2 * GRID_SUB { 2 } else { 1 };
+        let sub = col / subs;
+        // Each column: up to `GRID_ROWS` keys per sub-column, the pinned
+        // keys first to keep their place, the others by priority; a key
+        // whose labels do not fit gives its row to the next one. Then
+        // the key width of the keys shown, and each one's label.
+        let columns: Vec<Vec<(usize, Vec<GridKey>)>> = Group::ALL
+            .iter()
+            .map(|g| {
+                let keys: Vec<_> = hints
+                    .iter()
+                    .copied()
+                    .filter(|(e, _)| e.group == *g)
+                    .collect();
+                // The key, a space, the label, and two cells before the
+                // next column.
+                let label = |e: &Entry, key_w: usize| {
+                    [e.label, e.short]
+                        .into_iter()
+                        .find(|l| l.chars().count() + key_w + 3 <= sub)
+                };
+                let widest = keys
+                    .iter()
+                    .map(|(e, _)| e.hint.chars().count())
+                    .max()
+                    .unwrap_or(0);
+                let slots = GRID_ROWS * subs;
+                let pinned = keys.iter().filter(|(_, h)| *h == Hint::Pinned).count();
+                let mut others = slots.saturating_sub(pinned);
+                let shown: Vec<_> = keys
+                    .into_iter()
+                    .filter(|(e, _)| label(e, widest).is_some())
+                    .filter(|(_, h)| {
+                        *h == Hint::Pinned
+                            || (others > 0 && {
+                                others -= 1;
+                                true
+                            })
+                    })
+                    .take(slots)
+                    .collect();
+                shown
+                    .chunks(GRID_ROWS)
+                    .map(|part| {
+                        let key_w = part
+                            .iter()
+                            .map(|(e, _)| e.hint.chars().count())
+                            .max()
+                            .unwrap_or(0);
+                        let keys = part
+                            .iter()
+                            .filter_map(|&(e, h)| label(e, key_w).map(|l| (e, h, l)))
+                            .collect();
+                        (key_w, keys)
+                    })
+                    .collect()
+            })
+            .collect();
+        let pad = |text: &str, w: usize| format!("{text:<w$}");
+        let mut lines = vec![Line::default()];
+        let mut heading = vec![Span::raw("  ")];
+        heading.push(Span::styled(
+            pad(if context.is_empty() { "" } else { "CONTEXT" }, ctx_w),
+            t.faint,
+        ));
+        // No group names over empty columns (an overlay shows its keys).
+        if !hints.is_empty() {
+            for g in Group::ALL {
+                heading.push(Span::styled(pad(g.name(), col), t.faint));
+            }
+        }
+        lines.push(Line::from(heading));
+        for row in 0..GRID_ROWS {
+            let mut spans = vec![Span::raw("  ")];
+            match context.get(row) {
+                Some((label, value)) => {
+                    let value_w = ctx_w.saturating_sub(10);
+                    let value = fit_middle(value, value_w, t.icons.ellipsis);
+                    spans.push(Span::styled(pad(label, 9), t.muted));
+                    spans.push(Span::styled(pad(&value, ctx_w.saturating_sub(9)), t.title));
+                }
+                None => spans.push(Span::raw(pad("", ctx_w))),
+            }
+            for parts in &columns {
+                for n in 0..subs {
+                    match parts
+                        .get(n)
+                        .and_then(|(w, keys)| keys.get(row).map(|k| (*w, k)))
+                    {
+                        Some((key_w, &(e, hint, label))) => {
+                            spans.push(Span::styled(
+                                pad(e.hint, key_w + 1),
+                                if hint == Hint::Mode { t.accent } else { t.key },
+                            ));
+                            spans.push(Span::styled(
+                                pad(label, sub.saturating_sub(key_w + 1)),
+                                t.muted,
+                            ));
+                        }
+                        None => spans.push(Span::raw(pad("", sub))),
+                    }
+                }
+                // The cells a split column leaves.
+                spans.push(Span::raw(pad("", col - sub * subs)));
+            }
+            lines.push(Line::from(spans));
+        }
+        frame.render_widget(Paragraph::new(lines), area);
     }
 
     fn top(&self) -> &dyn Component {
@@ -3581,6 +3767,28 @@ mod tests {
                     keys::find(view.keymap(), &key).filter(|i| keys::available(&*view, *i));
                 let did = !matches!(view.handle_key(key), Action::None);
                 assert_eq!(did, listed.is_some(), "{name}: {key:?}");
+            }
+        }
+    }
+
+    /// NEX-253: every key the header can offer has a short label that is
+    /// no longer than its label and fits a narrow grid column.
+    #[test]
+    fn every_hint_has_a_short_label() {
+        let entries = views()
+            .into_iter()
+            .flat_map(|(_, make)| make().keymap().to_vec())
+            .chain(GLOBAL.iter().copied())
+            .chain([keys::COPY]);
+        for e in entries {
+            let (label, short) = (e.label.chars().count(), e.short.chars().count());
+            assert!(short > 0 && short <= label, "{}: {:?}", e.hint, e.short);
+            assert!(short <= 14, "{}: {:?}", e.hint, e.short);
+        }
+        // A fact's label fits the context block's label room.
+        for (name, make) in views() {
+            for (label, _) in make().facts() {
+                assert!(label.chars().count() <= 8, "{name}: {label}");
             }
         }
     }

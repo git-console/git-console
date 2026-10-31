@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "shown(IconSet::Ascii).screen(80, 24)"
 ---
-" ngt   <j/k> move  <esc> back  <?> help +6  <q> quit             synced 20m ago "
+" ngt · path src/session/refresh.rs                               synced 20m ago "
 " org/api-gateway src/session/refresh.rs                                         "
 " a file on main · renames are not followed                                      "
 "                                                                                "
@@ -25,4 +25,4 @@ expression: "shown(IconSet::Ascii).screen(80, 24)"
 "     mkoenig             wrote #31 2h ago                                       "
 "     sam                 reviewed #31 approved 3h ago, #32 approved 1d ago, #33~"
 "     lena-s              wrote #32 1d ago, #34 9d ago                           "
-"     dependabot (bot)    wrote #33 3d ago                                       "
+" j/k move · enter open · : command · r sync · esc back · q quit · ? all keys    "

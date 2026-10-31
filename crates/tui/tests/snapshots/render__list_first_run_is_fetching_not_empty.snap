@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "Harness::new(IconSet::Unicode).screen(80, 12)"
 ---
-" ngt   <enter> open  <:> command  <?> help +9  <q> quit            not read yet "
+" ngt                                                               not read yet "
 " [1 Needs my review]  2  3  4  ── sort: updated ▾ ──────────────────────────────"
 "                                                                                "
 "   Fetching from github.com⋯                                                    "
@@ -12,5 +12,5 @@ expression: "Harness::new(IconSet::Unicode).screen(80, 12)"
 "                                                                                "
 "                                                                                "
 "                                                                                "
-"                                                                                "
 "                                                              torben@github.com "
+" enter open · : command · j/k move · / filter · q quit · ? all keys             "

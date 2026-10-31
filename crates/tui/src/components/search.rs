@@ -25,7 +25,7 @@ use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::ago;
-use crate::keys::{Entry, HELP_ONLY, Key};
+use crate::keys::{Entry, Group, HELP_ONLY, Key};
 
 pub const NAME: &str = "Search";
 
@@ -40,18 +40,24 @@ const KEYS: &[Entry] = &[
         hint: "j/k",
         label: "move",
         priority: 1,
+        group: Group::Navigate,
+        short: "move",
     },
     Entry {
         keys: &[Key::plain(KeyCode::Enter)],
         hint: "enter",
         label: "open",
         priority: 1,
+        group: Group::Navigate,
+        short: "open",
     },
     Entry {
         keys: &[Key::char('/')],
         hint: "/",
         label: "change the search",
         priority: 2,
+        group: Group::View,
+        short: "search",
     },
     Entry {
         keys: &[
@@ -63,6 +69,8 @@ const KEYS: &[Entry] = &[
         hint: "g/G",
         label: "first/last",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "ends",
     },
     Entry {
         keys: &[
@@ -73,12 +81,16 @@ const KEYS: &[Entry] = &[
         hint: "pgdn/pgup",
         label: "page",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "page",
     },
     Entry {
         keys: &[Key::char('o')],
         hint: "o",
         label: "open in browser",
         priority: 3,
+        group: Group::Act,
+        short: "browser",
     },
     // NEX-231: while the input has the keys, the header says how to
     // leave it. The input takes Esc itself; then Esc goes back.
@@ -87,6 +99,8 @@ const KEYS: &[Entry] = &[
         hint: "esc",
         label: "leave the input",
         priority: 0,
+        group: Group::Navigate,
+        short: "leave",
     },
     crate::keys::COPY,
 ];

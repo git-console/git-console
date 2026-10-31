@@ -32,7 +32,7 @@ use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::{age, ago};
-use crate::keys::{self, Entry, HELP_ONLY, Key};
+use crate::keys::{self, Entry, Group, HELP_ONLY, Key};
 
 /// Data older than two missed polls is marked stale (founder, 2026-09-24).
 pub const STALE_AFTER_MS: i64 = 2 * schedule::FOCUSED.as_millis() as i64;
@@ -44,6 +44,8 @@ const KEYS: &[Entry] = &[
         hint: "enter",
         label: "open",
         priority: 1,
+        group: Group::Navigate,
+        short: "open",
     },
     Entry {
         keys: &[
@@ -55,6 +57,8 @@ const KEYS: &[Entry] = &[
         hint: "j/k",
         label: "move",
         priority: 2,
+        group: Group::Navigate,
+        short: "move",
     },
     Entry {
         keys: &[
@@ -66,6 +70,8 @@ const KEYS: &[Entry] = &[
         hint: "g/G",
         label: "first/last",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "ends",
     },
     // NEX-231: Ctrl-D stays the drafts switch here (founder, 2026-10-24).
     Entry {
@@ -77,24 +83,32 @@ const KEYS: &[Entry] = &[
         hint: "pgdn/pgup",
         label: "page",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "page",
     },
     Entry {
         keys: &[Key::char('r')],
         hint: "r",
         label: "sync",
         priority: 3,
+        group: Group::View,
+        short: "sync",
     },
     Entry {
         keys: &[Key::char('/')],
         hint: "/",
         label: "filter",
         priority: 2,
+        group: Group::View,
+        short: "filter",
     },
     Entry {
         keys: &[Key::plain(KeyCode::Esc)],
         hint: "esc",
         label: "clear filter",
         priority: 0,
+        group: Group::Navigate,
+        short: "clear filter",
     },
     Entry {
         keys: &[
@@ -113,24 +127,32 @@ const KEYS: &[Entry] = &[
         hint: "tab/1-9",
         label: "section",
         priority: 4,
+        group: Group::Navigate,
+        short: "section",
     },
     Entry {
         keys: &[Key::char('o')],
         hint: "o",
         label: "open in browser",
         priority: 5,
+        group: Group::Act,
+        short: "browser",
     },
     Entry {
         keys: &[Key::char('C')],
         hint: "C",
         label: "checks",
         priority: 4,
+        group: Group::GoTo,
+        short: "checks",
     },
     Entry {
         keys: &[Key::char('d')],
         hint: "d",
         label: "diff",
         priority: 4,
+        group: Group::GoTo,
+        short: "diff",
     },
     // Shift opens a view (NEX-158): the open PRs that change the same
     // files (NEX-173).
@@ -139,6 +161,8 @@ const KEYS: &[Entry] = &[
         hint: "O",
         label: "overlap",
         priority: 5,
+        group: Group::GoTo,
+        short: "overlap",
     },
     crate::keys::COPY,
     // Ctrl switches (founder, 2026-10-05, NEX-159), as in k9s: lowercase
@@ -148,6 +172,8 @@ const KEYS: &[Entry] = &[
         hint: "ctrl-d",
         label: "hide/show drafts",
         priority: 5,
+        group: Group::View,
+        short: "drafts",
     },
     // Lowercase acts on the list's filter and order (NEX-159).
     Entry {
@@ -155,12 +181,16 @@ const KEYS: &[Entry] = &[
         hint: "f",
         label: "filter by repo, org, author, label",
         priority: 5,
+        group: Group::View,
+        short: "values",
     },
     Entry {
         keys: &[Key::char('s')],
         hint: "s",
         label: "sort",
         priority: 5,
+        group: Group::View,
+        short: "sort",
     },
     // NEX-167: opens the PR and its merge dialog; nothing is sent
     // without `y`.
@@ -169,6 +199,8 @@ const KEYS: &[Entry] = &[
         hint: "m",
         label: "merge, when ready",
         priority: HELP_ONLY,
+        group: Group::Act,
+        short: "merge",
     },
 ];
 
@@ -1075,6 +1107,33 @@ impl Component for PrListView {
 
     fn crumb(&self) -> Option<String> {
         Some(self.sections[self.active].title.clone())
+    }
+
+    /// NEX-253: how many PRs show of how many, the order, and the filter,
+    /// from what the list holds. Before the first read the count is not
+    /// known: no count.
+    fn facts(&self) -> Vec<(&'static str, String)> {
+        let mut facts = Vec::new();
+        if self.view.is_some() {
+            let total = self.prs().len();
+            let shown = self.shown.len();
+            facts.push((
+                "showing",
+                if shown == total {
+                    format!("{total} PRs")
+                } else {
+                    format!("{shown} of {total} PRs")
+                },
+            ));
+        }
+        facts.push(("sort", self.order.by.first(self.order.reverse).to_owned()));
+        let filter = self
+            .filter
+            .as_ref()
+            .map(|f| f.text().trim().to_owned())
+            .filter(|t| !t.is_empty());
+        facts.push(("filter", filter.unwrap_or_else(|| "none".to_owned())));
+        facts
     }
 
     /// The root list is never pushed; the app asks this when the session

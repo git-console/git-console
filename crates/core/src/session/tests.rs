@@ -3520,6 +3520,8 @@ async fn the_draft_switch_survives_a_restart() {
         kinds(&run.seen)
     );
     run.send(Command::HideDrafts(true)).await;
+    // NEX-253: the header's size is saved too.
+    run.send(Command::SmallHeader(true)).await;
     // NEX-159: each section's order is saved too.
     let size = crate::sort::Order {
         by: crate::sort::By::Size,
@@ -3537,6 +3539,7 @@ async fn the_draft_switch_survives_a_restart() {
 
     let mut want = Prefs {
         hide_drafts: true,
+        small_header: true,
         ..Prefs::default()
     };
     want.set_sort("is:pr is:open", size);

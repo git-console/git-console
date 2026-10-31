@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "with_old_facts().screen(80, 24)"
 ---
-" ngt · next   <j/k> move  <esc> back  <?> help +9  <q> quit       synced 3m ago "
+" ngt · next                                                       synced 3m ago "
 " [1 Waiting on me (6)]  2 Snoozed (1) · 2 not known · 2 with old facts          "
 "                                                                                "
 " review requested · re-r⋯  org/api-gateway#4812  [new activity] Fix t⋯  12m ago "
@@ -25,4 +25,4 @@ expression: "with_old_facts().screen(80, 24)"
 "                                                                                "
 "                                                                                "
 "                                                                                "
-"                                                                                "
+" j/k move · enter open · : command · z snooze · esc back · q quit · ? all keys  "

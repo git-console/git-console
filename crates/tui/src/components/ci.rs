@@ -23,7 +23,7 @@ use super::text::{clean, fit, right, width, wrap_line};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
-use crate::keys::{Entry, HELP_ONLY, Key};
+use crate::keys::{Entry, Group, HELP_ONLY, Key};
 
 pub const NAME: &str = "CI";
 
@@ -38,12 +38,16 @@ const KEYS: &[Entry] = &[
         hint: "j/k",
         label: "move",
         priority: 1,
+        group: Group::Navigate,
+        short: "move",
     },
     Entry {
         keys: &[Key::char('l'), Key::plain(KeyCode::Enter)],
         hint: "l",
         label: "log",
         priority: 1,
+        group: Group::GoTo,
+        short: "log",
     },
     Entry {
         keys: &[
@@ -54,6 +58,8 @@ const KEYS: &[Entry] = &[
         hint: "pgdn/pgup",
         label: "page",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "page",
     },
     Entry {
         keys: &[
@@ -65,24 +71,32 @@ const KEYS: &[Entry] = &[
         hint: "g/G",
         label: "first/last",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "ends",
     },
     Entry {
         keys: &[Key::char('r')],
         hint: "r",
         label: "sync",
         priority: 2,
+        group: Group::View,
+        short: "sync",
     },
     Entry {
         keys: &[Key::char('o')],
         hint: "o",
         label: "open in browser",
         priority: 3,
+        group: Group::Act,
+        short: "browser",
     },
     Entry {
         keys: &[Key::char('R')],
         hint: "R",
         label: "re-run failed jobs",
         priority: 2,
+        group: Group::Act,
+        short: "re-run",
     },
     crate::keys::COPY,
 ];

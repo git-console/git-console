@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt   <j/k> scroll  <esc> back  <?> help +5  <q> quit        checks ran 2m ago "
+" ngt · doctor                                                 checks ran 2m ago "
 " :doctor --online                                                               "
 " y copies the report. It holds your login and local paths, never a token.       "
 " Cost: --online, one GraphQL call per token; --verify, about 3 points.          "
@@ -25,4 +25,4 @@ expression: screen
 "     Needs my review  data from 5m ago                                          "
 "     My PRs           data from 12m ago; the last sync failed (network) 1m ago  "
 "     Failing checks   data from 19m ago                                         "
-"     Involved         not synced yet                                            "
+" j/k scroll · r run · : command · y copy · esc back · q quit · ? all keys       "

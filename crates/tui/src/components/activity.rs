@@ -27,7 +27,7 @@ use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::ago;
-use crate::keys::{Entry, HELP_ONLY, Key};
+use crate::keys::{Entry, Group, HELP_ONLY, Key};
 
 const KEYS: &[Entry] = &[
     Entry {
@@ -40,6 +40,8 @@ const KEYS: &[Entry] = &[
         hint: "j/k",
         label: "move",
         priority: 1,
+        group: Group::Navigate,
+        short: "move",
     },
     // NEX-231: as in landed, Enter opens the event's PR.
     Entry {
@@ -47,6 +49,8 @@ const KEYS: &[Entry] = &[
         hint: "enter",
         label: "open PR",
         priority: 1,
+        group: Group::Navigate,
+        short: "open PR",
     },
     Entry {
         keys: &[
@@ -57,6 +61,8 @@ const KEYS: &[Entry] = &[
         hint: "pgdn/pgup",
         label: "page",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "page",
     },
     Entry {
         keys: &[
@@ -68,18 +74,24 @@ const KEYS: &[Entry] = &[
         hint: "g/G",
         label: "newest/oldest",
         priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "ends",
     },
     Entry {
         keys: &[Key::char('r')],
         hint: "r",
         label: "sync",
         priority: 2,
+        group: Group::View,
+        short: "sync",
     },
     Entry {
         keys: &[Key::char('o')],
         hint: "o",
         label: "open in browser",
         priority: 3,
+        group: Group::Act,
+        short: "browser",
     },
     // NEX-159: the list's `/`, with the feed's own fields.
     Entry {
@@ -87,24 +99,32 @@ const KEYS: &[Entry] = &[
         hint: "/",
         label: "filter",
         priority: HELP_ONLY,
+        group: Group::View,
+        short: "filter",
     },
     Entry {
         keys: &[Key::plain(KeyCode::Esc)],
         hint: "esc",
         label: "clear filter",
         priority: 0,
+        group: Group::Navigate,
+        short: "clear filter",
     },
     Entry {
         keys: &[Key::char('f')],
         hint: "f",
         label: "filter by value",
         priority: 3,
+        group: Group::View,
+        short: "values",
     },
     Entry {
         keys: &[Key::char('m')],
         hint: "m",
         label: "older",
         priority: 2,
+        group: Group::View,
+        short: "older",
     },
     crate::keys::COPY,
 ];

@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "with_log(IconSet::Ascii, job_log(0)).screen(80, 24)"
 ---
-" ngt   <j/k> scroll  <esc> back  <?> help +8  <q> quit             job finished "
+" ngt · log test (linux)                                            job finished "
 " test (linux) org/api-gateway#4812 · CI                                         "
 " 29 lines · error 1 of 3                                                        "
 "                                                                                "
@@ -25,4 +25,4 @@ expression: "with_log(IconSet::Ascii, job_log(0)).screen(80, 24)"
 "      goroutine 4 [running]:                                                    "
 "      goroutine 5 [running]:                                                    "
 "x Process completed with exit code 1.                                           "
-"> Post job cleanup.                                                             "
+" j/k scroll · n/N errors · : command · t times · esc back · q quit · ? all keys "

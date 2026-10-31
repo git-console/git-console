@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "shown(IconSet::Ascii).screen(80, 24)"
 ---
-" ngt   <j/k> move  <esc> back  <?> help +6  <q> quit          x failed · 2m ago "
+" ngt · overlap                                                x failed · 2m ago "
 " Overlap in 2 repos · 2 groups · 4 of 9 open PRs overlap, 2 not known           "
 " x the last file read failed: github.com is rate limited; try again in 5 minutes"
 "                                                                                "
@@ -25,4 +25,4 @@ expression: "shown(IconSet::Ascii).screen(80, 24)"
 "                                                                                "
 "                                                                                "
 "                                                                                "
-"                                                                                "
+" j/k move · enter open · : command · r read · esc back · q quit · ? all keys    "

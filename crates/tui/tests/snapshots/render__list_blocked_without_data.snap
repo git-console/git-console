@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 12)"
 ---
-" ngt   <enter> open  <:> command  <?> help +9  <q> quit      ✗ failed · no data "
+" ngt                                                         ✗ failed · no data "
 " [1 Needs my review]  2  3  4  ── sort: updated ▾ ──────────────────────────────"
 "                                                                                "
 "   Could not load the list: gh is not logged in to github.com                   "
@@ -12,5 +12,5 @@ expression: "h.screen(80, 12)"
 "                                                                                "
 "                                                                                "
 "                                                                                "
-"                                                                                "
 " ✗ gh is not logged in to github.com · Run `gh auth login`, or set GH_TOKEN.    "
+" enter open · : command · j/k move · / filter · q quit · ? all keys             "
