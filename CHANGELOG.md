@@ -983,6 +983,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Fixed
+- Landed's header counts failed CI over the whole window (NEX-266). It
+  counted only the rows loaded (at most 500 at open), so a busy window
+  showed too few failures next to its full commit count.
 - The checkout runner lets Cargo build and launch the binary. It works
   after `mbx` collects a managed target and respects configured output
   paths. `mbx` remains optional.

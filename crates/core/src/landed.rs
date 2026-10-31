@@ -646,6 +646,9 @@ pub struct Feed {
     pub rows: Vec<LandedRow>,
     /// Landed commits that match, which can exceed `rows.len()`.
     pub total: u64,
+    /// Of those, the ones whose CI failed (`ci_of`): over the whole
+    /// window, not only `rows` (NEX-266).
+    pub failed: u64,
     /// The window's start.
     pub since_ms: i64,
     /// Repos with a landed sync, and those whose last try failed.

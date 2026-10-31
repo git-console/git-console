@@ -7504,6 +7504,77 @@ mod flow_rows {
         assert_eq!(capped.total, count as u64);
     }
 
+    /// NEX-266: the failed count covers the whole window, not the rows
+    /// loaded, by `ci_of`'s rule: a workflow's newest run failed, timed
+    /// out or did not start; a newer pass of the same workflow, a
+    /// cancelled run or another workflow's pass is not a failure.
+    #[tokio::test]
+    async fn the_failed_count_covers_the_window_beyond_the_rows() {
+        use crate::landed::{Ci, FEED_LIMIT, Filter, MAX_FEED_LIMIT};
+        let (_dir, cache) = setup(
+            "landed-failed-count",
+            vec![ev(1, "pr_merge", "refs/heads/main", 'a')],
+        )
+        .await;
+        let count = FEED_LIMIT + 6;
+        let sha = |i: usize| format!("{:040x}", i + 1);
+        let commits = (0..count)
+            .map(|i| {
+                let mut c = commit(1, 'a', i as u32, PrLink::None, None);
+                c.oid = sha(i);
+                c
+            })
+            .collect();
+        // Every run below is on a commit past the first FEED_LIMIT rows.
+        let at = |i: usize, id: u64, workflow: u64, conclusion: &str, created: i64| {
+            let mut r = run(id, workflow, "CI", 'a', conclusion, 1);
+            r.head_sha = sha(i);
+            r.created_at_ms = T - created * 60_000;
+            r
+        };
+        let past = FEED_LIMIT;
+        let runs = vec![
+            // Failed, then a newer run of the same workflow passed.
+            at(past, 1, 1, "failure", 50),
+            at(past, 2, 1, "success", 40),
+            // One workflow passed, another failed.
+            at(past + 1, 3, 1, "success", 50),
+            at(past + 1, 4, 2, "failure", 50),
+            at(past + 2, 5, 1, "timed_out", 50),
+            at(past + 3, 6, 1, "startup_failure", 50),
+            at(past + 4, 7, 1, "cancelled", 50),
+            // Passed, then a newer run of the same workflow failed.
+            at(past + 5, 8, 1, "success", 50),
+            at(past + 5, 9, 1, "failure", 40),
+        ];
+        cache
+            .record_landed(landed(commits, &[1], runs), T, T)
+            .await
+            .unwrap();
+        let feed = cache
+            .landed_feed(Filter::default(), T - 86_400_000, vec![1])
+            .await
+            .unwrap();
+        assert_eq!(feed.rows.len(), FEED_LIMIT);
+        assert_eq!(feed.total, count as u64);
+        assert_eq!(feed.failed, 4, "past + 1, 2, 3 and 5");
+        // The same count as the rows' own CI, read whole.
+        let all = cache
+            .landed_feed(
+                Filter {
+                    limit: MAX_FEED_LIMIT,
+                    ..Filter::default()
+                },
+                T - 86_400_000,
+                vec![1],
+            )
+            .await
+            .unwrap();
+        assert_eq!(all.rows.len(), count);
+        let by_rows = all.rows.iter().filter(|r| r.ci == Ci::Fail).count() as u64;
+        assert_eq!(all.failed, by_rows);
+    }
+
     /// A landed row names its PR by the merged read's title and author,
     /// or by the stored PR (with its size); a direct push and a force
     /// push say "no PR"; a run that ngt saw fail and then pass on the

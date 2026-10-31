@@ -6464,6 +6464,8 @@ mod landed_view {
                 ),
             ],
             total: 5,
+            // The one `Ci::Fail` row above (NEX-266: the cache counts it).
+            failed: 1,
             since_ms: NOW - 24 * HOUR,
             repos: 4,
             failing: 1,
@@ -7012,6 +7014,25 @@ mod landed_view {
         assert!(screen.contains("last 7 days"), "{screen}");
         assert!(screen.contains("repo:cli/cli"), "{screen}");
         assert!(screen.contains("2026-09-24"), "{screen}");
+    }
+
+    /// NEX-266: the header counts failed CI over the whole window, as
+    /// the cache says, not over the rows loaded: 7 failed in 900 commits
+    /// with no failure among the rows shown.
+    #[test]
+    fn the_failed_count_is_the_windows() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('L'));
+        let mut f = feed();
+        for r in &mut f.rows {
+            r.ci = Ci::Pass;
+        }
+        f.total = 900;
+        f.failed = 7;
+        h.app.update(&Update::Landed(Box::new(f)));
+        let screen = h.screen(120, 24);
+        assert!(screen.contains("✗ 7 failed CI"), "{screen}");
+        assert!(screen.contains("900 commits"), "{screen}");
     }
 
     #[test]

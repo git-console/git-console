@@ -423,7 +423,8 @@ impl LandedView {
         };
         let mut spans = vec![Span::styled(" Landed ", t.title)];
         // Red first, so a narrow terminal cuts the counts, not this.
-        let red = f.rows.iter().filter(|r| r.ci == Ci::Fail).count();
+        // Over the whole window, not the rows loaded (NEX-266).
+        let red = f.failed;
         if red > 0 {
             spans.push(Span::styled(
                 format!("· {} {red} failed CI ", t.icons.bad),

@@ -3726,6 +3726,32 @@ pub(super) fn landed_feed(
             |r| r.get(0),
         )
         .map_err(|e| Error::cache("count landed", e))?;
+    // The failed ones by `ci_of`'s rule (NEX-266): a workflow's newest
+    // run (by creation, run, attempt) failed, timed out or did not start.
+    // Only failed runs are looked at: ranking every run doubled the
+    // 30-day read.
+    let failed: i64 = tx
+        .query_row(
+            &format!(
+                "SELECT count(*) FROM landed_commits c
+                 JOIN events e ON e.event_key = c.event_key
+                 JOIN repos r ON r.repo_db_id = c.repo_db_id
+                 WHERE {scope}
+                   AND EXISTS (
+                     SELECT 1 FROM workflow_runs w
+                     WHERE w.repo_db_id = c.repo_db_id AND w.head_sha = c.oid
+                       AND w.conclusion IN ('failure', 'timed_out', 'startup_failure')
+                       AND NOT EXISTS (
+                         SELECT 1 FROM workflow_runs v
+                         WHERE v.repo_db_id = w.repo_db_id AND v.head_sha = w.head_sha
+                           AND v.workflow_id = w.workflow_id
+                           AND (v.created_at_ms, v.run_id, v.attempt)
+                             > (w.created_at_ms, w.run_id, w.attempt)))"
+            ),
+            params![world_json, f.repo, since_ms],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::cache("count failed landings", e))?;
     // Landing events on known default branches in the window, by state.
     let (pending, unreached, gone): (i64, i64, i64) = tx
         .query_row(
@@ -3790,6 +3816,7 @@ pub(super) fn landed_feed(
         filter: f.clone(),
         rows,
         total: n(total),
+        failed: n(failed),
         since_ms,
         repos: n(repos),
         failing: n(failing),
