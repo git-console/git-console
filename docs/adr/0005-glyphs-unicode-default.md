@@ -1,7 +1,8 @@
 # 0005. Unicode glyphs by default, Nerd Font opt-in
 
 Date: 2026-09-24
-Status: Accepted. Amended by NEX-55 (glyphs without ambiguous width).
+Status: Accepted. Amended by NEX-55 (glyphs without ambiguous width) and
+NEX-262 (the hourly bar's blocks).
 
 ## Context
 The brief requires the tool to work without a Nerd Font. Broken glyphs are
@@ -17,6 +18,12 @@ Amended by NEX-55 (founder, 2026-09-26): the `unicode` set uses no East
 Asian Ambiguous glyphs, which terminals set to "ambiguous = wide" (common
 with CJK) draw two cells wide. `●○–↓…▶` became `◉◦-▾⋯›`. Box-drawing borders
 stay, as in every TUI. A test guards it (`theme.rs`).
+
+Amended by NEX-262 (founder, 2026-10-31): landed's hourly bar uses the
+block glyphs `▁▂▃▄▅▆▇█` (ambiguous width) as the one exception: braille
+bars keep the width safe but looked too light. A terminal that draws
+them two cells wide gets the ascii set (`[ui] icons = "ascii"`, the ramp
+` .:-=+*#`). "Not read" is `⋅` (neutral), not `·` (ambiguous).
 
 ## Why
 - gh-dash requires a Nerd Font and users complain. k9s (`noIcons`), yazi

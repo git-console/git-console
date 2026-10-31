@@ -7613,6 +7613,188 @@ mod flow_rows {
         );
     }
 
+    /// NEX-262: the window by hour. Commits count in the hour they
+    /// landed; an hour with a failed one is red; an hour with a landing
+    /// not mapped yet is not read and has no count, never 0; an hour
+    /// after the last sync is not read; the newest hour is read up to
+    /// the sync.
+    #[tokio::test]
+    async fn hours_count_landings_and_leave_unread_hours_unknown() {
+        use crate::landed::{FEED_LIMIT, Filter, HOUR_MS};
+        let main = "refs/heads/main";
+        // Minutes before T: 1h, 1h, 2h, 3h (not mapped yet), and one
+        // stored in that hour too.
+        let (_dir, cache) = setup(
+            "landed-hours",
+            vec![
+                ev(60, "pr_merge", main, 'a'),
+                ev(61, "pr_merge", main, 'b'),
+                ev(120, "pr_merge", main, 'c'),
+                ev(180, "pr_merge", main, 'd'),
+                ev(181, "pr_merge", main, 'e'),
+                ev(240, "pr_merge", main, 'f'),
+            ],
+        )
+        .await;
+        let commits = vec![
+            commit(60, 'a', 0, PrLink::Pr(1), None),
+            commit(61, 'b', 0, PrLink::Pr(2), None),
+            commit(120, 'c', 0, PrLink::Pr(3), None),
+            commit(181, 'e', 0, PrLink::Pr(5), None),
+        ];
+        let runs = vec![
+            run(1, 1, "CI", 'a', "failure", 1),
+            run(2, 1, "CI", 'c', "success", 1),
+        ];
+        let mut stored = landed(commits, &[60, 61, 120, 181], runs);
+        // 4h ago: a landing too deep in the history.
+        stored
+            .events
+            .push(("activity:240".into(), EventState::Unreached));
+        cache.record_landed(stored, T, T).await.unwrap();
+        let read = |now: i64| {
+            let cache = cache.clone();
+            async move {
+                cache
+                    .landed_feed(
+                        Filter {
+                            limit: FEED_LIMIT,
+                            ..Filter::default()
+                        },
+                        now - 86_400_000,
+                        now,
+                        vec![1],
+                        true,
+                    )
+                    .await
+                    .unwrap()
+                    .facts
+                    .unwrap()
+                    .hours
+            }
+        };
+        let hours = read(T).await;
+        let at = |ago_min: i64| {
+            let h = (T - ago_min * 60_000).div_euclid(HOUR_MS) - hours.first_ms / HOUR_MS;
+            hours.hours[h as usize]
+        };
+        assert_eq!(hours.hours.len(), 25, "24 hours and the one now");
+        assert_eq!((at(60).landed, at(60).red, at(60).read), (2, true, true));
+        assert_eq!(
+            (at(120).landed, at(120).red, at(120).read),
+            (1, false, true)
+        );
+        assert!(!at(180).read, "a landing not mapped yet");
+        assert_eq!(at(180).landed, 0, "no count, though one is stored");
+        assert!(!at(240).read, "a landing too deep");
+        assert!(at(0).read, "now, up to the sync");
+        assert!(at(300).read && at(300).landed == 0, "a quiet hour");
+        // Two hours later, with no sync since: those hours are not read.
+        let later = read(T + 2 * HOUR_MS).await;
+        let last = later.hours.len() - 1;
+        assert!(!later.hours[last].read && !later.hours[last - 1].read);
+        // The hour of the sync is read only in part now.
+        assert!(!later.hours[last - 2].read);
+        assert!(later.hours[last - 3].read);
+    }
+
+    /// Review of #318: an hour is read only when the events too were read
+    /// after it, not only the landings; and a landing the host dates
+    /// after this clock's hour still counts in the bar.
+    #[tokio::test]
+    async fn hours_wait_for_the_event_read_and_keep_future_landings() {
+        use crate::landed::{FEED_LIMIT, Filter, HOUR_MS};
+        let main = "refs/heads/main";
+        let mut future = ev(1, "pr_merge", main, 'b');
+        future.occurred_at_ms = T + 10 * 60_000;
+        let (_dir, cache) = setup(
+            "landed-hours-events",
+            vec![ev(60, "pr_merge", main, 'a'), future],
+        )
+        .await;
+        let commits = vec![
+            commit(60, 'a', 0, PrLink::Pr(1), None),
+            commit(1, 'b', 0, PrLink::Pr(2), None),
+        ];
+        cache
+            .record_landed(landed(commits, &[60, 1], vec![]), T, T)
+            .await
+            .unwrap();
+        let read = || {
+            let cache = cache.clone();
+            async move {
+                cache
+                    .landed_feed(
+                        Filter {
+                            limit: FEED_LIMIT,
+                            ..Filter::default()
+                        },
+                        T - 86_400_000,
+                        T,
+                        vec![1],
+                        true,
+                    )
+                    .await
+                    .unwrap()
+            }
+        };
+        let feed = read().await;
+        let hours = &feed.facts.as_ref().unwrap().hours;
+        let sum: u32 = hours.hours.iter().map(|h| h.landed).sum();
+        assert_eq!(u64::from(sum), feed.total, "the future landing counts too");
+        // The events were read 3 hours before the landings.
+        cache
+            .record_repo_events(
+                crate::events::RepoEvents {
+                    repo_db_id: 1,
+                    events: vec![],
+                    etag: None,
+                    complete_since_ms: Some(T - 30 * 86_400_000),
+                    not_modified: true,
+                    older_cursor: None,
+                },
+                T - 3 * HOUR_MS,
+                T - 3 * HOUR_MS,
+            )
+            .await
+            .unwrap();
+        let feed = read().await;
+        let hours = &feed.facts.as_ref().unwrap().hours;
+        let at =
+            |ms: i64| hours.hours[(ms.div_euclid(HOUR_MS) - hours.first_ms / HOUR_MS) as usize];
+        assert!(!at(T - HOUR_MS).read, "after the event read");
+        assert!(at(T - 5 * HOUR_MS).read, "before it");
+        assert!(
+            feed.synced_at_ms.is_some(),
+            "the landed sync's age is unchanged"
+        );
+    }
+
+    /// NEX-262: groups of hours end with the newest hour; a group is read
+    /// only when each hour is, and red when one is.
+    #[test]
+    fn hours_merge_from_the_newest() {
+        use crate::landed::{Hour, Hours};
+        let h = |landed, red, read| Hour { landed, red, read };
+        let hours = Hours {
+            first_ms: 0,
+            hours: vec![
+                h(1, false, true),
+                h(2, true, true),
+                h(3, false, true),
+                h(0, false, false),
+                h(5, false, true),
+                h(6, false, true),
+                h(7, false, true),
+            ],
+        };
+        // The short oldest hour joins the next group; a group not read
+        // whole has no count and no red.
+        assert_eq!(hours.merged(3), [h(0, false, false), h(18, false, true)]);
+        assert_eq!(hours.merged(7), [h(0, false, false)]);
+        assert_eq!(hours.merged(1), hours.hours);
+    }
+
     /// NEX-262: CI time percentiles by nearest rank, and none from too
     /// few commits.
     #[test]

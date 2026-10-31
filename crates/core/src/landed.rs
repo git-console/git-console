@@ -647,6 +647,61 @@ pub struct WindowFacts {
     /// Each default branch in scope now, by the `:ci` board's rule
     /// (`ci::branches`), from its newest landings in `REACH`.
     pub main: MainState,
+    /// Landed commits per hour of the window (NEX-262).
+    pub hours: Hours,
+}
+
+/// One hour of the window: its landed commits, whether one of them
+/// failed CI, and whether the hour was read whole (NEX-262). An hour
+/// not read has no count: never 0.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Hour {
+    pub landed: u32,
+    pub red: bool,
+    pub read: bool,
+}
+
+/// The window by hour, oldest first: hour `i` starts at
+/// `first_ms + i` hours (UTC hours; the first may start before the
+/// window).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Hours {
+    pub first_ms: i64,
+    pub hours: Vec<Hour>,
+}
+
+pub const HOUR_MS: i64 = 3_600_000;
+
+impl Hours {
+    /// Groups of `by` hours, newest group last and whole. A shorter
+    /// oldest rest joins the group after it, so no slot looks quieter
+    /// for being short (review of #318). A group is read when each of
+    /// its hours is, red when one is; a group not read has no count.
+    pub fn merged(&self, by: usize) -> Vec<Hour> {
+        let by = by.max(1);
+        let mut chunks: Vec<&[Hour]> = self.hours.rchunks(by).collect();
+        chunks.reverse();
+        let mut groups: Vec<Vec<Hour>> = chunks.iter().map(|c| c.to_vec()).collect();
+        if groups.len() > 1 && groups[0].len() < by {
+            let rest = groups.remove(0);
+            groups[0].splice(0..0, rest);
+        }
+        groups
+            .iter()
+            .map(|g| {
+                let read = g.iter().all(|h| h.read);
+                Hour {
+                    landed: if read {
+                        g.iter().map(|h| h.landed).sum()
+                    } else {
+                        0
+                    },
+                    red: read && g.iter().any(|h| h.red),
+                    read,
+                }
+            })
+            .collect()
+    }
 }
 
 /// How long CI took on the landings of a window (NEX-262): `took_ms`

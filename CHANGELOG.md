@@ -7,6 +7,9 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Landed shows the window's commits per hour under its summary
+  (NEX-262, part 2): red hours marked, hours not read shown as `⋅`
+  (never as 0), merged per 2 to 24 hours on narrow terminals.
 - Landed in the new design (NEX-262, part 1). The summary counts the
   whole window: failed CI, reverted landings, and how long CI took
   (median and p90). A line says when a default branch is red now, for

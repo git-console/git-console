@@ -1616,6 +1616,22 @@ fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
         synced_at_ms: Some(queue::NOW),
         since_ms: queue::NOW - 30 * 24 * 3_600_000,
         complete_since_ms: Some(queue::NOW - 90 * 24 * 3_600_000),
+        // NEX-262: the hourly bar of 30 days, a red branch and CI times.
+        facts: Some(ngt_core::landed::WindowFacts {
+            hours: ngt_core::landed::Hours {
+                first_ms: queue::NOW - 30 * 24 * 3_600_000,
+                hours: (0..721)
+                    .map(|i| ngt_core::landed::Hour {
+                        landed: i % 9,
+                        red: i % 17 == 0,
+                        read: i % 50 != 0,
+                    })
+                    .collect(),
+            },
+            took: ngt_core::landed::Took::of((1..=500).map(|m| m * 60_000).collect()),
+            reverted: 3,
+            ..Default::default()
+        }),
         ..Feed::default()
     };
     let start = Instant::now();

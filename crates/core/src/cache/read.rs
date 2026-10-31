@@ -3726,69 +3726,94 @@ pub(super) fn landed_feed(
         "LIMIT ?4",
         params![world_json, f.repo, since_ms, limit_i],
     )?;
-    let total: i64 = tx
-        .query_row(
-            &format!(
-                "SELECT count(*) FROM landed_commits c
-                 JOIN events e ON e.event_key = c.event_key
-                 JOIN repos r ON r.repo_db_id = c.repo_db_id
-                 WHERE {scope}"
-            ),
-            params![world_json, f.repo, since_ms],
-            |r| r.get(0),
-        )
-        .map_err(|e| Error::cache("count landed", e))?;
-    // The failed ones by `ci_of`'s rule (NEX-266): a workflow's newest
-    // run (by creation, run, attempt) failed, timed out or did not start.
-    // Only failed runs are looked at: ranking every run doubled the
-    // 30-day read.
-    let failed: i64 = tx
-        .query_row(
-            &format!(
-                "SELECT count(*) FROM landed_commits c
+    // Landed commits and the failed ones (`FAILED_CI`, NEX-266) by hour,
+    // in one pass: the totals are their sums, and the view's bar is the
+    // hours (NEX-262).
+    let mut by_hour: Vec<(i64, i64, i64)> = Vec::new();
+    {
+        use crate::landed::HOUR_MS;
+        let mut stmt = tx
+            .prepare(&format!(
+                "SELECT e.occurred_at_ms / {HOUR_MS}, count(*),
+                        count(*) FILTER (WHERE {FAILED_CI})
+                 FROM landed_commits c
                  JOIN events e ON e.event_key = c.event_key
                  JOIN repos r ON r.repo_db_id = c.repo_db_id
                  WHERE {scope}
-                   AND EXISTS (
-                     SELECT 1 FROM workflow_runs w
-                     WHERE w.repo_db_id = c.repo_db_id AND w.head_sha = c.oid
-                       AND w.conclusion IN ('failure', 'timed_out', 'startup_failure')
-                       AND NOT EXISTS (
-                         SELECT 1 FROM workflow_runs v
-                         WHERE v.repo_db_id = w.repo_db_id AND v.head_sha = w.head_sha
-                           AND v.workflow_id = w.workflow_id
-                           AND (v.created_at_ms, v.run_id, v.attempt)
-                             > (w.created_at_ms, w.run_id, w.attempt)))"
-            ),
-            params![world_json, f.repo, since_ms],
-            |r| r.get(0),
-        )
-        .map_err(|e| Error::cache("count failed landings", e))?;
-    let facts = if facts {
-        Some(window_facts(&tx, scope, f, &world_json, since_ms, now_ms)?)
-    } else {
-        None
-    };
+                 GROUP BY 1"
+            ))
+            .map_err(|e| Error::cache("prepare landed counts", e))?;
+        let found = stmt
+            .query_map(params![world_json, f.repo, since_ms], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .map_err(|e| Error::cache("count landed", e))?;
+        for row in found {
+            by_hour.push(row.map_err(|e| Error::cache("count landed", e))?);
+        }
+    }
+    let total: i64 = by_hour.iter().map(|(_, n, _)| n).sum();
+    let failed: i64 = by_hour.iter().map(|(_, _, n)| n).sum();
     // Landing events on known default branches in the window, by state.
-    let (pending, unreached, gone): (i64, i64, i64) = tx
-        .query_row(
-            "SELECT count(*) FILTER (WHERE l.state IS NULL),
-                    count(*) FILTER (WHERE l.state = 'unreached'),
-                    count(*) FILTER (WHERE l.state = 'gone')
-             FROM events e
-             JOIN landed_sync s ON s.repo_db_id = e.repo_db_id
-             JOIN repos r ON r.repo_db_id = e.repo_db_id
-             LEFT JOIN landed_events l ON l.event_key = e.event_key
-             WHERE e.repo_db_id IN (SELECT value FROM json_each(?1))
-               AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)
-               AND e.occurred_at_ms >= ?3
-               AND e.git_ref = 'refs/heads/' || s.branch
-               AND e.kind IN (SELECT value FROM json_each(?4))",
-            params![world_json, f.repo, since_ms, kinds],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .map_err(|e| Error::cache("count landed events", e))?;
-    let (repos, failing, unsynced, never, synced, complete_never, complete, releases_failing): (
+    // By hour: an hour with a landing not mapped yet or too deep is not
+    // read whole (NEX-262).
+    let mut open_hours = std::collections::HashSet::new();
+    let (mut pending, mut unreached, mut gone) = (0i64, 0i64, 0i64);
+    {
+        let mut stmt = tx
+            .prepare_cached(
+                "SELECT e.occurred_at_ms / ?5,
+                        count(*) FILTER (WHERE l.state IS NULL),
+                        count(*) FILTER (WHERE l.state = 'unreached'),
+                        count(*) FILTER (WHERE l.state = 'gone')
+                 FROM events e
+                 JOIN landed_sync s ON s.repo_db_id = e.repo_db_id
+                 JOIN repos r ON r.repo_db_id = e.repo_db_id
+                 LEFT JOIN landed_events l ON l.event_key = e.event_key
+                 WHERE e.repo_db_id IN (SELECT value FROM json_each(?1))
+                   AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)
+                   AND e.occurred_at_ms >= ?3
+                   AND e.git_ref = 'refs/heads/' || s.branch
+                   AND e.kind IN (SELECT value FROM json_each(?4))
+                 GROUP BY 1",
+            )
+            .map_err(|e| Error::cache("prepare landed events", e))?;
+        let found = stmt
+            .query_map(
+                params![world_json, f.repo, since_ms, kinds, crate::landed::HOUR_MS],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, i64>(2)?,
+                        r.get::<_, i64>(3)?,
+                    ))
+                },
+            )
+            .map_err(|e| Error::cache("count landed events", e))?;
+        for row in found {
+            let (h, p, u, g) = row.map_err(|e| Error::cache("count landed events", e))?;
+            if p + u > 0 {
+                open_hours.insert(h);
+            }
+            pending += p;
+            unreached += u;
+            gone += g;
+        }
+    }
+    #[allow(clippy::type_complexity)]
+    let (
+        repos,
+        failing,
+        unsynced,
+        never,
+        synced,
+        complete_never,
+        complete,
+        releases_failing,
+        events_never,
+        both_synced,
+    ): (
         i64,
         i64,
         i64,
@@ -3797,6 +3822,8 @@ pub(super) fn landed_feed(
         i64,
         Option<i64>,
         i64,
+        i64,
+        Option<i64>,
     ) = tx
         .query_row(
             "SELECT count(s.repo_db_id),
@@ -3806,7 +3833,9 @@ pub(super) fn landed_feed(
                     min(s.last_success_ms),
                     count(*) FILTER (WHERE es.complete_since_ms IS NULL),
                     max(es.complete_since_ms),
-                    count(*) FILTER (WHERE s.tags_error IS NOT NULL)
+                    count(*) FILTER (WHERE s.tags_error IS NOT NULL),
+                    count(*) FILTER (WHERE es.last_success_ms IS NULL),
+                    min(min(es.last_success_ms, s.last_success_ms))
              FROM repos r
              LEFT JOIN landed_sync s ON s.repo_db_id = r.repo_db_id
              LEFT JOIN event_sync es ON es.repo_db_id = r.repo_db_id
@@ -3823,11 +3852,37 @@ pub(super) fn landed_feed(
                     r.get(5)?,
                     r.get(6)?,
                     r.get(7)?,
+                    r.get(8)?,
+                    r.get(9)?,
                 ))
             },
         )
         .map_err(|e| Error::cache("read landed sync state", e))?;
     let history = history(&tx, &world_json, f.repo.as_deref(), since_ms)?;
+    let synced_at_ms = if never > 0 || unsynced > 0 {
+        None
+    } else {
+        synced
+    };
+    let complete_since_ms = if complete_never > 0 { None } else { complete };
+    let facts = if facts {
+        let mut w = window_facts(&tx, scope, f, &world_json, since_ms, now_ms)?;
+        // An hour is read when both the events and the landings of every
+        // repo were read after it (review of #318: the landed sync can
+        // end after the event read it maps).
+        let read_to_ms = both_synced.filter(|_| synced_at_ms.is_some() && events_never == 0);
+        w.hours = window_hours(
+            &by_hour,
+            &open_hours,
+            since_ms,
+            now_ms,
+            read_to_ms,
+            complete_since_ms,
+        );
+        Some(w)
+    } else {
+        None
+    };
     let n = |v: i64| v.max(0) as u64;
     Ok(Feed {
         filter: f.clone(),
@@ -3840,12 +3895,8 @@ pub(super) fn landed_feed(
         failing: n(failing),
         releases_failing: n(releases_failing),
         unsynced: n(unsynced),
-        synced_at_ms: if never > 0 || unsynced > 0 {
-            None
-        } else {
-            synced
-        },
-        complete_since_ms: if complete_never > 0 { None } else { complete },
+        synced_at_ms,
+        complete_since_ms,
         history,
         pending: n(pending),
         unreached: n(unreached),
@@ -3913,7 +3964,74 @@ fn window_facts(
         reverted: reverted.max(0) as u64,
         took,
         main,
+        hours: Default::default(),
     })
+}
+
+/// A landed commit `c` whose CI failed, by `ci_of`'s rule (NEX-266): a
+/// workflow's newest run (by creation, run, attempt) failed, timed out or
+/// did not start. Only failed runs are looked at: ranking every run
+/// doubled the 30-day read.
+const FAILED_CI: &str = "EXISTS (
+    SELECT 1 FROM workflow_runs w
+    WHERE w.repo_db_id = c.repo_db_id AND w.head_sha = c.oid
+      AND w.conclusion IN ('failure', 'timed_out', 'startup_failure')
+      AND NOT EXISTS (
+        SELECT 1 FROM workflow_runs v
+        WHERE v.repo_db_id = w.repo_db_id AND v.head_sha = w.head_sha
+          AND v.workflow_id = w.workflow_id
+          AND (v.created_at_ms, v.run_id, v.attempt)
+            > (w.created_at_ms, w.run_id, w.attempt)))";
+
+/// The window by hour (NEX-262), from the feed's counts by hour:
+/// landed commits and whether one failed CI. An hour is read only when
+/// the whole of it is: every repo's events and landings were read after
+/// its end (`read_to_ms`; the
+/// newest hour: after its start), the event history is complete from its
+/// start, and none of its landing events waits to be mapped or lies too
+/// deep (`open`). Else it has no count.
+fn window_hours(
+    by_hour: &[(i64, i64, i64)],
+    open: &std::collections::HashSet<i64>,
+    since_ms: i64,
+    now_ms: i64,
+    read_to_ms: Option<i64>,
+    complete_since_ms: Option<i64>,
+) -> crate::landed::Hours {
+    use crate::landed::{HOUR_MS, Hour, Hours};
+    let first = since_ms.div_euclid(HOUR_MS);
+    // A landing the host dates after this clock's hour still counts: the
+    // bars add up to the total (review of #318).
+    let last = by_hour
+        .iter()
+        .map(|(h, ..)| *h)
+        .fold(now_ms.div_euclid(HOUR_MS), i64::max)
+        .max(first);
+    let mut hours = vec![Hour::default(); usize::try_from(last - first + 1).unwrap_or(0)];
+    for (h, landed, red) in by_hour {
+        if let Some(hour) = usize::try_from(h - first)
+            .ok()
+            .and_then(|i| hours.get_mut(i))
+        {
+            hour.landed = u32::try_from(*landed).unwrap_or(u32::MAX);
+            hour.red = *red > 0;
+        }
+    }
+    for (i, hour) in hours.iter_mut().enumerate() {
+        let h = first + i as i64;
+        let start = (h * HOUR_MS).max(since_ms);
+        let end = (h + 1) * HOUR_MS;
+        let synced = read_to_ms.is_some_and(|s| end <= s || (h == last && start <= s));
+        hour.read = synced && complete_since_ms.is_some_and(|c| c <= start) && !open.contains(&h);
+        if !hour.read {
+            // No count for an hour not read: unknown, not 0.
+            *hour = Hour::default();
+        }
+    }
+    Hours {
+        first_ms: first * HOUR_MS,
+        hours,
+    }
 }
 
 /// How long CI took on the window's landings (NEX-262): `CiTiming` per

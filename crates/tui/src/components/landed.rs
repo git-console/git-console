@@ -467,7 +467,9 @@ impl LandedView {
 
     /// The summary line, the red branches now, and the notes that say how
     /// far to trust it, most important first.
-    fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+    /// `rows`: the header's room (`feed::header_lines` keeps a third of
+    /// the view).
+    fn header(&self, ctx: &Ctx<'_>, cols: usize, rows: usize) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let Some(f) = &self.feed else {
             let line = match &self.error {
@@ -620,10 +622,20 @@ impl LandedView {
             }
             Line::from(line)
         });
-        std::iter::once(Line::from(spans))
+        let mut lines: Vec<Line<'static>> = std::iter::once(Line::from(spans))
             .chain(self.red_line(f, ctx))
             .chain(notes)
-            .collect()
+            .collect();
+        // The notes say how far to trust the data: they rank above the
+        // bar (review of #318). Without room the marks go first, then the
+        // bar; the summary keeps its `✗ failed` count.
+        let used: usize = lines.iter().map(|l| wrap_line(l, cols).len()).sum();
+        let mut bar = hour_lines(f, ctx, cols);
+        while !bar.is_empty() && used + bar.len() > rows {
+            bar.pop();
+        }
+        lines.splice(1..1, bar);
+        lines
     }
 
     /// A default branch red now, by the `:ci` board's rule (NEX-262):
@@ -1042,6 +1054,103 @@ impl LandedView {
     }
 }
 
+/// Cells of the hourly bar's label: ` per 12 hours `.
+const HOURS_LABEL: usize = 14;
+
+/// The window's commits per hour (NEX-262, founder: the round 3 and
+/// landed mockups): one bar per hour, or per 2 to 24 hours when the
+/// window is wider than the terminal; red where a commit failed CI, with
+/// a `✗` under it so colour is not needed; `⋅` for hours not read, never
+/// a bar of 0; blank for a read hour with none. The scale is the most
+/// commits in a read group. Nothing below 30 columns.
+fn hour_lines(f: &Feed, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
+    let t = ctx.theme;
+    let Some(w) = &f.facts else {
+        return Vec::new();
+    };
+    let n = w.hours.hours.len();
+    let room = cols.saturating_sub(HOURS_LABEL + " now".len() + 1);
+    let Some(by) = [1, 2, 3, 6, 12, 24]
+        .into_iter()
+        .find(|b| n > 0 && n.div_ceil(*b) <= room && room >= 12)
+    else {
+        return Vec::new();
+    };
+    let groups = w.hours.merged(by);
+    let per = match by {
+        1 => "hour".to_owned(),
+        24 => "day".to_owned(),
+        b => format!("{b} hours"),
+    };
+    let max = groups
+        .iter()
+        .filter(|g| g.read)
+        .map(|g| g.landed)
+        .max()
+        .unwrap_or(0);
+    let levels = t.icons.bars.len() - 1;
+    let mut spans = vec![Span::styled(
+        format!(" {:<w$}", format!("per {per}"), w = HOURS_LABEL - 1),
+        t.faint,
+    )];
+    for g in &groups {
+        let (glyph, style) = if !g.read {
+            (t.icons.not_read, t.faint)
+        } else if g.landed == 0 {
+            (" ", Style::new())
+        } else {
+            // At least the lowest bar for one commit: a bar is never 0.
+            let level = (g.landed as usize * levels)
+                .div_ceil(max.max(1) as usize)
+                .clamp(1, levels);
+            (t.icons.bars[level], if g.red { t.alert } else { t.muted })
+        };
+        spans.push(Span::styled(glyph, style));
+    }
+    spans.push(Span::styled(" now", t.faint));
+    // The legend, when it fits whole.
+    let mut legend = vec![
+        Span::styled(t.icons.not_read, t.faint),
+        Span::styled(" not read  ", t.faint),
+        Span::styled(t.icons.bad, t.alert),
+        Span::styled(" red on main", t.faint),
+    ];
+    if max > 0 {
+        legend.extend([
+            Span::styled("  ", t.faint),
+            Span::styled(t.icons.bars[1], t.muted),
+            Span::styled(" 1 to ", t.faint),
+            Span::styled(t.icons.bars[levels], t.muted),
+            Span::styled(
+                format!(
+                    " {max} {} per {per}",
+                    if max == 1 { "commit" } else { "commits" }
+                ),
+                t.faint,
+            ),
+        ]);
+    }
+    let used = HOURS_LABEL + groups.len() + " now".len();
+    let legend_w: usize = legend.iter().map(|s| width(&s.content)).sum();
+    if used + 3 + legend_w <= cols {
+        spans.push(Span::raw("   "));
+        spans.extend(legend);
+    }
+    let mut lines = vec![Line::from(spans)];
+    if groups.iter().any(|g| g.read && g.red) {
+        let mut marks = vec![Span::raw(" ".repeat(HOURS_LABEL))];
+        marks.extend(groups.iter().map(|g| {
+            if g.read && g.red {
+                Span::styled(t.icons.bad, t.alert)
+            } else {
+                Span::raw(" ")
+            }
+        }));
+        lines.push(Line::from(marks));
+    }
+    lines
+}
+
 /// The key of the landed view with `filter` (NEX-158): the app hides the
 /// key that opens this view while it is on top (NEX-231).
 pub(crate) fn view_key(filter: &Filter) -> String {
@@ -1331,7 +1440,9 @@ impl Component for LandedView {
     }
 
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
-        let body = super::feed::header_lines(frame, area, self.header(ctx), ctx.theme);
+        let cols = usize::from(area.width);
+        let rows = usize::from((area.height / 3).max(1));
+        let body = super::feed::header_lines(frame, area, self.header(ctx, cols, rows), ctx.theme);
         self.now_ms.set(ctx.now_ms);
         let Some(feed) = &self.feed else {
             return;

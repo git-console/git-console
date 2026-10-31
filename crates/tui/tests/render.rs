@@ -6367,6 +6367,27 @@ mod landed_view {
         ]
     }
 
+    /// NEX-262: the window by hour, as in the mockup: two hours not read
+    /// (`-1`), a quiet hour (0), two red hours.
+    pub(super) fn hours() -> ngt_core::landed::Hours {
+        use ngt_core::landed::{HOUR_MS, Hour};
+        let counts = [
+            1, 2, 1, -1, -1, 3, 5, 7, 8, 6, 5, 3, 2, 3, 5, 6, 4, 3, 2, 1, 0, 1, 2, 3, 1,
+        ];
+        ngt_core::landed::Hours {
+            first_ms: (NOW - DAY).div_euclid(HOUR_MS) * HOUR_MS,
+            hours: counts
+                .iter()
+                .enumerate()
+                .map(|(i, n)| Hour {
+                    landed: (*n).max(0) as u32,
+                    red: i == 10 || i == 15,
+                    read: *n >= 0,
+                })
+                .collect(),
+        }
+    }
+
     /// NEX-69: the first commit was reverted, and the fourth reverts the
     /// third (a direct push, so it names the commit).
     pub(super) fn feed() -> Feed {
@@ -6405,6 +6426,7 @@ mod landed_view {
         let mut facts = ngt_core::landed::WindowFacts {
             reverted: 1,
             took: ngt_core::landed::Took::of((1..=12).map(|m| m * MIN).collect()),
+            hours: hours(),
             ..Default::default()
         };
         facts.main = ngt_core::landed::MainState {
@@ -6798,10 +6820,12 @@ mod landed_view {
         f.problem = Some("the last event sync stopped: token revoked".into());
         h.app.update(&Update::Landed(Box::new(f)));
         let screen = h.screen(200, 34);
-        // Under the summary and the red branch line (NEX-262).
-        let notes = screen.lines().nth(3).unwrap_or_default();
+        // The notes line starts with it, under the summary, the hourly
+        // bar and the red branch line (NEX-262).
         assert!(
-            notes.starts_with("\" ✗ the last event sync stopped: token revoked"),
+            screen
+                .lines()
+                .any(|l| l.starts_with("\" ✗ the last event sync stopped: token revoked")),
             "{screen}"
         );
     }
@@ -7124,6 +7148,108 @@ mod landed_view {
             .find(|l| l.contains("Rewrite the deploy"))
             .unwrap();
         assert!(forced.contains("+9") && forced.contains("−4"), "{forced}");
+    }
+
+    /// NEX-262: the hourly bar. An hour not read is `⋅`, never a bar;
+    /// a quiet hour is blank; red hours have a `✗` under them; a window
+    /// wider than the terminal merges hours and says so; without the
+    /// window's facts there is no bar.
+    #[test]
+    fn the_hourly_bar_marks_unread_and_red_hours_and_merges_to_fit() {
+        let h = opened(IconSet::Unicode);
+        let screen = h.screen(120, 35);
+        let bar = screen
+            .lines()
+            .find(|l| l.contains("per hour"))
+            .unwrap_or_else(|| panic!("{screen}"));
+        let cells: Vec<char> = bar.chars().skip(15).take(25).collect();
+        assert_eq!(cells[3], '⋅', "{bar}");
+        assert_eq!(cells[4], '⋅', "{bar}");
+        assert_eq!(cells[20], ' ', "a quiet hour: {bar}");
+        assert_eq!(cells[8], '█', "the most: {bar}");
+        assert_eq!(cells[0], '▁', "one commit is never blank: {bar}");
+        assert!(bar.contains("⋅ not read  ✗ red on main  ▁ 1 to █ 8 commits per hour"));
+        let marks = screen
+            .lines()
+            .skip_while(|l| !l.contains("per hour"))
+            .nth(1)
+            .unwrap();
+        let red: Vec<usize> = marks
+            .chars()
+            .skip(15)
+            .enumerate()
+            .filter(|(_, c)| *c == '✗')
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(red, [10, 15], "{marks}");
+
+        // 30 days: groups of 12 hours at 120 columns, of 6 at 200.
+        let mut wide = Harness::new(IconSet::Unicode).with(normal());
+        wide.press(KeyCode::Char('L'));
+        let mut f = feed();
+        let facts = f.facts.as_mut().unwrap();
+        facts.hours.hours = (0..721)
+            .map(|i| ngt_core::landed::Hour {
+                landed: (i % 5) as u32,
+                red: i == 700,
+                // In the red hour's group: the group is not read whole.
+                read: i != 701,
+            })
+            .collect();
+        wide.app.update(&Update::Landed(Box::new(f)));
+        for (w, per) in [(120, "per 12 hours"), (200, "per 6 hours")] {
+            let screen = wide.screen(w, 50);
+            let bar = screen
+                .lines()
+                .find(|l| l.contains(per))
+                .unwrap_or_else(|| panic!("{w}: {screen}"));
+            assert!(bar.contains(" now"), "{bar}");
+            assert!(bar.chars().count() <= usize::from(w) + 2, "{bar}");
+            // A group not read whole is `⋅`, with no red mark under it.
+            assert!(bar.contains('⋅'), "{bar}");
+            let below = screen
+                .lines()
+                .skip_while(|l| !l.contains(per))
+                .nth(1)
+                .unwrap();
+            let marks = below.starts_with(&format!("\"{}", " ".repeat(14)));
+            assert!(!(marks && below.contains('✗')), "{below}");
+        }
+
+        let mut none = Harness::new(IconSet::Unicode).with(normal());
+        none.press(KeyCode::Char('L'));
+        let mut f = feed();
+        f.facts = None;
+        none.app.update(&Update::Landed(Box::new(f)));
+        assert!(!none.screen(120, 35).contains("per hour"));
+    }
+
+    /// Review of #318: the notes that say how far to trust the data rank
+    /// above the hourly bar. With many notes at 80x24 they stay whole and
+    /// the bar gives way; with none, the bar and its marks show.
+    #[test]
+    fn notes_outrank_the_hourly_bar() {
+        let busy = opened(IconSet::Unicode).screen(80, 24);
+        assert!(busy.contains("1 repo failed to sync"), "{busy}");
+        assert!(!busy.contains("More feed notes"), "{busy}");
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('L'));
+        let mut f = feed();
+        f.failing = 0;
+        f.releases_failing = 0;
+        f.pending = 0;
+        f.unreached = 0;
+        f.gone = 0;
+        f.complete_since_ms = Some(NOW - 30 * DAY);
+        h.app.update(&Update::Landed(Box::new(f)));
+        let calm = h.screen(80, 24);
+        assert!(calm.contains(" per hour "), "{calm}");
+        let marks = calm
+            .lines()
+            .skip_while(|l| !l.contains(" per hour "))
+            .nth(1)
+            .unwrap();
+        assert!(marks.contains('✗'), "{calm}");
     }
 
     /// NEX-262: `n` and `N` go to the next and previous landing whose

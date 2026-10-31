@@ -69,6 +69,12 @@ pub struct Icons {
     pub wrapped: &'static str,
     /// Beside a line of code with characters that do not show (NEX-242).
     pub hidden: &'static str,
+    /// A bar per hour (NEX-262), from none (a space) to the most. The
+    /// unicode blocks are East Asian Ambiguous: the one exception to
+    /// NEX-55, chosen by the founder (ADR 0005).
+    pub bars: &'static [&'static str],
+    /// An hour not read: no count, never 0 (NEX-262).
+    pub not_read: &'static str,
 }
 
 impl Icons {
@@ -99,6 +105,8 @@ impl Icons {
             unfolded: "▾",
             wrapped: "↪",
             hidden: "◌",
+            bars: &[" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"],
+            not_read: "⋅",
         };
         match set {
             IconSet::Unicode => unicode,
@@ -134,6 +142,8 @@ impl Icons {
                 unfolded: "v",
                 wrapped: ">",
                 hidden: "%",
+                bars: &[" ", ".", ":", "-", "=", "+", "*", "#"],
+                not_read: "?",
             },
         }
     }
@@ -1137,9 +1147,16 @@ mod tests {
                 i.folded,
                 i.unfolded,
                 i.hidden,
+                i.not_read,
             ] {
                 assert!(!g.chars().any(ambiguous), "{set:?} {g:?}");
             }
+            // The bars are the one exception (NEX-262, ADR 0005): the
+            // ascii set has none.
+            if set == IconSet::Ascii {
+                assert!(i.bars.iter().all(|b| !b.chars().any(ambiguous)));
+            }
+            assert!(i.bars.len() >= 8 && i.bars[0] == " ", "{set:?}");
         }
         assert!(ambiguous('●') && ambiguous('–') && !ambiguous('◉'));
     }

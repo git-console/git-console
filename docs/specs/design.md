@@ -33,8 +33,8 @@ contract where the two differ; the table says where.
 | `round3.html` | 1 Built-in themes, dark and light | NEX-256 | planned |
 | `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | planned |
 | `round3.html` | 3 Effects that earn their place | NEX-255 | planned |
-| `round3.html` | 4 Calm data views | NEX-262 (landed per hour), NEX-263 (the others) | planned |
-| `landed.html` | Landed at 120x35 | NEX-262 | part 1 built (strip, red line, rows, `n`/`N`); the hourly bar and the tabs next |
+| `round3.html` | 4 Calm data views | NEX-262 (landed per hour: built), NEX-263 (the others) | planned |
+| `landed.html` | Landed at 120x35 | NEX-262 | built: strip, hourly bar, red line, rows, `n`/`N`; the tabs next |
 
 Real frames of built views, with the terminal's tones, come from the
 shots tool (`crates/tui/AGENTS.md`); compare them with these mockups
@@ -181,7 +181,16 @@ Palettes are MIT; their notices ship with ngt.
   wait counts). Under it, only while a default branch is red now (the
   `:ci` board's rule): `✗ main red in <repo> for 2h`, its failing
   workflows, newer landings not settled, and how many more are red.
-  Healthy state stays quiet: no line when all are green. The large
+  Healthy state stays quiet: no line when all are green. Under the
+  summary, the window's commits per hour (`▁` to `█`, the one exception
+  to ADR 0005's width rule; ascii ` .:-=+*#`): red where one failed CI,
+  with a `✗` row under red hours so colour is not needed; `⋅` (ascii
+  `?`) for an hour not read whole, never a bar of 0; blank for a read
+  hour with none. A window wider than the terminal merges hours (per 2,
+  3, 6, 12 hours or per day) and says so; a legend follows when it fits.
+  An hour is read only when every repo synced after its end, the event
+  history reaches back to it and none of its landings waits to be
+  mapped or lies too deep. The large
   header's context says showing, main (`1 red, 2 green, 1 ?`) and
   filter. Rows: the cursor, CI glyph and word, time, repo, PR, author,
   title, release, short ID (from 160 columns) and size under faint
@@ -190,8 +199,8 @@ Palettes are MIT; their notices ship with ngt.
   tags stay; a change without a PR has no size (`-`), not an unknown one
   (`?`). `n`/`N` go to the next and previous failed landing. The
   detail below names the full revert links and CI time against the
-  median. Built in part 1; the hourly bar, tabs (All, Red, Reverts,
-  Direct, Bots) and change marks come next.
+  median. Built in parts 1 and 2; tabs (All, Red, Reverts, Direct,
+  Bots) and change marks come next.
 - Popups: a box over a statically dimmed view, at once, with no
   transition.
 
