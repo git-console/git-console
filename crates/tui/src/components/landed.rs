@@ -8,6 +8,7 @@ use crossterm::event::KeyCode;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use ngt_core::ci::RedSince;
 use ngt_core::grammar::PrTarget;
 use ngt_core::landed::{Ci, Feed, Filter, LandedRow, PrLink, Release, RevertLink};
 use ngt_core::session::{Command, Update};
@@ -27,7 +28,7 @@ use super::text::{clean, fit, width, wrap_line};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
-use crate::format::ago;
+use crate::format::{age, ago, duration};
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
 use crate::theme::Theme;
 
@@ -128,6 +129,15 @@ const KEYS: &[Entry] = &[
         short: "older",
     },
     crate::keys::COPY,
+    // NEX-262: as `n`/`N` go to the next thread or error elsewhere.
+    Entry {
+        keys: &[Key::char('n'), Key::char('N')],
+        hint: "n/N",
+        label: "next/previous red",
+        priority: 2,
+        group: Group::Navigate,
+        short: "next red",
+    },
 ];
 
 /// Cells of the release column.
@@ -153,6 +163,33 @@ const FILTER: usize = 6;
 const CLEAR: usize = 7;
 const FACETS: usize = 8;
 const OLDER: usize = 9;
+const NEXT_RED: usize = 11;
+
+/// From this width on, rows show the commit's short ID (NEX-262).
+const OID_FROM: usize = 160;
+
+/// The cursor's cell and a space before the first column (NEX-262).
+const LEAD: usize = 2;
+
+/// `text` in a column of `w` cells, cut to leave a space before the
+/// next column (review of #316: a value that filled its column ran into
+/// the next one).
+fn cell(text: &str, w: usize, ell: &str) -> String {
+    format!("{} ", fit(text, w.saturating_sub(1), ell))
+}
+
+/// Cells of each column of a row; 0: not shown.
+struct Columns {
+    ci: usize,
+    time: usize,
+    repo: usize,
+    pr: usize,
+    author: usize,
+    title: usize,
+    release: usize,
+    oid: usize,
+    size: usize,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Row {
@@ -321,6 +358,34 @@ impl LandedView {
         view
     }
 
+    /// `n` and `N` (NEX-262): the next or previous landing whose CI
+    /// failed, among the rows shown.
+    fn next_red(&mut self, back: bool) {
+        let now = self.now_ms.get();
+        let Some(feed) = &self.feed else {
+            return;
+        };
+        let red = |i: &usize| match self.rows.get(*i) {
+            Some(Row::Commit(c)) => feed.rows[*c].ci_at(now) == Ci::Fail,
+            _ => false,
+        };
+        let found = if back {
+            (0..self.sel).rev().find(red)
+        } else {
+            (self.sel + 1..self.rows.len()).find(red)
+        };
+        match found {
+            Some(at) => self.select(at, !back),
+            None => {
+                self.note = Some(Message::info(if back {
+                    "no failed CI above"
+                } else {
+                    "no failed CI below in the rows shown"
+                }));
+            }
+        }
+    }
+
     /// The commit the cursor is on.
     fn chosen(&self) -> Option<&LandedRow> {
         match self.rows.get(self.sel)? {
@@ -400,9 +465,9 @@ impl LandedView {
         self.select(at, true);
     }
 
-    /// The summary line, and the notes that say how far to trust it,
-    /// most important first.
-    fn header(&self, ctx: &Ctx<'_>) -> (Line<'static>, Option<Line<'static>>) {
+    /// The summary line, the red branches now, and the notes that say how
+    /// far to trust it, most important first.
+    fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let Some(f) = &self.feed else {
             let line = match &self.error {
@@ -412,7 +477,7 @@ impl LandedView {
                     t.muted,
                 ),
             };
-            return (line, None);
+            return vec![line];
         };
         let s = f.filter.since.as_secs();
         let window = match (s % 86_400, s % 3_600) {
@@ -423,13 +488,17 @@ impl LandedView {
         };
         let mut spans = vec![Span::styled(" Landed ", t.title)];
         // Red first, so a narrow terminal cuts the counts, not this.
-        // Over the whole window, not the rows loaded (NEX-266).
+        // Over the whole window, not the rows loaded (NEX-266, NEX-262).
         let red = f.failed;
         if red > 0 {
             spans.push(Span::styled(
                 format!("· {} {red} failed CI ", t.icons.bad),
                 t.alert,
             ));
+        }
+        let facts = f.facts.as_ref();
+        if let Some(n) = facts.map(|w| w.reverted).filter(|n| *n > 0) {
+            spans.push(Span::styled(format!("· {n} reverted "), t.notable));
         }
         let count =
             |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
@@ -439,6 +508,19 @@ impl LandedView {
             super::activity::scope(self.filter.repo.as_deref(), f.repos),
             count(f.total, "commit", "commits"),
         )));
+        // How long CI took, from enough commits only (founder, NEX-262).
+        if let Some((took, median)) = facts.and_then(|w| Some((w.took, w.took.median_ms?))) {
+            spans.push(Span::styled(" · CI median ", t.muted));
+            spans.push(Span::raw(duration(median)));
+            if let Some(p90) = took.p90_ms {
+                spans.push(Span::styled(" · p90 ", t.muted));
+                spans.push(Span::raw(duration(p90)));
+            }
+            spans.push(Span::styled(
+                format!(" ({})", count(took.n, "commit", "commits")),
+                t.faint,
+            ));
+        }
         let plural = count;
         // How fresh is in the app's header (NEX-157); what failed is here.
         let mut notes: Vec<Span<'static>> = Vec::new();
@@ -538,7 +620,58 @@ impl LandedView {
             }
             Line::from(line)
         });
-        (Line::from(spans), notes)
+        std::iter::once(Line::from(spans))
+            .chain(self.red_line(f, ctx))
+            .chain(notes)
+            .collect()
+    }
+
+    /// A default branch red now, by the `:ci` board's rule (NEX-262):
+    /// the one red the longest, since when, what fails, and how many
+    /// more are red. Nothing while every branch is green: healthy state
+    /// stays quiet.
+    fn red_line(&self, f: &Feed, ctx: &Ctx<'_>) -> Option<Line<'static>> {
+        let t = ctx.theme;
+        let main = &f.facts.as_ref()?.main;
+        let b = main.red.first()?;
+        let short = |s: &str| s.chars().take(7).collect::<String>();
+        let since = match &b.red_since {
+            RedSince::Commit {
+                at_ms: Some(at), ..
+            } => format!(" for {}", age(ctx.now_ms, *at)),
+            RedSince::Commit { oid, at_ms: None } => format!(" since {}", short(oid)),
+            RedSince::NoGreenSince(Some(at)) => match local(*at, &self.tz) {
+                Some(z) => format!(", no green run stored since {}", z.strftime("%-d %b")),
+                None => ", no green run stored".into(),
+            },
+            RedSince::NoGreenSince(None) => ", no green run stored".into(),
+            RedSince::Unknown => String::new(),
+        };
+        let mut spans = vec![Span::styled(
+            format!(" {} main red in {}{since}", t.icons.bad, clean(&b.tip.repo)),
+            t.alert,
+        )];
+        let failed: Vec<String> = b.tip.failed.iter().map(|n| clean(n)).collect();
+        if !failed.is_empty() {
+            spans.push(Span::styled(format!(" · {}", failed.join(", ")), t.muted));
+        }
+        if b.newer > 0 {
+            spans.push(Span::styled(
+                if b.newer == 1 {
+                    " · 1 newer landing not settled".to_owned()
+                } else {
+                    format!(" · {} newer landings not settled", b.newer)
+                },
+                t.muted,
+            ));
+        }
+        if main.red.len() > 1 {
+            spans.push(Span::styled(
+                format!(" · {} more red", main.red.len() - 1),
+                t.alert,
+            ));
+        }
+        Some(Line::from(spans))
     }
 
     /// Selected commit details. A red commit also explains where each
@@ -573,12 +706,17 @@ impl LandedView {
             details.push(super::feed::size_detail(size, t));
         }
         if let Some(took) = row.timing.took_ms {
-            let mut text = format!("CI took {}", ngt_core::time::age(took, 0));
+            let mut text = format!("CI took {}", duration(took));
+            // Against the window's usual time (NEX-262).
+            let median = self
+                .feed
+                .as_ref()
+                .and_then(|f| f.facts.as_ref()?.took.median_ms);
+            if let Some(median) = median {
+                text.push_str(&format!(" (median {})", duration(median)));
+            }
             if let Some(waited) = row.timing.queued_ms.filter(|w| *w >= 60_000) {
-                text.push_str(&format!(
-                    ", waited {} to start",
-                    ngt_core::time::age(waited, 0)
-                ));
+                text.push_str(&format!(", waited {} to start", duration(waited)));
             }
             details.push(text);
         }
@@ -697,140 +835,208 @@ impl LandedView {
         }
     }
 
-    fn commit_line(
-        r: &LandedRow,
-        ctx: &Ctx<'_>,
-        tz: &TimeZone,
-        repo_w: usize,
-        cols: usize,
-    ) -> Line<'static> {
+    /// The cells of each column at `cols` (NEX-262): one layout for the
+    /// column heads and every row. Extra columns go together when they
+    /// would leave the title too little room.
+    fn columns(cols: usize, repo_w: usize) -> Columns {
+        let ci = if cols >= 80 {
+            12
+        } else if cols >= 30 {
+            2
+        } else {
+            0
+        };
+        let time = if cols >= 35 { 7 } else { 0 };
+        let repo = if cols >= 60 {
+            repo_w.min(cols / 5) + 2
+        } else {
+            0
+        };
+        let pr = if cols >= 45 { 9 } else { 0 };
+        let size = if cols >= 60 {
+            super::feed::SIZE_W + 1
+        } else {
+            0
+        };
+        let mut release = if cols >= WIDE { RELEASE_W + 1 } else { 0 };
+        let mut author = if cols >= WIDE { AUTHOR_W + 1 } else { 0 };
+        let mut oid = if cols >= OID_FROM { 8 } else { 0 };
+        let fixed = LEAD + ci + time + repo + pr + size;
+        if cols.saturating_sub(fixed + release + oid + author) < 16 {
+            author = 0;
+        }
+        if cols.saturating_sub(fixed + release + oid + author) < 16 {
+            release = 0;
+        }
+        if cols.saturating_sub(fixed + release + oid + author) < 16 {
+            oid = 0;
+        }
+        Columns {
+            ci,
+            time,
+            repo,
+            pr,
+            author,
+            title: cols.saturating_sub(fixed + release + oid + author),
+            release,
+            oid,
+            size,
+        }
+    }
+
+    /// The column heads, faint (NEX-262).
+    fn heads(c: &Columns, t: &Theme) -> Line<'static> {
+        let ell = t.icons.ellipsis;
+        let mut text = " ".repeat(LEAD);
+        // A glyph-only CI column has no room for its name.
+        let ci = if c.ci > 2 { "CI" } else { "" };
+        for (w, name) in [
+            (c.ci, ci),
+            (c.time, "TIME"),
+            (c.repo, "REPO"),
+            (c.pr, "PR"),
+            (c.author, "AUTHOR"),
+            (c.title, "TITLE"),
+            (c.release, "RELEASE"),
+            (c.oid, "OID"),
+        ] {
+            if w > 0 {
+                text.push_str(&cell(name, w, ell));
+            }
+        }
+        if c.size > 0 {
+            text.push_str(&super::text::right("SIZE", c.size, ell));
+        }
+        Line::styled(text, t.faint)
+    }
+
+    fn commit_line(r: &LandedRow, ctx: &Ctx<'_>, tz: &TimeZone, c: &Columns) -> Line<'static> {
         let t = ctx.theme;
+        let ell = t.icons.ellipsis;
         // Later commits of one landing share its time.
         let time = if r.position == 0 {
             local(r.landed_at_ms, tz)
                 .map_or_else(|| "--:--".into(), |z| z.strftime("%H:%M").to_string())
         } else {
-            "     ".into()
+            String::new()
         };
         // A change that reached the branch without a PR skipped review
         // (NEX-162): marked, as GitHub's activity view does not.
+        let no_pr = r.no_pr() || r.pr == PrLink::None;
         let (pr, pr_style) = match r.pr {
-            _ if r.no_pr() => ("no PR".to_owned(), t.notable),
-            PrLink::Pr(n) => (format!("#{n}"), Style::new()),
-            PrLink::None => ("no PR".to_owned(), t.notable),
-            PrLink::Unknown => (format!("{} PR", t.icons.unknown), Style::new()),
+            _ if no_pr => ("no PR".to_owned(), t.notable),
+            PrLink::Pr(n) => (format!("#{n}"), t.muted),
+            _ => (format!("{} PR", t.icons.unknown), t.muted),
         };
-        let (ci, style) = ci_label(r.ci_at(ctx.now_ms), t);
-        let (release, release_style) = release_label(&r.release, RELEASE_W, t);
-        let oid: String = r.oid.chars().take(7).collect();
-        // Give every column its room before fitting the title. Extra
-        // columns disappear together when they would leave no title.
-        let repo_w = if cols >= 60 { repo_w.min(cols / 5) } else { 0 };
-        let time_w = if cols >= 35 { 10 } else { 0 };
-        let pr_w = if cols >= 45 { 9 } else { 0 };
-        let ci_w = if cols >= 80 { 12 } else { 0 };
-        let size_w = if cols >= 60 {
-            super::feed::SIZE_W + 1
-        } else {
-            0
-        };
-        let mut release_w = if cols >= WIDE { RELEASE_W + 1 } else { 0 };
-        let mut oid_w = if cols >= WIDE { 8 } else { 0 };
-        let mut author_w = if cols >= WIDE { AUTHOR_W + 1 } else { 0 };
-        let fixed = time_w + pr_w + ci_w + size_w + if repo_w > 0 { repo_w + 2 } else { 0 };
-        if cols.saturating_sub(fixed + release_w + oid_w + author_w) < 16 {
-            author_w = 0;
+        let ci_now = r.ci_at(ctx.now_ms);
+        let (ci, ci_style) = ci_label(ci_now, t);
+        let mut spans = vec![Span::raw(" ".repeat(LEAD))];
+        if c.ci > 0 {
+            // Narrow: the glyph alone; the word says it from 80 columns.
+            let text = if c.ci > 2 {
+                fit(&ci, c.ci - 1, ell)
+            } else {
+                ci.split(' ').next().unwrap_or_default().to_owned()
+            };
+            spans.push(Span::styled(text, ci_style));
+            spans.push(Span::raw(" "));
         }
-        if cols.saturating_sub(fixed + release_w + oid_w + author_w) < 16 {
-            release_w = 0;
+        if c.time > 0 {
+            spans.push(Span::styled(cell(&time, c.time, ell), t.muted));
         }
-        if cols.saturating_sub(fixed + release_w + oid_w + author_w) < 16 {
-            oid_w = 0;
+        if c.repo > 0 {
+            spans.push(Span::styled(cell(&clean(&r.repo), c.repo, ell), t.muted));
         }
-        let title_w = cols.saturating_sub(fixed + release_w + oid_w + author_w);
-        let mut spans = Vec::new();
-        if time_w > 0 {
-            spans.push(Span::styled(format!("   {time}  "), t.muted));
+        if c.pr > 0 {
+            spans.push(Span::styled(cell(&pr, c.pr, ell), pr_style));
         }
-        if repo_w > 0 {
-            spans.push(Span::raw(format!(
-                "{}  ",
-                fit(&r.repo, repo_w, t.icons.ellipsis)
-            )));
-        }
-        if pr_w > 0 {
-            spans.push(Span::styled(
-                format!("{} ", fit(&pr, pr_w - 1, t.icons.ellipsis)),
-                pr_style,
-            ));
-        }
-        if ci_w > 0 {
-            spans.push(Span::styled(
-                format!("{} ", fit(&ci, ci_w - 1, t.icons.ellipsis)),
-                style,
-            ));
-        }
-        if release_w > 0 {
-            spans.push(Span::styled(
-                format!("{} ", fit(&release, release_w - 1, t.icons.ellipsis)),
-                release_style,
-            ));
-        }
-        if oid_w > 0 {
-            spans.push(Span::styled(format!("{oid} "), t.muted));
-        }
-        if author_w > 0 {
+        if c.author > 0 {
             let who = r
                 .pr_facts
                 .as_ref()
                 .map_or(r.author_login.as_deref(), |f| f.author_login.as_deref())
                 .map_or_else(|| "?".to_owned(), clean);
-            spans.push(Span::styled(
-                format!("{} ", fit(&who, AUTHOR_W, t.icons.ellipsis)),
-                t.muted,
-            ));
+            spans.push(Span::styled(cell(&who, c.author, ell), t.muted));
         }
-        let text = match &r.pr_facts {
+        let text = clean(match &r.pr_facts {
             Some(f) if r.position == 0 => &f.title,
             _ => &r.headline,
-        };
-        let mut tags = Vec::new();
+        });
+        // Tags in their own tone after the title (NEX-254's rule): in
+        // brackets where the tones cannot show them.
+        let mut tags: Vec<(String, Style)> = Vec::new();
         if !r.passed_on_retry.is_empty() {
-            tags.push("retry".to_owned());
+            tags.push(("retry".to_owned(), t.pending));
         }
         if r.kind == "force_push" {
-            tags.push("force push".to_owned());
+            tags.push(("force push".to_owned(), t.notable));
         }
-        for words in [
-            revert_words("reverts", &r.reverts),
-            revert_words("reverted by", &r.reverted_by),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            tags.push(words);
+        // Short: the detail below names the commit (NEX-262).
+        if revert_words("reverts", &r.reverts).is_some() {
+            tags.push(("reverts".to_owned(), t.faint));
         }
-        let suffix = if tags.is_empty() {
+        if revert_words("reverted by", &r.reverted_by).is_some() {
+            tags.push(("reverted".to_owned(), t.notable));
+        }
+        let bare = t.toned();
+        let tag_text = if tags.is_empty() {
             String::new()
+        } else if bare {
+            tags.iter().map(|(w, _)| format!("  {w}")).collect()
         } else {
-            format!(" [{}]", tags.join("; "))
+            format!(
+                " [{}]",
+                tags.iter()
+                    .map(|(w, _)| w.as_str())
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            )
         };
-        let title = if width(text) + width(&suffix) <= title_w {
-            format!("{text}{suffix}")
-        } else {
-            text.to_owned()
-        };
-        spans.push(Span::styled(
-            fit(&title, title_w, t.icons.ellipsis),
-            if tags.is_empty() {
-                Style::new()
+        let room = c.title.saturating_sub(1);
+        // The tags stay; the title gives way, down to 12 cells.
+        let fits = room.saturating_sub(width(&tag_text)) >= 12;
+        if !tags.is_empty() && fits {
+            let text = if width(&text) + width(&tag_text) <= room {
+                text.clone()
             } else {
-                t.notable
-            },
-        ));
-        if size_w > 0 {
+                fit(&text, room - width(&tag_text), ell)
+                    .trim_end()
+                    .to_owned()
+            };
+            spans.push(Span::raw(text.clone()));
+            if bare {
+                for (w, style) in &tags {
+                    spans.push(Span::raw("  "));
+                    spans.push(Span::styled(w.clone(), *style));
+                }
+            } else {
+                spans.push(Span::styled(tag_text.clone(), t.notable));
+            }
+            let used = width(&text) + width(&tag_text);
+            spans.push(Span::raw(" ".repeat(c.title.saturating_sub(used))));
+        } else {
+            spans.push(Span::raw(cell(&text, c.title, ell)));
+        }
+        if c.release > 0 {
+            let (release, _) = release_label(&r.release, RELEASE_W, t);
+            spans.push(Span::styled(cell(&release, c.release, ell), t.muted));
+        }
+        if c.oid > 0 {
+            let oid: String = r.oid.chars().take(7).collect();
+            spans.push(Span::styled(cell(&oid, c.oid, ell), t.muted));
+        }
+        if c.size > 0 {
             spans.push(Span::raw(" "));
-            spans.extend(super::feed::size(r.size, t));
+            if r.pr == PrLink::None {
+                // No PR, so no PR size: none, not unknown (NEX-262). A
+                // force push can have a PR: its size, or `?`.
+                spans.push(Span::styled(
+                    super::text::right(t.icons.none, super::feed::SIZE_W, ell),
+                    t.faint,
+                ));
+            } else {
+                spans.extend(super::feed::size(r.size, t));
+            }
         }
         Line::from(spans)
     }
@@ -880,6 +1086,7 @@ impl Component for LandedView {
     fn available(&self, index: usize) -> bool {
         match index {
             BROWSE => self.chosen().is_some(),
+            NEXT_RED => self.feed.is_some(),
             // While the `/` input has the keys, Enter applies the filter
             // (NEX-231): the header must not offer "open PR".
             OPEN => !self.typing(),
@@ -932,6 +1139,43 @@ impl Component for LandedView {
 
     fn crumb(&self) -> Option<String> {
         Some("landed".into())
+    }
+
+    /// NEX-262: what the list shows, the default branches now, and the
+    /// filter, for the large header's context block.
+    fn facts(&self) -> Vec<(&'static str, String)> {
+        let Some(f) = &self.feed else {
+            return Vec::new();
+        };
+        let commits = |n: u64| if n == 1 { "commit" } else { "commits" };
+        let showing = if self.passing as u64 == f.total {
+            format!("{} {}", f.total, commits(f.total))
+        } else {
+            format!("{} of {} {}", self.passing, f.total, commits(f.total))
+        };
+        let main = match f.facts.as_ref().map(|w| &w.main) {
+            None => "not read".to_owned(),
+            Some(m) if m.repos == 0 => "not read".to_owned(),
+            Some(m) => {
+                let mut parts = Vec::new();
+                if !m.red.is_empty() {
+                    parts.push(format!("{} red", m.red.len()));
+                }
+                parts.push(format!("{} green", m.green()));
+                // `?` as for unknown CI: the block's values have 20 cells.
+                if m.unknown > 0 {
+                    parts.push(format!("{} ?", m.unknown));
+                }
+                parts.join(", ")
+            }
+        };
+        let filter = self
+            .query
+            .as_ref()
+            .map(|q| q.text().trim().to_owned())
+            .filter(|q| !q.is_empty())
+            .unwrap_or_else(|| "none".to_owned());
+        vec![("showing", showing), ("main", main), ("filter", filter)]
     }
 
     fn reopen(&self) -> Option<Command> {
@@ -1022,6 +1266,7 @@ impl Component for LandedView {
                     return Action::Send(Command::Landed(self.filter.clone()));
                 }
             }
+            (NEXT_RED, code) => self.next_red(code == KeyCode::Char('N')),
             (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
             (CLEAR, _) => {
                 self.query = None;
@@ -1086,8 +1331,7 @@ impl Component for LandedView {
     }
 
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
-        let (summary, notes) = self.header(ctx);
-        let body = super::feed::header(frame, area, summary, notes, ctx.theme);
+        let body = super::feed::header_lines(frame, area, self.header(ctx), ctx.theme);
         self.now_ms.set(ctx.now_ms);
         let Some(feed) = &self.feed else {
             return;
@@ -1130,13 +1374,11 @@ impl Component for LandedView {
         if foot_h > 0 {
             let mut lines = vec![Line::styled(
                 format!(" {}", ctx.theme.icons.rule.repeat(cols.saturating_sub(2))),
-                ctx.theme.muted,
+                ctx.theme.rule,
             )];
             lines.extend(foot.into_iter().take(foot_h - 1));
             frame.render_widget(Paragraph::new(lines), foot_area);
         }
-        let height = usize::from(body.height);
-        self.page.set(height.saturating_sub(1).max(1));
         if feed.rows.is_empty() {
             let partial = partial_empty(
                 feed.unsynced > 0 || feed.synced_at_ms.is_none(),
@@ -1173,6 +1415,13 @@ impl Component for LandedView {
             .unwrap_or(0)
             .min(28);
         let t = ctx.theme;
+        let c = Self::columns(cols, repo_w);
+        // The column heads above the rows (NEX-262).
+        let [head, body] =
+            Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
+        frame.render_widget(Self::heads(&c, t), head);
+        let height = usize::from(body.height);
+        self.page.set(height.saturating_sub(1).max(1));
         // A footer that just appeared can cover the chosen row: draw from
         // further down so it stays in view.
         let top = if self.sel >= self.top + height {
@@ -1187,14 +1436,22 @@ impl Component for LandedView {
             .skip(top)
             .take(height)
             .map(|(at, row)| match row {
-                Row::Day(d) => {
-                    Line::styled(format!(" {}", Self::day_label(*d, ctx, &self.tz)), t.title)
-                }
+                // Group names are faint (NEX-262, design.md).
+                Row::Day(d) => Line::styled(
+                    format!("{}{}", " ".repeat(LEAD), Self::day_label(*d, ctx, &self.tz)),
+                    t.faint,
+                ),
                 Row::Commit(i) if at == self.sel => {
                     ctx.select_row(body, at - top);
-                    Self::commit_line(&feed.rows[*i], ctx, &self.tz, repo_w, cols).style(t.selected)
+                    let mut line = Self::commit_line(&feed.rows[*i], ctx, &self.tz, &c);
+                    // The cursor in the first cell (NEX-254).
+                    line.spans.insert(0, Span::styled(t.icons.cursor, t.accent));
+                    if let Some(lead) = line.spans.get_mut(1) {
+                        *lead = Span::raw(" ".repeat(LEAD - 1));
+                    }
+                    line.style(t.selected)
                 }
-                Row::Commit(i) => Self::commit_line(&feed.rows[*i], ctx, &self.tz, repo_w, cols),
+                Row::Commit(i) => Self::commit_line(&feed.rows[*i], ctx, &self.tz, &c),
             })
             .collect();
         frame.render_widget(Paragraph::new(lines), body);

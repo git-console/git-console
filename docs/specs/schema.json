@@ -2799,6 +2799,29 @@
             "account": {
               "type": "string"
             },
+            "ci_took_count": {
+              "description": "Commits whose CI finished with a time, and how long CI took on\nthem: the median from 3, the 90th percentile from 10, by nearest\nrank (NEX-262). `null`: not read, or too few.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "ci_took_median_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "ci_took_p90_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "command": {
               "type": "string"
             },
@@ -2814,6 +2837,18 @@
               "minimum": 0,
               "type": "integer"
             },
+            "landings": {
+              "description": "Landed commits in the window, which can exceed the rows printed\n(NEX-262).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "landings_failed": {
+              "description": "Of those, the ones whose CI failed (NEX-266).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
             "landings_gone": {
               "format": "uint64",
               "minimum": 0,
@@ -2823,6 +2858,15 @@
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
+            },
+            "landings_reverted": {
+              "description": "Of those, the ones a stored landed commit reverts (NEX-262).\n`null`: not read.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
             },
             "landings_unreached": {
               "format": "uint64",
@@ -2889,6 +2933,12 @@
             "landings_pending",
             "landings_unreached",
             "landings_gone",
+            "landings",
+            "landings_failed",
+            "landings_reverted",
+            "ci_took_count",
+            "ci_took_median_ms",
+            "ci_took_p90_ms",
             "untrusted_fields",
             "trust"
           ],

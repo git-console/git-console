@@ -211,6 +211,20 @@ pub struct LandedMeta {
     pub landings_pending: u64,
     pub landings_unreached: u64,
     pub landings_gone: u64,
+    /// Landed commits in the window, which can exceed the rows printed
+    /// (NEX-262).
+    pub landings: u64,
+    /// Of those, the ones whose CI failed (NEX-266).
+    pub landings_failed: u64,
+    /// Of those, the ones a stored landed commit reverts (NEX-262).
+    /// `null`: not read.
+    pub landings_reverted: Option<u64>,
+    /// Commits whose CI finished with a time, and how long CI took on
+    /// them: the median from 3, the 90th percentile from 10, by nearest
+    /// rank (NEX-262). `null`: not read, or too few.
+    pub ci_took_count: Option<u64>,
+    pub ci_took_median_ms: Option<i64>,
+    pub ci_took_p90_ms: Option<i64>,
     pub untrusted_fields: Untrusted,
     pub trust: Trust,
 }

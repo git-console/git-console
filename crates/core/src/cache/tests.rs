@@ -7310,11 +7310,11 @@ async fn an_old_busy_cache_reads_fast() {
     };
     time!(
         "landed, 1 day",
-        cache.landed_feed(landed(1), NOW - DAY, world.clone())
+        cache.landed_feed(landed(1), NOW - DAY, NOW, world.clone(), true)
     );
     time!(
         "landed, 30 days",
-        cache.landed_feed(landed(30), NOW - 30 * DAY, world.clone())
+        cache.landed_feed(landed(30), NOW - 30 * DAY, NOW, world.clone(), true)
     );
     time!(
         "CI board",
@@ -7477,13 +7477,13 @@ mod flow_rows {
             .await
             .unwrap();
         let first = cache
-            .landed_feed(Filter::default(), T - 86_400_000, vec![1])
+            .landed_feed(Filter::default(), T - 86_400_000, T, vec![1], true)
             .await
             .unwrap();
         assert_eq!(first.rows.len(), FEED_LIMIT);
         let next = first.filter.older(first.total).unwrap();
         let more = cache
-            .landed_feed(next.clone(), T - 86_400_000, vec![1])
+            .landed_feed(next.clone(), T - 86_400_000, T, vec![1], true)
             .await
             .unwrap();
         assert_eq!(more.rows.len(), next.limit);
@@ -7496,12 +7496,137 @@ mod flow_rows {
                     ..next
                 },
                 T - 86_400_000,
+                T,
                 vec![1],
+                true,
             )
             .await
             .unwrap();
         assert_eq!(capped.rows.len(), MAX_FEED_LIMIT);
         assert_eq!(capped.total, count as u64);
+    }
+
+    /// NEX-262: the window's facts beyond its rows. CI time by nearest
+    /// rank over the commits whose CI finished with a time, equal to the
+    /// rows' own times; the reverted count; and each branch's state now,
+    /// by the `:ci` board's rule.
+    #[tokio::test]
+    async fn the_window_counts_reverts_ci_time_and_main_now() {
+        use crate::landed::{Ci, FEED_LIMIT, Filter, MAX_FEED_LIMIT, Took};
+        let (_dir, cache) = setup(
+            "landed-window-facts",
+            vec![ev(1, "pr_merge", "refs/heads/main", 'a')],
+        )
+        .await;
+        let sha = |i: usize| format!("{:040x}", i + 1);
+        // FEED_LIMIT + 14 commits: CI times past the loaded rows too.
+        let count = FEED_LIMIT + 14;
+        let commits: Vec<LandedCommit> = (0..count)
+            .map(|i| {
+                let mut c = commit(1, 'a', i as u32, PrLink::None, None);
+                c.oid = sha(i);
+                // The last commit reverts the one before it; the second
+                // reverts a commit not stored, which counts for nothing.
+                if i == count - 1 {
+                    c.reverts = Some(sha(i - 1));
+                }
+                if i == 1 {
+                    c.reverts = Some("f".repeat(40));
+                }
+                c
+            })
+            .collect();
+        // Commits FEED_LIMIT .. +12 took 1 to 12 minutes; +12 runs still.
+        let mut runs: Vec<WorkflowRun> = (0..12)
+            .map(|k| {
+                let mut r = run(100 + k as u64, 1, "CI", 'a', "success", 1);
+                r.head_sha = sha(FEED_LIMIT + k);
+                r.updated_at_ms = Some(r.created_at_ms + (k as i64 + 1) * 60_000);
+                r
+            })
+            .collect();
+        let mut running = run(200, 1, "CI", 'a', "success", 1);
+        running.head_sha = sha(FEED_LIMIT + 12);
+        running.status = "in_progress".into();
+        running.conclusion = None;
+        runs.push(running);
+        // The newest landing (position 0) failed: main is red now.
+        let mut red = run(300, 1, "CI", 'a', "failure", 1);
+        red.head_sha = sha(0);
+        runs.push(red);
+        cache
+            .record_landed(landed(commits, &[1], runs), T, T)
+            .await
+            .unwrap();
+        let feed = cache
+            .landed_feed(Filter::default(), T - 86_400_000, T, vec![1], true)
+            .await
+            .unwrap();
+        assert_eq!(feed.rows.len(), FEED_LIMIT);
+        assert_eq!(feed.facts.as_ref().unwrap().reverted, 1);
+        // The alerts' read asks for the rows only (review of #316).
+        let bare = cache
+            .landed_feed(Filter::default(), T - 86_400_000, T, vec![1], false)
+            .await
+            .unwrap();
+        assert_eq!((bare.facts, bare.rows), (None, feed.rows.clone()));
+        let minutes = |m: i64| Some(m * 60_000);
+        // 13 times: 1 to 12 minutes and the red one's 10. Nearest rank:
+        // the 7th (7 minutes) and the 12th (11 minutes).
+        assert_eq!(feed.facts.as_ref().unwrap().took.n, 13);
+        let all = cache
+            .landed_feed(
+                Filter {
+                    limit: MAX_FEED_LIMIT,
+                    ..Filter::default()
+                },
+                T - 86_400_000,
+                T,
+                vec![1],
+                true,
+            )
+            .await
+            .unwrap();
+        let by_rows = Took::of(all.rows.iter().filter_map(|r| r.timing.took_ms).collect());
+        assert_eq!(
+            feed.facts.as_ref().unwrap().took,
+            by_rows,
+            "the rows' own rule"
+        );
+        assert_eq!(feed.facts.as_ref().unwrap().took.median_ms, minutes(7));
+        assert_eq!(feed.facts.as_ref().unwrap().took.p90_ms, minutes(11));
+        assert_eq!(all.rows.iter().filter(|r| r.ci == Ci::Fail).count(), 1);
+        assert_eq!(feed.facts.as_ref().unwrap().main.repos, 1);
+        assert_eq!(
+            feed.facts.as_ref().unwrap().main.red.len(),
+            1,
+            "{:?}",
+            feed.facts.as_ref().unwrap().main
+        );
+        assert_eq!(feed.facts.as_ref().unwrap().main.red[0].tip.oid, sha(0));
+        assert_eq!(
+            (
+                feed.facts.as_ref().unwrap().main.green(),
+                feed.facts.as_ref().unwrap().main.unknown
+            ),
+            (0, 0)
+        );
+    }
+
+    /// NEX-262: CI time percentiles by nearest rank, and none from too
+    /// few commits.
+    #[test]
+    fn took_takes_the_nearest_rank_from_enough_commits() {
+        use crate::landed::Took;
+        assert_eq!(Took::of(vec![]), Took::default());
+        let two = Took::of(vec![5, 1]);
+        assert_eq!((two.n, two.median_ms, two.p90_ms), (2, None, None));
+        let three = Took::of(vec![9, 1, 5]);
+        assert_eq!((three.median_ms, three.p90_ms), (Some(5), None));
+        let ten = Took::of((1..=10).rev().collect());
+        assert_eq!((ten.median_ms, ten.p90_ms), (Some(5), Some(9)));
+        let eleven = Took::of((1..=11).collect());
+        assert_eq!((eleven.median_ms, eleven.p90_ms), (Some(6), Some(10)));
     }
 
     /// NEX-266: the failed count covers the whole window, not the rows
@@ -7552,7 +7677,7 @@ mod flow_rows {
             .await
             .unwrap();
         let feed = cache
-            .landed_feed(Filter::default(), T - 86_400_000, vec![1])
+            .landed_feed(Filter::default(), T - 86_400_000, T, vec![1], true)
             .await
             .unwrap();
         assert_eq!(feed.rows.len(), FEED_LIMIT);
@@ -7566,7 +7691,9 @@ mod flow_rows {
                     ..Filter::default()
                 },
                 T - 86_400_000,
+                T,
                 vec![1],
+                true,
             )
             .await
             .unwrap();
@@ -7615,7 +7742,7 @@ mod flow_rows {
                 since: crate::landed::REACH,
             };
             cache
-                .landed_feed(filter, T - 86_400_000, vec![1])
+                .landed_feed(filter, T - 86_400_000, T, vec![1], true)
                 .await
                 .unwrap()
                 .rows

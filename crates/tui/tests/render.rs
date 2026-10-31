@@ -6369,7 +6369,7 @@ mod landed_view {
 
     /// NEX-69: the first commit was reverted, and the fourth reverts the
     /// third (a direct push, so it names the commit).
-    fn feed() -> Feed {
+    pub(super) fn feed() -> Feed {
         let mut f = base_feed();
         // NEX-162: the merge commit's headline, the PR's own title and
         // author, its size, a re-run that passed, and how long CI took.
@@ -6400,6 +6400,26 @@ mod landed_view {
             oid: f.rows[2].oid.clone(),
             pr: PrLink::None,
         };
+        // NEX-262: the window's facts, as the cache gives them. One
+        // landing reverted; CI times; org/api-gateway's main red for 2h.
+        let mut facts = ngt_core::landed::WindowFacts {
+            reverted: 1,
+            took: ngt_core::landed::Took::of((1..=12).map(|m| m * MIN).collect()),
+            ..Default::default()
+        };
+        facts.main = ngt_core::landed::MainState {
+            red: vec![ngt_core::ci::BranchRow {
+                tip: f.rows[1].clone(),
+                newer: 1,
+                red_since: ngt_core::ci::RedSince::Commit {
+                    oid: f.rows[1].oid.clone(),
+                    at_ms: Some(NOW - 2 * HOUR),
+                },
+            }],
+            repos: 4,
+            unknown: 1,
+        };
+        f.facts = Some(facts);
         f
     }
 
@@ -6478,6 +6498,7 @@ mod landed_view {
             unreached: 1,
             gone: 1,
             problem: None,
+            ..Default::default()
         }
     }
 
@@ -6611,6 +6632,12 @@ mod landed_view {
         insta::assert_snapshot!(opened(IconSet::Unicode).screen(80, 24));
     }
 
+    /// NEX-262: the large header with the landed view's facts.
+    #[test]
+    fn landed_120x35() {
+        insta::assert_snapshot!(opened(IconSet::Unicode).screen(120, 35));
+    }
+
     /// NEX-162: a landing shows its PR's title, not the merge commit's
     /// headline; wide, its author, size and CI time. A direct push and a
     /// force push say "no PR"; a re-run that ngt saw fail and pass says
@@ -6632,7 +6659,11 @@ mod landed_view {
         assert!(a.contains("sam-k"), "the PR's author: {a}");
         assert!(a.contains("+120") && a.contains("−30"), "{a}");
         assert!(wide.contains("passed on retry (Tests)"), "{wide}");
-        assert!(wide.contains("CI took 12m, waited 2m to start"), "{wide}");
+        // NEX-262: against the window's median.
+        assert!(
+            wide.contains("CI took 12m (median 6m), waited 2m to start"),
+            "{wide}"
+        );
         assert!(!wide.contains("flaky"));
         assert!(line(&wide, 'c').contains("no PR"), "a direct push");
         assert!(line(&wide, 'e').contains("no PR"), "a force push");
@@ -6767,7 +6798,8 @@ mod landed_view {
         f.problem = Some("the last event sync stopped: token revoked".into());
         h.app.update(&Update::Landed(Box::new(f)));
         let screen = h.screen(200, 34);
-        let notes = screen.lines().nth(2).unwrap_or_default();
+        // Under the summary and the red branch line (NEX-262).
+        let notes = screen.lines().nth(3).unwrap_or_default();
         assert!(
             notes.starts_with("\" ✗ the last event sync stopped: token revoked"),
             "{screen}"
@@ -7049,6 +7081,116 @@ mod landed_view {
         insta::assert_snapshot!(h.screen(80, 24));
     }
 
+    /// Review of #316: a value that fills or overflows its column keeps
+    /// a space before the next one, at every width; a force push with a
+    /// PR keeps its size, as only a change with no PR has none.
+    #[test]
+    fn columns_keep_their_gap_and_a_force_push_keeps_its_size() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('L'));
+        let mut f = feed();
+        let long = &mut f.rows[1];
+        long.repo = "kubernetes/kubernetes-sigs-cluster-api".into();
+        long.author_login = Some("dependabot[bot]".into());
+        long.pr_facts = None;
+        long.headline = "A very long title ".repeat(12);
+        long.release = Release::NoReleases;
+        let push = &mut f.rows[4];
+        push.pr = PrLink::Pr(77);
+        push.size = Some(ngt_core::cache::Size {
+            additions: 9,
+            deletions: 4,
+            changed_files: 1,
+        });
+        h.app.update(&Update::Landed(Box::new(f)));
+        for w in [60, 80, 100, 120, 160, 200, 240] {
+            let screen = h.screen(w, 30);
+            let row = screen
+                .lines()
+                .find(|l| l.contains("kubernetes/"))
+                .unwrap_or_else(|| panic!("{w}: {screen}"));
+            let ell = ngt_tui::theme::Icons::for_set(IconSet::Unicode).ellipsis;
+            assert!(!row.contains(&format!("{ell}#")), "{w}: {row}");
+            assert!(!row.contains("[bot]A"), "{w}: {row}");
+            assert!(!row.contains(&format!("{ell}no releases")), "{w}: {row}");
+            assert!(!row.contains("titleno releases"), "{w}: {row}");
+            // A glyph-only CI column has no head (below 80 columns).
+            assert!(!screen.contains("CITIME"), "{w}: {screen}");
+            assert!(!screen.contains(&format!("{ell} TIME")), "{w}: {screen}");
+        }
+        let screen = h.screen(120, 30);
+        let forced = screen
+            .lines()
+            .find(|l| l.contains("Rewrite the deploy"))
+            .unwrap();
+        assert!(forced.contains("+9") && forced.contains("−4"), "{forced}");
+    }
+
+    /// NEX-262: `n` and `N` go to the next and previous landing whose
+    /// CI failed; at the end they say so and stay.
+    #[test]
+    fn n_and_shift_n_jump_between_failed_landings() {
+        let mut h = opened(IconSet::Unicode);
+        let mut f = feed();
+        f.rows[2].ci = Ci::Fail;
+        f.rows[3].ci = Ci::Fail;
+        h.app.update(&Update::Landed(Box::new(f)));
+        let chosen = |h: &Harness| {
+            h.screen(120, 30)
+                .lines()
+                .find(|l| l.starts_with("\"›"))
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert!(chosen(&h).contains("Fix the lock"), "starts at the top");
+        h.press(KeyCode::Char('n'));
+        assert!(chosen(&h).contains("Bump the TLS"), "{}", chosen(&h));
+        h.press(KeyCode::Char('n'));
+        assert!(chosen(&h).contains("Hotfix: header"), "{}", chosen(&h));
+        h.press(KeyCode::Char('n'));
+        assert!(chosen(&h).contains("Prepare the hotfix"), "{}", chosen(&h));
+        h.press(KeyCode::Char('n'));
+        let screen = h.screen(120, 30);
+        assert!(screen.contains("no failed CI below"), "{screen}");
+        assert!(chosen(&h).contains("Prepare the hotfix"), "stays");
+        // The nearest one above.
+        h.press(KeyCode::Char('N'));
+        assert!(chosen(&h).contains("Hotfix: header"), "{}", chosen(&h));
+    }
+
+    /// NEX-262: the red branch line shows only while a branch is red;
+    /// the large header's context says how many are red, green and not
+    /// known (`?`); a change without a PR has no size (`-`), not an unknown
+    /// one (`?`).
+    #[test]
+    fn main_now_shows_only_when_red_and_counts_in_the_context() {
+        let h = opened(IconSet::Unicode);
+        let screen = h.screen(120, 35);
+        assert!(
+            screen.contains("✗ main red in org/api-gateway for 2h · Lint, Tests"),
+            "{screen}"
+        );
+        assert!(screen.contains("main     1 red, 2 green, 1 ?"), "{screen}");
+        let push = screen
+            .lines()
+            .find(|l| l.contains("Hotfix: header"))
+            .unwrap();
+        assert!(
+            push.trim_end_matches('"').trim_end().ends_with('-'),
+            "{push}"
+        );
+        let mut green = Harness::new(IconSet::Unicode).with(normal());
+        green.press(KeyCode::Char('L'));
+        let mut f = feed();
+        let main = &mut f.facts.as_mut().unwrap().main;
+        main.red.clear();
+        main.unknown = 0;
+        green.app.update(&Update::Landed(Box::new(f)));
+        let screen = green.screen(120, 35);
+        assert!(!screen.contains("main red"), "{screen}");
+        assert!(screen.contains("main     4 green"), "{screen}");
+    }
+
     /// The footer that opens on the last row never covers it.
     #[test]
     fn the_footer_never_covers_the_chosen_row() {
@@ -7058,7 +7200,11 @@ mod landed_view {
         f.rows.push(red);
         h.app.update(&Update::Landed(Box::new(f)));
         h.press(KeyCode::Char('G'));
-        let screen = h.screen(200, 12);
+        // The chosen row stays on screen at 12 rows too.
+        let small = h.screen(200, 12);
+        assert!(small.contains("Bump the TLS crate"), "{small}");
+        // NEX-262: the red branch line and the column heads take two rows.
+        let screen = h.screen(200, 14);
         assert!(screen.contains("Bump the TLS crate"), "{screen}");
         assert!(screen.contains("Lint first failed here"), "{screen}");
     }
@@ -16050,6 +16196,20 @@ mod shots {
                     35,
                 ),
                 ("list", Harness::themed(themed(p)).with(normal()), 96, 24),
+                // NEX-262: landed with a red branch, CI times and tags.
+                (
+                    "landed",
+                    {
+                        let mut h = Harness::themed(themed(p)).with(normal());
+                        h.app
+                            .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
+                        h.press(KeyCode::Char('L'));
+                        h.app.update(&Update::Landed(Box::new(landed_view::feed())));
+                        h
+                    },
+                    120,
+                    35,
+                ),
                 (
                     "filtered",
                     {

@@ -620,17 +620,22 @@ impl Cache {
     }
 
     /// What landed in my world from `since_ms` on (NEX-50).
+    /// `facts`: also the window's facts (`Feed::facts`), which cost a
+    /// read of every run in the window and of each branch; `now_ms`
+    /// decides whether a branch's CI history may have expired.
     pub async fn landed_feed(
         &self,
         filter: crate::landed::Filter,
         since_ms: i64,
+        now_ms: i64,
         world: Vec<u64>,
+        facts: bool,
     ) -> Result<crate::landed::Feed> {
         self.read(move |conn| {
             let limit = filter
                 .limit
                 .clamp(crate::landed::FEED_LIMIT, crate::landed::MAX_FEED_LIMIT);
-            read::landed_feed(conn, &filter, since_ms, &world, limit)
+            read::landed_feed(conn, &filter, since_ms, now_ms, &world, limit, facts)
         })
         .await
     }

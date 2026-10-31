@@ -123,7 +123,7 @@ pub async fn landed(
     let since = src.now_ms - ms(filter.since);
     let feed = src
         .cache
-        .landed_feed(filter, since, src.world.clone())
+        .landed_feed(filter, since, src.now_ms, src.world.clone(), true)
         .await?;
     let vis = src.cache.visibility().await?;
     let mut rows: Vec<Value> = feed

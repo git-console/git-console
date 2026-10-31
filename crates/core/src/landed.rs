@@ -637,6 +637,71 @@ pub struct PrLanding {
     pub synced: bool,
 }
 
+/// What the view's summary says of a whole window (NEX-262).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WindowFacts {
+    /// Landings a stored landed commit reverts.
+    pub reverted: u64,
+    /// How long CI took on them.
+    pub took: Took,
+    /// Each default branch in scope now, by the `:ci` board's rule
+    /// (`ci::branches`), from its newest landings in `REACH`.
+    pub main: MainState,
+}
+
+/// How long CI took on the landings of a window (NEX-262): `took_ms`
+/// (`CiTiming`) of each commit whose CI finished with a time, by nearest
+/// rank. Too few commits give no figure rather than a noisy one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Took {
+    /// Commits with a CI time.
+    pub n: u64,
+    /// From `TOOK_MEDIAN_FROM` commits.
+    pub median_ms: Option<i64>,
+    /// From `TOOK_P90_FROM` commits.
+    pub p90_ms: Option<i64>,
+}
+
+/// Commits a median needs, and a 90th percentile (founder, NEX-262).
+pub const TOOK_MEDIAN_FROM: u64 = 3;
+pub const TOOK_P90_FROM: u64 = 10;
+
+impl Took {
+    /// From each commit's CI time, in any order.
+    pub fn of(mut took: Vec<i64>) -> Self {
+        took.sort_unstable();
+        let n = took.len() as u64;
+        // Nearest rank: the smallest value with at least p of them at or
+        // below it.
+        let rank = |p: u64| took[usize::try_from((p * n).div_ceil(100)).unwrap_or(1).max(1) - 1];
+        Self {
+            n,
+            median_ms: (n >= TOOK_MEDIAN_FROM).then(|| rank(50)),
+            p90_ms: (n >= TOOK_P90_FROM).then(|| rank(90)),
+        }
+    }
+}
+
+/// The default branches in scope now (NEX-262).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MainState {
+    /// Red now, red the longest first.
+    pub red: Vec<crate::ci::BranchRow>,
+    /// Branches read: synced repos in scope.
+    pub repos: u64,
+    /// Of those, the ones with no settled CI in reach: not known.
+    pub unknown: u64,
+}
+
+impl MainState {
+    /// Branches green now.
+    pub fn green(&self) -> u64 {
+        self.repos
+            .saturating_sub(self.red.len() as u64)
+            .saturating_sub(self.unknown)
+    }
+}
+
 /// What `:landed` shows, and how far to trust it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Feed {
@@ -649,6 +714,9 @@ pub struct Feed {
     /// Of those, the ones whose CI failed (`ci_of`): over the whole
     /// window, not only `rows` (NEX-266).
     pub failed: u64,
+    /// Facts over the whole window for the view and the CLI (NEX-262).
+    /// `None`: not asked for (the alerts' read).
+    pub facts: Option<WindowFacts>,
     /// The window's start.
     pub since_ms: i64,
     /// Repos with a landed sync, and those whose last try failed.

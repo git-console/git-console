@@ -366,31 +366,13 @@ pub(super) fn section(
     Ok(view)
 }
 
-/// The `:ci` board (NEX-31, NEX-162): my open PRs from `:next`'s author
-/// search, with their stored details, and the default branches of
-/// `world` from their newest landed commits. One read transaction, so
-/// every part is one moment's.
-pub(super) fn ci_board(
-    conn: &Connection,
-    host: &Host,
+/// Each synced repo of `world`: its newest landings in reach, for
+/// `ci::branches`; whether a repo never synced; the stalest sync.
+fn branch_rows(
+    tx: &Connection,
     world: &[u64],
-    limit: usize,
     now_ms: i64,
-) -> Result<crate::ci::CiBoard> {
-    let tx = conn
-        .unchecked_transaction()
-        .map_err(|e| Error::cache("begin read", e))?;
-    let key = crate::next::Source::Mine.section().key;
-    let (mine_sync, prs) = section_rows(&tx, host, &key, limit)?;
-    let mine_total = prs.len();
-    let mut details = std::collections::HashMap::new();
-    for pr in &prs {
-        if let Some(d) = get_pr_in(&tx, host, &pr.id)?.and_then(|v| v.detail) {
-            details.insert(pr.id.clone(), d);
-        }
-    }
-    let (mine, mine_unknown, queue) = crate::ci::mine(prs, &details, now_ms);
-    // Each synced repo of my world: its newest landings in reach.
+) -> Result<(Vec<Vec<crate::landed::LandedRow>>, bool, Option<i64>)> {
     let from = now_ms - crate::landed::REACH.as_millis() as i64;
     let mut synced = Vec::new();
     let mut never = false;
@@ -421,12 +403,40 @@ pub(super) fn ci_board(
     let mut repos = Vec::with_capacity(synced.len());
     for repo in &synced {
         repos.push(landed_rows(
-            &tx,
+            tx,
             "WHERE c.repo_db_id = ?1 AND e.occurred_at_ms >= ?2",
             "LIMIT ?3",
             params![repo, from, crate::ci::BRANCH_ROWS as i64],
         )?);
     }
+    Ok((repos, never, oldest))
+}
+
+/// The `:ci` board (NEX-31, NEX-162): my open PRs from `:next`'s author
+/// search, with their stored details, and the default branches of
+/// `world` from their newest landed commits. One read transaction, so
+/// every part is one moment's.
+pub(super) fn ci_board(
+    conn: &Connection,
+    host: &Host,
+    world: &[u64],
+    limit: usize,
+    now_ms: i64,
+) -> Result<crate::ci::CiBoard> {
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let key = crate::next::Source::Mine.section().key;
+    let (mine_sync, prs) = section_rows(&tx, host, &key, limit)?;
+    let mine_total = prs.len();
+    let mut details = std::collections::HashMap::new();
+    for pr in &prs {
+        if let Some(d) = get_pr_in(&tx, host, &pr.id)?.and_then(|v| v.detail) {
+            details.insert(pr.id.clone(), d);
+        }
+    }
+    let (mine, mine_unknown, queue) = crate::ci::mine(prs, &details, now_ms);
+    let (repos, never, oldest) = branch_rows(&tx, world, now_ms)?;
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     let branches = repos.len();
     let (red, retried, branches_unknown) = crate::ci::branches(repos, now_ms);
@@ -3689,8 +3699,10 @@ pub(super) fn landed_feed(
     conn: &Connection,
     f: &crate::landed::Filter,
     since_ms: i64,
+    now_ms: i64,
     world: &[u64],
     limit: usize,
+    facts: bool,
 ) -> Result<crate::landed::Feed> {
     use crate::landed::{Feed, LANDING_KINDS};
     let tx = conn
@@ -3752,6 +3764,11 @@ pub(super) fn landed_feed(
             |r| r.get(0),
         )
         .map_err(|e| Error::cache("count failed landings", e))?;
+    let facts = if facts {
+        Some(window_facts(&tx, scope, f, &world_json, since_ms, now_ms)?)
+    } else {
+        None
+    };
     // Landing events on known default branches in the window, by state.
     let (pending, unreached, gone): (i64, i64, i64) = tx
         .query_row(
@@ -3817,6 +3834,7 @@ pub(super) fn landed_feed(
         rows,
         total: n(total),
         failed: n(failed),
+        facts,
         since_ms,
         repos: n(repos),
         failing: n(failing),
@@ -3834,6 +3852,138 @@ pub(super) fn landed_feed(
         gone: n(gone),
         problem: None,
     })
+}
+
+/// The window's facts beyond its rows (NEX-262): reverted landings, how
+/// long CI took, and each branch in scope now.
+fn window_facts(
+    tx: &Connection,
+    scope: &str,
+    f: &crate::landed::Filter,
+    world_json: &str,
+    since_ms: i64,
+    now_ms: i64,
+) -> Result<crate::landed::WindowFacts> {
+    // Reverted by a stored landed commit, as a row's tag says (NEX-262).
+    let reverted: i64 = tx
+        .query_row(
+            &format!(
+                "SELECT count(*) FROM landed_commits c
+                 JOIN events e ON e.event_key = c.event_key
+                 JOIN repos r ON r.repo_db_id = c.repo_db_id
+                 WHERE {scope}
+                   AND EXISTS (SELECT 1 FROM landed_commits v
+                               WHERE v.repo_db_id = c.repo_db_id AND v.reverts_oid = c.oid)"
+            ),
+            params![world_json, f.repo, since_ms],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::cache("count reverted landings", e))?;
+    let took = window_took(tx, scope, params![world_json, f.repo, since_ms])?;
+    // Each branch in scope now, by the `:ci` board's rule (NEX-262).
+    let in_scope: Vec<u64> = {
+        let mut stmt = tx
+            .prepare_cached(
+                "SELECT repo_db_id FROM repos
+                 WHERE repo_db_id IN (SELECT value FROM json_each(?1))
+                   AND (?2 IS NULL OR full_name = ?2 COLLATE NOCASE)
+                 ORDER BY repo_db_id",
+            )
+            .map_err(|e| Error::cache("prepare landed scope", e))?;
+        let ids = stmt
+            .query_map(params![world_json, f.repo], |r| r.get::<_, i64>(0))
+            .map_err(|e| Error::cache("read landed scope", e))?;
+        ids.map(|id| {
+            positive(
+                id.map_err(|e| Error::cache("read landed scope", e))?,
+                "repo ID",
+            )
+        })
+        .collect::<Result<_>>()?
+    };
+    let (branch_repos, _, _) = branch_rows(tx, &in_scope, now_ms)?;
+    let branches = branch_repos.len() as u64;
+    let (red, _, unknown) = crate::ci::branches(branch_repos, now_ms);
+    let main = crate::landed::MainState {
+        red,
+        repos: branches,
+        unknown: unknown as u64,
+    };
+    Ok(crate::landed::WindowFacts {
+        reverted: reverted.max(0) as u64,
+        took,
+        main,
+    })
+}
+
+/// How long CI took on the window's landings (NEX-262): `CiTiming` per
+/// commit from its runs, read in one pass over the window's runs, so the
+/// rule is the row's own.
+fn window_took<P: rusqlite::Params>(
+    tx: &Connection,
+    scope: &str,
+    values: P,
+) -> Result<crate::landed::Took> {
+    use crate::landed::{CiTiming, Took, WorkflowRun};
+    let mut stmt = tx
+        .prepare(&format!(
+            "SELECT c.rowid, w.workflow_id, w.run_id, w.attempt, w.status = 'completed',
+                    w.created_at_ms, w.updated_at_ms
+             FROM landed_commits c
+             JOIN events e ON e.event_key = c.event_key
+             JOIN repos r ON r.repo_db_id = c.repo_db_id
+             JOIN workflow_runs w ON w.repo_db_id = c.repo_db_id AND w.head_sha = c.oid
+             WHERE {scope}
+             ORDER BY c.rowid"
+        ))
+        .map_err(|e| Error::cache("prepare landed CI times", e))?;
+    let found = stmt
+        .query_map(values, |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                WorkflowRun {
+                    workflow_id: r.get::<_, i64>(1)? as u64,
+                    run_id: r.get::<_, i64>(2)? as u64,
+                    attempt: r.get::<_, i64>(3)? as u32,
+                    status: if r.get::<_, bool>(4)? {
+                        "completed".into()
+                    } else {
+                        String::new()
+                    },
+                    created_at_ms: r.get(5)?,
+                    updated_at_ms: r.get(6)?,
+                    // Not needed for the time.
+                    head_sha: String::new(),
+                    name: String::new(),
+                    event: String::new(),
+                    conclusion: None,
+                    started_at_ms: None,
+                },
+            ))
+        })
+        .map_err(|e| Error::cache("read landed CI times", e))?;
+    let mut took = Vec::new();
+    let mut commit: Vec<WorkflowRun> = Vec::new();
+    let mut at: Option<i64> = None;
+    let mut done = |runs: &[WorkflowRun]| {
+        let refs: Vec<&WorkflowRun> = runs.iter().collect();
+        if let Some(t) = CiTiming::of(&refs).took_ms {
+            took.push(t);
+        }
+    };
+    for row in found {
+        let (id, run) = row.map_err(|e| Error::cache("read landed CI time", e))?;
+        if at.is_some_and(|a| a != id) {
+            done(&commit);
+            commit.clear();
+        }
+        at = Some(id);
+        commit.push(run);
+    }
+    if !commit.is_empty() {
+        done(&commit);
+    }
+    Ok(Took::of(took))
 }
 
 /// Repos of `ids` whose CI retention was not read since `checked_before_ms`

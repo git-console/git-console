@@ -3,6 +3,17 @@
 
 pub use ngt_core::time::{age, ago};
 
+/// How long something took, cut, never rounded up: `40s`, `9m`,
+/// `1h 5m` (NEX-262). An age's "now" is wrong for a duration.
+pub fn duration(ms: i64) -> String {
+    let s = ms.max(0) / 1_000;
+    match s {
+        s if s < 60 => format!("{s}s"),
+        s if s < 3_600 => format!("{}m", s / 60),
+        s => format!("{}h {}m", s / 3_600, (s % 3_600) / 60),
+    }
+}
+
 /// A count in at most 4 cells: `340`, `1.2k`, `56k`, `1.2M` (NEX-160).
 /// It cuts, never rounds up, as ages do.
 pub fn compact(n: u64) -> String {

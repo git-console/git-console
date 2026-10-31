@@ -30,10 +30,20 @@ pub fn header(
     notes: Option<Line<'static>>,
     t: &Theme,
 ) -> Rect {
+    header_lines(
+        frame,
+        area,
+        std::iter::once(summary).chain(notes).collect(),
+        t,
+    )
+}
+
+/// `header` with any number of lines, each wrapped (NEX-262).
+pub fn header_lines(frame: &mut Frame, area: Rect, head: Vec<Line<'static>>, t: &Theme) -> Rect {
     let cols = usize::from(area.width.max(1));
-    let mut lines: Vec<_> = std::iter::once(summary)
-        .chain(notes)
-        .flat_map(|l| super::text::wrap_line(&l, cols))
+    let mut lines: Vec<_> = head
+        .iter()
+        .flat_map(|l| super::text::wrap_line(l, cols))
         .collect();
     let limit = usize::from((area.height / 3).max(1));
     if lines.len() > limit {

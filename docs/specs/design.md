@@ -150,6 +150,24 @@ Palettes are MIT; their notices ship with ngt.
   description says it is being read. Focus stays on the list: `J` `K`
   scroll the pane, `p` hides it (kept per account), Enter opens the PR.
   Below 120x30 neither the pane nor `p` shows.
+- Landed (NEX-262, founder 2026-10-31 from the landed mockup): a
+  summary strip over the whole window, not only the rows read: commits,
+  `✗ N failed CI` (alert), `N reverted` (notable), and how long CI took
+  (median from 3 commits, p90 from 10, with the count; `took_ms`, so the
+  wait counts). Under it, only while a default branch is red now (the
+  `:ci` board's rule): `✗ main red in <repo> for 2h`, its failing
+  workflows, newer landings not settled, and how many more are red.
+  Healthy state stays quiet: no line when all are green. The large
+  header's context says showing, main (`1 red, 2 green, 1 ?`) and
+  filter. Rows: the cursor, CI glyph and word, time, repo, PR, author,
+  title, release, short ID (from 160 columns) and size under faint
+  column heads; day heads faint; tags (`retry`, `force push`, `reverts`,
+  `reverted`) in their own tone after the title, which gives way so the
+  tags stay; a change without a PR has no size (`-`), not an unknown one
+  (`?`). `n`/`N` go to the next and previous failed landing. The
+  detail below names the full revert links and CI time against the
+  median. Built in part 1; the hourly bar, tabs (All, Red, Reverts,
+  Direct, Bots) and change marks come next.
 - Popups: a box over a statically dimmed view, at once, with no
   transition.
 

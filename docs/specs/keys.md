@@ -102,6 +102,7 @@ each one.
 | `n` `N` | PR, diff | next, previous open thread |
 | Ctrl-N Ctrl-P | PR, diff | next, previous thread, resolved ones too |
 | `n` `N` | log | next, previous error |
+| `n` `N` | landed | next, previous landing whose CI failed, among the rows shown |
 | `O` | list | overlap |
 | `p` | list | show or hide the preview beside the list (from 120x30); kept per account |
 | `J` `K` | list | scroll the preview |

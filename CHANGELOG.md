@@ -7,6 +7,14 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Landed in the new design (NEX-262, part 1). The summary counts the
+  whole window: failed CI, reverted landings, and how long CI took
+  (median and p90). A line says when a default branch is red now, for
+  how long and what fails; nothing shows while all are green. Rows have
+  the cursor, column heads, tags in their own tone and `-` for a change
+  without a PR. `n` and `N` jump between failed landings. `landed`
+  records add `landings`, `landings_failed`, `landings_reverted` and the
+  CI time fields to `meta`.
 - The PR list shows the selected PR beside it from 120x30 (NEX-254):
   CI with the failing checks, review, merge state, size, open threads
   and the description, all from the cache. `p` hides or shows it (kept

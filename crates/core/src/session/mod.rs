@@ -2891,7 +2891,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                     .await;
             }
         };
-        match cache.landed_feed(filter, since, world).await {
+        match cache.landed_feed(filter, since, now, world, true).await {
             Ok(mut feed) => {
                 feed.problem = self.events_problem.clone();
                 feed.history.reading = since >= now - ms(crate::events::HISTORY);
@@ -3543,7 +3543,10 @@ impl<P: Provider + Send + Sync> Session<P> {
                 repo: None,
                 since,
             };
-            cache.landed_feed(filter, now - ms(since), world).await
+            // The alert needs the rows only.
+            cache
+                .landed_feed(filter, now - ms(since), now, world, false)
+                .await
         }
         .await;
         match feed {

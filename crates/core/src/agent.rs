@@ -297,6 +297,12 @@ pub fn landed_meta(account: &str, feed: &Feed, now_ms: i64, vis: &Visibility) ->
         landings_pending: feed.pending,
         landings_unreached: feed.unreached,
         landings_gone: feed.gone,
+        landings: feed.total,
+        landings_failed: feed.failed,
+        landings_reverted: feed.facts.as_ref().map(|w| w.reverted),
+        ci_took_count: feed.facts.as_ref().map(|w| w.took.n),
+        ci_took_median_ms: feed.facts.as_ref().and_then(|w| w.took.median_ms),
+        ci_took_p90_ms: feed.facts.as_ref().and_then(|w| w.took.p90_ms),
         untrusted_fields: UNTRUSTED_LANDED,
         trust,
     }))
@@ -3353,6 +3359,12 @@ mod golden {
 
         let feed = Feed {
             total: 3,
+            failed: 1,
+            facts: Some(crate::landed::WindowFacts {
+                reverted: 1,
+                took: crate::landed::Took::of(vec![60_000, 120_000, 540_000]),
+                ..Default::default()
+            }),
             since_ms: 1,
             repos: 2,
             synced_at_ms: Some(2),
