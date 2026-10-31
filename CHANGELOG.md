@@ -970,6 +970,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Fixed
+- The checkout runner lets Cargo build and launch the binary. It works
+  after `mbx` collects a managed target and respects configured output
+  paths. `mbx` remains optional.
 - A feed update keeps the pending section timer, so data stored by another
   instance reaches the list before its next host fetch.
 - MCP commands use less stack space when they read the host or cache,

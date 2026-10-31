@@ -65,11 +65,19 @@ git pull --ff-only origin main
 ```
 
 Each command builds this checkout in release mode with `--locked` before
-launching it. A failed build stops the command. Run one mode at a time.
+launching it. Cargo builds and launches the binary with `cargo run`, using
+your Cargo output settings. A failed build stops the command. Run one mode
+at a time.
 Use `git pull --ff-only origin main && ./scripts/run-ngt fresh` to update,
 build and test a fresh setup in one command. The helper does not update Git;
 omit the pull to test local changes on a branch. `cargo clean` is not needed
 to reset ngt data: it removes build output, not config, cache or state.
+
+Plain Cargo is sufficient. If you use `mbx`, keep its Cargo wrapper active
+on `PATH`. The helper leaves target placement to Cargo and the wrapper,
+so `mbx` can restore a managed target after collection. The helper also
+respects `CARGO_TARGET_DIR` and Cargo config; it does not set `--target-dir`
+or assume that the binary is in `target/release`.
 
 `cold` and `fresh` create a new private temporary folder on each run. They
 leave your normal files unchanged. `cached` uses and updates your normal

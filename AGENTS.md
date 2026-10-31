@@ -369,6 +369,10 @@ accepted issue are closed by default.
 
 ## Learned since the notes moved (2026-10-29)
 
+- `scripts/run-ngt` uses `cargo run`. Do not force `--target-dir`: it
+  disables mbx target recovery after collection. Let Cargo launch its
+  chosen artifact; configured output can differ from `target/release`.
+
 - Feed row budgets are part of `events::Filter` and `landed::Filter`:
   a late smaller read must not replace an expanded view. Label retained
   data with its feed's window while a wider read is pending or failed.

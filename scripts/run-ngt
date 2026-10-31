@@ -6,7 +6,8 @@ usage() {
     cat <<'EOF'
 Usage: scripts/run-ngt [cached|cold|fresh] [ngt arguments...]
 
-Build this checkout with cargo build --release --locked, then run ngt.
+Build and launch this checkout with cargo run --release --locked.
+Use Cargo's output settings and any active Cargo wrapper. mbx is optional.
 Run git pull --ff-only origin main first to test the latest main.
 
   cached  Returning user (default): keep your config; use and update your
@@ -39,9 +40,6 @@ esac
 
 repo_dir=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
 cd "$repo_dir"
-target_dir=${CARGO_TARGET_DIR:-"$repo_dir/target"}
-cargo build --release --locked --bin ngt --target-dir "$target_dir"
-
 case "$mode" in
     cached) printf 'ngt cached: using your existing config, cache and local state.\n' >&2 ;;
     cold) printf 'ngt cold: using your config; starting with empty cache and local state.\n' >&2 ;;
@@ -64,4 +62,4 @@ if [ "$mode" != cached ]; then
         "$mode" "$scratch_dir" >&2
 fi
 
-exec "$target_dir/release/ngt" "$@"
+exec cargo run --release --locked --bin ngt -- "$@"
