@@ -146,7 +146,11 @@ impl Completer {
             .take(shown)
             .map(|(i, k)| {
                 let mark = if i == chosen { theme.icons.cursor } else { " " };
-                let name = if k.placeholder { theme.dim } else { theme.key };
+                let name = if k.placeholder {
+                    theme.muted
+                } else {
+                    theme.key
+                };
                 let mut spans = vec![
                     Span::styled(format!(" {mark} "), theme.key),
                     Span::styled(fit(&clean(&k.text), name_w, theme.icons.ellipsis), name),
@@ -155,7 +159,7 @@ impl Completer {
                     let tag = k.tag.unwrap_or("");
                     spans.push(Span::styled(format!("  {tag:<tag_w$}"), theme.warn));
                 }
-                spans.push(Span::styled(format!("  {}", clean(&k.help)), theme.dim));
+                spans.push(Span::styled(format!("  {}", clean(&k.help)), theme.muted));
                 let row = Line::from(spans);
                 if i == chosen {
                     row.style(theme.selected)

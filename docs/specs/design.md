@@ -1,0 +1,139 @@
+# Design
+
+The look, tone and motion rules of the TUI. This page is the contract
+for NEX-251 and its children (NEX-252 to NEX-259). Evidence is in
+`docs/research/engineering/39-design-ui-ux.md`. Glyphs are in
+`crates/tui/src/theme.rs` (ADR 0005); keys are in `docs/specs/keys.md`.
+
+Status: decided 2026-10-31 by the founder. Built (NEX-252): the roles,
+tones and hues below, bold off, header key labels muted. The roles
+faint, rule, surface and accent exist, but views take them up in NEX-253,
+NEX-254 and NEX-259. Each child issue marks its part as built here when
+it merges.
+
+## Principles
+
+- Calm and matte. Most text is in the terminal's own foreground. Colour
+  marks only what is not normal: a failure, a doubt, a change.
+- The data is the interface. Show what the host said, or say that it is
+  unknown. Every view shows the age of its data.
+- One look and one navigation model in every view. Enter goes in, Esc
+  goes out, `:` finds any action, `?` lists every key.
+- Navigation is instant. No key waits for an animation.
+- Motion is for escalation and for results of the user's own actions.
+  Healthy live state is static.
+- Every state has a glyph or a word, so nothing depends on colour alone
+  (WCAG 1.4.1). `NO_COLOR` and the ascii icon set still show every state.
+
+## Text roles
+
+Views take every style from a role in `Theme`, never a literal colour.
+
+| Role | Use | Target contrast on bg |
+| --- | --- | --- |
+| body | titles, values, code | the terminal's own |
+| muted | labels, repo, number, author, age | 4.5:1 |
+| faint | group names, column heads, hints' separators, bots and unknown authors | 3:1 |
+| rule | separators and borders | none (decoration) |
+| surface | chips, panels | none |
+| selection | the selected row | body, muted on it: 4.5:1; faint 3:1 |
+| accent | the one accent: active tab, cursor bar, links, the update tint | 4.5:1 |
+| good | CI passed, added lines | 4.5:1 |
+| alert | CI failed, removed lines, errors, the escalation tint | 4.5:1 |
+| warn | stale, unknown, cut, a narrowed list's count | 4.5:1 |
+| pending | running, waiting, open thread | 4.5:1 |
+| new | new since you looked, notable | 4.5:1 |
+
+Rules:
+
+- Bold marks only the one element in focus (a view title or the
+  selected row's title). Never bold with an ANSI colour: many terminals
+  then draw the bright variant. Without colour, alerts are bold.
+  Exceptions until their view is redone: a suggestion with hidden
+  characters (NEX-243, a security cue) and thread author heads in the
+  diff (NEX-258).
+- Muted and faint text meet their targets on the selection too, so the
+  selected row needs no other text colour. (A built-in theme whose
+  muted tone fails on its selection draws muted text in body there.)
+- Without colour, the selected row uses reverse video.
+
+## Colour tiers
+
+The default theme `terminal` follows the terminal's colours. ngt reads
+the text and background colours (OSC 10 and 11) once at start, without
+waiting on the first frame (doc 31).
+
+| Tier | When | Tones |
+| --- | --- | --- |
+| Full | 24-bit colour and both colours from the terminal | muted, faint, rule, surface and selection blend the text colour into the background; muted and faint start at a share of the text colour and move toward it until they meet their target on the selection |
+| Basic | 256 or 16 colours, no answer, `[ui] background` set by hand, or a terminal whose own text does not meet 4.5:1 on a selection (Solarized, mid-grey backgrounds) | `DIM` for muted and faint; reverse video for the selection |
+| None | `NO_COLOR` | glyphs, words, reverse video, underline; alerts bold |
+
+Shares of the text colour: muted from 0.62, faint from 0.45, rule 0.22,
+surface 0.07 (dark) or 0.05 (light), selection 0.16 (dark) or 0.11
+(light). Targets: muted 4.5:1, faint 3:1, with a small margin. A tone
+is never louder than the terminal's own text.
+
+Hues are the terminal's own named colours. On a known background each
+takes the variant that reads on vanilla defaults (doc 39 §9):
+
+| Role | Unknown | Dark | Light |
+| --- | --- | --- | --- |
+| alert, removed | red | light red | red |
+| good, added | green | green | green; GitHub `#1a7f37` with 24-bit colour |
+| good (colour-blind) | blue | light blue | blue; GitHub `#0969da` with 24-bit colour |
+| warn | yellow | yellow | yellow; GitHub `#9a6700` with 24-bit colour |
+| matched | yellow, underlined | yellow, underlined | underlined only; GitHub `#9a6700` with 24-bit colour |
+| accent, pending, new, hunk | cyan | cyan | blue (cyan with the colour-blind palette); GitHub teal `#006a80` with 24-bit colour |
+| notable | magenta | light magenta | magenta |
+
+Hue targets hold on the background; on the selection a hue can fall
+under 4.5:1, and its glyph or word still says the state. Code in a diff
+never takes a shade of the added or removed colour.
+A 256-colour tier (the nearest index that meets the target) is not
+built: it needs the background answer without 24-bit colour.
+
+## Themes
+
+`terminal` is the default. Built-in themes (NEX-256) are fixed palettes
+for 24-bit colour, each a dark and light pair under one name: Primer
+(GitHub dimmed and light), Kanagawa (dragon and lotus), Everforest,
+Catppuccin (mocha and latte). `:theme` previews live; Enter keeps,
+Esc restores. A theme can leave the background to the terminal.
+Palettes are MIT; their notices ship with ngt.
+
+## Layout
+
+- Large terminals (120x35 and up): a header with a context block and a
+  hint grid grouped by purpose (navigate, act on PR, this list, go to).
+  Ctrl-E switches to the small header.
+- Smaller terminals: one context line on top, one footer line of whole
+  hints joined by `·`. A hint is never cut; `? all keys` always shows.
+- Lists: section tabs with counts; the title column takes the free
+  width; status columns are glyphs; a filter shows as chips with
+  "N of M" in warn.
+- Preview pane on the PR list from 120 columns and 30 rows (`p`).
+- Popups: a box over a statically dimmed view, at once, with no
+  transition.
+
+## Change and motion
+
+| Event | What the user sees |
+| --- | --- |
+| Escalation (CI turned red, changes requested, conflict) | alert tint on the row: 2.0 s hold, 1.0 s fade; a static mark until the row is seen |
+| Update (new push, comment, new row) | accent tint: 1.5 s hold, 1.0 s fade; a static mark until seen |
+| Healthy change (CI green, approved) | the glyph changes; no tint |
+| More than about 8 rows change at once | no tints; a static "N updated" chip; marks stay |
+| A write succeeds | ✓ with an accent tint for 150 ms, then a 600 ms fade |
+| A wait the user started | nothing for 300 ms, then a static label with the elapsed time |
+| Data gets old or a sync fails | the age label turns warn, then alert with the reason; no motion |
+| Navigation, popups, tabs, scrolling | no animation |
+
+- A fade has 8 eased steps and draws about 8 frames. A frame timer runs
+  only while an effect runs. The last step is the row's normal style.
+- Rows do not re-sort under the user while marks are pending.
+- Effects run only with 24-bit colour and a known background. With 256
+  colours: a static tint for the same time, then off.
+- Reduced motion: the tint stays for 2.5 s with no fade; marks stay.
+- No looping animation while the data is healthy. No blink, no shake.
+- Effects come through one module, `crates/tui/src/fx.rs` (NEX-255).

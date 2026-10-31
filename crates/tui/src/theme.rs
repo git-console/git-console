@@ -172,14 +172,87 @@ const fn rgb(v: u32) -> Color {
     Color::Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }
 
-/// Styles and glyphs for one run. There are no skins yet.
+/// `a` over `b` at `alpha` (0: `b`, 1: `a`), per sRGB channel.
+fn blend(a: [u8; 3], b: [u8; 3], alpha: f64) -> [u8; 3] {
+    let mut out = [0; 3];
+    for i in 0..3 {
+        let v = f64::from(a[i]) * alpha + f64::from(b[i]) * (1.0 - alpha);
+        out[i] = v.round().clamp(0.0, 255.0) as u8;
+    }
+    out
+}
+
+/// WCAG 2 relative luminance of an sRGB colour.
+fn luminance(c: [u8; 3]) -> f64 {
+    let lin = |v: u8| {
+        let v = f64::from(v) / 255.0;
+        if v <= 0.040_45 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
+}
+
+/// WCAG 2 contrast ratio of two colours, 1 to 21.
+fn contrast(a: [u8; 3], b: [u8; 3]) -> f64 {
+    let (x, y) = (luminance(a), luminance(b));
+    (x.max(y) + 0.05) / (x.min(y) + 0.05)
+}
+
+/// The terminal's background colour, as it answered OSC 11 (NEX-252):
+/// `kind` picks the tints and hues; `rgb` and the text colour `fg` (OSC
+/// 10), when it said that too, give the neutral tones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Backdrop {
+    pub kind: Background,
+    pub rgb: [u8; 3],
+    pub fg: Option<[u8; 3]>,
+}
+
+/// The terminal's text and background colours, both from its answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Colours {
+    pub fg: [u8; 3],
+    pub bg: [u8; 3],
+}
+
+impl Backdrop {
+    /// Both colours, when the terminal said both.
+    pub fn colours(&self) -> Option<Colours> {
+        Some(Colours {
+            fg: self.fg?,
+            bg: self.rgb,
+        })
+    }
+}
+
+/// Styles and glyphs for one run. Views take every style from a role
+/// here, never a literal colour (`docs/specs/design.md`).
 #[derive(Debug, Clone, Copy)]
 pub struct Theme {
     pub icons: Icons,
+    /// Titles and values: the terminal's own text colour. Not bold: bold
+    /// marks only the one element in focus (NEX-252).
     pub title: Style,
+    /// A key in a hint; its label is `muted`.
     pub key: Style,
+    /// The selected row: a selection tone behind it, or reverse video
+    /// when the tones are not known.
     pub selected: Style,
-    pub dim: Style,
+    /// Labels and metadata: repo, number, author, age. At least 4.5:1 on
+    /// the background and on the selection, where the tones are known.
+    pub muted: Style,
+    /// The least important text: column heads, group names, the
+    /// separators between hints. At least 3:1.
+    pub faint: Style,
+    /// Separators and borders.
+    pub rule: Style,
+    /// Behind chips and panels.
+    pub surface: Style,
+    /// The one accent: the active tab, the cursor bar, links.
+    pub accent: Style,
     pub good: Style,
     /// Only for data that may be incomplete or untrue (NEX-157): stale,
     /// cut, not known. Never for "new" or for key feedback.
@@ -205,55 +278,75 @@ pub struct Theme {
     /// Diff syntax colour is on (NEX-72): not with `NO_COLOR`, not in the
     /// ascii set.
     pub syntax: bool,
-    /// The terminal's background (NEX-61): from `[ui] background`, or
-    /// from the terminal's answer once the probe is read, before keys.
-    /// `None` is unknown: draw no tint, never guess.
-    pub background: Option<Background>,
+    /// The facts every role comes from (`apply`); private, so a role
+    /// never goes stale. The terminal's background (NEX-61): from
+    /// `[ui] background`, or from the terminal's answer once the probe is
+    /// read, before keys. `None` is unknown: draw no tint, never guess.
+    background: Option<Background>,
+    /// The terminal's text and background colours, when it said both
+    /// (NEX-252). `None`: the tones fall back to `DIM` and reverse video.
+    colours: Option<Colours>,
     /// Colour is on and the terminal draws 24-bit colour (`COLORTERM`).
-    pub truecolor: bool,
+    truecolor: bool,
     /// The colour-blind palette is on (NEX-85).
-    pub colorblind: bool,
+    colorblind: bool,
+    /// Colour is on: `NO_COLOR` is not set.
+    color: bool,
 }
+
+/// The neutral tones of one background (NEX-252).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Tones {
+    muted: [u8; 3],
+    faint: [u8; 3],
+    rule: [u8; 3],
+    surface: [u8; 3],
+    selection: [u8; 3],
+}
+
+/// Contrast targets (WCAG 2): muted text 4.5:1, faint text 3:1. A small
+/// margin keeps rounding from dropping a tone under the line.
+const MUTED_CONTRAST: f64 = 4.6;
+const FAINT_CONTRAST: f64 = 3.1;
 
 impl Theme {
     /// `color: false` when `NO_COLOR` is set; glyphs still tell every state.
     pub fn new(set: IconSet, color: bool) -> Self {
-        let syntax = color && set != IconSet::Ascii;
-        let fg = |c: Color| {
-            if color {
-                Style::new().fg(c)
-            } else {
-                Style::new()
-            }
-        };
-        Self {
+        let mut theme = Self {
             icons: Icons::for_set(set),
-            title: Style::new().add_modifier(Modifier::BOLD),
-            key: Style::new().add_modifier(Modifier::BOLD),
-            selected: Style::new().add_modifier(Modifier::REVERSED),
-            dim: Style::new().add_modifier(Modifier::DIM),
-            // The 16 ANSI colours, so terminal themes apply (k9s #1234).
-            good: fg(Color::Green),
-            warn: fg(Color::Yellow),
-            alert: fg(Color::Red).add_modifier(Modifier::BOLD),
-            new: fg(Color::Cyan),
-            notable: fg(Color::Magenta),
-            pending: fg(Color::Cyan),
-            matched: fg(Color::Yellow).add_modifier(Modifier::UNDERLINED | Modifier::BOLD),
-            added: fg(Color::Green),
-            removed: fg(Color::Red),
-            hunk: fg(Color::Cyan),
-            syntax,
+            title: Style::new(),
+            key: Style::new(),
+            selected: Style::new(),
+            muted: Style::new(),
+            faint: Style::new(),
+            rule: Style::new(),
+            surface: Style::new(),
+            accent: Style::new(),
+            good: Style::new(),
+            warn: Style::new(),
+            alert: Style::new(),
+            new: Style::new(),
+            notable: Style::new(),
+            pending: Style::new(),
+            matched: Style::new(),
+            added: Style::new(),
+            removed: Style::new(),
+            hunk: Style::new(),
+            syntax: color && set != IconSet::Ascii,
             background: None,
+            colours: None,
             truecolor: false,
             colorblind: false,
-        }
+            color,
+        };
+        theme.apply();
+        theme
     }
 
     /// The terminal draws 24-bit colour (NEX-61). Not with `NO_COLOR`.
     pub fn truecolor(mut self, on: bool) -> Self {
-        // Without colour no style has one.
-        self.truecolor = on && self.removed.fg.is_some();
+        self.truecolor = on && self.color;
+        self.apply();
         self
     }
 
@@ -262,15 +355,162 @@ impl Theme {
     /// blue stay apart for red-green colour blindness. No colour stays
     /// no colour.
     pub fn palette(mut self, palette: Palette) -> Self {
-        if palette == Palette::Colorblind {
-            self.colorblind = true;
-            for style in [&mut self.good, &mut self.added] {
-                if style.fg.is_some() {
-                    *style = style.fg(Color::Blue);
-                }
+        self.colorblind = palette == Palette::Colorblind;
+        self.apply();
+        self
+    }
+
+    /// The terminal's background (NEX-61, NEX-252): its kind from the
+    /// config or the terminal, and its text and background colours when
+    /// the terminal said both.
+    pub fn set_background(&mut self, kind: Option<Background>, colours: Option<Colours>) {
+        self.background = kind;
+        self.colours = colours;
+        self.apply();
+    }
+
+    /// `set_background` for a theme being built.
+    pub fn with_background(mut self, kind: Option<Background>, colours: Option<Colours>) -> Self {
+        self.set_background(kind, colours);
+        self
+    }
+
+    /// The terminal's background, once known.
+    pub fn background(&self) -> Option<Background> {
+        self.background
+    }
+
+    /// The tones come from the terminal's colours (the full tier).
+    pub fn toned(&self) -> bool {
+        self.tones().is_some()
+    }
+
+    /// Every role from the facts: colour, 24-bit colour, the palette and
+    /// the background. Hues stay the terminal's own named colours, so its
+    /// theme applies; on a known background each takes the variant that
+    /// reads best on vanilla terminals (doc 39 §9): no ANSI blue as text
+    /// on dark, no ANSI yellow, cyan or green on light.
+    fn apply(&mut self) {
+        let color = self.color;
+        let fg = |c: Color| {
+            if color {
+                Style::new().fg(c)
+            } else {
+                Style::new()
+            }
+        };
+        let dark = self.background == Some(Background::Dark);
+        let light = self.background == Some(Background::Light);
+        let red = if dark { Color::LightRed } else { Color::Red };
+        let magenta = if dark {
+            Color::LightMagenta
+        } else {
+            Color::Magenta
+        };
+        // Cyan reads badly on light backgrounds (iTerm2 light: 2.1:1):
+        // Primer's teal with 24-bit colour, else blue, unless blue already
+        // marks the colour-blind palette's passes.
+        let cyan = match (light, self.truecolor, self.colorblind) {
+            (false, _, _) => Color::Cyan,
+            (true, true, _) => rgb(0x006a80),
+            (true, false, false) => Color::Blue,
+            (true, false, true) => Color::Cyan,
+        };
+        // A light background needs darker green and yellow than ANSI
+        // gives (iTerm2 light: 2.3:1 and 1.8:1); only 24-bit colour can
+        // say it. These are GitHub's own (Primer light).
+        let green = if light && self.truecolor {
+            rgb(0x1a7f37)
+        } else {
+            Color::Green
+        };
+        let yellow = if light && self.truecolor {
+            rgb(0x9a6700)
+        } else {
+            Color::Yellow
+        };
+        let blue = match (dark, light && self.truecolor) {
+            (true, _) => Color::LightBlue,
+            (false, true) => rgb(0x0969da),
+            (false, false) => Color::Blue,
+        };
+        let good = if self.colorblind { blue } else { green };
+        self.title = Style::new();
+        self.key = Style::new();
+        self.good = fg(good);
+        self.added = fg(good);
+        self.warn = fg(yellow);
+        // Without colour, bold marks an alert: the glyph and word say
+        // what, bold says it matters (doc 39 §9). With colour, never bold
+        // on an ANSI colour: terminals then draw its bright variant.
+        self.alert = if color {
+            fg(red)
+        } else {
+            Style::new().add_modifier(Modifier::BOLD)
+        };
+        self.removed = fg(red);
+        self.new = fg(cyan);
+        self.pending = fg(cyan);
+        self.hunk = fg(cyan);
+        self.accent = fg(cyan);
+        self.notable = fg(magenta);
+        // ANSI yellow cannot be read on a light background: there the
+        // match is underlined text, unless 24-bit colour gives Primer's.
+        self.matched = if light && !self.truecolor {
+            Style::new().add_modifier(Modifier::UNDERLINED)
+        } else {
+            fg(yellow).add_modifier(Modifier::UNDERLINED)
+        };
+        let c = |v: [u8; 3]| Color::Rgb(v[0], v[1], v[2]);
+        match self.tones() {
+            Some(t) => {
+                self.muted = Style::new().fg(c(t.muted));
+                self.faint = Style::new().fg(c(t.faint));
+                self.rule = Style::new().fg(c(t.rule));
+                self.surface = Style::new().bg(c(t.surface));
+                self.selected = Style::new().bg(c(t.selection));
+            }
+            None => {
+                self.muted = Style::new().add_modifier(Modifier::DIM);
+                self.faint = Style::new().add_modifier(Modifier::DIM);
+                self.rule = Style::new();
+                self.surface = Style::new();
+                self.selected = Style::new().add_modifier(Modifier::REVERSED);
             }
         }
-        self
+    }
+
+    /// The neutral tones (NEX-252), only with 24-bit colour and the
+    /// terminal's own text and background colours: never a guess. Each
+    /// tone blends the text colour into the background, as Codex does
+    /// (doc 39 §9): muted and faint start at a fixed share of the text
+    /// colour and move toward it until they meet their target on the
+    /// selection, the closer of the two backgrounds they are drawn on.
+    /// A terminal whose own text does not meet the muted target on the
+    /// selection, or a background no tone can meet its target on, keeps
+    /// the basic tier: `DIM` and reverse video.
+    fn tones(&self) -> Option<Tones> {
+        if !self.truecolor {
+            return None;
+        }
+        let Colours { fg, bg } = self.colours?;
+        let dark = self.background? == Background::Dark;
+        let selection = blend(fg, bg, if dark { 0.16 } else { 0.11 });
+        if contrast(fg, selection) < MUTED_CONTRAST {
+            return None;
+        }
+        let reach = |from: u32, target: f64| {
+            (from..=100)
+                .map(|i| blend(fg, bg, f64::from(i) / 100.0))
+                .find(|c| contrast(*c, selection) >= target)
+        };
+        Some(Tones {
+            muted: reach(62, MUTED_CONTRAST)?,
+            faint: reach(45, FAINT_CONTRAST)?,
+            rule: blend(fg, bg, 0.22),
+            surface: blend(fg, bg, if dark { 0.07 } else { 0.05 }),
+            selection,
+        })
     }
 
     /// The diff's line tints (NEX-61), only with 24-bit colour and a known
@@ -322,7 +562,18 @@ impl Theme {
             .get(usize::from(index))
             .copied()
             .unwrap_or(Color::Indexed(index));
-        if [self.added.fg, self.removed.fg].contains(&Some(c)) {
+        let family = |c: Color| match c {
+            Color::LightRed => Color::Red,
+            Color::LightGreen => Color::Green,
+            Color::LightBlue => Color::Blue,
+            c => c,
+        };
+        let good = if self.colorblind {
+            Color::Blue
+        } else {
+            Color::Green
+        };
+        if [good, Color::Red].contains(&family(c)) {
             return Style::new();
         }
         Style::new().fg(c)
@@ -340,8 +591,8 @@ impl Theme {
     pub fn ci(&self, ci: Option<Option<CiState>>) -> (&'static str, Style) {
         let i = &self.icons;
         match ci {
-            None => (i.unknown, self.dim),
-            Some(None) => (i.none, self.dim),
+            None => (i.unknown, self.muted),
+            Some(None) => (i.none, self.muted),
             Some(Some(CiState::Success)) => (i.ok, self.good),
             Some(Some(CiState::Failure)) => (i.bad, self.alert),
             Some(Some(CiState::Error)) => (i.error, self.alert),
@@ -356,14 +607,14 @@ impl Theme {
     pub fn review(&self, review: ReviewNow) -> (&'static str, Style) {
         let i = &self.icons;
         match review {
-            ReviewNow::Unknown => (i.unknown, self.dim),
+            ReviewNow::Unknown => (i.unknown, self.muted),
             ReviewNow::Decision(ReviewDecision::Approved) => (i.ok, self.good),
             ReviewNow::Decision(ReviewDecision::ChangesRequested) => (i.bad, self.alert),
             ReviewNow::Decision(ReviewDecision::ReviewRequired) => (i.expected, Style::new()),
             ReviewNow::NoDecision(o) if o.changes_requested > 0 => (i.bad, self.alert),
             // A bot's approval alone is not "approved" (NEX-237).
             ReviewNow::NoDecision(o) if o.approved_counted() > 0 => (i.approved, self.good),
-            ReviewNow::NoDecision(_) => (i.none, self.dim),
+            ReviewNow::NoDecision(_) => (i.none, self.muted),
         }
     }
 }
@@ -396,6 +647,214 @@ mod tests {
         assert_eq!(blind.syntax_colour(3).fg, Some(Color::Yellow));
     }
     use ratatui::text::Span;
+
+    fn rgb_of(style: Style, bg: bool) -> [u8; 3] {
+        match if bg { style.bg } else { style.fg } {
+            Some(Color::Rgb(r, g, b)) => [r, g, b],
+            other => panic!("not a 24-bit colour: {other:?}"),
+        }
+    }
+
+    fn toned(kind: Background, fg: [u8; 3], bg: [u8; 3]) -> Theme {
+        Theme::new(IconSet::Unicode, true)
+            .truecolor(true)
+            .with_background(Some(kind), Some(Colours { fg, bg }))
+    }
+
+    /// NEX-252: on the defaults of vanilla terminals (doc 39 §9), the
+    /// tones blend the terminal's own text colour into its background,
+    /// meet their targets on the background and on the selection, and
+    /// stay quieter than the text itself. Nothing is bold.
+    #[test]
+    fn tones_meet_their_contrast_on_vanilla_terminals() {
+        for (name, kind, fg, bg) in [
+            (
+                "iTerm2 dark",
+                Background::Dark,
+                [0xdc; 3],
+                [0x15, 0x19, 0x1f],
+            ),
+            ("Windows Terminal", Background::Dark, [0xcc; 3], [0x0c; 3]),
+            ("Ghostty", Background::Dark, [0xff; 3], [0x28, 0x2c, 0x34]),
+            (
+                "Catppuccin mocha",
+                Background::Dark,
+                [0xcd, 0xd6, 0xf4],
+                [0x1e, 0x1e, 0x2e],
+            ),
+            ("Terminal.app light", Background::Light, [0; 3], [0xff; 3]),
+            ("iTerm2 light", Background::Light, [0x10; 3], [0xfa; 3]),
+            (
+                "VS Code light",
+                Background::Light,
+                [0x3b; 3],
+                [0xfa, 0xfa, 0xfd],
+            ),
+        ] {
+            let t = toned(kind, fg, bg);
+            assert!(t.toned(), "{name}");
+            let selection = rgb_of(t.selected, true);
+            assert!(
+                !t.selected.add_modifier.contains(Modifier::REVERSED),
+                "{name}"
+            );
+            for (role, target) in [(t.muted, 4.5), (t.faint, 3.0)] {
+                let c = rgb_of(role, false);
+                for under in [bg, selection] {
+                    assert!(contrast(c, under) >= target, "{name}: {c:?} on {under:?}");
+                }
+                // Never louder than the terminal's own text.
+                assert!(contrast(c, bg) <= contrast(fg, bg), "{name}: {c:?}");
+            }
+            assert!(contrast(rgb_of(t.faint, false), bg) < contrast(rgb_of(t.muted, false), bg));
+            assert_ne!(rgb_of(t.surface, true), bg, "{name}");
+            for style in [t.title, t.key, t.alert, t.matched, t.muted] {
+                assert!(!style.add_modifier.contains(Modifier::BOLD), "{name}");
+            }
+            // An alert differs from plain text: the header reads a failed
+            // sync by its style (`App::render_header`).
+            assert_ne!(t.alert, Style::new());
+        }
+    }
+
+    /// NEX-252: where the terminal's own text cannot meet the muted target
+    /// on a selection, no tone can: low-contrast themes (Solarized) and
+    /// mid-grey backgrounds keep the basic tier, never a tone that fails
+    /// or a label louder than the text.
+    #[test]
+    fn low_contrast_terminals_keep_the_basic_tier() {
+        for (name, kind, fg, bg) in [
+            (
+                "Solarized dark",
+                Background::Dark,
+                [0x83, 0x94, 0x96],
+                [0x00, 0x2b, 0x36],
+            ),
+            (
+                "Solarized light",
+                Background::Light,
+                [0x65, 0x7b, 0x83],
+                [0xfd, 0xf6, 0xe3],
+            ),
+            ("mid grey", Background::Light, [0; 3], [0x78; 3]),
+            (
+                "Terminal.app Grass",
+                Background::Dark,
+                [0xff, 0xf0, 0xa5],
+                [0x13, 0x77, 0x3d],
+            ),
+        ] {
+            let t = toned(kind, fg, bg);
+            assert!(!t.toned(), "{name}");
+            assert_eq!(t.muted, Style::new().add_modifier(Modifier::DIM), "{name}");
+            assert_eq!(
+                t.selected,
+                Style::new().add_modifier(Modifier::REVERSED),
+                "{name}"
+            );
+        }
+    }
+
+    /// NEX-252: without the terminal's colours, or without 24-bit colour,
+    /// the tones are never guessed: dim text and reverse video. `NO_COLOR`
+    /// gives no colour at all, whatever the background.
+    #[test]
+    fn tones_need_the_terminals_colours_and_truecolor() {
+        let dark = Some(Background::Dark);
+        let colours = Some(Colours {
+            fg: [0xdc; 3],
+            bg: [0x15, 0x19, 0x1f],
+        });
+        for t in [
+            Theme::new(IconSet::Unicode, true).truecolor(true),
+            Theme::new(IconSet::Unicode, true)
+                .truecolor(true)
+                .with_background(dark, None),
+            Theme::new(IconSet::Unicode, true).with_background(dark, colours),
+            Theme::new(IconSet::Unicode, true)
+                .truecolor(true)
+                .with_background(None, colours),
+        ] {
+            assert!(!t.toned());
+            assert_eq!(t.muted, Style::new().add_modifier(Modifier::DIM));
+            assert_eq!(t.selected, Style::new().add_modifier(Modifier::REVERSED));
+            assert_eq!(t.surface, Style::new());
+        }
+        let plain = Theme::new(IconSet::Unicode, false)
+            .truecolor(true)
+            .with_background(dark, colours);
+        for style in [
+            plain.muted,
+            plain.faint,
+            plain.accent,
+            plain.good,
+            plain.warn,
+            plain.alert,
+            plain.selected,
+        ] {
+            assert_eq!((style.fg, style.bg), (None, None));
+        }
+        assert_eq!(plain.alert, Style::new().add_modifier(Modifier::BOLD));
+    }
+
+    /// NEX-252: hues stay the terminal's named colours, in the variant
+    /// that reads on its background: light red on dark (ANSI red is 3.0:1
+    /// on iTerm2's default); on light, Primer's green, yellow and teal
+    /// when 24-bit colour can say them, else blue for cyan. The
+    /// colour-blind palette's blue never doubles as the pending colour.
+    #[test]
+    fn hues_follow_the_background() {
+        let t = |kind, truecolor, palette| {
+            Theme::new(IconSet::Unicode, true)
+                .palette(palette)
+                .truecolor(truecolor)
+                .with_background(kind, None)
+        };
+        let (dark, light) = (Some(Background::Dark), Some(Background::Light));
+        let d = t(dark, false, Palette::Default);
+        assert_eq!(
+            (d.alert.fg, d.removed.fg, d.good.fg, d.pending.fg),
+            (
+                Some(Color::LightRed),
+                Some(Color::LightRed),
+                Some(Color::Green),
+                Some(Color::Cyan)
+            )
+        );
+        let l = t(light, true, Palette::Default);
+        assert_eq!(
+            (l.good.fg, l.warn.fg, l.pending.fg, l.accent.fg),
+            (
+                Some(rgb(0x1a7f37)),
+                Some(rgb(0x9a6700)),
+                Some(rgb(0x006a80)),
+                Some(rgb(0x006a80))
+            )
+        );
+        let l16 = t(light, false, Palette::Default);
+        assert_eq!(
+            (l16.good.fg, l16.warn.fg, l16.pending.fg),
+            (Some(Color::Green), Some(Color::Yellow), Some(Color::Blue))
+        );
+        // ANSI yellow cannot be read on light: the match is underlined.
+        assert_eq!(l16.matched, Style::new().add_modifier(Modifier::UNDERLINED));
+        let unknown = t(None, true, Palette::Default);
+        assert_eq!(
+            (unknown.alert.fg, unknown.good.fg, unknown.pending.fg),
+            (Some(Color::Red), Some(Color::Green), Some(Color::Cyan))
+        );
+        for (kind, truecolor) in [(dark, false), (light, false), (light, true), (None, false)] {
+            let blind = t(kind, truecolor, Palette::Colorblind);
+            assert_ne!(blind.good.fg, blind.pending.fg, "{kind:?} {truecolor}");
+            assert_ne!(blind.good.fg, Some(Color::Green));
+        }
+        let blind = t(dark, false, Palette::Colorblind);
+        assert_eq!(blind.good.fg, Some(Color::LightBlue));
+        // Code never takes either shade of the added or removed colour.
+        assert_eq!(blind.syntax_colour(12).fg, None);
+        assert_eq!(d.syntax_colour(9).fg, None);
+        assert_eq!(d.syntax_colour(10).fg, None);
+    }
 
     /// NEX-61: 24-bit colour only with colour on; the background is
     /// unknown until the config or the terminal says it.

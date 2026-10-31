@@ -150,11 +150,11 @@ impl DoctorView {
             Line::styled(format!(" :doctor{flags} "), t.title),
             Line::styled(
                 " y copies the report. It holds your login and local paths, never a token.",
-                t.dim,
+                t.muted,
             ),
             Line::styled(
                 " Cost: --online, one GraphQL call per token; --verify, about 3 points.",
-                t.dim,
+                t.muted,
             ),
         ];
         if let Some(e) = &self.error {
@@ -197,7 +197,7 @@ fn styled_rows(line: &str, room: usize, t: &Theme) -> Vec<Line<'static>> {
     let (lead, style): (Option<(usize, Style)>, Style) = if !line.starts_with(' ') {
         (None, t.title)
     } else if line.starts_with("        hint: ") {
-        (None, t.dim)
+        (None, t.muted)
     } else {
         let word = line.trim_start().split(' ').next().unwrap_or_default();
         let lead = match word {
@@ -254,13 +254,13 @@ impl Component for DoctorView {
     fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
         match (&self.shown, &self.error) {
-            _ if self.running => Line::styled(format!(" running{}", t.icons.ellipsis), t.dim),
+            _ if self.running => Line::styled(format!(" running{}", t.icons.ellipsis), t.muted),
             (_, Some(_)) => Line::styled(format!(" {} did not run", t.icons.bad), t.alert),
             (Some(s), None) => Line::styled(
                 format!(" checks ran {}", ago(ctx.now_ms, s.report.checked_at_ms)),
-                t.dim,
+                t.muted,
             ),
-            (None, None) => Line::styled(" not run", t.dim),
+            (None, None) => Line::styled(" not run", t.muted),
         }
     }
 

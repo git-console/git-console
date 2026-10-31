@@ -303,7 +303,7 @@ impl CompareView {
                     " comparing {} and {}{}",
                     self.a.label, self.b.label, t.icons.ellipsis
                 ),
-                t.dim,
+                t.muted,
             )),
             None => {}
             Some(c) => out.push(self.summary(c, ctx)),
@@ -328,15 +328,15 @@ impl CompareView {
         let files = c.pr_files().count() as u64;
         let mut parts: Vec<Span<'static>> = vec![Span::styled(
             format!(" {}", plural(files, "file", "files")),
-            t.dim,
+            t.muted,
         )];
-        let sep = || Span::styled(" · ", t.dim);
+        let sep = || Span::styled(" · ", t.muted);
         match c.how {
             How::Pushed | How::Rewritten if self.counting && c.totals().is_none() => {
                 parts.push(sep());
                 parts.push(Span::styled(
                     format!("counting lines{}", t.icons.ellipsis),
-                    t.dim,
+                    t.muted,
                 ));
             }
             // A list GitHub cut, or none read: no total that could leave
@@ -376,9 +376,9 @@ impl CompareView {
                     }
                 }
                 parts.push(sep());
-                parts.push(Span::styled(super::diff::size(now, t.icons.minus), t.dim));
+                parts.push(Span::styled(super::diff::size(now, t.icons.minus), t.muted));
                 match c.how {
-                    How::Rewritten => parts.push(Span::styled(" (counted by ngt)", t.dim)),
+                    How::Rewritten => parts.push(Span::styled(" (counted by ngt)", t.muted)),
                     // Says how many files the sums hold (review of #294).
                     How::NewBase => {
                         let counted = files - left;
@@ -392,7 +392,7 @@ impl CompareView {
                                 " {} the PR's own change to {of}",
                                 super::diff::was(was, t.icons.minus)
                             ),
-                            t.dim,
+                            t.muted,
                         ));
                     }
                     _ => {}
@@ -436,7 +436,7 @@ impl CompareView {
                 }
                 (text, t.pending)
             }
-            _ => (String::new(), t.dim),
+            _ => (String::new(), t.muted),
         }
     }
 
@@ -445,7 +445,7 @@ impl CompareView {
         let t = ctx.theme;
         let f = &c.files[i];
         if f.dir {
-            return Span::styled("directory", t.dim);
+            return Span::styled("directory", t.muted);
         }
         match (c.how, f.from_base, f.lines) {
             (How::BaseNotKnown, ..) => return Span::raw(""),
@@ -474,7 +474,10 @@ impl CompareView {
             Lines::Counted {
                 additions,
                 deletions,
-            } => Span::styled(format!("+{additions} {}{deletions}", t.icons.minus), t.dim),
+            } => Span::styled(
+                format!("+{additions} {}{deletions}", t.icons.minus),
+                t.muted,
+            ),
             // After a new base (NEX-247): the PR's own change now, then
             // at the older version.
             Lines::Own(o) => Span::styled(
@@ -483,7 +486,7 @@ impl CompareView {
                     super::diff::size(o.now, t.icons.minus),
                     super::diff::was(o.was, t.icons.minus)
                 ),
-                t.dim,
+                t.muted,
             ),
             Lines::NotCounted if c.how == How::NewBase && c.own_complete == Some(false) => {
                 Span::styled("not counted: GitHub's list was cut", t.warn)
@@ -492,17 +495,17 @@ impl CompareView {
                 Span::styled("too slow to count", t.warn)
             }
             Lines::NotCounted if self.counting => {
-                Span::styled(format!("counting{}", t.icons.ellipsis), t.dim)
+                Span::styled(format!("counting{}", t.icons.ellipsis), t.muted)
             }
             Lines::NotCounted if self.budget_reached => {
                 Span::styled("not counted: budget reached", t.warn)
             }
             Lines::NotCounted => Span::styled("not counted", t.warn),
-            Lines::Binary => Span::styled("binary", t.dim),
-            Lines::TooLarge => Span::styled("too large to count", t.dim),
-            Lines::NotText => Span::styled("not text", t.dim),
-            Lines::NotGiven => Span::styled("no count from GitHub", t.dim),
-            Lines::NotUtf8 => Span::styled("not UTF-8 text", t.dim),
+            Lines::Binary => Span::styled("binary", t.muted),
+            Lines::TooLarge => Span::styled("too large to count", t.muted),
+            Lines::NotText => Span::styled("not text", t.muted),
+            Lines::NotGiven => Span::styled("no count from GitHub", t.muted),
+            Lines::NotUtf8 => Span::styled("not UTF-8 text", t.muted),
         }
     }
 
@@ -527,7 +530,7 @@ impl CompareView {
                     (t.icons.folded, "l unfolds")
                 };
                 let text = format!(" {mark} {what} changed only by the new base · {key}");
-                Line::styled(fit(&text, cols, t.icons.ellipsis), t.dim)
+                Line::styled(fit(&text, cols, t.icons.ellipsis), t.muted)
             }
             Row::File(i) | Row::BaseFile(i) => {
                 let f = &c.files[i];
@@ -554,9 +557,9 @@ impl CompareView {
                 let fixed = pad.len() + 2 + if lines_w > 0 { lines_w + 2 } else { 0 };
                 let room = cols.saturating_sub(fixed + if tail_w > 0 { tail_w + 2 } else { 0 });
                 let path = fit_middle(&path, room.max(8), t.icons.ellipsis);
-                let style = if base { t.dim } else { Style::default() };
+                let style = if base { t.muted } else { Style::default() };
                 let mut lead = vec![
-                    Span::styled(format!("{pad}{letter} "), t.dim),
+                    Span::styled(format!("{pad}{letter} "), t.muted),
                     Span::styled(path, style),
                 ];
                 if lines_w > 0 {
@@ -821,7 +824,7 @@ impl Component for CompareView {
                     " no file differs between {} and {}",
                     self.a.label, self.b.label
                 );
-                frame.render_widget(Paragraph::new(Line::styled(text, t.dim)), body);
+                frame.render_widget(Paragraph::new(Line::styled(text, t.muted)), body);
             }
             return;
         }

@@ -4816,10 +4816,10 @@ mod diff_view {
             ..sample()
         };
         let look = |background: Option<Background>, truecolor: bool, palette: Palette| {
-            let mut t = Theme::new(IconSet::Unicode, true)
+            let t = Theme::new(IconSet::Unicode, true)
                 .palette(palette)
-                .truecolor(truecolor);
-            t.background = background;
+                .truecolor(truecolor)
+                .with_background(background, None);
             backgrounds(&open_themed(t, d.clone()), 120, 30)
         };
         let text =
@@ -4907,8 +4907,9 @@ mod diff_view {
             );
         }
         // Split (from 160 columns), each side's tint ends at the bar.
-        let mut t = Theme::new(IconSet::Unicode, true).truecolor(true);
-        t.background = Some(Background::Dark);
+        let t = Theme::new(IconSet::Unicode, true)
+            .truecolor(true)
+            .with_background(Some(Background::Dark), None);
         let split = backgrounds(&open_themed(t, d.clone()), 200, 30);
         let pair = row(&split, "if width < 80 {");
         let bar = text(&pair).chars().position(|c| c == '│').unwrap();
@@ -15574,5 +15575,75 @@ mod xray_path_view {
             "{cmds:?}"
         );
         assert!(h.screen(120, 40).contains("Reading the path"));
+    }
+}
+
+/// NEX-252: with 24-bit colour and the terminal's own colours, the list
+/// draws the selected row on a selection tone instead of reverse video,
+/// and the header's key labels in the muted tone, on dark and on light.
+/// Without the colours it falls back to reverse video and dim text.
+#[test]
+fn the_list_takes_its_tones_from_the_terminal() {
+    use ngt_tui::theme::{Background, Colours};
+    use ratatui::style::{Color, Modifier};
+    let draw = |theme: Theme| {
+        let h = Harness::themed(theme).with(normal());
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|f| h.app.render(f)).unwrap();
+        terminal.backend().buffer().clone()
+    };
+    let row_of = |buf: &ratatui::buffer::Buffer, text: &str| {
+        (0..24)
+            .find(|&y| {
+                let line: String = (0..80).map(|x| buf[(x, y)].symbol().to_owned()).collect();
+                line.contains(text)
+            })
+            .expect("drawn")
+    };
+    let plain = draw(Theme::new(IconSet::Unicode, true).truecolor(true));
+    let y = row_of(&plain, "#4812");
+    let reversed: Vec<u16> = (0..80)
+        .filter(|&x| plain[(x, y)].modifier.contains(Modifier::REVERSED))
+        .collect();
+    assert!(reversed.len() > 40, "{reversed:?}");
+    // The header's first key label, by cell: glyphs before it can be
+    // wider than a byte.
+    let label_at = |buf: &ratatui::buffer::Buffer| {
+        (1..80u16)
+            .find(|&x| buf[(x - 1, 0)].symbol() == ">" && buf[(x, 0)].symbol() == " ")
+            .map(|x| x + 1)
+            .expect("a key label")
+    };
+    let open = label_at(&plain);
+    assert!(plain[(open, 0)].modifier.contains(Modifier::DIM));
+    for (kind, colours) in [
+        (
+            Background::Dark,
+            Colours {
+                fg: [0xdc; 3],
+                bg: [0x15, 0x19, 0x1f],
+            },
+        ),
+        (
+            Background::Light,
+            Colours {
+                fg: [0x10; 3],
+                bg: [0xfa; 3],
+            },
+        ),
+    ] {
+        let toned = Theme::new(IconSet::Unicode, true)
+            .truecolor(true)
+            .with_background(Some(kind), Some(colours));
+        let buf = draw(toned);
+        assert_eq!(row_of(&buf, "#4812"), y);
+        // The tone covers the cells reverse video covered, and no others.
+        let toned_cells: Vec<u16> = (0..80)
+            .filter(|&x| buf[(x, y)].bg == toned.selected.bg.unwrap())
+            .collect();
+        assert_eq!(toned_cells, reversed, "{kind:?}");
+        assert!((0..80).all(|x| !buf[(x, y)].modifier.contains(Modifier::REVERSED)));
+        assert_eq!(buf[(open, 0)].fg, toned.muted.fg.unwrap(), "{kind:?}");
+        assert!(matches!(toned.muted.fg, Some(Color::Rgb(..))));
     }
 }

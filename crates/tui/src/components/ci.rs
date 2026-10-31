@@ -264,7 +264,7 @@ impl CiView {
             } else if self.error.is_none() {
                 out.push(Line::styled(
                     super::status::reading("the checks", t.icons.ellipsis),
-                    t.dim,
+                    t.muted,
                 ));
             }
             return out;
@@ -333,11 +333,11 @@ impl CiView {
             Span::raw(" "),
             Span::raw(right(&dur, DUR, ell)),
             Span::raw("  "),
-            Span::styled(fit(&when, WHEN, ell), t.dim),
+            Span::styled(fit(&when, WHEN, ell), t.muted),
         ];
         if event_w > 0 {
             spans.push(Span::raw("  "));
-            spans.push(Span::styled(fit(&event, event_w, ell), t.dim));
+            spans.push(Span::styled(fit(&event, event_w, ell), t.muted));
         }
         Line::from(spans)
     }
@@ -489,7 +489,7 @@ impl Component for CiView {
         }
         let t = ctx.theme;
         if self.rows.is_empty() {
-            frame.render_widget(Line::styled("   No checks to list.", t.dim), body);
+            frame.render_widget(Line::styled("   No checks to list.", t.muted), body);
             return;
         }
         let cols = usize::from(body.width);

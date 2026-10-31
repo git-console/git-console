@@ -29,7 +29,7 @@ fn style(mark: Mark, t: &Theme) -> Style {
         Mark::Emphasis => Style::new().add_modifier(Modifier::ITALIC),
         Mark::Struck => Style::new().add_modifier(Modifier::CROSSED_OUT),
         Mark::Link => Style::new().add_modifier(Modifier::UNDERLINED),
-        Mark::Code | Mark::Dim | Mark::Comment => t.dim,
+        Mark::Code | Mark::Dim | Mark::Comment => t.muted,
     }
 }
 
@@ -94,9 +94,9 @@ pub fn rows(doc: &Doc, cols: usize, full: bool, max: Option<usize>, t: &Theme) -
                     room = room.saturating_sub(2).max(1);
                 }
                 let (shown, cut) = clip(&raw, room, t);
-                spans.push(Span::styled(shown, t.dim));
+                spans.push(Span::styled(shown, t.muted));
                 if cut {
-                    spans.push(Span::styled(t.icons.ellipsis, t.dim));
+                    spans.push(Span::styled(t.icons.ellipsis, t.muted));
                 }
                 out.push(Line::from(spans));
                 continue;
@@ -120,7 +120,10 @@ pub fn rows(doc: &Doc, cols: usize, full: bool, max: Option<usize>, t: &Theme) -
             }
             Kind::Rule => {
                 let rule = t.icons.rule.repeat(room.min(40));
-                out.push(Line::from(vec![Span::raw(lead), Span::styled(rule, t.dim)]));
+                out.push(Line::from(vec![
+                    Span::raw(lead),
+                    Span::styled(rule, t.muted),
+                ]));
                 continue;
             }
             Kind::Fold(n) => {
@@ -134,10 +137,10 @@ pub fn rows(doc: &Doc, cols: usize, full: bool, max: Option<usize>, t: &Theme) -
                 let (name, look) = match f.kind {
                     FoldKind::Details if f.summary.is_empty() => ("Details".to_owned(), t.title),
                     FoldKind::Details => (f.summary.clone(), t.title),
-                    FoldKind::Comment => ("hidden comment".to_owned(), t.dim),
+                    FoldKind::Comment => ("hidden comment".to_owned(), t.muted),
                 };
                 let mut spans = vec![
-                    Span::styled(glyph, t.dim),
+                    Span::styled(glyph, t.muted),
                     Span::raw(" "),
                     Span::styled(name, look),
                 ];
@@ -145,7 +148,7 @@ pub fn rows(doc: &Doc, cols: usize, full: bool, max: Option<usize>, t: &Theme) -
                     let n = f.lines;
                     spans.push(Span::styled(
                         format!(" ({n} {})", if n == 1 { "line" } else { "lines" }),
-                        t.dim,
+                        t.muted,
                     ));
                 }
                 Line::from(spans)
@@ -154,9 +157,9 @@ pub fn rows(doc: &Doc, cols: usize, full: bool, max: Option<usize>, t: &Theme) -
                 l.spans
                     .iter()
                     .map(|s| match (s.mark, full) {
-                        (Mark::Comment, false) => Span::styled("[hidden comment]", t.dim),
+                        (Mark::Comment, false) => Span::styled("[hidden comment]", t.muted),
                         (Mark::Comment, true) => {
-                            Span::styled(format!("<!-- {} -->", s.text), t.dim)
+                            Span::styled(format!("<!-- {} -->", s.text), t.muted)
                         }
                         _ => Span::styled(s.text.clone(), style(s.mark, t)),
                     })

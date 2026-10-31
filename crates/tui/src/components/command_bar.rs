@@ -251,7 +251,7 @@ impl CommandBar {
         };
         frame.render_widget(Clear, line);
         let c = self.completion(ctx);
-        let ghost = self.ghost(&c).map(|g| Span::styled(clean(&g), theme.dim));
+        let ghost = self.ghost(&c).map(|g| Span::styled(clean(&g), theme.muted));
         self.input.render_with_ghost(
             frame,
             line,
@@ -276,7 +276,7 @@ impl CommandBar {
                 "esc cancels".into(),
                 vec![Line::styled(
                     format!(" Looking up {} {}", target_text(t), theme.icons.ellipsis),
-                    theme.dim,
+                    theme.muted,
                 )],
             ),
             Note::None => self.completer.popup(

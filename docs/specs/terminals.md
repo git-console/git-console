@@ -52,8 +52,10 @@ answer is not; see below.
 ### The background (NEX-61)
 
 The diff tints changed lines (NEX-61, part 2); a tint needs to know
-whether the background is dark or light. ngt asks with `OSC 11 ; ? BEL`
-only when all of these hold:
+whether the background is dark or light. The quiet tones of labels and
+the selection come from the terminal's text and background colours
+(NEX-252, `docs/specs/design.md`). ngt asks with `OSC 10 ; ? BEL` and
+`OSC 11 ; ? BEL`, in that order, only when all of these hold:
 
 - `[ui] background` is `"auto"`, the default (`docs/specs/config.md`).
   `"dark"` and `"light"` set it and ask nothing.
@@ -71,11 +73,14 @@ answer (`OSC 11 ; rgb:R/G/B`, or `rgba:`, 1 to 4 hex digits a channel)
 only if it came before the attributes answer. A background with a CIE
 lightness (L*) of 50 or less is dark. No answer, an answer after the
 attributes and an answer ngt cannot read leave it unknown: then the diff
-draws no tint, never a guess. The log says what ngt found and why
-(`terminal background`). tmux 3.4 and later answers the query itself.
+draws no tint, never a guess. The text colour answer (`OSC 10`) is read
+on the same terms; without it, or without the background's, the tones
+stay dim text and reverse video. The log says what ngt found and why,
+and whether the tones are on (`terminal background`, `tones=`). tmux
+3.4 and later answers the queries itself.
 
 A late answer is a problem: crossterm 0.29 does not read OSC, so an
-answer that comes after the probe ends arrives as keys (Alt+`]`, `11;rgb:…`,
+answer that comes after the probe ends arrives as keys (Alt+`]`, `11;rgb:…` or `10;rgb:…`,
 Alt+`\` or Ctrl-G), and the `:` opened the command bar. ngt watches for
 10 s whenever such an answer can still come: the attributes answer was
 late, the probe's bytes stop inside the answer, or no background answer
@@ -169,9 +174,9 @@ ngt does not send:
 
 - Mouse motion (`CSI ? 1002 h`, `CSI ? 1003 h`). crossterm's
   `EnableMouseCapture` asks for every move; ngt does not use it.
-- The foreground query (OSC 10), the theme report (`CSI ? 996 n`) or
-  theme change reports (mode 2031). ngt draws with the 16 ANSI colours, so
-  the terminal's theme applies. It asks only for the background (OSC 11,
+- The theme report (`CSI ? 996 n`) or theme change reports (mode 2031).
+  ngt draws hues with the terminal's named colours, so its theme applies,
+  and asks only for the text and background colours (OSC 10 and 11,
   above).
 
 ## The kitty keyboard protocol

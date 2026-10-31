@@ -236,7 +236,7 @@ impl LogView {
             .map_or(String::new(), |w| format!(" · {}", clean(w)));
         let mut out = vec![Line::from(vec![
             Span::styled(format!(" {} ", clean(&self.check.name)), t.title),
-            Span::styled(format!("{}#{}{workflow}", self.repo, self.number), t.dim),
+            Span::styled(format!("{}#{}{workflow}", self.repo, self.number), t.muted),
         ])];
         // Whether the log is read, and why not, is in the app's header
         // (NEX-157); what to do about a running job stays here.
@@ -288,7 +288,7 @@ impl LogView {
             _ if is_error => (t.icons.bad, t.alert),
             Kind::Warning => (t.icons.expected, t.warn),
             Kind::Group => (t.icons.crumb, t.title),
-            Kind::Command => (" ", t.dim),
+            Kind::Command => (" ", t.muted),
             Kind::Plain | Kind::Error => (" ", ratatui::style::Style::new()),
         };
         let mut spans = Vec::new();
@@ -298,7 +298,7 @@ impl LogView {
                 .time
                 .as_deref()
                 .map_or_else(|| " ".repeat(8), |s| self.local_time(s));
-            spans.push(Span::styled(format!("{time} "), t.dim));
+            spans.push(Span::styled(format!("{time} "), t.muted));
             room = room.saturating_sub(9);
         }
         spans.push(Span::styled(format!("{mark} "), style));
@@ -397,13 +397,13 @@ impl Component for LogView {
             return Line::styled(format!(" {} log not read", t.icons.bad), t.alert);
         }
         if self.reading {
-            return Line::styled(format!(" reading the log{}", t.icons.ellipsis), t.dim);
+            return Line::styled(format!(" reading the log{}", t.icons.ellipsis), t.muted);
         }
         if self.not_ready {
-            return Line::styled(" no log yet", t.dim);
+            return Line::styled(" no log yet", t.muted);
         }
         // A finished job's log does not change: it has no age.
-        Line::styled(" job finished", t.dim)
+        Line::styled(" job finished", t.muted)
     }
 
     fn update(&mut self, event: &AppEvent) {

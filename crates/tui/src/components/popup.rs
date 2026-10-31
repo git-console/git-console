@@ -270,7 +270,7 @@ impl Filter {
         mut lines: Vec<(Line<'static>, Option<usize>)>,
     ) {
         if lines.is_empty() {
-            lines.push((Line::styled(look.empty, t.dim), None));
+            lines.push((Line::styled(look.empty, t.muted), None));
         }
         let width = area.width.saturating_sub(4).min(look.max_width);
         let height = u16::try_from(lines.len().min(look.max_rows) + 4)

@@ -86,7 +86,7 @@ impl Message {
         let t = ctx.theme;
         let text = clean(&self.text);
         let (text, style) = match self.tone {
-            Tone::Info => (format!(" {text}"), t.dim),
+            Tone::Info => (format!(" {text}"), t.muted),
             Tone::Success => (format!(" {} {text}", t.icons.ok), t.good),
             Tone::Failure => (format!(" {} {text}", t.icons.bad), t.alert),
         };
@@ -159,18 +159,21 @@ impl Fresh<'_> {
         }
         let (text, style): (String, Style) = match self.at_ms {
             // Narrow: the age first, as the room cuts the end.
-            _ if self.connecting && ctx.narrow => (format!(" {data} · connecting"), t.dim),
-            _ if self.connecting => (format!(" connecting · {data}"), t.dim),
-            _ if self.reading => (format!(" updating · {data}"), t.dim),
+            _ if self.connecting && ctx.narrow => (format!(" {data} · connecting"), t.muted),
+            _ if self.connecting => (format!(" connecting · {data}"), t.muted),
+            _ if self.reading => (format!(" updating · {data}"), t.muted),
             Some(_) if self.stale(now) => (format!(" STALE · {data}"), t.warn),
-            Some(at) => (format!(" synced {}", ago(now, at)), t.dim),
+            Some(at) => (format!(" synced {}", ago(now, at)), t.muted),
             // The short form of `no_age`: the view's own, else the feeds'.
             None if ctx.narrow && self.no_age.is_some() => (
                 format!(" {}", self.no_age_short.unwrap_or("not all synced")),
-                t.dim,
+                t.muted,
             ),
-            None if ctx.narrow => (" not read yet".to_owned(), t.dim),
-            None => (format!(" {}", self.no_age.unwrap_or("not read yet")), t.dim),
+            None if ctx.narrow => (" not read yet".to_owned(), t.muted),
+            None => (
+                format!(" {}", self.no_age.unwrap_or("not read yet")),
+                t.muted,
+            ),
         };
         vec![Span::styled(text, style)]
     }

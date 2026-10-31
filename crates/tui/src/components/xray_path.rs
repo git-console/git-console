@@ -293,7 +293,7 @@ impl PathView {
             let style = if matches!(v.kind, Some((PathKind::Missing, _)) | None) {
                 t.warn
             } else {
-                t.dim
+                t.muted
             };
             out.push(Line::styled(
                 format!(" {kind} · renames are not followed"),
@@ -302,7 +302,7 @@ impl PathView {
         } else if self.error.is_none() {
             out.push(Line::styled(
                 super::status::reading("the path", t.icons.ellipsis),
-                t.dim,
+                t.muted,
             ));
         }
         if let Some(e) = &self.error {
@@ -398,8 +398,8 @@ impl PathView {
         };
         Line::from(vec![
             Span::styled(format!(" {fold} {title}"), t.title),
-            Span::styled(format!("  {detail}"), t.dim),
-            Span::styled(words, if warn { t.warn } else { t.dim }),
+            Span::styled(format!("  {detail}"), t.muted),
+            Span::styled(words, if warn { t.warn } else { t.muted }),
         ])
     }
 
@@ -413,8 +413,8 @@ impl PathView {
         let d = pr.details.as_ref();
         let (mark, style) = match d.and_then(|d| d.mergeable) {
             Some((Mergeable::Conflicting, _)) => (t.icons.conflict, t.alert),
-            Some((Mergeable::Mergeable, _)) => (" ", t.dim),
-            Some((Mergeable::Unknown, _)) | None => (t.icons.unknown, t.dim),
+            Some((Mergeable::Mergeable, _)) => (" ", t.muted),
+            Some((Mergeable::Unknown, _)) | None => (t.icons.unknown, t.muted),
         };
         let ci = match d.map(|d| d.ci(ctx.now_ms)) {
             Some(ngt_core::ci::CiNow::Known(Some(c))) => format!("CI {}", c.as_str()),
@@ -450,10 +450,10 @@ impl PathView {
                 title_w,
                 t.icons.ellipsis,
             )),
-            Span::styled(format!("  {facts}"), t.dim),
+            Span::styled(format!("  {facts}"), t.muted),
             Span::raw("  "),
-            Span::styled(fit(&author, AUTHOR_CELLS, t.icons.ellipsis), t.dim),
-            Span::styled(format!("  {age}"), t.dim),
+            Span::styled(fit(&author, AUTHOR_CELLS, t.icons.ellipsis), t.muted),
+            Span::styled(format!("  {age}"), t.muted),
         ])
     }
 
@@ -519,10 +519,13 @@ impl PathView {
                     Span::styled(number, t.title),
                     Span::raw("  "),
                     Span::raw(fit(&clean(&r.pr.title), title_w, t.icons.ellipsis)),
-                    Span::styled(format!("  {facts}"), if reverted { t.warn } else { t.dim }),
+                    Span::styled(
+                        format!("  {facts}"),
+                        if reverted { t.warn } else { t.muted },
+                    ),
                     Span::raw("  "),
-                    Span::styled(fit(&author, AUTHOR_CELLS, t.icons.ellipsis), t.dim),
-                    Span::styled(format!("  {age}"), t.dim),
+                    Span::styled(fit(&author, AUTHOR_CELLS, t.icons.ellipsis), t.muted),
+                    Span::styled(format!("  {age}"), t.muted),
                 ])
             }
             Row::Cut => Line::styled(
@@ -558,10 +561,13 @@ impl PathView {
                         ),
                         t.title,
                     ),
-                    Verdict::NoRule { place: p } => {
-                        (format!("no owner: no rule in {} matches", place(p)), t.dim)
+                    Verdict::NoRule { place: p } => (
+                        format!("no owner: no rule in {} matches", place(p)),
+                        t.muted,
+                    ),
+                    Verdict::NoFile => {
+                        ("no owner: the repo has no CODEOWNERS file".into(), t.muted)
                     }
-                    Verdict::NoFile => ("no owner: the repo has no CODEOWNERS file".into(), t.dim),
                     Verdict::Errors { place: p, lines } => (
                         format!(
                             "unknown: GitHub reports errors in {} (line {})",
@@ -596,7 +602,7 @@ impl PathView {
                     ),
                     Verdict::Folder { .. } => (
                         "rules apply to files: open a file to see its owners".into(),
-                        t.dim,
+                        t.muted,
                     ),
                     Verdict::NotAFile { kind, .. } => (
                         match kind {
@@ -657,7 +663,7 @@ impl PathView {
                             cols.saturating_sub(7 + AUTHOR_CELLS),
                             t.icons.ellipsis,
                         ),
-                        t.dim,
+                        t.muted,
                     ),
                 ])
             }
@@ -689,7 +695,7 @@ impl PathView {
                     Sec::Co => "no file changed with it often enough",
                     Sec::Owners => "",
                 };
-                Line::styled(format!("     {words}"), t.dim)
+                Line::styled(format!("     {words}"), t.muted)
             }
         }
     }

@@ -792,7 +792,7 @@ impl XrayView {
                 Line::from(vec![
                     Span::styled(format!(" {:<12}", version_label(v)), t.key),
                     Span::styled(format!("{head}  "), t.title),
-                    Span::styled(notes.join(" · "), t.dim),
+                    Span::styled(notes.join(" · "), t.muted),
                 ])
             })
             .collect();
@@ -925,20 +925,20 @@ impl XrayView {
                 }
                 out.push(Line::styled(said, t.warn));
             } else {
-                out.push(Line::styled(said, t.dim));
+                out.push(Line::styled(said, t.muted));
             }
         }
         // NEX-233: a list stored before ngt read versions shows flat.
         if self.list().is_some() {
             match self.stored.as_ref().and_then(|s| s.versions.as_ref()) {
                 None if self.reading => {}
-                None => out.push(Line::styled(" versions not read · r reads them", t.dim)),
+                None => out.push(Line::styled(" versions not read · r reads them", t.muted)),
                 Some(v) if !v.unplaced_reviews.is_empty() => out.push(Line::styled(
                     format!(
                         " {} on commits not known",
                         plural(v.unplaced_reviews.len() as u64, "review", "reviews")
                     ),
-                    t.dim,
+                    t.muted,
                 )),
                 Some(_) => {}
             }
@@ -956,8 +956,8 @@ impl XrayView {
     fn counts(threads: usize, open: usize, ctx: &Ctx<'_>) -> (String, Style) {
         let t = ctx.theme;
         match (threads, open) {
-            (0, _) => (String::new(), t.dim),
-            (n, 0) => (format!("{} {n}", t.icons.ok), t.dim),
+            (0, _) => (String::new(), t.muted),
+            (n, 0) => (format!("{} {n}", t.icons.ok), t.muted),
             // Open threads are a fact, not a doubt (NEX-231).
             (_, o) => (format!("{} {o} open", t.icons.pending), t.pending),
         }
@@ -1016,11 +1016,12 @@ impl XrayView {
         let t = ctx.theme;
         let i = &t.icons;
         match v.ci {
-            None => Span::styled("no commit CI known", t.dim),
+            None => Span::styled("no commit CI known", t.muted),
             // A superseded head can stay pending for good.
-            Some(CiState::Pending) if v.replaced() => {
-                Span::styled(format!("commit CI {} pending (replaced)", i.pending), t.dim)
-            }
+            Some(CiState::Pending) if v.replaced() => Span::styled(
+                format!("commit CI {} pending (replaced)", i.pending),
+                t.muted,
+            ),
             Some(CiState::Success) => Span::styled(format!("commit CI {}", i.ok), t.good),
             Some(CiState::Failure) => Span::styled(format!("commit CI {}", i.bad), t.alert),
             Some(CiState::Error) => Span::styled(format!("commit CI {}", i.error), t.alert),
@@ -1079,7 +1080,7 @@ impl XrayView {
         let open_threads = groups.iter().map(|&g| self.tree.groups[g].open).sum();
         let tail = Self::counts(threads, open_threads, ctx);
         let mut lead = vec![Span::raw(format!(" {mark} "))];
-        let sep = || Span::styled(" · ", t.dim);
+        let sep = || Span::styled(" · ", t.muted);
         let mut parts: Vec<Span<'static>> = Vec::new();
         match ver.number {
             Some(n) => {
@@ -1096,12 +1097,12 @@ impl XrayView {
                     How::ForcePush => Some("force push"),
                     How::NotKnown => None,
                 };
-                parts.extend(how.map(|h| Span::styled(h.to_owned(), t.dim)));
+                parts.extend(how.map(|h| Span::styled(h.to_owned(), t.muted)));
                 if let Some(who) = &ver.pusher {
-                    parts.push(Span::styled(clean(who), t.dim));
+                    parts.push(Span::styled(clean(who), t.muted));
                 }
                 if let Some(at) = ver.pushed_at_ms {
-                    parts.push(Span::styled(ago(ctx.now_ms, at), t.dim));
+                    parts.push(Span::styled(ago(ctx.now_ms, at), t.muted));
                 }
             }
             // A group: after which version, when one came before it.
@@ -1113,7 +1114,9 @@ impl XrayView {
             }
         }
         parts.push(match &ver.commits {
-            Commits::Listed(r) => Span::styled(plural(r.len() as u64, "commit", "commits"), t.dim),
+            Commits::Listed(r) => {
+                Span::styled(plural(r.len() as u64, "commit", "commits"), t.muted)
+            }
             Commits::NotListed => Span::styled("replaced".to_owned(), t.warn),
             Commits::Collected => Span::styled("collected".to_owned(), t.warn),
         });
@@ -1128,13 +1131,13 @@ impl XrayView {
         match ver.new {
             Some(true) => parts.push(Span::styled("new".to_owned(), t.new)),
             None if versions.iter().any(|x| x.new.is_some()) => {
-                parts.push(Span::styled("may be new".to_owned(), t.dim));
+                parts.push(Span::styled("may be new".to_owned(), t.muted));
             }
             _ => {}
         }
         parts.push(Self::ci_span(ver, ctx));
         if let Some(r) = self.reviews_text(ver) {
-            parts.push(Span::styled(r, t.dim));
+            parts.push(Span::styled(r, t.muted));
         }
         for (i, p) in parts.into_iter().enumerate() {
             if i > 0 {
@@ -1181,7 +1184,7 @@ impl XrayView {
                         };
                         vec![
                             Span::raw(format!(" {pad}{mark} ")),
-                            Span::styled(format!("{:>3} ", i + 1), t.dim),
+                            Span::styled(format!("{:>3} ", i + 1), t.muted),
                             Span::styled(format!("{} ", &c.oid[..7.min(c.oid.len())]), t.title),
                             Span::raw(format!("{}  ", clean(&c.headline))),
                             Span::styled(
@@ -1192,7 +1195,7 @@ impl XrayView {
                                     t.icons.minus,
                                     c.deletions
                                 ),
-                                t.dim,
+                                t.muted,
                             ),
                         ]
                     }
@@ -1214,7 +1217,7 @@ impl XrayView {
             Row::Files(g) => {
                 let oid = self.commit_oid(g).unwrap_or_default();
                 let (text, style) = if self.reading_files.contains(oid) {
-                    (format!("reading files{}", t.icons.ellipsis), t.dim)
+                    (format!("reading files{}", t.icons.ellipsis), t.muted)
                 } else if let Some(e) = self.file_errors.get(oid) {
                     (
                         format!(
@@ -1233,7 +1236,7 @@ impl XrayView {
                         t.warn,
                     )
                 } else {
-                    ("files not read · enter reads them".to_owned(), t.dim)
+                    ("files not read · enter reads them".to_owned(), t.muted)
                 };
                 Line::styled(
                     fit(
@@ -1267,7 +1270,7 @@ impl XrayView {
                             // A binary, or a diff too large: not "no change".
                             None => format!("  {} no count from GitHub", f.status.letter()),
                         },
-                        t.dim,
+                        t.muted,
                     ),
                     // A list GitHub cut says nothing about the rest.
                     (None, true) => match self.files_cut(g) {
@@ -1275,7 +1278,7 @@ impl XrayView {
                             let first = plural(listed as u64, "file", "files");
                             Span::styled(format!("  not in the first {first}"), t.warn)
                         }
-                        None => Span::styled("  not changed in this commit".to_owned(), t.dim),
+                        None => Span::styled("  not changed in this commit".to_owned(), t.muted),
                     },
                     (None, false) => Span::raw(""),
                 };
@@ -1322,7 +1325,7 @@ impl XrayView {
                     .or(th.original_line)
                     .map_or(String::new(), |l| format!(":{l}"));
                 let (mark, style) = if th.is_resolved {
-                    (t.icons.ok, t.dim)
+                    (t.icons.ok, t.muted)
                 } else {
                     (t.icons.pending, t.pending)
                 };
@@ -1348,19 +1351,19 @@ impl XrayView {
                     vec![
                         Span::raw(format!("         {}", self.pad(g))),
                         Span::styled(mark, style),
-                        Span::styled(format!(" {place} "), t.dim),
+                        Span::styled(format!(" {place} "), t.muted),
                         Span::raw(who),
-                        Span::styled(format!("{at}{replies}{notes}  "), t.dim),
+                        Span::styled(format!("{at}{replies}{notes}  "), t.muted),
                         Span::styled(
                             words,
                             if th.is_resolved {
-                                t.dim
+                                t.muted
                             } else {
                                 Style::default()
                             },
                         ),
                     ],
-                    (String::new(), t.dim),
+                    (String::new(), t.muted),
                     cols,
                     ctx,
                 )

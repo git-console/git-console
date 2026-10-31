@@ -85,7 +85,7 @@ pub(crate) fn summary_line(
             (false, _, _) => summary.join(", "),
         }),
         Span::raw(notes),
-        Span::styled(format!(" · as of {}", ago(now, d.checks_at_ms)), t.dim),
+        Span::styled(format!(" · as of {}", ago(now, d.checks_at_ms)), t.muted),
     ])
 }
 
@@ -141,8 +141,8 @@ pub(crate) fn mark(o: Outcome, t: &Theme) -> (&'static str, Style) {
         Outcome::Failed => (t.icons.bad, t.alert),
         Outcome::Running => (t.icons.pending, t.pending),
         Outcome::Passed => (t.icons.ok, t.good),
-        Outcome::Cancelled | Outcome::Skipped => (t.icons.none, t.dim),
-        Outcome::Unknown => (t.icons.unknown, t.dim),
+        Outcome::Cancelled | Outcome::Skipped => (t.icons.none, t.muted),
+        Outcome::Unknown => (t.icons.unknown, t.muted),
     }
 }
 

@@ -136,7 +136,7 @@ impl Picker {
                 Line::from(vec![
                     Span::styled(format!("  {mark} "), theme.good),
                     Span::raw(clean(value)),
-                    Span::styled(format!("  {count}"), theme.dim),
+                    Span::styled(format!("  {count}"), theme.muted),
                 ]),
                 Some(i),
             ));

@@ -281,7 +281,7 @@ impl<R: Fields + ?Sized> FilterLine<R> {
         let ghost = self
             .completer
             .ghost(self.input.before_cursor(), &c)
-            .map(|g| Span::styled(clean(&g), t.dim));
+            .map(|g| Span::styled(clean(&g), t.muted));
         self.input
             .render_with_ghost(frame, field, Span::styled(" /", t.key), Style::new(), ghost);
         if let Some(err) = err {
@@ -305,7 +305,7 @@ impl<R: Fields + ?Sized> FilterLine<R> {
         }
         let mut spans = vec![Span::raw(" ")];
         spans.extend(self.chips(t, shown, total));
-        spans.push(Span::styled("· esc clears", t.dim));
+        spans.push(Span::styled("· esc clears", t.muted));
         frame.render_widget(Line::from(spans), area);
     }
 

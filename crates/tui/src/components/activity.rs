@@ -361,7 +361,7 @@ impl ActivityView {
                 Some(e) => Line::styled(format!(" {} {}", t.icons.bad, clean(e)), t.alert),
                 None => Line::styled(
                     super::status::reading("the activity", t.icons.ellipsis),
-                    t.dim,
+                    t.muted,
                 ),
             };
             return (line, None);
@@ -380,7 +380,7 @@ impl ActivityView {
         let mut spans = vec![Span::styled(" Activity ", t.title)];
         // First, so a narrow terminal cuts the counts, not this.
         if let Some(look) = &f.last_looked {
-            let style = if f.new_count > 0 { t.new } else { t.dim };
+            let style = if f.new_count > 0 { t.new } else { t.muted };
             spans.push(Span::styled(
                 format!(
                     "· {} {} new since you looked {} ",
@@ -409,7 +409,7 @@ impl ActivityView {
             ));
         }
         if f.filter != self.filter && self.error.is_none() {
-            notes.push(Span::styled("reading older data", t.dim));
+            notes.push(Span::styled("reading older data", t.muted));
         }
         // The last sync stopped or left repos out (NEX-52): first, as it
         // makes the rest less complete.
@@ -469,14 +469,14 @@ impl ActivityView {
                     "{} hidden (--type branch)",
                     count(f.hidden, "branch event", "branch events")
                 ),
-                t.dim,
+                t.muted,
             ));
         }
         let notes = (!notes.is_empty()).then(|| {
             let mut line = vec![Span::raw(" ")];
             for (i, n) in notes.into_iter().enumerate() {
                 if i > 0 {
-                    line.push(Span::styled(" · ", t.dim));
+                    line.push(Span::styled(" · ", t.muted));
                 }
                 line.push(n);
             }
@@ -530,7 +530,7 @@ impl ActivityView {
         }
         vec![
             first,
-            Line::styled(format!(" {}", parts.join(" · ")), ctx.theme.dim),
+            Line::styled(format!(" {}", parts.join(" · ")), ctx.theme.muted),
         ]
     }
 
@@ -550,9 +550,9 @@ impl ActivityView {
             "force_push" => ("force-push", t.notable),
             "pr_merge" => ("merged", t.good),
             "merge_queue_merge" => ("merged (queue)", t.good),
-            "branch_creation" => ("new branch", t.dim),
-            "branch_deletion" => ("deleted branch", t.dim),
-            other => (other, t.dim),
+            "branch_creation" => ("new branch", t.muted),
+            "branch_deletion" => ("deleted branch", t.muted),
+            other => (other, t.muted),
         };
         let git_ref = e
             .git_ref
@@ -625,7 +625,7 @@ impl ActivityView {
             } else {
                 Span::raw("   ")
             });
-            spans.push(Span::styled(format!("{time}  "), t.dim));
+            spans.push(Span::styled(format!("{time}  "), t.muted));
         }
         if repo_w > 0 {
             spans.push(Span::raw(format!(
@@ -654,7 +654,7 @@ impl ActivityView {
         if shas_w > 0 {
             spans.push(Span::styled(
                 format!("{} ", fit(&shas, shas_w - 1, t.icons.ellipsis)),
-                t.dim,
+                t.muted,
             ));
         }
         if links_w > 0 {
@@ -669,7 +669,7 @@ impl ActivityView {
             )));
         }
         if size_w > 0 {
-            spans.push(Span::styled(" PR ", t.dim));
+            spans.push(Span::styled(" PR ", t.muted));
             spans.extend(super::feed::size(r.pr_size, t));
             spans.push(Span::raw(" "));
         }
@@ -954,7 +954,7 @@ impl Component for ActivityView {
         if foot_h > 0 {
             let mut lines = vec![Line::styled(
                 format!(" {}", ctx.theme.icons.rule.repeat(cols.saturating_sub(2))),
-                ctx.theme.dim,
+                ctx.theme.muted,
             )];
             lines.extend(foot.into_iter().take(foot_h - 1));
             frame.render_widget(Paragraph::new(lines), foot_area);
@@ -976,7 +976,7 @@ impl Component for ActivityView {
                 Some(why) => why,
                 None => "   Nothing happened in this window.",
             };
-            frame.render_widget(Line::styled(text, ctx.theme.dim), body);
+            frame.render_widget(Line::styled(text, ctx.theme.muted), body);
             return;
         }
         if self.rows.is_empty() {
@@ -986,7 +986,7 @@ impl Component for ActivityView {
                         "   No event matches /{}. Esc clears the filter.",
                         clean(self.query.as_ref().map_or("", FilterLine::text))
                     ),
-                    ctx.theme.dim,
+                    ctx.theme.muted,
                 ),
                 body,
             );

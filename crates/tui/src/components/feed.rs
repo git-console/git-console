@@ -80,6 +80,6 @@ pub fn size(size: Option<Size>, t: &Theme) -> Vec<Span<'static>> {
                 t.removed,
             ),
         ],
-        None => vec![Span::styled(right("?", SIZE_W, t.icons.ellipsis), t.dim)],
+        None => vec![Span::styled(right("?", SIZE_W, t.icons.ellipsis), t.muted)],
     }
 }

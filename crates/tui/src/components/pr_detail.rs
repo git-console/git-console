@@ -484,7 +484,7 @@ impl PrDetailView {
             };
             rows.push(Line::styled(
                 format!(" {} {more}b shows all", t.icons.ellipsis),
-                t.dim,
+                t.muted,
             ));
         }
         rows.push(Line::raw(""));
@@ -509,7 +509,7 @@ impl PrDetailView {
             Span::styled(" Since your review ", t.title),
             Span::styled(
                 format!("({}, on {short})", ago(ctx.now_ms, mine.submitted_at_ms)),
-                t.dim,
+                t.muted,
             ),
         ])];
         let changed = self
@@ -521,7 +521,7 @@ impl PrDetailView {
             (_, false) => out.push(Line::raw("   no new commits")),
             (None, true) => out.push(Line::styled(
                 format!("   new commits · loading what changed{}", t.icons.ellipsis),
-                t.dim,
+                t.muted,
             )),
             (Some(s), true) => {
                 match &s.new_commits {
@@ -537,7 +537,7 @@ impl PrDetailView {
                         if commits.len() > COMMIT_LINES {
                             out.push(Line::styled(
                                 format!("     and {} older", commits.len() - COMMIT_LINES),
-                                t.dim,
+                                t.muted,
                             ));
                         }
                     }
@@ -587,14 +587,14 @@ impl PrDetailView {
                         let mut line = Line::raw(format!("     {kind} {}{slash}", clean(&f.path)));
                         // The base branch brought it in, or the PR reverted it.
                         if f.in_pr == Some(false) {
-                            line.push_span(Span::styled("  not in the PR's diff", t.dim));
+                            line.push_span(Span::styled("  not in the PR's diff", t.muted));
                         }
                         out.push(line);
                     }
                     if s.files.len() > FILE_LINES {
                         out.push(Line::styled(
                             format!("     and {} more", s.files.len() - FILE_LINES),
-                            t.dim,
+                            t.muted,
                         ));
                     }
                 }
@@ -674,7 +674,7 @@ impl PrDetailView {
                 _ if !l.synced => "not read yet: its repo's default branch is not synced".into(),
                 _ => "not in :landed, which holds 30 days of your repos".into(),
             };
-            spans.push(Span::styled(format!("{merged}{why}"), t.dim));
+            spans.push(Span::styled(format!("{merged}{why}"), t.muted));
             return Line::from(spans);
         };
         let more = match l.commits.len() {
@@ -911,11 +911,11 @@ impl PrDetailView {
                 super::status::count(p.comments_count, "comment", "comments"),
                 ago(now, p.fetched_at_ms)
             ),
-            t.dim,
+            t.muted,
         ));
         let rule = Line::styled(
             format!(" {}", t.icons.rule.repeat(cols.saturating_sub(2))),
-            t.dim,
+            t.muted,
         );
         lines.push(rule.clone());
         // The description's rows (`body_rows`) go after `lines`.
@@ -927,10 +927,10 @@ impl PrDetailView {
             )),
             None => lines.push(Line::styled(
                 super::status::reading("the description", t.icons.ellipsis),
-                t.dim,
+                t.muted,
             )),
             Some(_) if empty => {
-                lines.push(Line::styled(" No description.", t.dim));
+                lines.push(Line::styled(" No description.", t.muted));
                 lines.push(Line::raw(""));
             }
             Some(_) => {
@@ -979,7 +979,7 @@ impl PrDetailView {
         let Some(c) = &d.conversation else {
             return vec![Line::from(vec![
                 Span::styled(" Conversation ", t.title),
-                Span::styled("not read yet", t.dim),
+                Span::styled("not read yet", t.muted),
             ])];
         };
         let mut out = vec![Line::from(vec![
@@ -1096,7 +1096,7 @@ impl PrDetailView {
             }
         };
         let words = match d.stack {
-            None => Span::styled(words, t.dim),
+            None => Span::styled(words, t.muted),
             Some(_) => Span::raw(words),
         };
         Some(Line::from(vec![Span::raw(" Stack  "), words]))
@@ -1106,7 +1106,7 @@ impl PrDetailView {
     fn size_line(&self, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
         match self.pr.details.as_ref().and_then(|d| d.size) {
-            None => Line::styled(" size unknown (not read for this head yet)", t.dim),
+            None => Line::styled(" size unknown (not read for this head yet)", t.muted),
             Some(s) => Line::from(vec![
                 Span::raw(" "),
                 Span::styled(format!("+{}", s.additions), t.added),
@@ -1143,7 +1143,7 @@ impl PrDetailView {
                         "{} not known (files not read for this head yet)",
                         t.icons.unknown
                     ),
-                    t.dim,
+                    t.muted,
                 ),
             ]);
         };
@@ -1185,7 +1185,7 @@ impl PrDetailView {
                     "{} not known (files not read for this head yet)",
                     t.icons.unknown
                 ),
-                t.dim,
+                t.muted,
             )];
         };
         let base = clean(&o.base);
@@ -1262,12 +1262,12 @@ impl PrDetailView {
         let (glyph, style, words) = match mergeable {
             None => (
                 t.icons.unknown,
-                t.dim,
+                t.muted,
                 "unknown (not read for this head yet)".to_owned(),
             ),
             Some((Mergeable::Unknown, _)) => (
                 t.icons.unknown,
-                t.dim,
+                t.muted,
                 "GitHub is still checking for conflicts".to_owned(),
             ),
             Some((Mergeable::Conflicting, _)) => {
@@ -1285,7 +1285,7 @@ impl PrDetailView {
         if let Some((_, at)) = mergeable {
             spans.push(Span::styled(
                 format!(" (as of {})", ago(ctx.now_ms, at)),
-                t.dim,
+                t.muted,
             ));
         }
         Line::from(spans)
@@ -1305,7 +1305,7 @@ impl PrDetailView {
             Verdict::Ready => (t.icons.ok, t.good),
             Verdict::Blocked => (t.icons.bad, t.alert),
             Verdict::InQueue(_) => (t.icons.pending, t.pending),
-            Verdict::Unknown | Verdict::NotRead => (t.icons.unknown, t.dim),
+            Verdict::Unknown | Verdict::NotRead => (t.icons.unknown, t.muted),
         };
         let words = ngt_core::merge::words(&verdict, &blockers);
         // Wrapped rows start under the text, not under "Merge".
@@ -1313,7 +1313,7 @@ impl PrDetailView {
         let text = Line::from(vec![
             Span::styled(glyph, style),
             Span::raw(format!(" {words}")),
-            Span::styled(when, t.dim),
+            Span::styled(when, t.muted),
         ]);
         wrap_line(&text, cols.saturating_sub(LABEL.len()))
             .into_iter()
@@ -1347,7 +1347,7 @@ impl PrDetailView {
             if self.detail_error.is_none() && !self.missing {
                 out.push(Line::styled(
                     super::status::reading("checks and review threads", t.icons.ellipsis),
-                    t.dim,
+                    t.muted,
                 ));
             }
             return out;
@@ -1462,7 +1462,7 @@ impl PrDetailView {
             };
             spans.push(Span::styled(
                 words,
-                if waiting > 0 { t.notable } else { t.dim },
+                if waiting > 0 { t.notable } else { t.muted },
             ));
         }
         spans.push(Span::raw(format!(
@@ -1595,7 +1595,7 @@ impl PrDetailView {
                     t.icons.ok,
                     clean(&th.path)
                 ),
-                t.dim,
+                t.muted,
             );
             out.push(if chosen { row.style(t.selected) } else { row });
             return (out, until);
@@ -1627,7 +1627,7 @@ impl PrDetailView {
                 out.push(Line::from(vec![
                     Span::raw("   "),
                     mark,
-                    Span::styled(format!(" {code}"), t.dim),
+                    Span::styled(format!(" {code}"), t.muted),
                 ]));
             }
         }
@@ -1649,7 +1649,7 @@ impl PrDetailView {
                         ago(now, c.created_at_ms),
                         hidden_words(c.minimized_reason.as_deref())
                     ),
-                    t.dim,
+                    t.muted,
                 ));
                 continue;
             }
@@ -1676,7 +1676,7 @@ impl PrDetailView {
                         t.icons.ellipsis,
                         if rest == 1 { "line" } else { "lines" }
                     ),
-                    t.dim,
+                    t.muted,
                 ));
             }
             out.push(Line::from(head));
@@ -1779,7 +1779,7 @@ fn review_text(
                 t.icons.ellipsis,
                 if rest == 1 { "line" } else { "lines" }
             ),
-            t.dim,
+            t.muted,
         ));
     }
     out
@@ -1843,7 +1843,7 @@ fn conversation_comment(
                 "   {who}{bot} · {when}: {}",
                 hidden_words(c.minimized_reason.as_deref())
             ),
-            t.dim,
+            t.muted,
         )];
     }
     let (at, first) = lines.first().copied().unwrap_or_default();
@@ -1854,7 +1854,7 @@ fn conversation_comment(
     if c.minimized {
         head.push(Span::styled(
             format!("{} · ", hidden_words(c.minimized_reason.as_deref())),
-            t.dim,
+            t.muted,
         ));
     }
     head.push(Span::raw(clean(first)));
@@ -1866,7 +1866,7 @@ fn conversation_comment(
                 t.icons.ellipsis,
                 if rest == 1 { "line" } else { "lines" }
             ),
-            t.dim,
+            t.muted,
         ));
     }
     out.push(Line::from(head));
@@ -2001,7 +2001,7 @@ fn outline_row(th: &ThreadRecord, waits: Option<bool>, t: &crate::theme::Theme) 
     }
     let (glyph, style) = if th.is_resolved {
         badges.push("resolved".to_owned());
-        (t.icons.ok, t.dim)
+        (t.icons.ok, t.muted)
     } else {
         (t.icons.pending, t.pending)
     };
@@ -2015,7 +2015,7 @@ fn outline_row(th: &ThreadRecord, waits: Option<bool>, t: &crate::theme::Theme) 
         )),
     ];
     if !badges.is_empty() {
-        spans.push(Span::styled(format!(" · {}", badges.join(" · ")), t.dim));
+        spans.push(Span::styled(format!(" · {}", badges.join(" · ")), t.muted));
     }
     if waits == Some(true) {
         spans.push(Span::styled(" · waiting on you", t.notable));

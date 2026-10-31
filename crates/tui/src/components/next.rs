@@ -292,7 +292,7 @@ impl NextView {
         // when the PR changed (founder, 2026-10-01; NEX-126).
         let (age, age_style) = match row.old_facts(ctx.now_ms) {
             Some(at) => (format!("facts {}", ago(ctx.now_ms, at)), t.warn),
-            None => (ago(ctx.now_ms, row.pr.updated_at_ms), t.dim),
+            None => (ago(ctx.now_ms, row.pr.updated_at_ms), t.muted),
         };
         let reasons = fit(&Self::reasons(row), REASONS_W, ctx.theme.icons.ellipsis);
         // The last sync of its search did not see it: its reason may be
@@ -323,7 +323,7 @@ impl NextView {
         );
         let dim = |s: ratatui::style::Style| {
             if row.not_seen_since_ms.is_some() {
-                t.dim
+                t.muted
             } else {
                 s
             }
@@ -350,7 +350,10 @@ impl NextView {
         let t = ctx.theme;
         let Some(s) = &self.shown else {
             // Nothing read yet: no count, which would claim 0 PRs.
-            let mut out = vec![Line::styled(format!(" Reading{}", t.icons.ellipsis), t.dim)];
+            let mut out = vec![Line::styled(
+                format!(" Reading{}", t.icons.ellipsis),
+                t.muted,
+            )];
             if let Some(p) = &self.problem {
                 out.push(Line::styled(
                     format!(" {} {}", t.icons.bad, clean(p)),
@@ -366,7 +369,7 @@ impl NextView {
             if on {
                 Span::styled(format!("{gap}[{n} {name} ({count})]"), t.title)
             } else {
-                Span::styled(format!("{gap}{n} {name} ({count})"), t.dim)
+                Span::styled(format!("{gap}{n} {name} ({count})"), t.muted)
             }
         };
         // A search that never synced may hold PRs that wait on me: the
@@ -709,7 +712,7 @@ impl Component for NextView {
                         "   No PR matches /{}. Esc clears the filter.",
                         clean(self.query.as_ref().map_or("", FilterLine::text))
                     ),
-                    t.dim,
+                    t.muted,
                 ),
                 body,
             );
@@ -724,7 +727,7 @@ impl Component for NextView {
             } else {
                 "   Nothing waits on you.".to_owned()
             };
-            frame.render_widget(Line::styled(text, t.dim), body);
+            frame.render_widget(Line::styled(text, t.muted), body);
             return;
         }
         let height = usize::from(body.height).max(1);

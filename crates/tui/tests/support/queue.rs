@@ -131,7 +131,7 @@ pub fn app_with_full_list() -> (App, Sink) {
         ngt_core::session::Section::defaults(),
         tx,
     );
-    app.set_background(Some(ngt_tui::theme::Background::Dark));
+    app.set_background(Some(ngt_tui::theme::Background::Dark), None);
     app.set_now(NOW);
     // An account, as a real run has: its host makes the refs links.
     app.update(&Update::Account {

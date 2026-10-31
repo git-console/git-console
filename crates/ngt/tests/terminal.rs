@@ -291,9 +291,14 @@ fn row(screen: &vt100::Screen, n: u16) -> String {
 /// The screen row of the first PR in the list.
 const FIRST_ROW: u16 = 3;
 
-/// The list row drawn in reverse video: the selection.
+/// The selected list row: in reverse video, or on the selection tone
+/// once the terminal has said its background colour (NEX-252).
 fn selected(screen: &vt100::Screen) -> Option<u16> {
-    (FIRST_ROW..ROWS).find(|&r| screen.cell(r, 1).is_some_and(|c| c.inverse()))
+    (FIRST_ROW..ROWS).find(|&r| {
+        screen
+            .cell(r, 1)
+            .is_some_and(|c| c.inverse() || c.bgcolor() != vt100::Color::Default)
+    })
 }
 
 /// The fixture's first PR, on the list's first row; each next row holds
@@ -845,9 +850,10 @@ fn the_kitty_protocol_follows_the_answer_and_the_switch() {
 }
 
 /// The background query (NEX-61).
-const ASK_BACKGROUND: &[u8] = b"\x1b]11;?\x07";
+/// The colour queries: text, then background (NEX-61, NEX-252).
+const ASK_BACKGROUND: &[u8] = b"\x1b]10;?\x07\x1b]11;?\x07";
 /// A dark background (Catppuccin Mocha), then the device attributes.
-const DARK: &[u8] = b"\x1b]11;rgb:1e1e/1e1e/2e2e\x1b\\\x1b[?1;2c";
+const DARK: &[u8] = b"\x1b]10;rgb:cdcd/d6d6/f4f4\x1b\\\x1b]11;rgb:1e1e/1e1e/2e2e\x1b\\\x1b[?1;2c";
 
 impl Sandbox {
     /// The log so far; `clear_log` starts it again.
@@ -893,7 +899,9 @@ fn the_background_comes_from_the_terminal_or_the_config() {
     let asked = find(&bytes, ASK_BACKGROUND).expect("background not asked");
     assert!(asked < find(&bytes, b"\x1b[?u").unwrap() && asked < find(&bytes, b"\x1b[c").unwrap());
     assert!(
-        line.contains("background=\"dark\"") && line.contains("the terminal answered"),
+        line.contains("background=\"dark\"")
+            && line.contains("tones=\"terminal\"")
+            && line.contains("the terminal answered"),
         "{line}"
     );
     // Without the kitty query too.
@@ -903,7 +911,9 @@ fn the_background_comes_from_the_terminal_or_the_config() {
     // A terminal that does not read OSC 11 answers only the attributes.
     let (_, line) = run(LEGACY, &[truecolor]);
     assert!(
-        line.contains("background=\"unknown\"") && line.contains("before the device attributes"),
+        line.contains("background=\"unknown\"")
+            && line.contains("tones=\"basic\"")
+            && line.contains("before the device attributes"),
         "{line}"
     );
     for (env, why) in [
@@ -927,8 +937,11 @@ fn the_background_comes_from_the_terminal_or_the_config() {
         find(&bytes, ASK_BACKGROUND).is_none(),
         "asked with a configured background"
     );
+    // The config gives the kind only: no colours, so no tones.
     assert!(
-        line.contains("background=\"light\"") && line.contains("config"),
+        line.contains("background=\"light\"")
+            && line.contains("tones=\"basic\"")
+            && line.contains("config"),
         "{line}"
     );
 }
@@ -1012,6 +1025,13 @@ fn a_background_answer_cut_at_the_deadline_is_read_whole() {
                 && selected(s) == Some(FIRST_ROW + 1)),
             "cut at {cut}: the answer became keys:\n{}",
             pty.screen.screen().contents()
+        );
+        // NEX-252: the answer's colour gives the selection its tone.
+        let cell = pty.screen.screen().cell(FIRST_ROW + 1, 1).cloned();
+        assert!(
+            cell.as_ref()
+                .is_some_and(|c| !c.inverse() && matches!(c.bgcolor(), vt100::Color::Rgb(..))),
+            "cut at {cut}: {cell:?}"
         );
         assert_eq!(pty.quit().0, Some(0));
         let log = sb.log();

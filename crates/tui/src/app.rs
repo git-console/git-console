@@ -496,14 +496,24 @@ impl App {
         self.read_only = on;
     }
 
-    /// The terminal's background, once known (NEX-61). Views read it
-    /// from the theme at each frame.
-    pub fn set_background(&mut self, background: Option<crate::theme::Background>) {
-        self.theme.background = background;
+    /// The terminal's background, once known (NEX-61): its kind, and
+    /// its colour when the terminal said it (NEX-252). Views read the
+    /// theme at each frame.
+    pub fn set_background(
+        &mut self,
+        background: Option<crate::theme::Background>,
+        colours: Option<crate::theme::Colours>,
+    ) {
+        self.theme.set_background(background, colours);
+    }
+
+    /// The tones come from the terminal's colours (NEX-252).
+    pub fn toned(&self) -> bool {
+        self.theme.toned()
     }
 
     pub fn background(&self) -> Option<crate::theme::Background> {
-        self.theme.background
+        self.theme.background()
     }
 
     /// `[ui] cursor` (NEX-85).
@@ -2386,12 +2396,12 @@ impl App {
                             " checking the head and the merge line on GitHub{}",
                             t.icons.ellipsis
                         ),
-                        t.dim,
+                        t.muted,
                     )
                 } else {
                     Line::styled(
                         format!(" checking the head on GitHub{}", t.icons.ellipsis),
-                        t.dim,
+                        t.muted,
                     )
                 });
                 lines.push(Line::raw(""));
@@ -2440,7 +2450,7 @@ impl App {
                         let login = fit(&clean(&r.login), room, t.icons.ellipsis);
                         let mut spans = vec![Span::raw(format!(" {}", login.trim_end()))];
                         if i < past {
-                            spans.push(Span::styled(mark, t.dim));
+                            spans.push(Span::styled(mark, t.muted));
                         }
                         let row = Line::from(spans);
                         if i == choice.get() {
@@ -2456,7 +2466,7 @@ impl App {
                             " {} {} more; :pr request-review takes a login",
                             t.icons.ellipsis, w.context.candidates_more
                         ),
-                        t.dim,
+                        t.muted,
                     ));
                 }
                 (
@@ -2474,14 +2484,14 @@ impl App {
                 .map(|part| Line::styled(format!(" {part}"), t.title))
                 .collect();
                 if let Some(account) = &self.account {
-                    lines.push(Line::styled(format!(" as {}", clean(account)), t.dim));
+                    lines.push(Line::styled(format!(" as {}", clean(account)), t.muted));
                 }
                 lines.push(if *early {
                     Line::styled(" y waits until the run is read; nothing was sent", t.warn)
                 } else {
                     Line::styled(
                         format!(" reading the run on GitHub{}", t.icons.ellipsis),
-                        t.dim,
+                        t.muted,
                     )
                 });
                 lines.push(Line::raw(""));
@@ -2519,7 +2529,7 @@ impl App {
                 if let Some(account) = &self.account {
                     lines.insert(
                         title_rows,
-                        Line::styled(format!(" as {}", clean(account)), t.dim),
+                        Line::styled(format!(" as {}", clean(account)), t.muted),
                     );
                 }
                 lines.push(Line::raw(""));
@@ -2554,7 +2564,7 @@ impl App {
                 // Who sends it: a narrow header leaves the account out (NEX-55).
                 let mut at = title_rows;
                 if let Some(account) = &self.account {
-                    lines.insert(at, Line::styled(format!(" as {}", clean(account)), t.dim));
+                    lines.insert(at, Line::styled(format!(" as {}", clean(account)), t.muted));
                     at += 1;
                 }
                 lines.splice(at..at, self.thread_lines(&w.target, room));
@@ -2580,7 +2590,7 @@ impl App {
                     };
                     lines.push(Line::raw(""));
                     for r in &rows[..shown] {
-                        lines.push(Line::styled(format!(" {bar} {r}"), t.dim));
+                        lines.push(Line::styled(format!(" {bar} {r}"), t.muted));
                     }
                     if rows.len() > shown {
                         let left = rows.len() - shown;
@@ -2590,7 +2600,7 @@ impl App {
                                 t.icons.ellipsis,
                                 if left == 1 { "line" } else { "lines" }
                             ),
-                            t.dim,
+                            t.muted,
                         ));
                     }
                 }
@@ -2698,7 +2708,7 @@ impl App {
         if let Some(account) = &self.account {
             lines.push(Line::styled(
                 format!(" as {}", clean(account)),
-                self.theme.dim,
+                self.theme.muted,
             ));
         }
         lines.extend(self.thread_lines(target, room));
@@ -2968,7 +2978,7 @@ impl App {
                         ("?", n) if n > 0 => format!(" {} +{n}", e.label),
                         _ => format!(" {}", e.label),
                     };
-                    spans.push(Span::raw(label));
+                    spans.push(Span::styled(label, self.theme.muted));
                 }
             }
         }

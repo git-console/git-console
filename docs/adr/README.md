@@ -44,3 +44,4 @@ holds the amendments.
 | [0027](0027-pulldown-cmark-markdown.md) | pulldown-cmark for PR descriptions | Accepted 2026-10-05 |
 | [0028](0028-rmcp-mcp-server.md) | rmcp for the MCP server (`ngt mcp`) | Accepted 2026-10-06 |
 | [0029](0029-cache-read-connection.md) | A read-only connection beside the cache's writer | Accepted 2026-10-10 |
+| [0030](0030-theme-roles-and-terminal-tones.md) | Theme roles and tones from the terminal's background | Accepted 2026-10-31 |

@@ -45,12 +45,16 @@ text, hold Shift (Option in iTerm2). `mouse = false` leaves the mouse to
 the terminal (`docs/specs/terminals.md`).
 
 `palette = "colorblind"` draws passing CI and added diff lines in blue,
-not green; failing CI and removed lines stay red, and pending stays
-yellow. Red and blue stay apart for red-green colour blindness, as in
-GitHub's colour-blind themes. ngt uses the 16 ANSI colours, so your
-terminal's theme still applies. Each state also has its own glyph, and
+not green; failing CI and removed lines stay red. Red and blue stay
+apart for red-green colour blindness, as in GitHub's colour-blind
+themes. ngt uses the terminal's own named colours, so your terminal's
+theme still applies. When the background is known, each takes the
+variant that reads on it: light red and light blue on a dark
+background; blue for cyan on a light one; on a light one with 24-bit
+colour, GitHub's darker green and yellow, as ANSI green and yellow are
+hard to read on white (NEX-252). Each state also has its own glyph, and
 diff lines have `+` and `-`, so no state depends on colour alone.
-`NO_COLOR` turns colour off (NEX-85).
+`NO_COLOR` turns colour off (NEX-85); alerts are then bold.
 
 `cursor = "selection"` puts the terminal's cursor at the start of the
 selected row, so a screen reader or a magnifier follows the selection.
@@ -71,6 +75,16 @@ terminal does not answer, the background is unknown and the diff draws
 no tint: changed words show in reverse video, as without colour. `"dark"` or `"light"` asks nothing; set it when your terminal
 does not answer, or answers wrongly. The terminal spec
 (`docs/specs/terminals.md`) has the details.
+
+With `"auto"`, ngt also asks the terminal's text colour (OSC 10). When
+the terminal answers both, ngt takes its quiet tones from them
+(NEX-252): labels and metadata, the least important text, separators,
+and the selected row's background. Each tone meets its contrast target
+on the background and on the selected row (4.5:1 for labels, 3:1 for
+the rest) and stays quieter than your text. `"dark"` or `"light"` gives
+no colour, so the tones stay dim text and reverse video, as with no
+answer. So does a low-contrast terminal theme (Solarized), where even
+your text cannot meet 4.5:1 on a selection (`docs/specs/design.md`).
 
 ## `[[sections]]`
 

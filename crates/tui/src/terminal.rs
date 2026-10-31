@@ -97,8 +97,8 @@ pub fn use_kitty(tui: &mut Tui) -> io::Result<()> {
     )
 }
 
-/// Ask the terminal what it is: its background colour (OSC 11) when
-/// `background`, its kitty keyboard flags when `kitty`, then the device
+/// Ask the terminal what it is: its text and background colours (OSC 10
+/// and 11) when `background`, its kitty keyboard flags when `kitty`, then the device
 /// attributes, which every terminal answers (kitty's recommended
 /// detection). Terminals answer in order, so an answer that comes after
 /// the attributes was never coming (terminal-colorsaurus). `read_probe`
@@ -116,10 +116,12 @@ pub fn send_probe(tui: &mut Tui, kitty: bool, background: bool) -> io::Result<()
     out.flush()
 }
 
-/// The background query, ended with BEL: rxvt-unicode ends its answer to
-/// a query ended with ST (`ESC \`) with a lone ESC, and every terminal
-/// that reads OSC takes BEL (terminal-colorsaurus, Neovim).
-const ASK_BACKGROUND: &[u8] = b"\x1b]11;?\x07";
+/// The colour queries, text then background, ended with BEL:
+/// rxvt-unicode ends its answer to a query ended with ST (`ESC \`) with
+/// a lone ESC, and every terminal that reads OSC takes BEL
+/// (terminal-colorsaurus, Neovim). The text colour gives the tones their
+/// ink (NEX-252); terminals that answer one answer both.
+const ASK_BACKGROUND: &[u8] = b"\x1b]10;?\x07\x1b]11;?\x07";
 const ASK_KITTY: &[u8] = b"\x1b[?u";
 const ASK_ATTRIBUTES: &[u8] = b"\x1b[c";
 
@@ -189,6 +191,9 @@ pub struct Probe {
     /// The answer to the background query, if it came before the
     /// attributes (NEX-61).
     pub background: Heard,
+    /// The text colour, if its answer came before the attributes and
+    /// could be read (NEX-252).
+    pub foreground: Option<[u8; 3]>,
     /// The attributes answer did not come in time: answers can still come.
     pub late: bool,
     /// Where the bytes read stop in a background answer: its rest comes
@@ -235,7 +240,7 @@ pub enum Heard {
     Nothing,
     /// An answer ngt cannot read.
     Unreadable,
-    Colour(crate::theme::Background),
+    Colour(crate::theme::Backdrop),
 }
 
 /// How long `read_probe` reads on when the deadline comes in the middle
@@ -326,6 +331,7 @@ fn finish(got: &[u8], answer: Answer) -> Probe {
     Probe {
         kitty: answer.kitty,
         background: answer.background,
+        foreground: answer.foreground,
         late: !answer.done,
         cut: answer.cut,
         typed: typed_keys(keys),
@@ -338,11 +344,18 @@ pub fn read_probe(_deadline: Instant, _background: bool) -> Probe {
 }
 
 /// The background as the TUI uses it, and why, from the probe's answer
-/// to a background query (NEX-61). Unknown is `None`: no tint, never a
-/// guess.
-pub fn background_of(probe: &Probe) -> (Option<crate::theme::Background>, &'static str) {
+/// to a background query (NEX-61): its kind and colour, and the text
+/// colour when the terminal said it too (NEX-252). Unknown is `None`: no
+/// tint and no tones, never a guess.
+pub fn background_of(probe: &Probe) -> (Option<crate::theme::Backdrop>, &'static str) {
     match probe.background {
-        Heard::Colour(b) => (Some(b), "the terminal answered"),
+        Heard::Colour(b) => (
+            Some(crate::theme::Backdrop {
+                fg: probe.foreground,
+                ..b
+            }),
+            "the terminal answered",
+        ),
         Heard::Unreadable => (None, "the terminal's answer is unreadable"),
         Heard::Nothing if probe.late => (None, "no answer in time"),
         Heard::Nothing => (None, "no answer before the device attributes"),
@@ -363,10 +376,41 @@ fn osc_end(body: &[u8]) -> Option<(usize, usize)> {
     }
 }
 
-/// The background colour of an OSC 11 answer, `rgb:R/G/B` or
-/// `rgba:R/G/B/A`, 1 to 4 hex digits per channel (XParseColor). Dark when
-/// its perceived lightness (CIE L*) is at most 50 of 100.
-fn background_colour(spec: &[u8]) -> Option<crate::theme::Background> {
+/// The background colour of an OSC 11 answer: its colour (`colour`) and
+/// its kind. Dark when its perceived lightness (CIE L*) is at most 50 of
+/// 100.
+fn background_colour(spec: &[u8]) -> Option<crate::theme::Backdrop> {
+    let (rgb, unit) = colour(spec)?;
+    // sRGB to linear light, relative luminance, then CIE L*.
+    let linear = |c: f64| {
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let y = 0.2126 * linear(unit[0]) + 0.7152 * linear(unit[1]) + 0.0722 * linear(unit[2]);
+    let lightness = if y <= 216.0 / 24389.0 {
+        y * 24389.0 / 27.0
+    } else {
+        y.cbrt() * 116.0 - 16.0
+    };
+    let kind = if lightness <= 50.0 {
+        crate::theme::Background::Dark
+    } else {
+        crate::theme::Background::Light
+    };
+    Some(crate::theme::Backdrop {
+        kind,
+        rgb,
+        fg: None,
+    })
+}
+
+/// A colour of an OSC 10 or 11 answer, `rgb:R/G/B` or `rgba:R/G/B/A`,
+/// 1 to 4 hex digits per channel (XParseColor): as 8-bit sRGB, and as
+/// channels from 0 to 1.
+fn colour(spec: &[u8]) -> Option<([u8; 3], [f64; 3])> {
     let spec = std::str::from_utf8(spec).ok()?;
     let (kind, rest) = spec.split_once(':')?;
     let parts: Vec<&str> = rest.split('/').collect();
@@ -385,29 +429,12 @@ fn background_colour(spec: &[u8]) -> Option<crate::theme::Background> {
         let max = (1u32 << (4 * p.len())) - 1;
         Some(f64::from(u32::from_str_radix(p, 16).ok()?) / f64::from(max))
     };
-    let rgb = [channel(parts[0])?, channel(parts[1])?, channel(parts[2])?];
+    let unit = [channel(parts[0])?, channel(parts[1])?, channel(parts[2])?];
     if wanted == 4 {
         channel(parts[3])?;
     }
-    // sRGB to linear light, relative luminance, then CIE L*.
-    let linear = |c: f64| {
-        if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    let y = 0.2126 * linear(rgb[0]) + 0.7152 * linear(rgb[1]) + 0.0722 * linear(rgb[2]);
-    let lightness = if y <= 216.0 / 24389.0 {
-        y * 24389.0 / 27.0
-    } else {
-        y.cbrt() * 116.0 - 16.0
-    };
-    Some(if lightness <= 50.0 {
-        crate::theme::Background::Dark
-    } else {
-        crate::theme::Background::Light
-    })
+    let byte = |c: f64| (c * 255.0).round() as u8;
+    Some(([byte(unit[0]), byte(unit[1]), byte(unit[2])], unit))
 }
 
 /// The keys among bytes read with the probe's answer: printable ASCII,
@@ -482,6 +509,8 @@ struct Answer {
     /// Its background answer (`OSC 11 ; … BEL` or `ST`), only if it came
     /// before the attributes answer (NEX-61).
     background: Heard,
+    /// Its text colour (`OSC 10`), on the same terms (NEX-252).
+    foreground: Option<[u8; 3]>,
     /// It answered the attributes query (`CSI ? … c`), which comes last.
     done: bool,
     /// Where the bytes stop in an answer.
@@ -513,6 +542,12 @@ fn probe_answer(bytes: &[u8], background: bool) -> Answer {
                 {
                     answer.background =
                         background_colour(colour).map_or(Heard::Unreadable, Heard::Colour);
+                }
+                if let Some(spec) = body[..len].strip_prefix(b"10;")
+                    && !answer.done
+                    && answer.foreground.is_none()
+                {
+                    answer.foreground = colour(spec).map(|(rgb, _)| rgb);
                 }
                 i += 1 + skip;
             }
@@ -968,14 +1003,18 @@ mod tests {
         assert_eq!(read(b"\x1b[?u\x1b[?1;2c"), legacy);
     }
 
+    use crate::theme::Backdrop;
     use crate::theme::Background::{Dark, Light};
 
     /// NEX-61: the background query goes first, so its answer comes
     /// before the attributes answer, which comes last.
     #[test]
     fn the_probe_asks_for_the_background_first() {
-        assert_eq!(probe(true, true), b"\x1b]11;?\x07\x1b[?u\x1b[c");
-        assert_eq!(probe(false, true), b"\x1b]11;?\x07\x1b[c");
+        assert_eq!(
+            probe(true, true),
+            b"\x1b]10;?\x07\x1b]11;?\x07\x1b[?u\x1b[c"
+        );
+        assert_eq!(probe(false, true), b"\x1b]10;?\x07\x1b]11;?\x07\x1b[c");
         assert_eq!(probe(true, false), b"\x1b[?u\x1b[c");
     }
 
@@ -995,11 +1034,19 @@ mod tests {
         // Terminal.app ends with BEL; xterm and kitty end as asked.
         assert_eq!(
             heard(b"\x1b]11;rgb:0000/0000/0000\x07\x1b[?1;2c"),
-            Heard::Colour(Dark)
+            Heard::Colour(Backdrop {
+                kind: Dark,
+                rgb: [0, 0, 0],
+                fg: None
+            })
         );
         assert_eq!(
             heard(b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\\x1b[?0u\x1b[?62;22c"),
-            Heard::Colour(Light)
+            Heard::Colour(Backdrop {
+                kind: Light,
+                rgb: [255, 255, 255],
+                fg: None
+            })
         );
         assert_eq!(heard(b"\x1b]11;foo\x07\x1b[?1;2c"), Heard::Unreadable);
         // No answer: the terminal does not read OSC 11.
@@ -1025,7 +1072,55 @@ mod tests {
             ("#000000", None),
             ("", None),
         ] {
-            assert_eq!(background_colour(spec.as_bytes()), want, "{spec}");
+            assert_eq!(
+                background_colour(spec.as_bytes()).map(|b| b.kind),
+                want,
+                "{spec}"
+            );
+        }
+    }
+
+    /// NEX-252: the text colour answer (OSC 10) comes with the
+    /// background's; both give the tones. Channels of 1 to 4 digits scale
+    /// to 8 bits; a text colour after the attributes does not count.
+    #[test]
+    fn the_text_colour_comes_with_the_background() {
+        let a = probe_answer(
+            b"\x1b]10;rgb:cdcd/d6d6/f4f4\x1b\\\x1b]11;rgb:1e1e/1e1e/2e2e\x07\x1b[?1;2c",
+            true,
+        );
+        assert!(a.done);
+        assert_eq!(a.foreground, Some([0xcd, 0xd6, 0xf4]));
+        let probe = Probe {
+            background: a.background,
+            foreground: a.foreground,
+            ..Probe::default()
+        };
+        let (backdrop, _) = background_of(&probe);
+        let backdrop = backdrop.expect("answered");
+        assert_eq!(backdrop.kind, Dark);
+        assert_eq!(
+            backdrop.colours(),
+            Some(crate::theme::Colours {
+                fg: [0xcd, 0xd6, 0xf4],
+                bg: [0x1e, 0x1e, 0x2e]
+            })
+        );
+        // No text colour: the kind, but no colours for the tones.
+        let a = probe_answer(b"\x1b]11;rgb:1e1e/1e1e/2e2e\x07\x1b[?1;2c", true);
+        assert_eq!(a.foreground, None);
+        let late = probe_answer(
+            b"\x1b]11;rgb:0/0/0\x07\x1b[?1;2c\x1b]10;rgb:f/f/f\x07",
+            true,
+        );
+        assert_eq!(late.foreground, None);
+        for (spec, want) in [
+            ("rgb:1/8/f", [0x11, 0x88, 0xff]),
+            ("rgb:15/19/1f", [0x15, 0x19, 0x1f]),
+            ("rgb:151/191/1f1", [0x15, 0x19, 0x1f]),
+            ("rgb:1515/1919/1f1f", [0x15, 0x19, 0x1f]),
+        ] {
+            assert_eq!(colour(spec.as_bytes()).map(|c| c.0), Some(want), "{spec}");
         }
     }
 
@@ -1051,12 +1146,23 @@ mod tests {
         };
         assert_eq!(background_of(&late), (None, "no answer in time"));
         let found = Probe {
-            background: Heard::Colour(Light),
+            background: Heard::Colour(Backdrop {
+                kind: Light,
+                rgb: [255, 255, 255],
+                fg: None,
+            }),
             ..Probe::default()
         };
         assert_eq!(
             background_of(&found),
-            (Some(Light), "the terminal answered")
+            (
+                Some(Backdrop {
+                    kind: Light,
+                    rgb: [255, 255, 255],
+                    fg: None
+                }),
+                "the terminal answered"
+            )
         );
     }
 
@@ -1077,7 +1183,17 @@ mod tests {
             );
         }
         let a = probe_answer(b"\x1b]11;rgb:0000/0000/0000\x1b\\", true);
-        assert_eq!((a.cut, a.background), (Cut::None, Heard::Colour(Dark)));
+        assert_eq!(
+            (a.cut, a.background),
+            (
+                Cut::None,
+                Heard::Colour(Backdrop {
+                    kind: Dark,
+                    rgb: [0, 0, 0],
+                    fg: None
+                })
+            )
+        );
         // A read cut between the ESC and the `\` of the end.
         let a = probe_answer(b"\x1b]11;rgb:0/0/0\x1b", true);
         assert_eq!(a.cut, Cut::Inside { esc: true });

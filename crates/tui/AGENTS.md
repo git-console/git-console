@@ -6,6 +6,21 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- Styles come from roles in `Theme` (`docs/specs/design.md`, ADR 0030):
+  `muted` for labels and metadata (it was `dim`), `faint`, `rule`,
+  `surface`, `accent`, `selected`. Never a literal colour, never bold
+  on an ANSI colour. Every role is computed in `Theme::apply` from four
+  facts (colour, 24-bit colour, palette, background kind, the
+  terminal's text and background colours); those fields are private, so
+  change them through `truecolor`, `palette` and
+  `set_background`/`with_background`. Snapshots draw without 24-bit
+  colour (the basic tier: `DIM`, reverse video); test the full tier with
+  `with_background(kind, Some(Colours { fg, bg }))`. A low-contrast pair
+  (Solarized) stays in the basic tier on purpose.
+- The header reads a failed sync by comparing span styles with
+  `theme.alert` (`App::render_header`): `alert` must differ from plain
+  text in every tier. Without colour it is bold; removing that once
+  made every status line read as failed.
 - Check the real screen with a terminal emulator (pyte in a scratch venv), not
   by searching the byte stream: ratatui redraws only changed cells.
 - Unoptimized ratatui is about 13x slower than release. Time frames only

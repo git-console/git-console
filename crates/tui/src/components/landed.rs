@@ -175,9 +175,9 @@ pub(crate) fn ci_label(ci: Ci, t: &Theme) -> (String, Style) {
         Ci::Pass => (t.icons.ok, "pass", t.good),
         Ci::Fail => (t.icons.bad, "fail", t.alert),
         Ci::Running => (t.icons.pending, "running", t.pending),
-        Ci::Cancelled => (t.icons.none, "cancelled", t.dim),
-        Ci::NoRuns => (t.icons.none, "no runs", t.dim),
-        Ci::Unknown => (t.icons.unknown, "unknown", t.dim),
+        Ci::Cancelled => (t.icons.none, "cancelled", t.muted),
+        Ci::NoRuns => (t.icons.none, "no runs", t.muted),
+        Ci::Unknown => (t.icons.unknown, "unknown", t.muted),
     };
     (format!("{icon} {word}"), style)
 }
@@ -207,9 +207,9 @@ pub(crate) fn release_label(r: &Release, max: usize, t: &Theme) -> (String, Styl
             let name = fit(name, room, t.icons.ellipsis);
             (format!("{}{mark}", name.trim_end()), t.good)
         }
-        Release::NotYet => ("unreleased".into(), t.dim),
-        Release::NoReleases => ("no releases".into(), t.dim),
-        Release::Unknown => (format!("{} release", t.icons.unknown), t.dim),
+        Release::NotYet => ("unreleased".into(), t.muted),
+        Release::NoReleases => ("no releases".into(), t.muted),
+        Release::Unknown => (format!("{} release", t.icons.unknown), t.muted),
     }
 }
 
@@ -389,7 +389,7 @@ impl LandedView {
                 Some(e) => Line::styled(format!(" {} {}", t.icons.bad, clean(e)), t.alert),
                 None => Line::styled(
                     super::status::reading("what landed", t.icons.ellipsis),
-                    t.dim,
+                    t.muted,
                 ),
             };
             return (line, None);
@@ -428,7 +428,7 @@ impl LandedView {
             ));
         }
         if f.filter != self.filter && self.error.is_none() {
-            notes.push(Span::styled("reading older data", t.dim));
+            notes.push(Span::styled("reading older data", t.muted));
         }
         // The last sync stopped or left repos out (NEX-52): first, as it
         // makes the rest less complete.
@@ -490,7 +490,7 @@ impl LandedView {
                     "{} since removed by a force push",
                     plural(f.gone, "landing", "landings")
                 ),
-                t.dim,
+                t.muted,
             ));
         }
         if (f.rows.len() as u64) < f.total {
@@ -511,7 +511,7 @@ impl LandedView {
             let mut line = vec![Span::raw(" ")];
             for (i, n) in notes.into_iter().enumerate() {
                 if i > 0 {
-                    line.push(Span::styled(" · ", t.dim));
+                    line.push(Span::styled(" · ", t.muted));
                 }
                 line.push(n);
             }
@@ -584,7 +584,7 @@ impl LandedView {
             details.push(words);
         }
         let mut out = vec![
-            Line::styled(format!(" {}", details.join(" · ")), t.dim),
+            Line::styled(format!(" {}", details.join(" · ")), t.muted),
             Line::raw(format!(
                 " {}",
                 fit(
@@ -661,7 +661,7 @@ impl LandedView {
         if row.red.len() > RED_SHOWN {
             out.push(Line::styled(
                 format!(" and {} more red workflows", row.red.len() - RED_SHOWN),
-                t.dim,
+                t.muted,
             ));
         }
         out
@@ -729,7 +729,7 @@ impl LandedView {
         let title_w = cols.saturating_sub(fixed + release_w + oid_w + author_w);
         let mut spans = Vec::new();
         if time_w > 0 {
-            spans.push(Span::styled(format!("   {time}  "), t.dim));
+            spans.push(Span::styled(format!("   {time}  "), t.muted));
         }
         if repo_w > 0 {
             spans.push(Span::raw(format!(
@@ -756,7 +756,7 @@ impl LandedView {
             ));
         }
         if oid_w > 0 {
-            spans.push(Span::styled(format!("{oid} "), t.dim));
+            spans.push(Span::styled(format!("{oid} "), t.muted));
         }
         if author_w > 0 {
             let who = r
@@ -766,7 +766,7 @@ impl LandedView {
                 .map_or_else(|| "?".to_owned(), clean);
             spans.push(Span::styled(
                 format!("{} ", fit(&who, AUTHOR_W, t.icons.ellipsis)),
-                t.dim,
+                t.muted,
             ));
         }
         let text = match &r.pr_facts {
@@ -1109,7 +1109,7 @@ impl Component for LandedView {
         if foot_h > 0 {
             let mut lines = vec![Line::styled(
                 format!(" {}", ctx.theme.icons.rule.repeat(cols.saturating_sub(2))),
-                ctx.theme.dim,
+                ctx.theme.muted,
             )];
             lines.extend(foot.into_iter().take(foot_h - 1));
             frame.render_widget(Paragraph::new(lines), foot_area);
@@ -1128,7 +1128,7 @@ impl Component for LandedView {
                 Some(why) => why,
                 None => "   Nothing landed in this window.",
             };
-            frame.render_widget(Line::styled(text, ctx.theme.dim), body);
+            frame.render_widget(Line::styled(text, ctx.theme.muted), body);
             return;
         }
         if self.rows.is_empty() {
@@ -1138,7 +1138,7 @@ impl Component for LandedView {
                         "   No commit matches /{}. Esc clears the filter.",
                         clean(self.query.as_ref().map_or("", FilterLine::text))
                     ),
-                    ctx.theme.dim,
+                    ctx.theme.muted,
                 ),
                 body,
             );

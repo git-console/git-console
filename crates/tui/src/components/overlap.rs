@@ -203,7 +203,7 @@ impl OverlapView {
         let Some(map) = &self.map else {
             return vec![match &self.error {
                 Some(e) => Line::styled(format!(" {} {}", t.icons.bad, clean(e)), t.alert),
-                None => Line::styled(format!(" Reading{}", t.icons.ellipsis), t.dim),
+                None => Line::styled(format!(" Reading{}", t.icons.ellipsis), t.muted),
             }];
         };
         let scope = match &self.repo {
@@ -243,8 +243,8 @@ impl OverlapView {
         let t = ctx.theme;
         let (mark, style) = match pr.details.as_ref().and_then(|d| d.mergeable) {
             Some((Mergeable::Conflicting, _)) => (t.icons.conflict, t.alert),
-            Some((Mergeable::Mergeable, _)) => (" ", t.dim),
-            Some((Mergeable::Unknown, _)) | None => (t.icons.unknown, t.dim),
+            Some((Mergeable::Mergeable, _)) => (" ", t.muted),
+            Some((Mergeable::Unknown, _)) | None => (t.icons.unknown, t.muted),
         };
         let number = format!("#{}", pr.pr_ref.number);
         let draft = if pr.is_draft { "[draft] " } else { "" };
@@ -270,8 +270,8 @@ impl OverlapView {
             )),
             Span::styled(note, t.warn),
             Span::raw("  "),
-            Span::styled(fit(&author, AUTHOR_CELLS, t.icons.ellipsis), t.dim),
-            Span::styled(format!("  {age}"), t.dim),
+            Span::styled(fit(&author, AUTHOR_CELLS, t.icons.ellipsis), t.muted),
+            Span::styled(format!("  {age}"), t.muted),
         ])
     }
 
@@ -333,7 +333,7 @@ impl OverlapView {
                 if more > 0 {
                     text.push_str(&format!(" and {more} more"));
                 }
-                Line::styled(fit(&text, cols, t.icons.ellipsis), t.dim)
+                Line::styled(fit(&text, cols, t.icons.ellipsis), t.muted)
             }
             Row::Blank => Line::default(),
             Row::NoGroup => Line::styled(
@@ -342,7 +342,7 @@ impl OverlapView {
                     (_, 0) => "   No two open PRs on one base change the same file.",
                     _ => "   No two open PRs whose files are known change the same file.",
                 },
-                t.dim,
+                t.muted,
             ),
             Row::NotKnownHead => Line::styled(
                 format!(

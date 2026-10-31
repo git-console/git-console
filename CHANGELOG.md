@@ -326,6 +326,16 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- A calmer look (NEX-252): titles and keys are no longer bold, and key
+  labels in the header are muted. When the terminal reports its
+  text and background colours (OSC 10 and 11, with 24-bit colour), labels
+  and the selected row take quiet tones from them that meet their
+  contrast targets and stay quieter than your text; the selected row
+  sits on a tone instead of reverse video. Low-contrast themes keep dim
+  text and reverse video. Hues stay the terminal's own, in the variant
+  that reads on its background (light red on dark; on light, blue for
+  cyan, or with 24-bit colour GitHub's green, yellow and teal). The log
+  says whether the tones are on (`tones=` in `terminal background`). The design contract is `docs/specs/design.md`.
 - Focused Activity and Landed feeds, plus an open PR detail, refresh every
   15 seconds. Section and search syncs keep their 30-second schedule to
   protect GitHub query budget. A startup capability probe hands the terminal

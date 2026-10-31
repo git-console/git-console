@@ -1833,7 +1833,7 @@ impl DiffView {
                         &format!("the diff of {}", self.pr.pr_ref),
                         t.icons.ellipsis,
                     ),
-                    t.dim,
+                    t.muted,
                 ),
             };
         };
@@ -1852,7 +1852,7 @@ impl DiffView {
             Span::styled(format!("+{adds}"), t.added),
             Span::raw(" "),
             Span::styled(format!("{}{dels}", t.icons.minus), t.removed),
-            Span::styled(format!(" · on {head}"), t.dim),
+            Span::styled(format!(" · on {head}"), t.muted),
         ];
 
         if !d.complete() {
@@ -1918,7 +1918,7 @@ impl DiffView {
             (_, false) => "unified",
         };
         let cut = if self.wrap { "" } else { ", lines cut" };
-        spans.push(Span::styled(format!(" · {layout}{cut}"), t.dim));
+        spans.push(Span::styled(format!(" · {layout}{cut}"), t.muted));
         Line::from(spans)
     }
 
@@ -1958,7 +1958,7 @@ impl DiffView {
                 let legend = if lines { "· + new, - dropped " } else { "" };
                 spans.push(Span::styled(
                     format!("{legend}· {}..{} · base moved", short(&v.a), short(&v.b)),
-                    t.dim,
+                    t.muted,
                 ));
             }
             (Some(f), _) => {
@@ -1974,7 +1974,7 @@ impl DiffView {
                 }
                 spans.push(Span::styled(
                     format!("· {}..{} · same base", short(&v.a), short(&v.b)),
-                    t.dim,
+                    t.muted,
                 ));
             }
             (None, _) if self.error.is_none() => spans.push(Span::styled(
@@ -1982,7 +1982,7 @@ impl DiffView {
                     &format!("the lines of {}", clean(&v.path)),
                     t.icons.ellipsis,
                 ),
-                t.dim,
+                t.muted,
             )),
             (None, _) => {}
         }
@@ -2006,7 +2006,7 @@ impl DiffView {
             (_, false) => "unified",
         };
         let cut = if self.wrap { "" } else { ", lines cut" };
-        spans.push(Span::styled(format!(" · {layout}{cut}"), t.dim));
+        spans.push(Span::styled(format!(" · {layout}{cut}"), t.muted));
         Line::from(spans)
     }
 
@@ -2040,10 +2040,10 @@ impl DiffView {
                         KEYS[FOLD].hint
                     )
                 };
-                Line::styled(text, t.dim)
+                Line::styled(text, t.muted)
             }
-            Row::Folded => Line::styled("   generated file, folded", t.dim),
-            Row::Note(text) => Line::styled(format!("   {}", clean(text)), t.dim),
+            Row::Folded => Line::styled("   generated file, folded", t.muted),
+            Row::Note(text) => Line::styled(format!("   {}", clean(text)), t.muted),
             Row::Hunk(h) => match self.hunk_gap.get(&at) {
                 Some(&g) => self.gap_line(g, ctx, num_w),
                 None => Line::styled(format!(" {}", clean(h)), t.hunk),
@@ -2066,10 +2066,10 @@ impl DiffView {
                 let lines = if n == 1 { "line" } else { "lines" };
                 spans.push(Span::styled(
                     format!("{} {n} unchanged {lines}", t.icons.ellipsis),
-                    t.dim,
+                    t.muted,
                 ));
                 if !gap.section.is_empty() {
-                    spans.push(Span::styled(" · ", t.dim));
+                    spans.push(Span::styled(" · ", t.muted));
                 }
             }
             // Nothing to say: the hunk's own line, as before.
@@ -2174,7 +2174,7 @@ impl DiffView {
         } else {
             vec![
                 Span::raw(" ".repeat(1 + 2 * num_w + 2)),
-                Span::styled(format!("{} ", t.icons.wrapped), t.dim),
+                Span::styled(format!("{} ", t.icons.wrapped), t.muted),
             ]
         };
         let at_starts = starts.get(&(l.at, room)).map(Vec::as_slice);
@@ -2212,7 +2212,7 @@ impl DiffView {
         let new_mark = if same { Span::raw(" ") } else { mark(new) };
         let mut spans = vec![mark(old)];
         spans.extend(self.side(old, false, piece, left, ctx, num_w, starts));
-        spans.push(Span::styled(t.icons.border.vertical_left, t.dim));
+        spans.push(Span::styled(t.icons.border.vertical_left, t.muted));
         spans.push(new_mark);
         spans.extend(self.side(new, true, piece, right, ctx, num_w, starts));
         Line::from(spans)
@@ -2265,7 +2265,7 @@ impl DiffView {
         } else {
             vec![
                 Span::raw(" ".repeat(num_w + 1)),
-                Span::styled(format!("{} ", t.icons.wrapped), t.dim),
+                Span::styled(format!("{} ", t.icons.wrapped), t.muted),
             ]
         };
         let code = self.code(l, piece, room, ctx, at_starts);
@@ -2391,7 +2391,7 @@ impl DiffView {
             }
         }
         if cut {
-            body.push(Span::styled(t.icons.ellipsis, t.dim));
+            body.push(Span::styled(t.icons.ellipsis, t.muted));
         } else if let Some((line, _)) = tint {
             body.push(Span::styled(
                 " ".repeat(max.saturating_sub(used)),
@@ -2423,7 +2423,7 @@ impl DiffView {
             t.icons.folded
         };
         let (state, state_style) = if th.is_resolved {
-            (t.icons.ok, t.dim)
+            (t.icons.ok, t.muted)
         } else {
             (t.icons.pending, t.pending)
         };
@@ -2475,13 +2475,17 @@ impl DiffView {
         let room =
             cols.saturating_sub(width(&lead) + width(state) + 1 + width(&head) + width(&tail));
         let words = fit(&words, room, t.icons.ellipsis).trim_end().to_owned();
-        let rest_style = if th.is_resolved { t.dim } else { Style::new() };
+        let rest_style = if th.is_resolved {
+            t.muted
+        } else {
+            Style::new()
+        };
         let row = Line::from(vec![
             Span::styled(lead, t.key),
             Span::styled(format!("{state} "), state_style),
             Span::styled(head, rest_style.add_modifier(Modifier::BOLD)),
             Span::styled(words, rest_style),
-            Span::styled(tail, t.dim),
+            Span::styled(tail, t.muted),
         ]);
         if chosen { row.style(t.selected) } else { row }
     }
@@ -2530,7 +2534,7 @@ impl DiffView {
             ]),
             TextLine::Hidden(c) => Line::styled(
                 format!("{indent}{} · {}: hidden by GitHub", who(c), age(c)),
-                t.dim,
+                t.muted,
             ),
             TextLine::Cut(text) => Line::styled(format!("{indent}{text}"), t.warn),
         }
@@ -2607,7 +2611,7 @@ impl DiffView {
             return;
         };
         if d.files().is_empty() {
-            frame.render_widget(Line::styled("   No changed files.", ctx.theme.dim), area);
+            frame.render_widget(Line::styled("   No changed files.", ctx.theme.muted), area);
             return;
         }
         let cols = usize::from(area.width);
@@ -2719,7 +2723,7 @@ impl DiffView {
                             None => t.icons.unknown,
                         };
                         let style = if d.generated.get(*index).copied().unwrap_or(false) {
-                            t.dim
+                            t.muted
                         } else {
                             Style::new()
                         };
@@ -2781,7 +2785,7 @@ impl DiffView {
             );
         let mut lines = vec![Line::styled(
             format!(" {}", fit(&place, room, t.icons.ellipsis)),
-            t.dim,
+            t.muted,
         )];
         for (i, kind) in menu.items.iter().enumerate() {
             let word = match kind {
@@ -2948,7 +2952,7 @@ fn inner_style(inner: Inner, t: &crate::theme::Theme) -> Style {
         Inner::Added => t.added,
         Inner::Removed => t.removed,
         Inner::Context => Style::new(),
-        Inner::NoNewline => t.dim,
+        Inner::NoNewline => t.muted,
         Inner::Hunk => t.hunk,
     }
 }
@@ -2960,8 +2964,8 @@ fn line_style(kind: LineKind, t: &crate::theme::Theme) -> (&'static str, Style, 
     match kind {
         LineKind::Added => ("+", t.added, t.added),
         LineKind::Removed => ("-", t.removed, t.removed),
-        LineKind::Context => (" ", Style::new(), t.dim),
-        LineKind::NoNewline => (" ", t.dim, t.dim),
+        LineKind::Context => (" ", Style::new(), t.muted),
+        LineKind::NoNewline => (" ", t.muted, t.muted),
     }
 }
 
@@ -3562,7 +3566,7 @@ impl Component for DiffView {
                 .areas(body);
                 self.render_tree(frame, tree, ctx);
                 let bar = vec![Line::raw(ctx.theme.icons.border.vertical_left); height];
-                frame.render_widget(Paragraph::new(bar).style(ctx.theme.dim), gap);
+                frame.render_widget(Paragraph::new(bar).style(ctx.theme.muted), gap);
                 Some(rest)
             }
         };

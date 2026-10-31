@@ -504,14 +504,14 @@ impl PrListView {
                 Line::from(vec![
                     Span::styled(format!(" {mark} "), t.good),
                     Span::styled(format!("{:<9}", by.name()), t.key),
-                    Span::styled(by.first(false), t.dim),
+                    Span::styled(by.first(false), t.muted),
                 ])
             })
             .collect();
         rows.push(Line::from(vec![
             Span::raw("   "),
             Span::styled(format!("{:<9}", "reverse"), t.key),
-            Span::styled(self.order.by.first(!self.order.reverse), t.dim),
+            Span::styled(self.order.by.first(!self.order.reverse), t.muted),
         ]));
         let width = area.width.saturating_sub(4).min(56);
         let height = u16::try_from(rows.len() + 2)
@@ -714,9 +714,9 @@ impl PrListView {
                 }
                 spans.push(Span::styled("]  ", t.title));
             } else if short {
-                spans.push(Span::styled(format!("{}  ", i + 1), t.dim));
+                spans.push(Span::styled(format!("{}  ", i + 1), t.muted));
             } else {
-                spans.push(Span::styled(format!("{} {}  ", i + 1, s.title), t.dim));
+                spans.push(Span::styled(format!("{} {}  ", i + 1, s.title), t.muted));
             }
         }
         spans
@@ -1303,7 +1303,7 @@ impl Component for PrListView {
                             width: w as u16,
                             ..status
                         };
-                        frame.render_widget(Line::styled(label, ctx.theme.dim), at);
+                        frame.render_widget(Line::styled(label, ctx.theme.muted), at);
                     }
                 }
             }
@@ -1327,11 +1327,11 @@ impl Component for PrListView {
                         "   {} hidden: ctrl-d shows drafts.",
                         count(self.drafts_hidden, "draft")
                     ),
-                    t.dim,
+                    t.muted,
                 ));
             }
             if query.is_some() {
-                lines.push(Line::styled("   Esc to clear the filter.", t.dim));
+                lines.push(Line::styled("   Esc to clear the filter.", t.muted));
             }
             frame.render_widget(Paragraph::new(lines), body);
             self.draw_popup(frame, area, ctx);
@@ -1394,7 +1394,7 @@ impl Component for PrListView {
                 header.push(' ');
             }
         }
-        frame.render_widget(Line::styled(header, t.dim), head);
+        frame.render_widget(Line::styled(header, t.muted), head);
         let marks = self
             .filter
             .as_ref()
@@ -1549,7 +1549,7 @@ fn row(
             Some(Mergeable::Mergeable) => (" ", Style::new()),
             Some(Mergeable::Conflicting) => (t.icons.conflict, t.alert),
             // GitHub is still checking, or not read for this head.
-            Some(Mergeable::Unknown) | None => (t.icons.unknown, t.dim),
+            Some(Mergeable::Unknown) | None => (t.icons.unknown, t.muted),
         };
         spans.push(Span::styled(glyph, style));
         spans.push(Span::raw(" "));
@@ -1632,15 +1632,15 @@ fn row(
                 let text = fit(&fit_middle(&text, c.area, ell), c.area, ell);
                 spans.push(Span::styled(text, style));
             }
-            Some(_) => spans.push(Span::styled(fit("-", c.area, ell), t.dim)),
-            None => spans.push(Span::styled(fit("?", c.area, ell), t.dim)),
+            Some(_) => spans.push(Span::styled(fit("-", c.area, ell), t.muted)),
+            None => spans.push(Span::styled(fit("?", c.area, ell), t.muted)),
         }
         spans.push(Span::raw(" "));
     }
     if c.size > 0 {
         let size = pr.details.as_ref().and_then(|d| d.size);
         match size {
-            None => spans.push(Span::styled(right("?", c.size, ell), t.dim)),
+            None => spans.push(Span::styled(right("?", c.size, ell), t.muted)),
             Some(s) => {
                 // Each count right-aligned in its half, so they line up.
                 let half = (c.size - 1) / 2;
@@ -1656,7 +1656,7 @@ fn row(
     if c.files > 0 {
         let files = pr.details.as_ref().and_then(|d| d.size);
         match files {
-            None => spans.push(Span::styled(right("?", c.files, ell), t.dim)),
+            None => spans.push(Span::styled(right("?", c.files, ell), t.muted)),
             Some(s) => spans.push(Span::raw(right(&s.changed_files.to_string(), c.files, ell))),
         }
         spans.push(Span::raw(" "));
@@ -1675,7 +1675,7 @@ fn row(
     if stale {
         // Dim as a whole: its marks may be old too.
         for s in &mut spans {
-            s.style = t.dim;
+            s.style = t.muted;
         }
     }
     Line::from(spans).style(Style::new())

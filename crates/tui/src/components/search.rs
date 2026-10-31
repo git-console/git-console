@@ -257,7 +257,7 @@ impl SearchView {
                 } else {
                     " Type to search cached PRs, their comments and landed commits.".into()
                 },
-                t.dim,
+                t.muted,
             );
         };
         let counted = |n: usize, shown: usize, one: &str, many: &str| match n {
@@ -285,12 +285,12 @@ impl SearchView {
         };
         let mut spans = vec![Span::raw(format!(" {count}"))];
         if !parts.is_empty() {
-            spans.push(Span::styled(" · from the cache".to_owned(), t.dim));
+            spans.push(Span::styled(" · from the cache".to_owned(), t.muted));
         }
         if waiting {
             spans.push(Span::styled(
                 format!(" · searching{}", t.icons.ellipsis),
-                t.dim,
+                t.muted,
             ));
         }
         Line::from(spans)
@@ -313,8 +313,8 @@ impl SearchView {
             Span::raw("  "),
             Span::raw(fit(&pr.title, cols.saturating_sub(fixed), t.icons.ellipsis)),
             Span::raw("  "),
-            Span::styled(format!("{state:<6}"), t.dim),
-            Span::styled(format!("  {age}"), t.dim),
+            Span::styled(format!("{state:<6}"), t.muted),
+            Span::styled(format!("  {age}"), t.muted),
         ])
     }
 
@@ -334,8 +334,8 @@ impl SearchView {
                 t.icons.ellipsis,
             )),
             Span::raw("  "),
-            Span::styled(pr, t.dim),
-            Span::styled(format!("  {age}"), t.dim),
+            Span::styled(pr, t.muted),
+            Span::styled(format!("  {age}"), t.muted),
         ])
     }
 
@@ -384,7 +384,7 @@ impl SearchView {
         if cut {
             room = room.saturating_sub(width(t.icons.ellipsis));
         }
-        let mut spans = vec![Span::styled(lead, t.dim), Span::styled(by, t.dim)];
+        let mut spans = vec![Span::styled(lead, t.muted), Span::styled(by, t.muted)];
         for (text, hit) in runs {
             let kept: String = text
                 .chars()

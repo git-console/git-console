@@ -123,11 +123,13 @@ pub async fn run(
             }
         },
         Background::Dark | Background::Light => {
-            app.set_background(Some(if background == Background::Dark {
+            // The config gives the kind only: tints, not tones.
+            let kind = if background == Background::Dark {
                 theme::Background::Dark
             } else {
                 theme::Background::Light
-            }));
+            };
+            app.set_background(Some(kind), None);
             log_background(&app, "config");
             false
         }
@@ -188,10 +190,12 @@ pub async fn run(
     result.map_err(|e| Error::io("terminal input or output failed", e))
 }
 
-/// The background the views draw with, and why (NEX-61).
+/// The background the views draw with, and why (NEX-61), and whether
+/// the tones come from the terminal's colours (NEX-252).
 fn log_background(app: &App, why: &'static str) {
     let background = app.background().map_or("unknown", theme::Background::name);
-    tracing::info!(background, why, "terminal background");
+    let tones = if app.toned() { "terminal" } else { "basic" };
+    tracing::info!(background, tones, why, "terminal background");
 }
 
 /// What the terminal probe asked.
@@ -245,8 +249,11 @@ async fn main_loop(
                 }
                 if asked.background {
                     // Before the typed keys, so a diff they open has it.
-                    let (background, why) = terminal::background_of(&answer);
-                    app.set_background(background);
+                    let (backdrop, why) = terminal::background_of(&answer);
+                    app.set_background(
+                        backdrop.map(|b| b.kind),
+                        backdrop.and_then(|b| b.colours()),
+                    );
                     log_background(app, why);
                 }
                 events.start_terminal(EventStream::new());

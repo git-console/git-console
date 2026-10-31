@@ -436,14 +436,14 @@ impl CiBoardView {
                         Part::Queue => "none known to be in a merge queue",
                     }
                 ),
-                t.dim,
+                t.muted,
             )],
             Row::Hidden(_, n) => vec![Line::styled(
                 format!(
                     "   {} hidden by the filter",
                     plural(n as u64, "item", "items")
                 ),
-                t.dim,
+                t.muted,
             )],
             Row::Mine(i) => {
                 let r = &b.mine[i];
@@ -478,13 +478,13 @@ impl CiBoardView {
                     Span::raw("      "),
                     Span::styled(mark, style),
                     Span::raw(format!(" {}{workflow} ", clean(&c.name))),
-                    Span::styled(Self::status(*o, c, ctx.now_ms), t.dim),
+                    Span::styled(Self::status(*o, c, ctx.now_ms), t.muted),
                 ])
             }));
             if bad.len() > CHECKS_SHOWN {
                 out.push(Line::styled(
                     format!("      and {} more", bad.len() - CHECKS_SHOWN),
-                    t.dim,
+                    t.muted,
                 ));
             }
         }
@@ -507,14 +507,14 @@ impl CiBoardView {
             _ if !out.is_empty() => {}
             None => out.push(Line::styled(
                 "      its checks were not read yet; enter reads them",
-                t.dim,
+                t.muted,
             )),
             Some(d) => out.push(Line::styled(
                 format!(
                     "      the last detail read ({}) shows none failing: enter reads them again",
                     ago(ctx.now_ms, d.checks_at_ms)
                 ),
-                t.dim,
+                t.muted,
             )),
         }
         out
@@ -549,7 +549,7 @@ impl CiBoardView {
             Span::raw(fit(&row.pr.title, title_w, t.icons.ellipsis)),
             Span::raw("  "),
             Span::styled(fit(word, 9, t.icons.ellipsis), style),
-            Span::styled(format!("  {age}"), t.dim),
+            Span::styled(format!("  {age}"), t.muted),
         ])
     }
 
@@ -619,7 +619,7 @@ impl CiBoardView {
             Span::styled(mark, mark_style),
             Span::raw(" "),
             Span::styled(clean(&tip.repo), t.title),
-            Span::styled(format!("  {oid}  "), t.dim),
+            Span::styled(format!("  {oid}  "), t.muted),
             Span::styled(state, style),
         ];
         let room = cols.saturating_sub(used);
@@ -641,7 +641,7 @@ impl CiBoardView {
                     "      {} after it, CI not settled yet",
                     plural(b.newer as u64, "landing", "landings")
                 ),
-                t.dim,
+                t.muted,
             ));
         }
         out
@@ -675,7 +675,7 @@ impl CiBoardView {
             Span::raw(fit(&q.pr.title, title_w, t.icons.ellipsis)),
             Span::raw("  "),
             Span::styled(state, t.pending),
-            Span::styled(format!("  {age}"), t.dim),
+            Span::styled(format!("  {age}"), t.muted),
         ])
     }
 
@@ -684,7 +684,7 @@ impl CiBoardView {
         let Some(b) = &self.board else {
             return vec![match &self.error {
                 Some(e) => Line::styled(format!(" {} {}", t.icons.bad, clean(e)), t.alert),
-                None => Line::styled(format!(" Reading{}", t.icons.ellipsis), t.dim),
+                None => Line::styled(format!(" Reading{}", t.icons.ellipsis), t.muted),
             }];
         };
         let count = |f: fn(&CiState) -> bool| b.mine.iter().filter(|r| f(&r.ci)).count();

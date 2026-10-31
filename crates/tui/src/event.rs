@@ -258,7 +258,7 @@ const LATE_REPLY_CAP: usize = 64;
 /// guard the `:` in `rgb:` opened the bar and the rest was typed into it.
 ///
 /// It holds a key that can start an answer. When the next keys spell
-/// `11;`, it drops them to the answer's end, or `LATE_REPLY_CAP` keys;
+/// `11;` or `10;`, it drops them to the answer's end, or `LATE_REPLY_CAP` keys;
 /// else it hands the held keys on, unchanged and in order. A held key
 /// goes on after `LATE_REPLY_HOLD` without a next key.
 #[derive(Debug)]
@@ -278,8 +278,10 @@ struct LateReply {
 fn starts(n: usize, key: &KeyEvent) -> [bool; 2] {
     let char_is =
         |c: char, mods: KeyModifiers| key.code == KeyCode::Char(c) && key.modifiers == mods;
+    // `11;` (background) or `10;` (text colour, NEX-252).
     let rest = |n: usize| match n {
-        1 | 2 => char_is('1', KeyModifiers::NONE),
+        1 => char_is('1', KeyModifiers::NONE),
+        2 => char_is('1', KeyModifiers::NONE) || char_is('0', KeyModifiers::NONE),
         3 => char_is(';', KeyModifiers::NONE),
         _ => false,
     };
@@ -653,15 +655,16 @@ mod tests {
         press(KeyCode::Char(c), KeyModifiers::NONE)
     }
 
-    /// What crossterm 0.29 makes of `ESC ] 11 ; <spec> <end>`: Alt+`]`,
-    /// or Esc and `]` when the read ends on the ESC.
-    fn late_answer(esc_cut: bool, spec: &str, bel: bool) -> Vec<KeyEvent> {
+    /// What crossterm 0.29 makes of `ESC ] <code> ; <spec> <end>`:
+    /// Alt+`]`, or Esc and `]` when the read ends on the ESC. `code`: 11
+    /// for the background, 10 for the text colour.
+    fn late_answer(code: &str, esc_cut: bool, spec: &str, bel: bool) -> Vec<KeyEvent> {
         let mut keys = if esc_cut {
             vec![press(KeyCode::Esc, KeyModifiers::NONE), ch(']')]
         } else {
             vec![press(KeyCode::Char(']'), KeyModifiers::ALT)]
         };
-        keys.extend("11;".chars().chain(spec.chars()).map(ch));
+        keys.extend(code.chars().chain([';']).chain(spec.chars()).map(ch));
         keys.push(if bel {
             press(KeyCode::Char('g'), KeyModifiers::CONTROL)
         } else {
@@ -675,18 +678,27 @@ mod tests {
         keys.iter().flat_map(|k| guard.key(*k, now)).collect()
     }
 
-    /// NEX-61: a late background answer never becomes keys, in either
-    /// form and with either end; the key after it goes on.
+    /// NEX-61, NEX-252: a late background or text colour answer never
+    /// becomes keys, in either form and with either end; the key after it
+    /// goes on.
     #[test]
     fn a_late_background_answer_is_dropped() {
-        for esc_cut in [false, true] {
-            for bel in [false, true] {
-                let mut guard = LateReply::new(Instant::now(), Cut::None);
-                let mut keys = late_answer(esc_cut, "rgb:1e1e/1e1e/2e2e", bel);
-                keys.push(ch('j'));
-                assert_eq!(feed(&mut guard, &keys), [ch('j')], "{esc_cut} {bel}");
+        for code in ["11", "10"] {
+            for esc_cut in [false, true] {
+                for bel in [false, true] {
+                    let mut guard = LateReply::new(Instant::now(), Cut::None);
+                    let mut keys = late_answer(code, esc_cut, "rgb:1e1e/1e1e/2e2e", bel);
+                    keys.push(ch('j'));
+                    assert_eq!(feed(&mut guard, &keys), [ch('j')], "{code} {esc_cut} {bel}");
+                }
             }
         }
+        // Both answers late, one after the other.
+        let mut guard = LateReply::new(Instant::now(), Cut::None);
+        let mut keys = late_answer("10", false, "rgb:cdcd/d6d6/f4f4", true);
+        keys.extend(late_answer("11", false, "rgb:1e1e/1e1e/2e2e", true));
+        keys.push(ch('j'));
+        assert_eq!(feed(&mut guard, &keys), [ch('j')]);
         // The probe read the answer's start: its rest comes first.
         let mut guard = LateReply::new(Instant::now(), Cut::Inside { esc: false });
         let rest = [
@@ -708,6 +720,8 @@ mod tests {
             vec![alt, ch('j')],
             vec![alt, ch('1'), ch('x')],
             vec![alt, ch('1'), ch('1'), ch('x')],
+            vec![alt, ch('1'), ch('0'), ch('x')],
+            vec![alt, ch('1'), ch('2'), ch(';')],
             vec![esc, ch('j')],
             vec![esc, ch(']'), ch('j')],
             vec![ch('1'), ch('1'), ch(';'), ch('r')],
@@ -748,7 +762,7 @@ mod tests {
         // goes on after the hold.
         let mut input = vec![key('k', KeyEventKind::Press)];
         input.extend(
-            late_answer(false, "rgb:0/0/0", false)
+            late_answer("11", false, "rgb:0/0/0", false)
                 .into_iter()
                 .map(TermEvent::Key),
         );
@@ -769,7 +783,7 @@ mod tests {
     fn a_plain_backslash_after_esc_ends_the_answer() {
         let esc = press(KeyCode::Esc, KeyModifiers::NONE);
         let mut guard = LateReply::new(Instant::now(), Cut::None);
-        let mut keys = late_answer(false, "rgb:0/0/0", false);
+        let mut keys = late_answer("11", false, "rgb:0/0/0", false);
         keys.pop();
         keys.extend([esc, ch('\\'), ch('j')]);
         assert_eq!(feed(&mut guard, &keys), [ch('j')]);
@@ -787,7 +801,7 @@ mod tests {
     fn a_lone_esc_from_the_probe_waits_in_the_guard() {
         let esc = press(KeyCode::Esc, KeyModifiers::NONE);
         let mut guard = LateReply::new(Instant::now(), Cut::Esc);
-        let mut keys = late_answer(true, "rgb:0/0/0", true);
+        let mut keys = late_answer("11", true, "rgb:0/0/0", true);
         keys.remove(0);
         keys.push(ch('j'));
         assert_eq!(feed(&mut guard, &keys), [ch('j')]);
