@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The PR list shows the selected PR beside it from 120x30 (NEX-254):
+  CI with the failing checks, review, merge state, size, open threads
+  and the description, all from the cache. `p` hides or shows it (kept
+  per account); `J` and `K` scroll it.
 - A path as a view of its own (NEX-234, part 1): `:xray path
   OWNER/NAME PATH` (and `T` on a file in the diff or the PR tree) shows
   the open PRs that touch it, the PRs merged on the default branch in

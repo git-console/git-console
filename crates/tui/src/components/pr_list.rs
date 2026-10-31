@@ -202,6 +202,26 @@ const KEYS: &[Entry] = &[
         group: Group::Act,
         short: "merge",
     },
+    // NEX-254: the preview beside the list on wide terminals. Saved per
+    // account, as Ctrl-D is.
+    Entry {
+        keys: &[Key::char('p')],
+        hint: "p",
+        label: "preview",
+        priority: 4,
+        group: Group::View,
+        short: "preview",
+    },
+    // Shift scrolls the preview, as gitui does; the list keeps j/k
+    // (an exception to the Shift rule, keys.md).
+    Entry {
+        keys: &[Key::char('J'), Key::char('K')],
+        hint: "J/K",
+        label: "scroll preview",
+        priority: 5,
+        group: Group::Navigate,
+        short: "scroll preview",
+    },
 ];
 
 const OPEN: usize = 0;
@@ -220,6 +240,15 @@ const DRAFTS: usize = 13;
 const FACETS: usize = 14;
 const SORT: usize = 15;
 const MERGE: usize = 16;
+const PREVIEW: usize = 17;
+const SCROLL_PREVIEW: usize = 18;
+
+/// The preview shows from this terminal size (founder, NEX-254); the
+/// list keeps `PREVIEW_LIST` columns.
+pub const PREVIEW_ROOM: (u16, u16) = (120, 30);
+const PREVIEW_LIST: u16 = 80;
+/// The widest preview.
+const PREVIEW_MAX: u16 = 100;
 
 /// A popup over the list (NEX-159).
 enum Popup {
@@ -285,6 +314,16 @@ pub struct PrListView {
     viewport: Cell<Viewport>,
     /// The PRs last asked to prefetch (NEX-94).
     prefetch_sent: Vec<PrId>,
+    /// The selected PR's preview (NEX-254).
+    preview: super::preview::Preview,
+    /// `p` hid the preview; saved per account by the session.
+    hide_preview: bool,
+    /// The terminal's size at the last frame: the preview needs
+    /// `PREVIEW_ROOM`.
+    size: Cell<(u16, u16)>,
+    /// The PR, and its row's fetch time, the preview last asked the
+    /// cache for: a newer row reads again.
+    preview_sent: Option<(PrId, i64)>,
 }
 
 impl PrListView {
@@ -315,7 +354,22 @@ impl PrListView {
             cursor: ListCursor::new(0),
             viewport: Cell::new(Viewport::default()),
             prefetch_sent: Vec::new(),
+            preview: super::preview::Preview::default(),
+            hide_preview: false,
+            size: Cell::new((0, 0)),
+            preview_sent: None,
         }
+    }
+
+    /// The terminal has room for the preview.
+    fn preview_room(&self) -> bool {
+        let (w, h) = self.size.get();
+        w >= PREVIEW_ROOM.0 && h >= PREVIEW_ROOM.1
+    }
+
+    /// The preview is on screen: switched on, with room for it.
+    fn preview_on(&self) -> bool {
+        !self.hide_preview && self.preview_room()
     }
 
     fn title(&self) -> &str {
@@ -589,6 +643,9 @@ impl PrListView {
             self.syncing = false;
             self.cursor = ListCursor::new(0);
             self.viewport.set(Viewport::default());
+            self.hide_preview = false;
+            self.preview.clear();
+            self.preview_sent = None;
         }
         self.account = Some(label.to_owned());
         if let Some((_, host)) = label.rsplit_once('@') {
@@ -1157,6 +1214,28 @@ impl Component for PrListView {
         Some(Command::Prefetch(want))
     }
 
+    /// The selected PR from the cache, when the preview shows and it is
+    /// not read yet for this row (NEX-254).
+    fn wants_preview(&mut self) -> Option<Command> {
+        if !self.preview_on() {
+            return None;
+        }
+        let pr = self.selected()?;
+        let want = (pr.id.clone(), pr.fetched_at_ms);
+        if self.preview_sent.as_ref() == Some(&want) {
+            return None;
+        }
+        if self
+            .preview_sent
+            .as_ref()
+            .is_none_or(|(id, _)| *id != want.0)
+        {
+            self.preview.to_top();
+        }
+        self.preview_sent = Some(want.clone());
+        Some(Command::Preview(want.0))
+    }
+
     fn crumb(&self) -> Option<String> {
         Some(self.sections[self.active].title.clone())
     }
@@ -1211,12 +1290,22 @@ impl Component for PrListView {
             // Facets come from rows on screen.
             FACETS => !self.shown.is_empty(),
             BROWSE | CI | DIFF | MERGE => self.selected().is_some(),
+            // Only where the preview fits: a key works where it is
+            // offered (NEX-44).
+            PREVIEW => self.preview_room(),
+            SCROLL_PREVIEW => self.preview_on() && self.selected().is_some(),
             _ => true,
         }
     }
 
     fn show_section(&mut self, index: usize) -> Action {
         self.switch(index)
+    }
+
+    /// On top again, or a read was lost (NEX-145): the preview reads
+    /// again, as the cache may have changed (NEX-254).
+    fn came_back(&mut self) {
+        self.preview_sent = None;
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> Action {
@@ -1291,6 +1380,16 @@ impl Component for PrListView {
                     }))
                 });
             }
+            PREVIEW => {
+                self.hide_preview = !self.hide_preview;
+                self.note = Some(Message::info(if self.hide_preview {
+                    "preview hidden · p shows it"
+                } else {
+                    "preview shown · p hides it"
+                }));
+                return Action::Send(Command::HidePreview(self.hide_preview));
+            }
+            SCROLL_PREVIEW => self.preview.scroll(key.code == KeyCode::Char('J')),
             FILTER => self.filter.get_or_insert_with(FilterLine::new).edit(),
             FACETS => self.open_facets(),
             SORT => self.open_sort(),
@@ -1363,11 +1462,13 @@ impl Component for PrListView {
                 ..
             } => self.blocked = Some((message.clone(), remediation.clone())),
             Update::Account { label, .. } => self.set_account(label),
+            Update::Preview { .. } | Update::PreviewFailed { .. } => self.preview.update(event),
             // The account's choices (NEX-159): drafts and each section's
             // order, before its first section.
             Update::Prefs(prefs) => {
                 let keep = self.selected().map(|p| p.id.clone());
                 self.hide_drafts = prefs.hide_drafts;
+                self.hide_preview = prefs.hide_preview;
                 self.order = prefs.sort(&self.sections[self.active].key);
                 self.prefs = prefs.clone();
                 self.refilter(keep, false);
@@ -1390,6 +1491,8 @@ impl Component for PrListView {
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
         let t = ctx.theme;
         self.now_ms.set(ctx.now_ms);
+        let screen = frame.area();
+        self.size.set((screen.width, screen.height));
         // The banner and the row under the list take a line only when
         // they have something to say (NEX-254).
         let banner = self.banner(ctx);
@@ -1475,6 +1578,30 @@ impl Component for PrListView {
             return;
         }
 
+        // NEX-254: the preview at the right; the list keeps 80 columns.
+        let (body, pane) = match self.selected() {
+            Some(pr) if self.preview_on() => {
+                let w = (body.width * 2 / 5)
+                    .min(body.width.saturating_sub(PREVIEW_LIST + 1))
+                    .min(PREVIEW_MAX);
+                let [list, rule, pane] = Layout::horizontal([
+                    Constraint::Fill(1),
+                    Constraint::Length(1),
+                    Constraint::Length(w),
+                ])
+                .areas(body);
+                let bar = vec![
+                    Line::styled(t.icons.border.vertical_left, t.rule);
+                    usize::from(rule.height)
+                ];
+                frame.render_widget(Paragraph::new(bar), rule);
+                (list, Some((pane, pr)))
+            }
+            _ => (body, None),
+        };
+        if let Some((pane, pr)) = pane {
+            self.preview.render(frame, pane, pr, ctx);
+        }
         let [head, rows] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
         let view = self

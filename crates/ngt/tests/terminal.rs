@@ -288,6 +288,29 @@ fn row(screen: &vt100::Screen, n: u16) -> String {
     screen.rows(0, COLS).nth(usize::from(n)).unwrap_or_default()
 }
 
+/// The selected PR's repo and number: the number from the first list
+/// row, the repo from the preview beside it (NEX-254), which names it in
+/// full; the list's repo column is too narrow for that.
+fn selected_ref(screen: &vt100::Screen) -> (String, u64) {
+    let line = row(screen, first_row(screen));
+    let list = line.split('│').next().unwrap_or_default();
+    let number: u64 = list
+        .split_whitespace()
+        .find_map(|w| w.strip_prefix('#')?.parse().ok())
+        .expect("a number on the first row");
+    let tail = format!("#{number}");
+    let repo = screen
+        .rows(0, COLS)
+        .flat_map(|r| {
+            r.split_whitespace()
+                .filter_map(|w| w.strip_suffix(tail.as_str()).map(str::to_owned))
+                .collect::<Vec<_>>()
+        })
+        .find(|w| w.starts_with("example-org/"))
+        .expect("the preview names the selected PR's repo");
+    (repo, number)
+}
+
 /// The rows of the large header at `COLS`x`ROWS` (NEX-253): the list's
 /// section line is the first row under it.
 const HEADER_ROWS: u16 = 8;
@@ -1266,17 +1289,7 @@ fn y_and_y_send_the_url_and_ref_to_the_terminal_clipboard() {
     let mut pty = Pty::spawn_with(&sb, &[("SSH_TTY", "/dev/pts/9")]);
     assert!(pty.until(Duration::from_secs(5), shows_the_list));
     pty.until(Duration::from_millis(500), |_| false);
-    // The selected row names its repo and number.
-    let line = row(pty.screen.screen(), first_row(pty.screen.screen()));
-    let repo = line
-        .split_whitespace()
-        .find(|w| w.starts_with("example-org/"))
-        .expect("a repo on the first row")
-        .to_owned();
-    let number: u64 = line
-        .split_whitespace()
-        .find_map(|w| w.strip_prefix('#')?.parse().ok())
-        .expect("a number on the first row");
+    let (repo, number) = selected_ref(pty.screen.screen());
     for (key, text) in [
         (
             &b"y\r"[..],
@@ -1304,6 +1317,28 @@ fn y_and_y_send_the_url_and_ref_to_the_terminal_clipboard() {
     assert!(find(&bytes, b"\x1b]52;c;?").is_none());
 }
 
+/// NEX-254: at 200x50 the selected PR's preview shows beside the list,
+/// and the session answers its cache read: "Reading" goes away. `p`
+/// hides it.
+#[test]
+fn the_preview_reads_the_cache_beside_the_list() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("preview");
+    let mut pty = Pty::spawn(&sb);
+    assert!(pty.until(Duration::from_secs(5), shows_the_list));
+    let read = pty.until(Duration::from_secs(5), |s| {
+        let text = s.contents();
+        text.contains("── Description") && !text.contains("Reading the description")
+    });
+    assert!(read, "{}", pty.screen.screen().contents());
+    pty.master.write_all(b"p").unwrap();
+    let hidden = pty.until(Duration::from_secs(2), |s| {
+        !s.contents().contains("── Description")
+    });
+    assert!(hidden, "{}", pty.screen.screen().contents());
+    assert_eq!(pty.quit().0, Some(0));
+}
+
 /// NEX-84: each row's number is a link to its PR (OSC 8), with the URL
 /// ngt builds. Snapshots cannot show these bytes.
 #[test]
@@ -1312,16 +1347,7 @@ fn refs_are_links_in_the_terminal() {
     let sb = Sandbox::new("links");
     let mut pty = Pty::spawn(&sb);
     assert!(pty.until(Duration::from_secs(5), shows_the_list));
-    let line = row(pty.screen.screen(), first_row(pty.screen.screen()));
-    let repo = line
-        .split_whitespace()
-        .find(|w| w.starts_with("example-org/"))
-        .expect("a repo on the first row")
-        .to_owned();
-    let number: u64 = line
-        .split_whitespace()
-        .find_map(|w| w.strip_prefix('#')?.parse().ok())
-        .expect("a number on the first row");
+    let (repo, number) = selected_ref(pty.screen.screen());
     let (status, bytes) = pty.quit();
     assert_eq!(status, Some(0));
     let link =

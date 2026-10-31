@@ -122,6 +122,15 @@ actionable.
   -- --ignored shots` writes HTML pages of real frames with the
   terminal's tones (iTerm2 dark, Terminal.app light). Look at them
   against the mockups before a design PR: text snapshots show no colour.
+- The list's preview (NEX-254, `components/preview.rs`) draws its
+  facts from the list's row and its description from
+  `Update::Preview` (a cache read, `Command::Preview`, sent from
+  `Component::wants_preview` after each frame). From 120x30 it narrows
+  the list: a test of the list's own columns at 200 columns uses
+  `Harness::no_preview()`, and a test that reads a whole row cuts it at
+  the `│` (the pane's text beside the row changes when the row moves).
+  The view learns the terminal size only at its first frame: draw once
+  before `p` in a test.
 - Tests: at 24 rows the keys are in the last line; from 120x35 the large
   header moves the view down by `LARGE_ROWS` (8). A test that reads a
   view's rows by index draws below 35 rows (200x34).

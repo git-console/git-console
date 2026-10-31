@@ -10,9 +10,11 @@ same change as a key.
 - A lowercase letter acts on the chosen item. Shift and a letter opens a
   view (`A`, `L`, `C`, `T`, `O`). Ctrl and a letter switches something on
   or off (Ctrl-D drafts). Founder, NEX-158 and NEX-159.
-- Exceptions to the Shift rule: `R`, `X`, `W`, `E`, `N`, `G`, `Y` and
-  `Z` act and open no view. `N` and `G` go the other way of `n` and `g`;
-  the others came before the rule and stay, as keys are additive.
+- Exceptions to the Shift rule: `R`, `X`, `W`, `E`, `N`, `G`, `Y`, `Z`,
+  `J` and `K` act and open no view. `N` and `G` go the other way of `n`
+  and `g`; `J` and `K` scroll the list's preview while `j` and `k` move
+  the list (NEX-254); the others came before the rule and stay, as keys
+  are additive.
 - Keys are additive. A key that moves or goes keeps working for one
   release, and its old use prints a deprecation hint.
 - Every write asks first: the dialog shows what goes to GitHub, and only
@@ -101,6 +103,8 @@ each one.
 | Ctrl-N Ctrl-P | PR, diff | next, previous thread, resolved ones too |
 | `n` `N` | log | next, previous error |
 | `O` | list | overlap |
+| `p` | list | show or hide the preview beside the list (from 120x30); kept per account |
+| `J` `K` | list | scroll the preview |
 | `r` | list, PR, diff, checks, activity, landed, `:next`, log | sync |
 | `r` | x-ray | reads the tree and the PR's detail from GitHub |
 | `r` | versions compared | compares again from GitHub |

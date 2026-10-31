@@ -1,6 +1,7 @@
 //! How the user set up the views, one file per account (NEX-159):
 //! whether the PR list hides drafts, each section's sort order, whether
-//! the diff wraps long lines (NEX-177), and the header's size (NEX-253).
+//! the diff wraps long lines (NEX-177), the header's size (NEX-253), and
+//! whether the PR list shows its preview (NEX-254).
 //!
 //! It lives in the state directory, next to the command-bar history: the
 //! cache can be rebuilt from the host, these choices cannot. The file is
@@ -35,6 +36,10 @@ pub struct Prefs {
     /// NEX-253). Default: the large header from 120x35.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub small_header: bool,
+    /// The PR list hides its preview pane on wide terminals (`p`,
+    /// NEX-254). Default: the preview shows from 120x30.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hide_preview: bool,
 }
 
 impl Prefs {

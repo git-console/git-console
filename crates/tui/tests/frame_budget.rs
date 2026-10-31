@@ -88,7 +88,9 @@ fn a_filter_keystroke_repaints_within_budget() {
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
 
-/// The selected row's text on a 200x50 frame: the row in reverse video.
+/// The selected row's text on a 200x50 frame: the row in reverse video,
+/// up to the preview (NEX-254), whose text beside it changes when the
+/// row moves.
 fn selected_row(app: &ngt_tui::app::App) -> Option<String> {
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
     term.draw(|f| app.render(f)).unwrap();
@@ -97,7 +99,12 @@ fn selected_row(app: &ngt_tui::app::App) -> Option<String> {
         let reversed = buf[(1, y)]
             .modifier
             .contains(ratatui::style::Modifier::REVERSED);
-        reversed.then(|| (0..200).map(|x| buf[(x, y)].symbol()).collect())
+        reversed.then(|| {
+            (0..200)
+                .map(|x| buf[(x, y)].symbol())
+                .take_while(|s| *s != "│")
+                .collect()
+        })
     })
 }
 
@@ -3136,4 +3143,91 @@ fn a_keystroke_in_a_full_path_view_repaints_within_budget() {
     );
     assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
     within_budget("path view key to frame", times);
+}
+
+/// NEX-254: the list's preview at 200x50. Each `j` selects the next PR,
+/// and its answer arrives with a 2,000-line description and 100 checks;
+/// `J` scrolls it. Key, answer and frame stay within the budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn the_preview_of_a_long_pr_repaints_within_budget() {
+    use ngt_core::cache::{CheckKind, CheckRecord, PrDetailView, PrView};
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    let word = "w".repeat(30);
+    let body: Vec<String> = (0..2_000)
+        .map(|i| format!("line {i}: {word} {word} {word} {word} {word} {word} {word} {word}"))
+        .collect();
+    let body = body.join("\n");
+    let doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&body));
+    let checks: Vec<CheckRecord> = (0..100)
+        .map(|i| CheckRecord {
+            key: format!("run:{}", i + 1),
+            kind: CheckKind::Run,
+            name: format!("job {i}"),
+            workflow: Some("CI".into()),
+            event: None,
+            status: Some("COMPLETED".into()),
+            conclusion: Some(if i % 10 == 0 { "FAILURE" } else { "SUCCESS" }.into()),
+            started_at_ms: Some(queue::NOW - 600_000),
+            completed_at_ms: Some(queue::NOW - 300_000),
+            url: None,
+        })
+        .collect();
+    let view = |n: u64| PrView {
+        summary: queue::pr(n),
+        body: body.clone(),
+        code: Default::default(),
+        doc: doc.clone(),
+        node_id: format!("PR_{n}"),
+        detail: Some(PrDetailView {
+            stack_layers: None,
+            pr_updated_at_ms: None,
+            fetched_at_ms: queue::NOW,
+            head_sha: None,
+            checks: checks.clone(),
+            checks_total: 100,
+            events_known: true,
+            merge: None,
+            reviews: vec![],
+            requested_reviewers: vec![],
+            requested_total: 0,
+            threads: vec![],
+            threads_total: 0,
+            thread_commits: Default::default(),
+            merge_oid: Some(None),
+            checks_at_ms: queue::NOW,
+            opinions: None,
+            conversation: None,
+        }),
+        since_review: None,
+        landing: None,
+        files: None,
+        overlap: None,
+    };
+    let mut selected = 0;
+    let mut times: Vec<Duration> = (0..300)
+        .map(|i| {
+            let answer = Box::new(view(selected + 1));
+            let start = Instant::now();
+            if i % 3 == 2 {
+                app.handle_key(KeyEvent::from(KeyCode::Char('J')));
+            } else {
+                app.handle_key(KeyEvent::from(KeyCode::Char('j')));
+                selected += 1;
+                app.update(&ngt_core::session::Update::Preview {
+                    id: queue::pr(selected).id,
+                    pr: Some(answer),
+                });
+            }
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    let median = times[times.len() / 2];
+    let p99 = times[times.len() * 99 / 100];
+    eprintln!("preview: key to frame: median {median:?}, p99 {p99:?}");
+    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
+    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }

@@ -203,6 +203,17 @@ pub enum Update {
     Pr(Box<PrView>),
     /// The PR the user opened is not in this account's cache.
     PrMissing(PrId),
+    /// The PR the list's preview asked for, as stored (NEX-254). `None`:
+    /// it is not in this account's cache.
+    Preview {
+        id: PrId,
+        pr: Option<Box<PrView>>,
+    },
+    /// The cache could not read the PR the preview asked for.
+    PreviewFailed {
+        id: PrId,
+        message: String,
+    },
     /// Fetching this PR's detail failed. What the cache holds stays on
     /// screen with its age.
     DetailFailed {
@@ -513,6 +524,8 @@ impl Update {
             Self::Reading(_) => "Reading",
             Self::Pr(_) => "Pr",
             Self::PrMissing(_) => "PrMissing",
+            Self::Preview { .. } => "Preview",
+            Self::PreviewFailed { .. } => "PreviewFailed",
             Self::DetailFailed { .. } => "DetailFailed",
             Self::History(_) => "History",
             Self::Prefs(_) => "Prefs",
@@ -638,6 +651,14 @@ pub enum Command {
     /// The TUI keeps its small header (`true`) or shows the large one
     /// where it fits: save it for the account on screen (NEX-253).
     SmallHeader(bool),
+    /// The PR list hides its preview pane (`true`) or shows it where it
+    /// fits: save it for the account on screen (NEX-254).
+    HidePreview(bool),
+    /// Read one PR from the cache for the list's preview pane (NEX-254).
+    /// Nothing is read from the host. Answered with `Preview` or
+    /// `PreviewFailed`; a prefetch of that PR that ends later sends it
+    /// again.
+    Preview(PrId),
     /// The PR list sorts the section with this key so (NEX-159): save it
     /// for the account on screen. The list sorts in memory; nothing is
     /// read again.
@@ -1700,6 +1721,8 @@ struct Session<P> {
     merge_unknown: u32,
     /// The PRs to prefetch (NEX-94), from the last `Prefetch`.
     prefetch_wanted: Vec<PrId>,
+    /// The PR the list's preview shows (NEX-254), from the last `Preview`.
+    preview: Option<PrId>,
     /// When the next prefetch may look for work; `None` while one runs.
     prefetch_next_ms: Option<i64>,
     /// When each prefetch of the last hour started: the budget.
@@ -4714,6 +4737,42 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
     }
 
+    /// Send the PR the preview shows, as stored now (NEX-254).
+    async fn send_preview(&self) -> bool {
+        let Some(id) = self.preview.clone() else {
+            return true;
+        };
+        let Some((cache, _)) = &self.shown else {
+            return self
+                .send(Update::PreviewFailed {
+                    id,
+                    message: "no account yet".into(),
+                })
+                .await;
+        };
+        match cache.get_pr(id.clone()).await {
+            Ok(pr) => {
+                self.send(Update::Preview {
+                    id,
+                    pr: pr.map(Box::new),
+                })
+                .await
+            }
+            Err(e) => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "cannot read the PR to preview: {}",
+                    e.log_text()
+                );
+                self.send(Update::PreviewFailed {
+                    id,
+                    message: e.to_string(),
+                })
+                .await
+            }
+        }
+    }
+
     /// Send the open PR as stored now.
     async fn show_open_pr(&self) -> bool {
         let (Some((cache, _)), Some((id, _))) = (&self.shown, &self.open_pr) else {
@@ -5069,6 +5128,7 @@ pub async fn run<P, C, F>(
         focused: None,
         last_active_ms: clock(),
         open_pr: None,
+        preview: None,
         detail_next_ms: None,
         detail_user: None,
         diff_turn: 0,
@@ -5416,6 +5476,14 @@ pub async fn run<P, C, F>(
                 Some(Command::SmallHeader(small)) => {
                     s.save_prefs(move |p| p.small_header = small).await;
                     true
+                }
+                Some(Command::HidePreview(hide)) => {
+                    s.save_prefs(move |p| p.hide_preview = hide).await;
+                    true
+                }
+                Some(Command::Preview(id)) => {
+                    s.preview = Some(id);
+                    s.send_preview().await
                 }
                 Some(Command::Sort { section, order }) => {
                     s.save_prefs(move |p| p.set_sort(&section, order)).await;
@@ -6035,6 +6103,12 @@ pub async fn run<P, C, F>(
                         // Opened while it ran: show the fresh detail.
                         if result.is_ok() && s.open_pr.as_ref().is_some_and(|(o, _)| *o == id) {
                             s.show_open_pr().await;
+                        }
+                        // The preview shows it: its row first, so the list
+                        // and the pane agree on the head (NEX-254).
+                        if result.is_ok() && s.preview.as_ref() == Some(&id) {
+                            s.show_section().await;
+                            s.send_preview().await;
                         }
                     }
                     _ => unreachable!("only prefetches run here"),

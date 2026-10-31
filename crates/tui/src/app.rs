@@ -469,6 +469,7 @@ impl Sent {
             | Command::HideDrafts(_)
             | Command::DiffWrap(_)
             | Command::SmallHeader(_)
+            | Command::HidePreview(_)
             | Command::Sort { .. }
             | Command::Looked { .. }
             | Command::SyncEvents
@@ -675,6 +676,9 @@ impl App {
     /// sends one command, not one per key.
     pub fn ask_prefetch(&mut self) {
         if let Some(cmd) = self.top_mut().wants_prefetch() {
+            self.send(cmd);
+        }
+        if let Some(cmd) = self.top_mut().wants_preview() {
             self.send(cmd);
         }
     }
@@ -1970,6 +1974,7 @@ impl App {
                         | (Command::HideDrafts(_), Command::HideDrafts(_))
                         | (Command::DiffWrap(_), Command::DiffWrap(_))
                         | (Command::SmallHeader(_), Command::SmallHeader(_))
+                        | (Command::HidePreview(_), Command::HidePreview(_))
                         | (Command::Show(_), Command::Show(_))
                 )
                 && !matches!(

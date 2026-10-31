@@ -432,7 +432,7 @@ impl PrDetailView {
     }
 }
 
-fn ci_word(ci: Option<CiState>) -> &'static str {
+pub(crate) fn ci_word(ci: Option<CiState>) -> &'static str {
     match ci {
         None => "no checks",
         Some(CiState::Success) => "passing",
@@ -443,7 +443,7 @@ fn ci_word(ci: Option<CiState>) -> &'static str {
     }
 }
 
-fn review_word(r: ReviewDecision) -> &'static str {
+pub(crate) fn review_word(r: ReviewDecision) -> &'static str {
     match r {
         ReviewDecision::Approved => "approved",
         ReviewDecision::ChangesRequested => "changes requested",
@@ -467,7 +467,7 @@ fn reviewer(r: &ReviewRecord) -> String {
 /// a bot gave one: GitHub's decision can rest on a bot's approval alone
 /// (kyverno/kyverno#18298). Empty when no bot did, or when the kinds are
 /// not known.
-fn by_kind(o: Option<Opinions>) -> String {
+pub(crate) fn by_kind(o: Option<Opinions>) -> String {
     let Some((o, b)) = o.and_then(|o| Some((o, o.bots?))) else {
         return String::new();
     };
@@ -492,6 +492,50 @@ fn by_kind(o: Option<Opinions>) -> String {
         }
     }
     out
+}
+
+/// What reviewers said when GitHub gives no decision (NEX-151): names
+/// from the detail when it counts the same, else counts.
+pub(crate) fn no_decision(pr: &PrSummary, detail: Option<&Detail>, o: Opinions) -> String {
+    let rules = detail
+        .and_then(|d| d.merge.as_ref())
+        .and_then(|m| m.rules.as_ref());
+    let not_required = pr.state == PrState::Open
+        && rules.is_some_and(|r| r.complete && r.required_approvals.is_none());
+    // Names from the detail when it counts the same; else the count.
+    let by = |state: &str, n: u64| {
+        let names: Vec<String> = detail
+            .and_then(|d| d.opinions.as_ref())
+            .map(|o| {
+                o.reviews
+                    .iter()
+                    .filter(|r| r.state == state)
+                    .map(reviewer)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if names.len() as u64 == n {
+            names.join(", ")
+        } else {
+            count(n as usize, "reviewer")
+        }
+    };
+    let mut said = Vec::new();
+    if o.changes_requested > 0 {
+        said.push(format!(
+            "changes requested by {}",
+            by("CHANGES_REQUESTED", o.changes_requested)
+        ));
+    }
+    if o.approved > 0 {
+        said.push(format!("approved by {}", by("APPROVED", o.approved)));
+    }
+    match (said.is_empty(), not_required) {
+        (true, true) => "no review required".into(),
+        (true, false) => "no decision from GitHub".into(),
+        (false, true) => format!("{} (not required)", said.join(", ")),
+        (false, false) => format!("{}; GitHub gives no decision", said.join(", ")),
+    }
 }
 
 impl PrDetailView {
@@ -1054,49 +1098,7 @@ impl PrDetailView {
     /// also seen on a PR whose ruleset asks for one. Only for an open PR:
     /// a closed PR's base may have changed since.
     fn no_decision(&self, o: Opinions) -> String {
-        let rules = self
-            .detail
-            .as_ref()
-            .and_then(|d| d.merge.as_ref())
-            .and_then(|m| m.rules.as_ref());
-        let not_required = self.pr.state == PrState::Open
-            && rules.is_some_and(|r| r.complete && r.required_approvals.is_none());
-        // Names from the detail when it counts the same; else the count.
-        let by = |state: &str, n: u64| {
-            let names: Vec<String> = self
-                .detail
-                .as_ref()
-                .and_then(|d| d.opinions.as_ref())
-                .map(|o| {
-                    o.reviews
-                        .iter()
-                        .filter(|r| r.state == state)
-                        .map(reviewer)
-                        .collect()
-                })
-                .unwrap_or_default();
-            if names.len() as u64 == n {
-                names.join(", ")
-            } else {
-                count(n as usize, "reviewer")
-            }
-        };
-        let mut said = Vec::new();
-        if o.changes_requested > 0 {
-            said.push(format!(
-                "changes requested by {}",
-                by("CHANGES_REQUESTED", o.changes_requested)
-            ));
-        }
-        if o.approved > 0 {
-            said.push(format!("approved by {}", by("APPROVED", o.approved)));
-        }
-        match (said.is_empty(), not_required) {
-            (true, true) => "no review required".into(),
-            (true, false) => "no decision from GitHub".into(),
-            (false, true) => format!("{} (not required)", said.join(", ")),
-            (false, false) => format!("{}; GitHub gives no decision", said.join(", ")),
-        }
+        no_decision(&self.pr, self.detail.as_ref(), o)
     }
 
     /// Its layer in a native stack (NEX-39); nothing when it is in none.

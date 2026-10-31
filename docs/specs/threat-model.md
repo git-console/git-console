@@ -215,6 +215,13 @@ Controls:
   merge bases by the same expression with a checked merge-base oid; the
   path stays in a variable. A patch line starts with its patch's mark,
   which ngt writes; the rest is the host's line, cleaned when drawn.
+- The PR list's preview (NEX-254) shows host text of the selected PR
+  beside the list: its title, author, labels, check names, reviewers'
+  logins and its description. It reads the cache only, and draws each
+  through `text::clean` or the description's parsed `Doc` (folded,
+  with the same hidden-character marks as the PR view)
+  (`crates/tui/src/components/preview.rs`). It adds no write and no
+  host read.
 - `:xray path` (NEX-234) adds host text: merged PRs' titles, authors,
   file paths and reviewers' logins, a repo's default branch name, and
   its CODEOWNERS file (patterns and owners, stored whole in the cache).

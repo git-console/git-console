@@ -207,6 +207,16 @@ impl Harness {
         self
     }
 
+    /// The account hides the list's preview (NEX-254): for tests of the
+    /// list's own columns on wide screens.
+    fn no_preview(mut self) -> Self {
+        self.app.update(&Update::Prefs(ngt_core::prefs::Prefs {
+            hide_preview: true,
+            ..Default::default()
+        }));
+        self
+    }
+
     fn press(&mut self, code: KeyCode) {
         self.app.handle_key(KeyEvent::from(code));
     }
@@ -959,6 +969,15 @@ fn with_detail(fetched_ago: i64) -> PrView {
         files: None,
         overlap: None,
     }
+}
+
+/// `with_detail(MIN)`, read for the row's head (`abc`).
+fn for_the_head() -> PrView {
+    let mut v = with_detail(MIN);
+    if let Some(d) = v.detail.as_mut() {
+        d.head_sha = Some("abc".into());
+    }
+    v
 }
 
 fn opened_with(view: PrView) -> Harness {
@@ -10279,6 +10298,7 @@ mod size_and_conflicts {
     #[test]
     fn list_200x50() {
         let screen = Harness::new(IconSet::Unicode)
+            .no_preview()
             .with(rows("org/web-app"))
             .screen(200, 50);
         let mut m = marks(&screen);
@@ -15992,6 +16012,22 @@ mod shots {
         for p in [&ITERM_DARK, &TERMINAL_LIGHT] {
             let screens: Vec<(&str, Harness, u16, u16)> = vec![
                 ("list", Harness::themed(themed(p)).with(normal()), 120, 35),
+                // NEX-254: the preview with its cache answer, as in the
+                // round 2 mockup.
+                (
+                    "preview",
+                    {
+                        let mut h = Harness::themed(themed(p)).with(normal());
+                        h.screen(140, 35);
+                        h.app.update(&Update::Preview {
+                            id: queue()[0].id.clone(),
+                            pr: Some(Box::new(for_the_head())),
+                        });
+                        h
+                    },
+                    140,
+                    35,
+                ),
                 ("list", Harness::themed(themed(p)).with(normal()), 96, 24),
                 (
                     "filtered",
@@ -16240,6 +16276,253 @@ mod list_slice {
         assert!(
             lines[lines.len() - 2].contains("torben@github.com"),
             "{narrow}"
+        );
+    }
+}
+
+/// NEX-254: the preview beside the list from 120x30. It reads the cache
+/// only, takes the answer for the selected PR alone, and keeps the keys
+/// on the list.
+mod preview {
+    use super::*;
+
+    fn asked(h: &mut Harness) -> Vec<PrId> {
+        h.app.ask_prefetch();
+        commands_of(h)
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::Preview(id) => Some(id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A list at `w`x`h` whose first PR's preview the cache answered.
+    fn answered(w: u16, h: u16, icons: IconSet) -> Harness {
+        let mut harness = Harness::new(icons).with(normal());
+        harness.screen(w, h);
+        assert_eq!(asked(&mut harness), [queue()[0].id.clone()]);
+        harness.app.update(&Update::Preview {
+            id: queue()[0].id.clone(),
+            pr: Some(Box::new(for_the_head())),
+        });
+        harness
+    }
+
+    /// Review of #314: check counts and names show only for a detail of
+    /// the row's head that is at least as new as the row's CI; a cut list
+    /// says so; the detail's own age shows when it differs.
+    #[test]
+    fn counts_show_only_for_the_rows_head_and_state() {
+        let answer = |h: &mut Harness, v: PrView| {
+            h.app.update(&Update::Preview {
+                id: queue()[0].id.clone(),
+                pr: Some(Box::new(v)),
+            });
+            h.screen(200, 50)
+        };
+        let mut h = answered(200, 50, IconSet::Unicode);
+        let mut other_head = for_the_head();
+        other_head.detail.as_mut().unwrap().head_sha = Some("def".into());
+        let mut unknown_head = for_the_head();
+        unknown_head.detail.as_mut().unwrap().head_sha = None;
+        let mut older = for_the_head();
+        older.detail.as_mut().unwrap().checks_at_ms = NOW - 3 * HOUR;
+        older.detail.as_mut().unwrap().fetched_at_ms = NOW - 3 * HOUR;
+        for (what, v) in [
+            ("another head", other_head),
+            ("unknown head", unknown_head),
+            ("older checks", older),
+        ] {
+            let screen = answer(&mut h, v);
+            assert!(
+                screen.contains("CI      ✗ failing · 2m ago"),
+                "{what}\n{screen}"
+            );
+            assert!(!screen.contains("1 failed"), "{what}\n{screen}");
+            assert!(!screen.contains("test (linux)"), "{what}\n{screen}");
+        }
+        assert!(
+            h.screen(200, 50)
+                .contains("data from 2m ago · detail from 3h ago"),
+            "the older detail's age"
+        );
+        let mut cut = for_the_head();
+        let d = cut.detail.as_mut().unwrap();
+        d.checks_total = 140;
+        d.threads_total = 180;
+        let screen = answer(&mut h, cut);
+        assert!(screen.contains("showing 5 of 140"), "{screen}");
+        assert!(screen.contains("at least 1 open thread"), "{screen}");
+    }
+
+    #[test]
+    fn preview_200x50() {
+        let h = answered(200, 50, IconSet::Unicode);
+        let screen = h.screen(200, 50);
+        for text in [
+            "✗ failing · 1 failed, 1 running, 1 unknown, 1 passed, 1 skipped",
+            "✗ test (linux)",
+            "Review  ◦ review required · asked: org/platform",
+            "Size    unknown · not read for this head yet · 1 open thread",
+            "── Description",
+            "Adds a mutex around the refresh.",
+        ] {
+            assert!(screen.contains(text), "{text}\n{screen}");
+        }
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn preview_ascii_120x35() {
+        let h = answered(120, 35, IconSet::Ascii);
+        insta::assert_snapshot!(h.screen(120, 35));
+    }
+
+    /// Before the answer, the row's facts show and the description is
+    /// being read; an answer for another PR changes nothing.
+    #[test]
+    fn only_the_selected_prs_answer_shows() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.screen(200, 50);
+        asked(&mut h);
+        let mut other = with_detail(MIN);
+        other.summary = queue()[2].clone();
+        h.app.update(&Update::Preview {
+            id: queue()[2].id.clone(),
+            pr: Some(Box::new(other)),
+        });
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("Reading the description"), "{screen}");
+        assert!(screen.contains("CI      ✗ failing · 2m ago"), "{screen}");
+        assert!(!screen.contains("Adds a mutex"), "{screen}");
+    }
+
+    /// `j` asks for the next PR once per frame, and its preview starts at
+    /// the top; the same row asks again only when a sync stored it again.
+    #[test]
+    fn the_selection_asks_once_and_a_newer_row_asks_again() {
+        let mut h = answered(200, 50, IconSet::Unicode);
+        assert!(asked(&mut h).is_empty(), "nothing new");
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        assert_eq!(asked(&mut h), [queue()[2].id.clone()], "the latest only");
+        h.press(KeyCode::Char('k'));
+        h.press(KeyCode::Char('k'));
+        asked(&mut h);
+        let mut again = normal();
+        again.prs[0].fetched_at_ms += MIN;
+        h.app.update(&Update::Section(again.clone()));
+        assert_eq!(asked(&mut h), [queue()[0].id.clone()]);
+        // Back from the PR view: the cache may have changed (review of
+        // #314); the list reads it again.
+        h.press(KeyCode::Enter);
+        h.press(KeyCode::Esc);
+        h.app.update(&Update::Section(again));
+        h.screen(200, 50);
+        assert_eq!(asked(&mut h), [queue()[0].id.clone()]);
+    }
+
+    fn long_doc() -> std::sync::Arc<ngt_core::markdown::Doc> {
+        let text: String = (1..=60).map(|n| format!("line {n}\n\n")).collect();
+        std::sync::Arc::new(ngt_core::markdown::Doc::parse(&text))
+    }
+
+    /// `J` and `K` scroll the preview and stop at its end; the list's
+    /// selection stays.
+    #[test]
+    fn shift_j_and_k_scroll_the_preview() {
+        let mut h = answered(200, 34, IconSet::Unicode);
+        let mut long = with_detail(MIN);
+        long.doc = long_doc();
+        h.app.update(&Update::Preview {
+            id: queue()[0].id.clone(),
+            pr: Some(Box::new(long)),
+        });
+        let top = h.screen(200, 34);
+        for _ in 0..3 {
+            h.press(KeyCode::Char('J'));
+        }
+        let moved = h.screen(200, 34);
+        let title_row = |s: &str| s.lines().position(|l| l.contains("│ Fix token refresh"));
+        assert!(title_row(&top).is_some(), "{top}");
+        assert!(title_row(&moved).is_none(), "scrolled: {moved}");
+        assert!(moved.contains("›✗"), "the list keeps its selection");
+        // Many keys in one frame: `J` stops at the end, so one `K` moves.
+        for _ in 0..500 {
+            h.press(KeyCode::Char('J'));
+        }
+        h.press(KeyCode::Char('K'));
+        let up = h.screen(200, 34);
+        assert!(
+            !up.contains("line 60") && up.contains("line 59"),
+            "one row up from the end: {up}"
+        );
+        // Another PR's preview starts at its top.
+        h.press(KeyCode::Char('j'));
+        h.app.ask_prefetch();
+        let mut next = with_detail(MIN);
+        next.summary = queue()[1].clone();
+        next.doc = long_doc();
+        h.app.update(&Update::Preview {
+            id: queue()[1].id.clone(),
+            pr: Some(Box::new(next)),
+        });
+        let next = h.screen(200, 34);
+        assert!(next.contains("│ Migrate settings page"), "{next}");
+    }
+
+    /// `p` hides the preview, saved per account; the list takes the
+    /// width again. Without room, `p` is neither offered nor works.
+    #[test]
+    fn p_hides_the_preview_and_is_offered_only_with_room() {
+        let mut h = answered(200, 50, IconSet::Unicode);
+        h.press(KeyCode::Char('p'));
+        assert!(commands_of(&mut h).contains(&Command::HidePreview(true)));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("preview hidden · p shows it"), "{screen}");
+        assert!(!screen.contains("── Description"), "{screen}");
+        assert!(asked(&mut h).is_empty(), "no reads while hidden");
+        h.press(KeyCode::Char('p'));
+        assert!(commands_of(&mut h).contains(&Command::HidePreview(false)));
+        assert!(h.screen(200, 50).contains("── Description"));
+
+        let mut small = Harness::new(IconSet::Unicode).with(normal());
+        let screen = small.screen(119, 40);
+        assert!(!screen.contains("p preview"), "{screen}");
+        assert!(!screen.contains("── Description"), "{screen}");
+        small.press(KeyCode::Char('p'));
+        assert!(commands_of(&mut small).is_empty(), "nothing saved");
+        // Wide but too short: room in the footer, and still not offered.
+        let short = Harness::new(IconSet::Unicode)
+            .with(normal())
+            .screen(200, 29);
+        assert!(!short.contains("── Description"), "{short}");
+        assert!(!short.contains("p preview"), "{short}");
+    }
+
+    /// A PR the cache does not hold, and a read that failed, say so.
+    #[test]
+    fn a_missing_pr_and_a_failed_read_say_so() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.screen(200, 50);
+        h.app.update(&Update::Preview {
+            id: queue()[0].id.clone(),
+            pr: None,
+        });
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("Not in this account's cache. Press r to sync."),
+            "{screen}"
+        );
+        h.app.update(&Update::PreviewFailed {
+            id: queue()[0].id.clone(),
+            message: "database is locked".into(),
+        });
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("✗ cannot read the cache: database is locked"),
+            "{screen}"
         );
     }
 }

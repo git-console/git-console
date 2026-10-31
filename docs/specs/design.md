@@ -9,9 +9,9 @@ Status: decided 2026-10-31 by the founder. Built (NEX-252): the roles,
 tones and hues below, bold off, key labels muted. Built (NEX-253): the
 large header with its context block and grid, the small header with its
 footer, whole hints, Ctrl-E. The API budget in the context block is not
-built: the TUI has no rate-limit data yet. Built (NEX-254, part 1): the
-PR list's row hierarchy, tabs, chips, banner and cursor below; the
-preview pane is part 2. The roles
+built: the TUI has no rate-limit data yet. Built (NEX-254): the
+PR list's row hierarchy, tabs, chips, banner, cursor and preview pane
+below. The roles
 faint, rule, surface and accent exist, but views take them up in NEX-253,
 NEX-254 and NEX-259. Each child issue marks its part as built here when
 it merges.
@@ -133,7 +133,23 @@ Palettes are MIT; their notices ship with ngt.
   list shows only what makes the list incomplete (and the account when
   narrow); the count is in the tab.
 - An empty list says why and names the keys that help.
-- Preview pane on the PR list from 120 columns and 30 rows (`p`).
+- Preview pane on the PR list from 120 columns and 30 rows: the
+  selected PR beside the list, as in gh-dash. The list keeps 80
+  columns; the pane takes two fifths, at most 100, after a rule. The
+  title in bold, then the ref, author, state and age (muted); facts
+  with faint labels: CI with its counts and the failing, running and
+  unknown checks by name (three, then a count), review, merge (open
+  PRs), size and open threads, labels, and how old the data is; then
+  the description, folded as in the PR view. The facts come from the
+  list's row, so pane and row agree; the description, checks and merge
+  state come from one cache read, never from the host. Check counts
+  and names show only for a detail of the row's head that is at least
+  as new as the row's CI; a list the host cut says so, and an older
+  detail shows its own age. A newer
+  selection wins; until its read answers, the row's facts show and the
+  description says it is being read. Focus stays on the list: `J` `K`
+  scroll the pane, `p` hides it (kept per account), Enter opens the PR.
+  Below 120x30 neither the pane nor `p` shows.
 - Popups: a box over a statically dimmed view, at once, with no
   transition.
 

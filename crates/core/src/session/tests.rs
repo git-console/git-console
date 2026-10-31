@@ -2867,6 +2867,54 @@ async fn a_prefetched_pr_opens_without_a_fetch() {
     assert_eq!(state.detail_calls.lock().unwrap().len(), 2);
 }
 
+/// NEX-254: the list's preview reads the cache only. A PR not cached
+/// answers `None`; a prefetch of the previewed PR that ends sends it
+/// again, with the fresh detail.
+#[tokio::test(start_paused = true)]
+async fn the_preview_reads_the_cache_and_follows_its_prefetch() {
+    fresh_clock();
+    let (mut run, state, _dir) = prefetch_session("preview-cache", 3).await;
+    let preview = |u: &Update| match u {
+        Update::Preview { id, pr } => Some((id.clone(), pr.clone())),
+        _ => None,
+    };
+    run.send(Command::Preview(pr_id(2))).await;
+    let u = run.until(|u| matches!(u, Update::Preview { .. })).await;
+    let (id, pr) = preview(&u).unwrap();
+    assert_eq!(id, pr_id(2));
+    let pr = pr.expect("cached");
+    assert_eq!(pr.summary.id, pr_id(2));
+    assert!(pr.detail.is_none(), "no detail stored yet");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(
+        state.detail_calls.lock().unwrap().is_empty(),
+        "a preview reads nothing from the host"
+    );
+
+    run.send(Command::Preview(pr_id(9))).await;
+    let u = run.until(|u| matches!(u, Update::Preview { .. })).await;
+    assert_eq!(preview(&u), Some((pr_id(9), None)), "not cached");
+
+    run.send(Command::Preview(pr_id(3))).await;
+    run.until(|u| matches!(u, Update::Preview { .. })).await;
+    let before = run.seen.len();
+    run.send(Command::Prefetch(vec![pr_id(3)])).await;
+    let u = run
+        .until(|u| matches!(u, Update::Preview { pr: Some(p), .. } if p.detail.is_some()))
+        .await;
+    assert_eq!(preview(&u).unwrap().0, pr_id(3));
+    // The list's row comes first, so the list and the pane agree on the
+    // head (review of #314).
+    let last = run.seen.len() - 1;
+    assert!(
+        run.seen[before..last]
+            .iter()
+            .any(|u| matches!(u, Update::Section(_))),
+        "{:?}",
+        kinds(&run.seen[before..])
+    );
+}
+
 /// NEX-94: opening PR B while A's detail fetch hangs starts B's fetch at
 /// once; A's is dropped.
 #[tokio::test(start_paused = true)]
@@ -3522,6 +3570,8 @@ async fn the_draft_switch_survives_a_restart() {
     run.send(Command::HideDrafts(true)).await;
     // NEX-253: the header's size is saved too.
     run.send(Command::SmallHeader(true)).await;
+    // NEX-254: and whether the list hides its preview.
+    run.send(Command::HidePreview(true)).await;
     // NEX-159: each section's order is saved too.
     let size = crate::sort::Order {
         by: crate::sort::By::Size,
@@ -3540,6 +3590,7 @@ async fn the_draft_switch_survives_a_restart() {
     let mut want = Prefs {
         hide_drafts: true,
         small_header: true,
+        hide_preview: true,
         ..Prefs::default()
     };
     want.set_sort("is:pr is:open", size);

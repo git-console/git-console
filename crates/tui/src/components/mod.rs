@@ -26,6 +26,7 @@ pub mod overlap;
 pub mod popup;
 pub mod pr_detail;
 pub mod pr_list;
+mod preview;
 pub mod search;
 pub mod status;
 pub(crate) mod text;
@@ -163,6 +164,13 @@ pub trait Component {
     /// The PRs to prefetch now (NEX-94), when they changed since the last
     /// time. The app asks after each frame.
     fn wants_prefetch(&mut self) -> Option<ngt_core::session::Command> {
+        None
+    }
+
+    /// The cache read the view's preview needs now (NEX-254), when it
+    /// changed since the last time. The app asks after each frame, so a
+    /// burst of keys sends one read.
+    fn wants_preview(&mut self) -> Option<ngt_core::session::Command> {
         None
     }
 
