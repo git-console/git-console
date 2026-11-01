@@ -7,6 +7,9 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Landed's quick filters (NEX-262): tabs All, Red, Reverts, Direct and
+  Bots above the rows, each with its count; Tab and `1`-`5` switch, and
+  the `/` filter applies on top.
 - Landed knows when a bot wrote a landed PR (NEX-262): the row shows
   `(renovate)` as the PR list does, `/is:bot` and `author-kind:` filter
   on it, and `landed` records add `pr_author_kind`. GitHub's own type of

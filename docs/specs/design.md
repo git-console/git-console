@@ -34,7 +34,7 @@ contract where the two differ; the table says where.
 | `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | planned |
 | `round3.html` | 3 Effects that earn their place | NEX-255 | planned |
 | `round3.html` | 4 Calm data views | NEX-262 (landed per hour: built), NEX-263 (the others) | planned |
-| `landed.html` | Landed at 120x35 | NEX-262 | built: strip, hourly bar, red line, rows, `n`/`N`; the tabs next |
+| `landed.html` | Landed at 120x35 | NEX-262 | built: strip, hourly bar, red line, tabs, rows, `n`/`N`; change marks wait for NEX-255 |
 
 Real frames of built views, with the terminal's tones, come from the
 shots tool (`crates/tui/AGENTS.md`); compare them with these mockups
@@ -200,8 +200,12 @@ Palettes are MIT; their notices ship with ngt.
   tags stay; a change without a PR has no size (`-`), not an unknown one
   (`?`). `n`/`N` go to the next and previous failed landing. The
   detail below names the full revert links and CI time against the
-  median. Built in parts 1 and 2; tabs (All, Red, Reverts, Direct,
-  Bots) and change marks come next.
+  median. Above the column heads, the quick filters as tabs, as the PR
+  list's sections: All, Red (`ci:fail`), Reverts (`is:revert|reverted`),
+  Direct (`is:direct`), Bots (`is:bot`), each with how many rows it
+  shows with the `/` filter on top; Red's count in alert; Tab and
+  `1`-`5` switch; an empty tab says so and names `1`. Change marks come
+  with NEX-255.
 - Popups: a box over a statically dimmed view, at once, with no
   transition.
 

@@ -138,6 +138,33 @@ const KEYS: &[Entry] = &[
         group: Group::Navigate,
         short: "next red",
     },
+    // NEX-262: the quick filters, as the PR list's sections.
+    Entry {
+        keys: &[
+            Key::plain(KeyCode::Tab),
+            Key::plain(KeyCode::BackTab),
+            Key::char('1'),
+            Key::char('2'),
+            Key::char('3'),
+            Key::char('4'),
+            Key::char('5'),
+        ],
+        hint: "tab/1-5",
+        label: "quick filter",
+        priority: 3,
+        group: Group::Navigate,
+        short: "tabs",
+    },
+];
+
+/// The quick filters (founder, NEX-262): each is a `/` query, and the
+/// user's own `/` filter applies on top.
+const TABS: [(&str, &str); 5] = [
+    ("All", ""),
+    ("Red", "ci:fail"),
+    ("Reverts", "is:revert|reverted"),
+    ("Direct", "is:direct"),
+    ("Bots", "is:bot"),
 ];
 
 /// Cells of the release column.
@@ -164,6 +191,7 @@ const CLEAR: usize = 7;
 const FACETS: usize = 8;
 const OLDER: usize = 9;
 const NEXT_RED: usize = 11;
+const TAB: usize = 12;
 
 /// From this width on, rows show the commit's short ID (NEX-262).
 const OID_FROM: usize = 160;
@@ -222,6 +250,11 @@ pub struct LandedView {
     /// The values the session sent, for the filter's popup (NEX-179).
     values: std::sync::Arc<ngt_core::complete::Values>,
     passing: usize,
+    /// The quick filter on screen, its query per tab, and how many rows
+    /// each would show with the `/` filter (NEX-262).
+    tab: usize,
+    tab_queries: Vec<ngt_core::filter::Query<LandedRow>>,
+    tab_counts: [usize; TABS.len()],
     /// The time of the last frame: `ci:` filters on the CI shown then.
     now_ms: std::cell::Cell<i64>,
 }
@@ -295,6 +328,12 @@ impl LandedView {
             facets: facets::Picker::default(),
             values: std::sync::Arc::default(),
             passing: 0,
+            tab: 0,
+            tab_queries: TABS
+                .iter()
+                .map(|(_, q)| ngt_core::filter::Query::parse(q).expect("a tab's query parses"))
+                .collect(),
+            tab_counts: [0; TABS.len()],
             now_ms: std::cell::Cell::new(0),
         }
     }
@@ -436,12 +475,22 @@ impl LandedView {
         let mut rows = Vec::new();
         let mut day = None;
         let mut passing = 0;
+        let mut counts = [0; TABS.len()];
         for (i, r) in feed
             .rows
             .iter()
             .enumerate()
             .filter(|(_, r)| filter.is_none_or(|f| f.matches(r, now)))
         {
+            // Each tab's count with the `/` filter (NEX-262).
+            for (k, q) in self.tab_queries.iter().enumerate() {
+                if q.matches(r, now) {
+                    counts[k] += 1;
+                }
+            }
+            if !self.tab_queries[self.tab].matches(r, now) {
+                continue;
+            }
             passing += 1;
             if let Some(d) = local(r.landed_at_ms, &self.tz).map(|z| z.date())
                 && Some(d) != day
@@ -452,6 +501,7 @@ impl LandedView {
             rows.push(Row::Commit(i));
         }
         self.passing = passing;
+        self.tab_counts = counts;
         self.rows = rows;
         self.top = self.top.min(self.rows.len().saturating_sub(1));
         let at = keep
@@ -838,6 +888,49 @@ impl LandedView {
         out
     }
 
+    /// The quick filters with their counts (NEX-262), as the PR list's
+    /// sections: the one on screen underlined with its count in the
+    /// accent (in brackets without colour); the others faint number,
+    /// muted name. Red's count is in alert. Narrow: names give way.
+    fn tab_line(&self, ctx: &Ctx<'_>, cols: usize) -> Line<'static> {
+        let t = ctx.theme;
+        let colour = t.has_colour();
+        let full: usize = TABS
+            .iter()
+            .zip(self.tab_counts)
+            .map(|((name, _), n)| 2 + name.len() + 1 + n.to_string().len() + 3)
+            .sum::<usize>()
+            + 2;
+        let short = full > cols;
+        let mut spans = vec![Span::raw(" ")];
+        for (i, ((name, _), n)) in TABS.iter().zip(self.tab_counts).enumerate() {
+            let count_style = if i == 1 && n > 0 { t.alert } else { t.muted };
+            if i == self.tab && colour {
+                spans.push(Span::styled(
+                    format!("{} {name}", i + 1),
+                    t.title.add_modifier(ratatui::style::Modifier::UNDERLINED),
+                ));
+                spans.push(Span::styled(format!(" {n}"), t.accent));
+                spans.push(Span::raw("   "));
+            } else if i == self.tab {
+                spans.push(Span::styled(format!("[{} {name} {n}]", i + 1), t.title));
+                spans.push(Span::raw("  "));
+            } else {
+                spans.push(Span::styled(format!("{} ", i + 1), t.faint));
+                if !short {
+                    spans.push(Span::styled(format!("{name} "), t.muted));
+                }
+                spans.push(Span::styled(n.to_string(), count_style));
+                spans.push(Span::raw("   "));
+            }
+        }
+        let used: usize = spans.iter().map(|s| width(&s.content)).sum();
+        if used + 1 < cols {
+            spans.push(Span::styled(t.icons.rule.repeat(cols - used - 1), t.rule));
+        }
+        Line::from(spans)
+    }
+
     fn day_label(d: Date, ctx: &Ctx<'_>, tz: &TimeZone) -> String {
         let today = local(ctx.now_ms, tz).map(|z| z.date());
         match today {
@@ -1208,7 +1301,7 @@ impl Component for LandedView {
     fn available(&self, index: usize) -> bool {
         match index {
             BROWSE => self.chosen().is_some(),
-            NEXT_RED => self.feed.is_some(),
+            NEXT_RED | TAB => self.feed.is_some(),
             // While the `/` input has the keys, Enter applies the filter
             // (NEX-231): the header must not offer "open PR".
             OPEN => !self.typing(),
@@ -1291,12 +1384,17 @@ impl Component for LandedView {
                 parts.join(", ")
             }
         };
-        let filter = self
+        let query = self
             .query
             .as_ref()
             .map(|q| q.text().trim().to_owned())
-            .filter(|q| !q.is_empty())
-            .unwrap_or_else(|| "none".to_owned());
+            .filter(|q| !q.is_empty());
+        let filter = match (self.tab, query) {
+            (0, None) => "none".to_owned(),
+            (0, Some(q)) => q,
+            (t, None) => TABS[t].0.to_owned(),
+            (t, Some(q)) => format!("{}, {q}", TABS[t].0),
+        };
         vec![("showing", showing), ("main", main), ("filter", filter)]
     }
 
@@ -1389,6 +1487,16 @@ impl Component for LandedView {
                 }
             }
             (NEXT_RED, code) => self.next_red(code == KeyCode::Char('N')),
+            (TAB, code) => {
+                let n = TABS.len();
+                self.tab = match code {
+                    KeyCode::Tab => (self.tab + 1) % n,
+                    KeyCode::BackTab => (self.tab + n - 1) % n,
+                    KeyCode::Char(d @ '1'..='9') => usize::from(d as u8 - b'1').min(n - 1),
+                    _ => self.tab,
+                };
+                self.rebuild();
+            }
             (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
             (CLEAR, _) => {
                 self.query = None;
@@ -1518,17 +1626,32 @@ impl Component for LandedView {
             frame.render_widget(Line::styled(text, ctx.theme.muted), body);
             return;
         }
+        // The quick filters over the rows (NEX-262).
+        let [tab_row, body] =
+            Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
+        frame.render_widget(self.tab_line(ctx, cols), tab_row);
         if self.rows.is_empty() {
-            frame.render_widget(
-                Line::styled(
-                    format!(
-                        "   No commit matches /{}. Esc clears the filter.",
-                        clean(self.query.as_ref().map_or("", FilterLine::text))
-                    ),
-                    ctx.theme.muted,
-                ),
-                body,
-            );
+            let t = ctx.theme;
+            let query = self.query.as_ref().map_or("", FilterLine::text);
+            let mut line = vec![Span::raw("   ")];
+            if query.trim().is_empty() {
+                line.push(Span::styled(
+                    format!("No landing in {} among the rows read. ", TABS[self.tab].0),
+                    t.muted,
+                ));
+            } else {
+                line.push(Span::styled(
+                    format!("No commit matches /{} here. ", clean(query)),
+                    t.muted,
+                ));
+                line.push(Span::styled("esc", t.key));
+                line.push(Span::styled(" clears the filter · ", t.muted));
+            }
+            if self.tab != 0 {
+                line.push(Span::styled("1", t.key));
+                line.push(Span::styled(" shows all", t.muted));
+            }
+            frame.render_widget(Line::from(line), body);
             return;
         }
         let repo_w = feed

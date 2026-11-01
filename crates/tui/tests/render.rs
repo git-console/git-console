@@ -7285,6 +7285,65 @@ mod landed_view {
         assert!(!screen.contains("Fix the lock"), "{screen}");
     }
 
+    /// NEX-262: the quick filters. Each tab shows its rows with the
+    /// counts of every tab; Tab and Shift-Tab cycle, digits jump; the
+    /// user's `/` filter applies on top; an empty tab says so and names
+    /// the key that shows all; the context names the tab.
+    #[test]
+    fn tabs_filter_landed_and_count_each_view() {
+        let mut h = opened(IconSet::Unicode);
+        let rows = |h: &Harness| {
+            let screen = h.screen(120, 60);
+            [
+                "Fix the lock",
+                "Bump the TLS",
+                "Hotfix: header",
+                "Prepare the",
+                "Rewrite the",
+            ]
+            .into_iter()
+            .filter(|t| screen.contains(t))
+            .count()
+        };
+        let screen = h.screen(120, 34);
+        assert!(
+            screen.contains("[1 All 5]  2 Red 1   3 Reverts 2   4 Direct 2   5 Bots 1"),
+            "{screen}"
+        );
+        assert_eq!(rows(&h), 5);
+        h.press(KeyCode::Char('2'));
+        let screen = h.screen(120, 34);
+        assert!(screen.contains("[2 Red 1]"), "{screen}");
+        assert!(screen.contains("Bump the TLS") && rows(&h) == 1, "{screen}");
+        h.press(KeyCode::Tab);
+        assert!(h.screen(120, 34).contains("[3 Reverts 2]"));
+        assert_eq!(rows(&h), 2);
+        h.press(KeyCode::BackTab);
+        h.press(KeyCode::BackTab);
+        assert!(h.screen(120, 34).contains("[1 All 5]"));
+        // The `/` filter on top: the counts follow it.
+        for c in "/repo:org/web".chars() {
+            h.press(KeyCode::Char(c));
+        }
+        h.press(KeyCode::Enter);
+        let screen = h.screen(120, 34);
+        assert!(
+            screen.contains("[1 All 2]  2 Red 0   3 Reverts 1   4 Direct 1"),
+            "{screen}"
+        );
+        h.press(KeyCode::Char('2'));
+        let screen = h.screen(120, 34);
+        assert!(
+            screen.contains(
+                "No commit matches /repo:org/web here. esc clears the filter · 1 shows all"
+            ),
+            "{screen}"
+        );
+        // The context block names the tab.
+        let large = h.screen(120, 35);
+        assert!(large.contains("filter   Red, repo:org/web"), "{large}");
+    }
+
     /// NEX-262: `n` and `N` go to the next and previous landing whose
     /// CI failed; at the end they say so and stay.
     #[test]

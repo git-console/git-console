@@ -103,6 +103,7 @@ each one.
 | Ctrl-N Ctrl-P | PR, diff | next, previous thread, resolved ones too |
 | `n` `N` | log | next, previous error |
 | `n` `N` | landed | next, previous landing whose CI failed, among the rows shown |
+| Tab, `1`-`5` | landed | quick filter: All, Red, Reverts, Direct, Bots (with the `/` filter on top) |
 | `O` | list | overlap |
 | `p` | list | show or hide the preview beside the list (from 120x30); kept per account |
 | `J` `K` | list | scroll the preview |
