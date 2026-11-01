@@ -6152,6 +6152,7 @@ mod activity_view {
             cache_id: "c1".into(),
             look_lost: false,
             problem: None,
+            heat: Default::default(),
         };
         // NEX-162: a landing with its PR and commits, a force push on a
         // PR's branch, and a branch push linked by its head.
@@ -6421,6 +6422,89 @@ mod activity_view {
             )),
             "the selected force push stays selected"
         );
+    }
+
+    /// NEX-263: four weeks of heat in UTC+2. Weekdays busy from 09:00 to
+    /// 17:00 and quieter from 07:00 to 21:00, weekends a little from
+    /// 10:00 to 18:00, none at night. Wednesday 03:00 was never read.
+    fn heated(theme: Theme) -> Harness {
+        let mut h = Harness::themed(theme).with(normal());
+        h.app
+            .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
+        h.press(KeyCode::Char('A'));
+        let last = NOW / HOUR;
+        let first = last - 28 * 24 + 1;
+        let hours = (first..=last)
+            .map(|utc| {
+                let local = utc + 2;
+                // 1970-01-01 was a Thursday: Monday is 0.
+                let day = (local.div_euclid(24) + 3).rem_euclid(7);
+                let hour = local.rem_euclid(24);
+                match (day, hour) {
+                    (2, 3) => None,
+                    (0..=4, 9..17) => Some(6),
+                    (0..=4, 7..=20) => Some(2),
+                    (5 | 6, 10..18) => Some(1),
+                    _ => Some(0),
+                }
+            })
+            .collect();
+        let mut f = feed();
+        f.heat = ngt_core::events::Heat {
+            first_ms: first * HOUR,
+            hours,
+        };
+        h.app.update(&Update::Activity(Box::new(f)));
+        h
+    }
+
+    #[test]
+    fn heat_200x50() {
+        insta::assert_snapshot!(heated(Theme::new(IconSet::Unicode, false)).screen(200, 50));
+    }
+
+    /// 80 columns, tall: two cells an hour and the legend still fit.
+    #[test]
+    fn heat_80x45() {
+        insta::assert_snapshot!(heated(Theme::new(IconSet::Unicode, false)).screen(80, 45));
+    }
+
+    #[test]
+    fn heat_ascii_200x50() {
+        insta::assert_snapshot!(heated(Theme::new(IconSet::Ascii, false)).screen(200, 50));
+    }
+
+    #[test]
+    fn heat_painted() {
+        let h = heated(Theme::new(IconSet::Unicode, true));
+        insta::assert_snapshot!(super::diff_view::painted(&h, 120, 40));
+    }
+
+    /// The heatmap's rules: an hour never read is `⋅`, never blank; a
+    /// read hour with no event is blank; the busiest cell is the darkest.
+    /// A screen under 40 rows keeps every row for events.
+    #[test]
+    fn the_heat_shows_unknown_apart_from_none() {
+        let h = heated(Theme::new(IconSet::Unicode, false));
+        let screen = h.screen(120, 40);
+        let row = |day: &str| {
+            let line = screen
+                .lines()
+                .find(|l| l.trim_matches('"').trim_start().starts_with(day))
+                .unwrap_or_else(|| panic!("no {day} row in\n{screen}"));
+            // Two cells an hour, after `  Mon  `.
+            let cells: Vec<char> = line.trim_matches('"').chars().skip(7).collect();
+            move |hour: usize| cells[hour * 2]
+        };
+        let (wed, sat, mon) = (row("Wed"), row("Sat"), row("Mon"));
+        assert_eq!(wed(3), '⋅', "not read");
+        assert_eq!(sat(3), ' ', "read, no event");
+        assert_eq!(mon(10), '█', "the busiest");
+        assert_eq!(sat(12), '░', "a little");
+        assert!(screen.contains("Activity by hour · last 4 weeks · your repos"));
+        assert!(screen.contains("· 4 hours not read"), "{screen}");
+        let small = h.screen(120, 30);
+        assert!(!small.contains("Activity by hour"), "{small}");
     }
 
     #[test]

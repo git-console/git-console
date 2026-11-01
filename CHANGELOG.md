@@ -7,6 +7,9 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Activity shows a heatmap by weekday and hour over the last four
+  weeks on tall screens (NEX-263). Hours that were not read show as
+  `⋅`, never as no events.
 - The diff has an overview rail (NEX-258): while the rows do not fit
   on one screen, its last column maps the whole diff, with where you
   are, threads, and lines added, removed or both. `?` explains the
@@ -391,6 +394,8 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- The diff's overview rail marks a stretch with nothing in it `⋅`, not
+  `·`, which some terminals draw two cells wide (NEX-258).
 - The PR view shows each reviewer's latest opinion as a glyph under
   the Review line, people and bots apart, with the counts in words
   (NEX-263).

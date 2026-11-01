@@ -3818,6 +3818,90 @@ mod events {
         }
     }
 
+    /// NEX-263: the heatmap counts the feed's events per hour over the
+    /// last four weeks, whatever the feed's own window. An hour before
+    /// the complete history has no count, never 0; a read hour with no
+    /// event is 0; the actor filter counts too.
+    #[tokio::test]
+    async fn the_heat_counts_read_hours_and_leaves_the_rest_unknown() {
+        use crate::events::{Filter, HEAT_DAYS};
+        use crate::landed::HOUR_MS;
+        let dir = Dir::new("activity-heat");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", NOW, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        let hour = NOW.div_euclid(HOUR_MS);
+        let at = |back: i64, min: i64| (hour - back) * HOUR_MS + min * 60_000;
+        let events = vec![
+            ev(1, at(2, 5)),
+            ev(2, at(2, 50)),
+            ev(3, at(5, 1)),
+            // Before the complete history: its hour is not read.
+            ev(4, at(20, 1)),
+            // Older than four weeks: not in the heat.
+            ev(5, at(HEAT_DAYS * 24 + 3, 1)),
+        ];
+        cache
+            .record_repo_events(run(events, "E", Some(at(10, 0))), NOW, NOW)
+            .await
+            .unwrap();
+        // A repo that left my world keeps its stored events, but its
+        // hours are not checked: it does not count.
+        cache
+            .record_repo(
+                RepoRecord {
+                    db_id: 2,
+                    node_id: "R_2".into(),
+                    full_name: "org/r2".into(),
+                    is_private: false,
+                },
+                10,
+            )
+            .await
+            .unwrap();
+        let mut gone = run(vec![ev(6, at(2, 30))], "E2", Some(at(10, 0)));
+        gone.repo_db_id = 2;
+        gone.events[0].repo_db_id = 2;
+        cache.record_repo_events(gone, NOW, NOW).await.unwrap();
+        let window = Window {
+            // The feed shows one hour; the heat is four weeks anyway.
+            since_ms: Some(NOW - HOUR_MS),
+            after: None,
+            mark_after: None,
+            now_ms: NOW,
+        };
+        let feed = cache
+            .event_feed(Filter::default(), window, vec![1])
+            .await
+            .unwrap();
+        let heat = &feed.heat;
+        assert_eq!(heat.hours.len() as i64, HEAT_DAYS * 24);
+        let of = |back: i64| {
+            let first = heat.first_ms / HOUR_MS;
+            heat.hours[usize::try_from(hour - back - first).unwrap()]
+        };
+        assert_eq!(of(2), Some(2));
+        assert_eq!(of(5), Some(1));
+        assert_eq!(of(3), Some(0), "read, no event");
+        assert_eq!(of(0), Some(0), "the hour now is read once synced");
+        assert_eq!(of(20), None, "before the complete history");
+        assert_eq!(heat.hours.iter().flatten().sum::<u32>(), 3);
+        let jo = cache
+            .event_feed(
+                Filter {
+                    actor: Some("jo".into()),
+                    ..Filter::default()
+                },
+                window,
+                vec![1],
+            )
+            .await
+            .unwrap();
+        assert_eq!(jo.heat.hours.iter().flatten().sum::<u32>(), 0);
+    }
+
     /// Older reads must return rows beyond the opening budget, stay
     /// capped, and keep the total independent of the payload budget.
     #[tokio::test]
@@ -3841,6 +3925,7 @@ mod events {
             since_ms: Some(NOW - count as i64),
             after: None,
             mark_after: Some(0),
+            now_ms: 0,
         };
         let first = cache
             .event_feed(Filter::default(), window, vec![1])
@@ -4412,6 +4497,7 @@ mod events {
                 since_ms: Some(since),
                 after: None,
                 mark_after: None,
+                now_ms: 0,
             };
             async move { cache.event_feed(f, window, vec![1, 2]).await.unwrap() }
         };
@@ -4484,6 +4570,7 @@ mod events {
             since_ms: Some(NOW - 1_000),
             after: None,
             mark_after: None,
+            now_ms: 0,
         };
         let three = cache.event_feed(all, window, vec![1, 2, 3]).await.unwrap();
         assert_eq!(
@@ -4541,6 +4628,7 @@ mod events {
             since_ms: Some(NOW - 1_000),
             after: None,
             mark_after: None,
+            now_ms: 0,
         };
         let all = Filter {
             limit: crate::events::FEED_LIMIT,
@@ -7291,6 +7379,8 @@ async fn an_old_busy_cache_reads_fast() {
         since_ms: Some(NOW - since),
         after: None,
         mark_after: None,
+        // The heat's four weeks are read with each feed (NEX-263).
+        now_ms: NOW,
     };
     time!(
         "activity, 1 day",
@@ -8066,6 +8156,7 @@ mod flow_rows {
             since_ms: Some(T - 86_400_000),
             after: None,
             mark_after: None,
+            now_ms: 0,
         };
         let feed = cache
             .event_feed(filter.clone(), window, vec![1])
@@ -8147,6 +8238,7 @@ mod flow_rows {
             since_ms: Some(T - 86_400_000),
             after: None,
             mark_after: None,
+            now_ms: 0,
         };
         let feed = cache
             .event_feed(filter.clone(), window, vec![1])

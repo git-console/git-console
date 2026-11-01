@@ -25,6 +25,12 @@ bars keep the width safe but looked too light. A terminal that draws
 them two cells wide gets the ascii set (`[ui] icons = "ascii"`, the ramp
 ` .:-=+*#`). "Not read" is `⋅` (neutral), not `·` (ambiguous).
 
+Amended by NEX-263 (founder, 2026-11-01): the activity heatmap uses the
+shades `░▒▓█` (ambiguous width) as a second exception, for the same
+reason; the ascii set has ` .oO@`. The diff's overview rail (NEX-258)
+uses `⋅` for a stretch with nothing to mark, and the box-drawing `┃`
+where the screen is, as the borders.
+
 ## Why
 - gh-dash requires a Nerd Font and users complain. k9s (`noIcons`), yazi
   and rootle (`nerd_font = false` by default) all use a config flag. None

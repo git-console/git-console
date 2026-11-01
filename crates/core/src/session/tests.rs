@@ -6867,6 +6867,7 @@ mod events {
                         since_ms: Some(since),
                         after: None,
                         mark_after: None,
+                        now_ms: 0,
                     },
                     vec![7, 8],
                 )

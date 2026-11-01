@@ -1500,6 +1500,12 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
         repos: 23,
         synced_at_ms: Some(queue::NOW),
         since_ms: Some(queue::NOW - 90 * 24 * 3_600_000),
+        // NEX-263: four weeks of heat, every hour read, so the heatmap
+        // draws on the tall screen below.
+        heat: ngt_core::events::Heat {
+            first_ms: (queue::NOW / 3_600_000 - 28 * 24 + 1) * 3_600_000,
+            hours: (0..28 * 24).map(|h| Some(h % 7)).collect(),
+        },
         ..Feed::default()
     };
     let start = Instant::now();

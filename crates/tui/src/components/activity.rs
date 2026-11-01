@@ -175,6 +175,129 @@ pub struct ActivityView {
     /// The values the session sent, for the filter's popup (NEX-179).
     values: std::sync::Arc<ngt_core::complete::Values>,
     passing: usize,
+    /// The feed's heat by weekday and local hour (NEX-263), built when
+    /// a feed arrives, never in a frame.
+    heat: Option<HeatGrid>,
+}
+
+/// Body rows the activity view needs before it shows the heatmap
+/// (NEX-263, founder 2026-11-01: on terminals of 40 rows and more, also
+/// under the large header and the event's detail), so a small screen
+/// keeps every row for events.
+const HEAT_FROM: u16 = 24;
+
+/// The heatmap's rows: its title, the seven days, the hours and a blank
+/// line.
+const HEAT_ROWS: u16 = 10;
+
+const DAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+/// The heat by weekday (Monday first) and local hour (NEX-263): each
+/// cell's events and how many of its hours were read. A cell none of
+/// whose hours was read has no count: it shows as not read, never as
+/// none.
+#[derive(Debug, Clone, PartialEq)]
+struct HeatGrid {
+    cells: [[(u32, u32); 24]; 7],
+    /// Hours read, of all the heat's hours.
+    read: usize,
+    hours: usize,
+}
+
+impl HeatGrid {
+    fn new(heat: &ngt_core::events::Heat, tz: &TimeZone) -> Self {
+        use ngt_core::landed::HOUR_MS;
+        let mut cells = [[(0u32, 0u32); 24]; 7];
+        let mut read = 0;
+        for (i, n) in heat.hours.iter().enumerate() {
+            let Some(n) = n else { continue };
+            let Some(at) = local(heat.first_ms + i as i64 * HOUR_MS, tz) else {
+                continue;
+            };
+            let day = usize::from(at.weekday().to_monday_zero_offset().unsigned_abs());
+            let hour = usize::from(at.hour().unsigned_abs());
+            if let Some(c) = cells.get_mut(day).and_then(|d| d.get_mut(hour)) {
+                c.0 = c.0.saturating_add(*n);
+                c.1 += 1;
+                read += 1;
+            }
+        }
+        Self {
+            cells,
+            read,
+            hours: heat.hours.len(),
+        }
+    }
+
+    /// Events per read hour: how busy the cell is; `None` when not read.
+    fn rate(&self, day: usize, hour: usize) -> Option<f64> {
+        let (n, read) = self.cells[day][hour];
+        (read > 0).then(|| f64::from(n) / f64::from(read))
+    }
+
+    /// The lines: a faint title with the scope and the legend, a row per
+    /// day of 24 cells, and a blank line. A cell's level is its rate
+    /// against the busiest cell's, in four steps; none is blank.
+    fn lines(&self, scope: &str, cols: usize, t: &crate::theme::Theme) -> Vec<Line<'static>> {
+        let shades = t.icons.shades;
+        let top = shades.len().saturating_sub(1).max(1);
+        let most = (0..7)
+            .flat_map(|d| (0..24).map(move |h| (d, h)))
+            .filter_map(|(d, h)| self.rate(d, h))
+            .fold(0.0_f64, f64::max);
+        // Two cells per hour when they fit, as the mockup; else one.
+        let wide = cols >= 2 + 5 + 48;
+        let mut title = format!(
+            "  Activity by hour · last {} weeks · {scope}",
+            ngt_core::events::HEAT_DAYS / 7
+        );
+        // Exact: a count of days would round a missing hour away.
+        match self.hours - self.read {
+            0 => {}
+            1 => title.push_str(" · 1 hour not read"),
+            n => title.push_str(&format!(" · {n} hours not read")),
+        }
+        let legend = format!(
+            "   {} few  {} many  {} not read",
+            shades[1.min(top)],
+            shades[top],
+            t.icons.not_read
+        );
+        let mut out = vec![Line::styled(title, t.faint)];
+        for (d, name) in DAYS.iter().enumerate() {
+            let mut spans = vec![Span::styled(format!("  {name}  "), t.faint)];
+            for h in 0..24 {
+                let (glyph, style) = match self.rate(d, h) {
+                    None => (t.icons.not_read, t.faint),
+                    Some(r) if r <= 0.0 || most <= 0.0 => (shades[0], t.accent),
+                    Some(r) => {
+                        let level = ((r / most) * top as f64).ceil().clamp(1.0, top as f64);
+                        (shades[level as usize], t.accent)
+                    }
+                };
+                let cell = if wide {
+                    glyph.repeat(2)
+                } else {
+                    glyph.to_owned()
+                };
+                spans.push(Span::styled(cell, style));
+            }
+            out.push(Line::from(spans));
+        }
+        // The hours under their cells: 0, 6, 12 and 18.
+        let cell = if wide { 2 } else { 1 };
+        let mut axis = " ".repeat(7);
+        for h in [0usize, 6, 12, 18] {
+            let at = 7 + h * cell;
+            axis.push_str(&" ".repeat(at.saturating_sub(axis.len())));
+            axis.push_str(&h.to_string());
+        }
+        // The legend after the axis: it fits 80 columns there.
+        axis.push_str(&legend);
+        out.push(Line::styled(axis, t.faint));
+        out.push(Line::default());
+        out
+    }
 }
 
 /// What a feed covers (NEX-158): one repo, or all repos of my world (the
@@ -229,6 +352,7 @@ impl ActivityView {
             facets: facets::Picker::default(),
             values: std::sync::Arc::default(),
             passing: 0,
+            heat: None,
         }
     }
 
@@ -908,6 +1032,7 @@ impl Component for ActivityView {
                 if self.pinned.is_none() {
                     self.pinned = Some(feed.last_looked.clone());
                 }
+                self.heat = Some(HeatGrid::new(&feed.heat, &self.tz));
                 self.feed = Some((**feed).clone());
                 self.error = None;
                 self.build_keeping(keep);
@@ -991,6 +1116,28 @@ impl Component for ActivityView {
             lines.extend(foot.into_iter().take(foot_h - 1));
             frame.render_widget(Paragraph::new(lines), foot_area);
         }
+        // The heatmap above the events on a tall screen (NEX-263).
+        let body = match (&self.heat, &self.feed) {
+            (Some(heat), Some(feed)) if body.height >= HEAT_FROM && heat.hours > 0 => {
+                let [top, rest] =
+                    Layout::vertical([Constraint::Length(HEAT_ROWS), Constraint::Fill(1)])
+                        .areas(body);
+                // What the heat counts: the feed's repo, actor and kinds,
+                // not the `/` filter, which works on the rows read.
+                let f = &feed.filter;
+                let mut scope = f.repo.as_deref().map_or("your repos".to_owned(), clean);
+                if let Some(a) = &f.actor {
+                    scope.push_str(&format!(" · by {}", clean(a)));
+                }
+                if !f.kinds.is_empty() {
+                    let kinds: Vec<String> = f.kinds.iter().map(|k| clean(k)).collect();
+                    scope.push_str(&format!(" · {}", kinds.join(", ")));
+                }
+                frame.render_widget(Paragraph::new(heat.lines(&scope, cols, ctx.theme)), top);
+                rest
+            }
+            _ => body,
+        };
         let height = usize::from(body.height);
         self.page.set(height.saturating_sub(1).max(1));
         let Some(feed) = &self.feed else {

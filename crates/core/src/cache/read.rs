@@ -1673,6 +1673,8 @@ pub struct Window {
     pub after: Option<i64>,
     /// Rows stored after this cursor are marked new.
     pub mark_after: Option<i64>,
+    /// The time of the read: the heatmap's four weeks end here (NEX-263).
+    pub now_ms: i64,
 }
 
 /// The activity feed's window and filters (NEX-49), for its rows and its
@@ -1837,6 +1839,7 @@ pub(super) fn event_feed(
         Some(since) => history(&tx, &world_json, f.repo.as_deref(), since)?,
         None => crate::events::History::default(),
     };
+    let heat = event_heat(&tx, f, &kinds, &hidden, &world_json, w.now_ms, &state)?;
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     Ok(Feed {
         filter: f.clone(),
@@ -1856,6 +1859,84 @@ pub(super) fn event_feed(
         cache_id,
         look_lost: false,
         problem: None,
+        heat,
+    })
+}
+
+/// The heatmap's hours (NEX-263): the feed's events per hour over the
+/// last `HEAT_DAYS`, by its filter (`FEED_FILTER`, `FEED_WANTED`) with
+/// its own window and no insertion cursor, over the repos synced now
+/// (`world_json`), whose sync state says which hours are read: a repo
+/// that left my world keeps its stored events for a while, but its hours
+/// are no longer checked. In the feed's transaction, so the counts and
+/// the rows agree. An hour is read as landed's are (`window_hours`):
+/// every repo synced after its end (the newest hour: after its start),
+/// and the history complete from its start.
+fn event_heat(
+    conn: &Connection,
+    f: &crate::events::Filter,
+    kinds: &str,
+    hidden: &str,
+    world_json: &str,
+    now_ms: i64,
+    state: &SyncState,
+) -> Result<crate::events::Heat> {
+    use crate::landed::HOUR_MS;
+    let last = now_ms.div_euclid(HOUR_MS);
+    let first = last - crate::events::HEAT_DAYS * 24 + 1;
+    let since_ms = first * HOUR_MS;
+    let mut counts = vec![0u32; usize::try_from(last - first + 1).unwrap_or(0)];
+    let mut stmt = conn
+        .prepare_cached(&format!(
+            "SELECT e.occurred_at_ms / {HOUR_MS}, count(*)
+             FROM events e JOIN repos r ON r.repo_db_id = e.repo_db_id
+             WHERE {FEED_FILTER} AND {FEED_WANTED}
+               AND e.repo_db_id IN (SELECT value FROM json_each(?8))
+             GROUP BY 1"
+        ))
+        .map_err(|e| Error::cache("prepare event heat", e))?;
+    let found = stmt
+        .query_map(
+            params![
+                since_ms,
+                f.repo,
+                f.actor,
+                0i64,
+                kinds,
+                hidden,
+                Option::<i64>::None,
+                world_json
+            ],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+        )
+        .map_err(|e| Error::cache("count event heat", e))?;
+    for row in found {
+        let (h, n) = row.map_err(|e| Error::cache("count event heat", e))?;
+        // An event the host dates after this clock's hour is not in the
+        // four weeks shown.
+        if let Some(c) = usize::try_from(h - first)
+            .ok()
+            .and_then(|i| counts.get_mut(i))
+        {
+            *c = u32::try_from(n).unwrap_or(u32::MAX);
+        }
+    }
+    let hours = counts
+        .into_iter()
+        .enumerate()
+        .map(|(i, n)| {
+            let h = first + i as i64;
+            let (start, end) = (h * HOUR_MS, (h + 1) * HOUR_MS);
+            let synced = state
+                .synced_at_ms
+                .is_some_and(|s| end <= s || (h == last && start <= s));
+            let complete = state.complete_since_ms.is_some_and(|c| c <= start);
+            (synced && complete).then_some(n)
+        })
+        .collect();
+    Ok(crate::events::Heat {
+        first_ms: since_ms,
+        hours,
     })
 }
 

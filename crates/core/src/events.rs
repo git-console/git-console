@@ -1230,6 +1230,26 @@ pub struct Feed {
     /// Why the last sync of my world's events stopped or left repos out,
     /// if it did (NEX-52). Filled in by the session, not the cache.
     pub problem: Option<String>,
+    /// Events per hour over the last `HEAT_DAYS`, for the heatmap
+    /// (NEX-263).
+    pub heat: Heat,
+}
+
+/// Days the activity heatmap covers (NEX-263, round 3 mockup 4).
+pub const HEAT_DAYS: i64 = 28;
+
+/// The feed's events per hour over the last `HEAT_DAYS` (NEX-263), under
+/// the feed's repo, actor and kinds but its own window: the heatmap is
+/// the same four weeks whatever rows the feed shows. An hour not read
+/// whole has no count: unknown, never 0.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Heat {
+    /// The first hour's start, UTC, a whole hour.
+    pub first_ms: i64,
+    /// From `first_ms`, each hour's events, or `None` when not read: the
+    /// repos were not all read past its end, or the event history is not
+    /// complete from its start (as landed's hours, NEX-262).
+    pub hours: Vec<Option<u32>>,
 }
 
 /// One page of events for an agent (NEX-62), in insertion order.

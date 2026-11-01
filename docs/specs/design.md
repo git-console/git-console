@@ -33,7 +33,7 @@ contract where the two differ; the table says where.
 | `round3.html` | 1 Built-in themes, dark and light | NEX-256 | built: the palettes, `[ui] theme`, `[ui] transparent` and the `:theme` picker. The founder chose from `themes.html` (real frames in each palette; switches for theme, variant, background, contrast and the picker's place) |
 | `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | part 1 built: lanes, column heads, CI and review glyphs, who; the gates that need new host facts, "since you looked", ageing and duplicates planned |
 | `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write and the wait label; the badge pulse, count marks and the OS motion setting are NEX-268 |
-| `round3.html` | 4 Calm data views | NEX-262 (landed per hour: built), NEX-263 (the others) | part 1 built: people and bots apart under the PR view's Review line; the activity heatmap, CI bars against a median and the PR life line planned |
+| `round3.html` | 4 Calm data views | NEX-262 (landed per hour: built), NEX-263 (the others) | built: people and bots apart under the PR view's Review line, the activity heatmap; CI bars against a median and the PR life line planned |
 | `themes.html` | Themes and the `:theme` picker | NEX-256 | built: palettes and picker A (docked); its variant and background rows name the config keys instead of `tab` and `b` keys |
 | `landed.html` | Landed at 120x35 | NEX-262, NEX-255 | built: strip, hourly bar, red line, tabs, rows, `n`/`N`, change marks |
 
@@ -277,6 +277,21 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   `+N`, and the counts in words for screen readers and no colour. No
   such line when no one gave an opinion, or when the kinds are not
   known: a guess would split them wrong.
+- The activity heatmap (NEX-263, part 2, founder 2026-11-01): above the
+  events when the view has 24 body rows or more (a terminal of about 40
+  rows, also under the large header); below that every row stays for
+  events. A faint title with the scope (`your repos` or a repo, `by
+  login`, the kinds asked; not the `/` filter, which works on the rows
+  read) and how many hours were not read, when any; then a row per
+  weekday (Monday first) of 24 hours in local time, two cells an hour
+  when they fit, and a faint hour axis (0, 6, 12, 18) with the legend
+  after it. Only the repos synced now count. A cell is
+  the events per read hour of its four weeks, in four steps against the
+  busiest cell, in the accent (`░▒▓█`, ascii ` .oO@`); blank when read
+  with none; `⋅` (ascii `?`) when none of its hours was read, never
+  blank. The counts come from core, in the feed's transaction, over the
+  last 28 days whatever window the feed shows; an hour is read as
+  landed's are.
 - Popups: a box over a statically dimmed view, at once, with no
   transition.
 - The `?` help (NEX-257): the view's keys by purpose (navigate, act,
@@ -306,7 +321,7 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   The overview rail (part 2) maps the whole diff in the last column
   while the rows do not fit on one screen: one cell per screen row, each
   for an equal stretch of all rows. `┃` (accent) where the screen is,
-  then `◉` a thread, then `+` added, `−` removed, `~` both, `·` nothing
+  then `◉` a thread, then `+` added, `−` removed, `~` both, `⋅` nothing
   (ascii `#`, `*`, `+`, `-`, `~`, `.`). A file that shows no lines
   (folded, too large) marks what GitHub counts for it. Its column does
   not switch the split view: the width for that counts it.

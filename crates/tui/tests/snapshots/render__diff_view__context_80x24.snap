@@ -44,8 +44,8 @@ ccccc
 .............KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK...................................c
  15 17       pub fn inner(&self, area: Rect) -> Rect {                         ┃
 .............mmm.mm.bbbbb.m....................................................c
- 16    -         area.inner(Margin::new(1, 1))                                 ·
+ 16    -         area.inner(Margin::new(1, 1))                                 ⋅
 .rrrrrrrr.............bbbbb.............r..y
-    18 +         area.inner(Margin::new(2, 1))                                 ·
+    18 +         area.inner(Margin::new(2, 1))                                 ⋅
 .gggggggg.............bbbbb.............g..y
  j/k scroll · : command · ]/[ hunks · esc back · q quit · ? all keys

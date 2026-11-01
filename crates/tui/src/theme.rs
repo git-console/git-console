@@ -80,6 +80,10 @@ pub struct Icons {
     pub bars: &'static [&'static str],
     /// An hour not read: no count, never 0 (NEX-262).
     pub not_read: &'static str,
+    /// The activity heatmap's levels (NEX-263), from none (a space) to
+    /// the most. The unicode shades are East Asian Ambiguous, as `bars`:
+    /// the founder chose them (NEX-263); ascii ` .oO@`.
+    pub shades: &'static [&'static str],
     /// The diff's overview rail (NEX-258): where the screen is, a stretch
     /// with nothing to mark, and one that adds and removes lines.
     pub rail_here: &'static str,
@@ -118,8 +122,10 @@ impl Icons {
             mark: "✦",
             bars: &[" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"],
             not_read: "⋅",
+            shades: &[" ", "░", "▒", "▓", "█"],
             rail_here: "┃",
-            rail_track: "·",
+            // `⋅`, not `·`, which is East Asian Ambiguous (ADR 0005).
+            rail_track: "⋅",
             rail_both: "~",
         };
         match set {
@@ -159,6 +165,7 @@ impl Icons {
                 mark: "*",
                 bars: &[" ", ".", ":", "-", "=", "+", "*", "#"],
                 not_read: "?",
+                shades: &[" ", ".", "o", "O", "@"],
                 rail_here: "#",
                 rail_track: ".",
                 rail_both: "~",
@@ -1388,15 +1395,19 @@ mod tests {
                 i.hidden,
                 i.not_read,
                 i.mark,
+                i.rail_track,
+                i.rail_both,
             ] {
                 assert!(!g.chars().any(ambiguous), "{set:?} {g:?}");
             }
-            // The bars are the one exception (NEX-262, ADR 0005): the
-            // ascii set has none.
+            // The bars and the heatmap's shades are the exceptions (NEX-262,
+            // NEX-263, ADR 0005): the ascii set has none.
             if set == IconSet::Ascii {
                 assert!(i.bars.iter().all(|b| !b.chars().any(ambiguous)));
+                assert!(i.shades.iter().all(|b| !b.chars().any(ambiguous)));
             }
             assert!(i.bars.len() >= 8 && i.bars[0] == " ", "{set:?}");
+            assert!(i.shades.len() >= 3 && i.shades[0] == " ", "{set:?}");
         }
         assert!(ambiguous('●') && ambiguous('–') && !ambiguous('◉'));
     }

@@ -2818,16 +2818,19 @@ impl<P: Provider + Send + Sync> Session<P> {
                 since_ms: Some(now - ms(d)),
                 after: None,
                 mark_after: last.as_ref().map(|l| l.cursor),
+                now_ms: now,
             },
             (Since::LastLooked, Some(l)) => Window {
                 since_ms: None,
                 after: Some(l.cursor),
                 mark_after: Some(l.cursor),
+                now_ms: now,
             },
             (Since::LastLooked, None) => Window {
                 since_ms: Some(now - ms(DEFAULT_SINCE)),
                 after: None,
                 mark_after: None,
+                now_ms: now,
             },
         };
         let world = match cache.world_repos(now - ms(STAY)).await {
