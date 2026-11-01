@@ -4093,6 +4093,7 @@ mod tests {
                     head_sha: None,
                     checks: vec![check(1, "build", Some("FAILURE")), check(2, "test", None)],
                     checks_total: 2,
+                    check_medians: Vec::new(),
                     events_known: true,
                     merge: None,
                     reviews: vec![],

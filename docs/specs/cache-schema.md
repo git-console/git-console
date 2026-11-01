@@ -395,6 +395,15 @@ CREATE TABLE path_facts (                -- one read of a repo's facts
 CREATE TABLE path_kinds (repo_db_id INTEGER NOT NULL REFERENCES path_facts ON DELETE CASCADE,
   path TEXT NOT NULL, kind TEXT NOT NULL,  -- 'file', 'folder', 'missing', 'other'
   fetched_at_ms INTEGER NOT NULL, PRIMARY KEY (repo_db_id, path));
+CREATE TABLE check_history (             -- finished check runs, 30 days (rule 50)
+  repo_db_id INTEGER NOT NULL REFERENCES repos ON DELETE CASCADE,
+  check_key TEXT NOT NULL,               -- 'run:<database ID>'
+  name TEXT NOT NULL, workflow TEXT,     -- host text
+  head_oid TEXT NOT NULL, conclusion TEXT NOT NULL,  -- verbatim
+  started_at_ms INTEGER NOT NULL,
+  completed_at_ms INTEGER NOT NULL,      -- never before started_at_ms
+  PRIMARY KEY (repo_db_id, check_key));
+CREATE INDEX check_history_end ON check_history (completed_at_ms);
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -1328,6 +1337,19 @@ only when the stored field of its own direction is 0.
       512 KB. No blob text is stored. Each blob is read with its size
       (`byteSize`): text whose length is not that size is `not_utf8`
       (rule 46).
+50. Check history (schema step 50, NEX-263; founder 2026-11-01).
+    - Each PR detail write stores its finished check runs: a run with a
+      conclusion, a start and an end no earlier than its start, for a
+      known head. A status has no run to time. A run read again replaces
+      its row (keyed on `run:<database ID>`). An older fetch adds too: a
+      finished run does not change. In the detail's transaction.
+    - The same write removes the rows of every repo that ended more
+      than 30 days before it.
+    - A check's median (`PrDetailView::check_medians`) is over its repo's
+      runs of the same name and workflow that ended `SUCCESS` on another
+      head in the 30 days before the detail's fetch. Under 3 runs: no
+      median ("median not known"), never a guess. A failed run's time
+      would pull the median down, so it does not count.
 48. A path (schema step 48, NEX-234).
     - One read of a path's facts is one transaction: the repo, its
       facts and the path's kind. Facts read before the stored ones change

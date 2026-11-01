@@ -929,6 +929,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
                 ),
             ],
             checks_total: 5,
+            check_medians: Vec::new(),
             events_known: true,
             merge: None,
             reviews: vec![ReviewRecord {
@@ -9170,6 +9171,58 @@ mod ci_view {
         h
     }
 
+    /// NEX-263: from 110 columns each run's time shows as a bar against
+    /// the longest time or median shown, with its median when it passes;
+    /// a run with too few passing runs says "median not known"; a commit
+    /// status has neither.
+    #[test]
+    fn a_check_shows_against_its_median() {
+        let mut view = detail();
+        let d = view.detail.as_mut().unwrap();
+        d.checks
+            .retain(|c| ["run:1", "run:6", "status:S_1"].contains(&c.key.as_str()));
+        let took = |c: &mut CheckRecord, mins: i64| {
+            c.started_at_ms = Some(NOW - 10 * MIN);
+            c.completed_at_ms = Some(NOW - 10 * MIN + mins * MIN);
+        };
+        took(&mut d.checks[0], 2);
+        took(&mut d.checks[1], 6);
+        d.check_medians = vec![
+            Some(ngt_core::cache::CheckMedian {
+                ms: 3 * MIN,
+                runs: 5,
+            }),
+            None,
+            None,
+        ];
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('C'));
+        h.app.update(&Update::Pr(Box::new(view)));
+        let screen = h.screen(140, 30);
+        let line = |name: &str| {
+            screen
+                .lines()
+                .find(|l| l.contains(name))
+                .unwrap_or_else(|| panic!("no {name} in\n{screen}"))
+                .to_owned()
+        };
+        let bar = |l: &str| l.matches('█').count();
+        let build = line("build");
+        assert!(build.contains("median 3m 00s"), "{build}");
+        // 2 of the 6 minutes the longest took: 7 of 20 cells.
+        assert_eq!(bar(&build), 7, "{build}");
+        let linux = line("test (linux)");
+        assert!(linux.contains("median not known"), "{linux}");
+        assert_eq!(bar(&linux), 20, "{linux}");
+        let status = line("netlify/deploy-preview");
+        assert!(bar(&status) == 0 && !status.contains("median"), "{status}");
+        let narrow = h.screen(100, 30);
+        assert!(
+            !narrow.contains('█') && !narrow.contains("median"),
+            "{narrow}"
+        );
+    }
+
     #[test]
     fn ci_80x24() {
         insta::assert_snapshot!(shown(IconSet::Unicode).screen(80, 24));
@@ -9183,6 +9236,12 @@ mod ci_view {
     #[test]
     fn ci_ascii_80x24() {
         insta::assert_snapshot!(shown(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-263: the bars in the ascii set.
+    #[test]
+    fn ci_ascii_200x50() {
+        insta::assert_snapshot!(shown(IconSet::Ascii).screen(200, 50));
     }
 
     #[test]

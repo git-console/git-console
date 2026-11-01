@@ -8,7 +8,7 @@ use std::cell::Cell;
 
 use crossterm::event::KeyCode;
 use jiff::tz::TimeZone;
-use ngt_core::cache::{CheckKind, CheckRecord, PrDetailView as Detail, PrSummary};
+use ngt_core::cache::{CheckKind, CheckMedian, CheckRecord, PrDetailView as Detail, PrSummary};
 use ngt_core::checks::Outcome;
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
@@ -121,6 +121,11 @@ pub struct CiView {
     detail: Option<Detail>,
     /// The newest run of each check with its outcome, in row order.
     checks: Vec<(Outcome, CheckRecord)>,
+    /// Per check in `checks`: how long it ran, or has run by the read
+    /// (a running one grows only when data arrives), and its median when
+    /// it passes (NEX-263). `scale` is the longest of them all.
+    times: Vec<(Option<i64>, Option<CheckMedian>)>,
+    scale: i64,
     replaced: usize,
     rows: Vec<Row>,
     /// The first row on screen, and the chosen check's row.
@@ -138,6 +143,12 @@ pub struct CiView {
     /// The user's time zone, for the log's times.
     tz: TimeZone,
 }
+
+/// From this width, a check's time shows as a bar against its median
+/// (NEX-263); `BAR_W` cells of bar, `MEDIAN_W` of "median 4m 12s".
+const BARS_FROM: usize = 110;
+const BAR_W: usize = 20;
+const MEDIAN_W: usize = 16;
 
 /// How long a check ran: `42s`, `4m 12s`, `1h 03m`.
 fn took(ms: i64) -> String {
@@ -171,6 +182,8 @@ impl CiView {
             pr,
             detail: None,
             checks: Vec::new(),
+            times: Vec::new(),
+            scale: 0,
             replaced: 0,
             rows: Vec::new(),
             top: 0,
@@ -214,6 +227,35 @@ impl CiView {
                 self.checks.push(check);
             }
         }
+        // NEX-263: each check's time and median, by its key.
+        let medians: std::collections::HashMap<&str, CheckMedian> = d
+            .checks
+            .iter()
+            .zip(&d.check_medians)
+            .filter_map(|(c, m)| Some((c.key.as_str(), (*m)?)))
+            .collect();
+        self.times = self
+            .checks
+            .iter()
+            .map(|(_, c)| {
+                // A commit status has no run to time.
+                let ran = match (c.kind, c.started_at_ms, c.completed_at_ms) {
+                    (CheckKind::Status, ..) => None,
+                    (_, Some(a), Some(b)) => Some(b - a),
+                    (_, Some(a), None) => Some(d.checks_at_ms - a),
+                    _ => None,
+                }
+                .filter(|ms| *ms >= 0);
+                (ran, medians.get(c.key.as_str()).copied())
+            })
+            .collect();
+        self.scale = self
+            .times
+            .iter()
+            .flat_map(|(ran, m)| [*ran, m.map(|m| m.ms)])
+            .flatten()
+            .max()
+            .unwrap_or(0);
         let at = keep
             .and_then(|k| {
                 self.rows
@@ -309,9 +351,13 @@ impl CiView {
     }
 
     /// `names`: the widest name's cells; the column never takes more.
+    /// From `BARS_FROM` columns, after the duration: a bar of the time
+    /// against `scale` and the check's median (NEX-263).
     fn check_line(
         o: Outcome,
         c: &CheckRecord,
+        time: (Option<i64>, Option<CheckMedian>),
+        scale: i64,
         cols: usize,
         names: usize,
         ctx: &Ctx<'_>,
@@ -330,7 +376,9 @@ impl CiView {
         const WORD: usize = 10;
         const DUR: usize = 8;
         const WHEN: usize = 16;
-        let fixed = 5 + 1 + WORD + 1 + DUR + 2 + WHEN;
+        let bars = cols >= BARS_FROM;
+        let fixed =
+            5 + 1 + WORD + 1 + DUR + 2 + WHEN + if bars { 2 + BAR_W + 2 + MEDIAN_W } else { 0 };
         // `pull_request_target`, the longest common event, fits.
         const EVENT: usize = 19;
         let event_w = if cols >= fixed + 30 + 2 + EVENT {
@@ -349,9 +397,29 @@ impl CiView {
             Span::styled(fit(&word, WORD, ell), style),
             Span::raw(" "),
             Span::raw(right(&dur, DUR, ell)),
-            Span::raw("  "),
-            Span::styled(fit(&when, WHEN, ell), t.muted),
         ];
+        if bars {
+            let fill = t.icons.bars.last().copied().unwrap_or("#");
+            let cells = match time.0 {
+                Some(ms) if ms > 0 && scale > 0 => {
+                    let n = (ms as f64 / scale as f64 * BAR_W as f64).ceil() as usize;
+                    n.clamp(1, BAR_W)
+                }
+                _ => 0,
+            };
+            let median = match time.1 {
+                Some(m) => format!("median {}", took(m.ms)),
+                None if c.kind == CheckKind::Run => "median not known".to_owned(),
+                None => String::new(),
+            };
+            spans.push(Span::raw("  "));
+            spans.push(Span::styled(fill.repeat(cells), style));
+            spans.push(Span::raw(" ".repeat(BAR_W - cells)));
+            spans.push(Span::raw("  "));
+            spans.push(Span::styled(fit(&median, MEDIAN_W, ell), t.muted));
+        }
+        spans.push(Span::raw("  "));
+        spans.push(Span::styled(fit(&when, WHEN, ell), t.muted));
         if event_w > 0 {
             spans.push(Span::raw("  "));
             spans.push(Span::styled(fit(&event, event_w, ell), t.muted));
@@ -541,7 +609,8 @@ impl Component for CiView {
                 Row::Group(name) => Line::styled(format!(" {name}"), t.title),
                 Row::Check(i) => {
                     let (o, c) = &self.checks[*i];
-                    let line = Self::check_line(*o, c, cols, names, ctx);
+                    let time = self.times.get(*i).copied().unwrap_or((None, None));
+                    let line = Self::check_line(*o, c, time, self.scale, cols, names, ctx);
                     if at == self.sel {
                         ctx.select_row(body, at - top_row);
                         line.style(t.selected)

@@ -3882,6 +3882,7 @@ mod golden {
                 head_sha: None,
                 checks: vec![],
                 checks_total: 0,
+                check_medians: Vec::new(),
                 events_known: true,
                 merge: None,
                 reviews: vec![],

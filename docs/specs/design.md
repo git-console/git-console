@@ -33,7 +33,7 @@ contract where the two differ; the table says where.
 | `round3.html` | 1 Built-in themes, dark and light | NEX-256 | built: the palettes, `[ui] theme`, `[ui] transparent` and the `:theme` picker. The founder chose from `themes.html` (real frames in each palette; switches for theme, variant, background, contrast and the picker's place) |
 | `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | part 1 built: lanes, column heads, CI and review glyphs, who; the gates that need new host facts, "since you looked", ageing and duplicates planned |
 | `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write and the wait label; the badge pulse, count marks and the OS motion setting are NEX-268 |
-| `round3.html` | 4 Calm data views | NEX-262 (landed per hour: built), NEX-263 (the others) | built: people and bots apart under the PR view's Review line, the activity heatmap; CI bars against a median and the PR life line planned |
+| `round3.html` | 4 Calm data views | NEX-262 (landed per hour: built), NEX-263 (the others) | built: people and bots apart under the PR view's Review line, the activity heatmap, CI bars against a 30-day median; the PR life line planned |
 | `themes.html` | Themes and the `:theme` picker | NEX-256 | built: palettes and picker A (docked); its variant and background rows name the config keys instead of `tab` and `b` keys |
 | `landed.html` | Landed at 120x35 | NEX-262, NEX-255 | built: strip, hourly bar, red line, tabs, rows, `n`/`N`, change marks |
 
@@ -292,6 +292,14 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   blank. The counts come from core, in the feed's transaction, over the
   last 28 days whatever window the feed shows; an hour is read as
   landed's are.
+- The checks view's bars (NEX-263, part 3, founder 2026-11-01): from 110
+  columns, after a run's duration, a bar of whole cells (`█`, ascii `#`)
+  in the check's tone, against the longest time or median shown, then
+  `median 4m 12s`, or `median not known` under 3 passing runs. A running
+  check's bar is its time up to the read, so it grows only when data
+  arrives. A commit status has neither. The median is over the repo's
+  runs of the same name and workflow that passed on other heads in the
+  last 30 days (`check_history`, cache rule 50).
 - Popups: a box over a statically dimmed view, at once, with no
   transition.
 - The `?` help (NEX-257): the view's keys by purpose (navigate, act,

@@ -758,6 +758,60 @@ pub(super) fn hold_events(conn: &Connection, until_ms: i64) -> Result<()> {
     Ok(())
 }
 
+/// Days a finished check run stays in `check_history` (NEX-263).
+pub const CHECK_HISTORY_DAYS: i64 = 30;
+
+/// The detail's finished check runs into `check_history` (NEX-263): a
+/// run with a conclusion, a start and an end no earlier than its start,
+/// for a known head. A status has no run to time. Rows of any repo
+/// older than `CHECK_HISTORY_DAYS` (by their end) go, so a repo whose
+/// PRs are not read again keeps none for long.
+fn record_check_history(
+    tx: &rusqlite::Transaction<'_>,
+    d: &PrDetailRecord,
+    head: Option<&str>,
+    now_ms: i64,
+) -> Result<()> {
+    let repo = to_i64(d.pr.repo.db_id, "repo ID")?;
+    if let Some(head) = head.filter(|h| !h.is_empty()) {
+        for c in &d.checks {
+            let (CheckKind::Run, Some(conclusion), Some(start), Some(end)) = (
+                c.kind,
+                c.conclusion.as_deref(),
+                c.started_at_ms,
+                c.completed_at_ms,
+            ) else {
+                continue;
+            };
+            if end < start || conclusion.is_empty() {
+                continue;
+            }
+            execute_cached(
+                tx,
+                "INSERT INTO check_history (repo_db_id, check_key, name, workflow, head_oid,
+                                            conclusion, started_at_ms, completed_at_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                 ON CONFLICT (repo_db_id, check_key) DO UPDATE SET
+                   name = excluded.name, workflow = excluded.workflow,
+                   head_oid = excluded.head_oid, conclusion = excluded.conclusion,
+                   started_at_ms = excluded.started_at_ms,
+                   completed_at_ms = excluded.completed_at_ms",
+                params![
+                    repo, c.key, c.name, c.workflow, head, conclusion, start, end
+                ],
+            )
+            .map_err(|e| Error::cache("store a check's history", e))?;
+        }
+    }
+    execute_cached(
+        tx,
+        "DELETE FROM check_history WHERE completed_at_ms < ?1",
+        params![now_ms - CHECK_HISTORY_DAYS * 86_400_000],
+    )
+    .map_err(|e| Error::cache("remove old check history", e))?;
+    Ok(())
+}
+
 /// Store one PR detail fetch (NEX-26) in one transaction: the PR row (ordered
 /// by fetch start, as in a section fetch), then its checks, reviews and
 /// threads as a whole. A fetch that started before the stored one changes
@@ -790,6 +844,9 @@ pub(super) fn record_pr_detail(
             .as_ref()
             .is_some_and(|(_, head, any)| *any != 0 && head.is_some() && *head == new_head);
     let stored = stored.map(|(at, _, _)| at);
+    // A finished run does not change: also an older fetch adds to the
+    // history (NEX-263).
+    record_check_history(&tx, d, new_head.as_deref(), started)?;
     if stored.is_some_and(|s| older(started, s)) {
         tx.commit().map_err(|e| Error::cache("commit write", e))?;
         return Ok(());

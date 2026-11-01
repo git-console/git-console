@@ -25,13 +25,15 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes steps 49 to 45, as a cache from an older release holds them.
-/// Step 49 (NEX-262): no kind for a landed PR's author. Step 48 (NEX-234): merged PRs with their files, and path facts. Step
+/// Undoes steps 50 to 45, as a cache from an older release holds them.
+/// Step 50 (NEX-263): no check history. Step 49 (NEX-262): no kind for a
+/// landed PR's author. Step 48 (NEX-234): merged PRs with their files, and path facts. Step
 /// 47 (NEX-247): no counts of the PR's own change. Step 46 (NEX-244):
 /// commit files with counts always (0 for none), and compared files
 /// without `not_utf8`. Step 45 (NEX-237): `author_is_bot` flags and
 /// `bot` in stored reviews and comments.
-const UNDO_49: &str = "
+const UNDO_50: &str = "
+DROP TABLE check_history;
 ALTER TABLE landed_commits DROP COLUMN pr_author_kind;
 DROP TABLE path_kinds; DROP TABLE path_facts; DROP TABLE merged_pr_files;
 DROP TABLE merged_prs; DROP TABLE merged_windows;
@@ -2169,6 +2171,89 @@ async fn stored(cache: &Cache) -> PrDetailView {
         .unwrap()
 }
 
+/// NEX-263: each finished run a detail read goes into the repo's check
+/// history; a check's median is over the runs of its name and workflow
+/// that passed on other heads, from 3 runs on. The PR's own head, failed
+/// runs, statuses and runs older than 30 days do not count.
+#[tokio::test]
+async fn a_check_shows_against_the_median_of_its_passing_runs() {
+    use crate::cache::read::CheckMedian;
+    const NOW: i64 = 1_800_000_000_000;
+    const DAY: i64 = 86_400_000;
+    let dir = Dir::new("check-medians");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let run = |key: &str, name: &str, conclusion: &str, end: i64, ms: i64| CheckRecord {
+        name: name.into(),
+        started_at_ms: Some(end - ms),
+        completed_at_ms: Some(end),
+        ..check(key, conclusion)
+    };
+    let at = |number: u64, head: char, checks: Vec<CheckRecord>| {
+        let mut d = detail(checks, vec![]);
+        d.pr = with_ci(pr(1, number, "a", 10), None, None);
+        d.pr.details.as_mut().unwrap().head_sha = Some(head.to_string().repeat(40));
+        d
+    };
+    let older = at(
+        2,
+        'b',
+        vec![
+            run("run:1", "build", "SUCCESS", NOW - 2 * DAY, 100_000),
+            run("run:2", "build", "SUCCESS", NOW - DAY, 300_000),
+            run("run:3", "build", "FAILURE", NOW - DAY, 600_000),
+            run("run:4", "lint", "SUCCESS", NOW - DAY, 10_000),
+            // Past the 30 days before the read: not counted.
+            run("run:5", "build", "SUCCESS", NOW - 40 * DAY, 9_000_000),
+        ],
+    );
+    cache.record_pr_detail(NOW - DAY, older).await.unwrap();
+    let other = at(
+        3,
+        'c',
+        vec![
+            run("run:6", "build", "SUCCESS", NOW - 3 * DAY, 200_000),
+            run("run:7", "lint", "SUCCESS", NOW - 3 * DAY, 20_000),
+        ],
+    );
+    cache.record_pr_detail(NOW - DAY, other).await.unwrap();
+    let mut status = check("status:S", "SUCCESS");
+    status.kind = CheckKind::Status;
+    status.name = "build".into();
+    let mine = at(
+        1,
+        'a',
+        vec![
+            // Its own head's run: not part of its median.
+            run("run:8", "build", "SUCCESS", NOW, 5_000_000),
+            run("run:9", "lint", "SUCCESS", NOW, 1_000),
+            status,
+        ],
+    );
+    cache.record_pr_detail(NOW, mine).await.unwrap();
+    let d = stored(&cache).await;
+    let by: Vec<(&str, Option<CheckMedian>)> = d
+        .checks
+        .iter()
+        .map(|c| c.name.as_str())
+        .zip(d.check_medians.iter().copied())
+        .collect();
+    assert_eq!(
+        by,
+        [
+            (
+                "build",
+                Some(CheckMedian {
+                    ms: 200_000,
+                    runs: 3
+                })
+            ),
+            ("build", None),
+            ("lint", None),
+        ],
+        "a status has none; lint has 2 runs on other heads"
+    );
+}
+
 /// NEX-26: a detail fetch is stored and read back exactly; never fetched
 /// reads as `None` (unknown), not as "no checks".
 #[tokio::test]
@@ -2890,7 +2975,7 @@ async fn unreached_events_are_mapped_again_after_the_upgrade() {
         .to_owned();
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_49).unwrap();
+    conn.execute_batch(UNDO_50).unwrap();
     conn.execute_batch(&format!(
         "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
            VALUES (7, 'R_7', 'o/r', 0, 1);
@@ -2986,7 +3071,7 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
     wait_until_closed(&path);
     // Undo steps 46 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_49).unwrap();
+    conn.execute_batch(UNDO_50).unwrap();
     conn.execute_batch(
         "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -3236,7 +3321,7 @@ async fn step_45_keeps_who_wrote_each_row() {
     };
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_49).unwrap();
+    conn.execute_batch(UNDO_50).unwrap();
     let flags: Vec<(i64, bool)> = conn
         .prepare("SELECT number, author_is_bot FROM pull_requests ORDER BY number")
         .unwrap()
@@ -9010,7 +9095,7 @@ mod xray {
         drop(cache);
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_49).unwrap();
+        conn.execute_batch(UNDO_50).unwrap();
         conn.execute_batch(
             "UPDATE commit_files SET additions = 0, deletions = 0 WHERE path <> 'lib.rs';
              UPDATE commit_files SET status = 'renamed' WHERE path = 'moved.rs';
@@ -9175,7 +9260,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_49).unwrap();
+        conn.execute_batch(UNDO_50).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -9396,7 +9481,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_49).unwrap();
+        conn.execute_batch(UNDO_50).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;

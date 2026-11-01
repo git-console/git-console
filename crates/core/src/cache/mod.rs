@@ -17,8 +17,8 @@ mod tests;
 pub use read::Window;
 pub use read::bodies_code;
 pub use read::{
-    PrDetailView, PrDetailsView, PrSummary, PrView, ScheduleState, SectionView, SyncError,
-    SyncStatus,
+    CheckMedian, MEDIAN_FROM, PrDetailView, PrDetailsView, PrSummary, PrView, ScheduleState,
+    SectionView, SyncError, SyncStatus,
 };
 pub use write::{
     CheckKind, CheckRecord, CommentRecord, CommitMessage, Conversation, ConversationComment,

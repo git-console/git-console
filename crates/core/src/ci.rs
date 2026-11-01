@@ -374,6 +374,7 @@ mod board_tests {
             head_sha: Some(head.into()),
             checks: vec![],
             checks_total: 0,
+            check_medians: Vec::new(),
             events_known: true,
             merge: Some(crate::merge::MergeFacts {
                 state: Some("UNKNOWN".into()),

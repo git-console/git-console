@@ -1457,6 +1457,26 @@ CREATE TABLE path_kinds (
 ALTER TABLE landed_commits ADD COLUMN pr_author_kind TEXT
   CHECK (pr_author_kind IS NULL OR (pr_author_kind IN ('user', 'bot') AND pr_author IS NOT NULL));
 "#,
+    // Step 50 (NEX-263, founder 2026-11-01): each finished check run a PR
+    // detail read, kept 30 days per repo, so a check shows against its
+    // median. Keyed on the run's stable `run:<database ID>`; a run read
+    // again replaces its row.
+    r#"
+CREATE TABLE check_history (
+  repo_db_id      INTEGER NOT NULL REFERENCES repos ON DELETE CASCADE,
+  check_key       TEXT NOT NULL CHECK (check_key LIKE 'run:_%'),
+  name            TEXT NOT NULL,
+  workflow        TEXT,
+  head_oid        TEXT NOT NULL CHECK (head_oid <> ''),
+  conclusion      TEXT NOT NULL CHECK (conclusion <> ''),
+  started_at_ms   INTEGER NOT NULL,
+  completed_at_ms INTEGER NOT NULL CHECK (completed_at_ms >= started_at_ms),
+  PRIMARY KEY (repo_db_id, check_key)
+) STRICT, WITHOUT ROWID;
+-- The prune finds old rows of every repo by their end; a read walks one
+-- repo's rows by the primary key.
+CREATE INDEX check_history_end ON check_history (completed_at_ms);
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

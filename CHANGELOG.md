@@ -7,6 +7,9 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The checks view shows each run's time as a bar against its median,
+  from the repo's passing runs of the last 30 days, on wide screens
+  (NEX-263). The cache keeps finished check runs for 30 days.
 - Activity shows a heatmap by weekday and hour over the last four
   weeks on tall screens (NEX-263). Hours that were not read show as
   `⋅`, never as no events.

@@ -280,6 +280,81 @@ pub fn bodies_code(detail: Option<&PrDetailView>) -> crate::markdown::BodiesCode
     out
 }
 
+/// A check's median duration when it passes (NEX-263): its repo's runs of
+/// the same name and workflow that succeeded on other heads in the
+/// `CHECK_HISTORY_DAYS` before the detail's fetch, from `check_history`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CheckMedian {
+    pub ms: i64,
+    /// The runs it is the median of.
+    pub runs: u32,
+}
+
+/// Runs a median needs: fewer say "median not known" (founder,
+/// 2026-11-01).
+pub const MEDIAN_FROM: usize = 3;
+
+/// The medians of `checks` (NEX-263), in their order: one read of the
+/// repo's successful runs on other heads, by name.
+fn check_medians(
+    conn: &Connection,
+    pk: i64,
+    head: Option<&str>,
+    fetched_at_ms: i64,
+    checks: &[CheckRecord],
+) -> Result<Vec<Option<CheckMedian>>> {
+    use std::collections::HashMap;
+    let since = fetched_at_ms - super::write::CHECK_HISTORY_DAYS * 86_400_000;
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT h.name, h.workflow, h.completed_at_ms - h.started_at_ms
+             FROM check_history h
+             WHERE h.repo_db_id = (SELECT repo_db_id FROM pull_requests WHERE pk = ?1)
+               AND h.conclusion = 'SUCCESS'
+               AND h.completed_at_ms >= ?2
+               AND h.head_oid IS NOT ?3
+               AND h.name IN (SELECT name FROM pr_checks WHERE pr_pk = ?1)",
+        )
+        .map_err(|e| Error::cache("prepare check medians", e))?;
+    let mut by: HashMap<(String, Option<String>), Vec<i64>> = HashMap::new();
+    let rows = stmt
+        .query_map(params![pk, since, head], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, i64>(2)?,
+            ))
+        })
+        .map_err(|e| Error::cache("read check medians", e))?;
+    for row in rows {
+        let (name, workflow, ms) = row.map_err(|e| Error::cache("read check medians", e))?;
+        by.entry((name, workflow)).or_default().push(ms);
+    }
+    Ok(checks
+        .iter()
+        .map(|c| {
+            if c.kind != CheckKind::Run {
+                return None;
+            }
+            let runs = by.get_mut(&(c.name.clone(), c.workflow.clone()))?;
+            if runs.len() < MEDIAN_FROM {
+                return None;
+            }
+            runs.sort_unstable();
+            let n = runs.len();
+            let ms = if n % 2 == 1 {
+                runs[n / 2]
+            } else {
+                (runs[n / 2 - 1] + runs[n / 2]) / 2
+            };
+            Some(CheckMedian {
+                ms,
+                runs: u32::try_from(n).unwrap_or(u32::MAX),
+            })
+        })
+        .collect())
+}
+
 /// What the last detail fetch stored (NEX-26).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrDetailView {
@@ -295,6 +370,9 @@ pub struct PrDetailView {
     /// snapshots from before NEX-53.
     pub head_sha: Option<String>,
     pub checks: Vec<CheckRecord>,
+    /// Per check, in `checks`' order: how long it takes when it passes
+    /// (NEX-263). `None`: not a run, or under `MEDIAN_FROM` runs known.
+    pub check_medians: Vec<Option<CheckMedian>>,
     /// The host's count; more than `checks.len()` when the list was cut.
     pub checks_total: u64,
     /// The checks carry their event (NEX-89); `false` on checks stored
@@ -2656,12 +2734,14 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
             viewer_can_unresolve: can_unresolve,
         });
     }
+    let check_medians = check_medians(conn, pk, head_sha.as_deref(), fetched_at_ms, &checks)?;
     Ok(Some(PrDetailView {
         head_sha,
         fetched_at_ms,
         pr_updated_at_ms,
         checks_at_ms,
         checks,
+        check_medians,
         checks_total: count(checks_total)?,
         events_known,
         merge: merge_json
