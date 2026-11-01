@@ -6398,6 +6398,7 @@ mod landed_view {
         f.rows[0].pr_facts = Some(ngt_core::landed::PrFacts {
             title: "Fix the lock in refresh".into(),
             author_login: Some("sam-k".into()),
+            author_kind: ngt_proto::AuthorKind::User,
         });
         f.rows[0].size = Some(ngt_core::cache::Size {
             additions: 120,
@@ -6411,7 +6412,8 @@ mod landed_view {
         };
         f.rows[1].pr_facts = Some(ngt_core::landed::PrFacts {
             title: "Bump the TLS crate to 0.24".into(),
-            author_login: None,
+            author_login: Some("renovate".into()),
+            author_kind: ngt_proto::AuthorKind::Bot,
         });
         f.rows[0].reverted_by = ngt_core::landed::RevertLink::Commit {
             oid: "f".repeat(40),
@@ -7250,6 +7252,37 @@ mod landed_view {
             .nth(1)
             .unwrap();
         assert!(marks.contains('✗'), "{calm}");
+    }
+
+    /// NEX-262: a bot that wrote a landed PR is `(name)`, faint and
+    /// italic, as in the PR list; `/is:bot` keeps its rows only.
+    #[test]
+    fn a_bot_author_reads_as_a_bot_and_filters() {
+        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        h.press(KeyCode::Char('L'));
+        h.app.update(&Update::Landed(Box::new(feed())));
+        let buf = h.drawn(120, 35).buffer().clone();
+        let row = (0..35)
+            .find(|y| {
+                (0..120)
+                    .map(|x| buf[(x, *y)].symbol())
+                    .collect::<String>()
+                    .contains("(renovate)")
+            })
+            .expect("a bot author");
+        let x = (0..120).find(|x| buf[(*x, row)].symbol() == "(").unwrap();
+        assert!(
+            buf[(x, row)]
+                .modifier
+                .contains(ratatui::style::Modifier::ITALIC)
+        );
+        for key in "/is:bot".chars() {
+            h.press(KeyCode::Char(key));
+        }
+        h.press(KeyCode::Enter);
+        let screen = h.screen(120, 35);
+        assert!(screen.contains("Bump the TLS crate"), "{screen}");
+        assert!(!screen.contains("Fix the lock"), "{screen}");
     }
 
     /// NEX-262: `n` and `N` go to the next and previous landing whose
@@ -8763,6 +8796,7 @@ mod ci_board {
             pr_facts: Some(ngt_core::landed::PrFacts {
                 title: title.into(),
                 author_login: Some("sam-k".into()),
+                author_kind: ngt_proto::AuthorKind::User,
             }),
             size: None,
             passed_on_retry: if ci == Ci::Pass {

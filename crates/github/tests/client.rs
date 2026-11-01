@@ -2704,7 +2704,8 @@ mod landed {
                     { "number": 7, "merged": false, "baseRefName": "trunk",
                       "title": "Draft idea", "author": { "login": "bob" } },
                     { "number": 14516, "merged": true, "baseRefName": "trunk",
-                      "title": "Fix the pager", "author": { "login": "lena" } } ] } },
+                      "title": "Fix the pager",
+                      "author": { "__typename": "Bot", "login": "renovate" } } ] } },
                 "c1": { "associatedPullRequests": { "nodes": [] } },
                 "c2": null,
                 "c3": { "associatedPullRequests": { "nodes": [
@@ -2720,12 +2721,14 @@ mod landed {
             .map(|c| c.to_string().repeat(40))
             .collect();
         let got = gh.commit_prs("R_1", "trunk", &oids).await.unwrap();
-        // NEX-162: the merged PR's title and author come with its link.
+        // NEX-162: the merged PR's title and author come with its link;
+        // NEX-262: with the author's kind as GitHub types it.
         assert_eq!(
             got[0].facts,
             Some(ngt_core::landed::PrFacts {
                 title: "Fix the pager".into(),
-                author_login: Some("lena".into()),
+                author_login: Some("renovate".into()),
+                author_kind: ngt_proto::AuthorKind::Bot,
             })
         );
         assert!(got[1..].iter().all(|c| c.facts.is_none()));

@@ -315,7 +315,7 @@ does not know is in neither a term nor its negation.
 | View | Fields |
 |---|---|
 | activity | `actor:` (`@`), `repo:`, `org:`, `kind:push\|force-push\|merge\|queue-merge\|new-branch\|deleted-branch`, `ref:` (the branch or tag), `pr:` (its PR, whole; not known: no side), `is:new` |
-| landed | `author:` (`@`, the PR's author when known), `actor:` (who landed it), `repo:`, `org:`, `kind:merge\|queue-merge\|push\|force-push`, `pr:`, `ci:pass\|fail\|running\|cancelled\|none\|unknown` (as shown), `is:released\|reverted\|revert\|direct` |
+| landed | `author:` (`@`, the PR's author when known), `author-kind:bot\|user` (as GitHub types the PR's author; not known on neither side, NEX-262), `actor:` (who landed it), `repo:`, `org:`, `kind:merge\|queue-merge\|push\|force-push`, `pr:`, `ci:pass\|fail\|running\|cancelled\|none\|unknown` (as shown), `is:released\|reverted\|revert\|direct\|bot` |
 | `:next` | the list's fields, `is:new` (GitHub says I have not read its activity; "read" from GitHub is "nothing new known"), `reason:review-requested\|re-review\|changes\|ci-failed\|blocked\|queue\|ready` |
 | `:ci` | `author:` (`@`), `repo:`, `org:`, `kind:pr\|branch\|queue`, `ci:fail\|running\|waiting\|pass\|retried` |
 
@@ -438,7 +438,9 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
 - A `landed` row also names its PR (NEX-162): `pr_title` and
   `pr_author` as the merged-PR read gave them (no extra rate-limit
   point), or as the cache holds the PR; `null` for no PR or a row stored
-  before. `size` (`additions`, `deletions`, `changed_files`) only when
+  before. `pr_author_kind` (NEX-262) is `user`, `bot` or `unknown`,
+  as GitHub types the PR's author (`__typename`, no extra point);
+  `unknown` for no PR facts and for a row stored before. `size` (`additions`, `deletions`, `changed_files`) only when
   the cache holds the PR, else `null`. `no_pr` is `true` for a direct
   push the host links to no PR and for every force push: such a change
   skipped review. `passed_on_retry` lists the workflows whose newest run

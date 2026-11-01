@@ -1450,6 +1450,13 @@ CREATE TABLE path_kinds (
   PRIMARY KEY (repo_db_id, path)
 ) STRICT, WITHOUT ROWID;
 "#,
+    // Step 49 (NEX-262): a landed commit's PR author keeps its kind as
+    // GitHub types the account (NEX-237), for landed's Bots tab. NULL:
+    // not known, also for every row stored before.
+    r#"
+ALTER TABLE landed_commits ADD COLUMN pr_author_kind TEXT
+  CHECK (pr_author_kind IS NULL OR (pr_author_kind IN ('user', 'bot') AND pr_author IS NOT NULL));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

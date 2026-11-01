@@ -191,6 +191,7 @@ pub fn row_fields(command: &str) -> &'static [&'static str] {
             "reverted_by",
             "pr_title",
             "pr_author",
+            "pr_author_kind",
             "size",
             "no_pr",
             "passed_on_retry",
@@ -383,6 +384,11 @@ pub fn landed(row: &LandedRow, now_ms: i64, vis: &Visibility) -> Value {
             .as_ref()
             .and_then(|f| f.author_login.as_deref())
             .map(clean),
+        pr_author_kind: row
+            .pr_facts
+            .as_ref()
+            .map_or(ngt_proto::AuthorKind::Unknown, |f| f.author_kind)
+            .as_str(),
         size: row.size.map(|s| r::Size {
             additions: s.additions,
             deletions: s.deletions,
@@ -1229,6 +1235,7 @@ mod tests {
             pr_facts: Some(crate::landed::PrFacts {
                 title: "Fix\u{202e} the race".into(),
                 author_login: Some("sam".into()),
+                author_kind: ngt_proto::AuthorKind::User,
             }),
             size: Some(crate::cache::Size {
                 additions: 10,
@@ -1260,7 +1267,7 @@ mod tests {
                     "red_since_ms": null,
                 }],
                 "reverts": { "oid": "b".repeat(40), "pr": 41 }, "reverted_by": "unknown",
-                "pr_title": "Fix  the race", "pr_author": "sam",
+                "pr_title": "Fix  the race", "pr_author": "sam", "pr_author_kind": "user",
                 "size": { "additions": 10, "deletions": 2, "changed_files": 3 },
                 "no_pr": false, "passed_on_retry": ["Tests"],
                 "ci_took_ms": 600_000, "ci_queued_ms": 5_000,

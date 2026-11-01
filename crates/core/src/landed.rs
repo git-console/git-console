@@ -107,6 +107,9 @@ pub struct PrFacts {
     pub title: String,
     /// `None`: a deleted account.
     pub author_login: Option<String>,
+    /// As GitHub types the account (NEX-237, NEX-262): a bot, a person,
+    /// or not known (stored before ngt read it).
+    pub author_kind: ngt_proto::AuthorKind,
 }
 
 /// A merged PR and the commit its merge put on the base branch.

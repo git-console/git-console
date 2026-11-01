@@ -968,7 +968,20 @@ impl LandedView {
                 .as_ref()
                 .map_or(r.author_login.as_deref(), |f| f.author_login.as_deref())
                 .map_or_else(|| "?".to_owned(), clean);
-            spans.push(Span::styled(cell(&who, c.author, ell), t.muted));
+            // A bot faint and italic, as in the PR list (NEX-254, NEX-262).
+            let bot = r
+                .pr_facts
+                .as_ref()
+                .is_some_and(|f| f.author_kind == ngt_proto::AuthorKind::Bot);
+            let (who, style) = if bot {
+                (
+                    format!("({who})"),
+                    t.faint.add_modifier(ratatui::style::Modifier::ITALIC),
+                )
+            } else {
+                (who, t.muted)
+            };
+            spans.push(Span::styled(cell(&who, c.author, ell), style));
         }
         let text = clean(match &r.pr_facts {
             Some(f) if r.position == 0 => &f.title,

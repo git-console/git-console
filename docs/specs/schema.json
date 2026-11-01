@@ -2712,6 +2712,10 @@
                 "null"
               ]
             },
+            "pr_author_kind": {
+              "description": "How GitHub types the PR's author (NEX-262): `user`, `bot`, or\n`unknown` (no PR facts, or stored before ngt read it).",
+              "type": "string"
+            },
             "pr_title": {
               "description": "Its PR's title and author as the host gave them (NEX-162). `null`:\nno PR, or not read (a row stored before ngt read them).",
               "type": [
@@ -2785,6 +2789,7 @@
             "reverted_by",
             "pr_title",
             "pr_author",
+            "pr_author_kind",
             "size",
             "no_pr",
             "passed_on_retry",

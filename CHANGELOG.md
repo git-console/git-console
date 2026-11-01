@@ -7,6 +7,11 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Landed knows when a bot wrote a landed PR (NEX-262): the row shows
+  `(renovate)` as the PR list does, `/is:bot` and `author-kind:` filter
+  on it, and `landed` records add `pr_author_kind`. GitHub's own type of
+  the account decides, at no extra API cost; rows stored before stay
+  unknown.
 - Landed shows the window's commits per hour under its summary
   (NEX-262, part 2): red hours marked, hours not read shown as `⋅`
   (never as 0), merged per 2 to 24 hours on narrow terminals.

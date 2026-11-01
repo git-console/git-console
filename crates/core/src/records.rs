@@ -294,6 +294,9 @@ pub struct Landed {
     /// no PR, or not read (a row stored before ngt read them).
     pub pr_title: Option<String>,
     pub pr_author: Option<String>,
+    /// How GitHub types the PR's author (NEX-262): `user`, `bot`, or
+    /// `unknown` (no PR facts, or stored before ngt read it).
+    pub pr_author_kind: &'static str,
     /// Its PR's size, when the cache holds the PR (NEX-160); else `null`.
     pub size: Option<Size>,
     /// It reached the branch without a PR: a direct push the host links to

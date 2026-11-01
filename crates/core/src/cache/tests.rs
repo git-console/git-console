@@ -25,13 +25,14 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes steps 48 to 45, as a cache from an older release holds them.
-/// Step 48 (NEX-234): merged PRs with their files, and path facts. Step
+/// Undoes steps 49 to 45, as a cache from an older release holds them.
+/// Step 49 (NEX-262): no kind for a landed PR's author. Step 48 (NEX-234): merged PRs with their files, and path facts. Step
 /// 47 (NEX-247): no counts of the PR's own change. Step 46 (NEX-244):
 /// commit files with counts always (0 for none), and compared files
 /// without `not_utf8`. Step 45 (NEX-237): `author_is_bot` flags and
 /// `bot` in stored reviews and comments.
-const UNDO_48: &str = "
+const UNDO_49: &str = "
+ALTER TABLE landed_commits DROP COLUMN pr_author_kind;
 DROP TABLE path_kinds; DROP TABLE path_facts; DROP TABLE merged_pr_files;
 DROP TABLE merged_prs; DROP TABLE merged_windows;
 DROP TRIGGER version_compare_files_fit_insert;
@@ -2889,7 +2890,7 @@ async fn unreached_events_are_mapped_again_after_the_upgrade() {
         .to_owned();
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_48).unwrap();
+    conn.execute_batch(UNDO_49).unwrap();
     conn.execute_batch(&format!(
         "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
            VALUES (7, 'R_7', 'o/r', 0, 1);
@@ -2985,7 +2986,7 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
     wait_until_closed(&path);
     // Undo steps 46 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_48).unwrap();
+    conn.execute_batch(UNDO_49).unwrap();
     conn.execute_batch(
         "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -3235,7 +3236,7 @@ async fn step_45_keeps_who_wrote_each_row() {
     };
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_48).unwrap();
+    conn.execute_batch(UNDO_49).unwrap();
     let flags: Vec<(i64, bool)> = conn
         .prepare("SELECT number, author_is_bot FROM pull_requests ORDER BY number")
         .unwrap()
@@ -7364,6 +7365,7 @@ mod flow_rows {
             pr_facts: title.map(|t| PrFacts {
                 title: t.into(),
                 author_login: Some("sam".into()),
+                author_kind: ngt_proto::AuthorKind::User,
             }),
             reverts: None,
         }
@@ -7811,6 +7813,52 @@ mod flow_rows {
         assert_eq!((eleven.median_ms, eleven.p90_ms), (Some(6), Some(10)));
     }
 
+    /// NEX-262: a landed commit keeps its PR author's kind as GitHub
+    /// types it; a kind not read stays unknown, never "person".
+    #[tokio::test]
+    async fn a_landed_pr_author_keeps_its_kind() {
+        use ngt_proto::AuthorKind;
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup(
+            "landed-author-kind",
+            vec![
+                ev(1, "pr_merge", main, 'a'),
+                ev(2, "pr_merge", main, 'b'),
+                ev(3, "pr_merge", main, 'd'),
+            ],
+        )
+        .await;
+        let mut bot = commit(1, 'a', 0, PrLink::Pr(1), Some("Bump"));
+        bot.pr_facts.as_mut().unwrap().author_kind = AuthorKind::Bot;
+        let person = commit(2, 'b', 0, PrLink::Pr(2), Some("Fix"));
+        let mut unknown = commit(3, 'd', 0, PrLink::Pr(3), Some("Old"));
+        unknown.pr_facts.as_mut().unwrap().author_kind = AuthorKind::Unknown;
+        cache
+            .record_landed(landed(vec![bot, person, unknown], &[1, 2, 3], vec![]), T, T)
+            .await
+            .unwrap();
+        let feed = cache
+            .landed_feed(
+                crate::landed::Filter::default(),
+                T - 86_400_000,
+                T,
+                vec![1],
+                false,
+            )
+            .await
+            .unwrap();
+        let kind = |c: char| {
+            feed.rows
+                .iter()
+                .find(|r| r.oid == oid(c))
+                .and_then(|r| r.pr_facts.as_ref())
+                .map(|f| f.author_kind)
+        };
+        assert_eq!(kind('a'), Some(AuthorKind::Bot));
+        assert_eq!(kind('b'), Some(AuthorKind::User));
+        assert_eq!(kind('d'), Some(AuthorKind::Unknown));
+    }
+
     /// NEX-266: the failed count covers the whole window, not the rows
     /// loaded, by `ci_of`'s rule: a workflow's newest run failed, timed
     /// out or did not start; a newer pass of the same workflow, a
@@ -7950,6 +7998,7 @@ mod flow_rows {
             Some(PrFacts {
                 title: "Fix the race".into(),
                 author_login: Some("sam".into()),
+                author_kind: ngt_proto::AuthorKind::User,
             })
         );
         assert_eq!(
@@ -8869,7 +8918,7 @@ mod xray {
         drop(cache);
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_48).unwrap();
+        conn.execute_batch(UNDO_49).unwrap();
         conn.execute_batch(
             "UPDATE commit_files SET additions = 0, deletions = 0 WHERE path <> 'lib.rs';
              UPDATE commit_files SET status = 'renamed' WHERE path = 'moved.rs';
@@ -9034,7 +9083,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_48).unwrap();
+        conn.execute_batch(UNDO_49).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -9255,7 +9304,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_48).unwrap();
+        conn.execute_batch(UNDO_49).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;

@@ -3171,7 +3171,8 @@ fn landed_rows<P: rusqlite::Params>(
                     CASE WHEN p.size_head = p.head_sha THEN p.deletions END,
                     CASE WHEN p.size_head = p.head_sha THEN p.changed_files END,
                     c.reverts_known, c.reverts_oid, t.pr_state, t.pr_number,
-                    t.oid IS NOT NULL OR tm.oid IS NOT NULL
+                    t.oid IS NOT NULL OR tm.oid IS NOT NULL,
+                    CASE WHEN c.pr_title IS NOT NULL THEN c.pr_author_kind ELSE p.author_kind END
              FROM landed_commits c
              JOIN events e ON e.event_key = c.event_key
              JOIN repos r ON r.repo_db_id = c.repo_db_id
@@ -3223,6 +3224,7 @@ fn landed_rows<P: rusqlite::Params>(
         Option<i64>,
         Option<i64>,
         Option<i64>,
+        Option<String>,
     );
     // What the commit reverts: read, its target, the target's PR, and
     // whether the target is on the branch.
@@ -3249,7 +3251,14 @@ fn landed_rows<P: rusqlite::Params>(
                     r.get(13)?,
                 ),
                 r.get(14)?,
-                (r.get(15)?, r.get(16)?, r.get(17)?, r.get(18)?, r.get(19)?),
+                (
+                    r.get(15)?,
+                    r.get(16)?,
+                    r.get(17)?,
+                    r.get(18)?,
+                    r.get(19)?,
+                    r.get(25)?,
+                ),
                 (r.get(20)?, r.get(21)?, r.get(22)?, r.get(23)?, r.get(24)?),
             ))
         })
@@ -3344,7 +3353,7 @@ fn landed_rows<P: rusqlite::Params>(
         (repo, oid, headline, author, at, kind),
         (actor, pos, state, number, repo_id, push, queue, seq),
         retention_days,
-        (pr_title, pr_author, additions, deletions, changed_files),
+        (pr_title, pr_author, additions, deletions, changed_files, author_kind),
         (known, target, t_state, t_number, on_branch),
     ) in raw
     {
@@ -3476,6 +3485,7 @@ fn landed_rows<P: rusqlite::Params>(
                 (Some(_), Some(title)) => Some(crate::landed::PrFacts {
                     title,
                     author_login: pr_author,
+                    author_kind: stored_kind(author_kind.as_deref())?,
                 }),
                 _ => None,
             },

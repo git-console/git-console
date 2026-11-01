@@ -2980,14 +2980,15 @@ pub(super) fn record_landed(
             .prepare_cached(
                 "INSERT INTO landed_commits (repo_db_id, oid, event_key, position, headline,
                    author_login, pr_state, pr_number, reverts_known, reverts_oid, pr_title,
-                   pr_author)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?10, ?11)
+                   pr_author, pr_author_kind)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?10, ?11, ?12)
                  ON CONFLICT (repo_db_id, oid) DO UPDATE SET
                    event_key = excluded.event_key, position = excluded.position,
                    headline = excluded.headline, author_login = excluded.author_login,
                    pr_state = excluded.pr_state, pr_number = excluded.pr_number,
                    reverts_known = 1, reverts_oid = excluded.reverts_oid,
-                   pr_title = excluded.pr_title, pr_author = excluded.pr_author",
+                   pr_title = excluded.pr_title, pr_author = excluded.pr_author,
+                   pr_author_kind = excluded.pr_author_kind",
             )
             .map_err(|e| Error::cache("prepare landed commits", e))?;
         for c in &l.commits {
@@ -3010,7 +3011,8 @@ pub(super) fn record_landed(
                     number,
                     c.reverts,
                     facts.map(|f| f.title.as_str()),
-                    facts.and_then(|f| f.author_login.as_deref())
+                    facts.and_then(|f| f.author_login.as_deref()),
+                    facts.and_then(|f| kind_param(f.author_login.as_deref(), f.author_kind))
                 ])
                 .map_err(|e| Error::cache(format!("store landed commit {}", c.oid), e))?;
         }

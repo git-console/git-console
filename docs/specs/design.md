@@ -194,7 +194,8 @@ Palettes are MIT; their notices ship with ngt.
   header's context says showing, main (`1 red, 2 green, 1 ?`) and
   filter. Rows: the cursor, CI glyph and word, time, repo, PR, author,
   title, release, short ID (from 160 columns) and size under faint
-  column heads; day heads faint; tags (`retry`, `force push`, `reverts`,
+  column heads; a bot that wrote the PR `(name)`, faint and italic, as
+  in the PR list; day heads faint; tags (`retry`, `force push`, `reverts`,
   `reverted`) in their own tone after the title, which gives way so the
   tags stay; a change without a PR has no size (`-`), not an unknown one
   (`?`). `n`/`N` go to the next and previous failed landing. The

@@ -82,7 +82,7 @@ pub const MERGED_SEARCH: &str = "query ($q: String!, $after: String) {
     pageInfo { hasNextPage endCursor }
     nodes {
       __typename
-      ... on PullRequest { number baseRefName mergeCommit { oid } title author { login } }
+      ... on PullRequest { number baseRefName mergeCommit { oid } title author { __typename login } }
     }
   }
 }";
@@ -97,7 +97,7 @@ pub const MERGED: &str = "query ($id: ID!, $branch: String!, $after: String) {
       pullRequests(states: MERGED, baseRefName: $branch, first: 50, after: $after,
                    orderBy: { field: UPDATED_AT, direction: DESC }) {
         pageInfo { hasNextPage endCursor }
-        nodes { number updatedAt mergeCommit { oid } title author { login } }
+        nodes { number updatedAt mergeCommit { oid } title author { __typename login } }
       }
     }
   }
@@ -232,6 +232,20 @@ struct Author {
 #[derive(Debug, Deserialize)]
 struct Login {
     login: String,
+    /// `Bot` for an app, `User` for a person (NEX-237).
+    #[serde(rename = "__typename")]
+    typename: Option<String>,
+}
+
+/// A PR's facts from the merged reads (NEX-162, NEX-262).
+fn facts(title: String, author: Option<Login>) -> PrFacts {
+    let author_kind =
+        crate::search::author_kind(author.as_ref().and_then(|a| a.typename.as_deref()));
+    PrFacts {
+        title,
+        author_login: author.map(|a| a.login),
+        author_kind,
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -412,10 +426,7 @@ pub async fn merged(
                 prs.push(MergedPr {
                     number: pr.number,
                     merge_oid: m.oid,
-                    facts: PrFacts {
-                        title: pr.title,
-                        author_login: pr.author.map(|a| a.login),
-                    },
+                    facts: facts(pr.title, pr.author),
                 });
             }
         }
@@ -510,10 +521,7 @@ pub async fn merged_between(
             prs.push(MergedPr {
                 number,
                 merge_oid: m.oid,
-                facts: PrFacts {
-                    title,
-                    author_login: pr.author.map(|a| a.login),
-                },
+                facts: facts(title, pr.author),
             });
         }
         if !page.page_info.has_next_page {
@@ -557,7 +565,7 @@ pub(crate) fn commit_prs_query(commits: usize) -> String {
     for i in 0..commits {
         vars.push(format!("$o{i}: GitObjectID!"));
         fields.push_str(&format!(
-            "c{i}: object(oid: $o{i}) {{ ... on Commit {{ associatedPullRequests(first: 5) {{ nodes {{ number merged baseRefName title author {{ login }} }} }} }} }}\n"
+            "c{i}: object(oid: $o{i}) {{ ... on Commit {{ associatedPullRequests(first: 5) {{ nodes {{ number merged baseRefName title author {{ __typename login }} }} }} }} }}\n"
         ));
     }
     format!(
@@ -609,13 +617,7 @@ pub async fn commit_prs(
                         .flatten()
                         .find(|p| p.merged && p.base_ref_name == branch)
                         .map_or((PrLink::None, None), |p| {
-                            (
-                                PrLink::Pr(p.number),
-                                Some(PrFacts {
-                                    title: p.title,
-                                    author_login: p.author.map(|a| a.login),
-                                }),
-                            )
+                            (PrLink::Pr(p.number), Some(facts(p.title, p.author)))
                         })
                 }
             };

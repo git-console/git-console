@@ -2071,6 +2071,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
         pr_facts: Some(ngt_core::landed::PrFacts {
             title: "Rewrite the session cache to keep tokens per account".into(),
             author_login: Some("sam".into()),
+            author_kind: ngt_proto::AuthorKind::User,
         }),
         size: None,
         passed_on_retry: vec![],

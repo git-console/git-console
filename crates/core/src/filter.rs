@@ -675,6 +675,7 @@ impl Fields for crate::events::FeedRow {
 /// `:landed` (NEX-159): a commit on a default branch.
 const LANDED_FIELDS: &[Field] = &[
     text("author"),
+    values("author-kind", AUTHOR_KIND),
     text("actor"),
     text("repo"),
     text("org"),
@@ -684,7 +685,7 @@ const LANDED_FIELDS: &[Field] = &[
         "ci",
         &["pass", "fail", "running", "cancelled", "none", "unknown"],
     ),
-    values("is", &["released", "reverted", "revert", "direct"]),
+    values("is", &["released", "reverted", "revert", "direct", "bot"]),
 ];
 
 impl crate::landed::LandedRow {
@@ -694,6 +695,14 @@ impl crate::landed::LandedRow {
         self.pr_facts
             .as_ref()
             .map_or(self.author_login.as_deref(), |f| f.author_login.as_deref())
+    }
+
+    /// Its PR author's kind (NEX-262); a commit without PR facts is not
+    /// known.
+    fn author_kind(&self) -> AuthorKind {
+        self.pr_facts
+            .as_ref()
+            .map_or(AuthorKind::Unknown, |f| f.author_kind)
     }
 }
 
@@ -746,6 +755,9 @@ impl Fields for crate::landed::LandedRow {
         use crate::landed::{Ci, PrLink, Release, RevertLink};
         match (field, value) {
             ("kind", v) => Some(event_kind(&self.kind) == Some(v)),
+            // NEX-262: as GitHub types the PR's author; unknown is neither.
+            ("author-kind", v) => kind_is(v, self.author_kind()),
+            ("is", "bot") => kind_is("bot", self.author_kind()),
             ("ci", v) => {
                 let ci = self.ci_at(now_ms);
                 if ci == Ci::Unknown {
@@ -2095,6 +2107,7 @@ mod tests {
         rows[0].pr_facts = Some(crate::landed::PrFacts {
             title: "Fix the race".into(),
             author_login: Some("mkoenig".into()),
+            author_kind: ngt_proto::AuthorKind::User,
         });
         rows[2].kind = "merge_queue_merge".into();
         let ids = |line: &str| {
@@ -2120,6 +2133,19 @@ mod tests {
         assert_eq!(ids("-is:direct"), [1, 4], "an unknown PR on no side");
         assert_eq!(ids("race"), [1], "the PR title");
         assert_eq!(ids("#40"), [4]);
+        // NEX-262: the PR author's kind; a row without it is neither.
+        let mut bot = rows[0].pr_facts.clone().unwrap();
+        bot.author_kind = ngt_proto::AuthorKind::Bot;
+        rows[3].pr_facts = Some(bot);
+        let ids = |line: &str| {
+            query(&rows, line, |r: &LandedRow| {
+                r.oid.trim_start_matches('0').parse().unwrap()
+            })
+        };
+        assert_eq!(ids("is:bot"), [4]);
+        assert_eq!(ids("-is:bot"), [1], "unknown kinds on no side");
+        assert_eq!(ids("author-kind:user"), [1]);
+        assert_eq!(ids("author-kind:bot|user"), [1, 4]);
     }
 
     /// NEX-159: `:next` takes the PR fields, why it waits and new

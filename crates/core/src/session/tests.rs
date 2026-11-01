@@ -667,6 +667,7 @@ impl Provider for Fake {
                             crate::landed::PrLink::Pr(n) => Some(crate::landed::PrFacts {
                                 title: format!("PR {n}"),
                                 author_login: Some("author".into()),
+                                author_kind: ngt_proto::AuthorKind::User,
                             }),
                             _ => None,
                         },
@@ -7249,6 +7250,7 @@ mod landed {
                 facts: crate::landed::PrFacts {
                     title: "Fix the race".into(),
                     author_login: Some("lena".into()),
+                    author_kind: ngt_proto::AuthorKind::User,
                 },
             }],
             complete: true,
@@ -7719,6 +7721,7 @@ mod landed {
                 facts: crate::landed::PrFacts {
                     title: "Old fix".into(),
                     author_login: Some("lena".into()),
+                    author_kind: ngt_proto::AuthorKind::User,
                 },
             }],
             complete: true,
