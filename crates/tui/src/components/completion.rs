@@ -51,6 +51,12 @@ impl Completer {
         self.moved
     }
 
+    /// The first row on screen, which the frame moves to keep the chosen
+    /// row in view (the palette draws its own rows, NEX-257).
+    pub fn top(&self) -> &Cell<usize> {
+        &self.top
+    }
+
     /// ↑ (`down` false) or ↓ among `n` rows, round at the ends.
     pub fn choose(&mut self, down: bool, n: usize) {
         if n == 0 {
@@ -65,7 +71,13 @@ impl Completer {
     /// shown as ghost text. A quoted value matches with or without its
     /// opening quote typed; accepting adds the quote.
     pub fn ghost(&self, line: &str, c: &Completion) -> Option<String> {
-        let cand = c.candidates.get(self.chosen).filter(|k| !k.placeholder)?;
+        self.ghost_of(line, c, self.chosen)
+    }
+
+    /// `ghost` for candidate `at`: the palette (NEX-257) mixes candidates
+    /// with actions, so its chosen row is not an index into them.
+    pub fn ghost_of(&self, line: &str, c: &Completion, at: usize) -> Option<String> {
+        let cand = c.candidates.get(at).filter(|k| !k.placeholder)?;
         let raw = &line[start(c, cand)..];
         let cand = &cand.text;
         let rest = |text: &str| {
@@ -88,7 +100,18 @@ impl Completer {
     /// rest, which stays (NEX-179). An argument's name only says what to
     /// type (NEX-153).
     pub fn accepted(&self, before: &str, after: &str, c: &Completion) -> Option<(String, usize)> {
-        let cand = c.candidates.get(self.chosen).filter(|k| !k.placeholder)?;
+        self.accepted_of(before, after, c, self.chosen)
+    }
+
+    /// `accepted` for candidate `at` (NEX-257).
+    pub fn accepted_of(
+        &self,
+        before: &str,
+        after: &str,
+        c: &Completion,
+        at: usize,
+    ) -> Option<(String, usize)> {
+        let cand = c.candidates.get(at).filter(|k| !k.placeholder)?;
         let head = format!("{}{}", &before[..start(c, cand)], cand.text);
         let space = if after.starts_with(char::is_whitespace) {
             ""
@@ -110,12 +133,26 @@ impl Completer {
         theme: &Theme,
         keys: &str,
     ) -> (String, Vec<Line<'static>>) {
+        self.popup_at(c, self.chosen, room, space, theme, keys)
+    }
+
+    /// `popup` with the chosen row given: the `:` bar keeps its choice by
+    /// what the row is (NEX-257).
+    pub fn popup_at(
+        &self,
+        c: &Completion,
+        chosen: usize,
+        room: usize,
+        space: usize,
+        theme: &Theme,
+        keys: &str,
+    ) -> (String, Vec<Line<'static>>) {
         let n = c.candidates.len();
         let shown = n.min(POPUP_ROWS).min(space);
         if shown == 0 {
             return (String::new(), Vec::new());
         }
-        let chosen = self.chosen.min(n - 1);
+        let chosen = chosen.min(n - 1);
         let mut top = self.top.get().min(n - shown);
         if chosen < top {
             top = chosen;

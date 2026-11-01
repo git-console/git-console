@@ -7,6 +7,11 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `:` is a command palette (NEX-257): a box near the top lists this
+  view's actions with their keys, the views, the commands and recent
+  lines. Type to narrow them; Enter runs the chosen action as if you
+  pressed its key. Commands such as `:pr list --mine` work as before,
+  in the same box.
 - `:theme` picks the colours with a live preview (NEX-256): `j` and `k`
   show each theme at once, Enter keeps it and writes `[ui] theme` to
   `config.toml` (comments and the rest of the file stay), and Esc puts

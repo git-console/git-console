@@ -27,7 +27,7 @@ contract where the two differ; the table says where.
 | --- | --- | --- | --- |
 | `round2.html` | 1 Large header | NEX-253 | built; the API budget on the top line waits for rate-limit data in the TUI |
 | `round2.html` | 2 Live change indication | NEX-255 | built in the PR list and landed: marks, tints and fades, the "N updated" chip, rows that keep their place |
-| `round2.html` | 3 Command palette | NEX-257 | planned |
+| `round2.html` | 3 Command palette | NEX-257 | part 1 built: the box with the line on top, this view's actions with their keys, go to, commands, recent lines, ranking, Enter presses the key; `#123`, `@repo`, recent PRs and the reasons of disabled actions are next |
 | `round2.html` | 4 Preview pane | NEX-254 | built; below 120x30 `p` is not offered, so no hint says why |
 | `round2.html` | 5 Diff: files, seen marks, overview rail | NEX-258 | planned |
 | `round3.html` | 1 Built-in themes, dark and light | NEX-256 | built: the palettes, `[ui] theme`, `[ui] transparent` and the `:theme` picker. The founder chose from `themes.html` (real frames in each palette; switches for theme, variant, background, contrast and the picker's place) |
@@ -260,6 +260,13 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   turned red tints the red line. A wider read (`m`) marks nothing.
 - Popups: a box over a statically dimmed view, at once, with no
   transition.
+- The `:` bar and palette (NEX-257, founder 2026-11-01 from round 2
+  mockup 3): a box up to 80 columns wide, centred, one row under the
+  top of the view; the line is its first row and the list follows, so
+  the line never moves while the list grows or shrinks. Section heads
+  in faint capitals; an action's key at the box's right edge, so the
+  palette teaches the keys; the chosen row has the cursor glyph on the
+  selection. A help the row cuts shows whole under a rule.
 
 ## Change and motion
 

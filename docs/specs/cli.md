@@ -112,11 +112,30 @@ Help and usage errors (NEX-153):
 - Each subcommand's help still lists all seven global flags; each flag's
   text names the commands that use it.
 
+The `:` bar is a box near the top of the view (NEX-257): its first row
+is the line, the list is under it. While the line holds no more than a
+first word, the list is the palette: THIS VIEW (the actions of the view
+on top, each with its key at the right), GO TO (the global keys:
+activity, landed, back, forward, last view, the header, all keys,
+quit), COMMANDS (the grammar's words, each with its help) and RECENT
+LINES (the 5 newest history lines). Only actions that work now are
+listed; keys that only move or scroll are not. A key for two directions
+is two actions (`n` next red, `N` previous red). A typed word ranks the
+actions and commands by name (the same name, its start, the start of
+one of its words, its letters in order) and lists the commands that
+hold it and the recent lines that start with it. The best row is marked
+until ↑ or ↓ chooses another, and a chosen row stays chosen while the
+view's actions change. Enter runs the marked row: an action closes the
+bar and presses its key, unless the word is a command of its own
+(`sync` stays the command); `qu` is quit, `diff` opens the diff. Enter
+on an empty line runs nothing. When the chosen row's help does not fit
+its row, the whole help shows under the list, and the list keeps the
+chosen row in view.
+
 The `:` bar's keys: ↑ and ↓ (or Ctrl-P and Ctrl-N) choose a row of the
 popup, Tab (or → at the end) accepts it, and Enter runs the line as
-typed, or the chosen row after ↑ or ↓. On an empty line the popup lists
-the 5 newest history lines first (marked `recent`), then the commands.
-On a typed word it lists the word's completions first, so the ghost text
+typed, or the chosen row after ↑ or ↓. On a typed word past the first
+(after a verb and a space) it lists the word's completions first, so the ghost text
 and Tab complete the word (`pr s` gives `pr show `); then, marked
 `recent`, the 5 newest history lines that start with the typed text
 (each once, not the typed text itself). A recent row replaces the whole

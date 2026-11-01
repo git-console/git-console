@@ -63,7 +63,7 @@ and short label in its table (`Entry::group`, `Entry::short`).
 | `q`, Ctrl-C | quit; Ctrl-C also cancels what you type |
 | Ctrl-Z | suspend (`fg` returns) |
 | Ctrl-E | small or large header (NEX-253); kept per account |
-| `:` | command bar; `:theme` picks the colours (NEX-256): `j` `k` preview each theme at once, Enter keeps it and writes `[ui] theme` to `config.toml`, Esc or `q` puts the old one back |
+| `:` | command bar and palette (NEX-257): an empty line lists this view's actions with their keys, the views, the commands and recent lines; type to narrow them, Enter runs the chosen one; `:theme` picks the colours (NEX-256): `j` `k` preview each theme at once, Enter keeps it and writes `[ui] theme` to `config.toml`, Esc or `q` puts the old one back |
 | `[` `]` | back, forward (the diff uses them for hunks) |
 | `-` | last view |
 | `A` | activity |

@@ -71,6 +71,12 @@ actionable.
 - VHS screenshots can show a mix of two frames after a jump (rows of
   the old frame below the new one), while tmux and the frame buffer are
   right. Check positions in tmux; use VHS for colour only.
+- The `:` bar is a box near the top (NEX-257); its line is the box's
+  first row. `input_row` in `render.rs` finds it there. The palette's
+  actions come from `App::palette_actions`, the same key tables and
+  `keys::available` the header uses; `global_usable` is
+  `global_available` without the typing rule (the bar is open while the
+  palette lists them).
 - Completion under a line input (ghost text, chosen row, popup) is
   `components/completion.rs`; the `:` bar and the `/` filter share it
   (NEX-179). A popup over a view's rows draws in

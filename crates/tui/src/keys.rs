@@ -179,6 +179,118 @@ fn copies(entries: &[Entry], i: usize) -> Option<Option<usize>> {
     (entries[i].hint == COPY.hint).then(|| find(entries, &KeyEvent::from(KeyCode::Char('o'))))
 }
 
+/// The entry only moves the cursor or scrolls (`j`/`k`, arrows, pages,
+/// ends): the palette leaves it out, as it is no action (NEX-257).
+pub fn moves(e: &Entry) -> bool {
+    let pages = e
+        .keys
+        .iter()
+        .any(|k| matches!(k.code, KeyCode::PageUp | KeyCode::PageDown));
+    e.keys.iter().all(|k| {
+        let plain = (k.mods - KeyModifiers::SHIFT).is_empty();
+        let ctrl = k.mods == KeyModifiers::CONTROL;
+        match k.code {
+            KeyCode::Up
+            | KeyCode::Down
+            | KeyCode::Left
+            | KeyCode::Right
+            | KeyCode::PageUp
+            | KeyCode::PageDown
+            | KeyCode::Home
+            | KeyCode::End => true,
+            KeyCode::Char('j' | 'k' | 'g' | 'G' | ' ') => plain,
+            // Ctrl-D and Ctrl-U page only beside the page keys: alone,
+            // Ctrl-D hides drafts (review of #330).
+            KeyCode::Char('d' | 'u') => ctrl && pages,
+            _ => false,
+        }
+    })
+}
+
+/// The palette's actions for one entry (NEX-257): one per direction
+/// when its hint and its label both name them (`n/N` "next/previous
+/// red" gives "next red" on `n` and "previous red" on `N`), else one,
+/// on its first key. A one-word part takes the words the last part has
+/// after its first word.
+pub fn palette_parts(e: &Entry) -> Vec<(String, String, KeyEvent)> {
+    let first = || {
+        e.keys
+            .first()
+            .map(|k| {
+                (
+                    e.label.to_owned(),
+                    e.hint.to_owned(),
+                    KeyEvent::new(k.code, k.mods),
+                )
+            })
+            .into_iter()
+            .collect()
+    };
+    let hints: Vec<&str> = e.hint.split('/').collect();
+    let labels: Vec<&str> = e.label.split('/').map(str::trim).collect();
+    if hints.len() < 2 || hints.len() != labels.len() {
+        return first();
+    }
+    // The key each hint part names, from the entry's own keys.
+    let key_of = |part: &str| {
+        let (ctrl, name) = match part.strip_prefix("ctrl-") {
+            Some(rest) => (true, rest),
+            None => (false, part),
+        };
+        let mut chars = name.chars();
+        let c = chars.next()?;
+        if chars.next().is_some() {
+            return None;
+        }
+        e.keys
+            .iter()
+            .find(|k| k.code == KeyCode::Char(c) && k.mods.contains(KeyModifiers::CONTROL) == ctrl)
+            .map(|k| KeyEvent::new(k.code, k.mods))
+    };
+    let keys: Option<Vec<KeyEvent>> = hints.iter().map(|h| key_of(h)).collect();
+    let Some(keys) = keys else {
+        return first();
+    };
+    let tail = labels
+        .last()
+        .and_then(|l| l.split_once(' '))
+        .map_or("", |(_, rest)| rest);
+    labels
+        .iter()
+        .zip(hints)
+        .zip(keys)
+        .map(|((label, hint), key)| {
+            let label = if label.contains(' ') || tail.is_empty() {
+                (*label).to_owned()
+            } else {
+                format!("{label} {tail}")
+            };
+            (label, hint.to_owned(), key)
+        })
+        .collect()
+}
+
+/// How well `query` names `label`, best first: the same word, its start,
+/// the start of one of its words, its letters in order (fzf's subsequence).
+/// `None`: no match. Case is ignored.
+pub fn rank(label: &str, query: &str) -> Option<u8> {
+    let (label, query) = (label.to_lowercase(), query.trim().to_lowercase());
+    if query.is_empty() || label == query {
+        return Some(0);
+    }
+    if label.starts_with(&query) {
+        return Some(1);
+    }
+    if label
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| w.starts_with(&query))
+    {
+        return Some(2);
+    }
+    let mut rest = label.chars();
+    query.chars().all(|q| rest.any(|c| c == q)).then_some(3)
+}
+
 /// Whether entry `i` does something now. `COPY` follows the view's `o`.
 pub fn available<C: Component + ?Sized>(view: &C, i: usize) -> bool {
     match copies(view.keymap(), i) {
@@ -247,6 +359,57 @@ pub fn event_of(entry: &Entry) -> KeyEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NEX-257: an entry whose hint and label both name two directions
+    /// gives two palette actions, each on its own key; else one.
+    #[test]
+    fn palette_parts_split_by_direction() {
+        const RED: &[Key] = &[Key::char('n'), Key::char('N')];
+        const COPY: &[Key] = &[Key::char('y'), Key::char('Y')];
+        const THREAD: &[Key] = &[Key::ctrl('n'), Key::ctrl('p')];
+        const TABS: &[Key] = &[Key::plain(KeyCode::Tab), Key::char('1')];
+        const DRAFTS: &[Key] = &[Key::ctrl('d')];
+        const PAGE: &[Key] = &[Key::plain(KeyCode::PageDown), Key::ctrl('d')];
+        let e = |keys, hint, label| Entry {
+            keys,
+            hint,
+            label,
+            priority: 2,
+            group: Group::Navigate,
+            short: "x",
+        };
+        let names = |e: &Entry| -> Vec<(String, String)> {
+            palette_parts(e)
+                .into_iter()
+                .map(|(l, h, _)| (l, h))
+                .collect()
+        };
+        let red = e(RED, "n/N", "next/previous red");
+        assert_eq!(
+            names(&red),
+            [
+                ("next red".into(), "n".into()),
+                ("previous red".into(), "N".into())
+            ]
+        );
+        assert_eq!(
+            palette_parts(&red)[1].2,
+            KeyEvent::new(KeyCode::Char('N'), KeyModifiers::NONE)
+        );
+        let copy = e(COPY, "y/Y", "copy menu / copy ref");
+        assert_eq!(names(&copy)[1], ("copy ref".into(), "Y".into()));
+        let thread = e(THREAD, "ctrl-n/ctrl-p", "next/previous thread");
+        assert_eq!(
+            palette_parts(&thread)[1].2,
+            KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL)
+        );
+        // `1-2` names no key: one action, on the first key.
+        let tabs = e(TABS, "tab/1-2", "waiting/snoozed");
+        assert_eq!(names(&tabs), [("waiting/snoozed".into(), "tab/1-2".into())]);
+        // Ctrl-D alone is no page key.
+        assert!(!moves(&e(DRAFTS, "ctrl-d", "hide/show drafts")));
+        assert!(moves(&e(PAGE, "pgdn", "page")));
+    }
 
     #[test]
     fn shift_is_ignored_and_other_modifiers_are_not() {

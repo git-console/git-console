@@ -2741,9 +2741,10 @@ fn bar_error_80x24() {
     insta::assert_snapshot!(h.screen(80, 24));
 }
 
-/// NEX-153: on an empty line the popup lists the recent lines first, then
-/// the commands; it scrolls to the chosen row, marks it with the cursor
-/// glyph and says "n of m".
+/// NEX-257: on an empty line the palette lists this view's actions with
+/// their keys, the global ones, the commands, then the recent lines; it
+/// scrolls to the chosen row, marks it with the cursor glyph and says
+/// "n of m".
 fn bar_popup(icons: IconSet) -> Harness {
     let mut h = Harness::new(icons).with(normal());
     h.app.update(&Update::History(vec![
@@ -2761,8 +2762,8 @@ fn bar_popup(icons: IconSet) -> Harness {
 fn bar_popup_80x24() {
     let h = bar_popup(IconSet::Unicode);
     let screen = h.screen(80, 24);
-    assert!(screen.contains(" 9 of 13 · up/down choose"), "{screen}");
-    assert!(screen.contains("› ci"), "{screen}");
+    assert!(screen.contains(" 9 of 29 · up/down choose"), "{screen}");
+    assert!(screen.contains("› copy menu "), "{screen}");
     insta::assert_snapshot!(screen);
 }
 
@@ -2777,8 +2778,111 @@ fn bar_popup_ascii_80x24() {
     h.app.update(&Update::History(vec!["next".into()]));
     h.press(KeyCode::Char(':'));
     let screen = h.screen(80, 24);
-    assert!(screen.contains(" > next      recent"), "{screen}");
+    assert!(screen.contains(" > open "), "{screen}");
     insta::assert_snapshot!(screen);
+}
+
+/// NEX-257: a word that names an action runs it with Enter, as its key
+/// would: `diff` opens the diff, `land` the landed view.
+#[test]
+fn the_palette_runs_an_action_by_its_name() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    let _ = commands_of(&mut h);
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "diff");
+    h.press(KeyCode::Enter);
+    assert!(!h.app.bar_open(), "the bar closes");
+    assert!(
+        commands_of(&mut h)
+            .iter()
+            .any(|c| matches!(c, Command::OpenDiff(_))),
+        "diff opens"
+    );
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    let _ = commands_of(&mut h);
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "land");
+    h.press(KeyCode::Enter);
+    assert!(
+        commands_of(&mut h)
+            .iter()
+            .any(|c| matches!(c, Command::Landed(_))),
+        "landed opens"
+    );
+}
+
+/// NEX-257: ↓ chooses an action and Enter runs it; Enter on an empty
+/// line runs nothing.
+#[test]
+fn the_palette_runs_the_chosen_action() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    let _ = commands_of(&mut h);
+    h.press(KeyCode::Char(':'));
+    h.press(KeyCode::Enter);
+    assert!(commands_of(&mut h).is_empty(), "an empty line runs nothing");
+    h.press(KeyCode::Char(':'));
+    h.press(KeyCode::Down);
+    let screen = h.screen(80, 24);
+    assert!(screen.contains("› sync"), "{screen}");
+    h.press(KeyCode::Enter);
+    assert_eq!(commands_of(&mut h), vec![Command::Refresh]);
+}
+
+/// NEX-257: the palette offers only what works now: the preview from
+/// 120x30, as its key; never the keys that only move.
+#[test]
+fn the_palette_offers_what_works_here() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "prev");
+    let narrow = h.screen(80, 24);
+    assert!(!narrow.contains("preview  "), "{narrow}");
+    let wide = h.screen(140, 35);
+    assert!(wide.contains("preview"), "{wide}");
+    h.press(KeyCode::Esc);
+    h.press(KeyCode::Char(':'));
+    let all = h.screen(200, 50);
+    assert!(!all.contains("  move  "), "{all}");
+}
+
+/// Review of #330: Enter takes the best match over every section, not
+/// the first row: `qu` in the PR view is quit, never "request changes"
+/// (its letters in order) above it; `draft` finds Ctrl-D.
+#[test]
+fn the_palette_takes_the_best_match() {
+    let mut h = opened_with(with_detail(MIN));
+    let _ = h.screen(80, 24);
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "qu");
+    let screen = h.screen(80, 24);
+    assert!(screen.contains("› quit"), "{screen}");
+    h.press(KeyCode::Enter);
+    assert!(h.app.should_quit(), "quit, no write dialog");
+
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "draft");
+    let screen = h.screen(80, 24);
+    assert!(screen.contains("› hide/show drafts"), "{screen}");
+}
+
+/// Review of #330: when a help shows under the list, the chosen row
+/// stays in the box.
+#[test]
+fn the_chosen_row_stays_above_the_help() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "pr ");
+    // Narrow and short: most helps are cut, and the box has few rows.
+    for _ in 0..12 {
+        h.press(KeyCode::Down);
+        let screen = h.screen(60, 13);
+        let inside: Vec<&str> = screen.lines().filter(|l| l.contains('│')).collect();
+        assert!(
+            inside.iter().any(|l| l.contains("│ › ")),
+            "the chosen row is hidden:\n{screen}"
+        );
+    }
 }
 
 /// NEX-159: values the session sent (never a cache read on a key).
@@ -2959,12 +3063,21 @@ fn the_filter_completes_a_token_as_the_bar_does() {
 /// The input row of a screen: the last row that starts with ` /` or ` :`,
 /// without its trailing spaces.
 fn input_row(screen: &str) -> String {
-    screen
-        .lines()
-        .rev()
-        .find(|l| l.starts_with("\" /") || l.starts_with("\" :"))
-        .map(|l| l.trim_matches('"').trim_end().to_owned())
-        .unwrap_or_default()
+    // The `:` bar's line is the first row in its box (NEX-257); a filter's
+    // line is the last row of the screen.
+    let boxed = screen.lines().find_map(|l| {
+        let (_, rest) = l.split_once("│ :").or_else(|| l.split_once("| :"))?;
+        let inside = rest.rsplit_once(['│', '|']).map_or(rest, |(a, _)| a);
+        Some(format!(" :{}", inside.trim_end()))
+    });
+    boxed.unwrap_or_else(|| {
+        screen
+            .lines()
+            .rev()
+            .find(|l| l.starts_with("\" /") || l.starts_with("\" :"))
+            .map(|l| l.trim_matches('"').trim_end().to_owned())
+            .unwrap_or_default()
+    })
 }
 
 /// NEX-179 (founder): with the cursor at the end of a word in the middle
@@ -3118,8 +3231,10 @@ fn the_bar_puts_the_real_cursor_on_the_input_cursor() {
     let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
     terminal.draw(|frame| h.app.render(frame)).unwrap();
     let at = terminal.get_cursor_position().unwrap();
-    // " :" is 2 cells, "pr show " 8, "日" 2: the cursor is before "本".
-    assert_eq!((at.x, at.y), (12, 23));
+    // The box starts 2 cells in (80 less its 76), its line 1 cell inside
+    // the border; " :" is 2 cells, "pr show " 8, "日" 2: the cursor is
+    // before "本". The line is the box's first row (NEX-257).
+    assert_eq!((at.x, at.y), (15, 3));
 }
 
 /// NEX-43, acceptance 12: back keeps the list's filter and selection; `]`
@@ -16634,6 +16749,19 @@ mod shots {
                             .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
                         h.press(KeyCode::Char('L'));
                         h.app.update(&Update::Landed(Box::new(landed_view::feed())));
+                        h
+                    },
+                    120,
+                    35,
+                ),
+                // NEX-257: the palette, as in the round 2 mockup.
+                (
+                    "palette",
+                    {
+                        let mut h = Harness::themed(themed(p)).with(normal());
+                        h.app
+                            .update(&Update::History(vec!["pr list --mine".into()]));
+                        h.press(KeyCode::Char(':'));
                         h
                     },
                     120,

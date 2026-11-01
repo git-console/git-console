@@ -19,7 +19,7 @@ use ngt_proto::PrId;
 use tokio::sync::mpsc;
 
 use crate::action::Action;
-use crate::components::command_bar::{BarEvent, CommandBar};
+use crate::components::command_bar::{self, BarEvent, CommandBar, Palette};
 use crate::components::popup::{Choice, Filter, Look, Memories, PRS_KEPT, Step, centred, skip_to};
 use crate::components::pr_detail::PrDetailView;
 use crate::components::pr_list::PrListView;
@@ -185,6 +185,7 @@ const BODY_ROWS: usize = 8;
 
 const BACK: usize = 0;
 const HELP: usize = 1;
+const QUIT: usize = 2;
 const SUSPEND: usize = 4;
 const COMMAND: usize = 5;
 const BACK_KEY: usize = 6;
@@ -1157,6 +1158,8 @@ impl App {
 
     fn bar_key(&mut self, key: KeyEvent) {
         let chosen = self.bar_chosen();
+        let actions = self.palette_actions();
+        let view = self.top().name();
         let Some(bar) = self.bar.as_mut() else {
             return;
         };
@@ -1167,11 +1170,62 @@ impl App {
             values: &self.values,
             chosen: chosen.as_ref().map(|(r, t)| (r.as_str(), t.as_str())),
         };
-        match bar.handle_key(key, ctx) {
+        let palette = Palette {
+            view,
+            actions: &actions,
+        };
+        match bar.handle_key_in(key, ctx, palette) {
             BarEvent::None => {}
             BarEvent::Close => self.bar = None,
             BarEvent::Run(line) => self.run_line(&line),
+            // A palette action: as if the key were pressed with no bar.
+            BarEvent::Key(key) => {
+                self.bar = None;
+                self.handle_key(key);
+            }
         }
+    }
+
+    /// The palette's actions (NEX-257): the keys of the view on top and
+    /// the global ones that would work once the bar closes, from the same
+    /// tables the header and `?` read. Keys that only move or scroll are
+    /// left out, and so are the bar itself, Ctrl-C, Ctrl-Z and `[` (Esc
+    /// is back too).
+    fn palette_actions(&self) -> Vec<command_bar::Action> {
+        let top = self.top();
+        let action = |global: bool| {
+            move |(label, hint, key): (String, String, KeyEvent)| command_bar::Action {
+                label,
+                hint,
+                key,
+                global,
+            }
+        };
+        let mut out: Vec<command_bar::Action> = top
+            .keymap()
+            .iter()
+            .enumerate()
+            .filter(|(i, e)| !keys::moves(e) && keys::available(top, *i))
+            .flat_map(|(_, e)| keys::palette_parts(e))
+            .map(action(false))
+            .collect();
+        // `[` is back too: offered where Esc means something else (a
+        // feed's filter, review of #330).
+        let back = if self.global_usable(BACK) {
+            BACK
+        } else {
+            BACK_KEY
+        };
+        for i in [ACTIVITY, LANDED, back, FORWARD, LAST, HEADER, HELP, QUIT] {
+            if self.global_usable(i) && !self.opens_the_top(i) {
+                out.extend(
+                    keys::palette_parts(&GLOBAL[i])
+                        .into_iter()
+                        .map(action(true)),
+                );
+            }
+        }
+        out
     }
 
     /// Run one bar line: an alias expands first; `q` and `quit` are the
@@ -1727,6 +1781,12 @@ impl App {
         if self.typing() && (has_letter(&GLOBAL[index]) || index == BACK || index == HEADER) {
             return false;
         }
+        self.global_usable(index)
+    }
+
+    /// Global entry `index` works once nothing takes typed keys: what
+    /// `global_available` asks besides typing (the palette, NEX-257).
+    fn global_usable(&self, index: usize) -> bool {
         // The view runs this key itself now (Esc clears a feed's filter,
         // NEX-159): the header must not say the global action.
         if keys::shadowed(self.top(), &GLOBAL[index]) {
@@ -2569,7 +2629,12 @@ impl App {
                 values: &self.values,
                 chosen: chosen.as_ref().map(|(r, t)| (r.as_str(), t.as_str())),
             };
-            bar.render(frame, body, &self.theme, ctx);
+            let actions = self.palette_actions();
+            let palette = Palette {
+                view: self.top().name(),
+                actions: &actions,
+            };
+            bar.render_in(frame, body, &self.theme, ctx, palette);
         }
         if let Some(help) = &self.help {
             self.render_help(frame, body, help);

@@ -821,8 +821,12 @@ impl Theme {
 
     /// A bordered block with a title, drawn with this theme's border glyphs.
     pub fn block(&self, title: &str) -> Block<'static> {
+        // A matte frame over the view (the round 2 mockup, NEX-257): the
+        // border faint. The title keeps its tone: a dialog's title can be
+        // its outcome ("nothing was sent", review of #330).
         Block::bordered()
             .border_set(self.icons.border)
+            .border_style(self.faint)
             .title(Line::styled(format!(" {title} "), self.title))
     }
 
