@@ -472,6 +472,58 @@ fn reviewer(r: &ReviewRecord) -> String {
     }
 }
 
+/// Glyphs for one group of opinions at most; the rest as `+N`.
+const SPLIT_GLYPHS: u64 = 8;
+
+/// The opinions under the Review line (NEX-263, founder 2026-11-01):
+/// each reviewer's latest approval (`✓`) or change request (`✗`),
+/// people and bots apart, then the counts in words (`by_kind`) for
+/// screen readers and no colour. `None` when no one gave one, or when
+/// the kinds are not known: a guess would split them wrong.
+fn split_line(o: Option<Opinions>, t: &crate::Theme) -> Option<Line<'static>> {
+    let o = o?;
+    let b = o.bots?;
+    if o.approved + o.changes_requested == 0 {
+        return None;
+    }
+    let group = |spans: &mut Vec<Span<'static>>, name: &str, approved: u64, changes: u64| {
+        spans.push(Span::styled(format!("  {name} "), t.muted));
+        let mut left = SPLIT_GLYPHS;
+        for (n, glyph, style) in [
+            (approved, t.icons.ok, t.good),
+            (changes, t.icons.bad, t.alert),
+        ] {
+            let shown = n.min(left);
+            left -= shown;
+            if shown > 0 {
+                let glyphs = vec![glyph; usize::try_from(shown).unwrap_or(0)].join(" ");
+                spans.push(Span::styled(format!("{glyphs} "), style));
+            }
+        }
+        let more = (approved + changes).saturating_sub(SPLIT_GLYPHS);
+        if more > 0 {
+            spans.push(Span::styled(format!("+{more} "), t.muted));
+        }
+    };
+    let people = (
+        o.approved.saturating_sub(b.approved),
+        o.changes_requested.saturating_sub(b.changes_requested),
+    );
+    // Under the decision's words: " Review " and the glyph.
+    let mut spans = vec![Span::raw("      ")];
+    if people.0 + people.1 > 0 {
+        group(&mut spans, "people", people.0, people.1);
+    }
+    if b.approved + b.changes_requested > 0 {
+        group(&mut spans, "bots", b.approved, b.changes_requested);
+    }
+    let words = by_kind(Some(o));
+    if !words.is_empty() {
+        spans.push(Span::styled(words.trim_start().to_owned(), t.muted));
+    }
+    Some(Line::from(spans))
+}
+
 /// Approvals and change requests by people and by bots (NEX-237), when
 /// a bot gave one: GitHub's decision can rest on a bot's approval alone
 /// (kyverno/kyverno#18298). Empty when no bot did, or when the kinds are
@@ -947,24 +999,30 @@ impl PrDetailView {
             Some(d) => {
                 let when = format!(" (as of {})", ago(now, d.fetched_at_ms));
                 let (g, s) = t.review(d.review_now());
-                let words = match d.review_now() {
-                    ReviewNow::Decision(decision) => {
-                        format!(" {}{when}{}", review_word(decision), by_kind(d.opinions))
-                    }
+                // NEX-263: who said what, people and bots apart, on its
+                // own line under GitHub's decision.
+                let split = |o: Option<Opinions>| split_line(o, t);
+                let (words, split) = match d.review_now() {
+                    ReviewNow::Decision(decision) => (
+                        format!(" {}{when}", review_word(decision)),
+                        split(d.opinions),
+                    ),
                     ReviewNow::NoDecision(o) => {
-                        format!(" {}{when}{}", self.no_decision(o), by_kind(Some(o)))
+                        (format!(" {}{when}", self.no_decision(o)), split(Some(o)))
                     }
                     // NEX-90: a decision ngt could not read. NEX-151: with
                     // no decision, what reviewers said is not read yet.
-                    ReviewNow::Unknown => {
-                        format!(" unknown ({})", ngt_core::ci::Why::NotRead.words())
-                    }
+                    ReviewNow::Unknown => (
+                        format!(" unknown ({})", ngt_core::ci::Why::NotRead.words()),
+                        None,
+                    ),
                 };
                 lines.push(Line::from(vec![
                     Span::raw(" Review "),
                     Span::styled(g, s),
                     Span::raw(words),
                 ]));
+                lines.extend(split);
                 // A kept state shows when it was seen (NEX-75). Where
                 // waiting workflows make it differ from GitHub's rollup,
                 // say what GitHub says (NEX-89).
@@ -2426,5 +2484,37 @@ impl Component for PrDetailView {
                 files: false,
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(l: &Line<'_>) -> String {
+        l.spans.iter().map(|s| s.content.as_ref()).collect()
+    }
+
+    /// NEX-263: at most `SPLIT_GLYPHS` glyphs per group, then a count; no
+    /// line when the kinds are not known or no one said anything.
+    #[test]
+    fn the_split_line_caps_its_glyphs_and_needs_known_kinds() {
+        let t = crate::Theme::new(ngt_core::config::IconSet::Unicode, false);
+        let o = |approved, bots| Opinions {
+            approved,
+            changes_requested: 0,
+            bots,
+        };
+        let none = Some(ngt_core::review::Bots {
+            approved: 0,
+            changes_requested: 0,
+        });
+        let line = split_line(Some(o(10, none)), &t).expect("a line");
+        assert_eq!(text(&line).trim(), "people ✓ ✓ ✓ ✓ ✓ ✓ ✓ ✓ +2");
+        assert!(
+            split_line(Some(o(2, None)), &t).is_none(),
+            "kinds not known"
+        );
+        assert!(split_line(Some(o(0, none)), &t).is_none(), "no opinion");
     }
 }

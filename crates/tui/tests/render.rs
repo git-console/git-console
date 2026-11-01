@@ -11142,14 +11142,21 @@ mod opinions {
         }
     }
 
+    /// The Review line, and the line under it with people and bots
+    /// apart when there is one (NEX-263), after ` | `.
     fn review_line(v: PrView) -> String {
         let screen = opened_with(v).screen(200, 50);
-        screen
-            .lines()
-            .find(|l| l.contains(" Review "))
-            .unwrap_or_else(|| panic!("no Review line in\n{screen}"))
-            .trim_matches([' ', '"'])
-            .to_owned()
+        let lines: Vec<&str> = screen.lines().map(|l| l.trim_matches([' ', '"'])).collect();
+        let at = lines
+            .iter()
+            .position(|l| l.starts_with("Review "))
+            .unwrap_or_else(|| panic!("no Review line in\n{screen}"));
+        match lines.get(at + 1) {
+            Some(next) if next.starts_with("people ") || next.starts_with("bots ") => {
+                format!("{} | {next}", lines[at])
+            }
+            _ => lines[at].to_owned(),
+        }
     }
 
     #[test]
@@ -11304,7 +11311,7 @@ mod opinions {
     fn the_review_line_counts_bots_apart() {
         assert_eq!(
             review_line(copilot_approved()),
-            "Review ✓ approved (as of 2m ago) · approvals: 0 people, 1 bot"
+            "Review ✓ approved (as of 2m ago) | bots ✓ · approvals: 0 people, 1 bot"
         );
         let mut v = copilot_approved();
         let row = v.summary.details.as_mut().unwrap();
@@ -11324,12 +11331,19 @@ mod opinions {
         d.reviews.push(rabbit);
         d.total = 3;
         let wide = opened_with(v).screen(300, 50);
-        let line = wide.lines().find(|l| l.contains(" Review ")).unwrap();
+        let lines: Vec<&str> = wide.lines().map(|l| l.trim_matches([' ', '"'])).collect();
+        let at = lines.iter().position(|l| l.starts_with("Review ")).unwrap();
         assert_eq!(
-            line.trim_matches([' ', '"']),
+            lines[at],
             "Review ✗ changes requested by coderabbitai (bot), approved by \
              copilot-pull-request-reviewer (bot), lena-s; GitHub gives no decision \
-             (as of 2m ago) · approvals: 1 person, 1 bot · change requests: 0 people, 1 bot"
+             (as of 2m ago)"
+        );
+        // NEX-263: each opinion as a glyph, people and bots apart, and the
+        // counts in words.
+        assert_eq!(
+            lines[at + 1],
+            "people ✓   bots ✓ ✗ · approvals: 1 person, 1 bot · change requests: 0 people, 1 bot"
         );
         // No decision from GitHub: a bot's approval alone is not
         // "approved" (NEX-237), so no approved glyph.
@@ -11338,7 +11352,7 @@ mod opinions {
         assert_eq!(
             review_line(v),
             "Review - approved by copilot-pull-request-reviewer (bot); GitHub gives no decision \
-             (as of 2m ago) · approvals: 0 people, 1 bot"
+             (as of 2m ago) | bots ✓ · approvals: 0 people, 1 bot"
         );
         // Kinds not known: no split, never "0 bots".
         let mut v = copilot_approved();

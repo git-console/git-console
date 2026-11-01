@@ -391,6 +391,9 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- The PR view shows each reviewer's latest opinion as a glyph under
+  the Review line, people and bots apart, with the counts in words
+  (NEX-263).
 - `:next` shows its PRs in lanes by what they ask of you (NEX-261):
   waiting on you, yours failing, working, ready to merge, each with
   its count; an empty lane folds. Rows show CI and review glyphs, and
