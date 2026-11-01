@@ -31,7 +31,7 @@ contract where the two differ; the table says where.
 | `round2.html` | 4 Preview pane | NEX-254 | built; below 120x30 `p` is not offered, so no hint says why |
 | `round2.html` | 5 Diff: files, seen marks, overview rail | NEX-258 | heads and the overview rail built; seen marks, order and the files pane planned |
 | `round3.html` | 1 Built-in themes, dark and light | NEX-256 | built: the palettes, `[ui] theme`, `[ui] transparent` and the `:theme` picker. The founder chose from `themes.html` (real frames in each palette; switches for theme, variant, background, contrast and the picker's place) |
-| `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | planned |
+| `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | part 1 built: lanes, column heads, CI and review glyphs, who; the gates that need new host facts, "since you looked", ageing and duplicates planned |
 | `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write and the wait label; the badge pulse, count marks and the OS motion setting are NEX-268 |
 | `round3.html` | 4 Calm data views | NEX-262 (landed per hour: built), NEX-263 (the others) | planned |
 | `themes.html` | Themes and the `:theme` picker | NEX-256 | built: palettes and picker A (docked); its variant and background rows name the config keys instead of `tab` and `b` keys |
@@ -258,6 +258,18 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   same window marks (`✦`) and tints a new landing (the accent) and CI
   that failed since (alert), as the PR list does; a branch that newly
   turned red tints the red line. A wider read (`m`) marks nothing.
+- `:next` (NEX-261, part 1, from round 3 mockup 2): the rows in lanes
+  by what they ask of you, in this order: WAITING ON YOU (a review asked
+  of you, or asked again), YOURS · FAILING (changes requested, CI
+  failed, or a blocker you can fix), WORKING (in the merge queue), READY
+  TO MERGE. A lane's head is faint capitals with its count (the accent
+  for WAITING ON YOU); a lane with no row folds. Within a lane, core's
+  order. Faint column heads: PR (the repo without its owner, and the
+  number), TITLE, WHY IT IS HERE, WHO (from 120 columns; a bot
+  `(name)` faint and italic, as in the list), AGE. Each row starts with
+  the cursor, then CI and review glyphs, as in the list. The reason's
+  tone follows its lane: failing in alert, a blocker notable, working
+  muted, ready good.
 - Popups: a box over a statically dimmed view, at once, with no
   transition.
 - The `?` help (NEX-257): the view's keys by purpose (navigate, act,

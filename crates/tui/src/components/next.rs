@@ -11,10 +11,13 @@ use std::sync::Arc;
 use crossterm::event::{KeyCode, KeyEvent};
 use ngt_core::merge::Blocker;
 use ngt_core::next::{NextRow, Reason, Shown};
+use ngt_core::review::ReviewNow;
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
+use ngt_proto::AuthorKind;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
@@ -167,8 +170,161 @@ const FACETS: usize = 11;
 /// Older than two missed alert rounds, `:next`'s data is stale.
 const STALE_AFTER_MS: i64 = 2 * ngt_core::alert::EVERY.as_millis() as i64;
 
-/// Cells for the reasons column.
-const REASONS_W: usize = 24;
+/// Cells for the reasons column, and from `WIDE` on (NEX-261).
+const REASONS_W: usize = 22;
+const REASONS_WIDE: usize = 38;
+/// From this width the rows show who wrote the PR (round 3 mockup 2).
+const WIDE: usize = 120;
+const WHO_W: usize = 18;
+/// The PR column at most: the repo's name and the number; less on a
+/// narrow screen, where the title needs the room.
+const REF_W: usize = 22;
+const REF_NARROW: usize = 16;
+
+/// What a row asks of the user (NEX-261, round 3 mockup 2): the queue
+/// shows its rows in these lanes, in this order. From the row's reasons
+/// only, which are host facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Lane {
+    /// A review asked of you, or asked again.
+    Waiting,
+    /// Your PR: changes requested, CI failed, or a blocker you can fix.
+    Failing,
+    /// Nothing to do now: in the merge queue.
+    Working,
+    Ready,
+}
+
+impl Lane {
+    fn of(row: &NextRow) -> Self {
+        match row.group() {
+            1 | 2 => Self::Waiting,
+            3 | 4 => Self::Failing,
+            _ if row.reasons.contains(&Reason::ReadyToMerge) => Self::Ready,
+            _ => Self::Working,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Waiting => "WAITING ON YOU",
+            Self::Failing => "YOURS · FAILING",
+            Self::Working => "WORKING",
+            Self::Ready => "READY TO MERGE",
+        }
+    }
+}
+
+/// A line of the queue under its column heads: a lane's head, or row
+/// `k` of the rows shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Lane(Lane, usize),
+    Row(usize),
+}
+
+/// The lane heads and rows in order: a lane with no row shows no head.
+fn places(rows: &[&NextRow]) -> Vec<Place> {
+    let mut out = Vec::with_capacity(rows.len() + 4);
+    let mut lane = None;
+    for (k, r) in rows.iter().enumerate() {
+        let l = Lane::of(r);
+        if lane != Some(l) {
+            let n = rows[k..].iter().take_while(|r| Lane::of(r) == l).count();
+            out.push(Place::Lane(l, n));
+            lane = Some(l);
+        }
+        out.push(Place::Row(k));
+    }
+    out
+}
+
+/// The columns' widths for `cols` cells (NEX-261).
+#[derive(Debug, Clone, Copy)]
+struct Columns {
+    pr: usize,
+    title: usize,
+    why: usize,
+    who: usize,
+    age: usize,
+}
+
+impl Columns {
+    /// The gutter, CI and review glyphs and the gaps take the rest. The
+    /// title gives way first, then who, then the PR's width.
+    fn new(cols: usize, rows: &[&NextRow], now_ms: i64) -> Self {
+        let most = if cols >= WIDE { REF_W } else { REF_NARROW };
+        let pr = rows
+            .iter()
+            .map(|r| {
+                // `short_ref`'s width, without building it for every row.
+                let name = r.pr.pr_ref.full_name.as_str();
+                let repo = name.rsplit('/').next().unwrap_or(name);
+                let digits =
+                    r.pr.pr_ref
+                        .number
+                        .checked_ilog10()
+                        .map_or(1, |d| d as usize + 1);
+                width(repo) + 1 + digits
+            })
+            .max()
+            .unwrap_or(2)
+            .clamp(2, most);
+        let age = rows
+            .iter()
+            .map(|r| width(&age_of(r, now_ms).0))
+            .max()
+            .unwrap_or(0)
+            .max("AGE".len());
+        let (why, who) = if cols >= WIDE {
+            (REASONS_WIDE, WHO_W)
+        } else {
+            (REASONS_W, 0)
+        };
+        let fixed = |pr: usize, who: usize| {
+            // ` ›` gutter, ` C Rᵇ ` glyphs, a gap before each column, and
+            // one free cell at the end.
+            2 + 6 + pr + 2 + 2 + why + if who > 0 { 2 + who } else { 0 } + 2 + age + 1
+        };
+        let mut c = Self {
+            pr,
+            title: cols.saturating_sub(fixed(pr, who)),
+            why,
+            who,
+            age,
+        };
+        if c.title < 12 {
+            c.pr = pr.min(12);
+            c.title = cols.saturating_sub(fixed(c.pr, who));
+        }
+        c
+    }
+}
+
+/// `api-gateway#4812` in `w` cells: the repo's name without its owner,
+/// as the mockup; the whole name is in the link and the filter. A long
+/// name gives way; the number always shows whole, as it tells two PRs
+/// of one repo apart.
+fn short_ref(row: &NextRow, w: usize, ell: &str) -> String {
+    let name = row.pr.pr_ref.full_name.as_str();
+    let repo = name.rsplit('/').next().unwrap_or(name);
+    let number = format!("#{}", row.pr.pr_ref.number);
+    let room = w.saturating_sub(width(&number));
+    if width(repo) <= room {
+        fit(&format!("{repo}{number}"), w, ell)
+    } else {
+        format!("{}{number}", fit(repo, room, ell))
+    }
+}
+
+/// When the PR changed, or how old the merge facts behind its reason
+/// are, and whether that is a warning (founder, 2026-10-01; NEX-126).
+fn age_of(row: &NextRow, now_ms: i64) -> (String, bool) {
+    match row.old_facts(now_ms) {
+        Some(at) => (format!("facts {}", ago(now_ms, at)), true),
+        None => (ago(now_ms, row.pr.updated_at_ms), false),
+    }
+}
 
 pub struct NextView {
     shown: Option<Arc<Shown>>,
@@ -252,6 +408,11 @@ impl NextView {
             .filter(|(_, r)| filter.is_none_or(|f| f.matches(r, now)))
             .map(|(i, _)| i)
             .collect();
+        // The rows in their lanes (NEX-261); core's order within each.
+        let mut passing = std::mem::take(&mut self.passing);
+        let all = self.tab_rows();
+        passing.sort_by_key(|&i| Lane::of(&all[i]));
+        self.passing = passing;
         self.keep(keep);
     }
 
@@ -303,22 +464,39 @@ impl NextView {
             .join(" · ")
     }
 
-    fn row_line(row: &NextRow, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
+    /// One row, as round 3 mockup 2 (NEX-261): the cursor, CI and
+    /// review, the PR, the title with its tags, why it is here, who wrote
+    /// it (wide screens), and its age.
+    fn row_line(row: &NextRow, c: Columns, chosen: bool, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
-        let style = match row.group() {
-            1 | 2 => t.title,
-            3 => t.alert,
-            4 => t.notable,
-            _ => t.good,
+        let ell = t.icons.ellipsis;
+        let dim = |s: Style| {
+            if row.not_seen_since_ms.is_some() {
+                t.muted
+            } else {
+                s
+            }
         };
-        let pr_ref = row.pr.pr_ref.to_string();
-        // A merge reason on old facts says how old they are, instead of
-        // when the PR changed (founder, 2026-10-01; NEX-126).
-        let (age, age_style) = match row.old_facts(ctx.now_ms) {
-            Some(at) => (format!("facts {}", ago(ctx.now_ms, at)), t.warn),
-            None => (ago(ctx.now_ms, row.pr.updated_at_ms), t.muted),
+        let why_style = match Lane::of(row) {
+            Lane::Waiting => t.title,
+            Lane::Failing if row.group() == 3 => t.alert,
+            Lane::Failing => t.notable,
+            Lane::Working => t.muted,
+            Lane::Ready => t.good,
         };
-        let reasons = fit(&Self::reasons(row), REASONS_W, ctx.theme.icons.ellipsis);
+        let details = row.pr.details.as_ref();
+        // No checks on an old head may be expired history: unknown (NEX-75).
+        let (ci, ci_style) = t.ci(details.and_then(|d| match d.ci(ctx.now_ms) {
+            ngt_core::ci::CiNow::Known(state) => Some(state),
+            ngt_core::ci::CiNow::Unknown(_) => None,
+        }));
+        let (rv, rv_style) = t.review(details.map_or(ReviewNow::Unknown, |d| d.review_now()));
+        // NEX-248: GitHub's approved stays; a mark says no person approved.
+        let (by, by_style) = if details.is_some_and(|d| d.approved_by_bots_alone()) {
+            (t.icons.by_bots, t.notable)
+        } else {
+            (" ", Style::new())
+        };
         // The last sync of its search did not see it: its reason may be
         // gone. Dim, with how long ago a sync saw it, as in the list
         // (NEX-91, NEX-140).
@@ -331,42 +509,79 @@ impl NextView {
         if row.new_activity() {
             tag.push_str("[new activity] ");
         }
-        // The tags share the title's room: the age always shows.
-        let fixed = 1 + REASONS_W + 2 + width(&pr_ref) + 2 + 2 + width(&age) + 1;
-        let room = cols.saturating_sub(fixed);
         // `fit` pads to its width: cut the tags only when they do not fit.
-        let tag = if width(&tag) > room {
-            fit(&tag, room, t.icons.ellipsis)
+        let tag = if width(&tag) > c.title {
+            fit(&tag, c.title, ell)
         } else {
             tag
         };
-        let title = fit(
-            &row.pr.title,
-            room.saturating_sub(width(&tag)),
-            t.icons.ellipsis,
-        );
-        let dim = |s: ratatui::style::Style| {
-            if row.not_seen_since_ms.is_some() {
-                t.muted
-            } else {
-                s
-            }
-        };
+        let title = fit(&row.pr.title, c.title.saturating_sub(width(&tag)), ell);
+        let (age, old) = age_of(row, ctx.now_ms);
         // Old facts keep their warning on a dim row.
-        let age_style = if row.old_facts(ctx.now_ms).is_some() {
-            age_style
-        } else {
-            dim(age_style)
-        };
-        Line::from(vec![
+        let age_style = if old { t.warn } else { dim(t.muted) };
+        let cursor = if chosen { t.icons.cursor } else { " " };
+        let mut spans = vec![
+            Span::styled(format!(" {cursor}"), t.accent),
             Span::raw(" "),
-            Span::styled(format!("{reasons:<REASONS_W$}"), dim(style)),
-            Span::raw("  "),
-            Span::styled(pr_ref, dim(t.title)),
+            Span::styled(ci, dim(ci_style)),
+            Span::raw(" "),
+            Span::styled(rv, dim(rv_style)),
+            Span::styled(by, dim(by_style)),
+            Span::raw(" "),
+            Span::styled(short_ref(row, c.pr, ell), dim(t.muted)),
             Span::raw("  "),
             Span::styled(tag, dim(t.title)),
-            Span::styled(title, dim(ratatui::style::Style::default())),
-            Span::styled(format!("  {age}"), age_style),
+            Span::styled(title, dim(Style::default())),
+            Span::raw("  "),
+            Span::styled(fit(&Self::reasons(row), c.why, ell), dim(why_style)),
+        ];
+        if c.who > 0 {
+            let (who, style) = match (&row.pr.author_login, row.pr.author_kind) {
+                (None, _) => (
+                    "(unknown)".to_owned(),
+                    t.faint.add_modifier(Modifier::ITALIC),
+                ),
+                (Some(a), AuthorKind::Bot) => {
+                    (format!("({a})"), t.faint.add_modifier(Modifier::ITALIC))
+                }
+                (Some(a), _) => (a.clone(), t.muted),
+            };
+            spans.push(Span::raw("  "));
+            spans.push(Span::styled(fit(&clean(&who), c.who, ell), dim(style)));
+        }
+        spans.push(Span::styled(format!("  {age:>w$}", w = c.age), age_style));
+        Line::from(spans)
+    }
+
+    /// The column heads, faint, over the rows' columns.
+    fn heads(c: Columns, t: &crate::theme::Theme) -> Line<'static> {
+        // `fit` cuts a head to its column, so the heads stay over their
+        // columns on a narrow screen.
+        let ell = t.icons.ellipsis;
+        let mut text = format!(
+            "{:8}{}  {}  {}",
+            "",
+            fit("PR", c.pr, ell),
+            fit("TITLE", c.title, ell),
+            fit("WHY IT IS HERE", c.why, ell),
+        );
+        if c.who > 0 {
+            text.push_str(&format!("  {}", fit("WHO", c.who, ell)));
+        }
+        text.push_str(&format!("  {:>w$}", "AGE", w = c.age));
+        Line::styled(text, t.faint)
+    }
+
+    /// A lane's head: its name faint, its count (NEX-261).
+    fn lane_line(lane: Lane, n: usize, t: &crate::theme::Theme) -> Line<'static> {
+        let count = if lane == Lane::Waiting {
+            t.accent
+        } else {
+            t.muted
+        };
+        Line::from(vec![
+            Span::styled(format!("  {}", lane.name()), t.faint),
+            Span::styled(format!("  {n}"), count),
         ])
     }
 
@@ -754,38 +969,51 @@ impl Component for NextView {
             frame.render_widget(Line::styled(text, t.muted), body);
             return;
         }
+        let c = Columns::new(cols, &rows, ctx.now_ms);
+        let [heads, body] =
+            Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
+        frame.render_widget(Self::heads(c, t), heads);
+        let places = places(&rows);
         let height = usize::from(body.height).max(1);
         self.page.set(height.saturating_sub(1).max(1));
-        let mut top = self.top.get();
-        if self.sel < top {
-            top = self.sel;
-        } else if self.sel >= top + height {
-            top = self.sel + 1 - height;
+        let at = places
+            .iter()
+            .position(|p| *p == Place::Row(self.sel))
+            .unwrap_or(0);
+        let mut top = self.top.get().min(places.len().saturating_sub(1));
+        // The chosen row's lane head shows when the row is the lane's first.
+        let first = if at > 0 && height > 1 && matches!(places[at - 1], Place::Lane(..)) {
+            at - 1
+        } else {
+            at
+        };
+        if first < top {
+            top = first;
+        } else if at >= top + height {
+            top = at + 1 - height;
         }
         self.top.set(top);
-        let lines: Vec<Line> = rows
-            .iter()
+        let shown = places.iter().skip(top).take(height);
+        let lines: Vec<Line> = shown
+            .clone()
             .enumerate()
-            .skip(top)
-            .take(height)
-            .map(|(i, r)| {
-                let line = Self::row_line(r, cols, ctx);
-                if i == self.sel {
-                    ctx.select_row(body, i - top);
-                    line.style(t.selected)
-                } else {
-                    line
+            .map(|(y, p)| match *p {
+                Place::Lane(lane, n) => Self::lane_line(lane, n, t),
+                Place::Row(k) => {
+                    let chosen = k == self.sel;
+                    if chosen {
+                        ctx.select_row(body, y);
+                    }
+                    let line = Self::row_line(rows[k], c, chosen, ctx);
+                    if chosen { line.style(t.selected) } else { line }
                 }
             })
             .collect();
         frame.render_widget(Paragraph::new(lines), body);
         // Each row's ref links to its PR (NEX-84).
-        for (r, y) in rows
-            .iter()
-            .skip(top)
-            .take(height)
-            .zip(body.y..body.bottom())
-        {
+        for (p, y) in shown.zip(body.y..body.bottom()) {
+            let Place::Row(k) = *p else { continue };
+            let r = rows[k];
             ctx.link(
                 Rect {
                     y,

@@ -10392,6 +10392,42 @@ mod next_view {
         h
     }
 
+    /// NEX-261: the rows in lanes by what they ask of you, in the
+    /// mockup's order, whatever core's order; each lane's head counts its
+    /// rows, and a lane with none folds. `j` moves over the heads, and
+    /// the cursor's row is always the PR that Enter opens.
+    #[test]
+    fn the_queue_shows_lanes() {
+        let mut s = shown();
+        // Ready before the merge queue, and no review asked.
+        s.queue.rows.swap(4, 5);
+        s.queue.rows.drain(..2);
+        let mut h = opened(IconSet::Unicode);
+        answered(&mut h, s, false, None);
+        let screen = h.screen(80, 24);
+        let lanes: Vec<&str> = screen
+            .lines()
+            .map(|l| l.trim_matches('"').trim())
+            .filter(|l| l.chars().next().is_some_and(char::is_uppercase) && !l.starts_with("PR "))
+            .collect();
+        assert_eq!(
+            lanes,
+            ["YOURS · FAILING  2", "WORKING  1", "READY TO MERGE  1"],
+            "{screen}"
+        );
+        // The third row is the merge queue's, under WORKING.
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        let screen = h.screen(80, 24);
+        let chosen = screen.lines().find(|l| l.contains('›')).expect("a cursor");
+        assert!(chosen.contains("in merge queue #2"), "{screen}");
+        // A long repo name gives way; the number shows whole.
+        assert!(chosen.contains("⋯#311"), "{screen}");
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        assert_eq!(h.opened_id(), Some(queue()[3].id.clone()), "{screen}");
+    }
+
     #[test]
     fn next_80x24() {
         insta::assert_snapshot!(with_queue(IconSet::Unicode).screen(80, 24));
@@ -10499,8 +10535,9 @@ mod next_view {
         let (x, y) = find("[not seen 3h]");
         let dim = style((x, y));
         assert_ne!(dim, warn);
-        // Every text cell of the row is dim, its reasons too.
-        for x in 1..140u16 {
+        // Every text cell of the row is dim, its reasons too; the cursor
+        // (cell 1) keeps its tone (NEX-261).
+        for x in 2..140u16 {
             if buf[(x, y)].symbol() != " " {
                 assert_eq!(buf[(x, y)].style(), dim, "cell {x} of the row");
             }

@@ -391,6 +391,10 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- `:next` shows its PRs in lanes by what they ask of you (NEX-261):
+  waiting on you, yours failing, working, ready to merge, each with
+  its count; an empty lane folds. Rows show CI and review glyphs, and
+  who wrote the PR on wide screens, under column heads.
 - The diff's heads read as words (NEX-258): a hunk says `lines 82-86`,
   `removed lines 3-9` or `new file · 12 lines`, its place (`hunk 2/5`)
   and its section, after the skipped lines (`⋯ 81 unchanged lines`).
