@@ -8902,6 +8902,9 @@ async fn a_read_whose_caller_left_never_runs_but_a_write_does() {
     slow.await.unwrap();
     assert_eq!(newest.await.unwrap(), 0);
     assert_eq!(ran.load(Ordering::SeqCst), 1, "reads that ran");
+    // The writer thread runs calls in order (ADR 0029): once a later one
+    // is done, the one whose caller left has run too (NEX-249).
+    cache.call(|_| Ok(())).await.unwrap();
     assert_eq!(
         wrote.load(Ordering::SeqCst),
         1,
