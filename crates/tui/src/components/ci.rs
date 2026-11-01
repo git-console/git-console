@@ -99,6 +99,15 @@ const KEYS: &[Entry] = &[
         short: "re-run",
     },
     crate::keys::COPY,
+    // NEX-271 (founder 2026-11-01): into the PR itself.
+    Entry {
+        keys: &[Key::char('p')],
+        hint: "p",
+        label: "the PR",
+        priority: 3,
+        group: Group::GoTo,
+        short: "PR",
+    },
 ];
 
 const MOVE: usize = 0;
@@ -108,6 +117,7 @@ const ENDS: usize = 3;
 const SYNC: usize = 4;
 const BROWSE: usize = 5;
 const RERUN: usize = 6;
+const PR: usize = 8;
 
 /// A row: a group's title, or a check (its index in `checks`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -491,6 +501,7 @@ impl Component for CiView {
     fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
         let page = self.page.get().max(1);
         match (index, key.code) {
+            (PR, _) => return Action::Open(Box::new(self.pr.clone())),
             (MOVE, KeyCode::Char('k') | KeyCode::Up) => {
                 self.select(self.sel.saturating_sub(1), false);
             }

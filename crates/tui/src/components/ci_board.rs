@@ -129,6 +129,15 @@ const KEYS: &[Entry] = &[
         short: "values",
     },
     crate::keys::COPY,
+    // NEX-271 (founder 2026-11-01): into the PR itself.
+    Entry {
+        keys: &[Key::char('p')],
+        hint: "p",
+        label: "the PR",
+        priority: 3,
+        group: Group::GoTo,
+        short: "PR",
+    },
 ];
 
 const MOVE: usize = 0;
@@ -140,6 +149,7 @@ const BROWSE: usize = 5;
 const FILTER: usize = 6;
 const CLEAR: usize = 7;
 const FACETS: usize = 8;
+const PR: usize = 10;
 
 /// Checks shown under one PR; the rest are counted.
 const CHECKS_SHOWN: usize = 5;
@@ -818,6 +828,7 @@ impl Component for CiBoardView {
         match index {
             READ | FILTER | FACETS => true,
             CLEAR => self.query.is_some(),
+            PR => self.chosen_pr().is_some(),
             _ => self.chosen().is_some(),
         }
     }
@@ -898,6 +909,11 @@ impl Component for CiBoardView {
             (ENDS, _) => self.select(usize::MAX, false),
             (PAGE, KeyCode::PageUp) => self.select(self.page_from(false), false),
             (PAGE, _) => self.select(self.page_from(true), true),
+            (PR, _) => {
+                return self
+                    .chosen_pr()
+                    .map_or(Action::Consumed, |pr| Action::Open(Box::new(pr.clone())));
+            }
             (OPEN, _) => {
                 let Some(row) = self.chosen() else {
                     return Action::Consumed;

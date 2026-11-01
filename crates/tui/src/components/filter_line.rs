@@ -48,6 +48,10 @@ pub struct FilterLine<R: ?Sized> {
     editing: bool,
     /// The value completion's chosen row (NEX-179).
     completer: Completer,
+    /// The applied text when `/` reopened the input: Esc puts it back
+    /// and leaves the input, and only a second Esc clears the filter
+    /// (NEX-271, founder 2026-11-01). `None` for a new filter.
+    before_edit: Option<String>,
 }
 
 /// Add or remove a facet in the same input that `/` edits.
@@ -80,6 +84,7 @@ impl<R: Fields + ?Sized> FilterLine<R> {
             applied: Query::default(),
             editing: true,
             completer: Completer::default(),
+            before_edit: None,
         }
     }
 
@@ -95,14 +100,19 @@ impl<R: Fields + ?Sized> FilterLine<R> {
         self.editing
     }
 
-    /// `/` again: the keys go back to the input.
+    /// `/` again: the keys go back to the input, and the filter as it is
+    /// applied now is kept for Esc.
     pub fn edit(&mut self) {
+        if !self.editing && !self.input.value().is_empty() {
+            self.before_edit = Some(self.input.value().to_owned());
+        }
         self.editing = true;
     }
 
     /// The list takes the keys again; the filter stays.
     pub fn stop_editing(&mut self) {
         self.editing = false;
+        self.before_edit = None;
     }
 
     /// Replace the text (a facet chosen, NEX-159). `true` when the applied
@@ -198,7 +208,16 @@ impl<R: Fields + ?Sized> FilterLine<R> {
                 }
                 Step::Kept
             }
-            Outcome::Cancel => Step::Cleared,
+            // Esc while refining: the filter as it was, and the list takes
+            // the keys again.
+            Outcome::Cancel => match self.before_edit.take() {
+                Some(text) => {
+                    let changed = self.set_text(&text);
+                    self.stop_editing();
+                    if changed { Step::Changed } else { Step::Kept }
+                }
+                None => Step::Cleared,
+            },
             Outcome::Other => match key.code {
                 KeyCode::Up | KeyCode::Down => Step::Move(key.code),
                 _ => Step::Kept,

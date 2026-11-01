@@ -397,6 +397,11 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- Navigation (NEX-271, founder decisions): Esc while you refine an
+  applied `/` filter puts it back, and a second Esc clears it; Enter in
+  a PR with no review thread opens the diff; `p` opens the PR from the
+  `:ci` board and from its checks, and goes back to the PR's view when
+  the checks were opened from it.
 - The diff's overview rail marks a stretch with nothing in it `⋅`, not
   `·`, which some terminals draw two cells wide (NEX-258).
 - The PR view shows each reviewer's latest opinion as a glyph under

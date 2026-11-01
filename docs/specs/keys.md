@@ -109,6 +109,7 @@ each one.
 | Tab, `1`-`5` | landed | quick filter: All, Red, Reverts, Direct, Bots (with the `/` filter on top) |
 | `O` | list | overlap |
 | `p` | list | show or hide the preview beside the list (from 120x30); kept per account |
+| `p` | `:ci`, checks | the PR view of the chosen PR; from checks opened in that PR's view, back to it (NEX-271) |
 | `J` `K` | list | scroll the preview |
 | `r` | list, PR, diff, checks, activity, landed, `:next`, log | sync |
 | `r` | x-ray | reads the tree and the PR's detail from GitHub |
@@ -138,11 +139,12 @@ each one.
 | `y` | doctor | copy the report |
 | `z` | diff | show or fold generated files |
 | `z` `Z` | `:next` | snooze or wake; the other tab |
-| `/` | list, activity, landed, `:next`, `:ci` | filter |
+| `/` | list, activity, landed, `:next`, `:ci` | filter; on an applied filter, `/` edits it and Esc puts it back, a second Esc clears it (NEX-271) |
 | `/` | search | change the search |
 | Tab, `1`-`9` | list, `:next` | section, tab |
 | Enter | list filter input | finish a valid filter; keep an invalid query open for correction |
 | Enter | most views | open the chosen item |
+| Enter | PR | the diff at the chosen thread's line; with no thread, the diff (NEX-271) |
 
 The x-ray's `c` picker takes `j` `k` to move, Enter to compare and
 `esc` or `q` to close (NEX-233).

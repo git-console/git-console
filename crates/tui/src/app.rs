@@ -2048,6 +2048,18 @@ impl App {
                     self.stack.push(view);
                 }
             }
+            // The view under this one is that PR's (its checks, opened
+            // from it): back to it, not a second one (NEX-271).
+            Action::Open(pr)
+                if self.stack.len() >= 2
+                    && self.stack[self.stack.len() - 2].name()
+                        == crate::components::pr_detail::NAME
+                    && self.stack[self.stack.len() - 2]
+                        .chosen_pr()
+                        .is_some_and(|p| p.id == pr.id) =>
+            {
+                self.pop_to(self.stack.len() - 1, None);
+            }
             Action::Open(pr) => {
                 self.forward.clear();
                 let id = pr.id.clone();

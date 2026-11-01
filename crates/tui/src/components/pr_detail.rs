@@ -152,7 +152,7 @@ const KEYS: &[Entry] = &[
     Entry {
         keys: &[Key::plain(KeyCode::Enter)],
         hint: "enter",
-        label: "diff at the thread's line",
+        label: "diff, at the chosen thread's line",
         priority: HELP_ONLY,
         group: Group::Navigate,
         short: "diff",
@@ -1669,9 +1669,11 @@ impl PrDetailView {
     }
 
     /// The diff at the chosen thread's line (NEX-161).
+    /// Enter: the diff at the chosen thread's line; with no thread, the
+    /// diff from its top, as `d` (NEX-271, founder 2026-11-01).
     fn diff_at_thread(&self) -> Action {
         let Some(th) = self.threads().get(self.thread).copied() else {
-            return Action::None;
+            return Action::Push(Box::new(self.diff()));
         };
         let right = th.diff_side.as_deref() != Some("LEFT");
         Action::Push(Box::new(self.diff().at_line(&th.path, right, th.line)))
@@ -2236,7 +2238,9 @@ impl Component for PrDetailView {
                 open > 1 || (open == 1 && self.thread >= open)
             }
             ANY_THREAD => threads > 1,
-            OUTLINE | GOTO => threads > 0,
+            OUTLINE => threads > 0,
+            // With no thread, Enter opens the diff, as `d` (NEX-271).
+            GOTO => true,
             FULL => {
                 self.doc.as_ref().is_some_and(|d| !d.lines.is_empty())
                     || self

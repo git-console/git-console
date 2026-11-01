@@ -3477,6 +3477,50 @@ fn back_and_forward_restore_where_the_user_was() {
     assert_eq!(h.opened_id(), Some(id), "the same PR is selected");
 }
 
+/// NEX-271 (founder 2026-11-01): Enter in a PR with no review thread
+/// opens the diff, as `d`; before, it did nothing.
+#[test]
+fn enter_in_a_pr_without_threads_opens_the_diff() {
+    let mut view = with_detail(MIN);
+    view.detail.as_mut().unwrap().threads.clear();
+    let mut h = opened_with(view);
+    let _ = commands_of(&mut h);
+    h.press(KeyCode::Enter);
+    assert_eq!(h.app.depth(), 3, "the diff is open");
+    assert!(
+        commands_of(&mut h)
+            .iter()
+            .any(|c| matches!(c, Command::OpenDiff(_))),
+        "it asks for the diff"
+    );
+}
+
+/// NEX-271 (founder 2026-11-01): `p` opens the PR from the `:ci` board
+/// and from its checks. From checks opened in that PR's view, `p` goes
+/// back to it: no second view of one PR.
+#[test]
+fn p_opens_the_pr_from_the_ci_board_and_its_checks() {
+    let mut h = ci_board::shown(IconSet::Unicode);
+    let depth = h.app.depth();
+    let _ = commands_of(&mut h);
+    h.press(KeyCode::Char('p'));
+    assert_eq!(h.app.depth(), depth + 1);
+    assert!(h.opened_id().is_some(), "the board opens the chosen PR");
+
+    // The list's PR, then its checks, then `p`.
+    let mut h = opened();
+    h.press(KeyCode::Char('C'));
+    assert_eq!(h.app.depth(), 3);
+    h.press(KeyCode::Char('p'));
+    assert_eq!(h.app.depth(), 2, "back to the PR's own view");
+    // Checks opened from the list: `p` opens the PR.
+    let mut h = ci_view::shown(IconSet::Unicode);
+    let _ = commands_of(&mut h);
+    h.press(KeyCode::Char('p'));
+    assert_eq!(h.app.depth(), 3);
+    assert_eq!(h.opened_id(), Some(queue()[0].id.clone()));
+}
+
 /// `-` toggles the last two views; `]` with nothing ahead does nothing;
 /// opening another PR drops what `]` would have shown.
 #[test]
@@ -13938,6 +13982,58 @@ mod merge_writes {
 /// is in neither a term nor its negation.
 mod feed_filters {
     use super::*;
+
+    /// NEX-271 (founder 2026-11-01): `/` on an applied filter, a change,
+    /// then Esc puts the applied filter back and leaves the input; a
+    /// second Esc clears the filter. A new filter's Esc clears it.
+    #[test]
+    fn esc_while_refining_puts_the_filter_back() {
+        type Open = fn(IconSet) -> Harness;
+        fn list(icons: IconSet) -> Harness {
+            Harness::new(icons).with(normal())
+        }
+        for (name, open) in [
+            ("list", list as Open),
+            ("activity", super::activity_view::opened as Open),
+            ("landed", super::landed_view::opened as Open),
+            ("next", super::next_view::with_queue as Open),
+            ("ci_board", super::ci_board::shown as Open),
+        ] {
+            // The view below the large header, whose hints can change order.
+            let body = |h: &Harness| -> String {
+                let screen = h.screen(200, 50);
+                let lines: Vec<&str> = screen.lines().collect();
+                let head = lines
+                    .iter()
+                    .position(|l| l.contains("CONTEXT"))
+                    .unwrap_or(0);
+                let end = head
+                    + lines[head..]
+                        .iter()
+                        .position(|l| l.trim_matches(['"', ' ']).is_empty())
+                        .unwrap_or(0);
+                lines[end..].join("\n")
+            };
+            let mut h = open(IconSet::Unicode);
+            h.press(KeyCode::Char('/'));
+            h.app.handle_paste("repo:org");
+            h.press(KeyCode::Enter);
+            let applied = body(&h);
+            h.press(KeyCode::Char('/'));
+            h.app.handle_paste("zzz");
+            assert!(h.screen(200, 50).contains("repo:orgzzz"), "{name}");
+            h.press(KeyCode::Esc);
+            assert_eq!(body(&h), applied, "{name}: the filter as it was");
+            h.press(KeyCode::Esc);
+            let cleared = h.screen(200, 50);
+            assert!(!cleared.contains("repo:org"), "{name}: {cleared}");
+            // A new filter: Esc clears it at once.
+            h.press(KeyCode::Char('/'));
+            h.app.handle_paste("repo:org");
+            h.press(KeyCode::Esc);
+            assert!(!h.screen(200, 50).contains("repo:org"), "{name}");
+        }
+    }
 
     #[test]
     fn an_invalid_filter_stays_open_after_enter() {
