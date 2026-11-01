@@ -14,8 +14,8 @@ ccccc
  org/api-gateway#4812 · 1 file · +3 −2 · on 3f7d57f · split (auto)
 .................................gg.rr
 ─ M pkg/browse.go  +3 −2 · file 1/1 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-       ⋯ 6 unchanged lines · import (
-.............................cccccccc
+..y..............ggggrrr
+       ⋯ 6 unchanged lines · lines 7-15 · import (
   7                                                                                                │  7
   8   // NewCmdBrowse shows the extension browser.                                                 │  8   // NewCmdBrowse shows the extension browser.
 ......KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK........................................................KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK

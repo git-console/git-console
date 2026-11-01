@@ -387,6 +387,11 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- The diff's heads read as words (NEX-258): a hunk says `lines 82-86`,
+  `removed lines 3-9` or `new file · 12 lines`, its place (`hunk 2/5`)
+  and its section, after the skipped lines (`⋯ 81 unchanged lines`).
+  A file's header shows its status letter, `+N` and `−N` in their
+  tones, and the rest muted.
 - The `?` help groups each view's keys by purpose and flows into up to
   three columns when the terminal is wide and tall enough, so every key
   shows at once; Esc

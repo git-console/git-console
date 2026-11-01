@@ -7,6 +7,7 @@ ccccc
  org/api-gateway#4812 · v2..v3 · own change +6 −1 (was +2 −1) · + new, - dropped · aaaaaaa..ccccccc
 ............................................gg.rr
 ─ M src/session.rs  +6 −1 (was +2 −1) · file 1/1 ───────────────────────────────────────────────────
+..y
  @@ 0 lines kept in both changes @@
 ccccccccccccccccccccccccccccccccccc
   7  8        id: u64,

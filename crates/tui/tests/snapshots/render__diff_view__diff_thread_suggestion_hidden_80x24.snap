@@ -23,6 +23,6 @@ expression: screen
 " 85 86           if token.expired() {                                           "
 "         \ No newline at end of file                                            "
 "─ R docs/session.md › docs/SESSION.md  +1 −0 · file 2/5 ────────────────────────"
-" @@ -1,2 +1,3 @@                                                                "
+"       lines 1-3                                                                "
 "  1  1   # Sessions                                                             "
 " j/k scroll · : command · ]/[ hunks · esc back · q quit · ? all keys            "

@@ -12,7 +12,7 @@ expression: "lines_shown(IconSet::Unicode, lines_of(old_session())).screen(200, 
 "                                                                                                                                                                                                        "
 " org/api-gateway#4812 · v2..after v2 · +3 −2 · aaaaaaa..ccccccc · same base · split (auto)                                                                                                              "
 "─ M src/session.rs  +3 −2 · file 1/1 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────"
-" @@ -1,16 +1,17 @@                                                                                                                                                                                      "
+"       lines 1-17                                                                                                                                                                                       "
 "  1   use std::time::Duration;                                                                     │  1   use std::time::Duration;                                                                      "
 "  2                                                                                                │  2                                                                                                 "
 "  3   /// How long a session waits.                                                                │  3   /// How long a session waits.                                                                 "

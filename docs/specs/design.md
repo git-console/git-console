@@ -29,7 +29,7 @@ contract where the two differ; the table says where.
 | `round2.html` | 2 Live change indication | NEX-255 | built in the PR list and landed: marks, tints and fades, the "N updated" chip, rows that keep their place |
 | `round2.html` | 3 Command palette | NEX-257 | built: the box with the line on top, this view's actions with their keys, go to, recent PRs, commands, recent lines, ranking, Enter presses the key, `#123` from the cache, `@repo` filters the list, the merge key's verdict beside it |
 | `round2.html` | 4 Preview pane | NEX-254 | built; below 120x30 `p` is not offered, so no hint says why |
-| `round2.html` | 5 Diff: files, seen marks, overview rail | NEX-258 | planned |
+| `round2.html` | 5 Diff: files, seen marks, overview rail | NEX-258 | part 1 (heads) |
 | `round3.html` | 1 Built-in themes, dark and light | NEX-256 | built: the palettes, `[ui] theme`, `[ui] transparent` and the `:theme` picker. The founder chose from `themes.html` (real frames in each palette; switches for theme, variant, background, contrast and the picker's place) |
 | `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | planned |
 | `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write and the wait label; the badge pulse, count marks and the OS motion setting are NEX-268 |
@@ -274,6 +274,16 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   in faint capitals; an action's key at the box's right edge, so the
   palette teaches the keys; the chosen row has the cursor glyph on the
   selection. A help the row cuts shows whole under a rule.
+- The diff (NEX-258, part 1, from round 2 mockup 5): a file's header is
+  a faint rule, the status letter in its tone (`A` good, `D` alert, `M`
+  warn, `R` notable; the letter says it without colour), the path as
+  the title, `+N` and `−N` in their tones, then threads, generated,
+  viewed and `file i/n` muted. A hunk's head says where it is in words,
+  not as `@@ -a,b +c,d @@`: `lines 82-86` on the new side, `removed
+  lines 3-9`, `new file · 12 lines`, then `hunk 2/5` when the file has
+  more than one, then the section (`impl Session {`) muted.
+  The lines it skips come first, muted: `⋯ 81 unchanged lines`. A head
+  that does not parse shows as is.
 
 ## Change and motion
 

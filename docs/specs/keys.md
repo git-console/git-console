@@ -127,6 +127,7 @@ each one.
 | `t` | log | times |
 | `T` | PR | tree: commits, files, threads |
 | `T` | diff, x-ray | path: the file on top (diff), or the file or thread's file under the cursor (x-ray): open PRs, merges, owners, files that change with it |
+| `{` `}` | diff | previous, next file |
 | `{` `}` | path | previous, next section |
 | `u` | diff | next unviewed file |
 | `v` | PR, diff | approve |

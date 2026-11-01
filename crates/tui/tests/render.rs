@@ -5327,6 +5327,71 @@ mod diff_view {
         insta::assert_snapshot!(painted(&h, 200, 50));
     }
 
+    /// NEX-258: a hunk's head says where it is in words. "new file" and
+    /// "removed file" follow GitHub's status, never `-0,0` alone: an
+    /// empty file that gets lines is no new file.
+    #[test]
+    fn hunk_heads_say_where_they_are() {
+        let d = PrDiff {
+            files: vec![
+                file(
+                    "src/empty.rs",
+                    "modified",
+                    2,
+                    0,
+                    Some("@@ -0,0 +1,2 @@\n+a\n+b"),
+                ),
+                file(
+                    "src/two.rs",
+                    "modified",
+                    1,
+                    2,
+                    Some("@@ -1,2 +1 @@ fn a() {\n x\n-y\n@@ -10,3 +9,3 @@\n p\n-q\n+r\n s"),
+                ),
+                file(
+                    "src/cut.rs",
+                    "modified",
+                    0,
+                    2,
+                    Some("@@ -4,2 +3,0 @@\n-a\n-b"),
+                ),
+                file(
+                    "src/old.rs",
+                    "removed",
+                    0,
+                    2,
+                    Some("@@ -1,2 +0,0 @@\n-a\n-b"),
+                ),
+                file("src/new.rs", "added", 1, 0, Some("@@ -0,0 +1 @@\n+a")),
+            ],
+            files_total: 5,
+            ..sample()
+        };
+        let h = open_with(IconSet::Unicode, false, d);
+        let screen = h.screen(100, 40);
+        let heads: Vec<&str> = screen
+            .lines()
+            .map(|l| l.trim_matches('"').trim())
+            .filter(|l| {
+                ["line", "new file", "removed", "⋯"]
+                    .iter()
+                    .any(|w| l.starts_with(w))
+            })
+            .collect();
+        assert_eq!(
+            heads,
+            [
+                "lines 1-2",
+                "line 1 · hunk 1/2 · fn a() {",
+                "⋯ 7 unchanged lines · lines 9-11 · hunk 2/2",
+                "⋯ 3 unchanged lines · removed lines 4-5",
+                "removed file · 2 lines",
+                "new file · 1 line",
+            ],
+            "{screen}"
+        );
+    }
+
     /// NEX-206: `e` shows the lines above the hunk, from the file's text
     /// at the head, with syntax colour; the gap row after the last hunk
     /// says how many lines follow.

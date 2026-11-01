@@ -14,7 +14,8 @@ ccccc
  org/api-gateway#4812 · 1 file · +3 −2 · on 3f7d57f · split (auto)
 .................................gg.rr
 ─ M src/block.rs  +3 −2 · file 1/1 ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-       ⋯ 4 unchanged lines
+..y.............ggggrrr
+       ⋯ 4 unchanged lines · lines 5-20
   5      and a title. */                                                                           │  5      and a title. */
 ......KKKKKKKKKKKKKKKKKK..................................................................................KKKKKKKKKKKKKKKKKK
   6   impl Widget for Block<'_> {                                                                  │  6   impl Widget for Block<'_> {

@@ -611,6 +611,9 @@ pub struct DiffView {
     /// row, and each file's tail.
     gaps: Vec<Gap>,
     hunk_gap: HashMap<usize, usize>,
+    /// Each hunk row's place in its file, the file's hunk count and the
+    /// file, for "hunk 2/5" and "new file" (NEX-258).
+    hunk_place: HashMap<usize, (usize, usize, usize)>,
     tails: HashMap<usize, usize>,
     /// Files' text at the diff's head, by path: read once.
     texts: HashMap<String, Arc<FileText>>,
@@ -680,6 +683,7 @@ impl DiffView {
             goal: None,
             gaps: Vec::new(),
             hunk_gap: HashMap::new(),
+            hunk_place: HashMap::new(),
             tails: HashMap::new(),
             texts: HashMap::new(),
             opened: HashMap::new(),
@@ -813,6 +817,7 @@ impl DiffView {
             self.reading = None;
         }
         self.gaps = find_gaps(&diff);
+        self.hunk_place = hunk_places(&diff);
         self.hunk_gap.clear();
         self.tails.clear();
         for (g, gap) in self.gaps.iter().enumerate() {
@@ -2097,41 +2102,91 @@ impl DiffView {
             Row::Note(text) => Line::styled(format!("   {}", clean(text)), t.muted),
             Row::Hunk(h) => match self.hunk_gap.get(&at) {
                 Some(&g) => self.gap_line(g, ctx, num_w),
-                None => Line::styled(format!(" {}", clean(h)), t.hunk),
+                None => self.hunk_head(at, h, Vec::new(), ctx, num_w),
             },
             Row::Line(_) => self.line_row(&self.drawn(at), 0, ctx, num_w, cols, starts),
         }
     }
 
-    /// The row before a hunk (NEX-206): how many unchanged lines are
-    /// hidden above it, and GitHub's section. Once every line shows (or
-    /// none come before it), the section alone; `@@` when there is none.
-    /// The tail's row says how many lines follow the last hunk.
+    /// The row before a hunk (NEX-206, NEX-258): how many unchanged lines
+    /// are hidden above it, then the hunk's head. The tail's row says how
+    /// many lines follow the last hunk.
     fn gap_line(&self, g: usize, ctx: &Ctx<'_>, num_w: usize) -> Line<'static> {
         let t = ctx.theme;
         let gap = &self.gaps[g];
-        let indent = " ".repeat(text_indent(num_w).saturating_sub(2));
-        let mut spans = vec![Span::raw(indent)];
-        match self.hidden(g) {
-            Some(n) if n > 0 => {
-                let lines = if n == 1 { "line" } else { "lines" };
-                spans.push(Span::styled(
-                    format!("{} {n} unchanged {lines}", t.icons.ellipsis),
-                    t.muted,
-                ));
-                if !gap.section.is_empty() {
-                    spans.push(Span::styled(" · ", t.muted));
-                }
-            }
-            // Nothing to say: the hunk's own line, as before.
-            _ if gap.section.is_empty() => {
-                if let Some(Row::Hunk(h)) = gap.hunk.and_then(|r| self.row_at(r)) {
-                    return Line::styled(format!(" {}", clean(h)), t.hunk);
-                }
-            }
-            _ => {}
+        let mut lead = Vec::new();
+        if let Some(n) = self.hidden(g).filter(|n| *n > 0) {
+            let lines = if n == 1 { "line" } else { "lines" };
+            lead.push(Span::styled(
+                format!("{} {n} unchanged {lines}", t.icons.ellipsis),
+                t.muted,
+            ));
         }
-        spans.push(Span::styled(gap.section.clone(), t.hunk));
+        match gap.hunk.and_then(|r| self.row_at(r).map(|row| (r, row))) {
+            Some((r, Row::Hunk(h))) => self.hunk_head(r, h, lead, ctx, num_w),
+            // The tail: only what is hidden after the last hunk.
+            _ => {
+                let indent = " ".repeat(text_indent(num_w).saturating_sub(2));
+                let mut spans = vec![Span::raw(indent)];
+                spans.extend(lead);
+                Line::from(spans)
+            }
+        }
+    }
+
+    /// A hunk's head (NEX-258), never a raw `@@`: `lines 82–86 · hunk
+    /// 1/2` in the faint tone, then GitHub's section (the function) in
+    /// the hunk tone. `lead` (what is hidden above) comes first. A hunk
+    /// that only removes names its old lines. A head that does not parse
+    /// shows as the host sent it.
+    fn hunk_head(
+        &self,
+        r: usize,
+        h: &str,
+        lead: Vec<Span<'static>>,
+        ctx: &Ctx<'_>,
+        num_w: usize,
+    ) -> Line<'static> {
+        let t = ctx.theme;
+        let Some(span) = HunkSpan::of(h) else {
+            return Line::styled(format!(" {}", clean(h)), t.hunk);
+        };
+        let indent = " ".repeat(text_indent(num_w).saturating_sub(2));
+        let range = |what: &str, first: u32, len: u32| match len {
+            1 => format!("{what}line {first}"),
+            _ => format!("{what}lines {first}-{}", first + len.saturating_sub(1)),
+        };
+        let count = |n: u32| format!("{n} {}", if n == 1 { "line" } else { "lines" });
+        let place = self.hunk_place.get(&r).copied();
+        // "new file" only for a file GitHub calls added: an empty file
+        // that gets lines also has `-0,0`.
+        let status = place
+            .and_then(|(_, _, i)| self.files().get(i))
+            .map(|f| &f.status);
+        let mut words = match status {
+            Some(FileStatus::Added) if span.old_len == 0 => {
+                format!("new file · {}", count(span.new_len))
+            }
+            Some(FileStatus::Removed) if span.new_len == 0 => {
+                format!("removed file · {}", count(span.old_len))
+            }
+            _ if span.new_len > 0 => range("", span.new_start, span.new_len),
+            _ => range("removed ", span.old_start, span.old_len.max(1)),
+        };
+        if let Some((k, of, _)) = place.filter(|(_, of, _)| *of > 1) {
+            words.push_str(&format!(" · hunk {}/{of}", k + 1));
+        }
+        let mut spans = vec![Span::raw(indent)];
+        if !lead.is_empty() {
+            spans.extend(lead);
+            spans.push(Span::styled(" · ", t.faint));
+        }
+        spans.push(Span::styled(words, t.faint));
+        let section = clean(&span.section);
+        if !section.is_empty() {
+            spans.push(Span::styled(" · ", t.faint));
+            spans.push(Span::styled(section, t.muted));
+        }
         Line::from(spans)
     }
 
@@ -2608,17 +2663,25 @@ impl DiffView {
         };
         // A versions diff with no lines has no counts (NEX-233): a binary
         // or too large file is not "+0 −0". After a rebase: the PR's own
-        // change at each version, when it could be read (NEX-247).
-        let counts = match self.compared {
-            Some(Kind::Changes { own: Some(o) }) => format!(
-                "  {} {}",
-                size(o.now, t.icons.minus),
-                was(o.was, t.icons.minus)
-            ),
-            Some(Kind::Changes { own: None }) => String::new(),
-            _ if self.versions.is_some() && f.patch.is_none() => String::new(),
-            _ => format!("  +{} {}{}", f.additions, t.icons.minus, f.deletions),
+        // change at each version, when it could be read (NEX-247). A
+        // plain count shows added and removed in their tones (NEX-258).
+        let counts: Vec<Span<'static>> = match self.compared {
+            Some(Kind::Changes { own: Some(o) }) => vec![Span::styled(
+                format!(
+                    "  {} {}",
+                    size(o.now, t.icons.minus),
+                    was(o.was, t.icons.minus)
+                ),
+                t.muted,
+            )],
+            Some(Kind::Changes { own: None }) => Vec::new(),
+            _ if self.versions.is_some() && f.patch.is_none() => Vec::new(),
+            _ => vec![
+                Span::styled(format!("  +{}", f.additions), t.added),
+                Span::styled(format!(" {}{}", t.icons.minus, f.deletions), t.removed),
+            ],
         };
+        let counts_w: usize = counts.iter().map(|s| width(&s.content)).sum();
         // NEX-242: as GitHub's banner for hidden or bidirectional text.
         let hidden = match hidden {
             0 => String::new(),
@@ -2640,18 +2703,33 @@ impl DiffView {
             Some(Viewed::Unviewed) | None => {}
         }
         tail.push_str(&format!(" · file {}/{} ", i + 1, self.files().len()));
-        let lead = format!("{} {} ", t.icons.rule, f.status.letter());
+        // The status letter in its tone; the letter says it without
+        // colour (A added, D removed, M changed, R renamed).
+        let letter = f.status.letter().to_string();
+        let status = match f.status {
+            FileStatus::Added => t.good,
+            FileStatus::Removed => t.alert,
+            FileStatus::Renamed | FileStatus::Copied => t.notable,
+            FileStatus::Modified | FileStatus::Changed => t.warn,
+            _ => t.muted,
+        };
+        let lead_w = width(t.icons.rule) + 1 + width(&letter) + 1;
         // Two rule cells stay at the end.
-        let room =
-            cols.saturating_sub(width(&lead) + width(&counts) + width(&hidden) + width(&tail) + 2);
+        let room = cols.saturating_sub(lead_w + counts_w + width(&hidden) + width(&tail) + 2);
         let name = fit_middle(&name, room.max(8), t.icons.ellipsis);
-        let head = format!("{lead}{name}{counts}");
-        let fill = cols.saturating_sub(width(&head) + width(&hidden) + width(&tail));
-        Line::from(vec![
-            Span::styled(head, t.title),
-            Span::styled(hidden, t.title.patch(t.notable)),
-            Span::styled(format!("{tail}{}", t.icons.rule.repeat(fill)), t.title),
-        ])
+        let used = lead_w + width(&name) + counts_w + width(&hidden) + width(&tail);
+        let fill = cols.saturating_sub(used);
+        let mut spans = vec![
+            Span::styled(format!("{} ", t.icons.rule), t.rule),
+            Span::styled(letter, status),
+            Span::raw(" "),
+            Span::styled(name, t.title),
+        ];
+        spans.extend(counts);
+        spans.push(Span::styled(hidden, t.notable));
+        spans.push(Span::styled(tail, t.muted));
+        spans.push(Span::styled(t.icons.rule.repeat(fill), t.rule));
+        Line::from(spans)
     }
 
     /// The rows from `top`. When the first row is inside a file, that
@@ -2953,6 +3031,23 @@ fn find_gaps(d: &DiffRows) -> Vec<Gap> {
         gaps.extend(found);
     }
     gaps
+}
+
+/// Each hunk row's place in its file and the file's count of hunks
+/// (NEX-258), for every file, a removed one too.
+fn hunk_places(d: &DiffRows) -> HashMap<usize, (usize, usize, usize)> {
+    let mut out = HashMap::new();
+    for i in 0..d.file_rows.len() {
+        let start = d.file_rows[i];
+        let end = d.file_rows.get(i + 1).copied().unwrap_or(d.rows.len());
+        let hunks: Vec<usize> = (start..end)
+            .filter(|r| matches!(d.rows[*r], Row::Hunk(_)))
+            .collect();
+        for (k, r) in hunks.iter().enumerate() {
+            out.insert(*r, (k, hunks.len(), i));
+        }
+    }
+    out
 }
 
 /// The column where code starts: the thread mark, two line numbers and

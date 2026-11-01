@@ -7,9 +7,8 @@ ccccc
  org/api-gateway#4812 · 1 file · +2 −1 · on 3f7d57f · unified (auto)
 .................................gg.rr
 ─ M src/rules.rs  +2 −1 · 3 hidden characters · file 1/1 ───────────────────────
-.......................mmmmmmmmmmmmmmmmmmmmmm
-       ⋯ 9 unchanged lines · fn load() {
-.............................ccccccccccc
+..y.............ggggrrrmmmmmmmmmmmmmmmmmmmmmm
+       ⋯ 9 unchanged lines · lines 10-13 · fn load() {
  10 10       let path = dir.join("config.toml");
  11    -     let text = read(&path)?;
 .rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
