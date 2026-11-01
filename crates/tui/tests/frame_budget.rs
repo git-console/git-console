@@ -274,6 +274,62 @@ fn a_bar_keystroke_with_full_values_repaints_within_budget() {
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
 
+/// NEX-257: opening the `:` palette lists this view's actions, the PRs
+/// opened last, the commands and a full history (500 lines), and `#`
+/// and `@` look through the most values the session sends (200 PRs,
+/// 1,000 repos), each key within the frame budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn opening_the_palette_with_full_values_repaints_within_budget() {
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    let values = ngt_core::complete::Values {
+        repos: (0..1_000)
+            .map(|n| format!("example-org/service-{n}"))
+            .collect(),
+        logins: (0..500).map(|n| format!("author-{n}")).collect(),
+        prs: (0..200)
+            .map(|n| {
+                (
+                    format!("example-org/service-{n}#{n}"),
+                    format!("Refactor the session token refresh path ({n})"),
+                )
+            })
+            .collect(),
+        labels: (0..500).map(|n| format!("area: service {n}")).collect(),
+    };
+    app.update(&ngt_core::session::Update::Values(std::sync::Arc::new(
+        values,
+    )));
+    let history = (0..ngt_core::history::MAX_LINES)
+        .map(|n| format!("pr show org/repo-{n}#{n} --section 'My PRs'"))
+        .collect();
+    app.update(&ngt_core::session::Update::History(history));
+    let mut times: Vec<Duration> = Vec::new();
+    let mut timed = |app: &mut ngt_tui::app::App, key: KeyEvent| {
+        let start = Instant::now();
+        app.handle_key(key);
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        times.push(start.elapsed());
+    };
+    for _ in 0..20 {
+        timed(&mut app, KeyEvent::from(KeyCode::Char(':')));
+        for _ in 0..5 {
+            timed(&mut app, KeyEvent::from(KeyCode::Down));
+        }
+        for line in ["#1", "@service-9"] {
+            for c in line.chars() {
+                timed(&mut app, KeyEvent::from(KeyCode::Char(c)));
+            }
+            for _ in line.chars() {
+                timed(&mut app, KeyEvent::from(KeyCode::Backspace));
+            }
+        }
+        timed(&mut app, KeyEvent::from(KeyCode::Esc));
+    }
+    within_budget("palette key to frame", times);
+}
+
 /// NEX-179: the `/` popup ranks the most values the session sends
 /// (1,000 repos, 500 logins, 500 labels: `cache::read`'s limits) on each
 /// key over the full list, with Tab and the arrows, within the budget.
