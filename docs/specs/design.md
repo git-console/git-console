@@ -260,6 +260,13 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   turned red tints the red line. A wider read (`m`) marks nothing.
 - Popups: a box over a statically dimmed view, at once, with no
   transition.
+- The `?` help (NEX-257): the view's keys by purpose (navigate, act,
+  view, go to, as the header's grid), then the keys that work
+  everywhere, then the symbols; heads in faint capitals. It flows into
+  columns of 58 cells, up to three, when every line fits at once
+  (k9s), a section never split; else one column that scrolls. A line
+  wider than its column ends in an ellipsis. Esc clears typed text
+  first, then closes.
 - The `:` bar and palette (NEX-257, founder 2026-11-01 from round 2
   mockup 3): a box up to 80 columns wide, centred, one row under the
   top of the view; the line is its first row and the list follows, so

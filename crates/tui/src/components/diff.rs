@@ -2894,6 +2894,7 @@ impl DiffView {
             max_width: 80,
             max_rows: ROWS,
             empty: " No file matches.",
+            column: 0,
         };
         p.render(frame, area, ctx.theme, &look, lines);
     }

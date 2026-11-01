@@ -384,6 +384,10 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- The `?` help groups each view's keys by purpose and flows into up to
+  three columns when the terminal is wide and tall enough, so every key
+  shows at once; Esc
+  first clears what you typed, then closes it (NEX-257).
 - Landed reads as its mockup (NEX-262): the summary says the window
   and scope first, the red-main line says what broke it ("Tests first
   failed at #14437 · 3 changes since green"), the bar names where it

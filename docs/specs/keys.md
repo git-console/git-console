@@ -59,7 +59,7 @@ and short label in its table (`Entry::group`, `Entry::short`).
 | Key | Meaning |
 | --- | --- |
 | `esc` | back (in a view with a filter: clear the filter first; in search, while you type: leave the input) |
-| `?` | all keys: every key that works now |
+| `?` | all keys: every key that works now, grouped by purpose (as the header's grid), in up to three columns when the width and height allow (NEX-257); type to filter, Enter runs the chosen key, Esc clears the text and then closes |
 | `q`, Ctrl-C | quit; Ctrl-C also cancels what you type |
 | Ctrl-Z | suspend (`fg` returns) |
 | Ctrl-E | small or large header (NEX-253); kept per account |

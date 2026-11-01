@@ -1726,13 +1726,14 @@ fn the_help_explains_the_symbols() {
         h.press(KeyCode::Char('?'));
         type_text(&mut h, "unknown");
         let screen = h.screen(80, 24);
-        assert!(screen.contains("Symbols"), "{screen}");
+        assert!(screen.contains("SYMBOLS"), "{screen}");
         assert!(
             screen.contains(&format!(
                 "{unknown}          unknown: not known, or CI history expired"
             )),
             "{screen}"
         );
+        h.press(KeyCode::Esc);
         h.press(KeyCode::Esc);
         h.press(KeyCode::Char('?'));
         type_text(&mut h, "hides");
@@ -1742,6 +1743,7 @@ fn the_help_explains_the_symbols() {
             screen.contains(&format!("{hidden}          code hides characters")),
             "{screen}"
         );
+        h.press(KeyCode::Esc);
         h.press(KeyCode::Esc);
         h.press(KeyCode::Char('?'));
         type_text(&mut h, "none");
@@ -2461,6 +2463,43 @@ fn help_ascii_80x24() {
     insta::assert_snapshot!(h.screen(80, 24));
 }
 
+/// NEX-257: the `?` help flows into columns as wide as the terminal
+/// allows (three at 200, two at 120, one at 80), grouped by purpose;
+/// a section never splits across columns.
+#[test]
+fn the_help_flows_into_columns() {
+    let heads_per_row = |w: u16, rows: u16| {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('?'));
+        let screen = h.screen(w, rows);
+        screen
+            .lines()
+            .map(|l| {
+                ["PR LIST · ", "EVERYWHERE", "SYMBOLS"]
+                    .iter()
+                    .map(|head| l.matches(head).count())
+                    .sum::<usize>()
+            })
+            .max()
+            .unwrap_or(0)
+    };
+    assert_eq!(heads_per_row(200, 50), 3);
+    assert_eq!(heads_per_row(120, 50), 2);
+    assert_eq!(heads_per_row(80, 24), 1);
+    // A short result takes one column's width, not three.
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Char('?'));
+    type_text(&mut h, "sync");
+    let screen = h.screen(200, 50);
+    let top = screen.lines().find(|l| l.contains('┌')).unwrap_or_default();
+    let width = top
+        .chars()
+        .skip_while(|c| *c != '┌')
+        .take_while(|c| *c != '┐')
+        .count();
+    assert!(width <= 62, "{width}: {top}");
+}
+
 /// NEX-135: a paste while the help is open filters the help; it never
 /// reaches the view below.
 #[test]
@@ -2469,6 +2508,10 @@ fn a_paste_goes_to_the_open_help() {
     h.press(KeyCode::Char('?'));
     h.app.handle_paste("zzzz");
     assert!(h.screen(80, 24).contains("Nothing matches."));
+    // Esc clears the text first (NEX-257), then closes.
+    h.press(KeyCode::Esc);
+    assert!(h.app.help_open());
+    assert!(!h.screen(80, 24).contains("zzzz"));
     h.press(KeyCode::Esc);
     assert!(!h.app.help_open());
     assert!(!h.screen(80, 24).contains("zzzz"));
@@ -2677,6 +2720,7 @@ fn help_filters_and_runs() {
     h.press(KeyCode::Char('?'));
     type_text(&mut h, "q");
     assert!(!h.app.should_quit(), "`q` is text in the help");
+    h.press(KeyCode::Esc);
     h.press(KeyCode::Esc);
     assert!(!h.app.help_open());
     assert_eq!(
@@ -11677,6 +11721,9 @@ mod reopen {
         h.press(KeyCode::Esc);
         h.press(KeyCode::Char('?'));
         type_text(&mut h, "sync");
+        assert!(is_chosen(&h, "r          sync"), "{:?}", chosen(&h));
+        // Esc clears the text on the same row (NEX-257), then closes.
+        h.press(KeyCode::Esc);
         assert!(is_chosen(&h, "r          sync"), "{:?}", chosen(&h));
         h.press(KeyCode::Esc);
         h.press(KeyCode::Char('?'));

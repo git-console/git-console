@@ -197,6 +197,9 @@ pub struct Look<'a> {
     pub max_rows: usize,
     /// What it says when nothing matches.
     pub empty: &'static str,
+    /// The width of one column, when the list may flow into up to three
+    /// side by side (the `?` help, NEX-257); 0 keeps one column.
+    pub column: u16,
 }
 
 /// A list to filter by typing: Up and Down choose, Enter picks, Esc
@@ -236,6 +239,11 @@ impl Filter {
         self.choice = Choice::at(row);
     }
 
+    /// Clear the typed text; the caller chooses the row again.
+    pub fn clear(&mut self) {
+        self.input.set("");
+    }
+
     /// A key; `rows` counts the rows that match a text.
     pub fn key(&mut self, key: KeyEvent, rows: impl Fn(&str) -> usize) -> Step {
         match self.input.handle_key(key) {
@@ -272,6 +280,57 @@ impl Filter {
         if lines.is_empty() {
             lines.push((Line::styled(look.empty, t.muted), None));
         }
+        let chosen = Some(self.choice.get());
+        // Side by side when every line fits at once, as k9s's help does.
+        let most = area.width.saturating_sub(4);
+        let room = usize::from(area.height.saturating_sub(6));
+        let n = most.checked_div(look.column).map_or(1, |n| n.clamp(1, 3));
+        if n > 1
+            && let Some(columns) = flow(&lines, usize::from(n), room)
+        {
+            let tall = columns.iter().map(Vec::len).max().unwrap_or(0);
+            // As wide as the columns it fills: one row needs one.
+            let width = u16::try_from(columns.len()).unwrap_or(1) * look.column + 2;
+            let height = u16::try_from(tall + 4).unwrap_or(u16::MAX);
+            let rect = centred(area, width, height);
+            frame.render_widget(Clear, rect);
+            let block = t.block(look.title);
+            let inner = block.inner(rect);
+            frame.render_widget(block, rect);
+            let field = Rect { height: 1, ..inner };
+            self.input
+                .render(frame, field, Span::styled(look.prefix, t.key), Style::new());
+            let mut lines: Vec<Option<(Line<'static>, Option<usize>)>> =
+                lines.into_iter().map(Some).collect();
+            for (c, column) in columns.iter().enumerate() {
+                let x = inner.x + u16::try_from(c).unwrap_or(0) * look.column;
+                let rect = Rect {
+                    x,
+                    y: inner.y + 2,
+                    width: look.column.min(inner.right().saturating_sub(x)),
+                    height: inner.height.saturating_sub(2),
+                };
+                let shown: Vec<Line> = column
+                    .iter()
+                    .filter_map(|i| lines[*i].take())
+                    // A line wider than its column ends in an ellipsis.
+                    .map(|(line, n)| {
+                        let line = super::status::fit_line(
+                            line,
+                            usize::from(look.column).saturating_sub(1),
+                            t.icons.ellipsis,
+                        );
+                        if n == chosen {
+                            line.style(t.selected)
+                        } else {
+                            line
+                        }
+                    })
+                    .collect();
+                frame.render_widget(Paragraph::new(shown), rect);
+            }
+            return;
+        }
         let width = area.width.saturating_sub(4).min(look.max_width);
         let height = u16::try_from(lines.len().min(look.max_rows) + 4)
             .unwrap_or(u16::MAX)
@@ -292,12 +351,17 @@ impl Filter {
         .areas(inner);
         self.input
             .render(frame, field, Span::styled(look.prefix, t.key), Style::new());
-        let chosen = Some(self.choice.get());
         let line = lines.iter().position(|(_, n)| *n == chosen).unwrap_or(0);
         let shown: Vec<Line> = lines
             .into_iter()
             .skip(skip_to(line, usize::from(list.height)))
             .map(|(line, n)| {
+                // A line wider than the box ends in an ellipsis.
+                let line = super::status::fit_line(
+                    line,
+                    usize::from(list.width).saturating_sub(1),
+                    t.icons.ellipsis,
+                );
                 if n == chosen {
                     line.style(t.selected)
                 } else {
@@ -307,6 +371,46 @@ impl Filter {
             .collect();
         frame.render_widget(Paragraph::new(shown), list);
     }
+}
+
+/// `lines` in up to `n` columns of at most `room` lines, as indexes,
+/// or `None` when they do not fit. A section (lines between empty ones)
+/// stays in one column; columns are as even as the sections allow.
+fn flow(
+    lines: &[(Line<'static>, Option<usize>)],
+    n: usize,
+    room: usize,
+) -> Option<Vec<Vec<usize>>> {
+    let gap = |i: usize| lines[i].1.is_none() && lines[i].0.width() == 0;
+    let mut sections: Vec<Vec<usize>> = vec![Vec::new()];
+    for i in 0..lines.len() {
+        if gap(i) {
+            sections.push(Vec::new());
+        } else if let Some(last) = sections.last_mut() {
+            last.push(i);
+        }
+    }
+    sections.retain(|s| !s.is_empty());
+    let longest = sections.iter().map(Vec::len).max()?;
+    let total: usize = sections.iter().map(Vec::len).sum::<usize>() + sections.len() - 1;
+    // The shortest height at which the sections fill n columns or fewer.
+    (longest.max(total.div_ceil(n))..=room).find_map(|height| {
+        let mut columns: Vec<Vec<usize>> = vec![Vec::new()];
+        for section in &sections {
+            let column = columns.last_mut().expect("one column at least");
+            let with_gap = column.len() + usize::from(!column.is_empty()) + section.len();
+            if with_gap <= height {
+                if !column.is_empty() {
+                    // The gap between sections is an empty line again.
+                    column.push(section[0].saturating_sub(1));
+                }
+                column.extend(section);
+            } else {
+                columns.push(section.clone());
+            }
+        }
+        (columns.len() <= n).then_some(columns)
+    })
 }
 
 #[cfg(test)]

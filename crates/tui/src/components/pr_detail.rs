@@ -1605,6 +1605,7 @@ impl PrDetailView {
             max_width: 100,
             max_rows: 20,
             empty: " No thread matches.",
+            column: 0,
         };
         o.render(frame, area, t, &look, lines);
     }

@@ -1876,12 +1876,24 @@ impl App {
                     .contains(&query)
         };
         let top = self.top();
-        let own = top
+        // By purpose, as the header's grid (NEX-257); table order inside.
+        let mut own: Vec<(usize, usize)> = top
             .keymap()
             .iter()
             .enumerate()
             .filter(|(i, e)| keys::available(top, *i) && hit(e))
-            .map(|(i, _)| Row::View(i));
+            .map(|(i, e)| {
+                (
+                    keys::Group::ALL
+                        .iter()
+                        .position(|g| *g == e.group)
+                        .unwrap_or(0),
+                    i,
+                )
+            })
+            .collect();
+        own.sort_unstable();
+        let own = own.into_iter().map(|(_, i)| Row::View(i));
         let global = GLOBAL
             .iter()
             .enumerate()
@@ -1900,11 +1912,25 @@ impl App {
     }
 
     /// Keys while the help is open: typing filters, Up/Down choose, Enter
-    /// runs the chosen action, Esc closes.
+    /// runs the chosen action, Esc clears the text, then closes.
     fn help_key(&mut self, key: KeyEvent) {
         let Some(mut help) = self.help.take() else {
             return;
         };
+        // Esc clears typed text first, on the same key (NEX-257); the
+        // next Esc closes. Ctrl-C closes at once.
+        if key.code == KeyCode::Esc && !help.query().is_empty() {
+            let chosen = self.help_rows(help.query()).get(help.chosen()).copied();
+            help.clear();
+            let rows = self.help_rows("");
+            help.select(
+                chosen
+                    .and_then(|c| rows.iter().position(|r| *r == c))
+                    .unwrap_or(0),
+            );
+            self.help = Some(help);
+            return;
+        }
         let step = help.key(key, |q| self.help_rows(q).len());
         if let Step::Closed(row) | Step::Chosen(row) = step
             && let Some(chosen) = row.and_then(|r| self.help_rows(help.query()).get(r).copied())
@@ -3196,21 +3222,31 @@ impl App {
             let (name, hint, label, style) = match row {
                 Row::View(i) => {
                     let e = &self.top().keymap()[*i];
-                    (self.top().name(), e.hint.to_owned(), e.label, t.key)
+                    let name = format!("{} · {}", self.top().name(), e.group.name());
+                    (name, e.hint.to_owned(), e.label, t.key)
                 }
                 Row::Global(i) => (
-                    "Everywhere",
+                    "Everywhere".to_owned(),
                     GLOBAL[*i].hint.to_owned(),
                     GLOBAL[*i].label,
                     t.key,
                 ),
-                Row::Symbol(i) => ("Symbols", legend[*i].0.clone(), legend[*i].1, t.title),
+                Row::Symbol(i) => (
+                    "Symbols".to_owned(),
+                    legend[*i].0.clone(),
+                    legend[*i].1,
+                    t.title,
+                ),
             };
-            if group != Some(name) {
+            // Heads as the palette's: faint capitals (NEX-257).
+            if group.as_deref() != Some(name.as_str()) {
                 if group.is_some() {
                     lines.push((Line::raw(""), None));
                 }
-                lines.push((Line::styled(format!(" {name}"), t.title), None));
+                lines.push((
+                    Line::styled(format!(" {}", name.to_uppercase()), t.faint),
+                    None,
+                ));
                 group = Some(name);
             }
             let line = Line::from(vec![
@@ -3220,11 +3256,12 @@ impl App {
             lines.push((line, Some(n)));
         }
         let look = Look {
-            title: "keys · type to filter · enter runs · esc closes",
+            title: "keys · type to filter · enter runs · esc clears, then closes",
             prefix: " ? ",
             max_width: 60,
             max_rows: usize::MAX,
             empty: " Nothing matches.",
+            column: 58,
         };
         help.render(frame, area, t, &look, lines);
     }

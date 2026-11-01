@@ -151,6 +151,7 @@ impl Picker {
                 max_width: 72,
                 max_rows: ROWS,
                 empty: " Nothing to filter by.",
+                column: 0,
             },
             lines,
         );
