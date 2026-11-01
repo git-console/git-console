@@ -14,7 +14,7 @@ pub mod completion;
 pub mod diff;
 mod doc;
 pub mod doctor;
-mod facets;
+pub(crate) mod facets;
 mod feed;
 pub mod filter_line;
 pub mod input;
@@ -267,6 +267,10 @@ pub trait Component {
     /// The app's memory of the diff's file picker, per PR (NEX-246): the
     /// app gives it to each view it opens. Only the diff keeps it.
     fn share_file_picks(&mut self, _picks: &diff::FilePicks) {}
+
+    /// The app's memory of this kind of view's `f` picker (NEX-270): a
+    /// view opened again reopens the picker on the value chosen before.
+    fn share_facet_memory(&mut self, _memory: &facets::Shared) {}
 
     /// What a top-level view shows, for example `landed` and its filter
     /// (NEX-158). Opening a view with the same key goes back to this one

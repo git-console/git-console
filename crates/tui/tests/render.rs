@@ -11919,6 +11919,28 @@ mod reopen {
         });
     }
 
+    /// NEX-270: the `f` value picker of activity reopens on the value
+    /// chosen before, also in an activity view opened again; another
+    /// account starts on the first value.
+    #[test]
+    fn the_value_picker_reopens_on_its_value_in_a_view_opened_again() {
+        let mut h = activity_view::opened(IconSet::Unicode);
+        h.press(KeyCode::Char('f'));
+        // It starts on the first value, not on lena-s.
+        assert!(!is_chosen(&h, "lena-s"), "{:?}", chosen(&h));
+        type_text(&mut h, "lena");
+        h.press(KeyCode::Enter);
+        // Clear the filter it wrote, then leave the view.
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.depth(), 1);
+        h.press(KeyCode::Char('A'));
+        h.app
+            .update(&Update::Activity(Box::new(activity_view::feed())));
+        h.press(KeyCode::Char('f'));
+        assert!(is_chosen(&h, "lena-s"), "{:?}", chosen(&h));
+    }
+
     /// The founder's case: `f`, down to a file, close; `f` again starts
     /// on that file, also in the diff of the same PR opened again. The
     /// diff of another PR starts on its first file.

@@ -1076,6 +1076,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Fixed
+- The `f` value picker of activity, landed, `:next` and `:ci` reopens on
+  the value chosen before, also when the view opens again; before, a
+  new view started on the first value (NEX-270).
 - Navigation keeps your place (NEX-257):
   - A fresh copy of a diff keeps the line on top. Before, the view
     jumped to the file's header.

@@ -806,6 +806,10 @@ impl Component for CiBoardView {
         Some(Command::CiBoard)
     }
 
+    fn share_facet_memory(&mut self, memory: &super::facets::Shared) {
+        self.facets.share(memory);
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         KEYS
     }

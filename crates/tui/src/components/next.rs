@@ -745,6 +745,10 @@ impl Component for NextView {
         Some(Command::Next { sync: false })
     }
 
+    fn share_facet_memory(&mut self, memory: &super::facets::Shared) {
+        self.facets.share(memory);
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         KEYS
     }

@@ -958,6 +958,10 @@ impl Component for ActivityView {
         Some(self.refresh())
     }
 
+    fn share_facet_memory(&mut self, memory: &super::facets::Shared) {
+        self.facets.share(memory);
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         KEYS
     }

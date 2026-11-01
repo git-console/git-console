@@ -1,5 +1,8 @@
 //! The `f` picker shared by lists. Its words use the `/` grammar.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
 use crossterm::event::KeyEvent;
 use ngt_core::filter::{Facets, facet_word};
 use ratatui::Frame;
@@ -13,10 +16,14 @@ use crate::theme::Theme;
 const TITLE: &str = "filter · type to find · enter adds or removes · esc closes";
 const ROWS: usize = 18;
 
+/// A picker's last choice, shared by every view of one kind (NEX-270):
+/// the app keeps it, so a view opened again finds it.
+pub type Shared = Rc<RefCell<Memory<String>>>;
+
 #[derive(Default)]
 pub struct Picker {
     open: Option<(Facets, Filter)>,
-    memory: Memory<String>,
+    memory: Shared,
 }
 
 fn rows<'a>(facets: &'a Facets, query: &str) -> Vec<(&'static str, &'a str, usize)> {
@@ -43,12 +50,21 @@ fn words(facets: &Facets) -> impl Iterator<Item = String> + '_ {
 }
 
 impl Picker {
+    /// Keep the choice in `memory`, the app's for this kind of view.
+    pub fn share(&mut self, memory: &Shared) {
+        self.memory = Rc::clone(memory);
+    }
+
     pub fn is_open(&self) -> bool {
         self.open.is_some()
     }
 
     pub fn open(&mut self, facets: Facets) {
-        let at = self.memory.find(words(&facets)).unwrap_or_default();
+        let at = self
+            .memory
+            .borrow()
+            .find(words(&facets))
+            .unwrap_or_default();
         self.open = Some((facets, Filter::at(Choice::at(at))));
     }
 
@@ -88,7 +104,7 @@ impl Picker {
                 });
                 if let Some(word) = &word {
                     let at = words(&facets).position(|w| w == *word).unwrap_or_default();
-                    self.memory.keep(word.clone(), at);
+                    self.memory.borrow_mut().keep(word.clone(), at);
                 }
                 if matches!(step, Step::Chosen(_)) {
                     word

@@ -394,6 +394,9 @@ pub struct App {
     copy_memory: Memories<&'static str, &'static str>,
     reviewer_memory: Memories<PrId, String>,
     file_picks: crate::components::diff::FilePicks,
+    /// The `f` picker's last choice per kind of view (NEX-270), shared
+    /// with each view of that kind, so one opened again finds it.
+    facet_memory: std::collections::HashMap<&'static str, crate::components::facets::Shared>,
     bar: Option<CommandBar>,
     /// Every section, in the session's order.
     sections: Vec<Section>,
@@ -546,6 +549,7 @@ impl App {
             copy_memory: Memories::new(VIEW_KINDS_KEPT),
             reviewer_memory: Memories::new(PRS_KEPT),
             file_picks: crate::components::diff::file_picks(),
+            facet_memory: std::collections::HashMap::new(),
             bar: None,
             sections,
             section_titles,
@@ -2023,6 +2027,8 @@ impl App {
                     view.update(&Update::Prefs(prefs.clone()));
                 }
                 view.share_file_picks(&self.file_picks);
+                let facets = self.facet_memory.entry(view.name()).or_default();
+                view.share_facet_memory(facets);
                 self.stack.push(view);
             }
             Action::Back => {
@@ -2347,6 +2353,7 @@ impl App {
                 self.copy_memory.clear();
                 self.reviewer_memory.clear();
                 self.file_picks.borrow_mut().clear();
+                self.facet_memory.clear();
                 // What the old account's views asked for.
                 self.kept.borrow_mut().clear();
                 self.unsent.set(false);
