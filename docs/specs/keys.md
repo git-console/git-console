@@ -108,6 +108,7 @@ each one.
 | `n` `N` | landed | next, previous landing whose CI failed, among the rows shown |
 | Tab, `1`-`5` | landed | quick filter: All, Red, Reverts, Direct, Bots (with the `/` filter on top) |
 | `O` | list | overlap |
+| `O` | diff | file order: path (as GitHub sends the files), largest first, tests last; kept per account (NEX-258) |
 | `p` | list | show or hide the preview beside the list (from 120x30); kept per account |
 | `p` | `:ci`, checks | the PR view of the chosen PR; from checks opened in that PR's view, back to it (NEX-271) |
 | `J` `K` | list | scroll the preview |

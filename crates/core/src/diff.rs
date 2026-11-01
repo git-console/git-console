@@ -62,6 +62,7 @@ impl FileStatus {
 }
 
 pub mod generated;
+pub mod order;
 pub mod rows;
 
 /// GitHub's "Viewed" mark of a file, for the viewer (NEX-156): the

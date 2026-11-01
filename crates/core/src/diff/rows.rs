@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 
 use super::generated::generated;
+use super::order::{Order, arrange};
 use super::{Changed, FileDiff, LineKind, PrDiff, pairs, parse_patch};
 use crate::text::{hidden_chars, shown_code};
 
@@ -80,7 +81,8 @@ pub struct Layout {
 }
 
 /// One row of the file tree (NEX-156): folders first, then files, each
-/// by name.
+/// by name. In another order than path (NEX-258) the tree is a flat list
+/// of the files in that order, each by its whole path.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreeRow {
     /// How many folders it is in.
@@ -125,6 +127,8 @@ pub struct DiffRows {
     /// Generated files folded to their header and one line.
     pub folded: Layout,
     pub tree: Vec<TreeRow>,
+    /// The order of the files (NEX-258).
+    pub order: Order,
 }
 
 /// Which layouts show a row.
@@ -140,6 +144,14 @@ impl DiffRows {
     /// Slow for a big diff (about 20 ms for 20,000 lines): never on the UI
     /// loop.
     pub fn new(diff: PrDiff) -> Self {
+        Self::ordered(diff, Order::Path)
+    }
+
+    /// As `new`, with the files of `diff` (in the host's order) put into
+    /// `order` first (NEX-258). Every index into the files is then the
+    /// file's place on screen.
+    pub fn ordered(mut diff: PrDiff, order: Order) -> Self {
+        arrange(&mut diff.files, order);
         let files = diff
             .files
             .iter()
@@ -149,7 +161,12 @@ impl DiffRows {
                 rows
             })
             .collect();
-        Self::with_rows(diff, files)
+        let mut rows = Self::with_rows(diff, files);
+        if order != Order::Path {
+            rows.tree = flat(&rows.diff.files);
+            rows.order = order;
+        }
+        rows
     }
 
     /// The diff with each file's rows given (`files`, by file index): what
@@ -226,6 +243,7 @@ impl DiffRows {
             open,
             folded,
             tree,
+            order: Order::Path,
         }
     }
 
@@ -294,6 +312,21 @@ fn tree(files: &[FileDiff]) -> Vec<TreeRow> {
     let mut out = Vec::with_capacity(files.len());
     put(&root, 0, files, &mut out);
     out
+}
+
+/// The files in their order, each by its whole path (NEX-258).
+fn flat(files: &[FileDiff]) -> Vec<TreeRow> {
+    files
+        .iter()
+        .enumerate()
+        .map(|(index, f)| TreeRow {
+            depth: 0,
+            node: TreeNode::File {
+                index,
+                name: f.path.clone(),
+            },
+        })
+        .collect()
 }
 
 /// Put the rows of `dir` at `depth` into `out`. Returns its added and
@@ -541,6 +574,44 @@ mod tests {
         assert_eq!(d.folded.hunks, [4]);
         assert_eq!(d.open.files, [1, 5, 9]);
         assert_eq!(d.open.hunks, [2, 6]);
+    }
+
+    /// NEX-258: in another order the files come in that order, and every
+    /// index (header rows, layouts, the tree) follows it; the tree is flat.
+    #[test]
+    fn an_order_arranges_the_rows_and_flattens_the_tree() {
+        let mut big = file("src/big.rs", Some("@@ -1 +1 @@\n-a\n+b"));
+        big.additions = 30;
+        let d = DiffRows::ordered(
+            PrDiff {
+                head_oid: "a".repeat(40),
+                base_oid: "b".repeat(40),
+                base_ref: None,
+                files_total: 2,
+                files: vec![file("README.md", Some("@@ -1 +1 @@\n-m\n+n")), big],
+                fetched_at_ms: 0,
+                blob_oids_known: true,
+            },
+            Order::Largest,
+        );
+        assert_eq!(d.order, Order::Largest);
+        let paths: Vec<&str> = d.files().iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["src/big.rs", "README.md"]);
+        assert_eq!(d.rows[d.file_rows[0]], Row::File(0));
+        let Row::Line(first) = &d.rows[d.file_rows[0] + 2] else {
+            panic!("{:?}", d.rows)
+        };
+        assert_eq!(first.text, "a", "the big file's lines come first");
+        let tree: Vec<String> = d
+            .tree
+            .iter()
+            .map(|t| match &t.node {
+                TreeNode::File { index, name } => format!("{} {name} #{index}", t.depth),
+                TreeNode::Folder { name, .. } => format!("folder {name}"),
+            })
+            .collect();
+        assert_eq!(tree, ["0 src/big.rs #0", "0 README.md #1"]);
+        assert_eq!(rows(d.diff.files.clone()).order, Order::Path);
     }
 
     /// NEX-156: the tree lists folders first, then files, each by name;

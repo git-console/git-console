@@ -720,6 +720,13 @@ pub enum Command {
     /// Show a PR's diff: the stored one at once, then a fetch if it is not
     /// for the PR's current head. Answered with `Diff` or `DiffFailed`.
     OpenDiff(PrId),
+    /// Put the diff's files in `order` (`O`, NEX-258), save it for the
+    /// account on screen, and send the stored diff of `id` (the diff on
+    /// top) again in it. Answered with `Diff` or `DiffFailed`.
+    DiffOrder {
+        id: PrId,
+        order: crate::diff::order::Order,
+    },
     /// `:xray pr` (NEX-33): open the PR as `Open` does, send its stored
     /// commits and files, then read its commits from the host, in the
     /// user lane, when the stored list is not for its head or older than
@@ -1671,8 +1678,12 @@ const DIFF_AHEAD_FILES: u64 = 100;
 /// Lay a diff out as rows in a blocking worker (NEX-109): a big diff takes
 /// longer than a frame. The UI loop must not do it, and an async worker
 /// must not block on it.
-async fn rows_of(diff: crate::diff::PrDiff) -> Result<crate::diff::rows::DiffRows> {
-    tokio::task::spawn_blocking(move || crate::diff::rows::DiffRows::new(diff))
+/// The files go in `order` (NEX-258).
+async fn rows_of(
+    diff: crate::diff::PrDiff,
+    order: crate::diff::order::Order,
+) -> Result<crate::diff::rows::DiffRows> {
+    tokio::task::spawn_blocking(move || crate::diff::rows::DiffRows::ordered(diff, order))
         .await
         .map_err(|e| Error::stopped("the diff worker", &e))
 }
@@ -1733,6 +1744,9 @@ struct Session<P> {
     /// The PR of that diff: a fetch of another diff that ends later reads
     /// no Viewed marks, so it never replaces this one's read.
     diff_pr: Option<PrId>,
+    /// The order of the diff's files (`O`, NEX-258): the account's view
+    /// choice, read with the others in `send_prefs`.
+    diff_order: crate::diff::order::Order,
     /// The PR whose tree is on screen (NEX-33): a fresh detail with a new
     /// head reads its commits again.
     xray_pr: Option<PrId>,
@@ -2272,13 +2286,14 @@ impl<P: Provider + Send + Sync> Session<P> {
     }
 
     /// Send the view choices of the account on screen (NEX-159).
-    async fn send_prefs(&self) -> bool {
+    async fn send_prefs(&mut self) -> bool {
         let Some(path) = self.prefs_file() else {
             return true;
         };
         let prefs = tokio::task::spawn_blocking(move || crate::prefs::load(&path))
             .await
             .unwrap_or_default();
+        self.diff_order = prefs.diff_order();
         self.send(Update::Prefs(prefs)).await
     }
 
@@ -3303,7 +3318,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         match cache.get_pr_diff(id.clone()).await {
             Ok(Some(diff)) => {
                 let current = diff_current(pr.summary.details.as_ref(), &diff);
-                let rows = match rows_of(diff).await {
+                let rows = match rows_of(diff, self.diff_order).await {
                     Ok(rows) => rows,
                     Err(e) => {
                         return (
@@ -3341,6 +3356,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             );
         };
         let (full_name, number, clock) = (pr.summary.pr_ref.full_name, id.number, self.clock);
+        let order = self.diff_order;
         // The user waits for the diff (NEX-154).
         let fetch = Box::pin(crate::provider::as_user_at(self.diff_turn, async move {
             let result = async {
@@ -3355,7 +3371,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 // Current only if the cache kept what was just fetched
                 // (NEX-107): a write it refused leaves an older diff.
                 let current = (&stored.head_oid, &stored.base_oid) == (&fetched.0, &fetched.1);
-                Ok((rows_of(stored).await?, current))
+                Ok((rows_of(stored, order).await?, current))
             }
             .await;
             Done::Diffed(id, cache.path().to_owned(), result)
@@ -3682,6 +3698,12 @@ impl<P: Provider + Send + Sync> Session<P> {
         if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
             return true;
         }
+        // `O` while the fetch ran: the stored diff, in the new order.
+        if let Ok((rows, current)) = &result
+            && rows.order != self.diff_order
+        {
+            return self.reorder_diff(id, Some(*current)).await;
+        }
         let u = match result {
             Ok((rows, current)) => Update::Diff {
                 id,
@@ -3701,6 +3723,43 @@ impl<P: Provider + Send + Sync> Session<P> {
             }
         };
         self.send(u).await
+    }
+
+    /// Send the stored diff of `id` again, in the order chosen now
+    /// (NEX-258), with no read from the host. `current`: known from the
+    /// fetch that stored it; else from the PR's stored head. With no
+    /// stored diff, a fetch is on its way and takes the order as it ends.
+    async fn reorder_diff(&self, id: PrId, current: Option<bool>) -> bool {
+        let Some((cache, _)) = self.shown.clone() else {
+            return true;
+        };
+        let failed = |e: &Error| Update::DiffFailed {
+            id: id.clone(),
+            message: logged("cannot read the stored diff", e),
+        };
+        let diff = match cache.get_pr_diff(id.clone()).await {
+            Ok(Some(diff)) => diff,
+            Ok(None) => return true,
+            Err(e) => return self.send(failed(&e)).await,
+        };
+        let current = match current {
+            Some(c) => c,
+            None => match cache.get_pr(id.clone()).await {
+                Ok(pr) => pr.is_some_and(|pr| diff_current(pr.summary.details.as_ref(), &diff)),
+                Err(e) => return self.send(failed(&e)).await,
+            },
+        };
+        match rows_of(diff, self.diff_order).await {
+            Ok(rows) => {
+                self.send(Update::Diff {
+                    id,
+                    diff: std::sync::Arc::new(rows),
+                    current,
+                })
+                .await
+            }
+            Err(e) => self.send(failed(&e)).await,
+        }
     }
 
     /// Fetch the open PR's diff ahead (NEX-217), in the background lane,
@@ -5262,6 +5321,7 @@ pub async fn run<P, C, F>(
         detail_user: None,
         diff_turn: 0,
         diff_pr: None,
+        diff_order: crate::diff::order::Order::Path,
         xray_pr: None,
         compare_shown: None,
         count_bytes: 0,
@@ -5602,6 +5662,13 @@ pub async fn run<P, C, F>(
                 Some(Command::DiffWrap(wrap)) => {
                     s.save_prefs(move |p| p.diff_no_wrap = !wrap).await;
                     true
+                }
+                Some(Command::DiffOrder { id, order }) => {
+                    s.diff_order = order;
+                    s.save_prefs(move |p| p.set_diff_order(order)).await;
+                    // Not by `diff_pr`: back from another PR's diff, the
+                    // diff on top asked for no read (review of #347).
+                    s.reorder_diff(id, None).await
                 }
                 Some(Command::SmallHeader(small)) => {
                     s.save_prefs(move |p| p.small_header = small).await;

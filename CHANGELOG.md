@@ -7,6 +7,9 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `O` in the diff changes the file order (NEX-258): path, largest
+  first, or tests last, with generated files last. The file tree's head
+  names the order, and the order is kept per account.
 - The diff marks each hunk seen once it has been on screen, keeps the
   marks per PR on this machine, and `U` goes to the next unseen hunk
   (NEX-258). File headers and the header line say how much is seen.

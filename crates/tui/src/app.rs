@@ -501,6 +501,7 @@ impl Sent {
             | Command::Remember(_)
             | Command::HideDrafts(_)
             | Command::DiffWrap(_)
+            | Command::DiffOrder { .. }
             | Command::SmallHeader(_)
             | Command::HidePreview(_)
             | Command::Sort { .. }
@@ -2060,6 +2061,9 @@ impl App {
                     if let Some(cmd) = view.reopen() {
                         self.send(cmd);
                     }
+                    // What it asked while hidden may have been dropped
+                    // (NEX-169): a diff's colour jobs, when it left.
+                    view.came_back();
                     view.update(&Update::Values(self.values.clone()));
                     if let Some(prefs) = &self.prefs {
                         view.update(&Update::Prefs(prefs.clone()));
@@ -2231,6 +2235,7 @@ impl App {
                     (Command::Focus(_), Command::Focus(_))
                         | (Command::HideDrafts(_), Command::HideDrafts(_))
                         | (Command::DiffWrap(_), Command::DiffWrap(_))
+                        | (Command::DiffOrder { .. }, Command::DiffOrder { .. })
                         | (Command::SmallHeader(_), Command::SmallHeader(_))
                         | (Command::HidePreview(_), Command::HidePreview(_))
                         | (Command::Show(_), Command::Show(_))

@@ -4452,6 +4452,91 @@ mod diffs {
         }
     }
 
+    /// Two files, the second larger: `O` largest first swaps them.
+    fn two_files(head: &str) -> PrDiff {
+        let mut d = diff(head);
+        d.files.push(FileDiff {
+            path: "big.rs".into(),
+            additions: 9,
+            patch: Some("@@ -1 +1,2 @@\n x\n+y".into()),
+            ..d.files[0].clone()
+        });
+        d.files_total = 2;
+        d
+    }
+
+    fn paths(u: &Update) -> Vec<String> {
+        match u {
+            Update::Diff { diff, .. } => diff.files().iter().map(|f| f.path.clone()).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// NEX-258: `O` sends the stored diff again in the new order, with no
+    /// read from the host, and saves the order. A fetch that ends after
+    /// `O` comes in the new order too, and so does the diff after a
+    /// restart.
+    #[tokio::test(start_paused = true)]
+    async fn the_diff_comes_again_in_the_order_chosen() {
+        use crate::diff::order::Order;
+        fresh_clock();
+        let state_dir = Dir::new("diff-order-state");
+        STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+        let (mut run, state, dir) = open_session("diff-order").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock(), with_head(HEAD))
+            .await
+            .unwrap();
+        let old = "1".repeat(40);
+        cache
+            .record_pr_diff(pr_id(1), clock(), two_files(&old))
+            .await
+            .unwrap();
+        let (answer, gate) = oneshot::channel();
+        *state.diff_gate.lock().unwrap() = Some(gate);
+        state.diffs.lock().unwrap().push_back(Ok(two_files(HEAD)));
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        let stored = run.until(|u| got(u).is_some()).await;
+        assert_eq!(paths(&stored), ["a.rs", "big.rs"]);
+        // The fetch of the new head waits at the gate.
+        diff_calls_reach(&state, 1, Duration::from_secs(5)).await;
+        run.send(Command::DiffOrder {
+            id: pr_id(1),
+            order: Order::Largest,
+        })
+        .await;
+        let again = run.until(|u| got(u).is_some()).await;
+        assert_eq!(got(&again), Some((old, false)));
+        assert_eq!(paths(&again), ["big.rs", "a.rs"]);
+        answer.send(()).unwrap();
+        let fetched = run.until(|u| got(u).is_some()).await;
+        assert_eq!(got(&fetched), Some((HEAD.to_owned(), true)));
+        assert_eq!(paths(&fetched), ["big.rs", "a.rs"], "fetched during `O`");
+        assert_eq!(state.diff_calls.load(Ordering::SeqCst), 1);
+        drop(run);
+
+        let file = crate::prefs::file(&state_dir.0, &owner().account);
+        assert_eq!(crate::prefs::load(&file).diff_order(), Order::Largest);
+        let (connect, _) = connects(vec![]);
+        let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+        run.until(|u| matches!(u, Update::Section(_))).await;
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        let reopened = run.until(|u| got(u).is_some()).await;
+        assert_eq!(paths(&reopened), ["big.rs", "a.rs"], "after a restart");
+        // Back from another PR's diff, the diff on top asked for nothing:
+        // `O` still sends it (review of #347).
+        run.send(Command::OpenDiff(pr_id(9))).await;
+        run.until(|u| matches!(u, Update::DiffFailed { .. })).await;
+        run.send(Command::DiffOrder {
+            id: pr_id(1),
+            order: Order::Path,
+        })
+        .await;
+        let back = run.until(|u| got(u).is_some()).await;
+        assert_eq!(paths(&back), ["a.rs", "big.rs"]);
+    }
+
     /// NEX-29: the first open fetches and stores the diff; the next open of
     /// the same head shows it from the cache without asking the host.
     #[tokio::test(start_paused = true)]

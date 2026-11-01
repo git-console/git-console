@@ -44,6 +44,7 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ngt_core::cache::{PrSummary, ThreadRecord};
+use ngt_core::diff::order::Order;
 use ngt_core::diff::rows::{DiffRows, Inner, Layout as Rows, Row, TreeNode};
 use ngt_core::diff::{
     FileDiff, FileStatus, FileText, LineKind, Span as HunkSpan, Viewed, ViewedFiles,
@@ -288,6 +289,15 @@ const KEYS: &[Entry] = &[
         group: Group::Navigate,
         short: "unseen",
     },
+    // NEX-258 (founder 2026-11-01): `o` is the browser, `s` the split.
+    Entry {
+        keys: &[Key::char('O')],
+        hint: "O",
+        label: "file order: path, largest first, tests last",
+        priority: 5,
+        group: Group::View,
+        short: "order",
+    },
 ];
 
 const SCROLL: usize = 0;
@@ -314,6 +324,7 @@ const COMMENT: usize = 20;
 const ACT: usize = 21;
 const PATH: usize = 22;
 const UNSEEN: usize = 24;
+const ORDER: usize = 25;
 
 /// The `a` menu's title: its keys (NEX-231).
 const MENU_TITLE: &str = "thread · j/k move · enter picks · esc/q close";
@@ -852,6 +863,13 @@ impl DiffView {
             Some(Row::Line(l)) => Some((l.old, l.new)),
             _ => None,
         };
+        // The same patches again: a new order (NEX-258), or the stored
+        // copy sent again. Their rows are the same, file by file.
+        let old = self.diff.clone().filter(|d| {
+            (&d.diff.head_oid, &d.diff.base_oid) == (&diff.diff.head_oid, &diff.diff.base_oid)
+        });
+        let reordered = old.as_ref().is_some_and(|d| d.order != diff.order);
+        let at_start = self.top.get() == 0;
         self.mark_rows(&diff);
         // A file's text is for one head: another head's lines would lie.
         if self.diff.as_ref().map(|d| &d.diff.head_oid) != Some(&diff.diff.head_oid) {
@@ -897,17 +915,43 @@ impl DiffView {
                 *slot = k;
             }
         }
+        let paint = std::mem::take(&mut self.paint);
         self.paint = vec![None; diff.rows.len()];
+        // Colour moves with its file; the others are asked again as they
+        // come into view.
+        let mut kept = HashSet::new();
+        if let Some(old) = &old {
+            let range = |d: &DiffRows, i: usize| {
+                d.file_rows[i]..d.file_rows.get(i + 1).copied().unwrap_or(d.rows.len())
+            };
+            for (i, f) in diff.files().iter().enumerate() {
+                let Some(j) = old.files().iter().position(|o| o.path == f.path) else {
+                    continue;
+                };
+                let (to, from) = (range(&diff, i), range(old, j));
+                if to.len() == from.len()
+                    && let (Some(to), Some(from)) = (self.paint.get_mut(to), paint.get(from))
+                {
+                    to.clone_from_slice(from);
+                    kept.insert(f.path.clone());
+                }
+            }
+        }
         self.diff = Some(diff);
         self.reshow();
         self.current = current;
-        self.error = None;
+        // The same old diff again says nothing new: a failed fetch of the
+        // new head still stands (review of #347). `r` clears it.
+        if old.is_none() || current {
+            self.error = None;
+        }
         self.map_viewed();
-        // New rows have no colour yet: ask again as files come into view.
-        self.asked.clear();
-        self.ahead.clear();
-        self.coloured.clear();
-        self.colour_error = None;
+        self.asked.retain(|p| kept.contains(p));
+        self.ahead.retain(|p| kept.contains(p));
+        self.coloured.retain(|p| kept.contains(p));
+        if kept.is_empty() {
+            self.colour_error = None;
+        }
         let at = keep.and_then(|p| self.files().iter().position(|f| f.path == p));
         let line = at.zip(line_on_top).and_then(|(i, (old, new))| {
             let d = self.diff.as_ref()?;
@@ -916,6 +960,9 @@ impl DiffView {
             (start..end)
                 .find(|&r| matches!(&d.rows[r], Row::Line(l) if l.old == old && l.new == new))
         });
+        // `O` before any scroll starts the new order at its first file.
+        let line = line.filter(|_| !(reordered && at_start));
+        let at = at.filter(|_| !(reordered && at_start));
         self.top.set(
             line.and_then(|r| self.place_of_row(r))
                 .or_else(|| at.and_then(|i| self.file_place(i)))
@@ -3056,10 +3103,36 @@ impl DiffView {
     /// The file tree (NEX-156): folders first, then files, each with its
     /// line counts and threads; a file shows its Viewed mark (unknown
     /// when not read). The file in view is selected and kept on screen.
+    /// Its head says how many files and their order (NEX-258, round 2
+    /// mockup 5).
     fn render_tree(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
         let t = ctx.theme;
         let Some(d) = self.diff.as_ref() else {
             return;
+        };
+        let area = if area.height >= 2 {
+            let [head, rest] =
+                Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
+            let left = vec![
+                Span::styled(" FILES ", t.faint),
+                Span::styled(d.files().len().to_string(), t.muted),
+            ];
+            let mut line = left;
+            let right = [
+                Span::styled("order ", t.faint),
+                Span::raw(d.order.label()),
+                Span::raw(" "),
+            ];
+            let used: usize = line.iter().chain(&right).map(|s| width(&s.content)).sum();
+            // A narrow tree keeps the count; the order is in `O`'s note.
+            if let Some(gap) = usize::from(head.width).checked_sub(used + 1) {
+                line.push(Span::raw(" ".repeat(gap + 1)));
+                line.extend(right);
+            }
+            frame.render_widget(Paragraph::new(Line::from(line)), head);
+            rest
+        } else {
+            area
         };
         let height = usize::from(area.height);
         let cols = usize::from(area.width);
@@ -3148,10 +3221,17 @@ impl DiffView {
                 }
                 right.push(Span::raw(" "));
                 let used: usize = right.iter().map(|s| width(&s.content)).sum();
-                let mut spans = vec![Span::styled(
-                    fit(&left, cols.saturating_sub(used), t.icons.ellipsis),
-                    style,
-                )];
+                // A whole path (another order than path) keeps its file
+                // name: the cut is in the middle (review of #347).
+                let room = cols.saturating_sub(used);
+                let left = if file.is_some() && d.order != Order::Path {
+                    let cut = fit_middle(&left, room, t.icons.ellipsis);
+                    let pad = room.saturating_sub(width(&cut));
+                    cut + &" ".repeat(pad)
+                } else {
+                    fit(&left, room, t.icons.ellipsis)
+                };
+                let mut spans = vec![Span::styled(left, style)];
                 spans.extend(right);
                 let line = Line::from(spans);
                 if Some(k) == here {
@@ -3808,6 +3888,9 @@ impl Component for DiffView {
             FILE | PICK | TREE | PATH => !self.files().is_empty(),
             UNVIEWED => self.viewed_known(),
             UNSEEN => !self.hunk_ids.is_empty(),
+            // A PR's diff, in the session's order; a versions diff is built
+            // in the view's own (NEX-233).
+            ORDER => self.versions.is_none() && self.files().len() > 1,
             FOLD => self.has_generated(),
             THREAD => self.shown().threads > 0,
             UNFOLD => self.shown().threads > 0 || self.shown().gaps > 0,
@@ -3868,6 +3951,19 @@ impl Component for DiffView {
             (TREE, _) => self.tree = !self.tree,
             (UNVIEWED, _) => self.next_unviewed(),
             (UNSEEN, _) => self.next_unseen(),
+            (ORDER, _) => {
+                let order = self
+                    .diff
+                    .as_ref()
+                    .map(|d| d.order)
+                    .unwrap_or_default()
+                    .next();
+                self.note(&format!("file order: {}", order.label()));
+                return Action::Send(Command::DiffOrder {
+                    id: self.id().clone(),
+                    order,
+                });
+            }
             (FOLD, _) => self.toggle_generated(),
             (PAGE, KeyCode::PageUp) => self.top.set(self.top.get().saturating_sub(page)),
             (PAGE, KeyCode::Char('u')) if ctrl => self.top.set(self.top.get().saturating_sub(half)),
@@ -3890,6 +3986,10 @@ impl Component for DiffView {
                     self.current = false;
                     return Action::Send(read);
                 }
+                // A failed fetch stays said until a new answer (review of
+                // #347); `r` asks again, so the header says "updating".
+                self.error = None;
+                self.current = false;
                 return Action::Send(Command::OpenDiff(self.id().clone()));
             }
             (THREAD, KeyCode::Char('p')) => self.jump_thread(false, false),
@@ -4316,6 +4416,110 @@ mod tests {
         assert_eq!(v.top.get(), 7, "the same line stays on top");
         again(&mut v, "@@ -50 +50 @@\n-p\n+q");
         assert_eq!(v.top.get(), 5, "the line is gone: b.rs's header");
+    }
+
+    /// NEX-258: `O` asks for the next order, and the diff in that order
+    /// keeps the line on top: the session builds the rows again with
+    /// every file index in the new order. A versions diff has no `O`.
+    #[test]
+    fn the_order_key_keeps_the_line_on_top() {
+        let mut v = view();
+        v.top.set(7);
+        let Some(Row::Line(before)) = v.row(7).cloned() else {
+            panic!("a line of b.rs")
+        };
+        let sent = v.handle_key(KeyEvent::from(KeyCode::Char('O')));
+        assert!(
+            matches!(
+                sent,
+                Action::Send(Command::DiffOrder {
+                    order: Order::Largest,
+                    ..
+                })
+            ),
+            "{sent:?}"
+        );
+        assert_eq!(said(&v), Some("file order: largest first"));
+        v.set_diff(ordered(Order::Largest), true);
+        let paths: Vec<&str> = v.files().iter().map(|f| f.path.as_str()).collect();
+        assert_eq!(paths, ["c.rs", "a.rs", "b.rs"]);
+        assert_eq!(v.row(v.top.get()), Some(&Row::Line(before)), "b.rs's line");
+        assert_eq!(v.file_at(v.top.get()), Some(2));
+        press(&mut v, KeyCode::Char('}'));
+        assert_eq!(said(&v), Some("this is the last file"));
+        let sent = v.handle_key(KeyEvent::from(KeyCode::Char('O')));
+        assert!(
+            matches!(
+                sent,
+                Action::Send(Command::DiffOrder {
+                    order: Order::TestsLast,
+                    ..
+                })
+            ),
+            "{sent:?}"
+        );
+    }
+
+    /// The sample diff with a larger `c.rs`, in `order`.
+    fn ordered(order: Order) -> Arc<DiffRows> {
+        let mut big = file("c.rs", "@@ -1 +1 @@\n-m\n+n");
+        big.additions = 9;
+        Arc::new(DiffRows::ordered(
+            PrDiff {
+                head_oid: "a".repeat(40),
+                base_oid: "b".repeat(40),
+                base_ref: None,
+                files: vec![
+                    file("a.rs", "@@ -1,2 +1,2 @@\n x\n-y\n+z"),
+                    file("b.rs", "@@ -5 +5 @@\n-p\n+q"),
+                    big,
+                ],
+                files_total: 3,
+                fetched_at_ms: 0,
+                blob_oids_known: true,
+            },
+            order,
+        ))
+    }
+
+    /// Review of #347: a new order of the same old diff keeps the failed
+    /// fetch's reason (the header must not say "updating" while nothing
+    /// runs) and the syntax colour, which moves with its file. At the very
+    /// top the new first file shows. `r` clears the failure.
+    #[test]
+    fn a_new_order_keeps_the_failure_and_the_colour() {
+        let run = || {
+            Some(vec![ngt_core::syntax::Run {
+                start: 0,
+                end: 1,
+                colour: 3,
+            }])
+        };
+        let mut v = DiffView::new(pr(), &[]);
+        v.set_diff(ordered(Order::Path), false);
+        v.error = Some("rate limited".into());
+        v.set_colours("c.rs", &[run(), run()]);
+        assert!(
+            v.paint[11..13].iter().all(Option::is_some),
+            "c.rs's lines, last"
+        );
+        assert_eq!(v.top.get(), 0);
+        v.set_diff(ordered(Order::Largest), false);
+        assert_eq!(v.files()[0].path, "c.rs");
+        assert_eq!(v.error.as_deref(), Some("rate limited"));
+        assert!(
+            v.paint[2..4].iter().all(Option::is_some),
+            "c.rs's lines, first"
+        );
+        assert!(v.paint[4..].iter().all(Option::is_none));
+        assert!(v.coloured.contains("c.rs"), "not asked again");
+        assert_eq!(v.top.get(), 0, "the new first file");
+        let sent = v.handle_key(KeyEvent::from(KeyCode::Char('r')));
+        assert!(
+            matches!(sent, Action::Send(Command::OpenDiff(_))),
+            "{sent:?}"
+        );
+        assert_eq!((v.error.as_deref(), v.current), (None, false));
     }
 
     /// NEX-156: `}` and `{` always go to the next or the previous file's

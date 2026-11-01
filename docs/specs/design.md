@@ -29,7 +29,7 @@ contract where the two differ; the table says where.
 | `round2.html` | 2 Live change indication | NEX-255 | built in the PR list and landed: marks, tints and fades, the "N updated" chip, rows that keep their place |
 | `round2.html` | 3 Command palette | NEX-257 | built: the box with the line on top, this view's actions with their keys, go to, recent PRs, commands, recent lines, ranking, Enter presses the key, `#123` from the cache, `@repo` filters the list, the merge key's verdict beside it |
 | `round2.html` | 4 Preview pane | NEX-254 | built; below 120x30 `p` is not offered, so no hint says why |
-| `round2.html` | 5 Diff: files, seen marks, overview rail | NEX-258 | heads, the overview rail and seen marks (`U`) built; order and the files pane planned |
+| `round2.html` | 5 Diff: files, seen marks, overview rail | NEX-258 | heads, the overview rail, seen marks (`U`) and the file order (`O`) built; the files pane planned |
 | `round3.html` | 1 Built-in themes, dark and light | NEX-256 | built: the palettes, `[ui] theme`, `[ui] transparent` and the `:theme` picker. The founder chose from `themes.html` (real frames in each palette; switches for theme, variant, background, contrast and the picker's place) |
 | `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | part 1 built: lanes, column heads, CI and review glyphs, who; the gates that need new host facts, "since you looked", ageing and duplicates planned |
 | `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write and the wait label; the badge pulse, count marks and the OS motion setting are NEX-268 |
@@ -295,6 +295,20 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   tree (`t`), each file shows `✓` (good) when all its hunks are seen,
   `◒` (notable) when some are, `◦` (accent) when none is (ascii `+`, `~`,
   `o`). A versions diff has no marks.
+- The diff's file order (NEX-258, round 2 mockup 5; founder 2026-11-01:
+  `O`, since `o` opens the browser and `s` splits): path (GitHub's
+  order), largest first (most changed lines), tests last. Generated
+  files go last in both other orders: a lock file is often the largest
+  and is seldom read. A test file is known by its path only: a folder
+  such as `tests/`, `spec/`, `__tests__/` or `testdata/`, or a name such
+  as `tests.rs`, `_test.go`, `.test.ts`, `_spec.rb`, `FooTest.java`, `test_x.py` or
+  `.snap`. The session builds the rows again in the order, so every key
+  (`}`, `u`, `U`, `file 2/7`) follows it, and the line on top stays; at the very top, the new
+  first file shows. Syntax colour moves with its file, and a failed
+  fetch of a new head still shows its reason.
+  The tree's head row says `FILES 7` and `order path`; in another order
+  the tree is a flat list of whole paths in that order. The order is
+  kept per account with the other view choices.
 - The activity heatmap (NEX-263, part 2, founder 2026-11-01): above the
   events when the view has 24 body rows or more (a terminal of about 40
   rows, also under the large header); below that every row stays for

@@ -4866,7 +4866,8 @@ mod diff_view {
     }
 
     /// NEX-169 review: colour the session dropped when the diff left is
-    /// asked for again when `]` brings the diff back.
+    /// asked for again when `]` brings the diff back, at once; the stored
+    /// diff that comes after keeps that request (NEX-258).
     #[test]
     fn a_diff_brought_back_asks_for_its_colour_again() {
         let mut h = open_with(IconSet::Unicode, true, changed_in_place());
@@ -4875,19 +4876,31 @@ mod diff_view {
         h.press(KeyCode::Esc);
         let _ = commands_of(&mut h);
         h.press(KeyCode::Char(']'));
-        let id = commands_of(&mut h)
-            .into_iter()
+        let sent = commands_of(&mut h);
+        let id = sent
+            .iter()
             .find_map(|c| match c {
-                Command::OpenDiff(id) => Some(id),
+                Command::OpenDiff(id) => Some(id.clone()),
                 _ => None,
             })
             .expect("] reads the diff again");
+        let again: Vec<(PrId, Vec<String>)> = sent
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::Colour { id, paths, .. } => Some((id, paths)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(again, first, "asked again as the diff came back");
+        // The same rows again (NEX-258): the request on its way stands,
+        // and is not sent twice.
         h.app.update(&Update::Diff {
             id,
             diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(changed_in_place())),
             current: true,
         });
-        assert_eq!(colour_requests(&mut h), first);
+        let _ = h.screen(120, 30);
+        assert_eq!(colour_requests(&mut h), []);
     }
 
     /// A diff with one line changed in place: its changed words pair.
@@ -5880,7 +5893,9 @@ mod diff_view {
 
     /// The sample with two generated files and GitHub's Viewed marks:
     /// one viewed, one changed since, one with no mark.
-    fn with_generated(icons: IconSet) -> Harness {
+    /// The sample with two generated files: `Cargo.lock` and a lock file
+    /// too large to show.
+    fn generated_sample() -> PrDiff {
         let mut d = sample();
         d.files.insert(
             1,
@@ -5895,6 +5910,11 @@ mod diff_view {
         d.files
             .push(file("web/package-lock.json", "modified", 900, 12, None));
         d.files_total = 7;
+        d
+    }
+
+    fn with_generated(icons: IconSet) -> Harness {
+        let d = generated_sample();
         let mut h = open_with(icons, false, d.clone());
         let id = queue()[0].id.clone();
         use ngt_core::diff::{Viewed, ViewedFiles};
@@ -5997,6 +6017,36 @@ mod diff_view {
     #[test]
     fn diff_tree_ascii_80x24() {
         insta::assert_snapshot!(with_tree(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-258: `O` asks the session for the next order. In it, the tree
+    /// is a flat list by whole path, largest first and the generated
+    /// files last; its head names the order. The file on top stays.
+    #[test]
+    fn the_order_key_lists_the_largest_files_first() {
+        use ngt_core::diff::order::Order;
+        let mut h = with_tree(IconSet::Unicode);
+        let before = h.screen(120, 30);
+        assert!(before.contains("order path"), "{before}");
+        h.press(KeyCode::Char('O'));
+        let asked: Vec<Order> = commands_of(&mut h)
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::DiffOrder { order, .. } => Some(order),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(asked, [Order::Largest]);
+        h.app.update(&Update::Diff {
+            id: queue()[0].id.clone(),
+            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::ordered(
+                generated_sample(),
+                Order::Largest,
+            )),
+            current: true,
+        });
+        let _ = h.screen(120, 30);
+        insta::assert_snapshot!(h.screen(120, 30));
     }
 
     #[test]

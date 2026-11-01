@@ -1,7 +1,8 @@
 //! How the user set up the views, one file per account (NEX-159):
 //! whether the PR list hides drafts, each section's sort order, whether
-//! the diff wraps long lines (NEX-177), the header's size (NEX-253), and
-//! whether the PR list shows its preview (NEX-254).
+//! the diff wraps long lines (NEX-177), the header's size (NEX-253),
+//! whether the PR list shows its preview (NEX-254), and the order of the
+//! diff's files (NEX-258).
 //!
 //! It lives in the state directory, next to the command-bar history: the
 //! cache can be rebuilt from the host, these choices cannot. The file is
@@ -40,12 +41,29 @@ pub struct Prefs {
     /// NEX-254). Default: the preview shows from 120x30.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hide_preview: bool,
+    /// The order of the diff's files (`O`, NEX-258), by its name
+    /// (`diff::order::Order::name`). Empty: path, the host's order.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub diff_order: String,
 }
 
 impl Prefs {
     /// The order of the section with this key.
     pub fn sort(&self, section: &str) -> Order {
         self.sorts.get(section).map(Order::from).unwrap_or_default()
+    }
+
+    /// The order of the diff's files.
+    pub fn diff_order(&self) -> crate::diff::order::Order {
+        crate::diff::order::Order::parse(&self.diff_order)
+    }
+
+    /// Keep the order of the diff's files; path needs no entry.
+    pub fn set_diff_order(&mut self, order: crate::diff::order::Order) {
+        self.diff_order = match order {
+            crate::diff::order::Order::Path => String::new(),
+            o => o.name().to_owned(),
+        };
     }
 
     /// Keep `order` for the section; the default order needs no entry.
@@ -152,6 +170,27 @@ mod tests {
         assert!(!default.contains("diff_no_wrap"), "{default}");
         let old: Prefs = serde_json::from_str(r#"{"hide_drafts":true}"#).unwrap();
         assert!(!old.diff_no_wrap);
+    }
+
+    /// NEX-258: the diff's order is kept by name; path writes nothing,
+    /// and a newer ngt's name reads as path without losing the rest.
+    #[test]
+    fn the_diff_keeps_its_file_order() {
+        use crate::diff::order::Order as Files;
+        let mut prefs = Prefs::default();
+        assert_eq!(prefs.diff_order(), Files::Path);
+        prefs.set_diff_order(Files::TestsLast);
+        let text = serde_json::to_string(&prefs).unwrap();
+        assert!(text.contains(r#""diff_order":"tests_last""#), "{text}");
+        let back: Prefs = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.diff_order(), Files::TestsLast);
+        prefs.set_diff_order(Files::Path);
+        let default = serde_json::to_string(&prefs).unwrap();
+        assert!(!default.contains("diff_order"), "{default}");
+        let newer: Prefs =
+            serde_json::from_str(r#"{"hide_drafts":true,"diff_order":"risk"}"#).unwrap();
+        assert!(newer.hide_drafts);
+        assert_eq!(newer.diff_order(), Files::Path);
     }
 
     /// NEX-159: each section keeps its order. A newer ngt's order name
