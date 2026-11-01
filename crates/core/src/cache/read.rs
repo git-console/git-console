@@ -1758,10 +1758,15 @@ pub struct Window {
 /// The activity feed's window and filters (NEX-49), for its rows and its
 /// counts. `coalesce` keeps the window a range that the planner searches
 /// on `events_time`; `?1 IS NULL OR …` made it read every event (NEX-219).
+/// ?9 lists the repos synced now (the world): a repo that left it keeps
+/// its stored events for a while, but its sync state no longer says how
+/// far they can be trusted, so they do not show (NEX-272, founder
+/// 2026-11-01), as in landed.
 const FEED_FILTER: &str = "e.occurred_at_ms >= coalesce(?1, -9223372036854775808)
     AND (?7 IS NULL OR e.seq > ?7)
     AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)
-    AND (?3 IS NULL OR e.actor_login = ?3 COLLATE NOCASE)";
+    AND (?3 IS NULL OR e.actor_login = ?3 COLLATE NOCASE)
+    AND e.repo_db_id IN (SELECT value FROM json_each(?9))";
 
 /// ?5 lists the kinds asked for; empty: all but the hidden ones (?6).
 const FEED_WANTED: &str = "(CASE WHEN json_array_length(?5) = 0
@@ -1822,7 +1827,17 @@ pub(super) fn event_feed(
         .map_err(|e| Error::cache("prepare feed", e))?;
     let rows = stmt
         .query_map(
-            params![w.since_ms, f.repo, f.actor, limit_i, kinds, hidden, w.after],
+            params![
+                w.since_ms,
+                f.repo,
+                f.actor,
+                limit_i,
+                kinds,
+                hidden,
+                w.after,
+                Option::<i64>::None,
+                world_json
+            ],
             |r| {
                 Ok((
                     (
@@ -1885,7 +1900,8 @@ pub(super) fn event_feed(
                 kinds,
                 hidden,
                 w.after,
-                w.mark_after
+                w.mark_after,
+                world_json
             ],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -1969,7 +1985,6 @@ fn event_heat(
             "SELECT e.occurred_at_ms / {HOUR_MS}, count(*)
              FROM events e JOIN repos r ON r.repo_db_id = e.repo_db_id
              WHERE {FEED_FILTER} AND {FEED_WANTED}
-               AND e.repo_db_id IN (SELECT value FROM json_each(?8))
              GROUP BY 1"
         ))
         .map_err(|e| Error::cache("prepare event heat", e))?;
@@ -1982,6 +1997,7 @@ fn event_heat(
                 0i64,
                 kinds,
                 hidden,
+                Option::<i64>::None,
                 Option::<i64>::None,
                 world_json
             ],

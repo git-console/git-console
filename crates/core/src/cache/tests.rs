@@ -3903,6 +3903,61 @@ mod events {
         }
     }
 
+    /// NEX-272 (founder 2026-11-01): a repo that left my world keeps its
+    /// stored events, but they do not show: not in the rows, the total
+    /// or the new count. When it is back in the world, they show again.
+    #[tokio::test]
+    async fn events_of_a_repo_outside_my_world_do_not_show() {
+        use crate::events::Filter;
+        let dir = Dir::new("activity-outside-world");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", NOW, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        cache
+            .record_repo(
+                RepoRecord {
+                    db_id: 2,
+                    node_id: "R_2".into(),
+                    full_name: "org/r2".into(),
+                    is_private: false,
+                },
+                10,
+            )
+            .await
+            .unwrap();
+        cache
+            .record_repo_events(run(vec![ev(1, NOW - 10)], "E", Some(NOW - 100)), NOW, NOW)
+            .await
+            .unwrap();
+        let mut gone = run(vec![ev(2, NOW - 5)], "E2", Some(NOW - 100));
+        gone.repo_db_id = 2;
+        gone.events[0].repo_db_id = 2;
+        cache.record_repo_events(gone, NOW, NOW).await.unwrap();
+        let window = Window {
+            since_ms: Some(NOW - 1_000),
+            after: None,
+            mark_after: Some(0),
+            now_ms: NOW,
+        };
+        let keys = |f: &crate::events::Feed| -> Vec<String> {
+            f.rows.iter().map(|r| r.event.key.clone()).collect()
+        };
+        let mine = cache
+            .event_feed(Filter::default(), window, vec![1])
+            .await
+            .unwrap();
+        assert_eq!(keys(&mine), ["activity:1"]);
+        assert_eq!((mine.total, mine.new_count), (1, 1));
+        let back = cache
+            .event_feed(Filter::default(), window, vec![1, 2])
+            .await
+            .unwrap();
+        assert_eq!(keys(&back), ["activity:2", "activity:1"]);
+        assert_eq!((back.total, back.new_count), (2, 2));
+    }
+
     /// NEX-263: the heatmap counts the feed's events per hour over the
     /// last four weeks, whatever the feed's own window. An hour before
     /// the complete history has no count, never 0; a read hour with no
@@ -4090,8 +4145,8 @@ mod events {
                     .collect()
                 };
                 Ok(vec![
-                    ("rows", plan(&read::feed_rows_sql(), 7)),
-                    ("counts", plan(&read::feed_counts_sql(), 8)),
+                    ("rows", plan(&read::feed_rows_sql(), 9)),
+                    ("counts", plan(&read::feed_counts_sql(), 9)),
                 ])
             })
             .await
