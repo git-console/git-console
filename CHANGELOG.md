@@ -1017,6 +1017,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Fixed
+- On the `:ci` board, PgDn then PgUp comes back to the row you started
+  from at every height. A page that ended on a heading went on past it,
+  and PgUp then stopped one PR short (NEX-264).
 - Landed's header counts failed CI over the whole window (NEX-266). It
   counted only the rows loaded (at most 500 at open), so a busy window
   showed too few failures next to its full commit count.

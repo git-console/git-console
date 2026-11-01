@@ -369,9 +369,12 @@ impl CiBoardView {
         self.select(self.sel, true);
     }
 
-    /// The row a page from the cursor, down or up (NEX-231): the rows
+    /// The item a page from the cursor, down or up (NEX-231): the rows
     /// passed fill one screen of lines, as the last draw counted them. A
-    /// PR row takes its line and up to 5 check lines.
+    /// PR row takes its line and up to 5 check lines. The page stops on
+    /// the last item it reaches, never past it on a heading: else PgUp
+    /// counts the heading's lines that PgDn skipped, and stops short
+    /// (NEX-264).
     fn page_from(&self, down: bool) -> usize {
         let room = self.page.get();
         let Some((theme, now_ms, cols, narrow)) = self.drawn.get() else {
@@ -392,24 +395,31 @@ impl CiBoardView {
             selection: &selection,
         };
         let lines = |i: usize| self.lines(self.rows[i], cols, &ctx).len().max(1);
-        let (mut to, mut used) = (self.sel, 0);
+        let (mut at, mut used, mut to) = (self.sel, 0, None);
         if down {
-            while to + 1 < self.rows.len() && used + lines(to) <= room {
-                used += lines(to);
-                to += 1;
+            while at + 1 < self.rows.len() && used + lines(at) <= room {
+                used += lines(at);
+                at += 1;
+                if self.rows[at].item() {
+                    to = Some(at);
+                }
             }
         } else {
-            while to > 0 && used + lines(to - 1) <= room {
-                used += lines(to - 1);
-                to -= 1;
+            while at > 0 && used + lines(at - 1) <= room {
+                used += lines(at - 1);
+                at -= 1;
+                if self.rows[at].item() {
+                    to = Some(at);
+                }
             }
         }
-        // A row taller than the screen: the page still moves past it.
-        match (to == self.sel, down) {
-            (true, true) => (to + 1).min(self.rows.len().saturating_sub(1)),
-            (true, false) => to.saturating_sub(1),
-            _ => to,
-        }
+        // No item within a page (a row taller than the screen): the page
+        // still moves to the next item.
+        to.unwrap_or(if down {
+            self.sel + 1
+        } else {
+            self.sel.saturating_sub(1)
+        })
     }
 
     /// Move the cursor to the item nearest `to`, looking in the direction

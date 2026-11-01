@@ -15299,6 +15299,23 @@ mod review_fixes {
         assert!((3..=12).contains(&moved), "PgDn moved {moved} lines");
     }
 
+    /// `:ci` at every height: PgDn then PgUp comes back to the first
+    /// row (NEX-264). A page that ends on a heading stays on the item
+    /// before it; it used to go on past the heading, and PgUp then
+    /// counted the heading's lines and stopped one PR short.
+    #[test]
+    fn ci_board_pages_back_at_every_height() {
+        // From a body of 5 lines to the whole board on one screen.
+        for rows in 9..=60 {
+            let mut h = ci_board::shown(IconSet::Unicode);
+            let first = selected(&h, 120, rows);
+            assert!(first.is_some(), "{rows} rows: a row is selected");
+            h.press(KeyCode::PageDown);
+            h.press(KeyCode::PageUp);
+            assert_eq!(selected(&h, 120, rows), first, "{rows} rows");
+        }
+    }
+
     /// The PR view pages and jumps: PgDn, Space and Ctrl-d page; `G`
     /// goes to the end and `g` back to the top.
     #[test]
