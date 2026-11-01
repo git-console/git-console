@@ -7015,10 +7015,10 @@ mod landed_view {
     #[test]
     fn a_red_commit_explains_what_changed_since_green() {
         let mut h = opened(IconSet::Unicode);
-        assert!(
-            !h.screen(200, 50).contains("since green"),
-            "no footer on a green row"
-        );
+        // The red line in the header says "first failed at"; the
+        // footer's own words are "failed here" and "red since".
+        let footer = |s: &str| s.contains("failed here") || s.contains(" red since ");
+        assert!(!footer(&h.screen(200, 50)), "no footer on a green row");
         h.press(KeyCode::Char('j'));
         let screen = h.screen(200, 50);
         let line = |needle: &str| {
@@ -7030,7 +7030,7 @@ mod landed_view {
                 .to_owned()
         };
         assert_eq!(
-            line(" Lint first"),
+            line(" Lint first failed here"),
             "Lint first failed here · 2 changes since green at 9999999: #4812, 8888888 · green again at aaaaaaa"
         );
         assert_eq!(
@@ -7044,10 +7044,7 @@ mod landed_view {
         // The list keeps its place: the first row is still on screen.
         assert!(screen.contains("Fix the lock in refresh"));
         h.press(KeyCode::Char('j'));
-        assert!(
-            !h.screen(200, 50).contains("since green"),
-            "gone on a green row"
-        );
+        assert!(!footer(&h.screen(200, 50)), "gone on a green row");
     }
 
     #[test]
@@ -7062,7 +7059,7 @@ mod landed_view {
         for width in [80, 200] {
             let screen = h.screen(width, 24);
             assert!(screen.contains("Failed CI: Publish artifacts"), "{screen}");
-            assert!(!screen.contains("since green"), "{screen}");
+            assert!(!screen.contains("failed here"), "{screen}");
         }
     }
 
@@ -7083,7 +7080,7 @@ mod landed_view {
         let screen = h.screen(200, 50);
         assert!(screen.contains("last 7 days"), "{screen}");
         assert!(screen.contains("repo:cli/cli"), "{screen}");
-        assert!(screen.contains("2026-09-24"), "{screen}");
+        assert!(screen.contains("Today 11:51 · cli/cli"), "{screen}");
     }
 
     /// NEX-266: the header counts failed CI over the whole window, as
@@ -7494,7 +7491,9 @@ mod landed_view {
         let h = opened(IconSet::Unicode);
         let screen = h.screen(120, 35);
         assert!(
-            screen.contains("✗ main red in org/api-gateway for 2h · Lint, Tests"),
+            screen.contains(
+                "✗ main red in org/api-gateway for 2h · Lint first failed at #4812 · 2 changes since green at 9999999 · also Tests"
+            ),
             "{screen}"
         );
         assert!(screen.contains("main     1 red, 2 green, 1 ?"), "{screen}");
@@ -7516,6 +7515,78 @@ mod landed_view {
         let screen = green.screen(120, 35);
         assert!(!screen.contains("main red"), "{screen}");
         assert!(screen.contains("main     4 green"), "{screen}");
+    }
+
+    /// NEX-262 part 4: at 120x35 the large header shows landed's own
+    /// keys (`n/N`, the tabs, `/`), not `esc back` and `q quit` (founder,
+    /// 2026-11-01); help always shows.
+    #[test]
+    fn the_large_header_shows_landeds_own_keys() {
+        let screen = opened(IconSet::Unicode).screen(120, 35);
+        let grid: String = screen.lines().take(8).collect();
+        for key in ["n/N", "tab/1-5", "/ filter", "? all keys"] {
+            assert!(grid.contains(key), "{key}:\n{screen}");
+        }
+        assert!(!grid.contains("esc back"), "{screen}");
+    }
+
+    /// NEX-262 part 4: the row under the bar names where the window
+    /// starts, in the words the summary uses: hours, days, or minutes.
+    #[test]
+    fn the_bar_names_where_the_window_starts() {
+        for (since, label) in [("24h", "−24h"), ("7d", "−7d"), ("90m", "−90m")] {
+            let mut h = Harness::new(IconSet::Unicode).with(normal());
+            h.press(KeyCode::Char(':'));
+            type_text(&mut h, &format!("landed --since {since}"));
+            h.press(KeyCode::Enter);
+            let filter = commands_of(&mut h)
+                .into_iter()
+                .find_map(|c| match c {
+                    Command::Landed(f) => Some(f),
+                    _ => None,
+                })
+                .expect("landed asks for its window");
+            let mut f = feed();
+            f.filter = filter;
+            h.app.update(&Update::Landed(Box::new(f)));
+            let screen = h.screen(200, 50);
+            assert!(
+                screen.contains(&format!("  {label} ")),
+                "{label}:\n{screen}"
+            );
+        }
+    }
+
+    /// NEX-262 part 4: the detail says when a revert came, when the
+    /// revert is among the rows read: one line per topic, the title last.
+    #[test]
+    fn the_detail_says_when_the_revert_came() {
+        let mut h = opened(IconSet::Unicode);
+        let mut f = feed();
+        // The revert landed later, in the same repo.
+        f.rows[0].repo = f.rows[1].repo.clone();
+        let revert = f.rows[0].oid.clone();
+        f.rows[1].reverted_by = ngt_core::landed::RevertLink::Commit {
+            oid: revert,
+            pr: PrLink::Pr(14437),
+        };
+        h.app.update(&Update::Landed(Box::new(f)));
+        h.press(KeyCode::Char('j'));
+        let screen = h.screen(200, 50);
+        let lines: Vec<&str> = screen.lines().collect();
+        let at = lines
+            .iter()
+            .position(|l| l.contains("Today 10:11 · org/api-gateway"))
+            .unwrap_or_else(|| panic!("{screen}"));
+        assert!(lines[at + 1].contains("✗ fail"), "{screen}");
+        assert!(
+            lines[at + 1].contains("reverted by #14437 at 11:51, 1h 40m later"),
+            "{screen}"
+        );
+        assert!(
+            lines.last().unwrap().contains("Bump the TLS crate"),
+            "{screen}"
+        );
     }
 
     /// The footer that opens on the last row never covers it.
@@ -16245,7 +16316,8 @@ mod header_size {
     /// From 120x35 every view has the large header: the context block,
     /// the four groups, and no label cut in the key columns. One column
     /// or one row less, the header is one line and the keys are in the
-    /// footer. Quit and help always show where keys show.
+    /// footer. Help always shows; quit always in the footer, and in the
+    /// grid where a row is free (founder, 2026-11-01).
     #[test]
     fn large_terminals_get_the_grid_and_small_ones_the_footer() {
         for (name, h) in every_view() {
@@ -16277,10 +16349,9 @@ mod header_size {
             ];
             if !own_keys.contains(&name) {
                 assert!(grid(&screen), "{name}:\n{screen}");
-                assert!(
-                    keys.contains("? all keys") && keys.contains(" quit "),
-                    "{name}\n{screen}"
-                );
+                // The view's own keys come first; help always shows
+                // (founder, 2026-11-01). Quit only where a row is free.
+                assert!(keys.contains("? all keys"), "{name}\n{screen}");
             }
             for (w, rows) in [(119, 35), (120, 34)] {
                 let screen = h.screen(w, rows);

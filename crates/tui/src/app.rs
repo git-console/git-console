@@ -3261,8 +3261,9 @@ impl App {
 
     /// The keys the header offers now (NEX-253), in order: the view's
     /// mode keys (priority 0: clear a filter, leave an input), then the
-    /// other keys by priority, then back, quit and help: those always
-    /// show (NEX-44, NEX-73), help last.
+    /// other keys by priority, then back, quit and help: the footer
+    /// always shows those (NEX-44, NEX-73), help last; the large header's
+    /// grid always shows help, and back and quit where a row is free.
     /// The bar, a write dialog, the copy menu and the help show their own
     /// keys: then none. While the user types, letter keys go to the input: not
     /// offered.
@@ -3369,13 +3370,19 @@ impl App {
                     .max()
                     .unwrap_or(0);
                 let slots = GRID_ROWS * subs;
-                let pinned = keys.iter().filter(|(_, h)| *h == Hint::Pinned).count();
+                // Only the help key keeps its row (founder, 2026-11-01):
+                // the view's own keys come first, and back and quit (last
+                // in `hints`) take a row only when one is free, so a view
+                // with many keys shows neither. The small header's footer
+                // keeps all three.
+                let kept = |e: &Entry, h: Hint| h == Hint::Pinned && e.hint == GLOBAL[HELP].hint;
+                let pinned = keys.iter().filter(|(e, h)| kept(e, *h)).count();
                 let mut others = slots.saturating_sub(pinned);
                 let shown: Vec<_> = keys
                     .into_iter()
                     .filter(|(e, _)| label(e, widest).is_some())
-                    .filter(|(_, h)| {
-                        *h == Hint::Pinned
+                    .filter(|(e, h)| {
+                        kept(e, *h)
                             || (others > 0 && {
                                 others -= 1;
                                 true

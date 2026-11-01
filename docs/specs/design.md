@@ -170,8 +170,10 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
 ## Layout
 
 - Large terminals (120x35 and up): a header with a context block and a
-  hint grid grouped by purpose (navigate, act, view, go to). Ctrl-E
-  switches to the small header, saved per account.
+  hint grid grouped by purpose (navigate, act, view, go to). The view's
+  own keys come first; `? all keys` always shows; `esc back` and `q
+  quit` take a row only when one is free (founder, 2026-11-01, NEX-262).
+  Ctrl-E switches to the small header, saved per account.
 - Smaller terminals: one context line on top, one footer line of whole
   hints joined by `·`. A hint is never cut; `? all keys` always shows.
 - Lists: section tabs with counts; the active tab underlined, its count
@@ -211,12 +213,17 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   scroll the pane, `p` hides it (kept per account), Enter opens the PR.
   Below 120x30 neither the pane nor `p` shows.
 - Landed (NEX-262, founder 2026-10-31 from the landed mockup): a
-  summary strip over the whole window, not only the rows read: commits,
-  `✗ N failed CI` (alert), `N reverted` (notable), and how long CI took
-  (median from 3 commits, p90 from 10, with the count; `took_ms`, so the
-  wait counts). Under it, only while a default branch is red now (the
-  `:ci` board's rule): `✗ main red in <repo> for 2h`, its failing
-  workflows, newer landings not settled, and how many more are red.
+  summary strip over the whole window, not only the rows read: `Landed`
+  (bold, the view's title), the scope (`last 24 hours · 41 commits in 7
+  repos`), then `✗ N failed CI` (alert), `N reverted` (notable), and how
+  long CI took (median from 3 commits, p90 from 10, with the count;
+  `took_ms`, so the wait counts). Under it, only while a default branch
+  is red now (the `:ci` board's rule): `✗ main red in <repo> for 2h`,
+  what broke it (`Tests first failed at #14437 · 3 changes since green
+  at 9a8b7c6`, from the workflow red the longest; the other failing
+  workflows after `also`), newer landings not settled, and how many
+  more are red. Wrapped header lines and the detail keep their margin
+  (a hanging indent).
   Healthy state stays quiet: no line when all are green. Under the
   summary, the window's commits per hour (`▁` to `█`, the one exception
   to ADR 0005's width rule; ascii ` .:-=+*#`): red where one failed CI,
@@ -224,6 +231,8 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   `?`) for an hour not read whole, never a bar of 0; blank for a read
   hour with none. A window wider than the terminal merges hours (per 2,
   3, 6, 12 hours or per day) and says so; a legend follows when it fits.
+  The row under the bar names where it starts (`−24h`, `−7d`) and holds
+  the `✗` marks.
   An hour is read only when every repo synced after its end, the event
   history reaches back to it and none of its landings waits to be
   mapped or lies too deep. The large
@@ -235,8 +244,13 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   `reverted`) in their own tone after the title, which gives way so the
   tags stay; a change without a PR has no size (`-`), not an unknown one
   (`?`). `n`/`N` go to the next and previous failed landing. The
-  detail below names the full revert links and CI time against the
-  median. Above the column heads, the quick filters as tabs, as the PR
+  detail below (part 4, from the mockup): when (`Today 11:51`, as the
+  day heads), repo, commit, author, who merged it when not the author,
+  release, and the size in its tones; then the CI state in its tone,
+  its time against the median, the wait, a retry, and the revert links
+  in the notable tone (`reverted by #14462 at 10:15, 1h 36m later` when
+  the revert is among the rows read); then why a red commit is red;
+  the title last, as the row shows it too. Above the column heads, the quick filters as tabs, as the PR
   list's sections: All, Red (`ci:fail`), Reverts (`is:revert|reverted`),
   Direct (`is:direct`), Bots (`is:bot`), each with how many rows it
   shows with the `/` filter on top; Red's count in alert; Tab and

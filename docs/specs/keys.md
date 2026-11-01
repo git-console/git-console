@@ -45,7 +45,9 @@ when all fit; else short labels, the view's mode keys (`esc clear
 filter`, in the accent colour) first, then keys by priority up to the
 first that does not fit. `esc back`, `q quit` and `? all keys` always
 show (NEX-44, NEX-73); below about 30 columns back gives way first,
-then help, and quit stays. The `?` overlay lists every key. While you
+then help, and quit stays. The large header's grid shows the view's own
+keys first and always `? all keys`; `esc back` and `q quit` take a row
+there only when one is free (founder, 2026-11-01). The `?` overlay lists every key. While you
 type, letter keys and Ctrl-E go to the input and are not offered. The
 bar, the help, the copy menu, the theme picker and the write dialogs
 show their own keys:

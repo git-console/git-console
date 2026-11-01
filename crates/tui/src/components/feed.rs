@@ -43,7 +43,7 @@ pub fn header_lines(frame: &mut Frame, area: Rect, head: Vec<Line<'static>>, t: 
     let cols = usize::from(area.width.max(1));
     let mut lines: Vec<_> = head
         .iter()
-        .flat_map(|l| super::text::wrap_line(l, cols))
+        .flat_map(|l| super::text::wrap_indented(l, cols))
         .collect();
     let limit = usize::from((area.height / 3).max(1));
     if lines.len() > limit {

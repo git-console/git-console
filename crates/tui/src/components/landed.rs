@@ -25,7 +25,7 @@ use super::filter_line::{self, FilterLine};
 use super::status::{
     Fresh, Message, READ_FAILED, SYNC_FAILED, feeds_stale_after_ms, partial_empty,
 };
-use super::text::{clean, fit, width, wrap_line};
+use super::text::{clean, fit, width, wrap_indented};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -101,7 +101,7 @@ const KEYS: &[Entry] = &[
         keys: &[Key::char('/')],
         hint: "/",
         label: "filter",
-        priority: HELP_ONLY,
+        priority: 2,
         group: Group::View,
         short: "filter",
     },
@@ -641,38 +641,51 @@ impl LandedView {
             (_, 0) => format!("last {} hours", s / 3_600),
             _ => format!("last {} minutes", s / 60),
         };
-        let mut spans = vec![Span::styled(" Landed ", t.title)];
-        // Red first, so a narrow terminal cuts the counts, not this.
+        // The scope, then what went wrong, then how long CI took (the
+        // landed mockup, founder 2026-10-31). The view's title is the one
+        // bold text (design.md).
+        let count =
+            |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+        let mut spans = vec![
+            Span::styled(
+                " Landed",
+                t.title.add_modifier(ratatui::style::Modifier::BOLD),
+            ),
+            Span::styled(" · ", t.faint),
+            // What the feed covers (NEX-158): my world, or one repo.
+            Span::raw(format!(
+                "{window} · {} in {}",
+                count(f.total, "commit", "commits"),
+                super::activity::scope(self.filter.repo.as_deref(), f.repos)
+                    .trim_start_matches("repo "),
+            )),
+        ];
         // Over the whole window, not the rows loaded (NEX-266, NEX-262).
         let red = f.failed;
         if red > 0 {
+            spans.push(Span::styled(" · ", t.faint));
             spans.push(Span::styled(
-                format!("· {} {red} failed CI ", t.icons.bad),
+                format!("{} {red} failed CI", t.icons.bad),
                 t.alert,
             ));
         }
         let facts = f.facts.as_ref();
         if let Some(n) = facts.map(|w| w.reverted).filter(|n| *n > 0) {
-            spans.push(Span::styled(format!("· {n} reverted "), t.notable));
+            spans.push(Span::styled(" · ", t.faint));
+            spans.push(Span::styled(format!("{n} reverted"), t.notable));
         }
         // NEX-255: a read changed too many landings to tint them.
         if self.burst && !self.marks.is_empty() {
+            spans.push(Span::styled(" · ", t.faint));
             spans.push(Span::styled(
-                format!("· {} {} new ", t.icons.mark, self.marks.len()),
+                format!("{} {} new", t.icons.mark, self.marks.len()),
                 t.new,
             ));
         }
-        let count =
-            |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-        // What the feed covers (NEX-158): my world, or one repo.
-        spans.push(Span::raw(format!(
-            "· {} · {window} · {}",
-            super::activity::scope(self.filter.repo.as_deref(), f.repos),
-            count(f.total, "commit", "commits"),
-        )));
         // How long CI took, from enough commits only (founder, NEX-262).
         if let Some((took, median)) = facts.and_then(|w| Some((w.took, w.took.median_ms?))) {
-            spans.push(Span::styled(" · CI median ", t.muted));
+            spans.push(Span::styled(" · ", t.faint));
+            spans.push(Span::styled("CI median ", t.muted));
             spans.push(Span::raw(duration(median)));
             if let Some(p90) = took.p90_ms {
                 spans.push(Span::styled(" · p90 ", t.muted));
@@ -789,7 +802,7 @@ impl LandedView {
         // The notes say how far to trust the data: they rank above the
         // bar (review of #318). Without room the marks go first, then the
         // bar; the summary keeps its `✗ failed` count.
-        let used: usize = lines.iter().map(|l| wrap_line(l, cols).len()).sum();
+        let used: usize = lines.iter().map(|l| wrap_indented(l, cols).len()).sum();
         let mut bar = hour_lines(f, ctx, cols);
         while !bar.is_empty() && used + bar.len() > rows {
             bar.pop();
@@ -823,9 +836,64 @@ impl LandedView {
             format!(" {} main red in {}{since}", t.icons.bad, clean(&b.tip.repo)),
             t.alert,
         )];
-        let failed: Vec<String> = b.tip.failed.iter().map(|n| clean(n)).collect();
-        if !failed.is_empty() {
-            spans.push(Span::styled(format!(" · {}", failed.join(", ")), t.muted));
+        // What broke it (the landed mockup): the workflow red the
+        // longest, where it first failed, and what changed since it was
+        // green; then the other failing workflows.
+        let ref_of = |oid: &str, pr: Option<&PrLink>| match pr {
+            Some(PrLink::Pr(n)) => format!("#{n}"),
+            _ => short(oid),
+        };
+        // The workflow behind "for 2h": the one whose first red commit
+        // is the one `ci::branch` chose. None when no green run is stored.
+        let first = match &b.red_since {
+            RedSince::Commit { oid, .. } => b.tip.red.iter().find(|w| {
+                w.last_green.is_some() && w.red_since.as_deref().unwrap_or(&b.tip.oid) == oid
+            }),
+            _ => None,
+        };
+        if let Some(w) = first {
+            let at = match &w.red_since {
+                None => ref_of(&b.tip.oid, Some(&b.tip.pr)),
+                Some(oid) => {
+                    let pr = w.changes.iter().find(|c| c.oid == *oid).map(|c| &c.pr);
+                    let pr = pr.or_else(|| {
+                        f.rows
+                            .iter()
+                            .find(|r| r.repo == b.tip.repo && r.oid == *oid)
+                            .map(|r| &r.pr)
+                    });
+                    ref_of(oid, pr)
+                }
+            };
+            spans.push(Span::styled(
+                format!(" · {} first failed at {at}", clean(&w.name)),
+                t.muted,
+            ));
+            if let Some(green) = &w.last_green {
+                let n = w.changes_total;
+                spans.push(Span::styled(
+                    format!(
+                        " · {n} {} since green at {}",
+                        if n == 1 { "change" } else { "changes" },
+                        short(green)
+                    ),
+                    t.muted,
+                ));
+            }
+        }
+        let others: Vec<String> = b
+            .tip
+            .failed
+            .iter()
+            .filter(|n| first.is_none_or(|w| w.name != **n))
+            .map(|n| clean(n))
+            .collect();
+        if !others.is_empty() {
+            let also = if first.is_some() { "also " } else { "" };
+            spans.push(Span::styled(
+                format!(" · {also}{}", others.join(", ")),
+                t.muted,
+            ));
         }
         if b.newer > 0 {
             spans.push(Span::styled(
@@ -870,10 +938,19 @@ impl LandedView {
             .as_ref()
             .filter(|_| row.position == 0)
             .map_or(row.headline.as_str(), |facts| facts.title.as_str());
-        let mut details = vec![
-            super::feed::date(row.landed_at_ms, &self.tz),
-            format!("{} · {}", clean(&row.repo), short(&row.oid)),
-        ];
+        // When, where and who (the landed mockup): the day as the list's
+        // day heads name it.
+        let when = local(row.landed_at_ms, &self.tz).map_or_else(
+            || super::feed::date(row.landed_at_ms, &self.tz),
+            |z| {
+                format!(
+                    "{} {}",
+                    Self::day_label(z.date(), ctx, &self.tz),
+                    z.strftime("%H:%M")
+                )
+            },
+        );
+        let mut details = vec![when, clean(&row.repo), short(&row.oid)];
         let who = row
             .pr_facts
             .as_ref()
@@ -883,11 +960,44 @@ impl LandedView {
         if let Some(who) = who {
             details.push(format!("by {}", clean(who)));
         }
+        // Who merged it, when not the author.
+        // The events name a bot `renovate[bot]`, the PR `renovate`.
+        let same = |a: &str| who.is_some_and(|w| a.trim_end_matches("[bot]") == w);
+        if row.kind == "pr_merge"
+            && let Some(actor) = row.actor_login.as_deref().filter(|a| !same(a))
+        {
+            details.push(format!("merged by {}", clean(actor)));
+        }
         let (release, _) = release_label(&row.release, 80, t);
         details.push(release.trim_end().to_owned());
+        let mut first = vec![Span::styled(format!(" {}", details.join(" · ")), t.muted)];
+        // The PR's size (a rebase merge lands its commits one by one).
         if let Some(size) = row.size {
-            details.push(super::feed::size_detail(size, t));
+            first.push(Span::styled(" · PR ", t.muted));
+            first.push(Span::styled(format!("+{}", size.additions), t.added));
+            first.push(Span::styled(
+                format!(" {}{}", t.icons.minus, size.deletions),
+                t.removed,
+            ));
+            let files = if size.changed_files == 1 {
+                "file"
+            } else {
+                "files"
+            };
+            first.push(Span::styled(
+                format!(" · {} {files}", size.changed_files),
+                t.muted,
+            ));
         }
+        if row.kind == "force_push" {
+            first.push(Span::styled(" · ", t.muted));
+            first.push(Span::styled("force push", t.notable));
+        }
+        // CI and what came of the change: its state in its tone, the
+        // time against the window's median, a revert in the notable tone.
+        let (ci, ci_style) = ci_label(row.ci, t);
+        let mut second = vec![Span::styled(format!(" {ci}"), ci_style)];
+        let mut ci_facts = Vec::new();
         if let Some(took) = row.timing.took_ms {
             let mut text = format!("CI took {}", duration(took));
             // Against the window's usual time (NEX-262).
@@ -901,10 +1011,10 @@ impl LandedView {
             if let Some(waited) = row.timing.queued_ms.filter(|w| *w >= 60_000) {
                 text.push_str(&format!(", waited {} to start", duration(waited)));
             }
-            details.push(text);
+            ci_facts.push(text);
         }
         if !row.passed_on_retry.is_empty() {
-            details.push(format!(
+            ci_facts.push(format!(
                 "passed on retry ({})",
                 row.passed_on_retry
                     .iter()
@@ -913,30 +1023,48 @@ impl LandedView {
                     .join(", ")
             ));
         }
-        if row.kind == "force_push" {
-            details.push("force push".into());
+        for text in ci_facts {
+            second.push(Span::styled(format!(" · {text}"), t.muted));
         }
-        for words in [
-            revert_words("reverts", &row.reverts),
-            revert_words("reverted by", &row.reverted_by),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            details.push(words);
+        if let Some(words) = revert_words("reverts", &row.reverts) {
+            second.push(Span::styled(" · ", t.muted));
+            second.push(Span::styled(words, t.notable));
         }
-        let mut out = vec![
-            Line::styled(format!(" {}", details.join(" · ")), t.muted),
-            Line::raw(format!(
-                " {}",
-                fit(
-                    title,
-                    cols.saturating_mul(2).saturating_sub(1),
-                    t.icons.ellipsis
-                )
-                .trim_end()
-            )),
-        ];
+        if let Some(mut words) = revert_words("reverted by", &row.reverted_by) {
+            // When the revert landed, if it is among the rows read.
+            let at = match &row.reverted_by {
+                RevertLink::Commit { oid, .. } => self.feed.as_ref().and_then(|f| {
+                    f.rows
+                        .iter()
+                        .find(|r| r.repo == row.repo && r.oid == *oid)
+                        .map(|r| r.landed_at_ms)
+                }),
+                _ => None,
+            };
+            if let Some(at) = at.filter(|at| *at >= row.landed_at_ms)
+                && let Some(z) = local(at, &self.tz)
+            {
+                words.push_str(&format!(
+                    " at {}, {} later",
+                    z.strftime("%H:%M"),
+                    duration(at - row.landed_at_ms)
+                ));
+            }
+            second.push(Span::styled(" · ", t.muted));
+            second.push(Span::styled(words, t.notable));
+        }
+        // The title goes last (the landed mockup): the row shows it too,
+        // so a short screen cuts it before why the commit is red.
+        let title = Line::raw(format!(
+            " {}",
+            fit(
+                title,
+                cols.saturating_mul(2).saturating_sub(1),
+                t.icons.ellipsis
+            )
+            .trim_end()
+        ));
+        let mut out = vec![Line::from(first), Line::from(second)];
         // CI names can be known without streak history, for example after
         // a force push removes a commit from the stored main chain.
         let unexplained: Vec<_> = row
@@ -946,10 +1074,10 @@ impl LandedView {
             .map(|name| clean(name))
             .collect();
         if !unexplained.is_empty() {
-            out.insert(
-                0,
-                Line::styled(format!(" Failed CI: {}", unexplained.join(", ")), t.alert),
-            );
+            out.push(Line::styled(
+                format!(" Failed CI: {}", unexplained.join(", ")),
+                t.alert,
+            ));
         }
         let red: Vec<Line<'static>> = row
             .red
@@ -1006,6 +1134,7 @@ impl LandedView {
                 t.muted,
             ));
         }
+        out.push(title);
         out
     }
 
@@ -1364,8 +1493,21 @@ fn hour_lines(f: &Feed, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
         spans.extend(legend);
     }
     let mut lines = vec![Line::from(spans)];
-    if groups.iter().any(|g| g.read && g.red) {
-        let mut marks = vec![Span::raw(" ".repeat(HOURS_LABEL))];
+    // Under the bar: where it starts (the landed mockup), and a `✗` under
+    // each red group. The line goes first when room is short.
+    // The window's own length, as the summary says it (the groups also
+    // hold the hour now).
+    let s = f.filter.since.as_secs();
+    let start = match (s % 86_400, s % 3_600) {
+        (0, _) if s >= 2 * 86_400 => format!("{}{}d", t.icons.minus, s / 86_400),
+        (_, 0) => format!("{}{}h", t.icons.minus, s / 3_600),
+        _ => format!("{}{}m", t.icons.minus, s / 60),
+    };
+    {
+        let mut marks = vec![Span::styled(
+            format!("  {:<w$}", start, w = HOURS_LABEL - 2),
+            t.faint,
+        )];
         marks.extend(groups.iter().map(|g| {
             if g.read && g.red {
                 Span::styled(t.icons.bad, t.alert)
@@ -1730,7 +1872,7 @@ impl Component for LandedView {
         let foot: Vec<Line<'static>> = self
             .footer(ctx, cols)
             .iter()
-            .flat_map(|l| wrap_line(l, cols))
+            .flat_map(|l| wrap_indented(l, cols))
             .collect();
         let foot_h = if foot.is_empty() {
             0

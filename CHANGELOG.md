@@ -375,6 +375,14 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- Landed reads as its mockup (NEX-262): the summary says the window
+  and scope first, the red-main line says what broke it ("Tests first
+  failed at #14437 · 3 changes since green"), the bar names where it
+  starts, and the detail has one line per topic with the day as
+  "Today". The large header shows each view's own keys first
+  (landed's `n/N`, tabs and `/`); `esc back` and `q quit` show there
+  only when a row is free, and `? all keys` always. Wrapped notes keep
+  their margin.
 - The PR list in the new design (NEX-254, part 1). The title is the
   strongest text; repo, number, author and ages are quieter; bots and
   unknown authors are faint and italic; tags such as `draft` or

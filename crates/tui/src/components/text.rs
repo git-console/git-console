@@ -137,6 +137,50 @@ pub fn wrap(text: &str, room: usize) -> Vec<String> {
     lines
 }
 
+/// `wrap_line`, with the line's leading spaces as a hanging indent: the
+/// rows after the first start under its text, not at the screen's edge.
+pub fn wrap_indented(line: &Line<'_>, room: usize) -> Vec<Line<'static>> {
+    let lead = line
+        .spans
+        .iter()
+        .flat_map(|s| s.content.chars())
+        .take_while(|c| *c == ' ')
+        .count();
+    if lead == 0 || line.width() <= room || lead * 2 >= room {
+        return wrap_line(line, room);
+    }
+    // The indent keeps the style its first space had (a tinted line).
+    let indent = line
+        .style
+        .patch(line.spans.first().map_or_else(Style::new, |s| s.style));
+    let mut left = lead;
+    let spans: Vec<Span<'static>> = line
+        .spans
+        .iter()
+        .filter_map(|s| {
+            let text: String = s
+                .content
+                .chars()
+                .skip_while(|c| {
+                    let skip = left > 0 && *c == ' ';
+                    left -= usize::from(skip);
+                    skip
+                })
+                .collect();
+            (!text.is_empty()).then(|| Span::styled(text, s.style))
+        })
+        .collect();
+    let stripped = Line::from(spans).style(line.style);
+    wrap_line(&stripped, room - lead)
+        .into_iter()
+        .map(|row| {
+            let mut spans = vec![Span::styled(" ".repeat(lead), indent)];
+            spans.extend(row.spans);
+            Line::from(spans)
+        })
+        .collect()
+}
+
 /// A styled line wrapped at word boundaries into rows of at most `room`
 /// cells, styles kept (NEX-55). A word longer than a row is split. The
 /// caller renders the rows without ratatui's `Wrap`, so the rows it counts
@@ -229,6 +273,24 @@ pub fn right(s: &str, max: usize, ellipsis: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NEX-262: a wrapped line keeps its margin: the rows after the first
+    /// start under its text, with the style its first space had.
+    #[test]
+    fn wrap_indented_keeps_the_margin() {
+        let alert = Style::new().fg(ratatui::style::Color::Red);
+        let line = Line::from(vec![Span::styled(" one two three four", alert)]);
+        let rows: Vec<String> = wrap_indented(&line, 10)
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect();
+        assert_eq!(rows, [" one two", " three", " four"]);
+        let second = &wrap_indented(&line, 10)[1];
+        assert_eq!(second.spans[0].style, alert);
+        // A line with no margin wraps as before.
+        let plain = Line::raw("one two three");
+        assert_eq!(wrap_indented(&plain, 8), wrap_line(&plain, 8));
+    }
 
     /// NEX-146: the part `visible` keeps fits exactly as the whole rest
     /// of the line, at every offset and width, for lines much longer
