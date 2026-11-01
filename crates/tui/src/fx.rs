@@ -16,7 +16,11 @@ pub const ESCALATION_HOLD_MS: i64 = 2_000;
 pub const UPDATE_HOLD_MS: i64 = 1_500;
 pub const FADE_MS: i64 = 1_000;
 pub const STEPS: i64 = 8;
-/// Reduced motion: the tint stays, still, this long.
+/// A confirmed write's tint: short, as a result of the user's own act.
+pub const CONFIRM_HOLD_MS: i64 = 150;
+pub const CONFIRM_FADE_MS: i64 = 600;
+/// Reduced motion: the tint stays, still, this long, or as long as its
+/// full effect when that is shorter.
 pub const REDUCED_MS: i64 = 2_500;
 
 /// The hue's share over the row's background: calm, not glaring.
@@ -44,7 +48,39 @@ pub fn tint(change: Change, since_ms: i64, now_ms: i64, under: Option<Color>, t:
         Change::Escalation => (t.alert, ESCALATION_HOLD_MS, ESCALATION_SHARE),
         Change::Update => (t.accent, UPDATE_HOLD_MS, UPDATE_SHARE),
     };
+    fade(hue, hold, FADE_MS, share, since_ms, now_ms, under, t)
+}
+
+/// A write that went through (doc 39 §13): its `✓` message gets the
+/// accent tint for `CONFIRM_HOLD_MS`, then a `CONFIRM_FADE_MS` fade.
+pub fn confirm(since_ms: i64, now_ms: i64, under: Option<Color>, t: &Theme) -> Tint {
+    fade(
+        t.accent,
+        CONFIRM_HOLD_MS,
+        CONFIRM_FADE_MS,
+        UPDATE_SHARE,
+        since_ms,
+        now_ms,
+        under,
+        t,
+    )
+}
+
+/// `hue` over `under` at `share`, held `hold_ms`, then faded in `STEPS`
+/// eased steps over `fade_ms`; the last step is the normal style.
+#[allow(clippy::too_many_arguments)]
+fn fade(
+    hue: ratatui::style::Style,
+    hold_ms: i64,
+    fade_ms: i64,
+    share: f64,
+    since_ms: i64,
+    now_ms: i64,
+    under: Option<Color>,
+    t: &Theme,
+) -> Tint {
     let elapsed = (now_ms - since_ms).max(0);
+    let still = REDUCED_MS.min(hold_ms + fade_ms);
     let at = |alpha: f64, next_ms: Option<i64>| match t.tint(hue, under, alpha) {
         Some(colour) => Tint {
             colour: Some(colour),
@@ -54,18 +90,21 @@ pub fn tint(change: Change, since_ms: i64, now_ms: i64, under: Option<Color>, t:
     };
     match t.motion {
         Motion::None => OFF,
-        Motion::Reduced if elapsed < REDUCED_MS => at(share, Some(since_ms + REDUCED_MS)),
+        Motion::Reduced if elapsed < still => at(share, Some(since_ms + still)),
         Motion::Reduced => OFF,
-        Motion::Full if elapsed < hold => at(share, Some(since_ms + hold)),
+        Motion::Full if elapsed < hold_ms => at(share, Some(since_ms + hold_ms)),
         Motion::Full => {
-            // Step 1 starts as the hold ends; the last step is the row's
-            // own style.
-            let step = (elapsed - hold) * STEPS / FADE_MS + 1;
+            // Step 1 starts as the hold ends; the last step is the
+            // normal style.
+            let step = (elapsed - hold_ms) * STEPS / fade_ms + 1;
             if step >= STEPS {
                 return OFF;
             }
             let left = 1.0 - ease(step as f64 / STEPS as f64);
-            at(share * left, Some(since_ms + hold + step * FADE_MS / STEPS))
+            at(
+                share * left,
+                Some(since_ms + hold_ms + step * fade_ms / STEPS),
+            )
         }
     }
 }
@@ -133,6 +172,11 @@ mod tests {
         assert!(a.colour.is_some() && a == b);
         assert_eq!(a.next_ms, Some(REDUCED_MS));
         assert_eq!(tint(Change::Update, 0, REDUCED_MS, None, &reduced), OFF);
+        // A short effect stays still only as long as its full run.
+        let short = CONFIRM_HOLD_MS + CONFIRM_FADE_MS;
+        let c = confirm(0, 0, None, &reduced);
+        assert!(c.colour.is_some() && c.next_ms == Some(short), "{c:?}");
+        assert_eq!(confirm(0, short, None, &reduced), OFF);
         assert_eq!(tint(Change::Update, 0, 0, None, &toned(Motion::None)), OFF);
         let basic = Theme::new(IconSet::Unicode, true);
         assert_eq!(tint(Change::Escalation, 0, 0, None, &basic), OFF);

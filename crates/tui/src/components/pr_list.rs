@@ -1318,18 +1318,24 @@ impl Component for PrListView {
         Some(Command::Prefetch(want))
     }
 
-    /// The selected PR from the cache, when the preview shows and it is
-    /// not read yet for this row (NEX-254).
-    /// The next step of a tint that runs (NEX-255).
+    /// The next step of a tint that runs, or of the preview's wait label
+    /// (NEX-255).
     fn next_frame_ms(&self, now_ms: i64, t: &crate::theme::Theme) -> Option<i64> {
+        let wait = self
+            .selected()
+            .filter(|_| self.preview_on())
+            .and_then(|pr| self.preview.next_frame_ms(&pr.id, now_ms));
         self.tints
             .iter()
             .filter_map(|(_, (change, since))| {
                 crate::fx::tint(*change, since.get()?, now_ms, None, t).next_ms
             })
+            .chain(wait)
             .min()
     }
 
+    /// The selected PR from the cache, when the preview shows and it is
+    /// not read yet for this row (NEX-254).
     fn wants_preview(&mut self) -> Option<Command> {
         if !self.preview_on() {
             return None;

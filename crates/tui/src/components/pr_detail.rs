@@ -299,6 +299,8 @@ pub struct PrDetailView {
     node_id: Option<String>,
     /// The open PR's detail read runs now (NEX-157).
     reading: bool,
+    /// The description and the detail on their way (NEX-255).
+    wait: super::status::Wait,
     /// What changed since the viewer's latest review, when fetched.
     since_review: Option<SinceReview>,
     /// Where a merged PR landed, with CI and release (NEX-51).
@@ -346,6 +348,8 @@ struct HeadKey {
     cols: usize,
     generation: u64,
     second: i64,
+    /// The wait label's step: it can change within a second.
+    wait: i64,
 }
 
 /// The rows above the description, between it and the threads, and
@@ -415,6 +419,7 @@ impl PrDetailView {
             picked: false,
             node_id: None,
             reading: false,
+            wait: super::status::Wait::default(),
             since_review: None,
             landing: None,
             me: None,
@@ -811,6 +816,7 @@ impl PrDetailView {
             cols,
             generation: self.generation.get(),
             second: ctx.now_ms.div_euclid(1000),
+            wait: self.wait.step(ctx.now_ms),
         };
         let cached = self
             .head_cache
@@ -1014,7 +1020,8 @@ impl PrDetailView {
                 t.alert,
             )),
             None => lines.push(Line::styled(
-                super::status::reading("the description", t.icons.ellipsis),
+                self.wait
+                    .label("the description", t.icons.ellipsis, ctx.now_ms),
                 t.muted,
             )),
             Some(_) if empty => {
@@ -1392,7 +1399,8 @@ impl PrDetailView {
             out.extend(landed);
             if self.detail_error.is_none() && !self.missing {
                 out.push(Line::styled(
-                    super::status::reading("checks and review threads", t.icons.ellipsis),
+                    self.wait
+                        .label("checks and review threads", t.icons.ellipsis, ctx.now_ms),
                     t.muted,
                 ));
             }
@@ -2072,6 +2080,15 @@ fn outline_row(th: &ThreadRecord, waits: Option<bool>, t: &crate::theme::Theme) 
 impl Component for PrDetailView {
     fn name(&self) -> &'static str {
         NAME
+    }
+
+    /// The wait label's next step, while the description or the detail
+    /// is on its way (NEX-255).
+    fn next_frame_ms(&self, now_ms: i64, _theme: &crate::theme::Theme) -> Option<i64> {
+        let waits = self.body.is_none() || (self.detail.is_none() && self.detail_error.is_none());
+        (waits && !self.missing)
+            .then(|| self.wait.next_frame_ms(now_ms))
+            .flatten()
     }
 
     /// How fresh the checks and reviews are (NEX-157): "updating" while

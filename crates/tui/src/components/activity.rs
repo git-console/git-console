@@ -150,6 +150,8 @@ pub struct ActivityView {
     filter: Filter,
     feed: Option<Feed>,
     error: Option<String>,
+    /// The first read on its way (NEX-255).
+    wait: super::status::Wait,
     rows: Vec<Row>,
     /// The first row on screen, and the chosen event's row (NEX-70: `o`
     /// opens it).
@@ -213,6 +215,7 @@ impl ActivityView {
             filter,
             feed: None,
             error: None,
+            wait: super::status::Wait::default(),
             rows: Vec::new(),
             top: 0,
             sel: 0,
@@ -380,7 +383,8 @@ impl ActivityView {
             let line = match &self.error {
                 Some(e) => Line::styled(format!(" {} {}", t.icons.bad, clean(e)), t.alert),
                 None => Line::styled(
-                    super::status::reading("the activity", t.icons.ellipsis),
+                    self.wait
+                        .label("the activity", t.icons.ellipsis, ctx.now_ms),
                     t.muted,
                 ),
             };
@@ -706,6 +710,14 @@ pub(crate) fn view_key(filter: &Filter) -> String {
 impl Component for ActivityView {
     fn name(&self) -> &'static str {
         "Activity"
+    }
+
+    /// The wait label's next step, while the first read is on its way
+    /// (NEX-255).
+    fn next_frame_ms(&self, now_ms: i64, _theme: &crate::theme::Theme) -> Option<i64> {
+        (self.feed.is_none() && self.error.is_none())
+            .then(|| self.wait.next_frame_ms(now_ms))
+            .flatten()
     }
 
     fn available(&self, index: usize) -> bool {

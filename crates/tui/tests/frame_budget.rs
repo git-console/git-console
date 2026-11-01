@@ -3283,6 +3283,13 @@ fn a_list_with_fading_rows_repaints_within_budget() {
         moved |= app.next_frame_ms().is_some();
     }
     assert!(moved, "the rows faded");
+    // The preview still waits for its read, which no session answers
+    // here, and its label asks for frames (NEX-255): hide it to see the
+    // fades alone.
+    app.update(&ngt_core::session::Update::Prefs(ngt_core::prefs::Prefs {
+        hide_preview: true,
+        ..Default::default()
+    }));
     assert_eq!(app.next_frame_ms(), None, "the fades are done");
     within_budget("fading rows", times);
 }

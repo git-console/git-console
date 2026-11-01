@@ -425,7 +425,9 @@ pub struct App {
     read_only: bool,
     /// The header's message and when it goes (NEX-157); a failure
     /// stays until the next key.
-    message: Option<(Message, Option<i64>)>,
+    /// The message, when it goes, and when it was said: a `✓` flashes
+    /// from then (NEX-255).
+    message: Option<(Message, Option<i64>, i64)>,
     /// What the user did while the session was too busy to take it
     /// (`r`, a copy, a sort, focus), to send in order (NEX-145).
     kept: std::cell::RefCell<std::collections::VecDeque<Command>>,
@@ -605,7 +607,15 @@ impl App {
     /// When the view on top next needs a frame for motion (NEX-255);
     /// `None`: nothing moves.
     pub fn next_frame_ms(&self) -> Option<i64> {
-        self.top().next_frame_ms(self.now_ms, &self.theme)
+        let flash = self
+            .message()
+            .filter(|m| m.tone == Tone::Success)
+            .and(self.message.as_ref())
+            .and_then(|(_, _, said)| {
+                crate::fx::confirm(*said, self.now_ms, None, &self.theme).next_ms
+            });
+        let view = self.top().next_frame_ms(self.now_ms, &self.theme);
+        flash.into_iter().chain(view).min()
     }
 
     pub fn set_now(&mut self, now_ms: i64) {
@@ -797,15 +807,15 @@ impl App {
     /// reports a failure.
     fn say(&mut self, message: Message) {
         let until = (message.tone != Tone::Failure).then_some(self.now_ms + MESSAGE_MS);
-        self.message = Some((message, until));
+        self.message = Some((message, until, self.now_ms));
     }
 
     /// The message the header shows now, if any.
     fn message(&self) -> Option<&Message> {
         self.message
             .as_ref()
-            .filter(|(_, until)| until.is_none_or(|u| self.now_ms < u))
-            .map(|(m, _)| m)
+            .filter(|(_, until, _)| until.is_none_or(|u| self.now_ms < u))
+            .map(|(m, ..)| m)
     }
 
     /// When the message on screen goes: the main loop draws a frame then
@@ -813,7 +823,7 @@ impl App {
     pub fn message_until_ms(&self) -> Option<i64> {
         self.message
             .as_ref()
-            .and_then(|(_, until)| *until)
+            .and_then(|(_, until, _)| *until)
             .filter(|u| self.now_ms < *u)
     }
 
@@ -2987,7 +2997,17 @@ impl App {
                 let free = room.saturating_sub(crumb.as_ref().map_or(0, Span::width) + 1);
                 spans.extend(crumb);
                 spans.push(Span::raw(" "));
-                spans.push(m.span(ctx, free));
+                let mut span = m.span(ctx, free);
+                // A write or a copy went through: a short accent tint
+                // (NEX-255).
+                if m.tone == Tone::Success
+                    && let Some(colour) = self.message.as_ref().and_then(|(_, _, said)| {
+                        crate::fx::confirm(*said, self.now_ms, None, &self.theme).colour
+                    })
+                {
+                    span = span.patch_style(ratatui::style::Style::new().bg(colour));
+                }
+                spans.push(span);
             }
             None => spans.extend(crumb.as_deref().and_then(|c| crumb_in(c, room))),
         }

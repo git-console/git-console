@@ -26,7 +26,7 @@ use std::rc::Rc;
 use super::Ctx;
 use super::checks;
 use super::pr_detail::{by_kind, ci_word, no_decision, review_word};
-use super::status::{count, reading};
+use super::status::{Wait, count};
 use super::text::{clean, wrap_line};
 use crate::event::AppEvent;
 use crate::format::ago;
@@ -61,6 +61,11 @@ pub struct Preview {
     /// The description's rows for a PR and a width: wrapping a long body
     /// on every frame costs more than the frame budget (NEX-55).
     body: RefCell<Option<(PrId, usize, Rows)>>,
+    /// The selected PR's read on its way, and the PR (NEX-255): each row
+    /// the cursor reaches starts its own wait, so `j` held down shows
+    /// no label.
+    wait: Wait,
+    waiting: RefCell<Option<PrId>>,
 }
 
 impl Preview {
@@ -101,6 +106,13 @@ impl Preview {
         } else {
             at.saturating_sub(1)
         });
+    }
+
+    /// The wait label's next step, while `id`'s read is on its way.
+    pub fn next_frame_ms(&self, id: &PrId, now_ms: i64) -> Option<i64> {
+        (self.stored(id).is_none() && self.waiting.borrow().as_ref() == Some(id))
+            .then(|| self.wait.next_frame_ms(now_ms))
+            .flatten()
     }
 
     fn stored(&self, id: &PrId) -> Option<&Read> {
@@ -287,9 +299,14 @@ impl Preview {
         };
         let view = match read {
             None => {
+                if self.waiting.borrow().as_ref() != Some(&row.id) {
+                    self.wait.end();
+                    self.waiting.replace(Some(row.id.clone()));
+                }
                 out.push(rule("Description"));
                 out.push(Line::styled(
-                    reading("the description", t.icons.ellipsis),
+                    self.wait
+                        .label("the description", t.icons.ellipsis, ctx.now_ms),
                     t.muted,
                 ));
                 return out;

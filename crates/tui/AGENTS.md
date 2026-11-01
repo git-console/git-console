@@ -140,6 +140,12 @@ actionable.
   `ngt_core::changes::of` between two reads of one section. Tints need
   the full colour tier (`Theme::tint`); tests use `with_background`
   with both colours.
+- "Reading …" labels come from `status::Wait` (NEX-255): blank for
+  300 ms after the first frame that draws them. A test that looks for
+  the label draws with `Harness::waited`. A view that keeps rows in a
+  cache keys them on `Wait::step`, or the label stays blank until the
+  next second. A view's `next_frame_ms` asks the `Wait` only while it
+  still waits: a read no test answers (the preview) keeps a timer on.
 - Tests: at 24 rows the keys are in the last line; from 120x35 the large
   header moves the view down by `LARGE_ROWS` (8). A test that reads a
   view's rows by index draws below 35 rows (200x34).

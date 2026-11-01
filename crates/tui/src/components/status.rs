@@ -4,12 +4,14 @@
 //! for a short time. Both are static: no spinner, no motion, and nothing
 //! moves the layout.
 
+use std::cell::Cell;
+
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use super::Ctx;
 use super::text::{clean, fit};
-use crate::format::ago;
+use crate::format::{ago, duration};
 
 /// The words for a failed read in the freshness line: one list, so every
 /// view says the same (NEX-231). The view says why.
@@ -20,8 +22,58 @@ pub const READ_FAILED: &str = "read failed";
 
 /// `Reading the checks…`: the one word for data on its way (NEX-231),
 /// from the cache or from the host.
-pub fn reading(what: &str, ellipsis: &str) -> String {
+fn reading(what: &str, ellipsis: &str) -> String {
     format!(" Reading {what}{ellipsis}")
+}
+
+/// How long a wait stays blank (NEX-255): a read that answers sooner
+/// never flashes a label.
+pub const QUIET_MS: i64 = 300;
+
+/// A wait the user started: a view that reads its data (NEX-255). The
+/// first frame that draws it starts the clock. Nothing shows for 300 ms,
+/// then `Reading the checks…`, and from 1 s on the whole seconds so far.
+/// The label is static between two seconds: no spinner.
+#[derive(Debug, Default)]
+pub struct Wait(Cell<Option<i64>>);
+
+impl Wait {
+    /// The label for this frame; empty while the wait is quiet, so the
+    /// row is there and nothing moves when the words appear.
+    pub fn label(&self, what: &str, ellipsis: &str, now_ms: i64) -> String {
+        let since = self.0.get().unwrap_or(now_ms);
+        self.0.set(Some(since));
+        match now_ms - since {
+            w if w < QUIET_MS => String::new(),
+            w if w < 1_000 => reading(what, ellipsis),
+            w => format!("{} {}", reading(what, ellipsis), duration(w)),
+        }
+    }
+
+    /// Which label shows now: -1 while quiet (or before the first
+    /// frame), else the whole seconds so far. A view that keeps its rows
+    /// keys them on this.
+    pub fn step(&self, now_ms: i64) -> i64 {
+        match self.0.get().map(|since| now_ms - since) {
+            Some(w) if w >= QUIET_MS => w / 1_000,
+            _ => -1,
+        }
+    }
+
+    /// When the label next changes. `None` before a frame drew it. The
+    /// view asks only while it still waits.
+    pub fn next_frame_ms(&self, now_ms: i64) -> Option<i64> {
+        let since = self.0.get()?;
+        Some(match now_ms - since {
+            w if w < QUIET_MS => since + QUIET_MS,
+            w => since + (w / 1_000 + 1) * 1_000,
+        })
+    }
+
+    /// The data came: the next wait starts its own clock.
+    pub fn end(&self) {
+        self.0.set(None);
+    }
 }
 
 /// Why a feed shows no rows, when its data is not complete: never

@@ -165,6 +165,8 @@ pub struct PathView {
     ask: Ask,
     view: Option<Arc<View>>,
     error: Option<String>,
+    /// The first read on its way (NEX-255).
+    wait: super::status::Wait,
     reading: bool,
     folded: [bool; 5],
     rows: Vec<Row>,
@@ -181,6 +183,7 @@ impl PathView {
             ask,
             view: None,
             error: None,
+            wait: super::status::Wait::default(),
             reading: false,
             folded: [false; 5],
             rows: Vec::new(),
@@ -315,7 +318,7 @@ impl PathView {
             ));
         } else if self.error.is_none() {
             out.push(Line::styled(
-                super::status::reading("the path", t.icons.ellipsis),
+                self.wait.label("the path", t.icons.ellipsis, ctx.now_ms),
                 t.muted,
             ));
         }
@@ -730,6 +733,14 @@ impl PathView {
 impl Component for PathView {
     fn name(&self) -> &'static str {
         NAME
+    }
+
+    /// The wait label's next step, while the first read is on its way
+    /// (NEX-255).
+    fn next_frame_ms(&self, now_ms: i64, _theme: &crate::theme::Theme) -> Option<i64> {
+        (self.view.is_none() && self.error.is_none())
+            .then(|| self.wait.next_frame_ms(now_ms))
+            .flatten()
     }
 
     fn crumb(&self) -> Option<String> {

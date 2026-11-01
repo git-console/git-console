@@ -247,6 +247,18 @@ Palettes are MIT; their notices ship with ngt.
 - Effects run only with 24-bit colour and the terminal's own colours
   (OSC 10 and 11). Without them only the marks show: a tint needs both
   colours as RGB and is never guessed.
-- Reduced motion: the tint stays for 2.5 s with no fade; marks stay.
+- Built (NEX-255, part 3): a write or a copy that went through tints
+  its `✓` message in the accent for 150 ms, then fades in 600 ms. A
+  view's first read, the PR view's description and detail, and the
+  preview of the selected row show nothing for 300 ms, then
+  `Reading the checks⋯`, and from 1 s on the whole seconds so far
+  (`⋯ 2s`). The empty row is there from the first frame, so nothing
+  moves when the words appear. The clock starts at the first frame
+  that draws the wait; in the preview each row the cursor reaches
+  starts its own, so `j` held down shows no label. A frame comes when
+  the label next changes, and none after the data came.
+- Reduced motion: the tint stays for 2.5 s (or as long as its full
+  effect, if that is shorter) with no fade; marks stay. The wait label
+  is static text and shows in every motion setting.
 - No looping animation while the data is healthy. No blink, no shake.
 - Effects come through one module, `crates/tui/src/fx.rs` (NEX-255).

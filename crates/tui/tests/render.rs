@@ -233,6 +233,18 @@ impl Harness {
         self.drawn(width, height).to_string()
     }
 
+    /// The screen once a wait is past its quiet time (NEX-255): a first
+    /// frame starts the wait's clock, and its label shows from 300 ms on.
+    /// The clock goes back to `NOW` after.
+    fn waited(&mut self, width: u16, height: u16) -> String {
+        self.drawn(width, height);
+        self.app
+            .set_now(NOW + ngt_tui::components::status::QUIET_MS);
+        let screen = self.screen(width, height);
+        self.app.set_now(NOW);
+        screen
+    }
+
     /// The drawn cells with their styles: a moved cursor changes only a style.
     fn drawn(&self, width: u16, height: u16) -> TestBackend {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -534,7 +546,7 @@ fn opened() -> Harness {
 
 #[test]
 fn detail_80x24_before_the_body_loads() {
-    insta::assert_snapshot!(opened().screen(80, 24));
+    insta::assert_snapshot!(opened().waited(80, 24));
 }
 
 #[test]
@@ -561,7 +573,7 @@ fn detail_200x50_unknown_details() {
     let mut h = Harness::new(IconSet::Unicode).with(normal());
     h.press(KeyCode::End); // mobile-ios: never fetched details
     h.press(KeyCode::Enter);
-    let screen = h.screen(200, 50);
+    let screen = h.waited(200, 50);
     assert!(
         screen.contains("Review ? unknown") && screen.contains("CI     ? unknown"),
         "{screen}"
@@ -640,7 +652,7 @@ fn every_frame_is_inside_synchronized_output_markers() {
     let frames = frames(&out);
     assert_eq!(frames.len(), 2);
     assert!(find(frames[0], b"api-gateway").is_some());
-    assert!(find(frames[1], b"Reading the description").is_some());
+    assert!(find(frames[1], "#4812 · open · by mkoenig".as_bytes()).is_some());
 }
 
 /// Review finding 6: a host total below the rows shown never reads "3 of 2".
@@ -1520,7 +1532,7 @@ fn a_cut_list_and_a_failed_fetch_are_said() {
 /// Never fetched is not "none": the view says it is loading.
 #[test]
 fn a_never_fetched_detail_is_loading_not_empty() {
-    let screen = opened().screen(80, 24);
+    let screen = opened().waited(80, 24);
     assert!(
         screen.contains("Reading checks and review threads"),
         "{screen}"
@@ -6198,7 +6210,7 @@ mod activity_view {
             filter: only("org/a"),
             message: "the cache is busy".into(),
         });
-        let screen = h.screen(200, 50);
+        let screen = h.waited(200, 50);
         assert!(screen.contains("Reading the activity"), "{screen}");
         assert!(!screen.contains("busy"), "{screen}");
         h.app.update(&Update::Activity(Box::new(Feed {
@@ -8504,7 +8516,7 @@ mod ci_view {
     fn ci_before_the_checks_load() {
         let mut h = Harness::new(IconSet::Unicode).with(normal());
         h.press(KeyCode::Char('C'));
-        insta::assert_snapshot!(h.screen(80, 24));
+        insta::assert_snapshot!(h.waited(80, 24));
     }
 
     /// `C` asks the session for the PR, so its checks stay fresh; Back to
@@ -16111,7 +16123,7 @@ mod xray_path_view {
             ),
             "{cmds:?}"
         );
-        assert!(h.screen(120, 40).contains("Reading the path"));
+        assert!(h.waited(120, 40).contains("Reading the path"));
     }
 }
 
@@ -16889,7 +16901,7 @@ mod preview {
             id: queue()[2].id.clone(),
             pr: Some(Box::new(other)),
         });
-        let screen = h.screen(200, 50);
+        let screen = h.waited(200, 50);
         assert!(screen.contains("Reading the description"), "{screen}");
         assert!(screen.contains("CI      ✗ failing · 2m ago"), "{screen}");
         assert!(!screen.contains("Adds a mutex"), "{screen}");
@@ -17163,6 +17175,36 @@ mod change_marks {
         assert_eq!(sorted[0], 2210, "the usual order: {sorted:?}");
     }
 
+    /// A copy or a write that went through: its `✓` message flashes
+    /// with the accent tint, then returns to the normal style; a frame is
+    /// due only while it moves.
+    #[test]
+    fn a_confirmation_flashes_then_rests() {
+        let mut h = Harness::themed(toned()).with(normal());
+        draw(&h);
+        h.app.update(&Update::Copied {
+            text: "org/api-gateway#4812".into(),
+            how: ngt_core::clip::Copied::Terminal,
+        });
+        let cell = |h: &Harness| {
+            let buf = h.drawn(120, 24).buffer().clone();
+            let x = (0..120)
+                .find(|x| buf[(*x, 0)].symbol() == "✓")
+                .expect("the ✓");
+            buf[(x + 2, 0)].bg
+        };
+        let flashing = cell(&h);
+        assert_ne!(flashing, ratatui::style::Color::Reset);
+        assert_eq!(
+            h.app.next_frame_ms(),
+            Some(NOW + ngt_tui::fx::CONFIRM_HOLD_MS)
+        );
+        h.app
+            .set_now(NOW + ngt_tui::fx::CONFIRM_HOLD_MS + ngt_tui::fx::CONFIRM_FADE_MS);
+        assert_eq!(cell(&h), ratatui::style::Color::Reset);
+        assert_eq!(h.app.next_frame_ms(), None);
+    }
+
     /// More than 8 changed rows: no tints, a chip that counts the marks;
     /// another section's first read marks nothing.
     #[test]
@@ -17190,5 +17232,55 @@ mod change_marks {
         let title: String = (0..120).map(|x| buf[(x, 1)].symbol()).collect();
         assert!(title.contains("✦ 11 updated"), "{title}");
         assert_eq!(h.app.next_frame_ms(), None, "no tints, no timer");
+    }
+}
+
+/// NEX-255: a wait the user started shows nothing for 300 ms, then a
+/// static label, then the whole seconds so far. A frame timer runs only
+/// while the view waits.
+mod wait_label {
+    use super::*;
+    use ngt_tui::components::status::QUIET_MS;
+
+    const LABEL: &str = "Reading the description⋯";
+
+    #[test]
+    fn a_wait_is_quiet_then_says_how_long_it_took() {
+        let mut h = opened();
+        assert!(!h.screen(80, 24).contains(LABEL), "quiet at first");
+        assert_eq!(h.app.next_frame_ms(), Some(NOW + QUIET_MS));
+        h.app.set_now(NOW + QUIET_MS);
+        let screen = h.screen(80, 24);
+        assert!(screen.contains(LABEL), "{screen}");
+        assert!(!screen.contains("⋯ 0s"), "no count before 1 s: {screen}");
+        assert_eq!(h.app.next_frame_ms(), Some(NOW + 1_000));
+        h.app.set_now(NOW + 2_500);
+        let screen = h.screen(80, 24);
+        assert!(screen.contains(&format!("{LABEL} 2s")), "{screen}");
+        assert_eq!(h.app.next_frame_ms(), Some(NOW + 3_000));
+        h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
+        assert!(!h.screen(80, 24).contains("Reading"));
+        assert_eq!(h.app.next_frame_ms(), None, "the data came: no timer");
+    }
+
+    /// Each row the cursor reaches starts its own wait: `j` held down
+    /// never flashes the label.
+    #[test]
+    fn a_new_row_in_the_preview_starts_a_new_wait() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.screen(200, 50);
+        h.app.set_now(NOW + QUIET_MS);
+        assert!(h.screen(200, 50).contains(LABEL));
+        h.press(KeyCode::Char('j'));
+        assert!(!h.screen(200, 50).contains(LABEL), "a new row is quiet");
+        assert_eq!(h.app.next_frame_ms(), Some(NOW + 2 * QUIET_MS));
+        let mut second = with_detail(MIN);
+        second.summary = queue()[1].clone();
+        h.app.update(&Update::Preview {
+            id: queue()[1].id.clone(),
+            pr: Some(Box::new(second)),
+        });
+        assert!(!h.screen(200, 50).contains("Reading"));
+        assert_eq!(h.app.next_frame_ms(), None, "the answer came: no timer");
     }
 }

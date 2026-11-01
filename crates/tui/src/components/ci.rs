@@ -128,6 +128,8 @@ pub struct CiView {
     sel: usize,
     page: Cell<usize>,
     error: Option<String>,
+    /// The first read on its way (NEX-255).
+    wait: super::status::Wait,
     missing: bool,
     /// What the last key did, for the header (NEX-157).
     note: Option<Message>,
@@ -175,6 +177,7 @@ impl CiView {
             sel: 0,
             page: Cell::new(20),
             error: None,
+            wait: super::status::Wait::default(),
             missing: false,
             note: None,
             reading: false,
@@ -277,7 +280,7 @@ impl CiView {
                 ));
             } else if self.error.is_none() {
                 out.push(Line::styled(
-                    super::status::reading("the checks", t.icons.ellipsis),
+                    self.wait.label("the checks", t.icons.ellipsis, ctx.now_ms),
                     t.muted,
                 ));
             }
@@ -360,6 +363,14 @@ impl CiView {
 impl Component for CiView {
     fn name(&self) -> &'static str {
         NAME
+    }
+
+    /// The wait label's next step, while the first read is on its way
+    /// (NEX-255).
+    fn next_frame_ms(&self, now_ms: i64, _theme: &crate::theme::Theme) -> Option<i64> {
+        (self.detail.is_none() && self.error.is_none() && !self.missing)
+            .then(|| self.wait.next_frame_ms(now_ms))
+            .flatten()
     }
 
     fn take_message(&mut self) -> Option<Message> {

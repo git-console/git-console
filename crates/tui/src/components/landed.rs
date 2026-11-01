@@ -236,6 +236,8 @@ pub struct LandedView {
     filter: Filter,
     feed: Option<Feed>,
     error: Option<String>,
+    /// The first read on its way (NEX-255).
+    wait: super::status::Wait,
     rows: Vec<Row>,
     /// The first row on screen, and the chosen commit's row.
     top: usize,
@@ -330,6 +332,7 @@ impl LandedView {
             filter,
             feed: None,
             error: None,
+            wait: super::status::Wait::default(),
             rows: Vec::new(),
             top: 0,
             sel: 0,
@@ -625,7 +628,7 @@ impl LandedView {
             let line = match &self.error {
                 Some(e) => Line::styled(format!(" {} {}", t.icons.bad, clean(e)), t.alert),
                 None => Line::styled(
-                    super::status::reading("what landed", t.icons.ellipsis),
+                    self.wait.label("what landed", t.icons.ellipsis, ctx.now_ms),
                     t.muted,
                 ),
             };
@@ -1474,7 +1477,8 @@ impl Component for LandedView {
         Some("landed".into())
     }
 
-    /// The next step of a tint that runs (NEX-255).
+    /// The next step of a tint that runs, or of the first read's wait
+    /// label (NEX-255).
     fn next_frame_ms(&self, now_ms: i64, t: &crate::theme::Theme) -> Option<i64> {
         let rows = self.tints.values().filter_map(|(change, since)| {
             crate::fx::tint(*change, since.get()?, now_ms, None, t).next_ms
@@ -1483,7 +1487,11 @@ impl Component for LandedView {
             .red_tint
             .as_ref()
             .and_then(|s| crate::fx::tint(Change::Escalation, s.get()?, now_ms, None, t).next_ms);
-        rows.chain(red).min()
+        // The first read on its way: no rows yet, so no tints.
+        let wait = (self.feed.is_none() && self.error.is_none())
+            .then(|| self.wait.next_frame_ms(now_ms))
+            .flatten();
+        rows.chain(red).chain(wait).min()
     }
 
     /// NEX-262: what the list shows, the default branches now, and the

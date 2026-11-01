@@ -536,6 +536,8 @@ pub struct DiffView {
     /// The diff is for the PR's latest known head.
     current: bool,
     error: Option<String>,
+    /// The first read on its way (NEX-255).
+    wait: super::status::Wait,
     /// Rows (indices into the diff's rows) with a review thread on their
     /// line.
     threads: HashSet<usize>,
@@ -643,6 +645,7 @@ impl DiffView {
             diff: None,
             current: false,
             error: None,
+            wait: super::status::Wait::default(),
             threads: HashSet::new(),
             list: threads.to_vec(),
             after_row: HashMap::new(),
@@ -1875,9 +1878,10 @@ impl DiffView {
             return match &self.error {
                 Some(e) => Line::styled(format!(" {} {}", t.icons.bad, clean(e)), t.alert),
                 None => Line::styled(
-                    super::status::reading(
+                    self.wait.label(
                         &format!("the diff of {}", self.pr.pr_ref),
                         t.icons.ellipsis,
+                        ctx.now_ms,
                     ),
                     t.muted,
                 ),
@@ -2024,9 +2028,10 @@ impl DiffView {
                 ));
             }
             (None, _) if self.error.is_none() => spans.push(Span::styled(
-                super::status::reading(
+                self.wait.label(
                     &format!("the lines of {}", clean(&v.path)),
                     t.icons.ellipsis,
+                    ctx.now_ms,
                 ),
                 t.muted,
             )),
@@ -3155,6 +3160,14 @@ fn thread_text(th: &ThreadRecord, room: usize) -> Vec<TextLine> {
 impl Component for DiffView {
     fn name(&self) -> &'static str {
         NAME
+    }
+
+    /// The wait label's next step, while the first read is on its way
+    /// (NEX-255).
+    fn next_frame_ms(&self, now_ms: i64, _theme: &crate::theme::Theme) -> Option<i64> {
+        (self.diff.is_none() && self.error.is_none())
+            .then(|| self.wait.next_frame_ms(now_ms))
+            .flatten()
     }
 
     fn share_file_picks(&mut self, picks: &FilePicks) {

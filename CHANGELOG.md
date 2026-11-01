@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- A wait shows its label only when it is slow (NEX-255): nothing for
+  300 ms, then "Reading …" with the seconds so far, so fast cache reads
+  never flash a label. A write or a copy that went through tints its
+  `✓` message briefly.
 - Landed marks what a new read brought (NEX-255): a new landing and CI
   that failed since get a `✦` and a fading tint, and the red-main line
   tints when a branch newly turns red.
