@@ -4,11 +4,11 @@ expression: after
 ---
  ngt                                                              synced 2m ago
 ccccc
- org/api-gateway#4812 · 1 file · +1 −1 · on 3f7d57f · unified (auto)
+ org/api-gateway#4812 · 1 file · +1 −1 · on 3f7d57f · 2/2 lines seen · unified (
 .................................gg.rr
-─ M src/config.rs  +1 −1 · file 1/1 ────────────────────────────────────────────
+─ M src/config.rs  +1 −1 · seen · file 1/1 ─────────────────────────────────────
 ..y..............ggggrrr
-       ⋯ 9 unchanged lines · lines 10-12 · fn load() {
+       ⋯ 9 unchanged lines · lines 10-12 · fn load() { · ✓ seen
  10 10       let path = dir.join("config.toml");
 .............mmm......m.....bbbb.yyyyyyyyyyyyy
  11    -     let text = read(&path, 4096)?;

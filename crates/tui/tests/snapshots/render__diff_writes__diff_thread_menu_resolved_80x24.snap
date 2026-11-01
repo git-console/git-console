@@ -3,9 +3,9 @@ source: crates/tui/tests/render.rs
 expression: screen
 ---
 " ngt                                                              synced 2m ago "
-" org/api-gateway#4812 · 5 files · +40006 −40001 · on 3f7d57f · unified (auto)   "
-"─ M src/session.rs  +2 −1 · 1 thread · file 1/5 ───────────────────────────────┃"
-"       ⋯ 81 unchanged lines · lines 82-86 · impl Session {                     ┃"
+" org/api-gateway#4812 · 5 files · +40006 −40001 · on 3f7d57f · 4/7 lines seen · "
+"─ M src/session.rs  +2 −1 · 1 thread · seen · file 1/5 ────────────────────────┃"
+"       ⋯ 81 unchanged lines · lines 82-86 · impl Session { · ✓ seen            ┃"
 " 82 82       fn refresh(&mut self) {                                           ┃"
 " 83 83           let token = cache.get();                                      ┃"
 " 84    -         let _guard = lock.lock();                                     ┃"
@@ -23,6 +23,6 @@ expression: screen
 "   too large to show here (80000 changed lines)                                ┃"
 "─ D assets/logo.png  +0 −0 · file 4/5 ─────────────────────────────────────────┃"
 "   binary file                                                                 ┃"
-"─ A src/lock.rs  +3 −0 · file 5/5 ─────────────────────────────────────────────+"
-"       new file · 3 lines                                                      +"
+"─ A src/lock.rs  +3 −0 · not seen · file 5/5 ──────────────────────────────────+"
+"       new file · 3 lines · ◦ not seen                                         +"
 "                                                                                "

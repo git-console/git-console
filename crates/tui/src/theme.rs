@@ -87,6 +87,10 @@ pub struct Icons {
     /// The diff's overview rail (NEX-258): where the screen is, a stretch
     /// with nothing to mark, and one that adds and removes lines.
     pub rail_here: &'static str,
+    /// A file in the diff's tree with some of its hunks seen (NEX-258);
+    /// all seen is `ok`, none `expected`. `◒`, not `◐`, which is East
+    /// Asian Ambiguous.
+    pub partly: &'static str,
     pub rail_track: &'static str,
     pub rail_both: &'static str,
 }
@@ -124,6 +128,7 @@ impl Icons {
             not_read: "⋅",
             shades: &[" ", "░", "▒", "▓", "█"],
             rail_here: "┃",
+            partly: "◒",
             // `⋅`, not `·`, which is East Asian Ambiguous (ADR 0005).
             rail_track: "⋅",
             rail_both: "~",
@@ -167,6 +172,7 @@ impl Icons {
                 not_read: "?",
                 shades: &[" ", ".", "o", "O", "@"],
                 rail_here: "#",
+                partly: "~",
                 rail_track: ".",
                 rail_both: "~",
             },
@@ -1397,6 +1403,7 @@ mod tests {
                 i.mark,
                 i.rail_track,
                 i.rail_both,
+                i.partly,
             ] {
                 assert!(!g.chars().any(ambiguous), "{set:?} {g:?}");
             }

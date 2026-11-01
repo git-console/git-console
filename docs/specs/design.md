@@ -29,7 +29,7 @@ contract where the two differ; the table says where.
 | `round2.html` | 2 Live change indication | NEX-255 | built in the PR list and landed: marks, tints and fades, the "N updated" chip, rows that keep their place |
 | `round2.html` | 3 Command palette | NEX-257 | built: the box with the line on top, this view's actions with their keys, go to, recent PRs, commands, recent lines, ranking, Enter presses the key, `#123` from the cache, `@repo` filters the list, the merge key's verdict beside it |
 | `round2.html` | 4 Preview pane | NEX-254 | built; below 120x30 `p` is not offered, so no hint says why |
-| `round2.html` | 5 Diff: files, seen marks, overview rail | NEX-258 | heads and the overview rail built; seen marks, order and the files pane planned |
+| `round2.html` | 5 Diff: files, seen marks, overview rail | NEX-258 | heads, the overview rail and seen marks (`U`) built; order and the files pane planned |
 | `round3.html` | 1 Built-in themes, dark and light | NEX-256 | built: the palettes, `[ui] theme`, `[ui] transparent` and the `:theme` picker. The founder chose from `themes.html` (real frames in each palette; switches for theme, variant, background, contrast and the picker's place) |
 | `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | part 1 built: lanes, column heads, CI and review glyphs, who; the gates that need new host facts, "since you looked", ageing and duplicates planned |
 | `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write and the wait label; the badge pulse, count marks and the OS motion setting are NEX-268 |
@@ -277,6 +277,24 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   `+N`, and the counts in words for screen readers and no colour. No
   such line when no one gave an opinion, or when the kinds are not
   known: a guess would split them wrong.
+- The diff's seen marks (NEX-258, part 3, round 2 mockup 5; founder
+  2026-11-01: `U`): local only, never sent to GitHub. A hunk is seen once
+  its lines have been on screen from its first to its last without a gap,
+  in one frame or over a scroll; a jump past its middle (`]`, `U`, a
+  search) does not see it, and neither does the row under the sticky
+  file header or a row under the diff's own popups. A frame shows what
+  was seen before it, so the hunk on screen turns seen at the next
+  repaint. Generated files have no marks: they are folded and not
+  reviewed.
+  A hunk is known by a hash of its file's path and its lines: one that
+  changes is new again, one that only moves stays seen. The hunk's head
+  ends `· ✓ seen` (faint) or `· ◦ not seen` (accent); a file's header
+  says `· seen`, `· 2 of 5 hunks seen` or `· not seen`; the header line
+  `· 18/52 lines seen` (changed lines). `U` goes to the next unseen
+  hunk, round at the end, and says when every hunk is seen. In the files
+  tree (`t`), each file shows `✓` (good) when all its hunks are seen,
+  `◒` (notable) when some are, `◦` (accent) when none is (ascii `+`, `~`,
+  `o`). A versions diff has no marks.
 - The activity heatmap (NEX-263, part 2, founder 2026-11-01): above the
   events when the view has 24 body rows or more (a terminal of about 40
   rows, also under the large header); below that every row stays for

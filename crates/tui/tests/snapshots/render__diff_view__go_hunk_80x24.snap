@@ -4,11 +4,12 @@ expression: "painted(&h, 80, 24)"
 ---
  ngt                                                              synced 2m ago
 ccccc
- org/api-gateway#4812 · 1 file · +3 −2 · on 3f7d57f · unified (auto)
+ org/api-gateway#4812 · 1 file · +3 −2 · on 3f7d57f · 0/5 lines seen · unified (
 .................................gg.rr
-─ M pkg/browse.go  +3 −2 · file 1/1 ────────────────────────────────────────────
+─ M pkg/browse.go  +3 −2 · not seen · file 1/1 ─────────────────────────────────
 ..y..............ggggrrr
-       ⋯ 6 unchanged lines · lines 7-15 · import (
+       ⋯ 6 unchanged lines · lines 7-15 · import ( · ◦ not seen
+..................................................ccccccccccccc
   7  7
   8  8   // NewCmdBrowse shows the extension browser.
 .........KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK

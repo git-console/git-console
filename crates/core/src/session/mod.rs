@@ -288,6 +288,12 @@ pub enum Update {
         diff: std::sync::Arc<crate::diff::rows::DiffRows>,
         current: bool,
     },
+    /// The hunks of a PR's diff the user has seen (NEX-258), from the
+    /// local state, by their `seen::hunk_hash`.
+    DiffSeen {
+        id: PrId,
+        hunks: Vec<u64>,
+    },
     /// Fetching a diff failed; a stored one, if any, stays on screen.
     DiffFailed {
         id: PrId,
@@ -556,6 +562,7 @@ impl Update {
             Self::XrayPathFailed { .. } => "XrayPathFailed",
             Self::EventsChanged => "EventsChanged",
             Self::Diff { .. } => "Diff",
+            Self::DiffSeen { .. } => "DiffSeen",
             Self::DiffFailed { .. } => "DiffFailed",
             Self::Xray { .. } => "Xray",
             Self::XrayFailed { .. } => "XrayFailed",
@@ -796,6 +803,9 @@ pub enum Command {
         path: String,
         colour: bool,
     },
+    /// Hunks of a PR's diff the user has now seen (NEX-258): saved in the
+    /// local state, never sent to the host.
+    SeenHunks { id: PrId, hunks: Vec<u64> },
     /// The PR's diff left the screen (NEX-169): its queued colour jobs
     /// wait for nobody, and would hold the user lane. A job that runs
     /// ends; the view asks again for what never came when it is back.
@@ -3353,6 +3363,59 @@ impl<P: Provider + Send + Sync> Session<P> {
         (true, Some(fetch))
     }
 
+    /// The seen-hunks file of the account on screen (NEX-258).
+    fn seen_file(&self) -> Option<PathBuf> {
+        let (cache, _) = self.shown.as_ref()?;
+        Some(crate::seen::file(self.state_dir.as_ref()?, cache.account()))
+    }
+
+    /// The diff's seen hunks (NEX-258), read off the loop. None known
+    /// (no state directory, or a file that cannot be read) sends none:
+    /// every hunk shows as not seen.
+    async fn send_seen(&self, id: &PrId) -> bool {
+        let Some(path) = self.seen_file() else {
+            return true;
+        };
+        let key = id.to_string();
+        let hunks = tokio::task::spawn_blocking(move || {
+            crate::seen::load(&path)
+                .remove(&key)
+                .map(|e| e.hunks.into_iter().collect::<Vec<_>>())
+                .unwrap_or_default()
+        })
+        .await
+        .unwrap_or_default();
+        self.send(Update::DiffSeen {
+            id: id.clone(),
+            hunks,
+        })
+        .await
+    }
+
+    /// A diff's seen hunks into the local state (NEX-258), off the loop.
+    /// They replace the PR's stored ones. A save
+    /// that fails is logged; the marks stay on screen until the diff
+    /// leaves.
+    async fn save_seen(&self, id: PrId, hunks: Vec<u64>) {
+        let Some(path) = self.seen_file() else {
+            return;
+        };
+        let now = (self.clock)();
+        let saved = tokio::task::spawn_blocking(move || {
+            // A file that cannot be read stays as it is: a save would lose
+            // every PR's marks (logged by `read`).
+            let Some(mut seen) = crate::seen::read(&path) else {
+                return Ok(());
+            };
+            crate::seen::put(&mut seen, &id.to_string(), &hunks, now);
+            crate::seen::save(&path, &seen)
+        })
+        .await;
+        if let Ok(Err(e)) = saved {
+            tracing::warn!("cannot save the seen hunks: {}", e.log_text());
+        }
+    }
+
     /// The snooze file of the account on screen.
     fn snooze_file(&self) -> Option<PathBuf> {
         let (cache, _) = self.shown.as_ref()?;
@@ -5699,7 +5762,14 @@ pub async fn run<P, C, F>(
                     } else if alive {
                         viewed_pending = s.read_viewed(id.clone());
                     }
-                    alive && s.stored_viewed(&id).await && s.activity(None).await
+                    alive
+                        && s.send_seen(&id).await
+                        && s.stored_viewed(&id).await
+                        && s.activity(None).await
+                }
+                Some(Command::SeenHunks { id, hunks }) => {
+                    s.save_seen(id, hunks).await;
+                    true
                 }
                 Some(Command::Browse(page)) => s.browse(page).await,
                 Some(Command::Copy { page, what }) => s.copy(page, what).await,

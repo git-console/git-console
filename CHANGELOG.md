@@ -7,6 +7,9 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The diff marks each hunk seen once it has been on screen, keeps the
+  marks per PR on this machine, and `U` goes to the next unseen hunk
+  (NEX-258). File headers and the header line say how much is seen.
 - The checks view shows each run's time as a bar against its median,
   from the repo's passing runs of the last 30 days, on wide screens
   (NEX-263). The cache keeps finished check runs for 30 days.

@@ -3,9 +3,9 @@ source: crates/tui/tests/render.rs
 expression: "marked(&open_with(IconSet::Ascii, false, changed_in_place()), 80, 24)"
 ---
  ngt                                                              synced 2m ago 
- org/api-gateway#4812 · 1 file · +1 -1 · on 3f7d57f · unified (auto)            
-- M src/config.rs  +1 -1 · file 1/1 --------------------------------------------
-       ~ 9 unchanged lines · lines 10-12 · fn load() {                          
+ org/api-gateway#4812 · 1 file · +1 -1 · on 3f7d57f · 0/2 lines seen · unified (
+- M src/config.rs  +1 -1 · not seen · file 1/1 ---------------------------------
+       ~ 9 unchanged lines · lines 10-12 · fn load() { · o not seen             
  10 10       let path = dir.join("config.toml");                                
  11    -     let text = [read](&path[, 4096])?;                                     
     11 +     let text = [read_to_string](&path)?;                                 

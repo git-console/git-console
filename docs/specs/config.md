@@ -17,6 +17,11 @@ prints the path.
   each section's order (`s`, NEX-159) live per account in
   `<state dir>/prefs/<host>-<user id>.json`, which ngt writes
   (`docs/specs/cli.md`). There is no config key for a default order.
+  The diff's seen hunks (NEX-258) live in
+  `<state dir>/seen/<host>-<user id>.json`: a hash per hunk of the PR's
+  diff as last seen, no host text, the 200 PRs seen last. A file that
+  cannot be read shows every hunk as not seen, and ngt does not write
+  over it.
 
 ## `[ui]`
 

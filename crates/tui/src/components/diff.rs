@@ -279,6 +279,15 @@ const KEYS: &[Entry] = &[
         short: "path",
     },
     crate::keys::COPY,
+    // NEX-258 (founder 2026-11-01): pairs with `u`, the next unviewed file.
+    Entry {
+        keys: &[Key::char('U')],
+        hint: "U",
+        label: "next unseen hunk",
+        priority: 4,
+        group: Group::Navigate,
+        short: "unseen",
+    },
 ];
 
 const SCROLL: usize = 0;
@@ -304,6 +313,7 @@ const APPROVE: usize = 19;
 const COMMENT: usize = 20;
 const ACT: usize = 21;
 const PATH: usize = 22;
+const UNSEEN: usize = 24;
 
 /// The `a` menu's title: its keys (NEX-231).
 const MENU_TITLE: &str = "thread · j/k move · enter picks · esc/q close";
@@ -619,6 +629,19 @@ pub struct DiffView {
     /// row, and each file's tail.
     gaps: Vec<Gap>,
     hunk_gap: HashMap<usize, usize>,
+    /// Each hunk of the diff, in order, with its identity (NEX-258).
+    hunk_ids: Vec<HunkId>,
+    /// By the row of a hunk's first and last line: the hunk's index.
+    hunk_first: HashMap<usize, usize>,
+    hunk_last: HashMap<usize, usize>,
+    /// Hunks seen: stored, and since the diff opened (NEX-258). `fresh`
+    /// says the diff has seen hunks to save; `reached` holds, per hunk,
+    /// the last of its rows shown without a gap from its first line.
+    seen: RefCell<std::collections::HashSet<u64>>,
+    fresh: Cell<bool>,
+    reached: RefCell<HashMap<usize, usize>>,
+    /// The first row and the rows the last frame drew of the diff.
+    drawn_rows: Cell<Option<(usize, usize)>>,
     /// Each hunk row's place in its file, the file's hunk count and the
     /// file, for "hunk 2/5" and "new file" (NEX-258).
     hunk_place: HashMap<usize, (usize, usize, usize)>,
@@ -693,6 +716,13 @@ impl DiffView {
             gaps: Vec::new(),
             hunk_gap: HashMap::new(),
             hunk_place: HashMap::new(),
+            hunk_ids: Vec::new(),
+            hunk_first: HashMap::new(),
+            hunk_last: HashMap::new(),
+            seen: RefCell::default(),
+            fresh: Cell::new(false),
+            reached: RefCell::default(),
+            drawn_rows: Cell::new(None),
             tails: HashMap::new(),
             texts: HashMap::new(),
             opened: HashMap::new(),
@@ -832,6 +862,25 @@ impl DiffView {
         }
         self.gaps = find_gaps(&diff);
         self.hunk_place = hunk_places(&diff);
+        // A versions diff is not the PR's: no seen marks (NEX-258).
+        self.hunk_ids = if self.versions.is_none() {
+            hunk_ids(&diff)
+        } else {
+            Vec::new()
+        };
+        self.hunk_first = self
+            .hunk_ids
+            .iter()
+            .enumerate()
+            .map(|(k, h)| (h.first, k))
+            .collect();
+        self.hunk_last = self
+            .hunk_ids
+            .iter()
+            .enumerate()
+            .map(|(k, h)| (h.last, k))
+            .collect();
+        self.reached.borrow_mut().clear();
         self.hunk_gap.clear();
         self.tails.clear();
         for (g, gap) in self.gaps.iter().enumerate() {
@@ -1359,6 +1408,113 @@ impl DiffView {
 
     fn note(&mut self, text: &str) {
         self.said = Some((text.to_owned(), false));
+    }
+
+    /// The hunks on screen now (NEX-258). A hunk is seen once its lines
+    /// have been on screen from its first to its last without a gap, in
+    /// one frame or over a scroll: a jump (`]`, `U`, a search) past its
+    /// middle does not see it. `top` and `height` are the rows drawn and
+    /// not covered (the sticky file header covers the first one).
+    fn note_seen(&self, items: &[Item], top: usize, height: usize) {
+        if self.hunk_ids.is_empty() {
+            return;
+        }
+        // The rows of each hunk on screen now: the lowest and the highest.
+        let mut on: HashMap<usize, (usize, usize)> = HashMap::new();
+        let rows = items
+            .iter()
+            .skip(top)
+            .take(height)
+            .flat_map(|it| match *it {
+                Item::Row(r) | Item::Wrap(r, _) => [Some(r), None],
+                Item::Pair(old, new, _) => [old, new],
+                _ => [None, None],
+            });
+        for r in rows.flatten() {
+            let k = self.hunk_ids.partition_point(|h| h.first <= r);
+            let Some(k) = k.checked_sub(1).filter(|&k| self.hunk_ids[k].last >= r) else {
+                continue;
+            };
+            let span = on.entry(k).or_insert((r, r));
+            span.0 = span.0.min(r);
+            span.1 = span.1.max(r);
+        }
+        let mut reached = self.reached.borrow_mut();
+        let mut seen = self.seen.borrow_mut();
+        for (k, (lo, hi)) in on {
+            let h = self.hunk_ids[k];
+            let far = match reached.get(&k).copied() {
+                // On from its first line, or joining what was shown.
+                before if lo <= h.first => before.map_or(hi, |r| r.max(hi)),
+                Some(r) if lo <= r + 1 => r.max(hi),
+                Some(r) => r,
+                None => continue,
+            };
+            reached.insert(k, far);
+            if far >= h.last && seen.insert(h.hash) {
+                self.fresh.set(true);
+            }
+        }
+    }
+
+    /// `U` (NEX-258): the next hunk not seen after the one on top, round
+    /// at the end; its first line shows on the third line, as `]` puts a
+    /// hunk's head on the second.
+    fn next_unseen(&mut self) {
+        let here = self.top.get() + 2;
+        // One walk over the rows on screen from here, round at the end.
+        let target = {
+            let shown = self.shown();
+            let seen = self.seen.borrow();
+            let n = shown.items.len();
+            (1..=n).map(|d| (here + d) % n.max(1)).find(|&p| {
+                let first = match shown.items[p] {
+                    Item::Row(r) => Some(r),
+                    Item::Pair(old, new, 0) => old.or(new),
+                    _ => None,
+                };
+                first
+                    .and_then(|r| self.hunk_first.get(&r))
+                    .is_some_and(|&k| !seen.contains(&self.hunk_ids[k].hash))
+            })
+        };
+        match target {
+            Some(p) => self.top.set(p.saturating_sub(2).min(self.max_top())),
+            None if self.hunk_ids.is_empty() => self.note("no hunk to see"),
+            None => self.note("every hunk is seen"),
+        }
+    }
+
+    /// File `i`'s hunks seen, in words for its header (NEX-258).
+    fn file_seen(&self, i: usize) -> Option<String> {
+        let seen = self.seen.borrow();
+        let (done, all) = self
+            .hunk_ids
+            .iter()
+            .filter(|h| h.file == i)
+            .fold((0, 0), |(d, a), h| {
+                (d + usize::from(seen.contains(&h.hash)), a + 1)
+            });
+        match (done, all) {
+            (_, 0) => None,
+            (0, _) => Some(" · not seen".into()),
+            (d, a) if d == a => Some(" · seen".into()),
+            (d, a) => Some(format!(" · {d} of {a} hunks seen")),
+        }
+    }
+
+    /// Hunk `r`'s mark (NEX-258): seen or not, by the hunk whose lines
+    /// follow its head.
+    fn hunk_seen(&self, r: usize) -> Option<bool> {
+        let k = self.hunk_ids.partition_point(|h| h.first <= r);
+        let h = self.hunk_ids.get(k)?;
+        // The hunk right after row `r`, and no other hunk's line between.
+        (h.first > r
+            && !self
+                .hunk_ids
+                .get(k.wrapping_sub(1))
+                .is_some_and(|p| p.last > r))
+        .then(|| self.seen.borrow().contains(&h.hash))
     }
 
     /// `}` and `{` (NEX-156): to the next or the previous file's header,
@@ -1960,6 +2116,15 @@ impl DiffView {
             // Before the head and the age: a narrow header keeps it.
             spans.insert(5, Span::raw(text));
         }
+        // NEX-258: how much of the change has been on screen.
+        if !self.hunk_ids.is_empty() {
+            let seen = self.seen.borrow();
+            let (done, all) = self.hunk_ids.iter().fold((0u64, 0u64), |(d, a), h| {
+                let n = u64::from(h.changed);
+                (d + if seen.contains(&h.hash) { n } else { 0 }, a + n)
+            });
+            spans.push(Span::styled(format!(" · {done}/{all} lines seen"), t.muted));
+        }
         if let Some(e) = &self.viewed_error {
             spans.push(Span::styled(
                 format!(" · viewed marks not read: {}", clean(e)),
@@ -2210,6 +2375,14 @@ impl DiffView {
         if !section.is_empty() {
             spans.push(Span::styled(" · ", t.faint));
             spans.push(Span::styled(section, t.muted));
+        }
+        match self.hunk_seen(r) {
+            Some(true) => spans.push(Span::styled(format!(" · {} seen", t.icons.ok), t.faint)),
+            Some(false) => spans.push(Span::styled(
+                format!(" · {} not seen", t.icons.expected),
+                t.accent,
+            )),
+            None => {}
         }
         Line::from(spans)
     }
@@ -2726,6 +2899,9 @@ impl DiffView {
             Some(Viewed::Changed) => tail.push_str(" · changed since viewed"),
             Some(Viewed::Unviewed) | None => {}
         }
+        if let Some(seen) = self.file_seen(i) {
+            tail.push_str(&seen);
+        }
         tail.push_str(&format!(" · file {}/{} ", i + 1, self.files().len()));
         // The status letter in its tone; the letter says it without
         // colour (A added, D removed, M changed, R renamed).
@@ -2865,6 +3041,16 @@ impl DiffView {
             *first = self.file_line(i, ctx, cols, hidden);
         }
         frame.render_widget(Paragraph::new(lines), area);
+        // The rows on screen and not covered, for the seen marks after
+        // the frame (NEX-258): the sticky file header covers the first,
+        // a picker or the `a` menu all of them.
+        let covered = usize::from(!matches!(self.row(self.top.get()), Some(Row::File(_))));
+        if self.picker.is_none() && self.menu.is_none() {
+            self.drawn_rows.set(Some((
+                self.top.get() + covered,
+                height.saturating_sub(covered),
+            )));
+        }
     }
 
     /// The file tree (NEX-156): folders first, then files, each with its
@@ -2883,6 +3069,18 @@ impl DiffView {
         let start = here
             .map_or(0, |h| h.saturating_sub(height / 2))
             .min(d.tree.len().saturating_sub(height));
+        // Per file: its hunks seen and all its hunks (NEX-258), in one
+        // pass over the hunks.
+        let mut per_file = vec![(0usize, 0usize); d.files().len()];
+        {
+            let seen = self.seen.borrow();
+            for h in &self.hunk_ids {
+                if let Some(c) = per_file.get_mut(h.file) {
+                    c.0 += usize::from(seen.contains(&h.hash));
+                    c.1 += 1;
+                }
+            }
+        }
         let lines: Vec<Line> = d
             .tree
             .iter()
@@ -2891,6 +3089,7 @@ impl DiffView {
             .take(height)
             .map(|(k, row)| {
                 let indent = "  ".repeat(row.depth);
+                let mut file = None;
                 let (left, adds, dels, style) = match &row.node {
                     TreeNode::Folder {
                         name,
@@ -2904,6 +3103,7 @@ impl DiffView {
                         t.title,
                     ),
                     TreeNode::File { index, name } => {
+                        file = Some(*index);
                         let mark = match self.file_viewed.get(*index).copied().flatten() {
                             Some(Viewed::Viewed) => t.icons.viewed,
                             Some(Viewed::Changed) => t.icons.changed,
@@ -2925,7 +3125,18 @@ impl DiffView {
                     }
                 };
                 let threads = self.tree_threads.get(k).copied().unwrap_or(0);
+                // NEX-258: how much of the file has been seen.
+                let seen = file.and_then(|i| match per_file.get(i).copied() {
+                    Some((_, 0)) | None => None,
+                    Some((0, _)) => Some((t.icons.expected, t.accent)),
+                    Some((d, a)) if d == a => Some((t.icons.ok, t.good)),
+                    Some(_) => Some((t.icons.partly, t.notable)),
+                });
                 let mut right = vec![
+                    Span::styled(
+                        seen.map_or(String::new(), |(g, _)| format!(" {g}")),
+                        seen.map_or(Style::new(), |(_, s)| s),
+                    ),
                     Span::styled(format!(" +{adds}"), t.added),
                     Span::styled(format!(" {}{dels}", t.icons.minus), t.removed),
                 ];
@@ -3090,6 +3301,78 @@ fn find_gaps(d: &DiffRows) -> Vec<Gap> {
         gaps.extend(found);
     }
     gaps
+}
+
+/// A hunk's identity for its seen mark (NEX-258): the rows of its first
+/// and last line, its hash (`seen::hunk_hash`, of its file's path and its
+/// lines), and the lines it adds and removes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct HunkId {
+    file: usize,
+    first: usize,
+    last: usize,
+    hash: u64,
+    changed: u32,
+}
+
+/// The hunks of `d` with their identities, in order. A hunk with no line
+/// has none.
+fn hunk_ids(d: &DiffRows) -> Vec<HunkId> {
+    let mut out = Vec::new();
+    for i in 0..d.file_rows.len() {
+        let start = d.file_rows[i];
+        let end = d.file_rows.get(i + 1).copied().unwrap_or(d.rows.len());
+        // A generated file is folded and not reviewed: no marks.
+        if d.generated.get(i).copied().unwrap_or(false) {
+            continue;
+        }
+        let path = d.files().get(i).map_or("", |f| f.path.as_str());
+        let mut r = start;
+        while r < end {
+            if !matches!(d.rows[r], Row::Hunk(_)) {
+                r += 1;
+                continue;
+            }
+            let next = (r + 1..end)
+                .find(|k| matches!(d.rows[*k], Row::Hunk(_)))
+                .unwrap_or(end);
+            let lines: Vec<&ngt_core::diff::rows::LineRow> = (r + 1..next)
+                .filter_map(|k| match &d.rows[k] {
+                    Row::Line(l) => Some(l),
+                    _ => None,
+                })
+                .collect();
+            let first = (r + 1..next).find(|k| matches!(d.rows[*k], Row::Line(_)));
+            let last = (r + 1..next)
+                .rev()
+                .find(|k| matches!(d.rows[*k], Row::Line(_)));
+            if let (Some(first), Some(last)) = (first, last) {
+                let sign = |k: LineKind| match k {
+                    LineKind::Added => '+',
+                    LineKind::Removed => '-',
+                    LineKind::Context => ' ',
+                    LineKind::NoNewline => '\\',
+                };
+                let hash = ngt_core::seen::hunk_hash(
+                    path,
+                    lines.iter().map(|l| (sign(l.kind), l.raw.as_str())),
+                );
+                let changed = lines
+                    .iter()
+                    .filter(|l| matches!(l.kind, LineKind::Added | LineKind::Removed))
+                    .count();
+                out.push(HunkId {
+                    file: i,
+                    first,
+                    last,
+                    hash,
+                    changed: u32::try_from(changed).unwrap_or(u32::MAX),
+                });
+            }
+            r = next;
+        }
+    }
+    out
 }
 
 /// Each hunk row's place in its file and the file's count of hunks
@@ -3403,6 +3686,25 @@ impl Component for DiffView {
         self.picks = Rc::clone(picks);
     }
 
+    /// The hunks seen since the last save (NEX-258), for the local state.
+    fn saves(&self) -> Option<Command> {
+        if !self.fresh.replace(false) {
+            return None;
+        }
+        // The diff's hunks seen, in their order: they replace what was
+        // stored for the PR, so hunks a push replaced do not pile up.
+        let seen = self.seen.borrow();
+        Some(Command::SeenHunks {
+            id: self.id().clone(),
+            hunks: self
+                .hunk_ids
+                .iter()
+                .map(|h| h.hash)
+                .filter(|h| seen.contains(h))
+                .collect(),
+        })
+    }
+
     /// Colour still queued for this diff waits for nobody (NEX-169).
     fn on_leave(&self) -> Option<Command> {
         // A versions diff queues no colour jobs (NEX-233).
@@ -3505,6 +3807,7 @@ impl Component for DiffView {
             WHOLE => !self.gaps.is_empty(),
             FILE | PICK | TREE | PATH => !self.files().is_empty(),
             UNVIEWED => self.viewed_known(),
+            UNSEEN => !self.hunk_ids.is_empty(),
             FOLD => self.has_generated(),
             THREAD => self.shown().threads > 0,
             UNFOLD => self.shown().threads > 0 || self.shown().gaps > 0,
@@ -3564,6 +3867,7 @@ impl Component for DiffView {
             (PICK, _) => self.open_picker(),
             (TREE, _) => self.tree = !self.tree,
             (UNVIEWED, _) => self.next_unviewed(),
+            (UNSEEN, _) => self.next_unseen(),
             (FOLD, _) => self.toggle_generated(),
             (PAGE, KeyCode::PageUp) => self.top.set(self.top.get().saturating_sub(page)),
             (PAGE, KeyCode::Char('u')) if ctrl => self.top.set(self.top.get().saturating_sub(half)),
@@ -3669,6 +3973,9 @@ impl Component for DiffView {
         match event {
             Update::Diff { id, diff, current } if id == self.id() => {
                 self.set_diff(Arc::clone(diff), *current);
+            }
+            Update::DiffSeen { id, hunks } if id == self.id() => {
+                self.seen.borrow_mut().extend(hunks.iter().copied());
             }
             Update::DiffFailed { id, message } if id == self.id() => {
                 self.error = Some(message.clone());
@@ -3868,6 +4175,11 @@ impl Component for DiffView {
         }
         if let Some(menu) = &self.menu {
             self.render_menu(frame, body, ctx, menu);
+        }
+        // After the whole frame, its header too: it shows what was seen
+        // before it, and the next one counts what this one showed.
+        if let Some((top, height)) = self.drawn_rows.take() {
+            self.note_seen(&self.shown().items, top, height);
         }
     }
 }
@@ -4069,6 +4381,174 @@ mod tests {
         assert_eq!(v.top.get(), 0);
     }
 
+    /// NEX-258: a hunk is seen once its first and last lines have been on
+    /// screen; the next frame marks it, `saves` hands its hash over once,
+    /// and `U` goes to the next hunk not seen. Stored marks count; a hunk
+    /// whose lines changed is new again.
+    #[test]
+    fn hunks_on_screen_are_seen_and_u_goes_to_the_next_unseen() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        let theme = crate::theme::Theme::new(ngt_core::config::IconSet::Unicode, false);
+        let draw = |v: &DiffView, rows: u16| {
+            let mut term = Terminal::new(TestBackend::new(60, rows)).unwrap();
+            let links = crate::components::Links::default();
+            let selection = Cell::new(None);
+            let ctx = Ctx {
+                theme: &theme,
+                now_ms: 0,
+                account: None,
+                narrow: false,
+                links: &links,
+                selection: &selection,
+            };
+            term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
+            term.backend().to_string()
+        };
+        let hash = |path: &str, lines: &[(char, &str)]| {
+            ngt_core::seen::hunk_hash(path, lines.iter().copied())
+        };
+        let a = hash("a.rs", &[(' ', "x"), ('-', "y"), ('+', "z")]);
+        let b = hash("b.rs", &[('-', "p"), ('+', "q")]);
+        let mut v = view();
+        // The header and a.rs: its header, its hunk's head and three lines.
+        let first = draw(&v, 6);
+        assert!(first.contains("not seen"), "{first}");
+        assert_eq!(
+            v.saves(),
+            Some(Command::SeenHunks {
+                id: v.id().clone(),
+                hunks: vec![a],
+            })
+        );
+        assert_eq!(v.saves(), None, "saved once");
+        let again = draw(&v, 6);
+        assert!(again.contains("✓ seen"), "{again}");
+        press(&mut v, KeyCode::Char('U'));
+        assert_eq!(v.top.get(), 7 - 2, "b.rs's first line on the third row");
+        let _ = draw(&v, 6);
+        assert_eq!(
+            v.saves()
+                .map(|c| matches!(c, Command::SeenHunks { hunks, .. } if hunks == [a, b])),
+            Some(true)
+        );
+        press(&mut v, KeyCode::Char('U'));
+        let _ = draw(&v, 6);
+        let _ = v.saves();
+        press(&mut v, KeyCode::Char('U'));
+        assert_eq!(said(&v), Some("every hunk is seen"));
+
+        // Stored marks: b.rs is seen, so `U` goes past it.
+        let mut v = view();
+        v.update(&Update::DiffSeen {
+            id: v.id().clone(),
+            hunks: vec![a, b],
+        });
+        press(&mut v, KeyCode::Char('U'));
+        assert_eq!(v.top.get(), 11 - 2, "c.rs's first line on the third row");
+        // A hunk whose lines changed is another hunk.
+        assert_ne!(b, hash("b.rs", &[('-', "p"), ('+', "Q")]));
+    }
+
+    /// NEX-258: the files tree says how much of each file has been seen:
+    /// all its hunks, some, or none.
+    #[test]
+    fn the_tree_shows_each_files_seen_hunks() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        let theme = crate::theme::Theme::new(ngt_core::config::IconSet::Unicode, false);
+        let mut v = view();
+        let a = ngt_core::seen::hunk_hash("a.rs", [(' ', "x"), ('-', "y"), ('+', "z")]);
+        v.update(&Update::DiffSeen {
+            id: v.id().clone(),
+            hunks: vec![a],
+        });
+        press(&mut v, KeyCode::Char('t'));
+        let mut term = Terminal::new(TestBackend::new(60, 8)).unwrap();
+        let links = crate::components::Links::default();
+        let selection = Cell::new(None);
+        let ctx = Ctx {
+            theme: &theme,
+            now_ms: 0,
+            account: None,
+            narrow: false,
+            links: &links,
+            selection: &selection,
+        };
+        term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
+        let screen = term.backend().to_string();
+        let row = |name: &str| {
+            screen
+                .lines()
+                .find(|l| l.contains(name))
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert!(row("a.rs").contains("✓ +1"), "{screen}");
+        assert!(row("b.rs").contains("◦ +1"), "{screen}");
+    }
+
+    /// NEX-258 review: a jump past a long hunk's middle does not see it;
+    /// scrolling through it does. The row under the sticky file header is
+    /// not on screen.
+    #[test]
+    fn a_jump_past_a_long_hunk_does_not_see_it() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        let theme = crate::theme::Theme::new(ngt_core::config::IconSet::Unicode, false);
+        let draw = |v: &DiffView| {
+            let mut term = Terminal::new(TestBackend::new(60, 8)).unwrap();
+            let links = crate::components::Links::default();
+            let selection = Cell::new(None);
+            let ctx = Ctx {
+                theme: &theme,
+                now_ms: 0,
+                account: None,
+                narrow: false,
+                links: &links,
+                selection: &selection,
+            };
+            term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
+        };
+        let long: String = (1..=30).map(|n| format!("\n+l{n}")).collect();
+        let mut v = DiffView::new(pr(), &[]);
+        v.set_diff(
+            rows(PrDiff {
+                head_oid: "a".repeat(40),
+                base_oid: "b".repeat(40),
+                base_ref: None,
+                files: vec![
+                    file("a.rs", &format!("@@ -0,0 +1,30 @@{long}")),
+                    file("b.rs", "@@ -5 +5 @@\n-p\n+q"),
+                ],
+                files_total: 2,
+                fetched_at_ms: 0,
+                blob_oids_known: true,
+            }),
+            true,
+        );
+        let both = |c: &Option<Command>| matches!(c, Some(Command::SeenHunks { hunks, .. }) if hunks.len() == 2);
+        draw(&v);
+        // To b.rs's hunk, then back up a few lines: a.rs's last lines are
+        // on screen, but its middle never was.
+        press(&mut v, KeyCode::Char(']'));
+        draw(&v);
+        for _ in 0..3 {
+            press(&mut v, KeyCode::Char('k'));
+            draw(&v);
+        }
+        let seen = v.saves();
+        assert!(!both(&seen), "{seen:?}");
+        // Back to the top and down a line at a time: a.rs is seen too.
+        press(&mut v, KeyCode::Char('g'));
+        for _ in 0..40 {
+            draw(&v);
+            press(&mut v, KeyCode::Char('j'));
+        }
+        draw(&v);
+        assert!(both(&v.saves()), "both hunks seen after the scroll");
+    }
+
     /// The first line names the file in view, with its place, once its
     /// header has scrolled away (NEX-156).
     #[test]
@@ -4104,7 +4584,7 @@ mod tests {
         press(&mut v, KeyCode::Char('j'));
         let rows = screen(&v);
         assert!(
-            rows[1].starts_with("─ M b.rs  +1 −1 · file 2/3 ──"),
+            rows[1].starts_with("─ M b.rs  +1 −1 · not seen · file 2/3 ──"),
             "{rows:?}"
         );
         assert!(rows[2].contains("+ q"), "{rows:?}");

@@ -131,6 +131,7 @@ each one.
 | `{` `}` | diff | previous, next file |
 | `{` `}` | path | previous, next section |
 | `u` | diff | next unviewed file |
+| `U` | diff | next unseen hunk: one whose lines have not all been on screen (NEX-258) |
 | `v` | PR, diff | approve |
 | `w` | diff | wrap or cut long lines |
 | `W` | PR | ready for review, or draft |

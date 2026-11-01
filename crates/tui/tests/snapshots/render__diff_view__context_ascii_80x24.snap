@@ -3,8 +3,8 @@ source: crates/tui/tests/render.rs
 expression: "context(IconSet::Ascii, false).screen(80, 24)"
 ---
 " ngt                                                              synced 2m ago "
-" org/api-gateway#4812 · 1 file · +3 -2 · on 3f7d57f · unified (auto)            "
-"- M src/block.rs  +3 -2 · file 1/1 --------------------------------------------#"
+" org/api-gateway#4812 · 1 file · +3 -2 · on 3f7d57f · 6/6 lines seen · unified ("
+"- M src/block.rs  +3 -2 · seen · file 1/1 -------------------------------------#"
 "  1  1   use ratatui::buffer::Buffer;                                          #"
 "  2  2   use ratatui::layout::{Margin, Rect};                                  #"
 "  3  3                                                                         #"

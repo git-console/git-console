@@ -5075,6 +5075,8 @@ mod diff_view {
         assert_eq!(asked.len(), 1);
         let (id, paths) = &asked[0];
         assert_eq!(paths, &["src/config.rs"]);
+        // A first frame marks the hunks it shows seen (NEX-258).
+        let _ = painted(&h, 80, 12);
         let before = painted(&h, 80, 12);
         h.app.update(&config_colours(id, &"9".repeat(40)));
         assert_eq!(painted(&h, 80, 12), before, "colours of another head");
@@ -5116,12 +5118,16 @@ mod diff_view {
         for (icons, color) in [(IconSet::Unicode, false), (IconSet::Ascii, true)] {
             let mut h = open_with(icons, color, changed_in_place());
             assert!(colour_requests(&mut h).is_empty(), "{icons:?} {color}");
+            // A first frame marks the hunks it shows seen (NEX-258).
+            let _ = painted(&h, 80, 12);
             let before = painted(&h, 80, 12);
             h.app
                 .update(&config_colours(&id, &changed_in_place().head_oid));
             assert_eq!(painted(&h, 80, 12), before, "{icons:?} {color}");
         }
         let mut h = open_with(IconSet::Unicode, true, changed_in_place());
+        // A first frame marks the hunks it shows seen (NEX-258).
+        let _ = painted(&h, 80, 12);
         let before = painted(&h, 80, 12);
         h.app.update(&Update::ColoursFailed {
             id,
@@ -5446,6 +5452,8 @@ mod diff_view {
             .replace("@@ -7,8 +7,9 @@", "@@ -7,9 +7,10 @@")
             .replace("browser.\n", &format!("browser.\n {long}\n"));
         let mut h = one_file("pkg/browse.go", &patch);
+        // A first frame marks the hunks it shows seen (NEX-258).
+        let _ = painted(&h, 120, 24);
         let before = painted(&h, 120, 24);
         colour_arrives(&mut h, "pkg/browse.go", &patch, &text);
         assert_eq!(painted(&h, 120, 24), before);
@@ -5517,12 +5525,12 @@ mod diff_view {
         assert_eq!(
             heads,
             [
-                "lines 1-2",
-                "line 1 · hunk 1/2 · fn a() {",
-                "⋯ 7 unchanged lines · lines 9-11 · hunk 2/2",
-                "⋯ 3 unchanged lines · removed lines 4-5",
-                "removed file · 2 lines",
-                "new file · 1 line",
+                "lines 1-2 · ◦ not seen",
+                "line 1 · hunk 1/2 · fn a() { · ◦ not seen",
+                "⋯ 7 unchanged lines · lines 9-11 · hunk 2/2 · ◦ not seen",
+                "⋯ 3 unchanged lines · removed lines 4-5 · ◦ not seen",
+                "removed file · 2 lines · ◦ not seen",
+                "new file · 1 line · ◦ not seen",
             ],
             "{screen}"
         );
@@ -13071,6 +13079,8 @@ mod status_row {
     fn a_copy_is_said_in_the_header_and_no_row_moves() {
         for w in [80, 200] {
             for (name, mut h, menu) in views() {
+                // A first frame marks the diff's hunks seen (NEX-258).
+                let _ = h.screen(w, 24);
                 let before = h.screen(w, 24);
                 copy(&mut h, menu);
                 let after = h.screen(w, 24);
@@ -13274,6 +13284,8 @@ mod status_row {
     #[test]
     fn the_message_goes_at_the_next_key_or_after_five_seconds() {
         for (name, mut h, menu) in views() {
+            // A first frame marks the diff's hunks seen (NEX-258).
+            let _ = h.screen(80, 24);
             let before = h.screen(80, 24);
             copy(&mut h, menu);
             // A key that does nothing else.

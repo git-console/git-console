@@ -411,8 +411,14 @@ async fn main_loop(
                     ));
                 }
             }
-            Event::Quit => break,
-            Event::Signal(status) => return Ok(Exit::Signal(status)),
+            Event::Quit => {
+                app.leave_views();
+                break;
+            }
+            Event::Signal(status) => {
+                app.leave_views();
+                return Ok(Exit::Signal(status));
+            }
         }
     }
     Ok(Exit::Quit)

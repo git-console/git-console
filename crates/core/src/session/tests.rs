@@ -10392,6 +10392,33 @@ async fn a_snooze_moves_a_pr_apart_until_it_changes() {
     STATE_DIR.with(|s| *s.borrow_mut() = None);
 }
 
+/// NEX-258: the seen hunks a diff sends are saved in the local state, and
+/// the diff of that PR opened again gets them; another PR gets none.
+#[tokio::test(start_paused = true)]
+async fn seen_hunks_are_saved_and_come_back_with_the_diff() {
+    fresh_clock();
+    let state_dir = Dir::new("seen-hunks-state");
+    STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+    let (mut run, _state, _dir) = open_session("seen-hunks").await;
+    run.send(Command::SeenHunks {
+        id: pr_id(1),
+        hunks: vec![7, 3],
+    })
+    .await;
+    run.send(Command::OpenDiff(pr_id(1))).await;
+    let seen = async |run: &mut Run| match run.until(|u| matches!(u, Update::DiffSeen { .. })).await
+    {
+        Update::DiffSeen { id, hunks } => (id, hunks),
+        _ => unreachable!(),
+    };
+    assert_eq!(seen(&mut run).await, (pr_id(1), vec![3, 7]));
+    let file = crate::seen::file(&state_dir.0, &owner().account);
+    assert!(crate::seen::load(&file).contains_key(&pr_id(1).to_string()));
+    run.send(Command::OpenDiff(pr_id(2))).await;
+    assert_eq!(seen(&mut run).await, (pr_id(2), vec![]));
+    STATE_DIR.with(|s| *s.borrow_mut() = None);
+}
+
 /// NEX-64: with no connection, `:next` shows the stored queue and says
 /// why it cannot sync; it does not claim to sync.
 #[tokio::test(start_paused = true)]

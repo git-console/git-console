@@ -330,6 +330,11 @@ fn symbols(t: &Theme) -> Vec<(String, &'static str)> {
         // NEX-156: GitHub's Viewed marks, in the diff's file tree.
         (i.viewed.into(), "viewed on GitHub (diff file tree)"),
         (i.changed.into(), "changed since you viewed it"),
+        // NEX-258: the diff's seen marks, on this machine only.
+        (
+            format!("{} {} {}", i.ok, i.partly, i.expected),
+            "diff tree: all, some or none of a file's hunks seen",
+        ),
         // NEX-242: as GitHub's banner for hidden or bidirectional text.
         (i.hidden.into(), "code hides characters (diff, threads)"),
         ("C R  M".into(), "list columns: CI, Review, conflicts"),
@@ -507,6 +512,7 @@ impl Sent {
             | Command::CopyText(_)
             | Command::SaveTheme(_)
             | Command::DiffLeft(_)
+            | Command::SeenHunks { .. }
             | Command::XrayLeft(_)
             | Command::CompareLeft(_)
             // A commit's files the user unfolded (NEX-33): the view
@@ -1609,6 +1615,9 @@ impl App {
                 crate::components::xray::NAME,
             ]
             .contains(&view.name());
+            if let Some(cmd) = view.saves() {
+                self.send(cmd);
+            }
             if staying != Some(view.name())
                 && let Some(cmd) = view.on_leave()
             {
@@ -1664,12 +1673,22 @@ impl App {
     /// Quit. Each view on the stack leaves first: the activity feed saves
     /// where the user looked (NEX-158).
     fn leave(&mut self) {
+        self.leave_views();
+        self.quit = true;
+    }
+
+    /// Each view on the stack leaves: it saves its local state (NEX-258)
+    /// and tells the session (NEX-158). Also when ngt ends on a signal or
+    /// a quit from outside the keys, so nothing a view holds is lost.
+    pub fn leave_views(&mut self) {
         for view in &self.stack {
+            if let Some(cmd) = view.saves() {
+                self.send(cmd);
+            }
             if let Some(cmd) = view.on_leave() {
                 self.send(cmd);
             }
         }
-        self.quit = true;
     }
 
     /// The copy menu for `page`, from what can be copied of it; `None`

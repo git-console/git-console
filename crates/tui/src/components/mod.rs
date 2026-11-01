@@ -279,6 +279,12 @@ pub trait Component {
         None
     }
 
+    /// Local state the view must save when it leaves (NEX-258): the
+    /// diff's seen hunks. Sent with `on_leave`, also on quit.
+    fn saves(&self) -> Option<ngt_core::session::Command> {
+        None
+    }
+
     /// What the session must hear when this view leaves the stack (Back,
     /// another top-level view, quit): the activity feed saves where the
     /// user looked (NEX-158).
