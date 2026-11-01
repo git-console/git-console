@@ -206,6 +206,8 @@ nearest one.
   Never `git checkout` the file: it also drops your uncommitted fix.
 - CI minutes: each job bills by the started minute (budget in ADR 0009).
   Add steps to an existing job; add a job only with a reason.
+  Every CI job has `timeout-minutes`: a stalled apt mirror once held the
+  speed gates 6 h (NEX-267). A new job or a network step gets one too.
 - `ci.yml` skips changes to docs and markdown only, except `skills/**`
   and `docs/specs/schema.json`: the binary builds the skill in, and a
   test reads the schema (NEX-204). A new file under `docs/` or a new
