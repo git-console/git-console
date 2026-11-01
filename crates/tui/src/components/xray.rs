@@ -125,6 +125,19 @@ const KEYS: &[Entry] = &[
         short: "path",
     },
     crate::keys::COPY,
+    // NEX-257: as every long view.
+    Entry {
+        keys: &[
+            Key::plain(KeyCode::PageDown),
+            Key::char(' '),
+            Key::plain(KeyCode::PageUp),
+        ],
+        hint: "pgdn/pgup",
+        label: "page",
+        priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "page",
+    },
 ];
 
 const MOVE: usize = 0;
@@ -135,6 +148,7 @@ const READ: usize = 4;
 const BROWSE: usize = 5;
 const COMPARE: usize = 6;
 const PATH: usize = 7;
+const PAGE: usize = 9;
 
 /// `c`: the other versions to compare with (NEX-233).
 #[derive(Debug, Clone)]
@@ -206,6 +220,8 @@ pub struct XrayView {
     rows: Vec<Row>,
     sel: usize,
     top: Cell<usize>,
+    /// Rows on screen less one, from the last draw: a page.
+    page: Cell<usize>,
     picker: Option<Picker>,
     /// The version `c` last had chosen, by head, per version it was
     /// pressed on (NEX-246).
@@ -255,6 +271,7 @@ impl XrayView {
             rows: Vec::new(),
             sel: 0,
             top: Cell::new(0),
+            page: Cell::new(20),
             picker: None,
             picks: Memories::new(PICKS_KEPT),
             message: None,
@@ -1422,7 +1439,21 @@ impl Component for XrayView {
         KEYS
     }
 
+    /// The `c` picker takes every key (NEX-257): the header offers none
+    /// of the view's or the global ones under it.
+    fn typing(&self) -> bool {
+        self.picker.is_some()
+    }
+
+    /// The picker is a menu: no input line.
+    fn has_input(&self) -> bool {
+        false
+    }
+
     fn available(&self, index: usize) -> bool {
+        if self.picker.is_some() {
+            return false;
+        }
         match index {
             MOVE | ENTER | FOLD | ENDS => !self.rows.is_empty(),
             COMPARE => self.version_here().is_some(),
@@ -1459,6 +1490,8 @@ impl Component for XrayView {
             (MOVE, _) => self.sel = (self.sel + 1).min(last),
             (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.sel = 0,
             (ENDS, _) => self.sel = last,
+            (PAGE, KeyCode::PageUp) => self.sel = self.sel.saturating_sub(self.page.get()),
+            (PAGE, _) => self.sel = (self.sel + self.page.get()).min(last),
             (ENTER, _) => return self.enter(),
             (FOLD, KeyCode::Char('l') | KeyCode::Right) => return self.right(),
             (FOLD, _) => self.left(),
@@ -1581,6 +1614,7 @@ impl Component for XrayView {
             Layout::vertical([Constraint::Length(head_h), Constraint::Fill(1)]).areas(area);
         frame.render_widget(Paragraph::new(head), top);
         let height = usize::from(body.height);
+        self.page.set(height.saturating_sub(1).max(1));
         if height == 0 || self.rows.is_empty() {
             return;
         }

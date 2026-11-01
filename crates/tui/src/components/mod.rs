@@ -189,6 +189,13 @@ pub trait Component {
         false
     }
 
+    /// What it types into shows the terminal's cursor itself (an input
+    /// line). A menu that takes every key has none: the cursor follows
+    /// the selection there, for screen readers (NEX-85, NEX-257).
+    fn has_input(&self) -> bool {
+        self.typing()
+    }
+
     /// A message about the last key or update, once (NEX-157): the app
     /// shows it in the header. Views never draw messages themselves.
     fn take_message(&mut self) -> Option<status::Message> {

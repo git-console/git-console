@@ -812,11 +812,16 @@ impl DiffView {
 
     /// Take a new diff: its rows are built (NEX-109); only the thread marks
     /// are found here, in the files that have threads. The view keeps its
-    /// place: the same file, as near the same row as the new diff allows.
+    /// place: the same file, and the same line on top when the new diff
+    /// still has it (by its old and new numbers); else the file's header.
     fn set_diff(&mut self, diff: Arc<DiffRows>, current: bool) {
         let keep = self
             .file_at(self.top.get())
             .map(|i| self.files()[i].path.clone());
+        let line_on_top = match self.row(self.top.get()) {
+            Some(Row::Line(l)) => Some((l.old, l.new)),
+            _ => None,
+        };
         self.mark_rows(&diff);
         // A file's text is for one head: another head's lines would lie.
         if self.diff.as_ref().map(|d| &d.diff.head_oid) != Some(&diff.diff.head_oid) {
@@ -855,8 +860,16 @@ impl DiffView {
         self.coloured.clear();
         self.colour_error = None;
         let at = keep.and_then(|p| self.files().iter().position(|f| f.path == p));
+        let line = at.zip(line_on_top).and_then(|(i, (old, new))| {
+            let d = self.diff.as_ref()?;
+            let start = *d.file_rows.get(i)?;
+            let end = d.file_rows.get(i + 1).copied().unwrap_or(d.rows.len());
+            (start..end)
+                .find(|&r| matches!(&d.rows[r], Row::Line(l) if l.old == old && l.new == new))
+        });
         self.top.set(
-            at.and_then(|i| self.file_place(i))
+            line.and_then(|r| self.place_of_row(r))
+                .or_else(|| at.and_then(|i| self.file_place(i)))
                 .unwrap_or(0)
                 .min(self.max_top()),
         );
@@ -3959,6 +3972,38 @@ mod tests {
         assert!(matches!(d.rows.last(), Some(Row::Note(_))), "{:?}", d.rows);
         assert_eq!(marks(&items, &d, true).last(), Some(&[1, 0, 0]));
         assert_eq!(marks(&items, &d, false).last(), Some(&[0, 0, 0]));
+    }
+
+    /// NEX-257 audit: the same diff again (a fresh fetch after the stored
+    /// copy, `r`) keeps the line on top, not the file's header. A line the
+    /// new diff no longer has falls back to its file's header.
+    #[test]
+    fn a_new_copy_of_the_diff_keeps_the_line_on_top() {
+        let mut v = view();
+        let again = |v: &mut DiffView, patch: &str| {
+            v.set_diff(
+                rows(PrDiff {
+                    head_oid: "a".repeat(40),
+                    base_oid: "b".repeat(40),
+                    base_ref: None,
+                    files: vec![
+                        file("a.rs", "@@ -1,2 +1,2 @@\n x\n-y\n+z"),
+                        file("b.rs", patch),
+                        file("c.rs", "@@ -1 +1 @@\n-m\n+n"),
+                    ],
+                    files_total: 3,
+                    fetched_at_ms: 0,
+                    blob_oids_known: true,
+                }),
+                true,
+            );
+        };
+        v.top.set(7);
+        assert!(matches!(v.row(7), Some(Row::Line(_))), "a line of b.rs");
+        again(&mut v, "@@ -5 +5 @@\n-p\n+q");
+        assert_eq!(v.top.get(), 7, "the same line stays on top");
+        again(&mut v, "@@ -50 +50 @@\n-p\n+q");
+        assert_eq!(v.top.get(), 5, "the line is gone: b.rs's header");
     }
 
     /// NEX-156: `}` and `{` always go to the next or the previous file's

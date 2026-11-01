@@ -357,6 +357,9 @@ pub struct App {
     /// Views that `Back` left, the next one for `]` last. Opening a new
     /// view clears it, as in a browser.
     forward: Vec<Box<dyn Component>>,
+    /// The last `-` went back: the next one goes forward again, so `-`
+    /// switches between the last two views (NEX-257).
+    last_went_back: bool,
     theme: Theme,
     quit: bool,
     /// Ctrl-Z was pressed; the main loop owns the terminal and acts on it.
@@ -527,6 +530,7 @@ impl App {
         Self {
             stack: vec![Box::new(PrListView::new(sections.clone()))],
             forward: Vec::new(),
+            last_went_back: false,
             theme,
             quit: false,
             suspend: false,
@@ -1836,7 +1840,14 @@ impl App {
             BACK | BACK_KEY => Action::Back,
             FORWARD => Action::Forward,
             // Toggle between the last two views.
-            LAST if self.stack.len() > 1 => Action::Back,
+            LAST if self.last_went_back && !self.forward.is_empty() => {
+                self.last_went_back = false;
+                Action::Forward
+            }
+            LAST if self.stack.len() > 1 => {
+                self.last_went_back = true;
+                Action::Back
+            }
             LAST => Action::Forward,
             ACTIVITY => self.activity_view(activity_filter()),
             LANDED => self.landed_view(landed_filter()),
@@ -2718,7 +2729,7 @@ impl App {
     /// (NEX-85). An input (the bar, the help's filter, a view's filter)
     /// keeps the cursor it set.
     fn place_cursor(&self, frame: &mut Frame) {
-        let inputs = self.bar.is_some() || self.help.is_some() || self.top().typing();
+        let inputs = self.bar.is_some() || self.help.is_some() || self.top().has_input();
         if self.cursor != ngt_core::config::Cursor::Selection || inputs {
             return;
         }

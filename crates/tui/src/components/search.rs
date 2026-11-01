@@ -245,7 +245,15 @@ impl SearchView {
     fn input_key(&mut self, key: KeyEvent) -> Action {
         match self.input.handle_key(key) {
             Outcome::Changed => return self.changed(),
-            Outcome::Submit => return self.open(),
+            // A hit opens and the input lets go of the keys: back here, `j`
+            // moves through the results, not into the query (NEX-257).
+            Outcome::Submit => {
+                let action = self.open();
+                if !matches!(action, Action::Consumed) {
+                    self.editing = false;
+                }
+                return action;
+            }
             Outcome::Cancel => self.editing = false,
             Outcome::Other => match key.code {
                 KeyCode::Down => self.sel = (self.sel + 1).min(self.len().saturating_sub(1)),

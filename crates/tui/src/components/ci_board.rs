@@ -365,7 +365,10 @@ impl CiBoardView {
         let at = before.and_then(|k| {
             (0..self.rows.len()).find(|i| self.key_of(self.rows[*i]).as_ref() == Some(&k))
         });
-        self.sel = at.unwrap_or(0);
+        // A row that is gone leaves the cursor in its place (NEX-257).
+        self.sel = at
+            .unwrap_or(self.sel)
+            .min(self.rows.len().saturating_sub(1));
         self.select(self.sel, true);
     }
 

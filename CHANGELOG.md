@@ -1065,6 +1065,20 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Fixed
+- Navigation keeps your place (NEX-257):
+  - A fresh copy of a diff keeps the line on top. Before, the view
+    jumped to the file's header.
+  - When the chosen PR leaves `:next`, the `:ci` board or overlap, the
+    cursor stays in its place.
+  - Tab to another section of the PR list or of `:next` and back comes
+    back to the PR chosen there.
+- Back from a search hit, `j` moves through the results again; before,
+  it was typed into the query (NEX-257).
+- `-` `-` switches between the last two views, as documented; deep in
+  the stack it went back twice (NEX-257).
+- The x-ray's `c` picker no longer offers keys that do nothing under it.
+  The x-ray and the version compare page with PgDn, PgUp and Space
+  (NEX-257).
 - On the `:ci` board, PgDn then PgUp comes back to the row you started
   from at every height. A page that ended on a heading went on past it,
   and PgUp then stopped one PR short (NEX-264).

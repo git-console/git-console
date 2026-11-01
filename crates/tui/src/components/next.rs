@@ -332,6 +332,9 @@ pub struct NextView {
     problem: Option<String>,
     /// The snoozed tab is on screen, not the queue.
     snoozed: bool,
+    /// The PR last chosen in the other tab: Tab back comes back to it
+    /// (NEX-257).
+    other_pick: Option<ngt_proto::PrId>,
     sel: usize,
     top: Cell<usize>,
     /// Rows on screen less one, from the last draw: a page (NEX-231).
@@ -360,6 +363,7 @@ impl NextView {
             syncing: false,
             problem: None,
             snoozed: false,
+            other_pick: None,
             sel: 0,
             top: Cell::new(0),
             page: Cell::new(20),
@@ -678,12 +682,13 @@ impl NextView {
         (unread, sources.len())
     }
 
-    /// Keep the cursor on the same PR when the rows change.
+    /// Keep the cursor on the same PR when the rows change; when it is
+    /// gone (snoozed, or a sync removed it), on the row in its place.
     fn keep(&mut self, before: Option<ngt_proto::PrId>) {
         let rows = self.rows();
         let sel = before
             .and_then(|id| rows.iter().position(|r| r.pr.id == id))
-            .unwrap_or(0)
+            .unwrap_or(self.sel)
             .min(rows.len().saturating_sub(1));
         self.sel = sel;
     }
@@ -839,10 +844,12 @@ impl Component for NextView {
                     _ => !self.snoozed,
                 };
                 if snoozed != self.snoozed {
+                    let here = self.chosen().map(|r| r.pr.id.clone());
+                    let back = std::mem::replace(&mut self.other_pick, here);
                     self.snoozed = snoozed;
                     self.sel = 0;
                     self.top.set(0);
-                    self.refilter(None);
+                    self.refilter(back);
                 }
             }
             (SYNC, _) => return Action::Send(Command::Next { sync: true }),

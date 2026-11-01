@@ -1848,6 +1848,24 @@ fn switching_sections_never_mixes_their_rows() {
     assert!(screen.contains("[2 My PRs (1)]"), "{screen}");
 }
 
+/// NEX-257 audit: Tab to another section and back comes back to the PR
+/// chosen there, not to the first row.
+#[test]
+fn a_section_keeps_its_chosen_pr() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    for _ in 0..3 {
+        h.press(KeyCode::Char('j'));
+    }
+    h.press(KeyCode::Tab);
+    h.app
+        .update(&Update::Section(mine_view(queue()[3..4].to_vec())));
+    h.press(KeyCode::BackTab);
+    h.app.update(&Update::Section(normal()));
+    let _ = commands_of(&mut h);
+    h.press(KeyCode::Enter);
+    assert_eq!(h.opened_id(), Some(queue()[3].id.clone()));
+}
+
 #[test]
 fn tab_and_shift_tab_cycle_sections() {
     let mut h = Harness::new(IconSet::Unicode).with(normal());
@@ -3480,6 +3498,21 @@ fn last_view_toggles_and_a_new_open_clears_forward() {
     assert_eq!(h.opened_id(), Some(second));
     h.press(KeyCode::Char(']'));
     assert_eq!(h.app.depth(), 2, "nothing more ahead");
+}
+
+/// NEX-257 audit: three views deep, `-` `-` comes back to the view it
+/// left, not one more step back.
+#[test]
+fn last_view_switches_between_the_last_two_deep_in_the_stack() {
+    let mut h = opened();
+    h.press(KeyCode::Char('d'));
+    assert_eq!(h.app.depth(), 3);
+    h.press(KeyCode::Char('-'));
+    assert_eq!(h.app.depth(), 2);
+    h.press(KeyCode::Char('-'));
+    assert_eq!(h.app.depth(), 3, "back to the diff");
+    h.press(KeyCode::Char('-'));
+    assert_eq!(h.app.depth(), 2);
 }
 
 /// A view of another account never comes back with `]`.
@@ -10011,6 +10044,23 @@ mod search_view {
         h
     }
 
+    /// NEX-257 audit: Enter opens the hit; back in search, `j` moves
+    /// through the results and sends no new search.
+    #[test]
+    fn back_from_a_hit_the_keys_move_the_cursor() {
+        let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Down);
+        h.press(KeyCode::Enter);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('j'));
+        // Back reads the same query again; `j` is not typed into it.
+        let sent = searches(&mut h);
+        assert!(sent.iter().all(|(_, q)| q == "token refresh"), "{sent:?}");
+        let screen = h.screen(80, 24);
+        assert!(!screen.contains("token refreshj"), "{screen}");
+    }
+
     #[test]
     fn search_80x24() {
         insta::assert_snapshot!(shown(IconSet::Unicode).screen(80, 24));
@@ -10392,6 +10442,39 @@ mod next_view {
         h
     }
 
+    /// NEX-257 audit: when the chosen PR leaves the queue (snoozed, or a
+    /// sync removed it), the cursor stays in its place, on the next PR,
+    /// not on the first row.
+    #[test]
+    fn the_cursor_stays_in_place_when_its_pr_leaves() {
+        let mut h = with_queue(IconSet::Unicode);
+        // The fourth row: org/api-gateway#4807.
+        for _ in 0..3 {
+            h.press(KeyCode::Char('j'));
+        }
+        let mut s = shown();
+        s.queue.rows.remove(3);
+        answered(&mut h, s, false, None);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        assert_eq!(h.opened_id(), Some(queue()[3].id.clone()));
+    }
+
+    /// NEX-257 audit: Tab to the snoozed tab and back comes back to the
+    /// PR chosen in the queue.
+    #[test]
+    fn a_tab_keeps_its_chosen_pr() {
+        let mut h = with_queue(IconSet::Unicode);
+        for _ in 0..3 {
+            h.press(KeyCode::Char('j'));
+        }
+        h.press(KeyCode::Tab);
+        h.press(KeyCode::Tab);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        assert_eq!(h.opened_id(), Some(queue()[2].id.clone()));
+    }
+
     /// NEX-261: the rows in lanes by what they ask of you, in the
     /// mockup's order, whatever core's order; each lane's head counts its
     /// rows, and a lane with none folds. `j` moves over the heads, and
@@ -10655,8 +10738,10 @@ mod next_view {
         assert_eq!(commands_of(&mut h), [Command::Next { sync: true }]);
         h.app.update(&Update::Section(normal()));
         assert_eq!(commands_of(&mut h), [Command::Next { sync: false }]);
+        // Back in the queue, the cursor is on the PR chosen there before
+        // the tab switch (NEX-257).
         h.press(KeyCode::Enter);
-        assert_eq!(h.opened_id(), Some(queue()[0].id.clone()));
+        assert_eq!(h.opened_id(), Some(queue()[4].id.clone()));
     }
 
     /// A new answer keeps the cursor on the same PR.
@@ -14100,6 +14185,31 @@ mod xray_view {
     }
 
     /// Commit b, the gone commit and the unknown threads unfolded.
+    /// NEX-257 audit: PgDn and PgUp page the x-ray, as every long view
+    /// (keys.md). Here the rows fit on one page: PgDn goes to the last.
+    #[test]
+    fn page_keys_move_the_tree() {
+        // The selection's row, from the cursor that follows it (NEX-85).
+        // `unfolded` ends on the last row: start from the first.
+        let at = |keys: &[KeyCode]| {
+            let mut h = unfolded(IconSet::Unicode);
+            h.app.set_cursor(ngt_core::config::Cursor::Selection);
+            let _ = h.screen(80, 24);
+            h.press(KeyCode::Char('g'));
+            for k in keys {
+                h.press(*k);
+            }
+            let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+            terminal.draw(|f| h.app.render(f)).unwrap();
+            terminal.backend().cursor_position().y
+        };
+        let first = at(&[]);
+        let last = at(&[KeyCode::Char('G')]);
+        assert_ne!(first, last);
+        assert_eq!(at(&[KeyCode::PageDown]), last);
+        assert_eq!(at(&[KeyCode::PageDown, KeyCode::PageUp]), first);
+    }
+
     pub(super) fn unfolded(icons: IconSet) -> Harness {
         let mut h = tree(icons);
         for k in "jl"

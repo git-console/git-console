@@ -275,6 +275,9 @@ pub struct PrListView {
     /// Every section, in the session's order; `active` is on screen.
     sections: Vec<Section>,
     active: usize,
+    /// The PR last chosen in each section, by its key: Tab and back
+    /// comes back to it (NEX-257).
+    picks: std::collections::HashMap<String, PrId>,
     /// `login@host` of the data on screen.
     account: Option<String>,
     host: String,
@@ -359,6 +362,7 @@ impl PrListView {
             prefs: Prefs::default(),
             popup: None,
             facets: facets::Picker::default(),
+            picks: std::collections::HashMap::new(),
             drafts_hidden: 0,
             now_ms: Cell::new(0),
             syncing: false,
@@ -400,6 +404,9 @@ impl PrListView {
     fn switch(&mut self, index: usize) -> Action {
         if index >= self.sections.len() || index == self.active {
             return Action::None;
+        }
+        if let (Some(pr), Some(view)) = (self.selected(), &self.view) {
+            self.picks.insert(view.key.clone(), pr.id.clone());
         }
         self.active = index;
         self.order = self.prefs.sort(&self.sections[index].key);
@@ -665,6 +672,7 @@ impl PrListView {
             self.prefs = Prefs::default();
             self.popup = None;
             self.facets = facets::Picker::default();
+            self.picks.clear();
             self.drafts_hidden = 0;
             self.blocked = None;
             self.syncing = false;
@@ -688,6 +696,12 @@ impl PrListView {
         let keep = self
             .selected()
             .map(|p| (p.id.clone(), p.pr_ref.to_string()));
+        // Another section on screen: the PR last chosen there, if it is
+        // still listed; no note when it is gone.
+        let picked = match &self.view {
+            Some(old) if old.key == view.key => None,
+            _ => self.picks.get(&view.key).cloned(),
+        };
         // What changed since the last read of this section (NEX-255):
         // nothing on a first load or another section.
         let changed = match &self.view {
@@ -716,7 +730,7 @@ impl PrListView {
             self.hold = Some(shown);
         }
         self.view = Some(view);
-        self.refilter(keep.as_ref().map(|(id, _)| id.clone()), false);
+        self.refilter(keep.as_ref().map(|(id, _)| id.clone()).or(picked), false);
         // A PR back in the list before the message was shown: it is no
         // longer true.
         if self

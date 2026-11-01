@@ -105,6 +105,19 @@ const KEYS: &[Entry] = &[
         short: "browser",
     },
     crate::keys::COPY,
+    // NEX-257: as every long view.
+    Entry {
+        keys: &[
+            Key::plain(KeyCode::PageDown),
+            Key::char(' '),
+            Key::plain(KeyCode::PageUp),
+        ],
+        hint: "pgdn/pgup",
+        label: "page",
+        priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "page",
+    },
 ];
 
 const MOVE: usize = 0;
@@ -113,6 +126,7 @@ const FOLD: usize = 2;
 const ENDS: usize = 3;
 const READ: usize = 4;
 const BROWSE: usize = 5;
+const PAGE: usize = 7;
 
 /// One row of the view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,6 +182,8 @@ pub struct CompareView {
     rows: Vec<Row>,
     sel: usize,
     top: Cell<usize>,
+    /// Rows on screen less one, from the last draw: a page.
+    page: Cell<usize>,
     message: Option<Message>,
 }
 
@@ -201,6 +217,7 @@ impl CompareView {
             rows: Vec::new(),
             sel: 0,
             top: Cell::new(0),
+            page: Cell::new(20),
             message: None,
         };
         v.place_threads();
@@ -737,6 +754,8 @@ impl Component for CompareView {
             (MOVE, _) => self.sel = (self.sel + 1).min(last),
             (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.sel = 0,
             (ENDS, _) => self.sel = last,
+            (PAGE, KeyCode::PageUp) => self.sel = self.sel.saturating_sub(self.page.get()),
+            (PAGE, _) => self.sel = (self.sel + self.page.get()).min(last),
             (ENTER, _) => match self.rows.get(self.sel) {
                 Some(Row::Base) => self.fold_base(!self.base_open),
                 Some(&Row::File(i) | &Row::BaseFile(i)) => return self.open_lines(i),
@@ -826,6 +845,7 @@ impl Component for CompareView {
             Layout::vertical([Constraint::Length(head_h), Constraint::Fill(1)]).areas(area);
         frame.render_widget(Paragraph::new(head), top);
         let height = usize::from(body.height);
+        self.page.set(height.saturating_sub(1).max(1));
         if height == 0 {
             return;
         }

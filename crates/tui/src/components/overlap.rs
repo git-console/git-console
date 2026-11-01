@@ -207,7 +207,9 @@ impl OverlapView {
                     .iter()
                     .position(|r| self.pr_at(*r).is_some_and(|p| p.id == id))
             })
-            .unwrap_or(0);
+            // A PR that is gone leaves the cursor in its place (NEX-257).
+            .unwrap_or(self.sel)
+            .min(self.items.len().saturating_sub(1));
     }
 
     fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
