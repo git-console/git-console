@@ -1277,6 +1277,15 @@ fn columns(total: u16, one_repo: bool) -> Columns {
 }
 
 impl Component for PrListView {
+    /// `@repo` from the palette (NEX-257): the filter becomes `query`,
+    /// shown as its chips; Esc clears it as any filter.
+    fn filter_to(&mut self, query: &str) -> Action {
+        let filter = self.filter.get_or_insert_with(FilterLine::new);
+        filter.set_text(query);
+        filter.stop_editing();
+        self.filter_step(filter_line::Step::Changed)
+    }
+
     fn name(&self) -> &'static str {
         "PR list"
     }

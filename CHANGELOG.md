@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The `:` palette finds PRs and repos (NEX-257): `#48` lists the PRs
+  among the 200 newest cached whose number starts with 48 and Enter
+  opens one; `@bil` filters the PR list with `repo:`; an empty line
+  also lists the PRs you opened last.
 - `:` is a command palette (NEX-257): a box near the top lists this
   view's actions with their keys, the views, the commands and recent
   lines. Type to narrow them; Enter runs the chosen action as if you

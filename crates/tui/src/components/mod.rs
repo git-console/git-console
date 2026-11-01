@@ -116,6 +116,12 @@ pub trait Component {
         &[]
     }
 
+    /// Show the rows `query` passes, as if typed after `/` (the
+    /// palette's `@repo`, NEX-257). Views without a filter ignore it.
+    fn filter_to(&mut self, _query: &str) -> Action {
+        Action::None
+    }
+
     /// Whether entry `index` does anything now (for example the section keys
     /// with one section). Unavailable entries fall through to global keys.
     fn available(&self, _index: usize) -> bool {

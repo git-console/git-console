@@ -59,6 +59,9 @@ pub enum BarEvent {
     Run(String),
     /// Close the bar and press this key: a palette action (NEX-257).
     Key(KeyEvent),
+    /// Close the bar and show the PR list filtered to this repo
+    /// (`@repo`, founder 2026-11-01).
+    Repo(String),
 }
 
 /// An action the palette offers (NEX-257): an entry of the top view's or
@@ -78,7 +81,15 @@ pub struct Action {
 pub struct Palette<'a> {
     pub view: &'a str,
     pub actions: &'a [Action],
+    /// Cached PRs as `owner/name#123` with their titles (host text), the
+    /// ones opened last first: `#123` and RECENT PRS.
+    pub prs: &'a [(String, String)],
+    /// Repos the cache knows: `@repo`.
+    pub repos: &'a [String],
 }
+
+/// PRs RECENT PRS lists on an empty line.
+const RECENT_PRS: usize = 5;
 
 /// Rows of the palette at most: more than a completion popup, as it
 /// lists every action (the mockup shows 14).
@@ -96,6 +107,10 @@ enum Row {
     Head(String),
     Act(usize, u8),
     Cand(usize, u8),
+    /// A cached PR (an index into `Palette::prs`): Enter opens it.
+    Pr(usize, u8),
+    /// A repo (an index into `Palette::repos`): Enter filters the list.
+    Repo(usize, u8),
 }
 
 /// The row ↑ or ↓ chose, by what it is, not where it is: rows come and
@@ -105,6 +120,8 @@ enum Row {
 enum Pick {
     Act(String, KeyEvent),
     Cand(String, bool),
+    Pr(String),
+    Repo(String),
 }
 
 pub struct CommandBar {
@@ -179,6 +196,36 @@ impl CommandBar {
             return (0..c.candidates.len()).map(|j| Row::Cand(j, 0)).collect();
         }
         let word = self.input.value().trim();
+        // `#123`: cached PRs whose number starts with the digits, from
+        // the cache only (no read from the host).
+        if let Some(digits) = word.strip_prefix('#') {
+            let prs: Vec<Row> = p
+                .prs
+                .iter()
+                .enumerate()
+                .filter(|(_, (r, _))| number(r).is_some_and(|n| n.starts_with(digits)))
+                .map(|(j, (r, _))| Row::Pr(j, u8::from(number(r) != Some(digits))))
+                .collect();
+            return headed("pull requests · from the cache", prs);
+        }
+        // `@repo`: repos whose name holds the word.
+        if let Some(name) = word.strip_prefix('@') {
+            let mut repos: Vec<(u8, usize)> = p
+                .repos
+                .iter()
+                .enumerate()
+                .filter_map(|(j, r)| {
+                    let short = r.rsplit('/').next().unwrap_or(r);
+                    keys::rank(short, name)
+                        .filter(|k| *k < 3)
+                        .or_else(|| r.to_lowercase().contains(&name.to_lowercase()).then_some(3))
+                        .map(|k| (k, j))
+                })
+                .collect();
+            repos.sort_unstable();
+            let repos = repos.into_iter().map(|(k, j)| Row::Repo(j, k)).collect();
+            return headed("repos · show their PRs in the list", repos);
+        }
         let mut acts: Vec<(u8, usize)> = p
             .actions
             .iter()
@@ -201,6 +248,13 @@ impl CommandBar {
         };
         section(format!("this view · {}", p.view.to_lowercase()), of(false));
         section("go to".into(), of(true));
+        // The PRs opened last, on an empty line (the round 2 mockup).
+        if word.is_empty() {
+            let recent = (0..p.prs.len().min(RECENT_PRS))
+                .map(|j| Row::Pr(j, 0))
+                .collect();
+            section("recent prs".into(), recent);
+        }
         // A command an action already offers (`activity`, `landed`) shows
         // once: as the action, with its key. Core lists the commands
         // that hold the word; their rank says how well.
@@ -233,6 +287,8 @@ impl CommandBar {
                 .candidates
                 .get(*j)
                 .map(|k| Pick::Cand(k.text.clone(), k.whole_line)),
+            Row::Pr(j, _) => p.prs.get(*j).map(|(r, _)| Pick::Pr(r.clone())),
+            Row::Repo(j, _) => p.repos.get(*j).map(|r| Pick::Repo(r.clone())),
             Row::Head(_) => None,
         }
     }
@@ -258,7 +314,7 @@ impl CommandBar {
             return Some((*i, true));
         }
         let rank = |r: &Row| match r {
-            Row::Act(_, k) | Row::Cand(_, k) => *k,
+            Row::Act(_, k) | Row::Cand(_, k) | Row::Pr(_, k) | Row::Repo(_, k) => *k,
             Row::Head(_) => u8::MAX,
         };
         picks
@@ -430,6 +486,19 @@ impl CommandBar {
                     && (moved || !runs_as_typed(self.input.value(), &c, ctx))
                 {
                     return BarEvent::Key(p.actions[a].key);
+                }
+                // A PR opens; a repo filters the list. What `#` or `@`
+                // asked for, so the marked row runs without ↑ or ↓.
+                match chosen.map(|(i, _)| &rows[i]) {
+                    Some(Row::Pr(j, _)) => {
+                        return BarEvent::Run(format!("pr show {}", p.prs[*j].0));
+                    }
+                    Some(Row::Repo(j, _)) => return BarEvent::Repo(p.repos[*j].clone()),
+                    // Nothing found: the note says so; never run `#…`.
+                    _ if self.at_root() && self.input.value().trim().starts_with(['#', '@']) => {
+                        return BarEvent::None;
+                    }
+                    _ => {}
                 }
                 if moved && self.accept(&c, &rows, p) {
                     return BarEvent::Run(self.input.value().to_owned());
@@ -604,6 +673,27 @@ impl CommandBar {
         space: usize,
         t: &Theme,
     ) -> (String, Vec<Line<'static>>) {
+        let word = self.input.value().trim();
+        // `#` or `@` that finds nothing says so, and where else to look.
+        if rows.is_empty() && space > 0 {
+            let note = if let Some(n) = word.strip_prefix('#') {
+                format!(
+                    " No PR #{n} among the {} newest cached · :pr show owner/repo#{n} reads it",
+                    p.prs.len()
+                )
+            } else if word.starts_with('@') {
+                " No repo in the cache holds that name".to_owned()
+            } else {
+                String::new()
+            };
+            if !note.is_empty() {
+                let lines = wrap(&clean(&note), room)
+                    .into_iter()
+                    .map(|l| Line::styled(format!(" {}", l.trim_start()), t.muted))
+                    .collect();
+                return ("esc closes".into(), lines);
+            }
+        }
         let shown = rows.len().min(PALETTE_ROWS).min(space);
         if shown == 0 {
             return (String::new(), Vec::new());
@@ -642,11 +732,31 @@ impl CommandBar {
             .map(|r| match r {
                 Row::Act(i, _) => width(&p.actions[*i].label),
                 Row::Cand(j, _) => width(&c.candidates[*j].text),
-                Row::Head(_) => 0,
+                // A PR's columns are its own; a repo is its name.
+                Row::Repo(j, _) => width(&p.repos[*j]),
+                Row::Pr(..) | Row::Head(_) => 0,
             })
             .max()
             .unwrap_or(0)
             .min(room / 2);
+        // PR rows: numbers line up; a repo name two owners share shows
+        // its owner too (review of #331).
+        let prs: Vec<&String> = rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::Pr(j, _) => Some(&p.prs[*j].0),
+                _ => None,
+            })
+            .collect();
+        let short = |r: &str| -> String {
+            let repo = r.rsplit_once('#').map_or(r, |(repo, _)| repo);
+            repo.rsplit('/').next().unwrap_or(repo).to_owned()
+        };
+        let num_w = prs
+            .iter()
+            .map(|r| number(r).map_or(0, str::len))
+            .max()
+            .unwrap_or(0);
         let lines = rows
             .iter()
             .enumerate()
@@ -679,6 +789,40 @@ impl CommandBar {
                         }
                         Line::from(spans)
                     }
+                    // `#4812  api-gateway  Fix token refresh race…`: the
+                    // typed digits matched, the repo muted, the title.
+                    Row::Pr(j, _) => {
+                        let (r, title) = &p.prs[*j];
+                        let (full, n) = r.rsplit_once('#').unwrap_or((r, ""));
+                        let typed = word.strip_prefix('#').unwrap_or("");
+                        let (hit, rest) = n.split_at(typed.len().min(n.len()));
+                        let name = short(r);
+                        let shared = prs.iter().filter(|o| short(o) == name).count() > 1;
+                        let repo = if shared { full.to_owned() } else { name };
+                        let rest = format!("{rest:<w$}", w = num_w - hit.len());
+                        let repo = fit(&repo, if shared { 24 } else { 16 }, t.icons.ellipsis);
+                        let used = 3 + 1 + num_w + 2 + width(&repo) + 2;
+                        Line::from(vec![
+                            Span::styled(format!(" {mark} "), t.accent),
+                            Span::styled("#", t.muted),
+                            Span::styled(hit.to_owned(), t.matched),
+                            Span::styled(rest.to_owned(), t.muted),
+                            Span::styled(format!("  {repo}  "), t.muted),
+                            Span::styled(
+                                fit(title, room.saturating_sub(used), t.icons.ellipsis)
+                                    .trim_end()
+                                    .to_owned(),
+                                t.title,
+                            ),
+                        ])
+                    }
+                    Row::Repo(j, _) => Line::from(vec![
+                        Span::styled(format!(" {mark} "), t.accent),
+                        Span::styled(
+                            fit(&p.repos[*j], room.saturating_sub(3), t.icons.ellipsis),
+                            t.title,
+                        ),
+                    ]),
                 };
                 if i == chosen {
                     line.style(t.selected)
@@ -687,11 +831,26 @@ impl CommandBar {
                 }
             })
             .collect();
-        let keys = "up/down choose · enter runs · tab completes · esc closes";
-        let title = if shown < rows.len() {
-            format!("{} of {} · {keys}", chosen_pick + 1, picks.len())
+        // What `#` and `@` look in, and how many they found there.
+        let title = if word.starts_with('#') {
+            format!(
+                "{} of the {} newest cached · enter opens · esc closes",
+                picks.len(),
+                p.prs.len()
+            )
+        } else if word.starts_with('@') {
+            format!(
+                "{} of {} repos · enter filters the list · esc closes",
+                picks.len(),
+                p.repos.len()
+            )
         } else {
-            keys.to_owned()
+            let keys = "up/down choose · enter runs · tab completes · esc closes";
+            if shown < rows.len() {
+                format!("{} of {} · {keys}", chosen_pick + 1, picks.len())
+            } else {
+                keys.to_owned()
+            }
         };
         (title, lines)
     }
@@ -730,6 +889,21 @@ impl Default for CommandBar {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The PR number of a ref `owner/name#123`.
+fn number(r: &str) -> Option<&str> {
+    r.rsplit_once('#').map(|(_, n)| n)
+}
+
+/// `rows` under one head; none at all when there are no rows.
+fn headed(head: &str, rows: Vec<Row>) -> Vec<Row> {
+    if rows.is_empty() {
+        return rows;
+    }
+    std::iter::once(Row::Head(head.into()))
+        .chain(rows)
+        .collect()
 }
 
 /// The typed line is a command of its own: Enter runs it, even where an
@@ -954,6 +1128,7 @@ mod tests {
         let p = |a| Palette {
             view: "PR",
             actions: a,
+            ..Palette::default()
         };
         let mut bar = CommandBar::new();
         bar.handle_key_in(key(KeyCode::Down), w.ctx(), p(&before));

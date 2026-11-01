@@ -2904,6 +2904,152 @@ fn bar_values() -> Update {
     }))
 }
 
+/// NEX-257 part 2: `#48` lists the cached PRs whose number starts with
+/// 48, from the values the session sent (no read); Enter opens the
+/// marked one. An empty line lists the PRs opened last.
+#[test]
+fn the_palette_finds_a_pr_by_number() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.app.update(&bar_values());
+    h.press(KeyCode::Char(':'));
+    // After this view's actions and go to: ↑ wraps there from the top.
+    let mut screen = h.screen(80, 30);
+    for _ in 0..12 {
+        if screen.contains("RECENT PRS") {
+            break;
+        }
+        h.press(KeyCode::Up);
+        screen = h.screen(80, 30);
+    }
+    assert!(screen.contains("RECENT PRS"), "{screen}");
+    let row = screen
+        .lines()
+        .find(|l| l.contains("#1204"))
+        .unwrap_or_default();
+    assert!(
+        row.contains("billing") && row.contains("Handle Stripe"),
+        "{screen}"
+    );
+    h.press(KeyCode::Esc);
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "#48");
+    let screen = h.screen(80, 24);
+    assert!(screen.contains("1 of the 2 newest cached"), "{screen}");
+    let row = screen
+        .lines()
+        .find(|l| l.contains("#4812"))
+        .unwrap_or_default();
+    assert!(
+        row.contains("› #4812") && row.contains("api-gateway") && row.contains("Fix token"),
+        "{screen}"
+    );
+    let boxed = screen.lines().filter(|l| l.contains('│'));
+    assert!(boxed.clone().all(|l| !l.contains("#1204")), "{screen}");
+    let _ = commands_of(&mut h);
+    h.press(KeyCode::Enter);
+    let target = ngt_core::grammar::PrTarget::Ref {
+        host: None,
+        full_name: "org/api-gateway".into(),
+        number: 4812,
+    };
+    assert!(
+        commands_of(&mut h).contains(&Command::Find(target)),
+        "Enter opens the PR"
+    );
+}
+
+/// Review of #331: `#` that finds nothing says so and runs nothing; a
+/// repo name two owners share shows its owner; a PR just opened leads
+/// RECENT PRS; another account's PRs never show.
+#[test]
+fn the_palette_is_truthful_about_cached_prs() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.app.update(&Update::Values(std::sync::Arc::new(
+        ngt_core::complete::Values {
+            prs: vec![
+                ("org/api-gateway#48".into(), "Ours".into()),
+                ("fork/api-gateway#48".into(), "Theirs".into()),
+            ],
+            ..Default::default()
+        },
+    )));
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "#999");
+    let screen = h.screen(100, 24);
+    assert!(
+        screen.contains("No PR #999 among the 2 newest cached"),
+        "{screen}"
+    );
+    let _ = commands_of(&mut h);
+    h.press(KeyCode::Enter);
+    assert!(h.app.bar_open(), "Enter runs nothing");
+    assert!(commands_of(&mut h).is_empty());
+    let screen = h.screen(100, 24);
+    assert!(
+        screen.contains("No PR #999"),
+        "no error in its place: {screen}"
+    );
+    for _ in 0..3 {
+        h.press(KeyCode::Backspace);
+    }
+    let screen = h.screen(100, 24);
+    assert!(
+        screen.contains("org/api-gateway") && screen.contains("fork/api-gateway"),
+        "{screen}"
+    );
+    h.press(KeyCode::Esc);
+
+    // A PR opened now leads RECENT PRS at once.
+    h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "#");
+    let first = h
+        .screen(100, 24)
+        .lines()
+        .find(|l| l.contains("› #"))
+        .unwrap_or_default()
+        .to_owned();
+    assert!(first.contains("#4812"), "{first}");
+    h.press(KeyCode::Esc);
+
+    // Another account: its palette has none of these.
+    h.app.update(&Update::Account {
+        label: "other@github.com".into(),
+        previous: None,
+    });
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "#");
+    let screen = h.screen(100, 24);
+    assert!(
+        !screen.contains("Ours") && !screen.contains("#4812"),
+        "{screen}"
+    );
+}
+
+/// NEX-257 part 2 (founder, 2026-11-01): `@bil` lists the repos that
+/// hold the word; Enter shows the PR list filtered to the one marked.
+#[test]
+fn the_palette_filters_the_list_to_a_repo() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.app.update(&bar_values());
+    h.press(KeyCode::Enter);
+    let _ = h.screen(80, 24);
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "@bil");
+    let screen = h.screen(80, 24);
+    assert!(screen.contains("› org/billing"), "{screen}");
+    let boxed = screen.lines().filter(|l| l.contains('│'));
+    assert!(
+        boxed.clone().all(|l| !l.contains("org/api-gateway")),
+        "{screen}"
+    );
+    h.press(KeyCode::Enter);
+    let screen = h.screen(120, 24);
+    assert!(screen.contains("repo:org/billing"), "{screen}");
+    assert!(screen.contains("#1204"), "{screen}");
+    assert!(!screen.contains("#4812"), "only the repo's PRs: {screen}");
+}
+
 /// NEX-159: `:pr show ` names `<PR>`, then offers the selected row's PR
 /// with its title, then the session's PRs.
 fn bar_values_popup(icons: IconSet) -> Harness {

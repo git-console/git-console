@@ -117,8 +117,20 @@ is the line, the list is under it. While the line holds no more than a
 first word, the list is the palette: THIS VIEW (the actions of the view
 on top, each with its key at the right), GO TO (the global keys:
 activity, landed, back, forward, last view, the header, all keys,
-quit), COMMANDS (the grammar's words, each with its help) and RECENT
-LINES (the 5 newest history lines). Only actions that work now are
+quit), RECENT PRS (on an empty line: the 5 PRs you opened last, then
+the newest updated; a PR you open goes first at once), COMMANDS (the
+grammar's words, each with its help) and RECENT LINES (the 5 newest
+history lines). `#48` looks among the PRs the session sends for
+completion (the 200 opened or updated last, of the account on screen;
+no read from the host) and lists those whose number starts with 48,
+with how many of them match (`1 of the 200 newest cached`); Enter
+opens the marked one, as `pr show`. A repo name two owners share shows
+its owner. When nothing matches, the box says so and Enter runs
+nothing; `:pr show owner/repo#48` reads any PR. `@bil` lists the repos
+whose name holds `bil`; Enter shows the PR list with the filter
+`repo:org/billing` (founder, 2026-11-01), which Esc clears. Like every
+`repo:` term, it also passes repos whose name holds that text
+(`org/billing-api`). Only actions that work now are
 listed; keys that only move or scroll are not. A key for two directions
 is two actions (`n` next red, `N` previous red). A typed word ranks the
 actions and commands by name (the same name, its start, the start of

@@ -1170,9 +1170,12 @@ impl App {
             values: &self.values,
             chosen: chosen.as_ref().map(|(r, t)| (r.as_str(), t.as_str())),
         };
+        let values = std::sync::Arc::clone(&self.values);
         let palette = Palette {
             view,
             actions: &actions,
+            prs: &values.prs,
+            repos: &values.repos,
         };
         match bar.handle_key_in(key, ctx, palette) {
             BarEvent::None => {}
@@ -1182,6 +1185,13 @@ impl App {
             BarEvent::Key(key) => {
                 self.bar = None;
                 self.handle_key(key);
+            }
+            // `@repo` (founder, 2026-11-01): the list, filtered to it.
+            BarEvent::Repo(repo) => {
+                self.bar = None;
+                self.close_to_root();
+                let action = self.stack[0].filter_to(&format!("repo:{repo}"));
+                self.handle_action(action);
             }
         }
     }
@@ -2278,8 +2288,9 @@ impl App {
                 self.drafts.clear();
                 self.bar_write = None;
                 // The bar, the help and the copy menu belong to the old
-                // account's views.
+                // account's views; so do its PRs and repos in the palette.
                 self.bar = None;
+                self.values = std::sync::Arc::default();
                 self.help = None;
                 self.copy = None;
                 if let Some(picker) = self.theme_picker.take() {
@@ -2316,6 +2327,17 @@ impl App {
             && let Some(cmd) = self.top().on_next_changed()
         {
             self.send(cmd);
+        }
+        // The palette's RECENT PRS: a PR just opened goes first at once
+        // (the session's values follow at its next read).
+        if let Update::Pr(view) = event {
+            let s = &view.summary;
+            let r = format!("{}#{}", s.pr_ref.full_name, s.pr_ref.number);
+            if self.values.prs.first().is_none_or(|(x, _)| *x != r) {
+                let values = std::sync::Arc::make_mut(&mut self.values);
+                values.prs.retain(|(x, _)| *x != r);
+                values.prs.insert(0, (r, s.title.clone()));
+            }
         }
         match event {
             Update::Pr(view)
@@ -2633,6 +2655,8 @@ impl App {
             let palette = Palette {
                 view: self.top().name(),
                 actions: &actions,
+                prs: &self.values.prs,
+                repos: &self.values.repos,
             };
             bar.render_in(frame, body, &self.theme, ctx, palette);
         }
