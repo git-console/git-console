@@ -222,11 +222,25 @@ Palettes are MIT; their notices ship with ngt.
 | Data gets old or a sync fails | the age label turns warn, then alert with the reason; no motion |
 | Navigation, popups, tabs, scrolling | no animation |
 
+- Built (NEX-255, part 1) in the PR list: the static mark is `✦`
+  (ascii `*`; `●` is East Asian Ambiguous) in the cursor cell, until the
+  row is selected; the tint and fade below; the "N updated" chip; the
+  motion setting. A tint starts at the first frame that draws the row,
+  so a change that arrives while the user looks elsewhere still fades
+  in front of them. The selected row is tinted over its selection
+  tone. A change counts only between two reads of stored data (never on
+  a first load, never from a fact not read before); a healthy change
+  changes only the glyph. Own code in `fx.rs`, not tachyonfx (evaluated at
+  the founder's request, 2026-11-01): a tint is a pure function of the time since
+  the change, so a late frame, a scrolled row and the test clock agree,
+  and the view knows the selection and where a row moved; the planned
+  effects are all colour over time on known cells.
 - A fade has 8 eased steps and draws about 8 frames. A frame timer runs
   only while an effect runs. The last step is the row's normal style.
 - Rows do not re-sort under the user while marks are pending.
-- Effects run only with 24-bit colour and a known background. With 256
-  colours: a static tint for the same time, then off.
+- Effects run only with 24-bit colour and the terminal's own colours
+  (OSC 10 and 11). Without them only the marks show: a tint needs both
+  colours as RGB and is never guessed.
 - Reduced motion: the tint stays for 2.5 s with no fade; marks stay.
 - No looping animation while the data is healthy. No blink, no shake.
 - Effects come through one module, `crates/tui/src/fx.rs` (NEX-255).

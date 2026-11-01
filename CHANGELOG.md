@@ -7,6 +7,11 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The PR list shows what a sync changed (NEX-255). A changed row gets a
+  `✦` mark until you select it, and a tint that fades: red for CI turned
+  red, changes requested or a new conflict; the accent for a new push,
+  comment or row. `[ui] motion = "full" | "reduced" | "none"` sets how
+  it moves. More than 8 changes at once give a chip instead of tints.
 - Landed's quick filters (NEX-262): tabs All, Red, Reverts, Direct and
   Bots above the rows, each with its count; Tab and `1`-`5` switch, and
   the `/` filter applies on top.

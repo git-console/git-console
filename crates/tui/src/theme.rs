@@ -69,6 +69,8 @@ pub struct Icons {
     pub wrapped: &'static str,
     /// Beside a line of code with characters that do not show (NEX-242).
     pub hidden: &'static str,
+    /// A row a sync changed, until it is selected (NEX-255).
+    pub mark: &'static str,
     /// A bar per hour (NEX-262), from none (a space) to the most. The
     /// unicode blocks are East Asian Ambiguous: the one exception to
     /// NEX-55, chosen by the founder (ADR 0005).
@@ -105,6 +107,7 @@ impl Icons {
             unfolded: "▾",
             wrapped: "↪",
             hidden: "◌",
+            mark: "✦",
             bars: &[" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"],
             not_read: "⋅",
         };
@@ -142,6 +145,7 @@ impl Icons {
                 unfolded: "v",
                 wrapped: ">",
                 hidden: "%",
+                mark: "*",
                 bars: &[" ", ".", ":", "-", "=", "+", "*", "#"],
                 not_read: "?",
             },
@@ -180,6 +184,28 @@ pub struct Tints {
 /// `0xRRGGBB` as a 24-bit colour.
 const fn rgb(v: u32) -> Color {
     Color::Rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+}
+
+/// A colour's RGB: its own, or the xterm default of a named one. The
+/// terminal's palette can differ; a tint is a low share over the
+/// background, so near enough (NEX-255).
+fn rgb_of(c: Color) -> Option<[u8; 3]> {
+    Some(match c {
+        Color::Rgb(r, g, b) => [r, g, b],
+        Color::Red => [205, 0, 0],
+        Color::Green => [0, 205, 0],
+        Color::Yellow => [205, 205, 0],
+        Color::Blue => [0, 0, 238],
+        Color::Magenta => [205, 0, 205],
+        Color::Cyan => [0, 205, 205],
+        Color::LightRed => [255, 85, 85],
+        Color::LightGreen => [85, 255, 85],
+        Color::LightYellow => [255, 255, 85],
+        Color::LightBlue => [92, 92, 255],
+        Color::LightMagenta => [255, 85, 255],
+        Color::LightCyan => [85, 255, 255],
+        _ => return None,
+    })
 }
 
 /// `a` over `b` at `alpha` (0: `b`, 1: `a`), per sRGB channel.
@@ -288,6 +314,8 @@ pub struct Theme {
     /// Diff syntax colour is on (NEX-72): not with `NO_COLOR`, not in the
     /// ascii set.
     pub syntax: bool,
+    /// `[ui] motion` (NEX-255): whether a changed row's tint fades.
+    pub motion: ngt_core::config::Motion,
     /// The facts every role comes from (`apply`); private, so a role
     /// never goes stale. The terminal's background (NEX-61): from
     /// `[ui] background`, or from the terminal's answer once the probe is
@@ -343,6 +371,7 @@ impl Theme {
             removed: Style::new(),
             hunk: Style::new(),
             syntax: color && set != IconSet::Ascii,
+            motion: ngt_core::config::Motion::default(),
             background: None,
             colours: None,
             truecolor: false,
@@ -351,6 +380,12 @@ impl Theme {
         };
         theme.apply();
         theme
+    }
+
+    /// `[ui] motion` (NEX-255).
+    pub fn motion(mut self, motion: ngt_core::config::Motion) -> Self {
+        self.motion = motion;
+        self
     }
 
     /// The terminal draws 24-bit colour (NEX-61). Not with `NO_COLOR`.
@@ -399,6 +434,20 @@ impl Theme {
     /// The tones come from the terminal's colours (the full tier).
     pub fn toned(&self) -> bool {
         self.tones().is_some()
+    }
+
+    /// `hue`'s colour over `under` (a row's background: `None` is the
+    /// terminal's own) at `alpha`, for a change tint (NEX-255). Only in
+    /// the full tier: a tint needs both colours as RGB, never a guess.
+    pub fn tint(&self, hue: Style, under: Option<Color>, alpha: f64) -> Option<Color> {
+        self.tones()?;
+        let bg = match under {
+            Some(Color::Rgb(r, g, b)) => [r, g, b],
+            None | Some(Color::Reset) => self.colours?.bg,
+            Some(_) => return None,
+        };
+        let [r, g, b] = blend(rgb_of(hue.fg?)?, bg, alpha);
+        Some(Color::Rgb(r, g, b))
     }
 
     /// Every role from the facts: colour, 24-bit colour, the palette and
@@ -1148,6 +1197,7 @@ mod tests {
                 i.unfolded,
                 i.hidden,
                 i.not_read,
+                i.mark,
             ] {
                 assert!(!g.chars().any(ambiguous), "{set:?} {g:?}");
             }

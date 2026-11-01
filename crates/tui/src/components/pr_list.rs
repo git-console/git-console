@@ -263,6 +263,9 @@ enum Popup {
 /// The sort popup's title: its keys.
 const SORT_TITLE: &str = "sort · j/k move · enter sorts · esc/q close";
 
+/// At most this many rows changed by one sync get a tint (doc 39 §10).
+const TINTS_AT_MOST: usize = 8;
+
 /// Rows below the selected one that prefetch reads (NEX-94).
 const PREFETCH_BELOW: usize = 5;
 /// Rows at the top of the list that prefetch reads.
@@ -314,6 +317,14 @@ pub struct PrListView {
     viewport: Cell<Viewport>,
     /// The PRs last asked to prefetch (NEX-94).
     prefetch_sent: Vec<PrId>,
+    /// Rows a sync changed (NEX-255): marked until selected.
+    marks: std::collections::HashSet<PrId>,
+    /// Their tints: why, and when the fade started (the first frame that
+    /// drew the row; `None`: not drawn yet).
+    tints: std::collections::HashMap<PrId, (ngt_core::changes::Change, Cell<Option<i64>>)>,
+    /// The last sync changed more rows than `TINTS_AT_MOST`: no tints; a
+    /// chip counts the marks.
+    burst: bool,
     /// The selected PR's preview (NEX-254).
     preview: super::preview::Preview,
     /// `p` hid the preview; saved per account by the session.
@@ -354,6 +365,9 @@ impl PrListView {
             cursor: ListCursor::new(0),
             viewport: Cell::new(Viewport::default()),
             prefetch_sent: Vec::new(),
+            marks: Default::default(),
+            tints: Default::default(),
+            burst: false,
             preview: super::preview::Preview::default(),
             hide_preview: false,
             size: Cell::new((0, 0)),
@@ -661,6 +675,27 @@ impl PrListView {
         let keep = self
             .selected()
             .map(|p| (p.id.clone(), p.pr_ref.to_string()));
+        // What changed since the last read of this section (NEX-255):
+        // nothing on a first load or another section.
+        let changed = match &self.view {
+            Some(old) if old.key == view.key => {
+                ngt_core::changes::of(&old.prs, &view.prs, self.now_ms.get())
+            }
+            _ => Vec::new(),
+        };
+        // Marks and tints of rows that left the list go too.
+        let listed: std::collections::HashSet<&PrId> = view.prs.iter().map(|p| &p.id).collect();
+        self.marks.retain(|id| listed.contains(id));
+        self.tints.retain(|id, _| listed.contains(id));
+        // More than a handful at once: no tints, a chip (doc 39 §10).
+        let tinted = changed.len() <= TINTS_AT_MOST;
+        self.burst = !tinted || (self.burst && !self.marks.is_empty());
+        for (id, change) in changed {
+            if tinted {
+                self.tints.insert(id.clone(), (change, Cell::new(None)));
+            }
+            self.marks.insert(id);
+        }
         self.view = Some(view);
         self.refilter(keep.as_ref().map(|(id, _)| id.clone()), false);
         // A PR back in the list before the message was shown: it is no
@@ -677,6 +712,49 @@ impl PrListView {
         {
             let said = Message::info(format!("{} is no longer in this list", clean(&name)));
             self.left = Some((id, said));
+        }
+        self.seen();
+    }
+
+    /// `line` with its change tint now (NEX-255). The fade starts at the
+    /// first frame that draws the row, so a change that arrives while the
+    /// user looks elsewhere still fades in front of them.
+    fn tinted(
+        &self,
+        line: Line<'static>,
+        pr: &PrSummary,
+        selected: bool,
+        ctx: &Ctx<'_>,
+    ) -> Line<'static> {
+        let Some((change, since)) = self.tints.get(&pr.id) else {
+            return line;
+        };
+        let start = since.get().unwrap_or_else(|| {
+            since.set(Some(ctx.now_ms));
+            ctx.now_ms
+        });
+        let under = if selected {
+            ctx.theme.selected.bg
+        } else {
+            None
+        };
+        match crate::fx::tint(*change, start, ctx.now_ms, under, ctx.theme).colour {
+            Some(colour) => {
+                let style = line.style.bg(colour);
+                line.style(style)
+            }
+            None => line,
+        }
+    }
+
+    /// The selected row is seen: its mark goes; its tint fades on
+    /// (NEX-255).
+    fn seen(&mut self) {
+        if let Some(id) = self.selected().map(|p| p.id.clone()) {
+            self.marks.remove(&id);
+        }
+        if self.marks.is_empty() {
+            self.burst = false;
         }
     }
 
@@ -722,6 +800,13 @@ impl PrListView {
         let mut spans = self.tabs(ctx, &count, count_style, false);
         let mut filter: Vec<Span<'static>> = self.filter_spans(ctx);
         filter.extend(self.drafts_span(ctx));
+        // NEX-255: a sync changed too many rows to tint them.
+        if self.burst && !self.marks.is_empty() {
+            filter.push(Span::styled(
+                format!("{} {} updated ", t.icons.mark, self.marks.len()),
+                t.new,
+            ));
+        }
         spans.extend(filter.clone());
         // How fresh the list is: the app's header (NEX-157). The order is
         // the one on screen (NEX-159).
@@ -1216,6 +1301,16 @@ impl Component for PrListView {
 
     /// The selected PR from the cache, when the preview shows and it is
     /// not read yet for this row (NEX-254).
+    /// The next step of a tint that runs (NEX-255).
+    fn next_frame_ms(&self, now_ms: i64, t: &crate::theme::Theme) -> Option<i64> {
+        self.tints
+            .iter()
+            .filter_map(|(_, (change, since))| {
+                crate::fx::tint(*change, since.get()?, now_ms, None, t).next_ms
+            })
+            .min()
+    }
+
     fn wants_preview(&mut self) -> Option<Command> {
         if !self.preview_on() {
             return None;
@@ -1409,6 +1504,7 @@ impl Component for PrListView {
             }
             _ => return Action::None,
         }
+        self.seen();
         Action::Consumed
     }
 
@@ -1662,16 +1758,24 @@ impl Component for PrListView {
             .map(|(pos, pr)| {
                 let me = self.account.as_deref().and_then(|a| a.split('@').next());
                 let mut line = row(pr, &c, ctx, &marks, me, synced);
-                if Some(pos) == self.cursor.selected() {
+                let selected = Some(pos) == self.cursor.selected();
+                let line = if selected {
                     ctx.select_row(rows, pos - view.range().start);
                     // The cursor in the first cell (NEX-254).
                     if let Some(first) = line.spans.first_mut() {
                         *first = Span::styled(t.icons.cursor, t.accent);
                     }
                     line.style(t.selected)
+                } else if self.marks.contains(&pr.id) {
+                    // Changed by a sync, not seen yet (NEX-255).
+                    if let Some(first) = line.spans.first_mut() {
+                        *first = Span::styled(t.icons.mark, t.new);
+                    }
+                    line
                 } else {
                     line
-                }
+                };
+                self.tinted(line, pr, selected, ctx)
             })
             .collect();
         frame.render_widget(Paragraph::new(lines), rows);

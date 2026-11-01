@@ -167,6 +167,12 @@ pub trait Component {
         None
     }
 
+    /// When the view next needs a frame for motion (NEX-255): a tint's
+    /// next step. `None`: nothing moves, and no timer runs.
+    fn next_frame_ms(&self, _now_ms: i64, _theme: &crate::theme::Theme) -> Option<i64> {
+        None
+    }
+
     /// The cache read the view's preview needs now (NEX-254), when it
     /// changed since the last time. The app asks after each frame, so a
     /// burst of keys sends one read.

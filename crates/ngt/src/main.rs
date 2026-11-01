@@ -263,6 +263,7 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
                     mouse: loaded.config.ui.mouse.unwrap_or(true),
                     read_only,
                     background: loaded.config.ui.background,
+                    motion: loaded.config.ui.motion,
                 },
                 loaded.sections.clone(),
                 loaded.config.aliases.clone(),

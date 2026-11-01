@@ -8,6 +8,7 @@ pub mod accounts;
 pub mod agent;
 pub mod alert;
 pub mod cache;
+pub mod changes;
 pub mod checks;
 pub mod child;
 pub mod ci;

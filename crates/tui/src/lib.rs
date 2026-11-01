@@ -10,6 +10,7 @@ pub mod app;
 pub mod components;
 pub mod event;
 pub mod format;
+pub mod fx;
 pub mod keys;
 pub mod terminal;
 pub mod theme;
@@ -76,6 +77,8 @@ pub struct Options {
     pub read_only: bool,
     /// `[ui] background` (NEX-61): `auto` asks the terminal.
     pub background: Background,
+    /// `[ui] motion` (NEX-255).
+    pub motion: ngt_core::config::Motion,
 }
 
 /// Run the TUI until the user quits or a signal asks us to stop.
@@ -100,6 +103,7 @@ pub async fn run(
         mouse,
         read_only,
         background,
+        motion,
     } = options;
     let (updates_tx, updates_rx) = mpsc::channel(WORKER_QUEUE);
     let (commands_tx, commands_rx) = mpsc::channel(COMMAND_QUEUE);
@@ -107,7 +111,8 @@ pub async fn run(
     let mut app = App::new(
         Theme::new(icons, color)
             .palette(palette)
-            .truecolor(terminal::truecolor(env)),
+            .truecolor(terminal::truecolor(env))
+            .motion(motion),
         sections,
         commands_tx,
     );
@@ -377,6 +382,13 @@ async fn main_loop(
                 // whether or not anything else draws (NEX-145).
                 if app.resend() {
                     events.request_frame_within(RESEND_EVERY);
+                }
+                // A tint's next step (NEX-255): frames only while one runs.
+                if let Some(at) = app.next_frame_ms() {
+                    let left = at - ngt_core::time::now_ms();
+                    events.request_frame_within(std::time::Duration::from_millis(
+                        u64::try_from(left).unwrap_or(0),
+                    ));
                 }
                 // The message goes after its time: one frame then, no
                 // redraw before (NEX-157).

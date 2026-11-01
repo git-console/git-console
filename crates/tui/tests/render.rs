@@ -16926,3 +16926,130 @@ mod preview {
         );
     }
 }
+
+/// NEX-255: change marks and fades in the PR list.
+mod change_marks {
+    use super::*;
+    use ngt_tui::theme::{Background, Colours};
+    use ratatui::buffer::Buffer;
+
+    fn toned() -> Theme {
+        Theme::new(IconSet::Unicode, true)
+            .truecolor(true)
+            .with_background(
+                Some(Background::Dark),
+                Some(Colours {
+                    fg: [0xdc; 3],
+                    bg: [0x15, 0x19, 0x1f],
+                }),
+            )
+    }
+
+    /// The queue after a sync: #4807's CI turned red (an escalation),
+    /// #311 got a push (an update).
+    fn synced_again() -> SectionView {
+        let mut v = normal();
+        let red = v.prs.iter_mut().find(|p| p.id.number == 4807).unwrap();
+        red.details.as_mut().unwrap().ci_state = Some(CiState::Failure);
+        let pushed = v.prs.iter_mut().find(|p| p.id.number == 311).unwrap();
+        pushed.details.as_mut().unwrap().head_sha = Some("def".into());
+        v
+    }
+
+    fn row(buf: &Buffer, text: &str) -> u16 {
+        (0..buf.area.height)
+            .find(|&y| {
+                (0..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+                    .contains(text)
+            })
+            .unwrap_or_else(|| panic!("no row with {text}"))
+    }
+
+    fn draw(h: &Harness) -> Buffer {
+        h.drawn(120, 24).buffer().clone()
+    }
+
+    #[test]
+    fn a_sync_marks_and_tints_changed_rows_then_fades_to_normal() {
+        let mut h = Harness::themed(toned()).with(normal());
+        // A first load marks nothing and needs no frame.
+        let first = draw(&h);
+        let y = row(&first, "#4807");
+        assert_eq!(first[(0, y)].symbol(), " ");
+        let normal_bg = first[(10, y)].bg;
+        assert_eq!(h.app.next_frame_ms(), None, "no timer when nothing moves");
+
+        h.app.update(&Update::Section(synced_again()));
+        let buf = draw(&h);
+        let (red, push) = (row(&buf, "#4807"), row(&buf, "#311"));
+        assert_eq!(buf[(0, red)].symbol(), "✦");
+        assert_eq!(buf[(0, push)].symbol(), "✦");
+        let (red_bg, push_bg) = (buf[(10, red)].bg, buf[(10, push)].bg);
+        assert!(red_bg != normal_bg && push_bg != normal_bg && red_bg != push_bg);
+        // An unchanged row has neither.
+        let calm = row(&buf, "#1204");
+        assert_eq!(
+            (buf[(0, calm)].symbol(), buf[(10, calm)].bg),
+            (" ", normal_bg)
+        );
+        assert_eq!(
+            h.app.next_frame_ms(),
+            Some(NOW + ngt_tui::fx::UPDATE_HOLD_MS),
+            "the update's hold ends first"
+        );
+
+        // Past both fades: the rows have their own style again, the
+        // marks stay until seen, and no frame is due.
+        h.app
+            .set_now(NOW + ngt_tui::fx::ESCALATION_HOLD_MS + ngt_tui::fx::FADE_MS);
+        let after = draw(&h);
+        assert_eq!(after[(10, row(&after, "#4807"))].bg, normal_bg);
+        assert_eq!(after[(10, row(&after, "#311"))].bg, normal_bg);
+        assert_eq!(after[(0, row(&after, "#4807"))].symbol(), "✦");
+        assert_eq!(h.app.next_frame_ms(), None);
+
+        // Selecting the row clears its mark.
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        let seen = draw(&h);
+        assert!(seen[(0, row(&seen, "#4807"))].symbol() != "✦");
+        h.press(KeyCode::Char('k'));
+        let left = draw(&h);
+        assert_eq!(
+            left[(0, row(&left, "#4807"))].symbol(),
+            " ",
+            "seen stays seen"
+        );
+    }
+
+    /// More than 8 changed rows: no tints, a chip that counts the marks;
+    /// another section's first read marks nothing.
+    #[test]
+    fn many_changes_give_a_chip_and_no_tints() {
+        let mut many = normal();
+        many.prs = (0..12)
+            .map(|i| {
+                pr(
+                    "org/app",
+                    100 + i,
+                    "A change",
+                    Some("lena"),
+                    MIN,
+                    Some((None, None)),
+                )
+            })
+            .collect();
+        let mut h = Harness::themed(toned()).with(many.clone());
+        draw(&h);
+        for p in &mut many.prs {
+            p.comments_count += 1;
+        }
+        h.app.update(&Update::Section(many));
+        let buf = draw(&h);
+        let title: String = (0..120).map(|x| buf[(x, 1)].symbol()).collect();
+        assert!(title.contains("✦ 11 updated"), "{title}");
+        assert_eq!(h.app.next_frame_ms(), None, "no tints, no timer");
+    }
+}

@@ -28,6 +28,7 @@ prints the path.
 | `palette` | `"default"`, `"colorblind"` | `"default"` |
 | `cursor` | `"hidden"`, `"selection"` | `"hidden"` |
 | `background` | `"auto"`, `"dark"`, `"light"` | `"auto"` |
+| `motion` | `"full"`, `"reduced"`, `"none"` | `"full"` |
 
 The `unicode` set avoids glyphs that CJK terminals draw two cells wide
 (NEX-55); only the box-drawing borders are left. If your terminal draws
@@ -55,6 +56,17 @@ colour, GitHub's darker green and yellow, as ANSI green and yellow are
 hard to read on white (NEX-252). Each state also has its own glyph, and
 diff lines have `+` and `-`, so no state depends on colour alone.
 `NO_COLOR` turns colour off (NEX-85); alerts are then bold.
+
+`motion` (NEX-255) says how a row that a sync changed shows it. Every
+mode marks the row with `✦` (ascii `*`) until you select it. With
+`"full"`, the row also gets a tint (alert for CI turned red, changes
+requested or a new conflict; the accent for a new push, comment or row)
+that holds for 2 s or 1.5 s and fades in 8 steps over 1 s. `"reduced"`
+keeps the tint, still, for 2.5 s. `"none"` shows no tint. Tints need
+24-bit colour and the terminal's own colours (OSC 10 and 11); without
+them, only the marks show. When a sync changes more than 8 rows at
+once, no row is tinted and a chip says how many changed. Nothing else
+moves: navigation, popups and tabs never animate.
 
 `cursor = "selection"` puts the terminal's cursor at the start of the
 selected row, so a screen reader or a magnifier follows the selection.

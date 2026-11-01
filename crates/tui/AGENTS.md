@@ -131,6 +131,15 @@ actionable.
   the `│` (the pane's text beside the row changes when the row moves).
   The view learns the terminal size only at its first frame: draw once
   before `p` in a test.
+- Motion (NEX-255) is `fx.rs`: a tint is a pure function of the time
+  since the change (`fx::tint`), so tests move the clock with
+  `App::set_now` and read cell colours; there is no animation state. A
+  view that animates returns its next step from
+  `Component::next_frame_ms`; the run loop asks for a frame then and
+  for none when it returns `None`. Changes come from
+  `ngt_core::changes::of` between two reads of one section. Tints need
+  the full colour tier (`Theme::tint`); tests use `with_background`
+  with both colours.
 - Tests: at 24 rows the keys are in the last line; from 120x35 the large
   header moves the view down by `LARGE_ROWS` (8). A test that reads a
   view's rows by index draws below 35 rows (200x34).

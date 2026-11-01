@@ -3248,3 +3248,41 @@ fn the_preview_of_a_long_pr_repaints_within_budget() {
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
+
+/// NEX-255: a full list while 8 changed rows fade, in the full colour
+/// tier: each frame of the fade, with keys between, stays within the
+/// budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_list_with_fading_rows_repaints_within_budget() {
+    use ngt_core::session::LIST_LIMIT;
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.set_background(
+        Some(ngt_tui::theme::Background::Dark),
+        Some(ngt_tui::theme::Colours {
+            fg: [0xdc; 3],
+            bg: [0x15, 0x19, 0x1f],
+        }),
+    );
+    let mut prs: Vec<_> = (0..LIST_LIMIT as u64).map(queue::pr).collect();
+    for p in prs.iter_mut().take(8) {
+        p.comments_count += 1;
+    }
+    app.update(&queue::review_queue(prs));
+    let mut moved = false;
+    let keys = [KeyCode::Char('j'), KeyCode::Char('k')];
+    let mut times = Vec::new();
+    // Every 100 ms through hold and fade, and past it.
+    for i in 0..40 {
+        app.set_now(queue::NOW + i * 100);
+        let start = Instant::now();
+        app.handle_key(KeyEvent::from(keys[i as usize % 2]));
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        times.push(start.elapsed());
+        moved |= app.next_frame_ms().is_some();
+    }
+    assert!(moved, "the rows faded");
+    assert_eq!(app.next_frame_ms(), None, "the fades are done");
+    within_budget("fading rows", times);
+}

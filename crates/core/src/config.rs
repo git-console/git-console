@@ -101,6 +101,8 @@ pub struct UiConfig {
     pub cursor: Cursor,
     /// Whether the terminal's background is dark or light (NEX-61).
     pub background: Background,
+    /// How much moves on screen (NEX-255).
+    pub motion: Motion,
 }
 
 /// Whether the TUI may use the kitty keyboard protocol (NEX-78). The
@@ -203,6 +205,18 @@ pub enum Background {
     Auto,
     Dark,
     Light,
+}
+
+/// `[ui] motion` (NEX-255), as Textual's: `full` fades a changed row's
+/// tint; `reduced` shows the tint, still, for a moment; `none` shows no
+/// tint. The change marks stay in every mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Motion {
+    #[default]
+    Full,
+    Reduced,
+    None,
 }
 
 /// A loaded config plus the unknown keys we skipped.
@@ -438,6 +452,18 @@ mod tests {
         let loaded = parse("[ui]\nicons = \"ascii\"\ncolour = \"red\"\n[future]\nx = 1\n").unwrap();
         assert_eq!(loaded.config.ui.icons, IconSet::Ascii);
         assert_eq!(loaded.unknown_keys, vec!["future", "ui.colour"]);
+    }
+
+    /// NEX-255: motion is full by default; `reduced` and `none` parse;
+    /// another word is an error.
+    #[test]
+    fn motion_parses() {
+        assert_eq!(parse("").unwrap().config.ui.motion, Motion::Full);
+        for (word, motion) in [("reduced", Motion::Reduced), ("none", Motion::None)] {
+            let text = format!("[ui]\nmotion = \"{word}\"\n");
+            assert_eq!(parse(&text).unwrap().config.ui.motion, motion);
+        }
+        assert!(parse("[ui]\nmotion = \"wild\"\n").is_err());
     }
 
     /// NEX-85: the palette and the cursor; both off by default.

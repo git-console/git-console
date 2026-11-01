@@ -602,6 +602,12 @@ impl App {
         self.aliases = aliases;
     }
 
+    /// When the view on top next needs a frame for motion (NEX-255);
+    /// `None`: nothing moves.
+    pub fn next_frame_ms(&self) -> Option<i64> {
+        self.top().next_frame_ms(self.now_ms, &self.theme)
+    }
+
     pub fn set_now(&mut self, now_ms: i64) {
         self.now_ms = now_ms;
     }
