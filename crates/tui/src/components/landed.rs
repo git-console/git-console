@@ -8,6 +8,7 @@ use crossterm::event::KeyCode;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use ngt_core::changes::Change;
 use ngt_core::ci::RedSince;
 use ngt_core::grammar::PrTarget;
 use ngt_core::landed::{Ci, Feed, Filter, LandedRow, PrLink, Release, RevertLink};
@@ -157,6 +158,12 @@ const KEYS: &[Entry] = &[
     },
 ];
 
+/// A landing's change, and when its tint started (NEX-255).
+type Tint = (Change, std::cell::Cell<Option<i64>>);
+
+/// At most this many changed landings get a tint (doc 39 §10).
+const TINTS_AT_MOST: usize = 8;
+
 /// The quick filters (founder, NEX-262): each is a `/` query, and the
 /// user's own `/` filter applies on top.
 const TABS: [(&str, &str); 5] = [
@@ -255,6 +262,14 @@ pub struct LandedView {
     tab: usize,
     tab_queries: Vec<ngt_core::filter::Query<LandedRow>>,
     tab_counts: [usize; TABS.len()],
+    /// Landings a sync changed (NEX-255): marked until selected, and
+    /// their tints (why, and when the fade started).
+    marks: std::collections::HashSet<(String, String)>,
+    tints: std::collections::HashMap<(String, String), Tint>,
+    /// The last read changed more rows than `TINTS_AT_MOST`.
+    burst: bool,
+    /// A branch turned red since the last read: the red line's tint.
+    red_tint: Option<std::cell::Cell<Option<i64>>>,
     /// The time of the last frame: `ci:` filters on the CI shown then.
     now_ms: std::cell::Cell<i64>,
 }
@@ -334,6 +349,10 @@ impl LandedView {
                 .map(|(_, q)| ngt_core::filter::Query::parse(q).expect("a tab's query parses"))
                 .collect(),
             tab_counts: [0; TABS.len()],
+            marks: Default::default(),
+            tints: Default::default(),
+            burst: false,
+            red_tint: None,
             now_ms: std::cell::Cell::new(0),
         }
     }
@@ -425,6 +444,78 @@ impl LandedView {
         }
     }
 
+    /// What a new read of the same window changed (NEX-255): new
+    /// landings and CI that failed since get marks and tints; a branch
+    /// that turned red tints the red line. Nothing on a first read or a
+    /// wider one (`m`).
+    fn note_changes(&mut self, feed: &Feed) {
+        let Some(old) = self.feed.as_ref().filter(|o| o.filter == feed.filter) else {
+            return;
+        };
+        let changed = ngt_core::changes::landed(&old.rows, &feed.rows, self.now_ms.get());
+        let listed: std::collections::HashSet<(&str, &str)> = feed
+            .rows
+            .iter()
+            .map(|r| (r.repo.as_str(), r.oid.as_str()))
+            .collect();
+        self.marks
+            .retain(|(repo, oid)| listed.contains(&(repo.as_str(), oid.as_str())));
+        self.tints
+            .retain(|(repo, oid), _| listed.contains(&(repo.as_str(), oid.as_str())));
+        let tinted = changed.len() <= TINTS_AT_MOST;
+        self.burst = !tinted || (self.burst && !self.marks.is_empty());
+        for (key, change) in changed {
+            if tinted {
+                self.tints
+                    .insert(key.clone(), (change, std::cell::Cell::new(None)));
+            }
+            self.marks.insert(key);
+        }
+        let red = |f: &Feed| -> std::collections::HashSet<String> {
+            f.facts
+                .iter()
+                .flat_map(|w| w.main.red.iter().map(|b| b.tip.repo.clone()))
+                .collect()
+        };
+        if old.facts.is_some() && !red(feed).is_subset(&red(old)) {
+            self.red_tint = Some(std::cell::Cell::new(None));
+        }
+    }
+
+    /// `line` with its landing's change tint now (NEX-255).
+    fn tinted(
+        &self,
+        line: Line<'static>,
+        r: &LandedRow,
+        under: Option<ratatui::style::Color>,
+        ctx: &Ctx<'_>,
+    ) -> Line<'static> {
+        let Some((change, since)) = self.tints.get(&(r.repo.clone(), r.oid.clone())) else {
+            return line;
+        };
+        match Self::tint_now(*change, since, under, ctx) {
+            Some(colour) => {
+                let style = line.style.bg(colour);
+                line.style(style)
+            }
+            None => line,
+        }
+    }
+
+    /// A tint started at the first frame that draws it (NEX-255).
+    fn tint_now(
+        change: Change,
+        since: &std::cell::Cell<Option<i64>>,
+        under: Option<ratatui::style::Color>,
+        ctx: &Ctx<'_>,
+    ) -> Option<ratatui::style::Color> {
+        let start = since.get().unwrap_or_else(|| {
+            since.set(Some(ctx.now_ms));
+            ctx.now_ms
+        });
+        crate::fx::tint(change, start, ctx.now_ms, under, ctx.theme).colour
+    }
+
     /// The commit the cursor is on.
     fn chosen(&self) -> Option<&LandedRow> {
         match self.rows.get(self.sel)? {
@@ -450,6 +541,15 @@ impl LandedView {
                 .or_else(|| (to..=last).find(commit))
         };
         self.sel = near.unwrap_or(0);
+        // The chosen landing is seen (NEX-255): its mark goes.
+        if let Some(Row::Commit(i)) = self.rows.get(self.sel)
+            && let Some(r) = self.feed.as_ref().and_then(|f| f.rows.get(*i))
+        {
+            self.marks.remove(&(r.repo.clone(), r.oid.clone()));
+            if self.marks.is_empty() {
+                self.burst = false;
+            }
+        }
         let page = self.page.get().max(1);
         // Keep the day header above the first commit of a day in view.
         let head = if self.sel > 0 && matches!(self.rows[self.sel - 1], Row::Day(_)) {
@@ -551,6 +651,13 @@ impl LandedView {
         let facts = f.facts.as_ref();
         if let Some(n) = facts.map(|w| w.reverted).filter(|n| *n > 0) {
             spans.push(Span::styled(format!("· {n} reverted "), t.notable));
+        }
+        // NEX-255: a read changed too many landings to tint them.
+        if self.burst && !self.marks.is_empty() {
+            spans.push(Span::styled(
+                format!("· {} {} new ", t.icons.mark, self.marks.len()),
+                t.new,
+            ));
         }
         let count =
             |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
@@ -733,7 +840,18 @@ impl LandedView {
                 t.alert,
             ));
         }
-        Some(Line::from(spans))
+        let line = Line::from(spans);
+        // A branch that just turned red (NEX-255).
+        Some(
+            match self
+                .red_tint
+                .as_ref()
+                .and_then(|since| Self::tint_now(Change::Escalation, since, None, ctx))
+            {
+                Some(colour) => line.style(ratatui::style::Style::new().bg(colour)),
+                None => line,
+            },
+        )
     }
 
     /// Selected commit details. A red commit also explains where each
@@ -1356,6 +1474,18 @@ impl Component for LandedView {
         Some("landed".into())
     }
 
+    /// The next step of a tint that runs (NEX-255).
+    fn next_frame_ms(&self, now_ms: i64, t: &crate::theme::Theme) -> Option<i64> {
+        let rows = self.tints.values().filter_map(|(change, since)| {
+            crate::fx::tint(*change, since.get()?, now_ms, None, t).next_ms
+        });
+        let red = self
+            .red_tint
+            .as_ref()
+            .and_then(|s| crate::fx::tint(Change::Escalation, s.get()?, now_ms, None, t).next_ms);
+        rows.chain(red).min()
+    }
+
     /// NEX-262: what the list shows, the default branches now, and the
     /// filter, for the large header's context block.
     fn facts(&self) -> Vec<(&'static str, String)> {
@@ -1514,6 +1644,7 @@ impl Component for LandedView {
         match event {
             // Only the answer to this view's own request (NEX-149).
             Update::Landed(feed) if feed.filter == self.filter => {
+                self.note_changes(feed);
                 let keep = self
                     .focus
                     .take()
@@ -1690,15 +1821,27 @@ impl Component for LandedView {
                 ),
                 Row::Commit(i) if at == self.sel => {
                     ctx.select_row(body, at - top);
-                    let mut line = Self::commit_line(&feed.rows[*i], ctx, &self.tz, &c);
+                    let r = &feed.rows[*i];
+                    let mut line = Self::commit_line(r, ctx, &self.tz, &c);
                     // The cursor in the first cell (NEX-254).
                     line.spans.insert(0, Span::styled(t.icons.cursor, t.accent));
                     if let Some(lead) = line.spans.get_mut(1) {
                         *lead = Span::raw(" ".repeat(LEAD - 1));
                     }
-                    line.style(t.selected)
+                    self.tinted(line.style(t.selected), r, t.selected.bg, ctx)
                 }
-                Row::Commit(i) => Self::commit_line(&feed.rows[*i], ctx, &self.tz, &c),
+                Row::Commit(i) => {
+                    let r = &feed.rows[*i];
+                    let mut line = Self::commit_line(r, ctx, &self.tz, &c);
+                    // Changed by a read, not seen yet (NEX-255).
+                    if self.marks.contains(&(r.repo.clone(), r.oid.clone())) {
+                        line.spans.insert(0, Span::styled(t.icons.mark, t.new));
+                        if let Some(lead) = line.spans.get_mut(1) {
+                            *lead = Span::raw(" ".repeat(LEAD - 1));
+                        }
+                    }
+                    self.tinted(line, r, None, ctx)
+                }
             })
             .collect();
         frame.render_widget(Paragraph::new(lines), body);

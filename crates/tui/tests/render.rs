@@ -7344,6 +7344,103 @@ mod landed_view {
         assert!(large.contains("filter   Red, repo:org/web"), "{large}");
     }
 
+    /// NEX-255: a new read of the same window marks and tints a new
+    /// landing and CI that failed since, and tints the red line when a
+    /// branch newly turns red; the tints fade to the normal style, the
+    /// marks stay until selected. A first read marks nothing.
+    #[test]
+    fn a_new_read_marks_new_landings_and_new_failures() {
+        use ngt_tui::theme::{Background, Colours};
+        let toned = Theme::new(IconSet::Unicode, true)
+            .truecolor(true)
+            .with_background(
+                Some(Background::Dark),
+                Some(Colours {
+                    fg: [0xdc; 3],
+                    bg: [0x15, 0x19, 0x1f],
+                }),
+            );
+        let mut h = Harness::themed(toned).with(normal());
+        h.app
+            .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
+        h.press(KeyCode::Char('L'));
+        let mut first = feed();
+        first.facts.as_mut().unwrap().main.red.clear();
+        h.app.update(&Update::Landed(Box::new(first.clone())));
+        let row_of = |buf: &ratatui::buffer::Buffer, text: &str| {
+            (0..buf.area.height).find(|&y| {
+                (0..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+                    .contains(text)
+            })
+        };
+        let buf = h.drawn(120, 34).buffer().clone();
+        let calm_bg = buf[(30, row_of(&buf, "Hotfix: header").unwrap())].bg;
+        assert!(
+            !buf.content().iter().any(|c| c.symbol() == "✦"),
+            "a first read"
+        );
+        assert_eq!(h.app.next_frame_ms(), None);
+
+        let mut next = first;
+        let mut new = next.rows[0].clone();
+        new.oid = "9".repeat(40);
+        new.pr_facts = None;
+        new.headline = "Brand new landing".into();
+        new.landed_at_ms = NOW;
+        next.rows.insert(0, new);
+        let hotfix = next
+            .rows
+            .iter_mut()
+            .find(|r| r.headline.starts_with("Hotfix"))
+            .unwrap();
+        hotfix.ci = Ci::Fail;
+        next.facts = feed().facts;
+        h.app.update(&Update::Landed(Box::new(next)));
+        let buf = h.drawn(120, 34).buffer().clone();
+        let fresh = row_of(&buf, "Brand new lan").unwrap();
+        let failed = row_of(&buf, "Hotfix: header").unwrap();
+        let red_line = row_of(&buf, "main red in").unwrap();
+        // The cursor stays on the first row it had, so the new one is
+        // marked; the failed one too.
+        assert_eq!(buf[(0, fresh)].symbol(), "✦");
+        assert_eq!(buf[(0, failed)].symbol(), "✦");
+        assert!(buf[(30, fresh)].bg != calm_bg && buf[(30, failed)].bg != calm_bg);
+        assert!(buf[(5, red_line)].bg != ratatui::style::Color::Reset);
+        assert!(h.app.next_frame_ms().is_some());
+
+        h.app
+            .set_now(NOW + ngt_tui::fx::ESCALATION_HOLD_MS + ngt_tui::fx::FADE_MS);
+        let after = h.drawn(120, 34).buffer().clone();
+        assert_eq!(
+            after[(30, row_of(&after, "Hotfix: header").unwrap())].bg,
+            calm_bg
+        );
+        assert_eq!(
+            after[(5, row_of(&after, "main red in").unwrap())].bg,
+            ratatui::style::Color::Reset
+        );
+        assert_eq!(
+            after[(0, row_of(&after, "Hotfix: header").unwrap())].symbol(),
+            "✦"
+        );
+        assert_eq!(h.app.next_frame_ms(), None);
+        // Selected, then left: the mark is gone.
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('k'));
+        let seen = h.drawn(120, 34).buffer().clone();
+        assert_eq!(
+            seen[(0, row_of(&seen, "Hotfix: header").unwrap())].symbol(),
+            " "
+        );
+        assert_eq!(
+            seen[(0, row_of(&seen, "Brand new lan").unwrap())].symbol(),
+            "✦"
+        );
+    }
+
     /// NEX-262: `n` and `N` go to the next and previous landing whose
     /// CI failed; at the end they say so and stay.
     #[test]
@@ -17022,6 +17119,48 @@ mod change_marks {
             " ",
             "seen stays seen"
         );
+    }
+
+    /// Rows do not re-sort under the user while marks are pending: a row
+    /// a sync made the newest keeps its place, a new row goes first;
+    /// once every mark is seen, the next sync sorts as usual.
+    #[test]
+    fn rows_keep_their_place_while_marks_are_pending() {
+        let order = |h: &Harness| {
+            let screen = h.screen(120, 24);
+            [4812u64, 9921, 4807, 311, 1204, 57, 2210, 77]
+                .into_iter()
+                .filter_map(|n| {
+                    screen
+                        .lines()
+                        .position(|l| l.contains(&format!("#{n} ")))
+                        .map(|y| (y, n))
+                })
+                .collect::<std::collections::BTreeMap<_, _>>()
+                .into_values()
+                .collect::<Vec<u64>>()
+        };
+        let mut h = Harness::themed(toned()).with(normal());
+        let before = order(&h);
+        assert_eq!(before, [4812, 9921, 4807, 311, 1204, 57, 2210]);
+        // #2210, at the bottom, gets a comment and is now the newest.
+        let mut next = normal();
+        let late = next.prs.iter_mut().find(|p| p.id.number == 2210).unwrap();
+        late.comments_count += 1;
+        late.updated_at_ms = NOW;
+        next.prs
+            .push(pr("org/app", 77, "A new one", Some("lena"), 0, None));
+        // The host lists the newest first.
+        next.prs.sort_by_key(|p| std::cmp::Reverse(p.updated_at_ms));
+        assert_eq!(next.prs[0].id.number, 2210);
+        h.app.update(&Update::Section(next.clone()));
+        assert_eq!(order(&h), [77, 4812, 9921, 4807, 311, 1204, 57, 2210]);
+        // Seen: the cursor visits each changed row (77 is first, 2210 last).
+        h.press(KeyCode::Char('G'));
+        h.press(KeyCode::Char('g'));
+        h.app.update(&Update::Section(next));
+        let sorted = order(&h);
+        assert_eq!(sorted[0], 2210, "the usual order: {sorted:?}");
     }
 
     /// More than 8 changed rows: no tints, a chip that counts the marks;

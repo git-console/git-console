@@ -26,7 +26,7 @@ contract where the two differ; the table says where.
 | Mockup | Section | Issue | State |
 | --- | --- | --- | --- |
 | `round2.html` | 1 Large header | NEX-253 | built; the API budget on the top line waits for rate-limit data in the TUI |
-| `round2.html` | 2 Live change indication | NEX-255 | planned |
+| `round2.html` | 2 Live change indication | NEX-255 | built in the PR list and landed: marks, tints and fades, the "N updated" chip, rows that keep their place |
 | `round2.html` | 3 Command palette | NEX-257 | planned |
 | `round2.html` | 4 Preview pane | NEX-254 | built; below 120x30 `p` is not offered, so no hint says why |
 | `round2.html` | 5 Diff: files, seen marks, overview rail | NEX-258 | planned |
@@ -34,7 +34,7 @@ contract where the two differ; the table says where.
 | `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | planned |
 | `round3.html` | 3 Effects that earn their place | NEX-255 | planned |
 | `round3.html` | 4 Calm data views | NEX-262 (landed per hour: built), NEX-263 (the others) | planned |
-| `landed.html` | Landed at 120x35 | NEX-262 | built: strip, hourly bar, red line, tabs, rows, `n`/`N`; change marks wait for NEX-255 |
+| `landed.html` | Landed at 120x35 | NEX-262, NEX-255 | built: strip, hourly bar, red line, tabs, rows, `n`/`N`, change marks |
 
 Real frames of built views, with the terminal's tones, come from the
 shots tool (`crates/tui/AGENTS.md`); compare them with these mockups
@@ -204,8 +204,10 @@ Palettes are MIT; their notices ship with ngt.
   list's sections: All, Red (`ci:fail`), Reverts (`is:revert|reverted`),
   Direct (`is:direct`), Bots (`is:bot`), each with how many rows it
   shows with the `/` filter on top; Red's count in alert; Tab and
-  `1`-`5` switch; an empty tab says so and names `1`. Change marks come
-  with NEX-255.
+  `1`-`5` switch; an empty tab says so and names `1`. A new read of the
+  same window marks (`✦`) and tints a new landing (the accent) and CI
+  that failed since (alert), as the PR list does; a branch that newly
+  turned red tints the red line. A wider read (`m`) marks nothing.
 - Popups: a box over a statically dimmed view, at once, with no
   transition.
 
@@ -237,7 +239,11 @@ Palettes are MIT; their notices ship with ngt.
   effects are all colour over time on known cells.
 - A fade has 8 eased steps and draws about 8 frames. A frame timer runs
   only while an effect runs. The last step is the row's normal style.
-- Rows do not re-sort under the user while marks are pending.
+- Rows do not re-sort under the user while marks are pending (built,
+  NEX-255): after a sync, rows already shown keep their place and rows
+  new to the list go first; the list's own order returns at a sync
+  once every mark is seen, or at the user's own sort, filter, drafts
+  switch or section.
 - Effects run only with 24-bit colour and the terminal's own colours
   (OSC 10 and 11). Without them only the marks show: a tint needs both
   colours as RGB and is never guessed.

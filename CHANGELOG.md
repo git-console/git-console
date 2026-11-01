@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Landed marks what a new read brought (NEX-255): a new landing and CI
+  that failed since get a `✦` and a fading tint, and the red-main line
+  tints when a branch newly turns red.
+- The PR list does not reorder under you while it marks changed rows
+  (NEX-255): rows keep their place after a sync, new rows go first, and
+  the usual order returns once you have seen every change.
 - The PR list shows what a sync changed (NEX-255). A changed row gets a
   `✦` mark until you select it, and a tint that fades: red for CI turned
   red, changes requested or a new conflict; the accent for a new push,

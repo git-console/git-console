@@ -65,6 +65,41 @@ fn row(old: &PrSummary, new: &PrSummary, now_ms: i64) -> Option<Change> {
     (pushed || new.comments_count > old.comments_count).then_some(Change::Update)
 }
 
+/// The landed commits of `new` that changed since `old`, a read of the
+/// same window (NEX-255, NEX-262), by `(repo, oid)`: a commit new to
+/// the window is an update; one whose CI failed since is an escalation.
+/// CI that was not known before is no change.
+pub fn landed(
+    old: &[crate::landed::LandedRow],
+    new: &[crate::landed::LandedRow],
+    now_ms: i64,
+) -> Vec<((String, String), Change)> {
+    use crate::landed::Ci;
+    let before: std::collections::HashMap<(&str, &str), Ci> = old
+        .iter()
+        .map(|r| ((r.repo.as_str(), r.oid.as_str()), r.ci_at(now_ms)))
+        .collect();
+    // The oldest row read before: a commit older than it was not new,
+    // only out of the rows read (an older read, `m`).
+    let oldest = old.iter().map(|r| r.landed_at_ms).min();
+    new.iter()
+        .filter_map(|r| {
+            let ci = r.ci_at(now_ms);
+            let change = match before.get(&(r.repo.as_str(), r.oid.as_str())) {
+                None if oldest.is_some_and(|o| r.landed_at_ms >= o) => Change::Update,
+                None => return None,
+                Some(was) => match (was, ci) {
+                    (Ci::Pass | Ci::Running | Ci::Cancelled | Ci::NoRuns, Ci::Fail) => {
+                        Change::Escalation
+                    }
+                    _ => return None,
+                },
+            };
+            Some(((r.repo.clone(), r.oid.clone()), change))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -175,6 +210,65 @@ mod tests {
                 (9, Change::Update),
             ]
         );
+    }
+
+    fn row(n: u64, at: i64, ci: crate::landed::Ci) -> crate::landed::LandedRow {
+        use crate::landed::{LandedRow, PrLink, Release, RevertLink};
+        LandedRow {
+            repo: "o/r".into(),
+            oid: format!("{n:0>40}"),
+            headline: format!("commit {n}"),
+            author_login: None,
+            landed_at_ms: at,
+            kind: "pr_merge".into(),
+            actor_login: None,
+            position: 0,
+            pr: PrLink::Pr(n),
+            ci,
+            failed: vec![],
+            release: Release::Unknown,
+            red: vec![],
+            reverts: RevertLink::None,
+            reverted_by: RevertLink::None,
+            retention: crate::ci::Retention { days: Some(90) },
+            pr_facts: None,
+            size: None,
+            passed_on_retry: vec![],
+            timing: Default::default(),
+        }
+    }
+
+    /// NEX-255: a landing new to the window is an update; CI that failed
+    /// since is an escalation; an older row read by `m`, CI not known
+    /// before, a first read and a healthy change are none.
+    #[test]
+    fn landed_changes_are_new_landings_and_new_failures() {
+        use crate::landed::Ci;
+        let h = 3_600_000;
+        let old = vec![
+            row(2, NOW - h, Ci::Running),
+            row(3, NOW - 2 * h, Ci::Unknown),
+            row(4, NOW - 3 * h, Ci::Running),
+        ];
+        let new = vec![
+            row(1, NOW, Ci::Running),
+            row(2, NOW - h, Ci::Fail),
+            row(3, NOW - 2 * h, Ci::Fail),
+            row(4, NOW - 3 * h, Ci::Pass),
+            row(5, NOW - 9 * h, Ci::Pass),
+        ];
+        let got: Vec<(String, Change)> = landed(&old, &new, NOW)
+            .into_iter()
+            .map(|((_, oid), c)| (oid.trim_start_matches('0').to_owned(), c))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("1".into(), Change::Update),
+                ("2".into(), Change::Escalation)
+            ]
+        );
+        assert!(landed(&[], &new, NOW).is_empty(), "a first read");
     }
 
     /// CI that was not known turning red is no escalation: it was not

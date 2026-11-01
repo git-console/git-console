@@ -325,6 +325,10 @@ pub struct PrListView {
     /// The last sync changed more rows than `TINTS_AT_MOST`: no tints; a
     /// chip counts the marks.
     burst: bool,
+    /// The order on screen before a sync, while marks are pending: rows
+    /// do not move under the user (doc 39 §10). Taken by the next
+    /// `refilter`.
+    hold: Option<Vec<PrId>>,
     /// The selected PR's preview (NEX-254).
     preview: super::preview::Preview,
     /// `p` hid the preview; saved per account by the session.
@@ -368,6 +372,7 @@ impl PrListView {
             marks: Default::default(),
             tints: Default::default(),
             burst: false,
+            hold: None,
             preview: super::preview::Preview::default(),
             hide_preview: false,
             size: Cell::new((0, 0)),
@@ -444,6 +449,14 @@ impl PrListView {
             .collect();
         let prs = self.view.as_ref().map_or(&[][..], |v| v.prs.as_slice());
         ngt_core::sort::sort(&mut self.shown, prs, self.order, now);
+        // NEX-255: while marks are pending, rows keep their place; rows
+        // new to the list go first, in the list's order.
+        if let Some(before) = self.hold.take() {
+            let place: std::collections::HashMap<&PrId, usize> =
+                before.iter().enumerate().map(|(i, id)| (id, i)).collect();
+            self.shown
+                .sort_by_key(|&i| place.get(&prs[i].id).map_or((0, 0), |p| (1, *p)));
+        }
         self.drafts_hidden = drafts;
         self.cursor.set_total(self.shown.len());
         let found = keep.and_then(|id| {
@@ -695,6 +708,12 @@ impl PrListView {
                 self.tints.insert(id.clone(), (change, Cell::new(None)));
             }
             self.marks.insert(id);
+        }
+        if !self.marks.is_empty() {
+            let shown: Vec<PrId> = (0..self.shown.len())
+                .filter_map(|pos| self.shown_pr(pos).map(|p| p.id.clone()))
+                .collect();
+            self.hold = Some(shown);
         }
         self.view = Some(view);
         self.refilter(keep.as_ref().map(|(id, _)| id.clone()), false);
