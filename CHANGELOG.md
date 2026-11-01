@@ -400,6 +400,8 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- `:next` puts a PR that only being a draft blocks under WORKING, not
+  YOURS · FAILING (NEX-261): it asks nothing of anyone yet.
 - Navigation (NEX-271, founder decisions): Esc while you refine an
   applied `/` filter puts it back, and a second Esc clears it; Enter in
   a PR with no review thread opens the diff; `p` opens the PR from the

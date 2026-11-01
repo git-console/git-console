@@ -10706,6 +10706,37 @@ mod next_view {
         assert_eq!(h.opened_id(), Some(queue()[3].id.clone()), "{screen}");
     }
 
+    /// NEX-261 (founder, 2026-11-01): a PR that only being a draft blocks
+    /// waits on no one: it goes to WORKING, as the mockup shows. A draft
+    /// with another blocker you can fix stays under FAILING.
+    #[test]
+    fn a_draft_alone_is_working() {
+        use ngt_core::merge::Blocker;
+        let lanes = |blockers: Vec<Blocker>| {
+            let mut s = shown();
+            s.queue.rows.drain(..2);
+            s.queue.rows[1].reasons = vec![Reason::Blocked(blockers)];
+            let mut h = opened(IconSet::Unicode);
+            answered(&mut h, s, false, None);
+            let screen = h.screen(80, 24);
+            screen
+                .lines()
+                .map(|l| l.trim_matches('"').trim().to_owned())
+                .filter(|l| {
+                    l.chars().next().is_some_and(char::is_uppercase) && !l.starts_with("PR ")
+                })
+                .collect::<Vec<String>>()
+        };
+        assert_eq!(
+            lanes(vec![Blocker::Draft]),
+            ["YOURS · FAILING  1", "WORKING  2", "READY TO MERGE  1"]
+        );
+        assert_eq!(
+            lanes(vec![Blocker::Draft, Blocker::Conflicts]),
+            ["YOURS · FAILING  2", "WORKING  1", "READY TO MERGE  1"]
+        );
+    }
+
     #[test]
     fn next_80x24() {
         insta::assert_snapshot!(with_queue(IconSet::Unicode).screen(80, 24));

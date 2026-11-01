@@ -190,7 +190,8 @@ enum Lane {
     Waiting,
     /// Your PR: changes requested, CI failed, or a blocker you can fix.
     Failing,
-    /// Nothing to do now: in the merge queue.
+    /// Nothing to ask of anyone now: in the merge queue, or a draft that
+    /// only being a draft blocks (founder, 2026-11-01).
     Working,
     Ready,
 }
@@ -199,6 +200,14 @@ impl Lane {
     fn of(row: &NextRow) -> Self {
         match row.group() {
             1 | 2 => Self::Waiting,
+            // Group 4 is a blocker alone: no change asked, no red CI.
+            4 if row.reasons.iter().all(|r| match r {
+                Reason::Blocked(b) => b.iter().all(|b| *b == Blocker::Draft),
+                _ => true,
+            }) =>
+            {
+                Self::Working
+            }
             3 | 4 => Self::Failing,
             _ if row.reasons.contains(&Reason::ReadyToMerge) => Self::Ready,
             _ => Self::Working,

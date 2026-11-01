@@ -261,8 +261,8 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
 - `:next` (NEX-261, part 1, from round 3 mockup 2): the rows in lanes
   by what they ask of you, in this order: WAITING ON YOU (a review asked
   of you, or asked again), YOURS · FAILING (changes requested, CI
-  failed, or a blocker you can fix), WORKING (in the merge queue), READY
-  TO MERGE. A lane's head is faint capitals with its count (the accent
+  failed, or a blocker you can fix), WORKING (in the merge queue, or a
+  draft that nothing else blocks: founder, 2026-11-01), READY TO MERGE. A lane's head is faint capitals with its count (the accent
   for WAITING ON YOU); a lane with no row folds. Within a lane, core's
   order. Faint column heads: PR (the repo without its owner, and the
   number), TITLE, WHY IT IS HERE, WHO (from 120 columns; a bot
