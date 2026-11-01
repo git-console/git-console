@@ -73,6 +73,8 @@ pub struct Action {
     pub key: KeyEvent,
     /// A global key (go to a view, back, help), not the view's own.
     pub global: bool,
+    /// A fact from stored data beside it: why a merge waits.
+    pub note: Option<super::ActionNote>,
 }
 
 /// What the palette lists besides the grammar: the name of the view on
@@ -768,14 +770,33 @@ impl CommandBar {
                     Row::Head(h) => Line::styled(format!(" {}", h.to_uppercase()), t.faint),
                     Row::Act(a, _) => {
                         let a = &p.actions[*a];
-                        // The key at the right edge, as the mockup has it.
-                        let gap = room.saturating_sub(3 + name_w + width(&a.hint)).max(2);
-                        Line::from(vec![
+                        // The key at the right edge, as the mockup has it;
+                        // a note between, in its own tone with its glyph.
+                        let mut spans = vec![
                             Span::styled(format!(" {mark} "), t.accent),
                             Span::styled(fit(&a.label, name_w, t.icons.ellipsis), t.title),
-                            Span::raw(" ".repeat(gap)),
-                            Span::styled(a.hint.clone(), t.key),
-                        ])
+                        ];
+                        let free = room.saturating_sub(3 + name_w + width(&a.hint) + 2);
+                        let mut used = 0;
+                        if let Some(n) = a.note.as_ref().filter(|_| free > 6) {
+                            let (glyph, style) = match n.tone {
+                                super::NoteTone::Good => (t.icons.ok, t.good),
+                                super::NoteTone::Alert => (t.icons.bad, t.alert),
+                                super::NoteTone::Pending => (t.icons.pending, t.pending),
+                            };
+                            let text =
+                                fit(&format!("{glyph} {}", n.text), free - 2, t.icons.ellipsis);
+                            let text = text.trim_end().to_owned();
+                            used = 2 + width(&text);
+                            spans.push(Span::raw("  "));
+                            spans.push(Span::styled(text, style));
+                        }
+                        let gap = room
+                            .saturating_sub(3 + name_w + used + width(&a.hint))
+                            .max(2);
+                        spans.push(Span::raw(" ".repeat(gap)));
+                        spans.push(Span::styled(a.hint.clone(), t.key));
+                        Line::from(spans)
                     }
                     Row::Cand(j, _) => {
                         let k = &c.candidates[*j];
@@ -1122,6 +1143,7 @@ mod tests {
             hint: c.to_string(),
             key: key(KeyCode::Char(c)),
             global: false,
+            note: None,
         };
         let before = [act("open", 'o'), act("diff", 'd')];
         let after = [act("open", 'o'), act("approve", 'v'), act("diff", 'd')];

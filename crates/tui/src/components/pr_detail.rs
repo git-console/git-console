@@ -2087,6 +2087,13 @@ fn outline_row(th: &ThreadRecord, waits: Option<bool>, t: &crate::theme::Theme) 
 }
 
 impl Component for PrDetailView {
+    /// The merge key's note: the Merge line's verdict (NEX-257).
+    fn note(&self, index: usize) -> Option<super::ActionNote> {
+        (index == MERGE)
+            .then(|| super::merge_note(&self.pr, self.detail.as_ref()))
+            .flatten()
+    }
+
     fn name(&self) -> &'static str {
         NAME
     }

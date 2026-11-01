@@ -42,6 +42,43 @@ use crate::event::AppEvent;
 use crate::keys::{self, Entry};
 use crate::theme::Theme;
 
+/// What the palette says beside an action (NEX-257): a fact from stored
+/// data, in the words and tone the view shows it in elsewhere ("merge ·
+/// blocked: 1 required check failing").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActionNote {
+    pub text: String,
+    pub tone: NoteTone,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoteTone {
+    Good,
+    Alert,
+    Pending,
+}
+
+/// The palette's note for a merge key: the Merge line's verdict, from
+/// the same `merge::of`. Nothing when it is not read or not known: the
+/// palette never says more than the host did.
+pub fn merge_note(
+    pr: &ngt_core::cache::PrSummary,
+    detail: Option<&ngt_core::cache::PrDetailView>,
+) -> Option<ActionNote> {
+    use ngt_core::merge::Verdict;
+    let (verdict, blockers) = ngt_core::merge::of(pr, detail);
+    let tone = match verdict {
+        Verdict::Ready => NoteTone::Good,
+        Verdict::Blocked => NoteTone::Alert,
+        Verdict::InQueue(_) => NoteTone::Pending,
+        Verdict::Unknown | Verdict::NotRead => return None,
+    };
+    Some(ActionNote {
+        text: ngt_core::merge::words(&verdict, &blockers),
+        tone,
+    })
+}
+
 /// What every view needs to draw: the theme and the time the frame shows.
 /// Views never read the clock themselves, so frames are reproducible.
 #[derive(Debug, Clone, Copy)]
@@ -114,6 +151,12 @@ pub trait Component {
     /// `?` help and the header hints (NEX-44).
     fn keymap(&self) -> &'static [Entry] {
         &[]
+    }
+
+    /// A fact the palette shows beside entry `index` (NEX-257), from
+    /// stored data only.
+    fn note(&self, _index: usize) -> Option<ActionNote> {
+        None
     }
 
     /// Show the rows `query` passes, as if typed after `/` (the

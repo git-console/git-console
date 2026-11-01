@@ -132,7 +132,12 @@ whose name holds `bil`; Enter shows the PR list with the filter
 `repo:` term, it also passes repos whose name holds that text
 (`org/billing-api`). Only actions that work now are
 listed; keys that only move or scroll are not. A key for two directions
-is two actions (`n` next red, `N` previous red). A typed word ranks the
+is two actions (`n` next red, `N` previous red). An action can carry a
+note from stored data, in the tone the view shows it in: the merge key
+(PR list and PR view) says the PR's Merge line (`✓ ready to merge`,
+`✗ blocked: 1 required check failing`, `◉ in merge queue: …`), as the
+preview or the PR view reads it; nothing when the verdict for the head
+is not read or not known. A typed word ranks the
 actions and commands by name (the same name, its start, the start of
 one of its words, its letters in order) and lists the commands that
 hold it and the recent lines that start with it. The best row is marked

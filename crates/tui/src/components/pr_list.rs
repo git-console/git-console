@@ -1279,6 +1279,13 @@ fn columns(total: u16, one_repo: bool) -> Columns {
 impl Component for PrListView {
     /// `@repo` from the palette (NEX-257): the filter becomes `query`,
     /// shown as its chips; Esc clears it as any filter.
+    /// The merge key's note: the selected PR's Merge verdict, as its
+    /// preview shows it (NEX-257).
+    fn note(&self, index: usize) -> Option<super::ActionNote> {
+        let pr = self.selected().filter(|_| index == MERGE)?;
+        super::merge_note(pr, self.preview.detail_of(&pr.id))
+    }
+
     fn filter_to(&mut self, query: &str) -> Action {
         let filter = self.filter.get_or_insert_with(FilterLine::new);
         filter.set_text(query);

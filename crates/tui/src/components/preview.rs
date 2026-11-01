@@ -86,6 +86,15 @@ impl Preview {
         self.body.replace(None);
     }
 
+    /// The stored detail of PR `id`, when its read is the last answer
+    /// (the palette's merge note, NEX-257).
+    pub fn detail_of(&self, id: &PrId) -> Option<&ngt_core::cache::PrDetailView> {
+        match &self.read {
+            Some((read_id, Read::Stored(pr))) if read_id == id => pr.detail.as_ref(),
+            _ => None,
+        }
+    }
+
     /// Forget every answer: another account's PRs are on screen.
     pub fn clear(&mut self) {
         self.read = None;

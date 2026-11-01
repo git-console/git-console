@@ -8617,6 +8617,50 @@ mod merge_line {
             "Merge  ? unknown: not read for this head yet"
         );
     }
+
+    /// NEX-257: the palette's merge action says the Merge line's verdict
+    /// in its words; with no verdict for this head, nothing.
+    #[test]
+    fn the_palette_says_why_a_merge_waits() {
+        let note = |v: PrView| {
+            let mut h = opened_with(v);
+            let _ = h.screen(120, 30);
+            h.press(KeyCode::Char(':'));
+            type_text(&mut h, "merge");
+            let screen = h.screen(120, 30);
+            screen
+                .lines()
+                .find(|l| l.contains("› merge"))
+                .unwrap_or_else(|| panic!("{screen}"))
+                .to_owned()
+        };
+        assert!(note(view(state("CLEAN"))).contains("✓ ready to merge"));
+        assert!(note(view(state("BLOCKED"))).contains("✗ blocked:"));
+        let mut old = view(state("CLEAN"));
+        old.detail.as_mut().unwrap().head_sha = Some("0".repeat(40));
+        let row = note(old);
+        assert!(!row.contains('✓') && !row.contains("unknown"), "{row}");
+
+        // The list: the selected row's verdict, from its preview's read.
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        let _ = h.screen(140, 35);
+        let mut pr = view(state("CLEAN"));
+        pr.summary = queue()[0].clone();
+        let head = pr.summary.details.as_ref().unwrap().head_sha.clone();
+        pr.detail.as_mut().unwrap().head_sha = head;
+        h.app.update(&Update::Preview {
+            id: queue()[0].id.clone(),
+            pr: Some(Box::new(pr)),
+        });
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "merge");
+        let screen = h.screen(140, 35);
+        let row = screen
+            .lines()
+            .find(|l| l.contains("› merge"))
+            .unwrap_or_default();
+        assert!(row.contains("✓ ready to merge"), "{screen}");
+    }
 }
 
 /// NEX-91: in a section whose last sync was incomplete, a row that sync

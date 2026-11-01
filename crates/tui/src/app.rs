@@ -1203,12 +1203,13 @@ impl App {
     /// is back too).
     fn palette_actions(&self) -> Vec<command_bar::Action> {
         let top = self.top();
-        let action = |global: bool| {
+        let action = |global: bool, note: Option<crate::components::ActionNote>| {
             move |(label, hint, key): (String, String, KeyEvent)| command_bar::Action {
                 label,
                 hint,
                 key,
                 global,
+                note: note.clone(),
             }
         };
         let mut out: Vec<command_bar::Action> = top
@@ -1216,8 +1217,11 @@ impl App {
             .iter()
             .enumerate()
             .filter(|(i, e)| !keys::moves(e) && keys::available(top, *i))
-            .flat_map(|(_, e)| keys::palette_parts(e))
-            .map(action(false))
+            .flat_map(|(i, e)| {
+                keys::palette_parts(e)
+                    .into_iter()
+                    .map(action(false, top.note(i)))
+            })
             .collect();
         // `[` is back too: offered where Esc means something else (a
         // feed's filter, review of #330).
@@ -1231,7 +1235,7 @@ impl App {
                 out.extend(
                     keys::palette_parts(&GLOBAL[i])
                         .into_iter()
-                        .map(action(true)),
+                        .map(action(true, None)),
                 );
             }
         }

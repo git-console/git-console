@@ -7,6 +7,9 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The palette's merge action says why a PR waits (NEX-257): the same
+  verdict as the PR's Merge line, such as `✗ blocked: 1 required check
+  failing`, and nothing when it is not read for the PR's head.
 - The `:` palette finds PRs and repos (NEX-257): `#48` lists the PRs
   among the 200 newest cached whose number starts with 48 and Enter
   opens one; `@bil` filters the PR list with `repo:`; an empty line
