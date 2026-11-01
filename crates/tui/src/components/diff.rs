@@ -414,6 +414,8 @@ enum Mode {
 /// From this many columns of diff, `Mode::Auto` shows the old and the new
 /// side by side: hunk measures 160, and most delta users pick it (doc 30).
 const SPLIT_FROM: usize = 160;
+/// The overview rail (NEX-258) shows on a diff wider than this.
+const RAIL_FROM: usize = 40;
 
 /// A wrapped line takes at most this many rows; the last one then ends in
 /// the cut mark (NEX-177). A minified file can hold a line of megabytes:
@@ -508,6 +510,10 @@ struct Shown {
     /// Per file: the hidden characters (NEX-242) of its hunks' lines and
     /// of its lines shown around them, which the header counts.
     file_hidden: Vec<usize>,
+    /// The overview rail's counts (NEX-258): before item `i`, how many
+    /// rows add lines, remove lines and are threads. A frame reads a
+    /// stretch's counts as two lookups.
+    marks: Vec<[u32; 3]>,
 }
 
 /// The two versions a versions diff is between, and its file (NEX-233).
@@ -563,6 +569,8 @@ pub struct DiffView {
     mode: Mode,
     /// The width the last frame gave the rows.
     cols: Cell<usize>,
+    /// The overview rail took a column from the rows (NEX-258).
+    rail_on: Cell<bool>,
     /// Threads per file, by index.
     file_threads: Vec<usize>,
     /// Threads per tree row; a folder counts those of all its files.
@@ -661,6 +669,7 @@ impl DiffView {
             wrap: true,
             mode: Mode::Auto,
             cols: Cell::new(80),
+            rail_on: Cell::new(false),
             file_threads: Vec::new(),
             tree_threads: Vec::new(),
             tree_rows: Vec::new(),
@@ -962,7 +971,7 @@ impl DiffView {
                 .shown_cache
                 .borrow()
                 .as_ref()
-                .is_none_or(|s| s.cols != cols);
+                .is_none_or(|s| s.cols != cols || s.split != self.splits(cols));
         if stale {
             let anchor = self
                 .shown_cache
@@ -988,10 +997,11 @@ impl DiffView {
         self.dirty.set(true);
     }
 
-    /// The lines show side by side at `cols` columns (NEX-177).
+    /// The lines show side by side at `cols` columns (NEX-177). The
+    /// rail's column counts: it does not switch the view (NEX-258).
     fn splits(&self, cols: usize) -> bool {
         match self.mode {
-            Mode::Auto => cols >= SPLIT_FROM,
+            Mode::Auto => cols + usize::from(self.rail_on.get()) >= SPLIT_FROM,
             Mode::Unified => false,
             Mode::Split => true,
         }
@@ -1209,6 +1219,7 @@ impl DiffView {
             })
             .count();
         s.starts = starts.into_inner();
+        s.marks = marks(&s.items, d, self.versions.is_none());
         s
     }
 
@@ -2743,10 +2754,45 @@ impl DiffView {
             frame.render_widget(Line::styled("   No changed files.", ctx.theme.muted), area);
             return;
         }
-        let cols = usize::from(area.width);
+        let full = usize::from(area.width);
+        let height = usize::from(area.height);
+        // The overview rail (NEX-258) takes the last column while the
+        // rows do not fit on one screen. Its own column makes the rows
+        // narrower, so it is decided at the width the rows have now.
+        let longer = |cols: usize| {
+            self.cols.set(cols);
+            self.rail_on.set(cols < full);
+            self.shown().items.len() > height
+        };
+        // A new width tries the rail first: a long diff is the common
+        // case, and each try builds the rows.
+        let rail_on = full > RAIL_FROM
+            && if self.cols.get() == full {
+                longer(full)
+            } else {
+                longer(full - 1)
+            };
+        let cols = if rail_on { full - 1 } else { full };
         self.cols.set(cols);
+        self.rail_on.set(rail_on);
         self.syntax.set(ctx.theme.syntax);
         let shown = self.shown();
+        if rail_on {
+            let lines = rail(&shown.marks, self.top.get(), height, ctx.theme);
+            let x = area.x + u16::try_from(cols).unwrap_or(u16::MAX);
+            frame.render_widget(
+                Paragraph::new(lines),
+                Rect {
+                    x,
+                    width: 1,
+                    ..area
+                },
+            );
+        }
+        let area = Rect {
+            width: u16::try_from(cols).unwrap_or(area.width),
+            ..area
+        };
         // Line numbers as wide as the largest shown.
         let num_w = shown.num_w;
         let mut lines: Vec<Line> = Vec::new();
@@ -3048,6 +3094,80 @@ fn hunk_places(d: &DiffRows) -> HashMap<usize, (usize, usize, usize)> {
         }
     }
     out
+}
+
+/// The overview rail's running counts over `items` (`Shown::marks`). A
+/// file that shows no lines (folded, too large) counts by GitHub's
+/// counts for it, when `counted`: a versions diff has none (NEX-233).
+fn marks(items: &[Item], d: &DiffRows, counted: bool) -> Vec<[u32; 3]> {
+    let kind = |r: Option<usize>| match r.and_then(|r| d.rows.get(r)) {
+        Some(Row::Line(l)) => Some(l.kind),
+        _ => None,
+    };
+    let mut acc = [0u32; 3];
+    let mut out = Vec::with_capacity(items.len() + 1);
+    out.push(acc);
+    let mut file = None;
+    for item in items {
+        let mut add = |k: Option<LineKind>| match k {
+            Some(LineKind::Added) => acc[0] += 1,
+            Some(LineKind::Removed) => acc[1] += 1,
+            _ => {}
+        };
+        match *item {
+            Item::Row(r) => match d.rows.get(r) {
+                Some(Row::File(i)) => file = d.files().get(*i),
+                Some(Row::Folded | Row::Note(_)) if counted => {
+                    if let Some(f) = file {
+                        add((f.additions > 0).then_some(LineKind::Added));
+                        add((f.deletions > 0).then_some(LineKind::Removed));
+                    }
+                }
+                _ => add(kind(Some(r))),
+            },
+            Item::Wrap(r, _) => add(kind(Some(r))),
+            Item::Pair(old, new, _) => {
+                add(kind(old));
+                if new != old {
+                    add(kind(new));
+                }
+            }
+            Item::Thread(_) => acc[2] += 1,
+            Item::Text(..) | Item::Ctx(..) | Item::Tail(_) => {}
+        }
+        out.push(acc);
+    }
+    out
+}
+
+/// The overview rail (NEX-258): one cell per screen row, each for an
+/// equal stretch of all `n` rows. `here` where the screen is, then a
+/// thread, then what the stretch changes; `marks` as `Shown::marks`.
+fn rail(marks: &[[u32; 3]], top: usize, height: usize, t: &crate::Theme) -> Vec<Line<'static>> {
+    let n = marks.len().saturating_sub(1);
+    if n == 0 || height == 0 {
+        return Vec::new();
+    }
+    (0..height)
+        .map(|i| {
+            let a = i * n / height;
+            let b = ((i + 1) * n / height).clamp(a + 1, n);
+            let count = |k: usize| marks[b][k] - marks[a][k];
+            let (glyph, style) = if a < top + height && b > top {
+                (t.icons.rail_here, t.accent)
+            } else if count(2) > 0 {
+                (t.icons.pending, t.pending)
+            } else {
+                match (count(0) > 0, count(1) > 0) {
+                    (true, true) => (t.icons.rail_both, t.warn),
+                    (true, false) => ("+", t.added),
+                    (false, true) => (t.icons.minus, t.removed),
+                    (false, false) => (t.icons.rail_track, t.faint),
+                }
+            };
+            Line::styled(glyph, style)
+        })
+        .collect()
 }
 
 /// The column where code starts: the thread mark, two line numbers and
@@ -3816,6 +3936,29 @@ mod tests {
 
     fn said(v: &DiffView) -> Option<&str> {
         v.said.as_ref().map(|(s, _)| s.as_str())
+    }
+
+    /// NEX-258: a file too large to show has no line rows, but the rail
+    /// still marks what it changes, from GitHub's counts. A versions
+    /// diff has no counts for it: nothing is marked.
+    #[test]
+    fn the_rail_counts_a_file_without_lines() {
+        let mut big = file("big.json", "");
+        big.patch = None;
+        big.deletions = 0;
+        let d = rows(PrDiff {
+            head_oid: "a".repeat(40),
+            base_oid: "b".repeat(40),
+            base_ref: None,
+            files: vec![big],
+            files_total: 1,
+            fetched_at_ms: 0,
+            blob_oids_known: true,
+        });
+        let items: Vec<Item> = (0..d.rows.len()).map(Item::Row).collect();
+        assert!(matches!(d.rows.last(), Some(Row::Note(_))), "{:?}", d.rows);
+        assert_eq!(marks(&items, &d, true).last(), Some(&[1, 0, 0]));
+        assert_eq!(marks(&items, &d, false).last(), Some(&[0, 0, 0]));
     }
 
     /// NEX-156: `}` and `{` always go to the next or the previous file's
@@ -4964,8 +5107,12 @@ mod tests {
         let mut term = Terminal::new(TestBackend::new(160, 6)).unwrap();
         term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
         let buf = term.backend().buffer().clone();
-        let row: String = (0..160).map(|x| buf[(x, 2)].symbol().to_owned()).collect();
-        assert!(v.shown().split);
+        // The last column is the overview rail (NEX-258).
+        let row: String = (0..159).map(|x| buf[(x, 2)].symbol().to_owned()).collect();
+        assert!(
+            v.shown().split,
+            "the rail's column does not switch the view"
+        );
         let sides: Vec<&str> = row.split('│').map(str::trim).collect();
         // The file's header covers the row on top: this is line 56.
         assert_eq!(sides, ["55   l56", "56   l56"], "{row:?}");

@@ -334,6 +334,11 @@ fn symbols(t: &Theme) -> Vec<(String, &'static str)> {
         (i.hidden.into(), "code hides characters (diff, threads)"),
         ("C R  M".into(), "list columns: CI, Review, conflicts"),
         (format!("+12 {}3", i.minus), "lines added and removed"),
+        // NEX-258: the diff's overview rail at the right edge.
+        (
+            format!("{}{}+{}{}", i.rail_here, i.pending, i.minus, i.rail_both),
+            "diff rail: you are here, a thread, added, removed, both",
+        ),
         ("[draft]".into(), "a draft PR"),
         ("[conflict]".into(), "conflicts with the base branch"),
         ("[re-review]".into(), "new commits since your review"),

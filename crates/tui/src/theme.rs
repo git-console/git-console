@@ -80,6 +80,11 @@ pub struct Icons {
     pub bars: &'static [&'static str],
     /// An hour not read: no count, never 0 (NEX-262).
     pub not_read: &'static str,
+    /// The diff's overview rail (NEX-258): where the screen is, a stretch
+    /// with nothing to mark, and one that adds and removes lines.
+    pub rail_here: &'static str,
+    pub rail_track: &'static str,
+    pub rail_both: &'static str,
 }
 
 impl Icons {
@@ -113,6 +118,9 @@ impl Icons {
             mark: "✦",
             bars: &[" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"],
             not_read: "⋅",
+            rail_here: "┃",
+            rail_track: "·",
+            rail_both: "~",
         };
         match set {
             IconSet::Unicode => unicode,
@@ -151,6 +159,9 @@ impl Icons {
                 mark: "*",
                 bars: &[" ", ".", ":", "-", "=", "+", "*", "#"],
                 not_read: "?",
+                rail_here: "#",
+                rail_track: ".",
+                rail_both: "~",
             },
         }
     }

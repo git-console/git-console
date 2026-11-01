@@ -4595,6 +4595,11 @@ mod diff_view {
 
     /// The PR view with its detail, then `d` and the diff's answer.
     pub(super) fn diff_open(icons: IconSet) -> Harness {
+        diff_open_with(icons, sample())
+    }
+
+    /// `diff_open` with diff `d`.
+    fn diff_open_with(icons: IconSet, d: PrDiff) -> Harness {
         let mut h = Harness::new(icons).with(normal());
         h.press(KeyCode::Enter);
         h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
@@ -4609,10 +4614,63 @@ mod diff_view {
             .expect("d asks for the diff");
         h.app.update(&Update::Diff {
             id,
-            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(sample())),
+            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(d)),
             current: true,
         });
         h
+    }
+
+    /// NEX-258: the overview rail maps the whole diff in the last column,
+    /// one cell per row for an equal stretch: where the screen is, then
+    /// threads, then lines added, removed or both. A diff that fits on
+    /// one screen has no rail.
+    fn rail_of(screen: &str) -> String {
+        let lines: Vec<&str> = screen.lines().map(|l| l.trim_matches('"')).collect();
+        // The two lines on top and the footer are not the diff's rows.
+        lines[2..lines.len() - 1]
+            .iter()
+            .filter_map(|l| l.chars().last())
+            .collect()
+    }
+
+    fn long_diff(icons: IconSet) -> Harness {
+        let added: String = (1..=30).map(|n| format!("\n+a{n}")).collect();
+        let removed: String = (1..=30).map(|n| format!("\n-r{n}")).collect();
+        let mut d = sample();
+        let session = d.files.remove(0);
+        d.files = vec![
+            file(
+                "src/new.rs",
+                "added",
+                30,
+                0,
+                Some(&format!("@@ -0,0 +1,30 @@{added}")),
+            ),
+            file(
+                "src/old.rs",
+                "removed",
+                0,
+                30,
+                Some(&format!("@@ -1,30 +0,0 @@{removed}")),
+            ),
+            session,
+        ];
+        d.files_total = 3;
+        diff_open_with(icons, d)
+    }
+
+    #[test]
+    fn the_rail_maps_the_whole_diff() {
+        let mut h = long_diff(IconSet::Unicode);
+        let rail = rail_of(&h.screen(80, 24));
+        assert_eq!(rail, "┃┃┃┃┃┃+++~−−−−−−−−−~◉", "{rail}");
+        h.press(KeyCode::Char('G'));
+        let rail = rail_of(&h.screen(80, 24));
+        assert_eq!(rail, "+++++++++~−−−−−┃┃┃┃┃┃", "{rail}");
+        let ascii = rail_of(&long_diff(IconSet::Ascii).screen(80, 24));
+        assert_eq!(ascii, "######+++~---------~*", "{ascii}");
+        let fits = rail_of(&diff_open(IconSet::Unicode).screen(80, 40));
+        assert!(fits.chars().all(|c| c == ' ' || c == '─'), "{fits:?}");
     }
 
     /// NEX-205: `n` goes to the open thread and Enter unfolds it under its

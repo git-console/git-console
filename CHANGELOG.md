@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The diff has an overview rail (NEX-258): while the rows do not fit
+  on one screen, its last column maps the whole diff, with where you
+  are, threads, and lines added, removed or both. `?` explains the
+  marks.
 - The palette's merge action says why a PR waits (NEX-257): the same
   verdict as the PR's Merge line, such as `✗ blocked: 1 required check
   failing`, and nothing when it is not read for the PR's head.
