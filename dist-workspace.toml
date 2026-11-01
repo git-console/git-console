@@ -22,6 +22,8 @@ pr-run-mode = "skip"
 unix-archive = ".tar.gz"
 # Embed the dependency list so `cargo audit bin` can check shipped binaries
 cargo-auditable = true
+# The notices of the built-in themes' palettes (MIT, NEX-256)
+include = ["THIRD-PARTY-NOTICES.md"]
 
 # Pin third-party actions in the generated workflow by commit SHA
 [dist.github-action-commits]

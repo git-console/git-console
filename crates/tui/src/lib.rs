@@ -14,6 +14,7 @@ pub mod fx;
 pub mod keys;
 pub mod terminal;
 pub mod theme;
+pub mod themes;
 
 use std::io;
 
@@ -79,6 +80,9 @@ pub struct Options {
     pub background: Background,
     /// `[ui] motion` (NEX-255).
     pub motion: ngt_core::config::Motion,
+    /// `[ui] theme` and `[ui] transparent` (NEX-256).
+    pub theme: ngt_core::config::ThemeName,
+    pub transparent: bool,
 }
 
 /// Run the TUI until the user quits or a signal asks us to stop.
@@ -104,6 +108,8 @@ pub async fn run(
         read_only,
         background,
         motion,
+        theme,
+        transparent,
     } = options;
     let (updates_tx, updates_rx) = mpsc::channel(WORKER_QUEUE);
     let (commands_tx, commands_rx) = mpsc::channel(COMMAND_QUEUE);
@@ -112,7 +118,8 @@ pub async fn run(
         Theme::new(icons, color)
             .palette(palette)
             .truecolor(terminal::truecolor(env))
-            .motion(motion),
+            .motion(motion)
+            .look(theme, transparent),
         sections,
         commands_tx,
     );
@@ -196,10 +203,15 @@ pub async fn run(
 }
 
 /// The background the views draw with, and why (NEX-61), and whether
-/// the tones come from the terminal's colours (NEX-252).
+/// the tones come from the terminal's colours (NEX-252) or a built-in
+/// theme (NEX-256).
 fn log_background(app: &App, why: &'static str) {
     let background = app.background().map_or("unknown", theme::Background::name);
-    let tones = if app.toned() { "terminal" } else { "basic" };
+    let tones = match (app.painted(), app.toned()) {
+        (true, _) => app.look_name().name(),
+        (false, true) => "terminal",
+        (false, false) => "basic",
+    };
     tracing::info!(background, tones, why, "terminal background");
 }
 

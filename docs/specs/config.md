@@ -29,6 +29,8 @@ prints the path.
 | `cursor` | `"hidden"`, `"selection"` | `"hidden"` |
 | `background` | `"auto"`, `"dark"`, `"light"` | `"auto"` |
 | `motion` | `"full"`, `"reduced"`, `"none"` | `"full"` |
+| `theme` | `"terminal"`, `"primer"`, `"kanagawa"`, `"everforest"`, `"catppuccin"` | `"terminal"` |
+| `transparent` | `true`, `false` | `false` |
 
 The `unicode` set avoids glyphs that CJK terminals draw two cells wide
 (NEX-55); only the box-drawing borders are left. If your terminal draws
@@ -97,6 +99,31 @@ the rest) and stays quieter than your text. `"dark"` or `"light"` gives
 no colour, so the tones stay dim text and reverse video, as with no
 answer. So does a low-contrast terminal theme (Solarized), where even
 your text cannot meet 4.5:1 on a selection (`docs/specs/design.md`).
+
+`theme` sets the colours (NEX-256). `"terminal"` uses your terminal's
+own colours, as described above. The others are built-in palettes,
+each with a dark and a light variant:
+
+| Theme | Dark | Light |
+|---|---|---|
+| `primer` | GitHub dark dimmed | GitHub light |
+| `kanagawa` | dragon | lotus |
+| `everforest` | dark (medium) | light (medium) |
+| `catppuccin` | mocha | latte |
+
+`background` picks the variant: with `"auto"`, the one that matches
+the terminal's answer; dark until it answers, or when it does not.
+`"dark"` or `"light"` picks that variant. A built-in theme paints the
+whole screen in its own colours. With `transparent = true`, it leaves
+the background to the terminal and paints only text, tones and the
+selected row; it then needs to know whether the background is dark
+or light (the terminal's answer, or `background` set by hand), and
+uses your terminal's colours until it does. Where an upstream colour
+does not meet its contrast target on the theme's background (4.5:1
+for text and states, 3:1 for the least important text), ngt moves it
+toward the text colour until it does. A built-in theme needs 24-bit colour (`COLORTERM=truecolor`);
+without it, or with `NO_COLOR`, ngt uses the terminal's colours. The
+palettes are MIT; their notices are in `THIRD-PARTY-NOTICES.md`.
 
 ## `[[sections]]`
 

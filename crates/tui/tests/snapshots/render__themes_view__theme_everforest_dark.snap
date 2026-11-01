@@ -1,0 +1,25 @@
+---
+source: crates/tui/tests/render.rs
+expression: "roles(&draw(&h, 96, 12), &s)"
+---
+ ngt                                                                              synced 1m ago
+aaaaa............................................................................mmmmmmmmmmmmmm
+ 1 Needs my review 7   2  3  4  /  ci:fail   2 of 7 ── sort updated ▾ ──────────────────────────
+..................aa...mmmmmmmmma..........wwwwwwwwwrrffffffmmmmmmmmmmrrrrrrrrrrrrrrrrrrrrrrrrrr
+..................................uuuuuuuuu
+ C R  REPO                # TITLE                                               AUTHOR      UPD
+ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+›✗ ◦  api-gateway     #4812 Fix token refresh race in session middleware        mkoenig     12m
+ax
+sssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss
+ ! ◦  billing         #1204 Handle Stripe webhook retries idempotently          akira       23h
+.x....mmmmmmmmmmmmmm.mmmmmm.....................................................mmmmmmmmmm.mmmm
+
+
+
+
+
+                                                                              torben@github.com
+..............................................................................mmmmmmmmmmmmmmmmmm
+ esc clear filter · enter open · : command · j/k move · / filter · q quit · ? all keys
+.aaammmmmmmmmmmmmfff.....mmmmmfff.mmmmmmmmfff...mmmmmfff.mmmmmmmfff.mmmmmfff.mmmmmmmmm

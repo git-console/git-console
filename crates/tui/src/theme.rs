@@ -2,13 +2,16 @@
 //! (ADR 0005). Borders count as glyphs. Colour is only an extra cue: every
 //! state also has its own glyph (WCAG 1.4.1). `NO_COLOR` turns colour off.
 
-use ngt_core::config::{IconSet, Palette};
+use ngt_core::config::{IconSet, Palette, ThemeName};
 use ngt_core::review::ReviewNow;
 use ngt_proto::{CiState, ReviewDecision};
+use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::border;
 use ratatui::text::Line;
 use ratatui::widgets::Block;
+
+use crate::themes::Scheme;
 
 /// Borders for consoles without box-drawing characters.
 const ASCII_BORDER: border::Set<'static> = border::Set {
@@ -209,7 +212,7 @@ fn rgb_of(c: Color) -> Option<[u8; 3]> {
 }
 
 /// `a` over `b` at `alpha` (0: `b`, 1: `a`), per sRGB channel.
-fn blend(a: [u8; 3], b: [u8; 3], alpha: f64) -> [u8; 3] {
+pub(crate) fn blend(a: [u8; 3], b: [u8; 3], alpha: f64) -> [u8; 3] {
     let mut out = [0; 3];
     for i in 0..3 {
         let v = f64::from(a[i]) * alpha + f64::from(b[i]) * (1.0 - alpha);
@@ -232,7 +235,7 @@ fn luminance(c: [u8; 3]) -> f64 {
 }
 
 /// WCAG 2 contrast ratio of two colours, 1 to 21.
-fn contrast(a: [u8; 3], b: [u8; 3]) -> f64 {
+pub(crate) fn contrast(a: [u8; 3], b: [u8; 3]) -> f64 {
     let (x, y) = (luminance(a), luminance(b));
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
@@ -330,6 +333,14 @@ pub struct Theme {
     colorblind: bool,
     /// Colour is on: `NO_COLOR` is not set.
     color: bool,
+    /// `[ui] theme` (NEX-256): a built-in palette, or the terminal's own.
+    look: ThemeName,
+    /// `[ui] transparent`: a built-in palette leaves the background to
+    /// the terminal.
+    transparent: bool,
+    /// The built-in palette in use: only with colour and 24-bit colour.
+    /// Its variant follows the background, dark until it is known.
+    scheme: Option<Scheme>,
 }
 
 /// The neutral tones of one background (NEX-252).
@@ -377,9 +388,35 @@ impl Theme {
             truecolor: false,
             colorblind: false,
             color,
+            look: ThemeName::Terminal,
+            transparent: false,
+            scheme: None,
         };
         theme.apply();
         theme
+    }
+
+    /// `[ui] theme` and `[ui] transparent` (NEX-256).
+    pub fn look(mut self, name: ThemeName, transparent: bool) -> Self {
+        self.transparent = transparent;
+        self.set_look(name);
+        self
+    }
+
+    /// Change the theme, as the `:theme` picker does while it previews.
+    pub fn set_look(&mut self, name: ThemeName) {
+        self.look = name;
+        self.apply();
+    }
+
+    /// The theme the user chose, drawn or not.
+    pub fn look_name(&self) -> ThemeName {
+        self.look
+    }
+
+    /// A built-in palette draws: colour and 24-bit colour are on.
+    pub fn painted(&self) -> bool {
+        self.scheme.is_some()
     }
 
     /// `[ui] motion` (NEX-255).
@@ -443,7 +480,11 @@ impl Theme {
         self.tones()?;
         let bg = match under {
             Some(Color::Rgb(r, g, b)) => [r, g, b],
-            None | Some(Color::Reset) => self.colours?.bg,
+            None | Some(Color::Reset) => match self.scheme {
+                // A transparent theme sits on the terminal's background.
+                Some(s) if !self.transparent => s.bg,
+                _ => self.colours?.bg,
+            },
             Some(_) => return None,
         };
         let [r, g, b] = blend(rgb_of(hue.fg?)?, bg, alpha);
@@ -456,6 +497,21 @@ impl Theme {
     /// reads best on vanilla terminals (doc 39 §9): no ANSI blue as text
     /// on dark, no ANSI yellow, cyan or green on light.
     fn apply(&mut self) {
+        // A transparent theme draws on the terminal's background: only
+        // once its kind is known, never a guess.
+        let kind = match self.background {
+            Some(kind) => Some(kind),
+            None if self.transparent => None,
+            None => Some(Background::Dark),
+        };
+        self.scheme = match kind {
+            Some(kind) if self.color && self.truecolor => crate::themes::scheme(self.look, kind),
+            _ => None,
+        };
+        if let Some(s) = self.scheme {
+            self.apply_scheme(s);
+            return;
+        }
         let color = self.color;
         let fg = |c: Color| {
             if color {
@@ -545,6 +601,66 @@ impl Theme {
         }
     }
 
+    /// Every role from a built-in palette (NEX-256): fixed 24-bit
+    /// colours, so the terminal's own palette does not apply.
+    fn apply_scheme(&mut self, s: Scheme) {
+        let c = |v: [u8; 3]| Color::Rgb(v[0], v[1], v[2]);
+        let fg = |v: [u8; 3]| Style::new().fg(c(v));
+        let good = if self.colorblind { s.accent } else { s.good };
+        self.title = Style::new();
+        self.key = Style::new();
+        self.good = fg(good);
+        self.added = fg(good);
+        self.warn = fg(s.warn);
+        self.alert = fg(s.alert);
+        self.removed = fg(s.alert);
+        // New and pending share the pending glyph, so its colour too;
+        // hunks take it, so code (which may take the accent) never does.
+        self.new = fg(s.pending);
+        self.pending = fg(s.pending);
+        self.hunk = fg(s.pending);
+        self.accent = fg(s.accent);
+        self.notable = fg(s.notable);
+        self.matched = fg(s.warn).add_modifier(Modifier::UNDERLINED);
+        self.muted = fg(s.muted);
+        self.faint = fg(s.faint);
+        self.rule = fg(s.rule);
+        self.surface = Style::new().bg(c(s.surface));
+        self.selected = Style::new().bg(c(s.selection));
+    }
+
+    /// Paint a built-in palette's own colours into a drawn frame
+    /// (NEX-256): the text colour where a view left the terminal's, and
+    /// the background unless `[ui] transparent` is set. On the selected
+    /// row, a muted or faint tone that does not meet its target there
+    /// takes the next stronger one (design.md). Popups clear their area
+    /// to the terminal's colours, so this runs once over the whole frame.
+    pub fn paint(&self, buf: &mut Buffer) {
+        let Some(s) = self.scheme else {
+            return;
+        };
+        let c = |v: [u8; 3]| Color::Rgb(v[0], v[1], v[2]);
+        let (fg, bg, selection) = (c(s.fg), c(s.bg), c(s.selection));
+        let muted_ok = contrast(s.muted, s.selection) >= MUTED_CONTRAST - 0.1;
+        let faint_ok = contrast(s.faint, s.selection) >= FAINT_CONTRAST - 0.1;
+        let muted = if muted_ok { c(s.muted) } else { fg };
+        for cell in &mut buf.content {
+            if cell.fg == Color::Reset {
+                cell.fg = fg;
+            }
+            if cell.bg == Color::Reset && !self.transparent {
+                cell.bg = bg;
+            }
+            if cell.bg == selection {
+                if !muted_ok && cell.fg == c(s.muted) {
+                    cell.fg = fg;
+                } else if !faint_ok && cell.fg == c(s.faint) {
+                    cell.fg = muted;
+                }
+            }
+        }
+    }
+
     /// The neutral tones (NEX-252), only with 24-bit colour and the
     /// terminal's own text and background colours: never a guess. Each
     /// tone blends the text colour into the background, as Codex does
@@ -555,6 +671,15 @@ impl Theme {
     /// selection, or a background no tone can meet its target on, keeps
     /// the basic tier: `DIM` and reverse video.
     fn tones(&self) -> Option<Tones> {
+        if let Some(s) = self.scheme {
+            return Some(Tones {
+                muted: s.muted,
+                faint: s.faint,
+                rule: s.rule,
+                surface: s.surface,
+                selection: s.selection,
+            });
+        }
         if !self.truecolor {
             return None;
         }
@@ -582,6 +707,21 @@ impl Theme {
     /// background: never a guess. The colour-blind palette tints added
     /// lines blue, as it draws them; removed lines stay red.
     pub fn tints(&self) -> Option<Tints> {
+        if let Some(s) = self.scheme {
+            let c = |v: [u8; 3]| Color::Rgb(v[0], v[1], v[2]);
+            // The colour-blind palette tints added lines in the accent.
+            let (added, added_word) = if self.colorblind {
+                (blend(s.accent, s.bg, 0.15), blend(s.accent, s.bg, 0.3))
+            } else {
+                (s.added, s.added_word)
+            };
+            return Some(Tints {
+                added: c(added),
+                added_word: c(added_word),
+                removed: c(s.removed),
+                removed_word: c(s.removed_word),
+            });
+        }
         if !self.truecolor {
             return None;
         }
@@ -623,6 +763,19 @@ impl Theme {
             Color::LightCyan,
             Color::White,
         ];
+        if let Some(s) = self.scheme {
+            // A built-in palette's own hues for the named colours; code
+            // still never takes the added or removed colour.
+            let rgb = |v: [u8; 3]| Style::new().fg(Color::Rgb(v[0], v[1], v[2]));
+            // Comments (8) take muted: faint is too weak on a diff tint.
+            return match index % 8 {
+                0 => rgb(s.muted),
+                3 => rgb(s.warn),
+                4 if !self.colorblind => rgb(s.accent),
+                5 => rgb(s.notable),
+                _ => Style::new(),
+            };
+        }
         let c = NAMED
             .get(usize::from(index))
             .copied()
@@ -1209,5 +1362,57 @@ mod tests {
             assert!(i.bars.len() >= 8 && i.bars[0] == " ", "{set:?}");
         }
         assert!(ambiguous('●') && ambiguous('–') && !ambiguous('◉'));
+    }
+
+    fn themed(name: ThemeName, kind: Option<Background>, transparent: bool) -> Theme {
+        Theme::new(IconSet::Unicode, true)
+            .truecolor(true)
+            .look(name, transparent)
+            .with_background(kind, None)
+    }
+
+    /// NEX-256: a transparent theme draws on the terminal's background,
+    /// so only once its kind is known; until then the terminal's colours
+    /// stay. Its tints blend over the terminal's colour, never a guess.
+    #[test]
+    fn a_transparent_theme_waits_for_the_background() {
+        assert!(!themed(ThemeName::Primer, None, true).painted());
+        assert!(themed(ThemeName::Primer, None, false).painted());
+        let t = themed(ThemeName::Primer, Some(Background::Light), true);
+        assert!(t.painted());
+        assert_eq!(t.tint(t.accent, None, 0.3), None);
+        let mut t = t;
+        let colours = Colours {
+            fg: [0; 3],
+            bg: [0xff; 3],
+        };
+        t.set_background(Some(Background::Light), Some(colours));
+        assert!(t.tint(t.accent, None, 0.3).is_some());
+    }
+
+    /// NEX-256: code in a theme never takes the colour of passing,
+    /// failing, added, removed or a hunk head, also with the colour-blind
+    /// palette, whose passes take the accent.
+    #[test]
+    fn theme_code_keeps_off_the_state_colours() {
+        for palette in [Palette::Default, Palette::Colorblind] {
+            for name in ThemeName::ALL.into_iter().skip(1) {
+                for kind in [Background::Dark, Background::Light] {
+                    let t = themed(name, Some(kind), false).palette(palette);
+                    let taken = [t.good.fg, t.alert.fg, t.added.fg, t.removed.fg, t.hunk.fg];
+                    for i in 0..16 {
+                        let c = t.syntax_colour(i).fg;
+                        assert!(
+                            c.is_none() || !taken.contains(&c),
+                            "{name:?} {kind:?} {palette:?} index {i}"
+                        );
+                    }
+                }
+            }
+        }
+        let blind =
+            themed(ThemeName::Kanagawa, Some(Background::Dark), false).palette(Palette::Colorblind);
+        assert_eq!(blind.good.fg, blind.accent.fg);
+        assert_ne!(blind.good.fg, blind.alert.fg);
     }
 }

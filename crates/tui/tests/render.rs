@@ -17301,3 +17301,210 @@ mod wait_label {
         assert_eq!(h.app.next_frame_ms(), None, "the answer came: no timer");
     }
 }
+
+/// NEX-256: built-in themes. Each paints the whole frame in its own
+/// colours, follows the background, and keeps muted text readable on the
+/// selected row.
+mod themes_view {
+    use super::*;
+    use ngt_core::config::ThemeName;
+    use ngt_tui::theme::Background;
+    use ngt_tui::themes::{Scheme, scheme};
+    use ratatui::buffer::Buffer;
+    use ratatui::style::Color;
+
+    fn theme(name: ThemeName, kind: Background, transparent: bool) -> Theme {
+        Theme::new(IconSet::Unicode, true)
+            .truecolor(true)
+            .look(name, transparent)
+            .with_background(Some(kind), None)
+    }
+
+    fn draw(h: &Harness, w: u16, rows: u16) -> Buffer {
+        h.drawn(w, rows).buffer().clone()
+    }
+
+    fn rgb(c: Color) -> Option<[u8; 3]> {
+        match c {
+            Color::Rgb(r, g, b) => Some([r, g, b]),
+            _ => None,
+        }
+    }
+
+    /// Each cell's text, then a row of its colour's role (`.` the text
+    /// colour, `m` muted, `f` faint, `r` rule, `a` accent, `g` good, `x`
+    /// alert, `w` warn, `p` pending, `n` notable, `?` none of them), then
+    /// one of its background's (`.` the theme's, `s` selection, `u`
+    /// surface, `+` `-` diff tints) where it is not the theme's.
+    fn roles(buf: &Buffer, s: &Scheme) -> String {
+        let fg = |c: [u8; 3]| match c {
+            c if c == s.fg => '.',
+            c if c == s.muted => 'm',
+            c if c == s.faint => 'f',
+            c if c == s.rule => 'r',
+            c if c == s.accent => 'a',
+            c if c == s.good => 'g',
+            c if c == s.alert => 'x',
+            c if c == s.warn => 'w',
+            c if c == s.pending => 'p',
+            c if c == s.notable => 'n',
+            _ => '?',
+        };
+        let bg = |c: [u8; 3]| match c {
+            c if c == s.bg => '.',
+            c if c == s.selection => 's',
+            c if c == s.surface => 'u',
+            c if c == s.added || c == s.added_word => '+',
+            c if c == s.removed || c == s.removed_word => '-',
+            _ => '?',
+        };
+        let mut out = String::new();
+        for y in 0..buf.area.height {
+            let (mut text, mut fgs, mut bgs) = (String::new(), String::new(), String::new());
+            for x in 0..buf.area.width {
+                let cell = &buf[(x, y)];
+                text.push_str(cell.symbol());
+                fgs.push(rgb(cell.fg).map_or('!', fg));
+                bgs.push(rgb(cell.bg).map_or('!', bg));
+            }
+            out.push_str(text.trim_end());
+            out.push('\n');
+            for marks in [fgs, bgs] {
+                let marks = marks.trim_end_matches('.');
+                if !marks.is_empty() {
+                    out.push_str(marks);
+                    out.push('\n');
+                }
+            }
+        }
+        out
+    }
+
+    /// A painted snapshot per theme and variant: the PR list with a
+    /// filter chip, its tabs and the selected row.
+    #[test]
+    fn each_theme_paints_the_list() {
+        for name in ThemeName::ALL.into_iter().skip(1) {
+            for kind in [Background::Dark, Background::Light] {
+                let mut h = Harness::themed(theme(name, kind, false)).with(normal());
+                h.press(KeyCode::Char('/'));
+                type_text(&mut h, "ci:fail");
+                h.press(KeyCode::Enter);
+                let s = scheme(name, kind).unwrap();
+                insta::assert_snapshot!(
+                    format!("theme_{}_{}", name.name(), kind.name()),
+                    roles(&draw(&h, 96, 12), &s)
+                );
+            }
+        }
+    }
+
+    /// A built-in theme leaves no cell to the terminal's own colours,
+    /// unless it is transparent: then only the background is the
+    /// terminal's.
+    #[test]
+    fn a_theme_paints_every_cell() {
+        for transparent in [false, true] {
+            let mut h = Harness::themed(theme(ThemeName::Kanagawa, Background::Dark, transparent))
+                .with(normal());
+            h.press(KeyCode::Char('f'));
+            let buf = draw(&h, 120, 30);
+            let s = scheme(ThemeName::Kanagawa, Background::Dark).unwrap();
+            let cells = || buf.content.iter();
+            assert!(
+                cells().all(|c| c.fg != Color::Reset),
+                "fg left to the terminal"
+            );
+            let reset = cells().filter(|c| c.bg == Color::Reset).count();
+            if transparent {
+                assert!(
+                    cells().all(|c| rgb(c.bg) != Some(s.bg)),
+                    "transparent paints bg"
+                );
+                assert!(reset > 0);
+            } else {
+                assert_eq!(reset, 0, "bg left to the terminal");
+            }
+        }
+    }
+
+    /// The variant follows the background; until it is known, dark.
+    #[test]
+    fn the_variant_follows_the_background() {
+        let bg = |t: Theme| {
+            let h = Harness::themed(t).with(normal());
+            rgb(draw(&h, 80, 10)[(79, 5)].bg)
+        };
+        let dark = scheme(ThemeName::Catppuccin, Background::Dark).unwrap().bg;
+        let light = scheme(ThemeName::Catppuccin, Background::Light).unwrap().bg;
+        let t = |kind| theme(ThemeName::Catppuccin, kind, false);
+        assert_eq!(bg(t(Background::Dark)), Some(dark));
+        assert_eq!(bg(t(Background::Light)), Some(light));
+        let unknown = Theme::new(IconSet::Unicode, true)
+            .truecolor(true)
+            .look(ThemeName::Catppuccin, false);
+        assert_eq!(bg(unknown), Some(dark));
+    }
+
+    /// Without 24-bit colour or with `NO_COLOR`, a built-in theme cannot
+    /// draw: the terminal's own colours stay.
+    #[test]
+    fn a_theme_needs_24_bit_colour() {
+        for t in [
+            Theme::new(IconSet::Unicode, true).look(ThemeName::Primer, false),
+            Theme::new(IconSet::Unicode, false)
+                .truecolor(true)
+                .look(ThemeName::Primer, false),
+        ] {
+            assert!(!t.painted());
+            let h = Harness::themed(t).with(normal());
+            assert!(draw(&h, 80, 10).content.iter().all(|c| rgb(c.bg).is_none()));
+        }
+    }
+
+    /// On the selected row, muted and faint text meet their targets in
+    /// every theme: where the theme's own tone does not, the next
+    /// stronger one draws (design.md).
+    #[test]
+    fn the_selected_row_stays_readable() {
+        let lum = |c: [u8; 3]| {
+            let lin = |v: u8| {
+                let v = f64::from(v) / 255.0;
+                if v <= 0.040_45 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
+        };
+        let contrast = |a, b| {
+            let (x, y) = (lum(a), lum(b));
+            (x.max(y) + 0.05) / (x.min(y) + 0.05)
+        };
+        let mut fixed = 0;
+        for name in ThemeName::ALL.into_iter().skip(1) {
+            for kind in [Background::Dark, Background::Light] {
+                let s = scheme(name, kind).unwrap();
+                let h = Harness::themed(theme(name, kind, false)).with(normal());
+                let buf = draw(&h, 100, 12);
+                for cell in buf
+                    .content
+                    .iter()
+                    .filter(|c| rgb(c.bg) == Some(s.selection))
+                {
+                    let fg = rgb(cell.fg).unwrap();
+                    if fg == s.muted {
+                        assert!(contrast(fg, s.selection) >= 4.4, "{name:?} {kind:?} muted");
+                    }
+                    if fg == s.faint {
+                        assert!(contrast(fg, s.selection) >= 2.9, "{name:?} {kind:?} faint");
+                    }
+                }
+                fixed += usize::from(contrast(s.muted, s.selection) < 4.4);
+            }
+        }
+        // The rule is not idle: some themes need it.
+        assert!(fixed > 0);
+    }
+}

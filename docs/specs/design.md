@@ -5,7 +5,7 @@ for NEX-251 and its children (NEX-252 to NEX-259). Evidence is in
 `docs/research/engineering/39-design-ui-ux.md`. Glyphs are in
 `crates/tui/src/theme.rs` (ADR 0005); keys are in `docs/specs/keys.md`.
 
-Status: decided 2026-10-31 by the founder. Built (NEX-252): the roles,
+Status: decided 2026-10-31 by the founder; themes 2026-11-01. Built (NEX-252): the roles,
 tones and hues below, bold off, key labels muted. Built (NEX-253): the
 large header with its context block and grid, the small header with its
 footer, whole hints, Ctrl-E. The API budget in the context block is not
@@ -30,10 +30,11 @@ contract where the two differ; the table says where.
 | `round2.html` | 3 Command palette | NEX-257 | planned |
 | `round2.html` | 4 Preview pane | NEX-254 | built; below 120x30 `p` is not offered, so no hint says why |
 | `round2.html` | 5 Diff: files, seen marks, overview rail | NEX-258 | planned |
-| `round3.html` | 1 Built-in themes, dark and light | NEX-256 | planned |
+| `round3.html` | 1 Built-in themes, dark and light | NEX-256 | built: the palettes, `[ui] theme` and `[ui] transparent`; the `:theme` picker is next. The founder chose from `themes.html` (real frames in each palette; switches for theme, variant, background, contrast and the picker's place) |
 | `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | planned |
-| `round3.html` | 3 Effects that earn their place | NEX-255 | planned |
+| `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write and the wait label; the badge pulse, count marks and the OS motion setting are NEX-268 |
 | `round3.html` | 4 Calm data views | NEX-262 (landed per hour: built), NEX-263 (the others) | planned |
+| `themes.html` | Themes and the `:theme` picker | NEX-256 | built: palettes; the picker is next |
 | `landed.html` | Landed at 120x35 | NEX-262, NEX-255 | built: strip, hourly bar, red line, tabs, rows, `n`/`N`, change marks |
 
 Real frames of built views, with the terminal's tones, come from the
@@ -124,12 +125,40 @@ built: it needs the background answer without 24-bit colour.
 
 ## Themes
 
-`terminal` is the default. Built-in themes (NEX-256) are fixed palettes
-for 24-bit colour, each a dark and light pair under one name: Primer
-(GitHub dimmed and light), Kanagawa (dragon and lotus), Everforest,
-Catppuccin (mocha and latte). `:theme` previews live; Enter keeps,
-Esc restores. A theme can leave the background to the terminal.
-Palettes are MIT; their notices ship with ngt.
+`terminal` is the default. Built-in themes (NEX-256, founder
+2026-11-01) are fixed palettes for 24-bit colour, each a dark and a
+light variant under one name: `primer` (GitHub dark dimmed and light),
+`kanagawa` (dragon and lotus), `everforest` (dark and light, medium),
+`catppuccin` (mocha and latte). Values and sources are in
+`crates/tui/src/themes.rs`; the MIT notices are in
+`THIRD-PARTY-NOTICES.md`.
+
+- `[ui] background` picks the variant: `auto` follows the terminal's
+  answer (dark until it answers, or when it does not).
+- A theme paints every cell: the views draw roles, and after each frame
+  `Theme::paint` puts the theme's text colour where a view left the
+  terminal's, and its background where a cell has none. Popups clear
+  their area, so the paint runs over the whole frame. `[ui]
+  transparent = true` leaves the background to the terminal; then the
+  theme draws only once the background's kind is known (config or the
+  terminal's answer), never on a guess.
+- Contrast: where an upstream colour misses its target on the theme's
+  background or its surface (chips, banners; text and hues 4.5:1,
+  faint 3:1, with the tones' margin), it moves toward the text colour
+  in 2% steps until it meets it. A diff tint gives way toward the
+  background until code on it reads at 4.5:1. On the selected row, a
+  muted or faint tone that misses its target there draws in the next
+  stronger one (text, or muted).
+- Roles: the accent is the theme's blue; pending, new and hunk share
+  its teal (new and pending share a glyph); notable is its purple.
+  Syntax colour takes the theme's hues for the named colours: comments
+  muted, never the green, red or hunk colour.
+- Without 24-bit colour, or with `NO_COLOR`, a theme does not draw: the
+  terminal's colours stay. No 256-colour quantising.
+- `:theme` (next PR) opens a box at the lower right without dimming the
+  view: `j`/`k` preview live, Enter keeps it and writes `[ui] theme` to
+  `config.toml` (comments kept), Esc restores. It opens at the current
+  theme.
 
 ## Layout
 

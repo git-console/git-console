@@ -131,6 +131,14 @@ actionable.
   the `│` (the pane's text beside the row changes when the row moves).
   The view learns the terminal size only at its first frame: draw once
   before `p` in a test.
+- Built-in themes (NEX-256) are `themes.rs`. `App::render` ends with
+  `Theme::paint`, which fills cells a view left at `Color::Reset` with
+  the theme's text and background colours: a test that reads RGB
+  colours must draw through `App::render` (the `Harness` does). A view
+  never needs to know the theme. The mockup frames came from a scratch
+  test that painted each role in a marker colour (`Color::Rgb(1, 2, n)`)
+  and mapped markers to CSS variables: one set of real frames shows
+  every palette. Rebuild it that way for the next palette mockup.
 - Motion (NEX-255) is `fx.rs`: a tint is a pure function of the time
   since the change (`fx::tint`), so tests move the clock with
   `App::set_now` and read cell colours; there is no animation state. A

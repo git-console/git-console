@@ -103,6 +103,10 @@ pub struct UiConfig {
     pub background: Background,
     /// How much moves on screen (NEX-255).
     pub motion: Motion,
+    /// The colours: the terminal's own, or a built-in palette (NEX-256).
+    pub theme: ThemeName,
+    /// A built-in theme leaves the background to the terminal (NEX-256).
+    pub transparent: bool,
 }
 
 /// Whether the TUI may use the kitty keyboard protocol (NEX-78). The
@@ -217,6 +221,42 @@ pub enum Motion {
     Full,
     Reduced,
     None,
+}
+
+/// `[ui] theme` (NEX-256): `terminal` takes the terminal's own colours;
+/// the others are fixed palettes for 24-bit colour, each a dark and a
+/// light variant that `[ui] background` picks between.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeName {
+    #[default]
+    Terminal,
+    Primer,
+    Kanagawa,
+    Everforest,
+    Catppuccin,
+}
+
+impl ThemeName {
+    /// Every theme, in the order the `:theme` picker lists them.
+    pub const ALL: [Self; 5] = [
+        Self::Terminal,
+        Self::Primer,
+        Self::Kanagawa,
+        Self::Everforest,
+        Self::Catppuccin,
+    ];
+
+    /// The name in `config.toml`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Terminal => "terminal",
+            Self::Primer => "primer",
+            Self::Kanagawa => "kanagawa",
+            Self::Everforest => "everforest",
+            Self::Catppuccin => "catppuccin",
+        }
+    }
 }
 
 /// A loaded config plus the unknown keys we skipped.
@@ -480,6 +520,20 @@ mod tests {
         let ui = parse("").unwrap().config.ui;
         assert_eq!((ui.palette, ui.cursor), (Palette::Default, Cursor::Hidden));
         assert!(parse("[ui]\npalette = \"pink\"\n").is_err());
+    }
+
+    /// NEX-256: the theme is the terminal's unless the config names one;
+    /// its background is painted unless `transparent` says not to.
+    #[test]
+    fn theme_parses() {
+        let ui = parse("").unwrap().config.ui;
+        assert_eq!((ui.theme, ui.transparent), (ThemeName::Terminal, false));
+        for name in ThemeName::ALL {
+            let text = format!("[ui]\ntheme = \"{}\"\ntransparent = true\n", name.name());
+            let ui = parse(&text).unwrap().config.ui;
+            assert_eq!((ui.theme, ui.transparent), (name, true));
+        }
+        assert!(parse("[ui]\ntheme = \"solarized\"\n").is_err());
     }
 
     /// NEX-61: the background is `auto` unless the config says it.

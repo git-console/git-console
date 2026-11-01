@@ -575,6 +575,21 @@ impl App {
         self.theme.toned()
     }
 
+    /// A built-in theme draws (NEX-256).
+    pub fn painted(&self) -> bool {
+        self.theme.painted()
+    }
+
+    /// Change the theme (NEX-256): views read it at the next frame.
+    pub fn set_look(&mut self, name: ngt_core::config::ThemeName) {
+        self.theme.set_look(name);
+    }
+
+    /// The theme the config or the picker chose (NEX-256).
+    pub fn look_name(&self) -> ngt_core::config::ThemeName {
+        self.theme.look_name()
+    }
+
     pub fn background(&self) -> Option<crate::theme::Background> {
         self.theme.background()
     }
@@ -2404,6 +2419,12 @@ impl App {
     }
 
     pub fn render(&self, frame: &mut Frame) {
+        self.render_views(frame);
+        // A built-in theme's background and text colour (NEX-256).
+        self.theme.paint(frame.buffer_mut());
+    }
+
+    fn render_views(&self, frame: &mut Frame) {
         let area = frame.area();
         self.size.set((area.width, area.height));
         let large = self.large_header(area);

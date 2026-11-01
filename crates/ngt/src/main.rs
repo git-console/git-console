@@ -264,6 +264,8 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
                     read_only,
                     background: loaded.config.ui.background,
                     motion: loaded.config.ui.motion,
+                    theme: loaded.config.ui.theme,
+                    transparent: loaded.config.ui.transparent,
                 },
                 loaded.sections.clone(),
                 loaded.config.aliases.clone(),

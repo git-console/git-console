@@ -59,6 +59,32 @@ fn a_keystroke_repaints_within_budget() {
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
 
+/// NEX-256: a built-in theme paints every cell after each frame; moves
+/// and jumps over the full list still repaint within the budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_with_a_built_in_theme_repaints_within_budget() {
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.set_look(ngt_core::config::ThemeName::Kanagawa);
+    assert!(app.painted());
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::Char('G'),
+        KeyCode::Char('k'),
+        KeyCode::Char('g'),
+    ];
+    let times: Vec<Duration> = (0..400)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("key to frame with a theme", times);
+}
+
 /// NEX-41: each letter typed into `/` filters 1,000 rows and repaints within
 /// the frame budget.
 #[test]

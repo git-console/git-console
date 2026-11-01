@@ -7,6 +7,13 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Built-in themes (NEX-256): `[ui] theme = "primer"`, `"kanagawa"`,
+  `"everforest"` or `"catppuccin"`, each with a dark and a light
+  variant that follows `[ui] background`. A theme paints the whole
+  screen in its own colours; `[ui] transparent = true` keeps the
+  terminal's background. Colours that would be hard to read are made
+  stronger. Needs 24-bit colour; the default stays your terminal's own
+  colours.
 - A wait shows its label only when it is slow (NEX-255): nothing for
   300 ms, then "Reading …" with the seconds so far, so fast cache reads
   never flash a label. A write or a copy that went through tints its
