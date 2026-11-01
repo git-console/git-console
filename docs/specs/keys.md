@@ -47,7 +47,8 @@ first that does not fit. `esc back`, `q quit` and `? all keys` always
 show (NEX-44, NEX-73); below about 30 columns back gives way first,
 then help, and quit stays. The `?` overlay lists every key. While you
 type, letter keys and Ctrl-E go to the input and are not offered. The
-bar, the help, the copy menu and the write dialogs show their own keys:
+bar, the help, the copy menu, the theme picker and the write dialogs
+show their own keys:
 the header offers none under them. Each key has its group
 and short label in its table (`Entry::group`, `Entry::short`).
 
@@ -60,7 +61,7 @@ and short label in its table (`Entry::group`, `Entry::short`).
 | `q`, Ctrl-C | quit; Ctrl-C also cancels what you type |
 | Ctrl-Z | suspend (`fg` returns) |
 | Ctrl-E | small or large header (NEX-253); kept per account |
-| `:` | command bar |
+| `:` | command bar; `:theme` picks the colours (NEX-256): `j` `k` preview each theme at once, Enter keeps it and writes `[ui] theme` to `config.toml`, Esc or `q` puts the old one back |
 | `[` `]` | back, forward (the diff uses them for hunks) |
 | `-` | last view |
 | `A` | activity |

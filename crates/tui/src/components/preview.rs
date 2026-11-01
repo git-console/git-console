@@ -60,7 +60,7 @@ pub struct Preview {
     max_scroll: Cell<u16>,
     /// The description's rows for a PR and a width: wrapping a long body
     /// on every frame costs more than the frame budget (NEX-55).
-    body: RefCell<Option<(PrId, usize, Rows)>>,
+    body: RefCell<Option<(PrId, usize, u32, Rows)>>,
     /// The selected PR's read on its way, and the PR (NEX-255): each row
     /// the cursor reaches starts its own wait, so `j` held down shows
     /// no label.
@@ -345,8 +345,8 @@ impl Preview {
             .body
             .borrow()
             .as_ref()
-            .filter(|(id, w, _)| *id == row.id && *w == cols)
-            .map(|(_, _, rows)| rows.clone());
+            .filter(|(id, w, stamp, _)| *id == row.id && *w == cols && *stamp == t.stamp())
+            .map(|(_, _, _, rows)| rows.clone());
         let rows = cached.unwrap_or_else(|| {
             let shown = super::doc::rows(&view.doc, cols, false, Some(BODY_ROWS), t);
             let mut rows = shown.rows;
@@ -363,7 +363,7 @@ impl Preview {
             }
             let rows = Rc::new(rows);
             self.body
-                .replace(Some((row.id.clone(), cols, rows.clone())));
+                .replace(Some((row.id.clone(), cols, t.stamp(), rows.clone())));
             rows
         });
         out.extend(rows.iter().cloned());

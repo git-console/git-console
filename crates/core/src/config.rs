@@ -309,7 +309,7 @@ fn sections(config: &Config) -> std::result::Result<Vec<Section>, String> {
 }
 
 /// Names the bar keeps for itself: an alias cannot hide them.
-const RESERVED: &[&str] = &["q", "quit"];
+const RESERVED: &[&str] = &["q", "quit", "theme"];
 
 fn check_aliases(aliases: &BTreeMap<String, String>) -> std::result::Result<(), String> {
     if aliases.is_empty() {
@@ -351,6 +351,85 @@ pub fn load(path: &Path) -> Result<Loaded> {
         path: path.to_owned(),
         message,
     })
+}
+
+/// Write `[ui] theme = "<name>"` into the config at `path` (NEX-256,
+/// ADR 0031). Every other byte stays: comments (also those on the
+/// `theme` line), order, unknown keys, line ends and a byte-order mark.
+/// A symlink stays one: its target is written; a link to nothing and a
+/// read-only file are left alone. A missing file becomes `[ui]` with the
+/// theme. The result must load, or nothing is written.
+pub fn set_theme(path: &Path, name: ThemeName) -> Result<()> {
+    let refuse = |message: &str| Error::Config {
+        path: path.to_owned(),
+        message: message.to_owned(),
+    };
+    let target = match std::fs::canonicalize(path) {
+        Ok(target) => target,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // Writing would replace the link with a file.
+            if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
+                return Err(refuse("it is a symlink to a file that does not exist"));
+            }
+            path.to_owned()
+        }
+        Err(e) => return Err(Error::io(format!("cannot read {}", path.display()), e)),
+    };
+    if std::fs::metadata(&target).is_ok_and(|m| m.permissions().readonly()) {
+        return Err(refuse("the file is read-only"));
+    }
+    let text = match std::fs::read_to_string(&target) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(Error::io(format!("cannot read {}", path.display()), e)),
+    };
+    let edited = with_theme(&text, name).map_err(|message| refuse(&message))?;
+    if let Some(dir) = target.parent().filter(|d| !d.as_os_str().is_empty()) {
+        crate::paths::ensure_private_dir(dir)?;
+    }
+    crate::paths::write_private(&target, &edited)
+}
+
+/// `text` with `[ui] theme` set to `name`, checked by the config parser.
+fn with_theme(text: &str, name: ThemeName) -> std::result::Result<String, String> {
+    // toml_edit writes `\n` and drops a byte-order mark: both come back.
+    let (bom, text) = match text.strip_prefix('\u{feff}') {
+        Some(rest) => ("\u{feff}", rest),
+        None => ("", text),
+    };
+    let crlf = text.contains("\r\n");
+    let text = text.replace("\r\n", "\n");
+    let mut doc: toml_edit::DocumentMut = text
+        .parse()
+        .map_err(|e: toml_edit::TomlError| e.to_string())?;
+    let out = match doc.get_mut("ui") {
+        Some(ui) => {
+            let ui = ui
+                .as_table_like_mut()
+                .ok_or_else(|| "`ui` is not a table".to_owned())?;
+            // An existing value changes in place, with its comments.
+            match ui.get_mut("theme").and_then(toml_edit::Item::as_value_mut) {
+                Some(value) => {
+                    let decor = value.decor().clone();
+                    *value = toml_edit::Value::from(name.name());
+                    *value.decor_mut() = decor;
+                }
+                None => {
+                    ui.insert("theme", toml_edit::value(name.name()));
+                }
+            }
+            doc.to_string()
+        }
+        // No `[ui]` yet: a new table at the end, after any comments.
+        None => {
+            let body = text.trim_end();
+            let gap = if body.is_empty() { "" } else { "\n\n" };
+            format!("{body}{gap}[ui]\ntheme = \"{}\"\n", name.name())
+        }
+    };
+    parse(&out)?;
+    let out = if crlf { out.replace('\n', "\r\n") } else { out };
+    Ok(format!("{bom}{out}"))
 }
 
 fn parse(text: &str) -> std::result::Result<Loaded, String> {
@@ -534,6 +613,101 @@ mod tests {
             assert_eq!((ui.theme, ui.transparent), (name, true));
         }
         assert!(parse("[ui]\ntheme = \"solarized\"\n").is_err());
+    }
+
+    /// NEX-256: the picker's write keeps the file as the user wrote
+    /// it and changes only `[ui] theme`.
+    #[test]
+    fn set_theme_keeps_the_rest_of_the_file() {
+        let k = ThemeName::Kanagawa;
+        let text = "# my config\n[ui]\n# glyphs\nicons = \"ascii\"  # keep\ntheme = \"primer\"\n\n[changes]\nrepos = [\"cli/cli\"]\n";
+        let out = with_theme(text, k).unwrap();
+        assert_eq!(out, text.replace("\"primer\"", "\"kanagawa\""));
+        // No `[ui]` yet: one is added at the end.
+        let out = with_theme("[changes]\nrepos = []\n", k).unwrap();
+        assert_eq!(out, "[changes]\nrepos = []\n\n[ui]\ntheme = \"kanagawa\"\n");
+        assert_eq!(with_theme("", k).unwrap(), "[ui]\ntheme = \"kanagawa\"\n");
+        // Inline and dotted tables take the key where they are.
+        let out = with_theme("ui = { icons = \"ascii\" }\n", k).unwrap();
+        assert_eq!(parse(&out).unwrap().config.ui.theme, k);
+        assert!(out.contains("icons = \"ascii\""), "{out}");
+        let out = with_theme("ui.icons = \"ascii\"\n", k).unwrap();
+        let ui = parse(&out).unwrap().config.ui;
+        assert_eq!((ui.theme, ui.icons), (k, IconSet::Ascii));
+        // Comments on the `theme` line stay, above it and after it.
+        let text = "[ui]\n# why\ntheme   =   'primer'   # fav\n";
+        let out = with_theme(text, k).unwrap();
+        assert_eq!(out, "[ui]\n# why\ntheme   =   \"kanagawa\"   # fav\n");
+        let out = with_theme("ui.theme = \"primer\" # dotted\n", k).unwrap();
+        assert_eq!(out, "ui.theme = \"kanagawa\" # dotted\n");
+        // Windows line ends and a byte-order mark stay.
+        let text = "\u{feff}[ui]\r\nicons = \"ascii\"\r\n\r\n[changes]\r\nrepos = []\r\n";
+        let out = with_theme(text, k).unwrap();
+        assert_eq!(
+            out,
+            "\u{feff}[ui]\r\nicons = \"ascii\"\r\ntheme = \"kanagawa\"\r\n\r\n[changes]\r\nrepos = []\r\n"
+        );
+        // A file that would not load is never written.
+        assert!(with_theme("[ui]\nicons = \"emoji\"\n", k).is_err());
+        assert!(with_theme("ui = 3\n", k).is_err());
+        assert!(with_theme("[ui\n", k).is_err());
+    }
+
+    /// NEX-256: the write goes to the file on disk, through a symlink to
+    /// its target, and a missing file and folder are created.
+    #[test]
+    fn set_theme_writes_the_file() {
+        let dir = std::env::temp_dir().join(format!("ngt-set-theme-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("new").join("config.toml");
+        set_theme(&path, ThemeName::Everforest).unwrap();
+        assert_eq!(load(&path).unwrap().config.ui.theme, ThemeName::Everforest);
+        #[cfg(unix)]
+        {
+            let real = dir.join("dotfiles.toml");
+            std::fs::write(&real, "# mine\n").unwrap();
+            let link = dir.join("link.toml");
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            set_theme(&link, ThemeName::Catppuccin).unwrap();
+            assert!(
+                std::fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+            let text = std::fs::read_to_string(&real).unwrap();
+            assert_eq!(text, "# mine\n\n[ui]\ntheme = \"catppuccin\"\n");
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // A link to nothing stays a link; nothing is written.
+            let dangling = dir.join("dangling.toml");
+            std::os::unix::fs::symlink(dir.join("gone.toml"), &dangling).unwrap();
+            assert!(set_theme(&dangling, ThemeName::Primer).is_err());
+            assert!(
+                std::fs::symlink_metadata(&dangling)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+            assert!(!dir.join("gone.toml").exists());
+            // A read-only file is left as it is.
+            let locked = dir.join("locked.toml");
+            std::fs::write(&locked, "# locked\n").unwrap();
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o444)).unwrap();
+            assert!(set_theme(&locked, ThemeName::Primer).is_err());
+            assert_eq!(std::fs::read_to_string(&locked).unwrap(), "# locked\n");
+        }
+        // A broken file stays as it was.
+        let bad = dir.join("bad.toml");
+        std::fs::write(&bad, "[ui]\nicons = \"emoji\"\n").unwrap();
+        assert!(set_theme(&bad, ThemeName::Primer).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&bad).unwrap(),
+            "[ui]\nicons = \"emoji\"\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// NEX-61: the background is `auto` unless the config says it.

@@ -315,7 +315,7 @@ pub struct PrDetailView {
     /// (`[1]`): wrapping a long body on every frame costs more than the
     /// frame budget (NEX-55), and `b` goes back and forth. Cleared when
     /// the body changes.
-    body_rows: std::cell::RefCell<[Option<(usize, Rows)>; 2]>,
+    body_rows: std::cell::RefCell<[Option<(usize, u32, Rows)>; 2]>,
     /// The description as lines, parsed by the session (NEX-161).
     doc: Option<std::sync::Arc<ngt_core::markdown::Doc>>,
     /// The comments' and reviews' code blocks with hidden characters,
@@ -346,6 +346,8 @@ type Rows = std::rc::Rc<Vec<Line<'static>>>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct HeadKey {
     cols: usize,
+    /// `Theme::stamp` of the styles the rows took.
+    stamp: u32,
     generation: u64,
     second: i64,
     /// The wait label's step: it can change within a second.
@@ -359,6 +361,8 @@ type HeadCache = (HeadKey, Rows, Rows, Rows);
 /// One thread's wrapped rows, and what they were built for.
 struct ThreadRows {
     cols: usize,
+    /// `Theme::stamp` of the styles the rows took.
+    stamp: u32,
     chosen: bool,
     generation: u64,
     /// The rows say how old each comment is: true from `built_ms` until
@@ -560,8 +564,9 @@ impl PrDetailView {
             return std::rc::Rc::new(Vec::new());
         };
         let slot = usize::from(self.full);
-        if let Some((w, rows)) = &self.body_rows.borrow()[slot]
+        if let Some((w, stamp, rows)) = &self.body_rows.borrow()[slot]
             && *w == cols
+            && *stamp == t.stamp()
         {
             return rows.clone();
         }
@@ -582,7 +587,7 @@ impl PrDetailView {
         }
         rows.push(Line::raw(""));
         let rows = std::rc::Rc::new(rows);
-        self.body_rows.borrow_mut()[slot] = Some((cols, rows.clone()));
+        self.body_rows.borrow_mut()[slot] = Some((cols, t.stamp(), rows.clone()));
         rows
     }
 
@@ -814,6 +819,7 @@ impl PrDetailView {
     fn head_rows(&self, ctx: &Ctx<'_>, cols: usize) -> Head {
         let key = HeadKey {
             cols,
+            stamp: ctx.theme.stamp(),
             generation: self.generation.get(),
             second: ctx.now_ms.div_euclid(1000),
             wait: self.wait.step(ctx.now_ms),
@@ -846,6 +852,7 @@ impl PrDetailView {
             let rows = match slot {
                 Some(r)
                     if r.cols == cols
+                        && r.stamp == ctx.theme.stamp()
                         && r.chosen == chosen
                         && r.generation == self.threads_generation
                         && (r.built_ms..r.until_ms).contains(&now) =>
@@ -857,6 +864,7 @@ impl PrDetailView {
                     let rows = std::rc::Rc::new(wrap_all(&lines, cols));
                     *slot = Some(ThreadRows {
                         cols,
+                        stamp: ctx.theme.stamp(),
                         chosen,
                         generation: self.threads_generation,
                         built_ms: now,

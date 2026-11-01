@@ -105,7 +105,7 @@ pub struct DoctorView {
     page: Cell<usize>,
     total: Cell<usize>,
     /// The text wrapped for a width: wrapped once, not per frame.
-    rows: RefCell<Option<(usize, Rows)>>,
+    rows: RefCell<Option<(usize, u32, Rows)>>,
 }
 
 impl DoctorView {
@@ -178,8 +178,9 @@ impl DoctorView {
 
     /// The report's text wrapped for `room` cells; cached per width.
     fn rows(&self, room: usize, t: &Theme) -> Rows {
-        if let Some((w, rows)) = &*self.rows.borrow()
+        if let Some((w, stamp, rows)) = &*self.rows.borrow()
             && *w == room
+            && *stamp == t.stamp()
         {
             return Rc::clone(rows);
         }
@@ -194,7 +195,7 @@ impl DoctorView {
                 })
                 .unwrap_or_default(),
         );
-        *self.rows.borrow_mut() = Some((room, Rc::clone(&rows)));
+        *self.rows.borrow_mut() = Some((room, t.stamp(), Rc::clone(&rows)));
         rows
     }
 }

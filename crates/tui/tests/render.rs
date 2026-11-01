@@ -2761,7 +2761,7 @@ fn bar_popup(icons: IconSet) -> Harness {
 fn bar_popup_80x24() {
     let h = bar_popup(IconSet::Unicode);
     let screen = h.screen(80, 24);
-    assert!(screen.contains(" 9 of 12 · up/down choose"), "{screen}");
+    assert!(screen.contains(" 9 of 13 · up/down choose"), "{screen}");
     assert!(screen.contains("› ci"), "{screen}");
     insta::assert_snapshot!(screen);
 }
@@ -8060,6 +8060,19 @@ fn every_key_an_overlay_takes_is_in_its_hints() {
             Box::new(|| {
                 let mut h = Harness::new(IconSet::Unicode).with(normal());
                 h.press(KeyCode::Char('y'));
+                h.press(KeyCode::Down);
+                h
+            }),
+        ),
+        // NEX-256: `:theme`.
+        (
+            "theme picker",
+            false,
+            Box::new(|| {
+                let mut h = Harness::new(IconSet::Unicode).with(normal());
+                h.press(KeyCode::Char(':'));
+                type_text(&mut h, "theme");
+                h.press(KeyCode::Enter);
                 h.press(KeyCode::Down);
                 h
             }),
@@ -17506,5 +17519,205 @@ mod themes_view {
         }
         // The rule is not idle: some themes need it.
         assert!(fixed > 0);
+    }
+}
+
+/// NEX-256: `:theme` lists the themes in a box at the lower right, over
+/// the view without dimming it. Moving previews a theme at once; Enter
+/// keeps it and asks the session to write it; Esc puts the old one back.
+mod theme_picker {
+    use super::*;
+    use ngt_core::config::ThemeName;
+    use ngt_tui::theme::Background;
+    use ratatui::style::Color;
+
+    fn opened(t: Theme) -> Harness {
+        let mut h = Harness::themed(t).with(normal());
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "theme");
+        h.press(KeyCode::Enter);
+        h
+    }
+
+    fn truecolor(set: IconSet) -> Theme {
+        Theme::new(set, true)
+            .truecolor(true)
+            .with_background(Some(Background::Dark), None)
+    }
+
+    /// The background of a cell of the list, away from the box.
+    fn list_bg(h: &Harness) -> Color {
+        h.drawn(120, 30).buffer()[(2, 12)].bg
+    }
+
+    #[test]
+    fn theme_picker_80x24() {
+        insta::assert_snapshot!(opened(truecolor(IconSet::Unicode)).screen(80, 24));
+    }
+
+    #[test]
+    fn theme_picker_200x50() {
+        insta::assert_snapshot!(opened(truecolor(IconSet::Unicode)).screen(200, 50));
+    }
+
+    #[test]
+    fn theme_picker_ascii_80x24() {
+        insta::assert_snapshot!(opened(truecolor(IconSet::Ascii)).screen(80, 24));
+    }
+
+    /// Without 24-bit colour the picker says why no theme shows, and
+    /// that Enter still saves one.
+    #[test]
+    fn theme_picker_without_truecolor_80x24() {
+        insta::assert_snapshot!(opened(Theme::new(IconSet::Unicode, true)).screen(80, 24));
+    }
+
+    #[test]
+    fn moving_previews_and_esc_restores() {
+        let mut h = opened(truecolor(IconSet::Unicode));
+        let before = list_bg(&h);
+        assert_eq!(before, Color::Reset, "the terminal's own colours first");
+        h.press(KeyCode::Char('j'));
+        let primer = list_bg(&h);
+        assert_ne!(primer, before, "j shows primer at once");
+        h.press(KeyCode::Char('j'));
+        assert_ne!(list_bg(&h), primer, "and kanagawa next");
+        h.press(KeyCode::Esc);
+        assert_eq!(list_bg(&h), before, "esc puts the old theme back");
+        assert!(!h.screen(120, 30).contains("enter keeps"));
+        assert!(
+            commands_of(&mut h)
+                .iter()
+                .all(|c| !matches!(c, Command::SaveTheme(_)))
+        );
+    }
+
+    #[test]
+    fn enter_keeps_and_saves() {
+        let mut h = opened(truecolor(IconSet::Unicode));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        let kanagawa = list_bg(&h);
+        h.press(KeyCode::Enter);
+        assert_eq!(list_bg(&h), kanagawa, "the theme stays");
+        assert!(!h.screen(120, 30).contains("enter keeps"));
+        assert!(
+            commands_of(&mut h).contains(&Command::SaveTheme(ThemeName::Kanagawa)),
+            "enter writes it"
+        );
+        h.app.update(&Update::ThemeSaved {
+            name: ThemeName::Kanagawa,
+            path: "/home/u/.config/ngt/config.toml".into(),
+        });
+        let top = h.screen(120, 30);
+        assert!(top.contains("theme kanagawa saved to"), "{top}");
+    }
+
+    /// The picker says why no theme can draw: `NO_COLOR`, or a terminal
+    /// without 24-bit colour; and a transparent theme whose background is
+    /// not known yet shows no theme's colours and names the key.
+    #[test]
+    fn the_picker_says_why_no_theme_draws() {
+        let screen = opened(Theme::new(IconSet::Unicode, false).truecolor(true)).screen(80, 24);
+        assert!(screen.contains("NO_COLOR is set"), "{screen}");
+        let screen = opened(Theme::new(IconSet::Unicode, true)).screen(80, 24);
+        assert!(screen.contains("needs 24-bit colour"), "{screen}");
+        let t = Theme::new(IconSet::Unicode, true)
+            .truecolor(true)
+            .look(ThemeName::Primer, true);
+        let h = opened(t);
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("variant    not known yet"), "{screen}");
+        let row = screen
+            .lines()
+            .find(|l| l.contains("dimmed · light"))
+            .unwrap();
+        assert!(!row.contains('✓'), "no colours to show: {row}");
+    }
+
+    /// A short terminal drops the facts first, then scrolls the list so
+    /// the chosen theme stays in the box.
+    #[test]
+    fn the_picker_fits_a_short_terminal() {
+        let mut h = opened(truecolor(IconSet::Unicode));
+        for _ in 0..4 {
+            h.press(KeyCode::Char('j'));
+        }
+        let screen = h.screen(60, 9);
+        assert!(!screen.contains("variant"), "{screen}");
+        assert!(screen.contains("› catppuccin"), "{screen}");
+    }
+
+    /// The picker opens on the theme in use, so Enter at once keeps it.
+    #[test]
+    fn the_picker_opens_at_the_current_theme() {
+        let t = truecolor(IconSet::Unicode).look(ThemeName::Everforest, false);
+        let mut h = opened(t);
+        h.press(KeyCode::Enter);
+        assert!(commands_of(&mut h).contains(&Command::SaveTheme(ThemeName::Everforest)));
+    }
+
+    /// Every RGB colour in a frame comes from `name`'s dark palette:
+    /// rows built before a theme change are built again with the new
+    /// styles (`Theme::stamp`).
+    fn only_colours_of(h: &Harness, w: u16, rows: u16, name: ThemeName) {
+        let s = ngt_tui::themes::scheme(name, Background::Dark).unwrap();
+        let mine = [
+            s.bg,
+            s.fg,
+            s.muted,
+            s.faint,
+            s.rule,
+            s.surface,
+            s.selection,
+            s.accent,
+            s.good,
+            s.alert,
+            s.warn,
+            s.pending,
+            s.notable,
+            s.added,
+            s.added_word,
+            s.removed,
+            s.removed_word,
+        ];
+        let buf = h.drawn(w, rows).buffer().clone();
+        for (i, cell) in buf.content.iter().enumerate() {
+            for c in [cell.fg, cell.bg] {
+                if let Color::Rgb(r, g, b) = c {
+                    assert!(
+                        mine.contains(&[r, g, b]),
+                        "{name:?}: cell {i} has #{r:02x}{g:02x}{b:02x}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_theme_change_rebuilds_cached_rows() {
+        // The PR view: its description and threads are cached rows.
+        let mut h = Harness::themed(truecolor(IconSet::Unicode).look(ThemeName::Primer, false))
+            .with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
+        only_colours_of(&h, 120, 35, ThemeName::Primer);
+        h.app.set_look(ThemeName::Kanagawa);
+        only_colours_of(&h, 120, 35, ThemeName::Kanagawa);
+        // The list's preview: its description is cached too.
+        let mut h = Harness::themed(truecolor(IconSet::Unicode).look(ThemeName::Primer, false))
+            .with(normal());
+        h.screen(140, 35);
+        // A heading, a link, code and a fold take role colours.
+        let mut pr = for_the_head();
+        pr.body = "## Why\n\nSee [the issue](https://example.com) and `lock()`.\n\n<!-- note -->\n\n```rust\nfn a() {}\n```".into();
+        pr.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&pr.body));
+        h.app.update(&Update::Preview {
+            id: queue()[0].id.clone(),
+            pr: Some(Box::new(pr)),
+        });
+        only_colours_of(&h, 140, 35, ThemeName::Primer);
+        h.app.set_look(ThemeName::Kanagawa);
+        only_colours_of(&h, 140, 35, ThemeName::Kanagawa);
     }
 }

@@ -143,7 +143,7 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
 - New provider capability: extend the provider protocol, never special-case a host in core.
 - Run `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo test` before proposing changes.
 - Do not add a dependency without an ADR. Approved crates, versions and features
-  are listed in ADR 0011 (and 0008, 0014, 0016, 0018, 0020, 0021, 0022, 0023, 0025, 0027, 0028); add an entry to `[workspace.dependencies]`
+  are listed in ADR 0011 (and 0008, 0014, 0016, 0018, 0020, 0021, 0022, 0023, 0025, 0027, 0028, 0031); add an entry to `[workspace.dependencies]`
   only in the PR that first uses it. cargo-shear fails on unused entries.
   A version names the major only, or the minor for 0.x (`tokio = "1"`,
   `rusqlite = "0.40"`); `Cargo.lock` holds the exact version. A patch

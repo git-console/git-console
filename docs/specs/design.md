@@ -30,11 +30,11 @@ contract where the two differ; the table says where.
 | `round2.html` | 3 Command palette | NEX-257 | planned |
 | `round2.html` | 4 Preview pane | NEX-254 | built; below 120x30 `p` is not offered, so no hint says why |
 | `round2.html` | 5 Diff: files, seen marks, overview rail | NEX-258 | planned |
-| `round3.html` | 1 Built-in themes, dark and light | NEX-256 | built: the palettes, `[ui] theme` and `[ui] transparent`; the `:theme` picker is next. The founder chose from `themes.html` (real frames in each palette; switches for theme, variant, background, contrast and the picker's place) |
+| `round3.html` | 1 Built-in themes, dark and light | NEX-256 | built: the palettes, `[ui] theme`, `[ui] transparent` and the `:theme` picker. The founder chose from `themes.html` (real frames in each palette; switches for theme, variant, background, contrast and the picker's place) |
 | `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | planned |
 | `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write and the wait label; the badge pulse, count marks and the OS motion setting are NEX-268 |
 | `round3.html` | 4 Calm data views | NEX-262 (landed per hour: built), NEX-263 (the others) | planned |
-| `themes.html` | Themes and the `:theme` picker | NEX-256 | built: palettes; the picker is next |
+| `themes.html` | Themes and the `:theme` picker | NEX-256 | built: palettes and picker A (docked); its variant and background rows name the config keys instead of `tab` and `b` keys |
 | `landed.html` | Landed at 120x35 | NEX-262, NEX-255 | built: strip, hourly bar, red line, tabs, rows, `n`/`N`, change marks |
 
 Real frames of built views, with the terminal's tones, come from the
@@ -155,10 +155,17 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   muted, never the green, red or hunk colour.
 - Without 24-bit colour, or with `NO_COLOR`, a theme does not draw: the
   terminal's colours stay. No 256-colour quantising.
-- `:theme` (next PR) opens a box at the lower right without dimming the
+- `:theme` (built) opens a box at the lower right without dimming the
   view: `j`/`k` preview live, Enter keeps it and writes `[ui] theme` to
-  `config.toml` (comments kept), Esc restores. It opens at the current
-  theme.
+  `config.toml` (comments kept, ADR 0031), Esc or `q` restores. It opens
+  at the current theme. Each row shows its theme's pass, fail, running
+  and unknown glyphs in that theme's colours; the last rows name the
+  variant and the background and the keys that set them. Without 24-bit
+  colour or with `NO_COLOR` it says which, and Enter still saves; a
+  transparent theme whose background is not known yet shows no theme's
+  colours and says so. A short terminal drops the facts first, then
+  scrolls the list. Views that keep styled rows
+  key them on `Theme::stamp`, so a preview never shows old colours.
 
 ## Layout
 

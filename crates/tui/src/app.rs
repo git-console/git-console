@@ -3,12 +3,14 @@
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
 use std::collections::{BTreeMap, HashMap};
 
 use ngt_core::complete::Context;
+use ngt_core::config::ThemeName;
 use ngt_core::grammar::{self, BarOutcome, PrCommand, PrTarget};
 use ngt_core::history;
 use ngt_core::review::{self, Write, WriteContext, WriteKind, WriteTarget};
@@ -279,6 +281,16 @@ const VIEW_KINDS_KEPT: usize = 32;
 /// The copy menu's title: its keys (NEX-73).
 const COPY_TITLE: &str = "copy · j/k move · enter copies · esc/q close";
 
+/// `:theme` (NEX-256): the themes, previewed while the cursor moves.
+struct ThemePicker {
+    /// The theme to go back to on Esc.
+    before: ThemeName,
+    choice: Choice,
+}
+
+/// The theme picker's title: its keys.
+const THEME_TITLE: &str = "theme · j/k preview · enter keeps · esc/q restore";
+
 /// One row of the help: an entry of the top view's table or the global one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Row {
@@ -363,6 +375,8 @@ pub struct App {
     size: std::cell::Cell<(u16, u16)>,
     /// The `y` menu, while it is open.
     copy: Option<CopyMenu>,
+    /// `:theme` (NEX-256), over the view without dimming it.
+    theme_picker: Option<ThemePicker>,
     /// The row each popup the app owns last had chosen (NEX-246): the
     /// help's and the copy menu's per kind of view (their rows are the
     /// same in each view of a kind), the reviewer per PR. The diff's
@@ -479,6 +493,7 @@ impl Sent {
             | Command::Browse(_)
             | Command::Copy { .. }
             | Command::CopyText(_)
+            | Command::SaveTheme(_)
             | Command::DiffLeft(_)
             | Command::XrayLeft(_)
             | Command::CompareLeft(_)
@@ -516,6 +531,7 @@ impl App {
             active_sent_ms: None,
             help: None,
             copy: None,
+            theme_picker: None,
             help_memory: Memories::new(VIEW_KINDS_KEPT),
             copy_memory: Memories::new(VIEW_KINDS_KEPT),
             reviewer_memory: Memories::new(PRS_KEPT),
@@ -690,6 +706,9 @@ impl App {
         }
         if self.copy.is_some() {
             return self.copy_key(key);
+        }
+        if self.theme_picker.is_some() {
+            return self.theme_key(key);
         }
         let action = match self.top_mut().handle_key(key) {
             Action::None => match keys::find(GLOBAL, &key) {
@@ -1168,6 +1187,16 @@ impl App {
                 self.leave();
                 return;
             }
+            "theme" => {
+                self.bar = None;
+                let before = self.theme.look_name();
+                let at = ThemeName::ALL.iter().position(|n| *n == before);
+                self.theme_picker = Some(ThemePicker {
+                    before,
+                    choice: Choice::at(at.unwrap_or(0)),
+                });
+                return;
+            }
             _ => {}
         }
         // A left-out <PR> is the selected one (NEX-153).
@@ -1639,10 +1668,55 @@ impl App {
         self.copy = Some(menu);
     }
 
+    /// `:theme` (NEX-256): j/k show the next theme at once, Enter keeps
+    /// it and writes it to the config, Esc puts the old one back.
+    fn theme_key(&mut self, key: KeyEvent) {
+        let Some(mut picker) = self.theme_picker.take() else {
+            return;
+        };
+        let ctrl = key
+            .modifiers
+            .contains(crossterm::event::KeyModifiers::CONTROL);
+        let n = ThemeName::ALL.len();
+        let was = picker.choice.get();
+        match key.code {
+            KeyCode::Down | KeyCode::Char('j') if !ctrl => picker.choice.down(n),
+            KeyCode::Up | KeyCode::Char('k') if !ctrl => picker.choice.up(),
+            KeyCode::Enter => {
+                let name = ThemeName::ALL[picker.choice.get()];
+                self.theme.set_look(name);
+                self.send(Command::SaveTheme(name));
+                return;
+            }
+            KeyCode::Esc => {
+                self.theme.set_look(picker.before);
+                return;
+            }
+            KeyCode::Char('q') if !ctrl => {
+                self.theme.set_look(picker.before);
+                return;
+            }
+            KeyCode::Char('c') if ctrl => {
+                self.theme.set_look(picker.before);
+                return;
+            }
+            _ => {}
+        }
+        // Rows built with the old styles are built again: only on a move.
+        if picker.choice.get() != was {
+            self.theme.set_look(ThemeName::ALL[picker.choice.get()]);
+        }
+        self.theme_picker = Some(picker);
+    }
+
     /// The user types: the bar, a write dialog, the copy menu or a view's
     /// input takes printable keys (NEX-73).
     fn typing(&self) -> bool {
-        self.bar.is_some() || self.dialog_open() || self.copy.is_some() || self.top().typing()
+        self.bar.is_some()
+            || self.dialog_open()
+            || self.copy.is_some()
+            || self.theme_picker.is_some()
+            || self.top().typing()
     }
 
     fn global_available(&self, index: usize) -> bool {
@@ -1800,8 +1874,8 @@ impl App {
             bar.paste(text);
             return;
         }
-        // The copy menu takes no text either.
-        if self.copy.is_some() {
+        // The copy menu and the theme picker take no text either.
+        if self.copy.is_some() || self.theme_picker.is_some() {
             return;
         }
         if let Some(help) = self.help.as_mut() {
@@ -2148,6 +2222,9 @@ impl App {
                 self.bar = None;
                 self.help = None;
                 self.copy = None;
+                if let Some(picker) = self.theme_picker.take() {
+                    self.theme.set_look(picker.before);
+                }
                 // What their popups last chose (NEX-246).
                 self.help_memory.clear();
                 self.copy_memory.clear();
@@ -2359,6 +2436,12 @@ impl App {
                 self.say(Message::success(words));
             }
             Update::CopyFailed { message } => self.say(Message::failure(message.clone())),
+            Update::ThemeSaved { name, path } => self.say(Message::success(format!(
+                "theme {} saved to {}",
+                name.name(),
+                home_short(path)
+            ))),
+            Update::ThemeNotSaved { message } => self.say(Message::failure(message.clone())),
             // The session sends it only while the user is away (NEX-132).
             Update::Alert { text } => self.alerts.push_back(text.clone()),
             Update::Found { target, pr } => {
@@ -2467,7 +2550,12 @@ impl App {
         self.top().render(frame, body, &ctx);
         self.top().render_over(frame, body, &ctx);
         // An overlay covers the view's refs: no links under it.
-        if self.bar.is_some() || self.help.is_some() || self.flow.is_some() || self.copy.is_some() {
+        if self.bar.is_some()
+            || self.help.is_some()
+            || self.flow.is_some()
+            || self.copy.is_some()
+            || self.theme_picker.is_some()
+        {
             self.links.take();
         }
         if let Some(bar) = &self.bar {
@@ -2488,6 +2576,9 @@ impl App {
         }
         if let Some(menu) = &self.copy {
             self.render_copy(frame, body, menu);
+        }
+        if let Some(picker) = &self.theme_picker {
+            self.render_theme_picker(frame, body, picker);
         }
         // A dialog covers the view's selection; the reviewer picker has
         // its own.
@@ -2785,6 +2876,128 @@ impl App {
         }
     }
 
+    /// `:theme` (NEX-256): a box at the lower right of the view, which
+    /// it does not dim, so the theme shows on the real rows. Each row
+    /// shows its theme's pass, fail, running and unknown glyphs in that
+    /// theme's colours; the last rows say where the variant and the
+    /// background come from.
+    fn render_theme_picker(&self, frame: &mut Frame, area: Rect, picker: &ThemePicker) {
+        let t = &self.theme;
+        let kind = t.background().unwrap_or(crate::theme::Background::Dark);
+        // A transparent theme waits for the background's kind: until
+        // then no theme draws, and the picker shows no theme's colours.
+        let waits = t.transparent() && t.background().is_none();
+        let shows = t.can_paint() && !waits;
+        let rgb = |c: [u8; 3]| Style::new().fg(ratatui::style::Color::Rgb(c[0], c[1], c[2]));
+        let mut lines: Vec<Line<'static>> = ThemeName::ALL
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let chosen = i == picker.choice.get();
+                let pair = match name {
+                    ThemeName::Terminal => "your terminal's colours",
+                    ThemeName::Primer => "dimmed · light",
+                    ThemeName::Kanagawa => "dragon · lotus",
+                    ThemeName::Everforest => "dark · light",
+                    ThemeName::Catppuccin => "mocha · latte",
+                };
+                let cursor = format!("{} ", if chosen { t.icons.cursor } else { " " });
+                let title = if chosen {
+                    t.title.add_modifier(ratatui::style::Modifier::BOLD)
+                } else {
+                    t.title
+                };
+                let mut spans = vec![
+                    Span::styled(cursor, t.accent),
+                    Span::styled(format!("{:<11}", name.name()), title),
+                    Span::styled(format!("{pair:<24}"), t.muted),
+                ];
+                if shows && let Some(s) = crate::themes::scheme(*name, kind) {
+                    let i = &t.icons;
+                    for (glyph, c) in [
+                        (i.ok, s.good),
+                        (i.bad, s.alert),
+                        (i.pending, s.pending),
+                        (i.unknown, s.warn),
+                    ] {
+                        spans.push(Span::styled(format!("{glyph} "), rgb(c)));
+                    }
+                }
+                let line = Line::from(spans);
+                if chosen { line.style(t.selected) } else { line }
+            })
+            .collect();
+        let mut facts = vec![Line::raw("")];
+        let fact = |label: &str, value: String, key: &str| {
+            Line::from(vec![
+                Span::styled(format!("  {label:<11}"), t.faint),
+                Span::raw(value),
+                Span::styled(format!(" · {key}"), t.faint),
+            ])
+        };
+        let why = if !t.has_colour() {
+            Some("  NO_COLOR is set: no theme draws")
+        } else if !t.can_paint() {
+            Some("  needs 24-bit colour (COLORTERM=truecolor)")
+        } else {
+            None
+        };
+        match why {
+            Some(why) => {
+                facts.push(Line::styled(why, t.warn));
+                facts.push(Line::styled(
+                    "  enter still saves it for a terminal that has it",
+                    t.muted,
+                ));
+            }
+            None => {
+                let variant = if waits {
+                    "not known yet".to_owned()
+                } else {
+                    kind.name().to_owned()
+                };
+                facts.push(fact("variant", variant, "[ui] background"));
+                let bg = if t.transparent() {
+                    "the terminal's"
+                } else {
+                    "the theme's"
+                };
+                facts.push(fact("background", bg.to_owned(), "[ui] transparent"));
+            }
+        }
+        // A short terminal drops the facts first, then scrolls the list.
+        let room = usize::from(area.height.saturating_sub(2));
+        if lines.len() + facts.len() <= room {
+            lines.extend(facts);
+        }
+        let skip = skip_to(picker.choice.get(), room.max(1));
+        let lines: Vec<Line<'static>> = lines.into_iter().skip(skip).collect();
+        let width = area.width.saturating_sub(2).min(58);
+        let height = u16::try_from(lines.len() + 2)
+            .unwrap_or(u16::MAX)
+            .min(area.height);
+        // Docked at the lower right, one cell in from the edge.
+        let rect = Rect {
+            x: area.right().saturating_sub(width + 1).max(area.x),
+            y: area.bottom().saturating_sub(height).max(area.y),
+            width,
+            height,
+        };
+        frame.render_widget(Clear, rect);
+        frame.render_widget(Paragraph::new(lines).block(t.block(THEME_TITLE)), rect);
+        // The chosen row, for screen readers (NEX-85).
+        let inner = rect.inner(ratatui::layout::Margin::new(1, 1));
+        if let Ok(row) = u16::try_from(picker.choice.get().saturating_sub(skip))
+            && row < inner.height
+        {
+            self.selection.set(Some(Rect {
+                y: inner.y + row,
+                height: 1,
+                ..inner
+            }));
+        }
+    }
+
     /// The copy menu over the view: one row per text, its name first.
     fn render_copy(&self, frame: &mut Frame, area: Rect, menu: &CopyMenu) {
         let t = &self.theme;
@@ -3054,7 +3267,12 @@ impl App {
     /// keys: then none. While the user types, letter keys go to the input: not
     /// offered.
     fn hints(&self) -> Vec<(&'static Entry, Hint)> {
-        if self.bar.is_some() || self.dialog_open() || self.copy.is_some() || self.help.is_some() {
+        if self.bar.is_some()
+            || self.dialog_open()
+            || self.copy.is_some()
+            || self.theme_picker.is_some()
+            || self.help.is_some()
+        {
             return Vec::new();
         }
         let top = self.top();
@@ -3246,6 +3464,16 @@ impl App {
             .last_mut()
             .expect("the root view is never popped")
             .as_mut()
+    }
+}
+
+/// `path` with the home folder as `~`, as doctor shows it: a message on
+/// screen need not show the user name. Windows sets USERPROFILE.
+fn home_short(path: &std::path::Path) -> String {
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
+    match home.and_then(|h| path.strip_prefix(h).ok().map(std::path::Path::to_path_buf)) {
+        Some(rest) => std::path::Path::new("~").join(rest).display().to_string(),
+        None => path.display().to_string(),
     }
 }
 

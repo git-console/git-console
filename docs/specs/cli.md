@@ -634,7 +634,9 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
 stable ID (`pr:gh:<repo_id>:<number>`). A URL of another host is refused;
 the account's token is never sent to it. A stable ID must be in the cache.
 
-The TUI bar adds `q` and `quit`, and the aliases of `docs/specs/config.md`.
+The TUI bar adds `q` and `quit`, `theme` (the theme picker, NEX-256),
+and the aliases of `docs/specs/config.md`. An alias cannot take these
+names.
 A command that does not parse shows the error under the bar, with clap's
 suggestion when it has one; the text stays. Lines that ran are the bar's
 history: per account, in `<state dir>/history/<host>-<user id>` (0600),

@@ -43,6 +43,7 @@ pub fn start(
             // Without --account, stay on the last session's host; gh's active
             // account there decides the login.
             let state_dir = dirs.state.clone();
+            let config_file = dirs.config_file();
             let connect = move |rebuild| {
                 connect(
                     dirs.clone(),
@@ -58,6 +59,7 @@ pub fn start(
                 repos,
                 alerts,
                 doctor: Some(doctor),
+                config_file: Some(config_file),
             };
             session::run(
                 preload,

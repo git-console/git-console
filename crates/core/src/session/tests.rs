@@ -1072,12 +1072,15 @@ impl Run {
         let (tx, updates) = mpsc::channel(4096);
         let (commands, cmd_rx) = mpsc::channel(64);
         let state_dir = STATE_DIR.with(|s| s.borrow().clone());
+        // `:theme` writes next to the history, when a test keeps one.
+        let config_file = state_dir.as_ref().map(|d| d.join("config.toml"));
         let setup = Setup {
             sections: sections(),
             state_dir,
             repos: Vec::new(),
             alerts: ALERTS.with(|a| a.borrow().clone()),
             doctor: DOCTOR.with(|d| d.borrow().clone()),
+            config_file,
         };
         let task = tokio::spawn(run(preload, setup, connect, cmd_rx, tx, clock));
         // Real time, so paused tokio time cannot fire it.
@@ -3518,6 +3521,43 @@ async fn find_refuses_another_hosts_pr() {
         "{u:?}"
     );
     assert!(state.by_number_calls.lock().unwrap().is_empty());
+}
+
+/// NEX-256: `:theme` writes `[ui] theme` to the config file and says
+/// where; a run without a config file says why nothing was written.
+#[tokio::test(start_paused = true)]
+async fn save_theme_writes_the_config() {
+    use crate::config::ThemeName;
+    fresh_clock();
+    let state_dir = Dir::new("theme-state");
+    STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+    let (mut run, _state, _dir) = open_session("theme").await;
+    run.send(Command::SaveTheme(ThemeName::Kanagawa)).await;
+    let u = run
+        .until(|u| matches!(u, Update::ThemeSaved { .. } | Update::ThemeNotSaved { .. }))
+        .await;
+    assert!(
+        matches!(
+            &u,
+            Update::ThemeSaved {
+                name: ThemeName::Kanagawa,
+                ..
+            }
+        ),
+        "{u:?}"
+    );
+    let path = state_dir.0.join("config.toml");
+    let loaded = crate::config::load(&path).unwrap();
+    assert_eq!(loaded.config.ui.theme, ThemeName::Kanagawa);
+    drop(run);
+
+    STATE_DIR.with(|s| *s.borrow_mut() = None);
+    let (mut run, _state, _dir) = open_session("theme-none").await;
+    run.send(Command::SaveTheme(ThemeName::Primer)).await;
+    let u = run
+        .until(|u| matches!(u, Update::ThemeSaved { .. } | Update::ThemeNotSaved { .. }))
+        .await;
+    assert!(matches!(&u, Update::ThemeNotSaved { .. }), "{u:?}");
 }
 
 /// The history is per account and survives a restart.

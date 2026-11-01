@@ -54,6 +54,9 @@ pub struct Setup {
     /// Runs `:doctor` on the blocking pool (NEX-153). `None`: the
     /// command answers that doctor runs only in a shell.
     pub doctor: Option<crate::doctor::Runner>,
+    /// The config file `:theme` writes (NEX-256). `None`: nothing is
+    /// written (tests).
+    pub config_file: Option<PathBuf>,
 }
 
 /// The first event sync waits this long after connecting, so the section
@@ -470,6 +473,15 @@ pub enum Update {
     CopyFailed {
         message: String,
     },
+    /// `[ui] theme` was written to the config file (NEX-256).
+    ThemeSaved {
+        name: crate::config::ThemeName,
+        path: PathBuf,
+    },
+    /// The theme was not written: why. The file is as it was.
+    ThemeNotSaved {
+        message: String,
+    },
     /// Something needs the user, who is away (NEX-132): the TUI rings the
     /// terminal. ngt's own words and refs only.
     Alert {
@@ -573,6 +585,8 @@ impl Update {
             Self::BrowseFailed { .. } => "BrowseFailed",
             Self::Copied { .. } => "Copied",
             Self::CopyFailed { .. } => "CopyFailed",
+            Self::ThemeSaved { .. } => "ThemeSaved",
+            Self::ThemeNotSaved { .. } => "ThemeNotSaved",
             Self::Alert { .. } => "Alert",
             Self::Doctor(_) => "Doctor",
             Self::DoctorFailed(_) => "DoctorFailed",
@@ -810,6 +824,9 @@ pub enum Command {
     /// Copy text ngt built, such as the doctor report (NEX-153).
     /// Answered with `Copied` or `CopyFailed`.
     CopyText(String),
+    /// Write `[ui] theme` to the config file, keeping the rest of it
+    /// (`:theme`, NEX-256). Answered with `ThemeSaved` or `ThemeNotSaved`.
+    SaveTheme(crate::config::ThemeName),
 }
 
 /// A provider with its account's cache, ready to sync.
@@ -1739,6 +1756,8 @@ struct Session<P> {
     events_claim_first: Option<i64>,
     /// Where history files live; `None` keeps no history (tests).
     state_dir: Option<PathBuf>,
+    /// The config file `:theme` writes (NEX-256).
+    config_file: Option<PathBuf>,
     /// The last write prepared, for the account whose cache this is.
     prepared: Option<(WriteTarget, WriteKind, PathBuf)>,
     /// The last re-run prepared, for the account whose cache this is.
@@ -4546,6 +4565,46 @@ impl<P: Provider + Send + Sync> Session<P> {
         true
     }
 
+    /// Write `[ui] theme` on the blocking pool (NEX-256). The answer
+    /// says where, or why not; the log gets the kind of error only (the
+    /// config can name private repos).
+    fn save_theme(&self, name: crate::config::ThemeName) -> bool {
+        let updates = self.updates.clone();
+        let Some(path) = self.config_file.clone() else {
+            tokio::spawn(async move {
+                let message = "no config file in this run".to_owned();
+                let _ = updates.send(Update::ThemeNotSaved { message }).await;
+            });
+            return true;
+        };
+        tokio::spawn(async move {
+            let saved = tokio::task::spawn_blocking({
+                let path = path.clone();
+                // The user's words, and the log's (no paths, no text).
+                move || {
+                    crate::config::set_theme(&path, name)
+                        .map_err(|e| (e.to_string(), format!("{:?}", e.code())))
+                }
+            })
+            .await
+            .unwrap_or_else(|e| {
+                let words = crate::error::stopped_words("the config writer", &e);
+                Err((words.clone(), words))
+            });
+            let u = match saved {
+                Ok(()) => Update::ThemeSaved { name, path },
+                Err((words, log)) => {
+                    tracing::warn!("cannot write the theme: {log}");
+                    Update::ThemeNotSaved {
+                        message: format!("theme not saved: {words}"),
+                    }
+                }
+            };
+            let _ = updates.send(u).await;
+        });
+        true
+    }
+
     /// Copy text ngt built (the doctor report, NEX-153), in a worker.
     /// Its lines are cleaned: no control character reaches a paste.
     fn copy_text(&self, text: String) -> bool {
@@ -5086,6 +5145,7 @@ pub async fn run<P, C, F>(
         repos,
         alerts,
         doctor,
+        config_file,
     } = setup;
     assert!(
         !sections.is_empty(),
@@ -5152,6 +5212,7 @@ pub async fn run<P, C, F>(
         prepared: None,
         rerun_prepared: None,
         doctor,
+        config_file,
     };
     if let Some((_, label)) = s.shown.clone()
         && (!s
@@ -5640,6 +5701,7 @@ pub async fn run<P, C, F>(
                 Some(Command::Browse(page)) => s.browse(page).await,
                 Some(Command::Copy { page, what }) => s.copy(page, what).await,
                 Some(Command::CopyText(text)) => s.copy_text(text),
+                Some(Command::SaveTheme(name)) => s.save_theme(name),
                 Some(Command::Doctor(args)) => s.doctor(args).await,
                 Some(Command::Colour { id, paths, ahead }) => {
                     // The user moved to this PR's diff: jobs queued for

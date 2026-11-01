@@ -125,6 +125,15 @@ toward the text colour until it does. A built-in theme needs 24-bit colour (`COL
 without it, or with `NO_COLOR`, ngt uses the terminal's colours. The
 palettes are MIT; their notices are in `THIRD-PARTY-NOTICES.md`.
 
+`:theme` in the TUI picks the theme with a live preview: `j` and `k`
+show each theme at once, Enter keeps it and writes `theme` under `[ui]`
+in this file, and Esc or `q` puts the old one back. The write keeps
+the rest of the file as it is (comments, order, other keys, line ends),
+follows a symlink to its target, and writes nothing if the result would
+not load, the file is read-only, or the symlink points to nothing. The
+file is then private (0600 on Unix). A message says where it was saved
+(your home folder as `~`), or why not.
+
 ## `[[sections]]`
 
 The lists the TUI shows, in this order. `1`–`9` and `Tab` switch between

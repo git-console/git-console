@@ -139,6 +139,12 @@ actionable.
   test that painted each role in a marker colour (`Color::Rgb(1, 2, n)`)
   and mapped markers to CSS variables: one set of real frames shows
   every palette. Rebuild it that way for the next palette mockup.
+- A view that keeps styled rows across frames keys them on
+  `Theme::stamp` (it changes with every theme or background change):
+  `:theme` previews live, and a row cached under the old theme keeps
+  its colours. `theme_picker::a_theme_change_rebuilds_cached_rows`
+  checks that every RGB in a frame is the new theme's; a new cache adds
+  its view there.
 - Motion (NEX-255) is `fx.rs`: a tint is a pure function of the time
   since the change (`fx::tint`), so tests move the clock with
   `App::set_now` and read cell colours; there is no animation state. A

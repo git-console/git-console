@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `:theme` picks the colours with a live preview (NEX-256): `j` and `k`
+  show each theme at once, Enter keeps it and writes `[ui] theme` to
+  `config.toml` (comments and the rest of the file stay), and Esc puts
+  the old one back.
 - Built-in themes (NEX-256): `[ui] theme = "primer"`, `"kanagawa"`,
   `"everforest"` or `"catppuccin"`, each with a dark and a light
   variant that follows `[ui] background`. A theme paints the whole

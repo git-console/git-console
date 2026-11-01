@@ -341,6 +341,9 @@ pub struct Theme {
     /// The built-in palette in use: only with colour and 24-bit colour.
     /// Its variant follows the background, dark until it is known.
     scheme: Option<Scheme>,
+    /// New at each change of the roles: a view that keeps styled rows
+    /// builds them again when it differs (NEX-256).
+    stamp: u32,
 }
 
 /// The neutral tones of one background (NEX-252).
@@ -391,6 +394,7 @@ impl Theme {
             look: ThemeName::Terminal,
             transparent: false,
             scheme: None,
+            stamp: 0,
         };
         theme.apply();
         theme
@@ -417,6 +421,22 @@ impl Theme {
     /// A built-in palette draws: colour and 24-bit colour are on.
     pub fn painted(&self) -> bool {
         self.scheme.is_some()
+    }
+
+    /// A built-in palette can draw here: colour and 24-bit colour.
+    pub fn can_paint(&self) -> bool {
+        self.color && self.truecolor
+    }
+
+    /// The `[ui] transparent` setting.
+    pub fn transparent(&self) -> bool {
+        self.transparent
+    }
+
+    /// Changes with every change of the roles (the theme, the
+    /// background): a key for rows built with this theme's styles.
+    pub fn stamp(&self) -> u32 {
+        self.stamp
     }
 
     /// `[ui] motion` (NEX-255).
@@ -497,6 +517,8 @@ impl Theme {
     /// reads best on vanilla terminals (doc 39 §9): no ANSI blue as text
     /// on dark, no ANSI yellow, cyan or green on light.
     fn apply(&mut self) {
+        static STAMPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        self.stamp = STAMPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         // A transparent theme draws on the terminal's background: only
         // once its kind is known, never a guess.
         let kind = match self.background {

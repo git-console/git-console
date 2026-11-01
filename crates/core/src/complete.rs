@@ -21,7 +21,10 @@ use crate::grammar::{bar_command, bar_writes};
 static BAR: LazyLock<clap::Command> = LazyLock::new(bar_command);
 
 /// Commands the TUI bar knows that the shared grammar does not.
-pub const TUI_ONLY: &[(&str, &str)] = &[("quit", "Leave the TUI")];
+pub const TUI_ONLY: &[(&str, &str)] = &[
+    ("theme", "Pick the colours, with a live preview"),
+    ("quit", "Leave the TUI"),
+];
 
 /// Recent lines the popup offers at most, newest first.
 pub const RECENT: usize = 5;
@@ -433,7 +436,7 @@ mod tests {
             texts("", &[]),
             [
                 "pr", "doctor", "sync", "activity", "landed", "next", "ci", "search", "xray",
-                "quit", "mine", "sh"
+                "theme", "quit", "mine", "sh"
             ]
         );
         // Prefix, then alias prefix; substring last.
