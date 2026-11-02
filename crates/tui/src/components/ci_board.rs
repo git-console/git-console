@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use crossterm::event::KeyCode;
 use jiff::tz::TimeZone;
+use ngt_core::changes::Change;
 use ngt_core::checks::Outcome;
 use ngt_core::ci::{BoardRow, BranchRow, CiBoard, QueueRow, RedSince};
 use ngt_core::filter::{BoardItem, Query};
@@ -182,7 +183,7 @@ impl Row {
 }
 
 /// The item the cursor is on, to keep it there when the board changes.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Kept {
     Pr(ngt_proto::PrId, bool),
     Branch(String),
@@ -213,9 +214,115 @@ pub struct CiBoardView {
     /// The values the session sent, for the filter's popup (NEX-179).
     values: std::sync::Arc<ngt_core::complete::Values>,
     passing: (usize, usize),
+    /// Items a new read changed, not chosen yet, and their tints (NEX-259,
+    /// founder 2026-11-02: the list's change marks, NEX-255).
+    marks: std::collections::HashSet<Kept>,
+    tints: std::collections::HashMap<Kept, (Change, Cell<Option<i64>>)>,
+    /// The last read changed more items than `TINTS_AT_MOST`.
+    burst: bool,
 }
 
+/// More changed items than this at once: no tints, a count (doc 39 §10).
+const TINTS_AT_MOST: usize = 8;
+
 impl CiBoardView {
+    /// A key, before the chosen item counts as seen.
+    fn key(&mut self, key: crossterm::event::KeyEvent) -> Action {
+        if self.facets.is_open() {
+            if let Some(word) = self.facets.key(key) {
+                let step = filter_line::toggle(&mut self.query, &word);
+                return self.filter_step(step);
+            }
+            return Action::Consumed;
+        }
+        match self.query.as_mut().filter(|q| q.editing()) {
+            Some(q) => {
+                let step = q.key(key, &self.values);
+                self.filter_step(step)
+            }
+            None => crate::keys::dispatch(self, key),
+        }
+    }
+
+    /// What a new read changed (NEX-259): my PRs by the list's rules
+    /// (`changes::of`), a PR new to a merge queue, and a default branch
+    /// newly red, which escalates. Nothing on a first read.
+    fn note_changes(&mut self, board: &CiBoard) {
+        let Some(old) = &self.board else {
+            return;
+        };
+        let prs = |b: &CiBoard| -> Vec<ngt_core::cache::PrSummary> {
+            b.mine.iter().map(|r| r.pr.clone()).collect()
+        };
+        let mut changed: Vec<(Kept, Change)> =
+            ngt_core::changes::of(&prs(old), &prs(board), self.now_ms.get())
+                .into_iter()
+                .map(|(id, c)| (Kept::Pr(id, false), c))
+                .collect();
+        changed.extend(
+            board
+                .queue
+                .iter()
+                .filter(|q| !old.queue.iter().any(|o| o.pr.id == q.pr.id))
+                .map(|q| (Kept::Pr(q.pr.id.clone(), true), Change::Update)),
+        );
+        changed.extend(
+            board
+                .red
+                .iter()
+                .filter(|r| !old.red.iter().any(|o| o.tip.repo == r.tip.repo))
+                .map(|r| (Kept::Branch(r.tip.repo.clone()), Change::Escalation)),
+        );
+        let listed: std::collections::HashSet<Kept> = board
+            .mine
+            .iter()
+            .map(|r| Kept::Pr(r.pr.id.clone(), false))
+            .chain(board.queue.iter().map(|q| Kept::Pr(q.pr.id.clone(), true)))
+            .chain(
+                board
+                    .red
+                    .iter()
+                    .chain(&board.retried)
+                    .map(|r| Kept::Branch(r.tip.repo.clone())),
+            )
+            .collect();
+        self.marks.retain(|k| listed.contains(k));
+        self.tints.retain(|k, _| listed.contains(k));
+        let tinted = changed.len() <= TINTS_AT_MOST;
+        self.burst = !tinted || (self.burst && !self.marks.is_empty());
+        for (key, change) in changed {
+            if tinted {
+                self.tints.insert(key.clone(), (change, Cell::new(None)));
+            }
+            self.marks.insert(key);
+        }
+    }
+
+    /// The chosen item is seen: its mark goes (NEX-255).
+    fn chosen_is_seen(&mut self) {
+        if let Some(key) = self.rows.get(self.sel).and_then(|r| self.key_of(*r)) {
+            self.marks.remove(&key);
+            if self.marks.is_empty() {
+                self.burst = false;
+            }
+        }
+    }
+
+    /// An item's tint now, from the first frame that draws it.
+    fn tint_now(
+        &self,
+        key: &Kept,
+        under: Option<ratatui::style::Color>,
+        ctx: &Ctx<'_>,
+    ) -> Option<ratatui::style::Color> {
+        let (change, since) = self.tints.get(key)?;
+        let start = since.get().unwrap_or_else(|| {
+            since.set(Some(ctx.now_ms));
+            ctx.now_ms
+        });
+        crate::fx::tint(*change, start, ctx.now_ms, under, ctx.theme).colour
+    }
+
     pub fn new(tz: TimeZone) -> Self {
         Self {
             board: None,
@@ -233,6 +340,9 @@ impl CiBoardView {
             facets: facets::Picker::default(),
             values: std::sync::Arc::default(),
             passing: (0, 0),
+            marks: Default::default(),
+            tints: Default::default(),
+            burst: false,
         }
     }
 
@@ -769,6 +879,13 @@ impl CiBoardView {
         if !b.queue.is_empty() {
             spans.push(Span::raw(format!(" · {} in a merge queue", b.queue.len())));
         }
+        // NEX-255: a read changed too many items to tint them.
+        if self.burst && !self.marks.is_empty() {
+            spans.push(Span::styled(
+                format!(" · {} {} new", t.icons.mark, self.marks.len()),
+                t.new,
+            ));
+        }
         let mut out = vec![Line::from(spans)];
         // The header says it failed; here is why.
         if let Some(e) = &self.error {
@@ -839,20 +956,20 @@ impl Component for CiBoardView {
     }
 
     fn handle_key(&mut self, key: crossterm::event::KeyEvent) -> Action {
-        if self.facets.is_open() {
-            if let Some(word) = self.facets.key(key) {
-                let step = filter_line::toggle(&mut self.query, &word);
-                return self.filter_step(step);
-            }
-            return Action::Consumed;
-        }
-        match self.query.as_mut().filter(|q| q.editing()) {
-            Some(q) => {
-                let step = q.key(key, &self.values);
-                self.filter_step(step)
-            }
-            None => crate::keys::dispatch(self, key),
-        }
+        let done = self.key(key);
+        self.chosen_is_seen();
+        done
+    }
+
+    /// What changed since the last read is tinted until its fade ends
+    /// (NEX-255).
+    fn next_frame_ms(&self, now_ms: i64, t: &crate::theme::Theme) -> Option<i64> {
+        self.tints
+            .values()
+            .filter_map(|(change, since)| {
+                crate::fx::tint(*change, since.get()?, now_ms, None, t).next_ms
+            })
+            .min()
     }
 
     fn handle_paste(&mut self, text: &str) -> Action {
@@ -972,6 +1089,7 @@ impl Component for CiBoardView {
         match event {
             Update::CiBoard(board) => {
                 let before = self.chosen().and_then(|r| self.key_of(r));
+                self.note_changes(board);
                 self.board = Some(Arc::clone(board));
                 self.error = None;
                 self.build(before);
@@ -1046,15 +1164,35 @@ impl Component for CiBoardView {
                     break;
                 }
                 let mut own = self.lines(*r, cols, ctx).into_iter();
-                if i == self.sel && r.item() {
+                let key = self.key_of(*r);
+                let picked = i == self.sel && r.item();
+                if picked {
                     chosen = Some(lines.len());
-                    if let Some(mut first) = own.next() {
-                        // The cursor in the first cell, as in the list.
-                        if let Some(lead) = first.spans.first_mut().filter(|s| s.content == " ") {
-                            *lead = Span::styled(t.icons.cursor, t.accent);
-                        }
-                        lines.push(first.style(t.selected));
+                }
+                if let Some(mut first) = own.next() {
+                    let lead = first.spans.first_mut().filter(|s| s.content == " ");
+                    let mark = key.as_ref().is_some_and(|k| self.marks.contains(k));
+                    // The cursor in the first cell, as in the list; else
+                    // the mark of a change not seen yet (NEX-255).
+                    match lead {
+                        Some(lead) if picked => *lead = Span::styled(t.icons.cursor, t.accent),
+                        Some(lead) if mark => *lead = Span::styled(t.icons.mark, t.new),
+                        _ => {}
                     }
+                    let first = if picked {
+                        first.style(t.selected)
+                    } else {
+                        first
+                    };
+                    let under = if picked { t.selected.bg } else { None };
+                    let tint = key.as_ref().and_then(|k| self.tint_now(k, under, ctx));
+                    lines.push(match tint {
+                        Some(colour) => {
+                            let style = first.style.bg(colour);
+                            first.style(style)
+                        }
+                        None => first,
+                    });
                 }
                 lines.extend(own);
                 shown |= i == self.sel && lines.len() <= height;

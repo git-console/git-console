@@ -1,0 +1,37 @@
+---
+source: crates/tui/tests/render.rs
+expression: "super::diff_view::painted(&h, 120, 24)"
+---
+ ngt · torben@github.com · next                                                                           synced 3m ago
+ccccc
+ [1 Waiting on me 6]  2 Snoozed 1 · 2 not known
+.................................yyyyyyyyyyyyyy
+
+        PR                      TITLE                   WHY IT IS HERE                          WHO                 AGE
+  WAITING ON YOU  2
+................ccc
+ › ✗ ◦  api-gateway#4812        [new activity] Fix to⋯  review requested · re-review            mkoenig             12m
+cc.r
+   ! ◦  billing#1204            Handle Stripe webhook⋯  re-review                               akira               23h
+cc.r
+  YOURS · FAILING  2
+   ◉ ◦  web-app#9921            Migrate settings page⋯  changes requested · CI failing          lena-s               1h
+cc.c....................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+   ✓ ✓  api-gateway#4807        Add rate-limit header⋯  blocked: conflicts, behind base         jdoe                 3h
+cc.g.g..................................................mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm
+  WORKING  1
+   ✓ ◦  infra-terraform-m⋯#311  Bump aws provider to ⋯  in merge queue #2                       (renovate)           5h
+cc.g
+  READY TO MERGE  1
+   ? ?  mobile-ios#2210         Cache avatar images o⋯  ready to merge                          nina                 2w
+cc......................................................gggggggggggggggggggggggggggggggggggggg
+
+
+
+
+
+
+
+
+
+ j/k move · enter open · : command · z snooze · r sync · A activity · L landed · esc back · q quit · ? all keys

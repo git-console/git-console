@@ -9,6 +9,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent};
+use ngt_core::changes::Change;
 use ngt_core::merge::Blocker;
 use ngt_core::next::{NextRow, Reason, Shown};
 use ngt_core::review::ReviewNow;
@@ -28,7 +29,6 @@ use super::text::{clean, fit, width, wrap_line};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
-use crate::format::ago;
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
 
 pub const NAME: &str = "Next";
@@ -343,8 +343,9 @@ fn age_of(row: &NextRow, now_ms: i64) -> (String, bool) {
         return (format!("waits {}", crate::format::age(now_ms, at)), false);
     }
     match row.old_facts(now_ms) {
-        Some(at) => (format!("facts {}", ago(now_ms, at)), true),
-        None => (ago(now_ms, row.pr.updated_at_ms), false),
+        // As the list's AGE: `12m`, not `12m ago` (founder, 2026-11-02).
+        Some(at) => (format!("facts {}", crate::format::age(now_ms, at)), true),
+        None => (crate::format::age(now_ms, row.pr.updated_at_ms), false),
     }
 }
 
@@ -370,7 +371,17 @@ pub struct NextView {
     passing: Vec<usize>,
     /// The time of the last frame: `ci:` filters on the CI shown then.
     now_ms: Cell<i64>,
+    /// Rows a new read changed, not chosen yet, and their tints (NEX-259,
+    /// founder 2026-11-02: the list's change marks, NEX-255).
+    marks: std::collections::HashSet<ngt_proto::PrId>,
+    tints: std::collections::HashMap<ngt_proto::PrId, (Change, Cell<Option<i64>>)>,
+    /// The last read changed more rows than `TINTS_AT_MOST`.
+    burst: bool,
 }
+
+/// More changed rows than this at once: no tints, a count (doc 39 §10),
+/// as the list.
+const TINTS_AT_MOST: usize = 8;
 
 impl Default for NextView {
     fn default() -> Self {
@@ -379,6 +390,74 @@ impl Default for NextView {
 }
 
 impl NextView {
+    /// A key, before the chosen row counts as seen.
+    fn key(&mut self, key: KeyEvent) -> Action {
+        if self.facets.is_open() {
+            if let Some(word) = self.facets.key(key) {
+                let step = filter_line::toggle(&mut self.query, &word);
+                return self.filter_step(step);
+            }
+            return Action::Consumed;
+        }
+        match self.query.as_mut().filter(|q| q.editing()) {
+            Some(q) => {
+                let step = q.key(key, &self.values);
+                self.filter_step(step)
+            }
+            None => crate::keys::dispatch(self, key),
+        }
+    }
+
+    /// What a new read of the queue changed (NEX-259, the list's rules,
+    /// `changes::of`): rows new to it, a push or a comment, and red CI,
+    /// changes requested or a conflict. Nothing on a first read.
+    fn note_changes(&mut self, shown: &Shown) {
+        let Some(old) = &self.shown else {
+            return;
+        };
+        let prs = |s: &Shown| -> Vec<ngt_core::cache::PrSummary> {
+            s.queue.rows.iter().map(|r| r.pr.clone()).collect()
+        };
+        let changed = ngt_core::changes::of(&prs(old), &prs(shown), self.now_ms.get());
+        let listed: std::collections::HashSet<&ngt_proto::PrId> =
+            shown.queue.rows.iter().map(|r| &r.pr.id).collect();
+        self.marks.retain(|id| listed.contains(id));
+        self.tints.retain(|id, _| listed.contains(id));
+        let tinted = changed.len() <= TINTS_AT_MOST;
+        self.burst = !tinted || (self.burst && !self.marks.is_empty());
+        for (id, change) in changed {
+            if tinted {
+                self.tints.insert(id.clone(), (change, Cell::new(None)));
+            }
+            self.marks.insert(id);
+        }
+    }
+
+    /// The chosen row is seen: its mark goes (NEX-255).
+    fn chosen_is_seen(&mut self) {
+        if let Some(id) = self.chosen().map(|r| r.pr.id.clone()) {
+            self.marks.remove(&id);
+            if self.marks.is_empty() {
+                self.burst = false;
+            }
+        }
+    }
+
+    /// The row's tint now, from the first frame that draws it.
+    fn tint_now(
+        &self,
+        id: &ngt_proto::PrId,
+        under: Option<ratatui::style::Color>,
+        ctx: &Ctx<'_>,
+    ) -> Option<ratatui::style::Color> {
+        let (change, since) = self.tints.get(id)?;
+        let start = since.get().unwrap_or_else(|| {
+            since.set(Some(ctx.now_ms));
+            ctx.now_ms
+        });
+        crate::fx::tint(*change, start, ctx.now_ms, under, ctx.theme).colour
+    }
+
     pub fn new() -> Self {
         Self {
             shown: None,
@@ -394,6 +473,9 @@ impl NextView {
             values: std::sync::Arc::default(),
             passing: Vec::new(),
             now_ms: Cell::new(0),
+            marks: Default::default(),
+            tints: Default::default(),
+            burst: false,
         }
     }
 
@@ -478,7 +560,7 @@ impl NextView {
                 Reason::ReviewRequested => "review requested".to_owned(),
                 Reason::ReReview => "re-review".to_owned(),
                 Reason::ChangesRequestedOnMine => "changes requested".to_owned(),
-                Reason::CiFailedOnMine => "CI failed".to_owned(),
+                Reason::CiFailedOnMine => "CI failing".to_owned(),
                 Reason::Blocked(b) => format!(
                     "blocked: {}",
                     b.iter().map(blocker).collect::<Vec<_>>().join(", ")
@@ -646,9 +728,11 @@ impl NextView {
         // without colour (ADR 0005).
         let tab = |gap: &str, n: usize, name: &str, count: String, on: bool| {
             if on {
-                Span::styled(format!("{gap}[{n} {name} ({count})]"), t.title)
+                // As landed's tabs: the count after the name, no brackets
+                // (founder, 2026-11-02).
+                Span::styled(format!("{gap}[{n} {name} {count}]"), t.title)
             } else {
-                Span::styled(format!("{gap}{n} {name} ({count})"), t.muted)
+                Span::styled(format!("{gap}{n} {name} {count}"), t.muted)
             }
         };
         // A search that never synced may hold PRs that wait on me: the
@@ -686,6 +770,13 @@ impl NextView {
         let old = q.old_facts(ctx.now_ms);
         if !self.snoozed && old > 0 {
             spans.push(Span::styled(format!(" · {old} with old facts"), t.warn));
+        }
+        // NEX-255: a read changed too many rows to tint them.
+        if !self.snoozed && self.burst && !self.marks.is_empty() {
+            spans.push(Span::styled(
+                format!(" · {} {} new", t.icons.mark, self.marks.len()),
+                t.new,
+            ));
         }
         let unseen = q.not_seen();
         if !self.snoozed && unseen > 0 {
@@ -802,20 +893,20 @@ impl Component for NextView {
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> Action {
-        if self.facets.is_open() {
-            if let Some(word) = self.facets.key(key) {
-                let step = filter_line::toggle(&mut self.query, &word);
-                return self.filter_step(step);
-            }
-            return Action::Consumed;
-        }
-        match self.query.as_mut().filter(|q| q.editing()) {
-            Some(q) => {
-                let step = q.key(key, &self.values);
-                self.filter_step(step)
-            }
-            None => crate::keys::dispatch(self, key),
-        }
+        let done = self.key(key);
+        self.chosen_is_seen();
+        done
+    }
+
+    /// What changed since the last read is marked and tinted until its
+    /// row is chosen (NEX-255).
+    fn next_frame_ms(&self, now_ms: i64, t: &crate::theme::Theme) -> Option<i64> {
+        self.tints
+            .values()
+            .filter_map(|(change, since)| {
+                crate::fx::tint(*change, since.get()?, now_ms, None, t).next_ms
+            })
+            .min()
     }
 
     fn handle_paste(&mut self, text: &str) -> Action {
@@ -925,6 +1016,7 @@ impl Component for NextView {
         } = event
         {
             let before = self.chosen().map(|r| r.pr.id.clone());
+            self.note_changes(shown);
             self.shown = Some(Arc::clone(shown));
             self.syncing = *syncing;
             self.problem = problem.clone();
@@ -1052,8 +1144,21 @@ impl Component for NextView {
                     if chosen {
                         ctx.select_row(body, y);
                     }
-                    let line = Self::row_line(rows[k], c, chosen, ctx);
-                    if chosen { line.style(t.selected) } else { line }
+                    let mut line = Self::row_line(rows[k], c, chosen, ctx);
+                    let id = &rows[k].pr.id;
+                    // Changed by a read, not chosen yet (NEX-255).
+                    if !chosen && self.marks.contains(id) {
+                        line.spans[0] = Span::styled(format!(" {}", t.icons.mark), t.new);
+                    }
+                    let line = if chosen { line.style(t.selected) } else { line };
+                    let under = if chosen { t.selected.bg } else { None };
+                    match self.tint_now(id, under, ctx) {
+                        Some(colour) => {
+                            let style = line.style.bg(colour);
+                            line.style(style)
+                        }
+                        None => line,
+                    }
                 }
             })
             .collect();

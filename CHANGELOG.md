@@ -407,6 +407,10 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- `:next` and the CI board mark and tint what a new read changed, as
+  the PR list does (NEX-259): `✦` until the row is chosen.
+- `:next` shows ages as `12m` and tab counts as `Waiting on me 6`, as
+  the PR list and landed do (NEX-259).
 - The PR view's fact labels are faint, and every fact it does not know
   says "not known" (NEX-259). Bots show as `(name)` there and in the
   path view, and the path view's CI uses the PR view's words.

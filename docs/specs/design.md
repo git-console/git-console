@@ -301,7 +301,9 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   review says how long it has waited instead, from when it was asked
   (`waits 17h`, founder 2026-11-01), and WAITING ON YOU's head says
   `· oldest waits 17h`; a re-review, or a request time not known, keeps
-  the PR's age (cache rule 51). Each row starts with
+  the PR's age (cache rule 51). AGE reads `12m`, as the list's
+  (founder 2026-11-02), and the tabs `[1 Waiting on me 6]  2 Snoozed 1`,
+  as landed's. Each row starts with
   the cursor, then CI and review glyphs, as in the list. The reason's
   tone follows its lane: failing in alert, a blocker notable, working
   muted, ready good.
@@ -414,6 +416,13 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
 | Data gets old or a sync fails | the age label turns warn, then alert with the reason; no motion |
 | Navigation, popups, tabs, scrolling | no animation |
 
+- Built in `:next` and the CI board too (NEX-259, founder 2026-11-02),
+  with the list's rules (`changes::of`): a new read marks and tints a
+  PR new to the queue, a push, a comment, and CI turned red, changes
+  requested or a conflict; on the board also a PR new to a merge queue
+  and a default branch newly red (an escalation). The mark goes when
+  the row is chosen; more than 8 at once give the `✦ N new` count
+  instead of tints. `:next` keeps its lanes' order.
 - Built (NEX-255, part 1) in the PR list: the static mark is `✦`
   (ascii `*`; `●` is East Asian Ambiguous) in the cursor cell, until the
   row is selected; the tint and fade below; the "N updated" chip; the

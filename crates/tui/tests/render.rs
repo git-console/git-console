@@ -9964,6 +9964,34 @@ mod ci_board {
 
     /// NEX-231 (colour, `painted`): running and waiting CI and the merge
     /// queue are pending (cyan), a retry is notable (magenta), never
+    /// NEX-259 (founder, 2026-11-02): a new read marks what changed, as
+    /// the list does: a branch newly red, and a PR new to a merge queue;
+    /// a first read marks nothing; the chosen item's mark goes.
+    #[test]
+    fn a_new_read_marks_what_changed() {
+        let mut h = shown(IconSet::Unicode);
+        let marked = |h: &Harness| -> Vec<String> {
+            h.screen(120, 60)
+                .lines()
+                .filter(|l| l.starts_with("\"✦"))
+                .map(str::to_owned)
+                .collect()
+        };
+        assert!(marked(&h).is_empty(), "a first read marks nothing");
+        let mut b = board();
+        let red = b.red.remove(0);
+        let mut older = board();
+        older.red.retain(|r| r.tip.repo != red.tip.repo);
+        older.queue.clear();
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(older)));
+        assert!(marked(&h).is_empty(), "less is no change");
+        b.red.insert(0, red.clone());
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(b)));
+        let rows = marked(&h);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(rows.iter().any(|r| r.contains(&red.tip.repo)), "{rows:?}");
+    }
+
     /// yellow.
     #[test]
     fn ci_board_in_colour() {
@@ -10740,6 +10768,18 @@ mod next_view {
         h
     }
 
+    /// NEX-259: the queue in colour: the lanes' faint heads, the cursor in
+    /// the accent, each reason in its lane's tone.
+    #[test]
+    fn next_painted() {
+        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "next");
+        h.press(KeyCode::Enter);
+        answered(&mut h, shown(), false, None);
+        insta::assert_snapshot!(super::diff_view::painted(&h, 120, 24));
+    }
+
     /// NEX-257 audit: when the chosen PR leaves the queue (snoozed, or a
     /// sync removed it), the cursor stays in its place, on the next PR,
     /// not on the first row.
@@ -10838,9 +10878,49 @@ mod next_view {
         assert_eq!(rows.len(), 2, "the lane head and one row: {screen}");
         let reviewed = format!("#{}", queue()[4].pr_ref.number);
         assert!(
-            line(&reviewed).contains("23h ago"),
+            line(&reviewed)
+                .trim_end_matches('"')
+                .trim_end()
+                .ends_with(" 23h"),
             "a re-review keeps its age"
         );
+    }
+
+    /// NEX-259 (founder, 2026-11-02): as in the list, a new read marks
+    /// the rows it changed (a push here, and a PR new to the queue) with
+    /// `✦` until each is chosen; a first read marks nothing.
+    #[test]
+    fn a_new_read_marks_what_changed() {
+        let mut h = opened(IconSet::Unicode);
+        answered(&mut h, shown(), false, None);
+        let marked = |h: &Harness| -> Vec<String> {
+            h.screen(120, 24)
+                .lines()
+                .filter(|l| l.starts_with("\" ✦"))
+                .map(str::to_owned)
+                .collect()
+        };
+        assert!(marked(&h).is_empty(), "a first read marks nothing");
+        let mut s = shown();
+        let pushed = s.queue.rows[1].pr.pr_ref.number;
+        s.queue.rows[1].pr.details.as_mut().unwrap().head_sha = Some("f".repeat(40));
+        let mut new = s.queue.rows[2].clone();
+        new.pr.id.number = 999;
+        new.pr.pr_ref.number = 999;
+        s.queue.rows.insert(3, new);
+        answered(&mut h, s, false, None);
+        let rows = marked(&h);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert!(
+            rows.iter().any(|r| r.contains(&format!("#{pushed} "))),
+            "{rows:?}"
+        );
+        assert!(rows.iter().any(|r| r.contains("#999 ")), "{rows:?}");
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('k'));
+        let rows = marked(&h);
+        assert_eq!(rows.len(), 1, "chosen once, seen: {rows:?}");
+        assert!(rows[0].contains("#999 "), "{rows:?}");
     }
 
     /// NEX-261 (founder, 2026-11-01): a PR that only being a draft blocks
@@ -10932,9 +11012,9 @@ mod next_view {
         };
         let warn = find("2 not known");
         assert_eq!(find("2 with old facts"), warn);
-        assert_eq!(find("facts 2h ago"), warn);
-        assert_eq!(find("facts 3d ago"), warn);
-        assert_ne!(find("5h ago"), warn, "a fresh row keeps its update age");
+        assert_eq!(find("facts 2h"), warn);
+        assert_eq!(find("facts 3d"), warn);
+        assert_ne!(find(" 5h"), warn, "a fresh row keeps its update age");
     }
 
     /// NEX-140: a row the last sync of its search did not see is dim, with
@@ -11039,17 +11119,11 @@ mod next_view {
             let head = screen.lines().nth(1).unwrap_or_default().to_owned();
             match (screen.contains(waiting), screen.contains(snoozed)) {
                 (true, false) => {
-                    assert!(
-                        head.contains("[1 Waiting on me (6)]  2 Snoozed (1)"),
-                        "{head}"
-                    );
+                    assert!(head.contains("[1 Waiting on me 6]  2 Snoozed 1"), "{head}");
                     1
                 }
                 (false, true) => {
-                    assert!(
-                        head.contains("1 Waiting on me (6)  [2 Snoozed (1)]"),
-                        "{head}"
-                    );
+                    assert!(head.contains("1 Waiting on me 6  [2 Snoozed 1]"), "{head}");
                     2
                 }
                 _ => panic!("{screen}"),
