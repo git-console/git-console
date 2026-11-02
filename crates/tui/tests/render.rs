@@ -76,6 +76,7 @@ fn pr(
             ci_at_ms: NOW - 2 * MIN,
             waiting: None,
             checking_waiting: false,
+            asked_at_ms: None,
             head_at_ms: Some(NOW - 2 * MIN),
             retention: ngt_core::ci::Retention::default(),
             review_known: true,
@@ -178,6 +179,7 @@ fn synced(ago: i64, error: Option<&str>) -> SyncStatus {
         next_allowed_at_ms: None,
         hidden: None,
         waiting_error: None,
+        asks_error: None,
     }
 }
 
@@ -404,6 +406,7 @@ fn list_never_synced_and_failed_says_so() {
             next_allowed_at_ms: None,
             hidden: None,
             waiting_error: None,
+            asks_error: None,
         }),
         prs: vec![],
     };
@@ -4585,6 +4588,7 @@ mod since_review {
                 ci_at_ms: NOW,
                 waiting: None,
                 checking_waiting: false,
+                asked_at_ms: None,
                 head_at_ms: Some(NOW),
                 retention: ngt_core::ci::Retention::default(),
                 review_known: true,
@@ -10754,6 +10758,40 @@ mod next_view {
         let _ = commands_of(&mut h);
         h.press(KeyCode::Enter);
         assert_eq!(h.opened_id(), Some(queue()[3].id.clone()), "{screen}");
+    }
+
+    /// NEX-261 (founder, 2026-11-01): a row that asks my review says how
+    /// long it has waited, from when it was asked; the lane head names
+    /// the oldest wait. A re-review row, or a request time not known,
+    /// keeps the PR's age.
+    #[test]
+    fn waiting_rows_say_how_long_they_wait() {
+        let mut s = shown();
+        for k in [0, 1] {
+            let d = s.queue.rows[k].pr.details.as_mut().expect("details");
+            d.asked_at_ms = Some(NOW - 17 * HOUR);
+        }
+        let mut h = opened(IconSet::Unicode);
+        answered(&mut h, s, false, None);
+        let screen = h.screen(120, 30);
+        let line = |needle: &str| {
+            screen
+                .lines()
+                .find(|l| l.contains(needle))
+                .unwrap_or_else(|| panic!("{needle}: {screen}"))
+                .to_owned()
+        };
+        assert!(
+            line("WAITING ON YOU").contains("2 · oldest waits 17h"),
+            "{screen}"
+        );
+        let rows: Vec<&str> = screen.lines().filter(|l| l.contains("waits 17h")).collect();
+        assert_eq!(rows.len(), 2, "the lane head and one row: {screen}");
+        let reviewed = format!("#{}", queue()[4].pr_ref.number);
+        assert!(
+            line(&reviewed).contains("23h ago"),
+            "a re-review keeps its age"
+        );
     }
 
     /// NEX-261 (founder, 2026-11-01): a PR that only being a draft blocks

@@ -213,6 +213,18 @@ fn cases() -> Vec<Case> {
             ),
         },
         Case {
+            fixtures: &["review_asks_cli_four_prs.json"],
+            replay: Replay::Graphql(
+                crate::asks::QUERY.into(),
+                json!({ "ids": [
+                    "PR_kwDODKw3uc8AAAABJwiFQg",
+                    "PR_kwDODKw3uc6K9Q9r",
+                    "PR_kwDODKw3uc8AAAABLE_4eQ",
+                    "PR_kwDODKw3uc8AAAABLKVR8g",
+                ] }),
+            ),
+        },
+        Case {
             fixtures: &["states_cli.json"],
             replay: Replay::Graphql(
                 crate::states::STATES.into(),

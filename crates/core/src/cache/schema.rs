@@ -1477,6 +1477,22 @@ CREATE TABLE check_history (
 -- repo's rows by the primary key.
 CREATE INDEX check_history_end ON check_history (completed_at_ms);
 "#,
+    // Step 51 (NEX-261, founder 2026-11-01): when my review was asked,
+    // read after a sync of the review-requested search. `asked_updated_ms`:
+    // the PR's `updated_at_ms` the read was for (a new request moves it);
+    // `asked_read_ms`: when it was read. `asked_at_ms` NULL: not known (a
+    // request through one of several teams, or older than the events
+    // read). `sync_state.asks_error`: why the last read failed.
+    r#"
+ALTER TABLE pull_requests ADD COLUMN asked_updated_ms INTEGER;
+ALTER TABLE pull_requests ADD COLUMN asked_read_ms INTEGER
+  CHECK ((asked_read_ms IS NULL) = (asked_updated_ms IS NULL));
+ALTER TABLE pull_requests ADD COLUMN asked_at_ms INTEGER
+  CHECK (asked_at_ms IS NULL OR asked_read_ms IS NOT NULL);
+-- Why the last read of the section's request times failed; NULL: it
+-- did not.
+ALTER TABLE sync_state ADD COLUMN asks_error TEXT;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

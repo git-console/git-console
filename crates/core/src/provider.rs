@@ -147,6 +147,32 @@ pub struct Waiting {
     pub waiting: Option<u64>,
 }
 
+/// Who a review request names (NEX-261).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Asked {
+    /// A person, a bot or a mannequin, by login.
+    Login(String),
+    /// A team, by `org/team`.
+    Team(String),
+    /// The host names no one: a team the token cannot see, or a deleted
+    /// account.
+    Hidden,
+}
+
+/// One PR's review requests (NEX-261): the open ones, and the newest
+/// request events with their times.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewAsks {
+    /// The PR's node ID.
+    pub node_id: String,
+    /// The requests still open. `None`: more than the host sends at once.
+    pub open: Option<Vec<Asked>>,
+    /// The newest request events, oldest first, at UTC milliseconds.
+    pub events: Vec<(Asked, i64)>,
+    /// The host holds older request events than `events`.
+    pub older: bool,
+}
+
 /// Told the new PRs of each search page as it comes (NEX-169).
 pub type OnPage<'a> = &'a (dyn Fn(&[PrRecord]) + Sync);
 
@@ -200,6 +226,14 @@ pub trait Provider {
         &self,
         node_ids: &[String],
     ) -> impl Future<Output = Result<Vec<Waiting>>> + Send;
+
+    /// The review requests of these PRs (node IDs), at most 25 (NEX-261):
+    /// when my review was asked, for `:next`. A PR the host does not
+    /// return is left out.
+    fn review_asks(
+        &self,
+        node_ids: &[String],
+    ) -> impl Future<Output = Result<Vec<ReviewAsks>>> + Send;
 
     /// PRs by node ID, at most 100, with the same fields as a search list
     /// (NEX-92): `doctor --verify` compares them with the stored rows. A PR
@@ -555,6 +589,13 @@ impl<P: Provider> Provider for Guarded<P> {
         node_ids: &[String],
     ) -> impl Future<Output = Result<Vec<Waiting>>> + Send {
         self.inner.waiting_workflows(node_ids)
+    }
+
+    fn review_asks(
+        &self,
+        node_ids: &[String],
+    ) -> impl Future<Output = Result<Vec<ReviewAsks>>> + Send {
+        self.inner.review_asks(node_ids)
     }
 
     fn prs_by_id(

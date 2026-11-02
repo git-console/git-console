@@ -278,3 +278,12 @@ actionable.
   change"; a rename with no change has no patch and 0/0 too.
 
 - The rustls provider is aws-lc-rs; `AWS_LC_SYS_USE_SYSTEM=0` disables system AWS-LC discovery when reproducible static builds are required.
+
+- Review request times (NEX-261, live on cli/cli 2026-11-01):
+  `timelineItems(itemTypes: [REVIEW_REQUESTED_EVENT])` costs no points
+  in a search page, but a page of 25 took about 1.5 s longer (3.0 s to
+  4.5 s): read it apart, by node IDs (`asks.rs`). Its `totalCount`
+  counts every timeline item, not only the asked types: use
+  `pageInfo.hasPreviousPage` to know of older events. A request to a
+  team the token cannot see has `requestedReviewer: null`, in
+  `reviewRequests` and in the events.

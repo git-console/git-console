@@ -72,7 +72,8 @@ pub async fn sync<P: crate::provider::Provider>(
             .await
             .map_err(|f| f.error)?;
     }
-    // Alerts read only the searches (NEX-132): 3 points a round.
+    // Alerts read only the searches (NEX-132): 3 points a round, and a
+    // point for each 25 review requests due (NEX-261), at most 3.
     if !details {
         return Ok(());
     }
@@ -646,6 +647,37 @@ pub fn split(mut queue: NextQueue, snoozes: &snooze::Snoozes) -> (Shown, Vec<Str
     (Shown { queue, snoozed }, woken)
 }
 
+/// When my review was asked (NEX-261, founder 2026-11-01: WAITING ON YOU
+/// shows how long it waited), from the PR's open requests and its newest
+/// request events. A request to me counts first; else the one team open
+/// for review I can see (the search matched me, so it is mine). `None`
+/// when that is not known: no open request names me or one team, the
+/// open list is cut, or my last request is older than the events read.
+pub fn asked_at(asks: &crate::provider::ReviewAsks, login: &str) -> Option<i64> {
+    use crate::provider::Asked;
+    let open = asks.open.as_ref()?;
+    let me = |a: &Asked| matches!(a, Asked::Login(l) if l.eq_ignore_ascii_case(login));
+    let who = if open.iter().any(me) {
+        Asked::Login(login.to_owned())
+    } else {
+        let mut teams = open.iter().filter(|a| matches!(a, Asked::Team(_)));
+        match (teams.next(), teams.next()) {
+            (Some(team), None) => team.clone(),
+            _ => return None,
+        }
+    };
+    let same = |a: &Asked| match (a, &who) {
+        (Asked::Login(a), Asked::Login(b)) => a.eq_ignore_ascii_case(b),
+        (Asked::Team(a), Asked::Team(b)) => a.eq_ignore_ascii_case(b),
+        _ => false,
+    };
+    asks.events
+        .iter()
+        .filter(|(a, _)| same(a))
+        .map(|(_, at)| *at)
+        .max()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -688,6 +720,7 @@ mod tests {
                 ci_at_ms: 1,
                 waiting: None,
                 checking_waiting: false,
+                asked_at_ms: None,
                 head_at_ms: None,
                 retention: crate::ci::Retention::default(),
                 review_known: true,
@@ -712,6 +745,7 @@ mod tests {
             next_allowed_at_ms: None,
             hidden: None,
             waiting_error: None,
+            asks_error: None,
         })
     }
 
@@ -973,5 +1007,39 @@ mod tests {
         std::fs::write(&path, "{not json").unwrap();
         assert!(snooze::load(&path).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// NEX-261: my request counts first, the newest one (asked again);
+    /// else the one open team request I can see. A team of several, a cut
+    /// open list, or no event for me in those read is not known.
+    #[test]
+    fn my_review_was_asked_at_my_newest_request() {
+        use crate::provider::{Asked, ReviewAsks};
+        let login = |l: &str| Asked::Login(l.into());
+        let team = |t: &str| Asked::Team(t.into());
+        let asks = |open: Option<Vec<Asked>>, events: Vec<(Asked, i64)>| ReviewAsks {
+            node_id: "PR_1".into(),
+            open,
+            events,
+            older: false,
+        };
+        let events = vec![
+            (login("Me"), 10),
+            (team("org/web"), 20),
+            (Asked::Hidden, 25),
+            (login("me"), 30),
+            (login("copilot-pull-request-reviewer"), 40),
+        ];
+        let mine = asks(Some(vec![login("ME"), team("org/web")]), events.clone());
+        assert_eq!(asked_at(&mine, "me"), Some(30), "asked again at 30");
+        let by_team = asks(Some(vec![team("org/web"), Asked::Hidden]), events.clone());
+        assert_eq!(asked_at(&by_team, "me"), Some(20));
+        let two = asks(Some(vec![team("org/web"), team("org/api")]), events.clone());
+        assert_eq!(asked_at(&two, "me"), None, "which team is mine");
+        assert_eq!(asked_at(&asks(None, events.clone()), "me"), None, "cut");
+        let gone = asks(Some(vec![login("me")]), vec![(login("other"), 5)]);
+        assert_eq!(asked_at(&gone, "me"), None, "older than the events read");
+        let none = asks(Some(vec![Asked::Hidden]), events);
+        assert_eq!(asked_at(&none, "me"), None);
     }
 }

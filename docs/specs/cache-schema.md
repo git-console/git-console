@@ -404,6 +404,9 @@ CREATE TABLE check_history (             -- finished check runs, 30 days (rule 5
   completed_at_ms INTEGER NOT NULL,      -- never before started_at_ms
   PRIMARY KEY (repo_db_id, check_key));
 CREATE INDEX check_history_end ON check_history (completed_at_ms);
+ALTER TABLE pull_requests ADD COLUMN asked_updated_ms INTEGER;  -- rule 51: the update read for
+ALTER TABLE pull_requests ADD COLUMN asked_read_ms INTEGER;     -- when; NULL with the one above
+ALTER TABLE pull_requests ADD COLUMN asked_at_ms INTEGER;       -- my request; NULL: not known
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -1342,6 +1345,31 @@ only when the stored field of its own direction is 0.
       512 KB. No blob text is stored. Each blob is read with its size
       (`byteSize`): text whose length is not that size is `not_utf8`
       (rule 46).
+51. When my review was asked (schema step 51, NEX-261; founder
+    2026-11-01: WAITING ON YOU shows how long it waited).
+    - After a sync of the review-requested search, its open rows that
+      are due are read, most recently updated first, 25 per query, at
+      most 60: never read, updated since the read (`asked_updated_ms`
+      is not `updated_at_ms`), read more than an hour ago (GitHub may not
+      count a new request as an update), or read after now (a backward
+      clock step). Other sections read none. The query holds each PR's
+      open requests and its newest 50 request events; in the list query
+      they made a page of 25 PRs about 1.5 s slower (cli/cli,
+      2026-11-01), so they come apart.
+    - `asked_at_ms` (`next::asked_at`, for the cache's owner): my newest
+      request event when a request to me is open; else the newest event
+      of the one team request open that the token can see (the search
+      matched me, so I am in it). NULL: several teams, a cut open list,
+      or no event for me among those read. A read older than the stored
+      one changes nothing; each chunk is one transaction.
+    - A row shows `asked_at_ms` only while `asked_updated_ms` is its
+      `updated_at_ms`. A failed read keeps what is stored and logs;
+      `sync_state.asks_error` keeps why until a read works, and `:next`
+      says it ("review request times not read: …"). The row then shows
+      no wait, never an old one. A rate limit or a refused token stops
+      the sync, as after the other reads; another failure does not. A
+      batch GitHub stops for asking too much is read in halves; one PR
+      that still does stays due.
 50. Check history (schema step 50, NEX-263; founder 2026-11-01).
     - Each PR detail write stores its finished check runs: a run with a
       conclusion, a start and an end no earlier than its start, for a

@@ -1031,6 +1031,39 @@ async fn sync_section_showing<P: Provider>(
                     ..fail(error)
                 });
             }
+            // When my review was asked (NEX-261), for `:next`'s WAITING ON
+            // YOU. A failure keeps the stored times and the sync, and
+            // `:next` says why; the rows then show no wait for a PR not
+            // read since its update, never an old one. A rate limit or a
+            // refused token stops the sync, as after the other reads.
+            if section.key == crate::next::Source::ReviewRequested.section().key {
+                let asks = read_asks(provider, cache, &section.key, clock).await;
+                if let Err(e) = &asks {
+                    tracing::warn!(
+                        code = e.code().as_str(),
+                        "cannot read review requests: {}",
+                        e.log_text()
+                    );
+                    hold_on_rate_limit(cache, &section.key, e, clock).await;
+                }
+                if let Err(e) = cache
+                    .record_asks_error(
+                        section.key.clone(),
+                        asks.as_ref().err().map(Error::to_string),
+                    )
+                    .await
+                {
+                    tracing::warn!("cannot store the review-request outcome: {}", e.log_text());
+                }
+                if let Err(e) = asks
+                    && e.stops_all()
+                {
+                    return Err(Failure {
+                        listed: true,
+                        ..fail(e)
+                    });
+                }
+            }
             // An incomplete walk prunes nothing (rule 6). In a section of
             // open PRs, the members it did not see are read one by one:
             // a closed, merged or gone PR leaves now (NEX-100). A walk
@@ -1221,6 +1254,46 @@ fn files_wanted(pr: &PrView) -> bool {
             .files
             .as_ref()
             .is_none_or(|l| !l.complete() && (l.files.len() as u64) < crate::files::MAX_FILES)
+}
+
+/// PRs whose review requests one sync reads at most (NEX-261).
+const ASKS_MAX: usize = 60;
+/// PRs per review-request query: `provider::review_asks` takes 25. The
+/// events cost no points over the list (cli/cli, 2026-11-01), but they
+/// made a page of 25 PRs about 1.5 s slower: they come in a query of
+/// their own, only for this section.
+const ASKS_CHUNK: usize = 25;
+/// A stored request time is read again after this, even with no update:
+/// GitHub may not count a new request as one.
+const ASKS_STALE: Duration = Duration::from_secs(3600);
+
+/// Read when my review was asked for the section's open PRs that are due
+/// (NEX-261). Each chunk is stored as it comes; a failed one keeps what
+/// is stored, and the rows show no wait for a PR not read since its
+/// update.
+async fn read_asks<P: Provider>(
+    provider: &P,
+    cache: &Cache,
+    section_key: &str,
+    clock: Clock,
+) -> Result<()> {
+    let due = cache
+        .asks_due(section_key.to_owned(), ASKS_MAX, clock(), ms(ASKS_STALE))
+        .await?;
+    for chunk in due.chunks(ASKS_CHUNK) {
+        let started = clock();
+        let ids: Vec<String> = chunk.iter().map(|(node, _)| node.clone()).collect();
+        let reads = provider.review_asks(&ids).await?;
+        let reads = reads
+            .into_iter()
+            .filter_map(|r| {
+                let updated = chunk.iter().find(|(node, _)| *node == r.node_id)?.1;
+                Some((r, updated))
+            })
+            .collect();
+        cache.record_asks(started, reads).await?;
+    }
+    Ok(())
 }
 
 /// Heads whose waiting workflows one sync reads at most (NEX-89).
@@ -6472,6 +6545,12 @@ fn stored_next_problems(
         }
         if let Some(w) = &status.waiting_error {
             let text = format!("waiting workflows not read: {w}");
+            if !out.waiting.contains(&text) {
+                out.waiting.push(text);
+            }
+        }
+        if let Some(w) = &status.asks_error {
+            let text = format!("review request times not read: {w}");
             if !out.waiting.contains(&text) {
                 out.waiting.push(text);
             }

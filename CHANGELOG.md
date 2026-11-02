@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `:next` says how long each review asked of you has waited (NEX-261):
+  `waits 17h` in WAITING ON YOU, and the oldest wait in the lane's
+  head. ngt reads the time of each request after a sync of the
+  review-requested search; a time it cannot tell stays blank.
 - `O` in the diff changes the file order (NEX-258): path, largest
   first, or tests last, with generated files last. The file tree's head
   names the order, and the order is kept per account.

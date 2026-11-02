@@ -73,6 +73,8 @@ pub struct Cache {
     reads: mpsc::Sender<Job>,
     path: PathBuf,
     account: AccountId,
+    /// The owner's login (NEX-261): who "my review" is.
+    login: String,
     built_for: Arc<str>,
     replaced: Arc<AtomicBool>,
 }
@@ -188,6 +190,7 @@ impl Cache {
             reads,
             path,
             account: owner.account.clone(),
+            login: owner.login.clone(),
             built_for: built.into(),
             replaced,
         })
@@ -199,6 +202,11 @@ impl Cache {
 
     pub fn account(&self) -> &AccountId {
         &self.account
+    }
+
+    /// The owner's login, as the cache was opened for it.
+    pub fn login(&self) -> &str {
+        &self.login
     }
 
     /// The owner, scopes and schema version this handle opened the cache
@@ -342,6 +350,33 @@ impl Cache {
         reads: Vec<crate::provider::Waiting>,
     ) -> Result<()> {
         self.call(move |conn| write::record_waiting_reads(conn, started_ms, &reads))
+            .await
+    }
+
+    /// Open members of a section whose review requests are due
+    /// (NEX-261), with the `updated_at_ms` each read is for. See
+    /// [`read::asks_due`].
+    pub async fn asks_due(
+        &self,
+        section_key: String,
+        limit: usize,
+        now_ms: i64,
+        stale_ms: i64,
+    ) -> Result<Vec<(String, i64)>> {
+        self.read(move |conn| read::asks_due(conn, &section_key, limit, now_ms, stale_ms))
+            .await
+    }
+
+    /// Store when my review was asked (the owner's), from `reads` taken
+    /// at `started_ms`, each with the `updated_at_ms` it was due for
+    /// (NEX-261).
+    pub async fn record_asks(
+        &self,
+        started_ms: i64,
+        reads: Vec<(crate::provider::ReviewAsks, i64)>,
+    ) -> Result<()> {
+        let login = self.login.clone();
+        self.call(move |conn| write::record_asks(conn, started_ms, &login, &reads))
             .await
     }
 
@@ -961,6 +996,17 @@ impl Cache {
         error: Option<String>,
     ) -> Result<()> {
         self.call(move |conn| write::record_waiting_error(conn, &section_key, error.as_deref()))
+            .await
+    }
+
+    /// Why the last read of the section's review request times failed
+    /// (NEX-261); `None`: it did not.
+    pub async fn record_asks_error(
+        &self,
+        section_key: String,
+        error: Option<String>,
+    ) -> Result<()> {
+        self.call(move |conn| write::record_asks_error(conn, &section_key, error.as_deref()))
             .await
     }
 

@@ -1475,6 +1475,7 @@ mod tests {
             ci_at_ms: NOW - 3_600_000,
             waiting: None,
             checking_waiting: false,
+            asked_at_ms: None,
             head_at_ms: Some(NOW - 3_600_000),
             retention: Retention::default(),
             head_sha: Some("a".repeat(40)),

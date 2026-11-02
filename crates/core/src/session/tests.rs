@@ -173,6 +173,10 @@ struct State {
     /// for; with none queued, the host returns no PR.
     waiting: Mutex<VecDeque<Result<Vec<crate::provider::Waiting>>>>,
     waiting_calls: Mutex<Vec<Vec<String>>>,
+    /// Answers for `review_asks` (NEX-261), and the PRs each asked for;
+    /// with none queued, the host returns no PR.
+    asks: Mutex<VecDeque<Result<Vec<crate::provider::ReviewAsks>>>>,
+    asks_calls: Mutex<Vec<Vec<String>>>,
     /// Answers for `prs_by_id` (NEX-92), and the PRs each asked for.
     by_id: Mutex<VecDeque<Result<Vec<PrRecord>>>>,
     by_id_calls: Mutex<Vec<Vec<String>>>,
@@ -732,6 +736,13 @@ impl Provider for Fake {
             let _ = gate.await;
         }
         let next = self.0.waiting.lock().unwrap().pop_front();
+        next.unwrap_or(Ok(Vec::new()))
+    }
+
+    async fn review_asks(&self, node_ids: &[String]) -> Result<Vec<crate::provider::ReviewAsks>> {
+        self.0.request("review_asks").await;
+        self.0.asks_calls.lock().unwrap().push(node_ids.to_vec());
+        let next = self.0.asks.lock().unwrap().pop_front();
         next.unwrap_or(Ok(Vec::new()))
     }
 
@@ -9037,6 +9048,120 @@ mod landed {
                 .all(|r| r.red.is_empty())
         );
     }
+}
+
+/// NEX-261: a sync of the review-requested search reads when my review
+/// was asked, 25 PRs per query, and stores it; another section reads
+/// none. A failed read keeps the sync, and the rows show no wait.
+#[tokio::test(start_paused = true)]
+async fn a_sync_of_my_review_requests_reads_when_they_were_asked() {
+    use crate::provider::{Asked, ReviewAsks};
+    fresh_clock();
+    let dir = Dir::new("asks-sync");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let queue = Section::review_queue();
+    let mine = crate::next::Source::Mine.section();
+    let keys = vec![queue.key.clone(), mine.key.clone()];
+    let state = Arc::new(State::default());
+    let fake = Fake(state.clone());
+    // As a list read stores them: with their details.
+    let listed = |n: u64| {
+        let mut p = pr(n);
+        p.details = Some(PrDetails {
+            stack: None,
+            read_by_viewer: None,
+            base_ref: None,
+            head_ref: None,
+            my_review: None,
+            review_decision: None,
+            ci_state: None,
+            head_sha: Some("a".repeat(40)),
+            ci_known: true,
+            head_at_ms: None,
+            review_known: true,
+            opinions: None,
+            size: None,
+            mergeable: None,
+        });
+        p
+    };
+    let prs: Vec<PrRecord> = (1..=30).map(listed).collect();
+    state
+        .answers
+        .lock()
+        .unwrap()
+        .extend([found(prs.clone()), found(prs.clone()), found(prs)]);
+    let asks = |n: u64, at: i64| ReviewAsks {
+        node_id: format!("PR_{n}"),
+        open: Some(vec![Asked::Login("me".into())]),
+        events: vec![(Asked::Login("me".into()), at)],
+        older: false,
+    };
+    state.asks.lock().unwrap().extend([
+        // The newest first; an answer for a PR not asked is dropped.
+        Ok(vec![asks(30, 111), asks(1, 99)]),
+        Err(Error::Internal("the read failed".into())),
+    ]);
+    sync_section(&fake, &cache, &queue, &keys, clock, 0)
+        .await
+        .unwrap();
+    let calls = state.asks_calls.lock().unwrap().clone();
+    assert_eq!(calls.iter().map(Vec::len).collect::<Vec<_>>(), [25, 5]);
+    assert_eq!(calls[0][0], "PR_30", "most recently updated first");
+    let view = cache.section(queue.key.clone(), 100).await.unwrap();
+    let asked = |n: u64| {
+        let p = view.prs.iter().find(|p| p.id.number == n).unwrap();
+        p.details.as_ref().and_then(|d| d.asked_at_ms)
+    };
+    assert_eq!(asked(30), Some(111));
+    assert_eq!(asked(29), None, "not in the answer");
+    assert_eq!(asked(1), None, "its read failed");
+    let error = |cache: &Cache| {
+        let (cache, key) = (cache.clone(), queue.key.clone());
+        async move {
+            cache
+                .section(key, 1)
+                .await
+                .unwrap()
+                .sync
+                .unwrap()
+                .asks_error
+        }
+    };
+    assert!(error(&cache).await.is_some(), "the section says why");
+    sync_section(&fake, &cache, &mine, &keys, clock, 0)
+        .await
+        .unwrap();
+    assert_eq!(state.asks_calls.lock().unwrap().len(), 2, "mine reads none");
+
+    // A failed read keeps what is stored; a read that works clears the
+    // reason.
+    state
+        .answers
+        .lock()
+        .unwrap()
+        .push_back(found((1..=30).map(listed).collect()));
+    state
+        .asks
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::Internal("the read failed".into())));
+    sync_section(&fake, &cache, &queue, &keys, clock, 0)
+        .await
+        .unwrap();
+    let view = cache.section(queue.key.clone(), 100).await.unwrap();
+    let kept = view.prs.iter().find(|p| p.id.number == 30).unwrap();
+    assert_eq!(kept.details.as_ref().unwrap().asked_at_ms, Some(111));
+    assert!(error(&cache).await.is_some());
+    state
+        .answers
+        .lock()
+        .unwrap()
+        .push_back(found((1..=30).map(listed).collect()));
+    sync_section(&fake, &cache, &queue, &keys, clock, 0)
+        .await
+        .unwrap();
+    assert_eq!(error(&cache).await, None, "read again");
 }
 
 /// NEX-89: after each sync, the heads whose waiting workflows are due

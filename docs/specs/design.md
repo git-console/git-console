@@ -262,11 +262,16 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   by what they ask of you, in this order: WAITING ON YOU (a review asked
   of you, or asked again), YOURS · FAILING (changes requested, CI
   failed, or a blocker you can fix), WORKING (in the merge queue, or a
-  draft that nothing else blocks: founder, 2026-11-01), READY TO MERGE. A lane's head is faint capitals with its count (the accent
-  for WAITING ON YOU); a lane with no row folds. Within a lane, core's
+  draft that nothing else blocks: founder, 2026-11-01), READY TO MERGE.
+  A lane's head is faint capitals with its count (the accent for
+  WAITING ON YOU); a lane with no row folds. Within a lane, core's
   order. Faint column heads: PR (the repo without its owner, and the
   number), TITLE, WHY IT IS HERE, WHO (from 120 columns; a bot
-  `(name)` faint and italic, as in the list), AGE. Each row starts with
+  `(name)` faint and italic, as in the list), AGE. A row that asks my
+  review says how long it has waited instead, from when it was asked
+  (`waits 17h`, founder 2026-11-01), and WAITING ON YOU's head says
+  `· oldest waits 17h`; a re-review, or a request time not known, keeps
+  the PR's age (cache rule 51). Each row starts with
   the cursor, then CI and review glyphs, as in the list. The reason's
   tone follows its lane: failing in alert, a blocker notable, working
   muted, ready good.

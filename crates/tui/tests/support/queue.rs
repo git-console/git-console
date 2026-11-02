@@ -68,6 +68,7 @@ pub fn pr(i: u64) -> PrSummary {
             ci_at_ms: NOW,
             waiting: None,
             checking_waiting: false,
+            asked_at_ms: None,
             head_at_ms: Some(NOW),
             retention: ngt_core::ci::Retention::default(),
             review_known: true,
@@ -115,6 +116,7 @@ pub fn review_queue(prs: Vec<PrSummary>) -> Update {
             next_allowed_at_ms: None,
             hidden: None,
             waiting_error: None,
+            asks_error: None,
         }),
         prs,
     })

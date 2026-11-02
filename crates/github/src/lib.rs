@@ -3,6 +3,7 @@
 pub mod access;
 pub mod actions;
 pub mod activity;
+pub mod asks;
 pub mod auth;
 pub mod blobs;
 pub mod checks;
@@ -211,6 +212,13 @@ impl Provider for GitHub {
         node_ids: &[String],
     ) -> Result<Vec<ngt_core::provider::Waiting>> {
         checks::waiting_of(&self.client, node_ids).await
+    }
+
+    async fn review_asks(
+        &self,
+        node_ids: &[String],
+    ) -> Result<Vec<ngt_core::provider::ReviewAsks>> {
+        asks::asks_of(&self.client, node_ids).await
     }
 
     async fn prs_by_id(&self, node_ids: &[String]) -> Result<Vec<ngt_core::cache::PrRecord>> {

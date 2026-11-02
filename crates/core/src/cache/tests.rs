@@ -25,14 +25,19 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes steps 50 to 45, as a cache from an older release holds them.
-/// Step 50 (NEX-263): no check history. Step 49 (NEX-262): no kind for a
+/// Undoes steps 51 to 45, as a cache from an older release holds them.
+/// Step 51 (NEX-261): no review request times. Step 50 (NEX-263): no
+/// check history. Step 49 (NEX-262): no kind for a
 /// landed PR's author. Step 48 (NEX-234): merged PRs with their files, and path facts. Step
 /// 47 (NEX-247): no counts of the PR's own change. Step 46 (NEX-244):
 /// commit files with counts always (0 for none), and compared files
 /// without `not_utf8`. Step 45 (NEX-237): `author_is_bot` flags and
 /// `bot` in stored reviews and comments.
-const UNDO_50: &str = "
+const UNDO_51: &str = "
+ALTER TABLE sync_state DROP COLUMN asks_error;
+ALTER TABLE pull_requests DROP COLUMN asked_at_ms;
+ALTER TABLE pull_requests DROP COLUMN asked_read_ms;
+ALTER TABLE pull_requests DROP COLUMN asked_updated_ms;
 DROP TABLE check_history;
 ALTER TABLE landed_commits DROP COLUMN pr_author_kind;
 DROP TABLE path_kinds; DROP TABLE path_facts; DROP TABLE merged_pr_files;
@@ -2668,6 +2673,7 @@ fn no_checks_on_an_old_head_is_unknown() {
         ci_at_ms: NOW,
         waiting: None,
         checking_waiting: false,
+        asked_at_ms: None,
         head_at_ms: head_ago.map(|d| NOW - d * DAY_MS),
         retention,
         review_known: true,
@@ -2975,7 +2981,7 @@ async fn unreached_events_are_mapped_again_after_the_upgrade() {
         .to_owned();
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_50).unwrap();
+    conn.execute_batch(UNDO_51).unwrap();
     conn.execute_batch(&format!(
         "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
            VALUES (7, 'R_7', 'o/r', 0, 1);
@@ -3071,7 +3077,7 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
     wait_until_closed(&path);
     // Undo steps 46 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_50).unwrap();
+    conn.execute_batch(UNDO_51).unwrap();
     conn.execute_batch(
         "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -3321,7 +3327,7 @@ async fn step_45_keeps_who_wrote_each_row() {
     };
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_50).unwrap();
+    conn.execute_batch(UNDO_51).unwrap();
     let flags: Vec<(i64, bool)> = conn
         .prepare("SELECT number, author_is_bot FROM pull_requests ORDER BY number")
         .unwrap()
@@ -4891,6 +4897,104 @@ async fn marking_another_hosts_pr_is_an_error() {
     other.host = Host::parse("ghe.example.com").unwrap();
     assert!(cache.mark_opened(other, 100).await.is_err());
     assert!(cache.mark_opened(id(1, 1), 100).await.is_ok());
+}
+
+/// NEX-261: when my review was asked, read after a sync of the section.
+mod asks {
+    use super::*;
+    use crate::provider::{Asked, ReviewAsks};
+
+    const NOW: i64 = 10_000_000;
+    const HOUR: i64 = 3_600_000;
+
+    fn row(updated: i64) -> PrRecord {
+        with_ci(pr(1, 1, "a", updated), Some(CiState::Success), None)
+    }
+
+    fn read(at: i64) -> ReviewAsks {
+        ReviewAsks {
+            node_id: "PR_1_1".into(),
+            open: Some(vec![Asked::Login("user1".into())]),
+            events: vec![(Asked::Login("User1".into()), at)],
+            older: false,
+        }
+    }
+
+    async fn due(cache: &Cache, now: i64) -> Vec<(String, i64)> {
+        cache.asks_due("s".into(), 10, now, HOUR).await.unwrap()
+    }
+
+    async fn asked(cache: &Cache) -> Option<i64> {
+        summary(cache, 1, 1).await.details.unwrap().asked_at_ms
+    }
+
+    /// Never read, updated since, or read an hour ago: due. An older read
+    /// never replaces a newer one; a time not known is stored as such.
+    #[tokio::test]
+    async fn my_request_time_is_stored_and_read_again_when_due() {
+        let dir = Dir::new("asks-due");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![row(10)]))
+            .await
+            .unwrap();
+        assert_eq!(
+            due(&cache, NOW).await,
+            [("PR_1_1".to_owned(), 10)],
+            "never read"
+        );
+        assert_eq!(asked(&cache).await, None);
+        cache.record_asks(NOW, vec![(read(5), 10)]).await.unwrap();
+        assert_eq!(asked(&cache).await, Some(5));
+        assert!(due(&cache, NOW).await.is_empty());
+        cache
+            .record_asks(NOW - 1, vec![(read(1), 10)])
+            .await
+            .unwrap();
+        assert_eq!(asked(&cache).await, Some(5), "an older read");
+        assert_eq!(due(&cache, NOW + HOUR + 1).await.len(), 1, "an hour on");
+        cache
+            .record_section_fetch(fetch("s", 200, true, vec![row(20)]))
+            .await
+            .unwrap();
+        assert_eq!(
+            due(&cache, NOW).await,
+            [("PR_1_1".to_owned(), 20)],
+            "updated"
+        );
+        assert_eq!(asked(&cache).await, None, "not read for this update");
+        cache
+            .record_asks(NOW + 1, vec![(read(9), 20)])
+            .await
+            .unwrap();
+        assert_eq!(asked(&cache).await, Some(9), "asked again");
+        let mut two = read(7);
+        two.open = Some(vec![Asked::Team("o/a".into()), Asked::Team("o/b".into())]);
+        cache.record_asks(NOW + 2, vec![(two, 20)]).await.unwrap();
+        assert_eq!(asked(&cache).await, None, "which team is mine");
+        assert!(due(&cache, NOW + 2).await.is_empty());
+    }
+
+    /// The schema refuses a time without its read.
+    #[tokio::test]
+    async fn a_request_time_needs_its_read() {
+        let dir = Dir::new("asks-schema");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![row(10)]))
+            .await
+            .unwrap();
+        let path = cache.path().to_owned();
+        drop(cache);
+        let conn = Connection::open(path).unwrap();
+        for sql in [
+            "UPDATE pull_requests SET asked_at_ms = 5",
+            "UPDATE pull_requests SET asked_read_ms = 5",
+            "UPDATE pull_requests SET asked_updated_ms = 5",
+        ] {
+            assert!(conn.execute(sql, []).is_err(), "accepted: {sql}");
+        }
+    }
 }
 
 /// NEX-89: workflows that wait for a maintainer's approval, per head.
@@ -9153,7 +9257,7 @@ mod xray {
         drop(cache);
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_50).unwrap();
+        conn.execute_batch(UNDO_51).unwrap();
         conn.execute_batch(
             "UPDATE commit_files SET additions = 0, deletions = 0 WHERE path <> 'lib.rs';
              UPDATE commit_files SET status = 'renamed' WHERE path = 'moved.rs';
@@ -9318,7 +9422,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_50).unwrap();
+        conn.execute_batch(UNDO_51).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -9539,7 +9643,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_50).unwrap();
+        conn.execute_batch(UNDO_51).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;

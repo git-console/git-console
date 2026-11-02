@@ -722,6 +722,21 @@ pub(super) fn record_waiting_error(
     Ok(())
 }
 
+/// Why the last read of the section's review request times failed
+/// (NEX-261); `None`: it did not.
+pub(super) fn record_asks_error(
+    conn: &Connection,
+    section_key: &str,
+    error: Option<&str>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE sync_state SET asks_error = ?2 WHERE scope = ?1",
+        params![section_scope(section_key), error],
+    )
+    .map_err(|e| Error::cache("store the review-request error", e))?;
+    Ok(())
+}
+
 pub(super) fn hold_sections(conn: &Connection, section_key: &str, until_ms: i64) -> Result<()> {
     conn.execute(
         "INSERT INTO sync_state (scope, next_allowed_at_ms) VALUES (?1, ?2)
@@ -1547,6 +1562,40 @@ pub(super) fn record_waiting_reads(
         if let Some(pk) = pk {
             record_waiting(&tx, pk, started, w)?;
         }
+    }
+    tx.commit().map_err(|e| Error::cache("commit write", e))?;
+    Ok(())
+}
+
+/// Store when my review was asked (NEX-261, `next::asked_at`), read at
+/// `started` for each PR's `updated_at_ms` as it was due, in one
+/// transaction. A read older than the stored one is skipped (a stored
+/// time far ahead is from before a backward clock step); so is a PR no
+/// longer in the cache.
+pub(super) fn record_asks(
+    conn: &mut Connection,
+    started: i64,
+    login: &str,
+    reads: &[(crate::provider::ReviewAsks, i64)],
+) -> Result<()> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    for (asks, updated_ms) in reads {
+        execute_cached(
+            &tx,
+            "UPDATE pull_requests SET asked_at_ms = ?2, asked_updated_ms = ?3, asked_read_ms = ?4
+             WHERE node_id = ?1
+               AND (coalesce(asked_read_ms, ?4) <= ?4 OR asked_read_ms > ?4 + ?5)",
+            params![
+                asks.node_id,
+                crate::next::asked_at(asks, login),
+                updated_ms,
+                started,
+                CLOCK_STEP_MS
+            ],
+        )
+        .map_err(|e| Error::cache("store review requests", e))?;
     }
     tx.commit().map_err(|e| Error::cache("commit write", e))?;
     Ok(())

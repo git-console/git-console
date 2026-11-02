@@ -326,9 +326,22 @@ fn short_ref(row: &NextRow, w: usize, ell: &str) -> String {
     }
 }
 
-/// When the PR changed, or how old the merge facts behind its reason
-/// are, and whether that is a warning (founder, 2026-10-01; NEX-126).
+/// When my review was asked, for a row of WAITING ON YOU that asks it
+/// (NEX-261, founder 2026-11-01). `None`: another lane, or not known.
+fn asked_at(row: &NextRow) -> Option<i64> {
+    if Lane::of(row) != Lane::Waiting || !row.reasons.contains(&Reason::ReviewRequested) {
+        return None;
+    }
+    row.pr.details.as_ref()?.asked_at_ms
+}
+
+/// How long my review has waited (NEX-261); else when the PR changed, or
+/// how old the merge facts behind its reason are, and whether that is a
+/// warning (founder, 2026-10-01; NEX-126).
 fn age_of(row: &NextRow, now_ms: i64) -> (String, bool) {
+    if let Some(at) = asked_at(row) {
+        return (format!("waits {}", crate::format::age(now_ms, at)), false);
+    }
     match row.old_facts(now_ms) {
         Some(at) => (format!("facts {}", ago(now_ms, at)), true),
         None => (ago(now_ms, row.pr.updated_at_ms), false),
@@ -585,17 +598,31 @@ impl NextView {
         Line::styled(text, t.faint)
     }
 
-    /// A lane's head: its name faint, its count (NEX-261).
-    fn lane_line(lane: Lane, n: usize, t: &crate::theme::Theme) -> Line<'static> {
+    /// A lane's head: its name faint, its count (NEX-261), and for
+    /// WAITING ON YOU how long the oldest known request waits.
+    fn lane_line(
+        lane: Lane,
+        n: usize,
+        oldest: Option<i64>,
+        now_ms: i64,
+        t: &crate::theme::Theme,
+    ) -> Line<'static> {
         let count = if lane == Lane::Waiting {
             t.accent
         } else {
             t.muted
         };
-        Line::from(vec![
+        let mut spans = vec![
             Span::styled(format!("  {}", lane.name()), t.faint),
             Span::styled(format!("  {n}"), count),
-        ])
+        ];
+        if let Some(at) = oldest.filter(|_| lane == Lane::Waiting) {
+            spans.push(Span::styled(
+                format!(" · oldest waits {}", crate::format::age(now_ms, at)),
+                t.muted,
+            ));
+        }
+        Line::from(spans)
     }
 
     fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
@@ -1014,11 +1041,12 @@ impl Component for NextView {
         }
         self.top.set(top);
         let shown = places.iter().skip(top).take(height);
+        let oldest = rows.iter().filter_map(|r| asked_at(r)).min();
         let lines: Vec<Line> = shown
             .clone()
             .enumerate()
             .map(|(y, p)| match *p {
-                Place::Lane(lane, n) => Self::lane_line(lane, n, t),
+                Place::Lane(lane, n) => Self::lane_line(lane, n, oldest, ctx.now_ms, t),
                 Place::Row(k) => {
                     let chosen = k == self.sel;
                     if chosen {

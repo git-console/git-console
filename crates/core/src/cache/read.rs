@@ -66,6 +66,10 @@ pub struct PrDetailsView {
     /// Where the PR changes (NEX-173), from its file list for `head_sha`
     /// and `base_ref`. `None`: not read for them.
     pub areas: Option<crate::files::Areas>,
+    /// When my review was asked (NEX-261, `next::asked_at`). `None`: not
+    /// read for the PR's last update (a new request moves it), or not
+    /// known.
+    pub asked_at_ms: Option<i64>,
 }
 
 impl PrDetailsView {
@@ -188,6 +192,9 @@ pub struct SyncStatus {
     /// Why the last read of waiting workflows failed (NEX-104). A PR's
     /// "passing" may then hide a workflow that waits for approval.
     pub waiting_error: Option<String>,
+    /// Why the last read of when my reviews were asked failed (NEX-261).
+    /// Rows not read since their update then show no wait.
+    pub asks_error: Option<String>,
 }
 
 impl SyncStatus {
@@ -419,9 +426,10 @@ const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_lo
     CASE WHEN p.mergeable_head = p.head_sha THEN p.mergeable_at_ms END,
     (SELECT json_array(l.areas_json, l.listed, l.total, l.fetched_at_ms) FROM pr_file_lists l
       WHERE l.pr_pk = p.pk AND l.head_oid = p.head_sha AND l.base_ref = p.base_ref),
-    p.head_ref, p.bot_approvals, p.bot_changes_requested";
+    p.head_ref, p.bot_approvals, p.bot_changes_requested,
+    CASE WHEN p.asked_updated_ms = p.updated_at_ms THEN p.asked_at_ms END";
 /// How many columns `COLUMNS` holds: the list's extra column comes next.
-const COLUMN_COUNT: usize = 45;
+const COLUMN_COUNT: usize = 46;
 
 pub(super) fn section(
     conn: &Connection,
@@ -582,7 +590,7 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
             "SELECT last_attempt_at_ms, last_synced_at_ms, last_complete, last_total,
                     last_error_code, last_error, next_allowed_at_ms,
                     hidden_count, hidden_why, hidden_hint, last_synced_end_ms, waiting_error,
-                    last_read_all
+                    last_read_all, asks_error
              FROM sync_state WHERE scope = ?1",
             [super::write::section_scope(section_key)],
             |r| {
@@ -603,6 +611,7 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
                         r.get::<_, Option<i64>>(10)?,
                         r.get::<_, Option<String>>(11)?,
                         r.get::<_, Option<bool>>(12)?,
+                        r.get::<_, Option<String>>(13)?,
                     ),
                 ))
             },
@@ -611,7 +620,7 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
         .map_err(|e| Error::cache("read section state", e))?;
     let Some((
         (attempt, synced, complete, total, code, message, next_allowed),
-        (hidden_count, hidden_why, hidden_hint, synced_end, waiting_error, read_all),
+        (hidden_count, hidden_why, hidden_hint, synced_end, waiting_error, read_all, asks_error),
     )) = row
     else {
         return Ok(None);
@@ -647,6 +656,7 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
         next_allowed_at_ms: next_allowed,
         hidden,
         waiting_error,
+        asks_error,
     }))
 }
 
@@ -2549,6 +2559,43 @@ pub(super) fn waiting_due(
     .map_err(|e| Error::cache("read PRs with waiting workflows due", e))
 }
 
+/// Open members of a section whose review requests are due (NEX-261),
+/// the newest update first, at most `limit`, with the `updated_at_ms` the
+/// read is for. Due: never read, updated since (a new request moves it),
+/// read more than `stale_ms` before `now_ms`, or read after `now_ms` (a
+/// backward clock step).
+pub(super) fn asks_due(
+    conn: &Connection,
+    section_key: &str,
+    limit: usize,
+    now_ms: i64,
+    stale_ms: i64,
+) -> Result<Vec<(String, i64)>> {
+    conn.prepare_cached(
+        "SELECT p.node_id, p.updated_at_ms FROM section_members m
+         JOIN pull_requests p ON p.pk = m.pr_pk
+         WHERE m.section_key = ?1 AND p.state = 'open'
+           AND (p.asked_read_ms IS NULL OR p.asked_updated_ms IS NOT p.updated_at_ms
+                OR p.asked_read_ms < ?3 - ?4 OR p.asked_read_ms > ?3 + ?5)
+         ORDER BY p.updated_at_ms DESC, p.pk
+         LIMIT ?2",
+    )
+    .and_then(|mut s| {
+        s.query_map(
+            params![
+                section_key,
+                i64::try_from(limit).unwrap_or(i64::MAX),
+                now_ms,
+                stale_ms,
+                crate::time::CLOCK_STEP_MS
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?
+        .collect::<rusqlite::Result<Vec<(String, i64)>>>()
+    })
+    .map_err(|e| Error::cache("read PRs with review requests due", e))
+}
+
 fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
     let err = |what: &'static str| move |e| Error::cache(what, e);
     let Some((
@@ -2905,6 +2952,7 @@ struct Raw {
     head_ref: Option<String>,
     bot_approvals: Option<i64>,
     bot_changes_requested: Option<i64>,
+    asked_at_ms: Option<i64>,
 }
 
 fn raw(row: &Row<'_>) -> Result<Raw> {
@@ -2955,6 +3003,7 @@ fn raw(row: &Row<'_>) -> Result<Raw> {
         head_ref: row.get(42).map_err(e)?,
         bot_approvals: row.get(43).map_err(e)?,
         bot_changes_requested: row.get(44).map_err(e)?,
+        asked_at_ms: row.get(45).map_err(e)?,
     })
 }
 
@@ -3109,6 +3158,7 @@ impl Raw {
                     _ => None,
                 },
                 areas: self.areas.as_deref().map(stored_areas).transpose()?,
+                asked_at_ms: self.asked_at_ms,
                 my_review: self.my_review_known.then(|| {
                     self.my_review_oid.zip(self.my_review_at_ms).map(
                         |(commit_oid, submitted_at_ms)| crate::review::ReviewedAt {
