@@ -509,6 +509,7 @@ impl Sent {
             | Command::SmallHeader(_)
             | Command::HidePreview(_)
             | Command::HideDiffFiles(_)
+            | Command::DiffHideSpace(_)
             | Command::Sort { .. }
             | Command::Looked { .. }
             | Command::SyncEvents
@@ -2191,6 +2192,7 @@ impl App {
                 if let Some(p) = self.prefs.as_mut() {
                     match &cmd {
                         Command::HideDiffFiles(hide) => p.hide_diff_files = *hide,
+                        Command::DiffHideSpace(hide) => p.diff_hide_space = *hide,
                         Command::DiffWrap(wrap) => p.diff_no_wrap = !*wrap,
                         _ => {}
                     }
@@ -2257,6 +2259,7 @@ impl App {
                         | (Command::SmallHeader(_), Command::SmallHeader(_))
                         | (Command::HidePreview(_), Command::HidePreview(_))
                         | (Command::HideDiffFiles(_), Command::HideDiffFiles(_))
+                        | (Command::DiffHideSpace(_), Command::DiffHideSpace(_))
                         | (Command::Show(_), Command::Show(_))
                 )
                 && !matches!(

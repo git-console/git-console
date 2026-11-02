@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 
 use super::generated::generated;
 use super::order::{Order, arrange};
-use super::{Changed, FileDiff, LineKind, PrDiff, pairs, parse_patch};
+use super::{Changed, DiffLine, FileDiff, LineKind, PrDiff, pairs, parse_patch};
 use crate::text::{hidden_chars, shown_code};
 
 /// One row of the scroll.
@@ -54,6 +54,10 @@ pub struct LineRow {
     /// patches, and `text` starts with the patch's own mark. `None`: a
     /// line of a file's diff.
     pub inner: Option<Inner>,
+    /// A changed line whose paired line differs from it only in
+    /// whitespace (NEX-258, git's `-w` rule): the k-th removed line of a
+    /// run against the k-th added line after it.
+    pub space_only: bool,
 }
 
 /// What a line of a patch of patches is inside its patch (NEX-247), as
@@ -141,6 +145,9 @@ pub struct DiffRows {
     /// none. Hashed here, off the UI loop: a 4 MiB line took 9 ms to hash
     /// on it (NEX-275).
     pub hunk_hashes: Vec<(usize, u64)>,
+    /// The rows of the hunk heads whose every change only touches
+    /// whitespace (NEX-258), in row order: `W` folds them.
+    pub space_hunks: Vec<usize>,
 }
 
 /// Which layouts show a row.
@@ -255,6 +262,7 @@ impl DiffRows {
         let open = layout(In::Folded);
         let folded = layout(In::Open);
         let tree = tree(&diff.files, &generated);
+        let space_hunks = space_hunks(&rows);
         Self {
             diff,
             rows,
@@ -267,6 +275,7 @@ impl DiffRows {
             tree,
             order: Order::Path,
             hunk_hashes: Vec::new(),
+            space_hunks,
         }
     }
 
@@ -328,6 +337,7 @@ fn push_file(rows: &mut Vec<Row>, f: &FileDiff) {
         Ok(hunks) => {
             for h in hunks {
                 rows.push(Row::Hunk(h.header));
+                let space = space_only(&h.lines);
                 // Word-level changes of paired lines, on the text as shown
                 // (NEX-47, NEX-155).
                 let shown: Vec<String> = h.lines.iter().map(|l| shown_code(&l.text)).collect();
@@ -336,7 +346,9 @@ fn push_file(rows: &mut Vec<Row>, f: &FileDiff) {
                     changed[p.removed] = p.old;
                     changed[p.added] = p.new;
                 }
-                for ((l, text), changed) in h.lines.into_iter().zip(shown).zip(changed) {
+                for (((l, text), changed), space_only) in
+                    h.lines.into_iter().zip(shown).zip(changed).zip(space)
+                {
                     // A byte-order mark starts a file's first line.
                     let first = l.old == Some(1) || l.new == Some(1);
                     rows.push(Row::Line(LineRow {
@@ -348,11 +360,83 @@ fn push_file(rows: &mut Vec<Row>, f: &FileDiff) {
                         changed,
                         raw: l.text,
                         inner: None,
+                        space_only,
                     }));
                 }
             }
         }
     }
+}
+
+/// Per line of a hunk: a changed line whose paired line differs only in
+/// whitespace (NEX-258, git's `-w`). In each run of removed lines and the
+/// added lines after it, the k-th removed pairs with the k-th added.
+fn space_only(lines: &[DiffLine]) -> Vec<bool> {
+    // git's whitespace: ASCII only (`XDL_ISSPACE`). A no-break or other
+    // odd space is a change: it is what the hidden-character marks
+    // catch (NEX-242; review of #369).
+    let space = |c: &char| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c');
+    let same = |a: &str, b: &str| {
+        a.chars()
+            .filter(|c| !space(c))
+            .eq(b.chars().filter(|c| !space(c)))
+    };
+    let mut out = vec![false; lines.len()];
+    let mut at = 0;
+    while at < lines.len() {
+        if lines[at].kind != LineKind::Removed && lines[at].kind != LineKind::Added {
+            at += 1;
+            continue;
+        }
+        let removed: Vec<usize> = (at..lines.len())
+            .take_while(|i| lines[*i].kind == LineKind::Removed)
+            .collect();
+        let from = at + removed.len();
+        let added: Vec<usize> = (from..lines.len())
+            .take_while(|i| lines[*i].kind == LineKind::Added)
+            .collect();
+        for (r, a) in removed.iter().zip(&added) {
+            if same(&lines[*r].text, &lines[*a].text) {
+                out[*r] = true;
+                out[*a] = true;
+            }
+        }
+        at = from + added.len();
+    }
+    out
+}
+
+/// The rows of the hunk heads whose every changed line differs from its
+/// pair only in whitespace (NEX-258), in row order.
+fn space_hunks(rows: &[Row]) -> Vec<usize> {
+    let mut out = Vec::new();
+    let mut head: Option<(usize, bool, bool)> = None;
+    let close = |head: &mut Option<(usize, bool, bool)>, out: &mut Vec<usize>| {
+        if let Some((r, any, all)) = head.take()
+            && any
+            && all
+        {
+            out.push(r);
+        }
+    };
+    for (r, row) in rows.iter().enumerate() {
+        match row {
+            Row::Hunk(_) => {
+                close(&mut head, &mut out);
+                head = Some((r, false, true));
+            }
+            Row::Line(l) if matches!(l.kind, LineKind::Added | LineKind::Removed) => {
+                if let Some((_, any, all)) = head.as_mut() {
+                    *any = true;
+                    *all &= l.space_only;
+                }
+            }
+            Row::Line(_) => {}
+            _ => close(&mut head, &mut out),
+        }
+    }
+    close(&mut head, &mut out);
+    out
 }
 
 /// A folder of the tree while it is built.
@@ -769,6 +853,69 @@ mod tests {
         );
         assert_eq!(show(&d)[0], "0 src/a.rs #0");
         assert_eq!(show(&d)[1], "generated 2 +904 -2");
+    }
+
+    /// NEX-258 (founder 2026-11-02): a changed line whose pair differs
+    /// only in whitespace is marked, by git's `-w` rule (the k-th removed
+    /// line of a run against the k-th added one); a hunk whose every
+    /// change is such a line is listed. An added blank line is a change.
+    #[test]
+    fn whitespace_only_lines_and_hunks_are_marked() {
+        let d = rows(vec![file(
+            "a.rs",
+            Some(concat!(
+                "@@ -1,3 +1,3 @@\n",
+                " fn a() {\n",
+                "-  x();\n",
+                "+    x();\n",
+                " }\n",
+                "@@ -10,2 +10,3 @@\n",
+                "-let y = 1;\n",
+                "+let  y  =  1;\n",
+                "+let z = 2;\n",
+                " end\n",
+                "@@ -20,1 +21,2 @@\n",
+                " a\n",
+                "+\n",
+                "@@ -30,1 +32,1 @@\n",
+                "-say(\"a b\");\n",
+                "+say(\"a\u{a0}b\");\n",
+            )),
+        )]);
+        let marks: Vec<(String, bool)> = d
+            .rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::Line(l) if l.kind != LineKind::Context => {
+                    Some((l.text.trim().to_owned(), l.space_only))
+                }
+                _ => None,
+            })
+            .collect();
+        let m = |t: &str, b| (t.to_owned(), b);
+        assert_eq!(
+            marks,
+            [
+                m("x();", true),
+                m("x();", true),
+                m("let y = 1;", true),
+                m("let  y  =  1;", true),
+                m("let z = 2;", false),
+                m("", false),
+                // A no-break space is a change, never whitespace (git's
+                // `-w` takes ASCII only).
+                m("say(\"a b\");", false),
+                m("say(\"a b\");", false),
+            ]
+        );
+        let heads: Vec<usize> = d
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| matches!(r, Row::Hunk(_)))
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(d.space_hunks, [heads[0]], "only the first hunk");
     }
 
     /// NEX-275: each hunk's seen hash is made with the rows, over its

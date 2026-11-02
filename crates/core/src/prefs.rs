@@ -45,6 +45,10 @@ pub struct Prefs {
     /// Default: the pane shows from 140 columns.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hide_diff_files: bool,
+    /// The diff folds hunks whose changes only touch whitespace and draws
+    /// such lines faint (`W`, NEX-258). Default: shown as changes.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub diff_hide_space: bool,
     /// The order of the diff's files (`O`, NEX-258), by its name
     /// (`diff::order::Order::name`). Empty: path, the host's order.
     #[serde(skip_serializing_if = "String::is_empty")]

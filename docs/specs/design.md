@@ -30,7 +30,7 @@ contract where the two differ; the table says where.
 | `round2.html` | 3 Command palette | NEX-257 | built: the box with the line on top, this view's actions with their keys, go to, recent PRs, commands, recent lines, ranking, Enter presses the key, `#123` from the cache, `@repo` filters the list, the merge key's verdict beside it |
 | `round2.html` | 4 Preview pane | NEX-254 | built; below 120x30 `p` is not offered, so no hint says why |
 | `round2.html` | 5 Diff: files, seen marks, overview rail | NEX-258 | heads, the overview rail, seen marks (`U`), the file order (`O`) and the files pane built |
-| `diff-v2.html` | Diff v2: the files pane, its marks, next features | NEX-258 | the files pane built (from 140 columns, B1 marks); whitespace (`W`) and commit steps planned |
+| `diff-v2.html` | Diff v2: the files pane, its marks, next features | NEX-258 | the files pane built (from 140 columns, B1 marks), whitespace (`W`) built; commit steps planned |
 | `round3.html` | 1 Built-in themes, dark and light | NEX-256 | built: the palettes, `[ui] theme`, `[ui] transparent` and the `:theme` picker. The founder chose from `themes.html` (real frames in each palette; switches for theme, variant, background, contrast and the picker's place) |
 | `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | built: lanes, column heads, CI and review glyphs, who, waits, the gates (workflows wait, approved by bots only, dismissed reviews, re-review asked, commits and force pushes since your review), duplicates (`≃`, not `≈`: East Asian Ambiguous; Enter lists the PRs, as `o` already opens the browser), "since you looked" (`i`) |
 | `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write and the wait label; the badge pulse, count marks and the OS motion setting are NEX-268 |
@@ -442,6 +442,26 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   yet  V viewed`. The auto split needs 160 columns for the diff
   itself: with the pane, a 200-column screen shows unified lines until
   `t` hides the pane or `s` splits.
+- Whitespace (NEX-258, diff v2 F2; founder 2026-11-02: `W`, hunks and
+  lines). A changed line whose paired line differs from it only in
+  whitespace is found by git's `-w` rule: whitespace is ASCII only
+  (space, tab, CR, LF, VT, FF), so a no-break or other odd space is a
+  change (review of #369); in each run of removed lines and the added
+  lines after it, the k-th removed pairs with the k-th added; an added
+  blank line is a change. A hunk whose every change is
+  such a line says `· whitespace only` in its head, and its file's
+  header says `· whitespace only` (every hunk) or `· 1 of 3 hunks
+  whitespace only`. `W` hides them, says so with the count, and the
+  account keeps the choice: such a hunk folds to its head, which ends
+  `· whitespace only, hidden (W shows)`, and the threads on its lines
+  show under the head; in other hunks such a line keeps its sign and
+  numbers but is faint, with no tint, word marks or syntax colour. Seen
+  marks do not change: a folded hunk is not seen, and `U` says when
+  only folded ones are left. The line on top that `W` folds leaves its
+  hunk's head on top; a thread opened on a folded line opens at its
+  hunk's head and says why. With the lines above it all shown (`E`),
+  they come before the head. A file's header keeps its own name whole
+  when the line is narrow (`⋯/session.rs`); its end gives way.
 - The activity heatmap (NEX-263, part 2, founder 2026-11-01): above the
   events when the view has 24 body rows or more (a terminal of about 40
   rows, also under the large header); below that every row stays for

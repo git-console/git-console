@@ -678,6 +678,9 @@ pub enum Command {
     /// The diff hides its files pane (`true`) or shows it where it fits:
     /// save it for the account on screen (NEX-258).
     HideDiffFiles(bool),
+    /// The diff hides changes that only touch whitespace (`true`): save
+    /// it for the account on screen (NEX-258).
+    DiffHideSpace(bool),
     /// Read one PR from the cache for the list's preview pane (NEX-254).
     /// Nothing is read from the host. Answered with `Preview` or
     /// `PreviewFailed`; a prefetch of that PR that ends later sends it
@@ -5987,6 +5990,10 @@ pub async fn run<P, C, F>(
                 }
                 Some(Command::HideDiffFiles(hide)) => {
                     s.save_prefs(move |p| p.hide_diff_files = hide).await;
+                    true
+                }
+                Some(Command::DiffHideSpace(hide)) => {
+                    s.save_prefs(move |p| p.diff_hide_space = hide).await;
                     true
                 }
                 Some(Command::Preview(id)) => {

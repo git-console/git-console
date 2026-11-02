@@ -6,10 +6,10 @@ expression: "painted(&h, 200, 50)"
 ccccc
 
   CONTEXT                       NAVIGATE                                  ACT                                       VIEW                                      GO TO
-  account  torben@github.com    j/k   scroll         U   unseen           o open in browser                         f files              s      split         : command            ? all keys
-                                ]/[   hunks          esc back             v approve                                 t files pane         e      more lines    A activity
-                                }/{   files          q   quit             c comment                                 r sync               E      whole file    L landed
-                                enter open                                                                          w wrap               ctrl-e header        T path
+  account  torben@github.com    j/k   scroll         U   unseen           o open in browser                         f files              s split              : command            ? all keys
+                                ]/[   hunks          esc back             v approve                                 t files pane         e more lines         A activity
+                                }/{   files          q   quit             c comment                                 r sync               E whole file         L landed
+                                enter open                                                                          w wrap               W whitespace         T path
 
  org/api-gateway#4812 · 1 file · +3 −2 · on 3f7d57f · split (auto)                                                                                                      0 of 1 file seen · 0 of 6 lines
 .................................gg.rr

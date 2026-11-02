@@ -135,6 +135,7 @@ each one.
 | `U` | diff | next unseen hunk: one whose lines have not all been on screen (NEX-258) |
 | `v` | PR, diff | approve |
 | `w` | diff | wrap or cut long lines |
+| `W` | diff | hide or show changes that only touch whitespace: such hunks fold, such lines are faint (kept per account, NEX-258) |
 | `W` | PR | ready for review, or draft |
 | `x` | PR | close or reopen |
 | `X` | PR | request changes |

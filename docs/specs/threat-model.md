@@ -123,6 +123,11 @@ Controls:
   visibility. Enter opens such a PR only through `Find`, by repo and
   number, never by a URL from the host. Test
   `every_record_shape_is_golden` (an escape in a duplicate's title).
+- `W` in the diff (NEX-258) folds only changes whose sole difference is
+  ASCII whitespace, as git's `-w` does: a change that adds a no-break,
+  zero-width or other odd space is a real change and is never folded
+  or drawn faint (review of #369; test
+  `whitespace_only_lines_and_hunks_are_marked`).
 - Hidden characters in code are shown, not only removed (NEX-242), as
   GitHub's banner for hidden or bidirectional text does.
   `text::hidden_chars` counts, with the rows in the session's blocking

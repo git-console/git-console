@@ -299,6 +299,7 @@ fn rows_of(d: &Interdiff) -> Vec<Row> {
                 hidden_chars: hidden_chars(&l.line.text, l.line.line == Some(1)),
                 raw,
                 inner: Some(l.line.inner),
+                space_only: false,
             }));
         }
     }

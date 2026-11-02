@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `W` in the diff hides changes that only touch whitespace (NEX-258):
+  such hunks fold to one line, and re-spaced lines in other hunks are
+  faint. Threads on folded lines stay. ngt keeps the choice for the
+  account.
 - The diff shows its files pane beside the lines from 140 columns
   (NEX-258). Each file shows its status letter, one seen mark (✓ seen,
   ◒ partly, ◦ not yet), its counts and threads, and `V` when GitHub says

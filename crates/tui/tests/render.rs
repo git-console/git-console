@@ -6410,6 +6410,237 @@ mod diff_view {
         assert!(!screen.contains("FILES 7"), "{screen}");
     }
 
+    /// NEX-258 (founder 2026-11-02, F2): a hunk whose every change only
+    /// touches whitespace (session.rs, where lena-s's thread is), and a
+    /// mixed one (app.rs: one line only re-spaced, one changed).
+    fn space_sample() -> PrDiff {
+        PrDiff {
+            files: vec![
+                file(
+                    "src/session.rs",
+                    "modified",
+                    1,
+                    1,
+                    Some(
+                        "@@ -83,2 +83,2 @@ impl Session {\n     let token = cache.get();\n-        let guard = lock.lock();\n+    let guard = lock.lock();",
+                    ),
+                ),
+                file(
+                    "src/app.rs",
+                    "modified",
+                    2,
+                    2,
+                    Some(
+                        "@@ -10,3 +10,3 @@ fn b() {\n let a = 1;\n-let  y = 1;\n-let z = 2;\n+let y = 1;\n+let z = 3;",
+                    ),
+                ),
+            ],
+            files_total: 2,
+            ..sample()
+        }
+    }
+
+    /// Shown, a whitespace-only hunk says so, and its file's header counts
+    /// it. `W` folds it to its head, which says how to show it; the thread
+    /// on its line stays, under the head. In a mixed hunk, the re-spaced
+    /// pair is faint and the real change keeps its colour. `W` again shows
+    /// all; each press is saved and said.
+    #[test]
+    fn w_folds_whitespace_only_changes() {
+        let mut h = open_pane(Theme::new(IconSet::Unicode, true), space_sample(), false);
+        h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
+        let screen = h.screen(120, 30);
+        assert!(
+            screen.contains("src/session.rs  +1 −1 · 1 thread · whitespace only ·"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("lines 83-84 · impl Session { · whitespace only"),
+            "{screen}"
+        );
+        assert!(screen.contains("let guard = lock.lock();"), "{screen}");
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('W'));
+        assert!(commands_of(&mut h).contains(&Command::DiffHideSpace(true)));
+        let screen = h.screen(120, 30);
+        assert!(
+            screen.contains("whitespace-only changes hidden (1 hunk) · W shows them"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("1 thread · whitespace only, hidden ·"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("whitespace only, hidden (W shows)"),
+            "{screen}"
+        );
+        assert!(
+            !screen.contains("let guard = lock.lock();"),
+            "folded\n{screen}"
+        );
+        assert!(
+            screen.contains("This lock is held across the await."),
+            "the thread stays\n{screen}"
+        );
+        // The mixed hunk shows; its re-spaced pair is faint.
+        assert!(
+            screen.contains("let y = 1;") && screen.contains("let z = 3;"),
+            "{screen}"
+        );
+        assert_ne!(
+            super::colour_of(&h, "let y = 1;"),
+            super::colour_of(&h, "let z = 3;")
+        );
+        h.press(KeyCode::Char('W'));
+        assert!(commands_of(&mut h).contains(&Command::DiffHideSpace(false)));
+        assert!(h.screen(120, 30).contains("let guard = lock.lock();"));
+        // The account's saved choice folds them at once.
+        let mut h = open_pane(Theme::new(IconSet::Unicode, false), space_sample(), false);
+        h.app.update(&Update::Prefs(ngt_core::prefs::Prefs {
+            hide_diff_files: true,
+            diff_hide_space: true,
+            ..Default::default()
+        }));
+        assert!(!h.screen(120, 30).contains("let guard = lock.lock();"));
+    }
+
+    /// Review of #369: a thread whose line `W` folds opens at the folded
+    /// hunk's head, where the thread shows, and says why; never
+    /// "outdated".
+    #[test]
+    fn a_thread_on_a_folded_line_opens_at_its_hunk() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.app.update(&Update::Prefs(ngt_core::prefs::Prefs {
+            hide_diff_files: true,
+            diff_hide_space: true,
+            ..Default::default()
+        }));
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
+        let _ = commands_of(&mut h);
+        // Enter on the PR's thread opens the diff at its line (NEX-271).
+        h.press(KeyCode::Enter);
+        let id = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::OpenDiff(id) => Some(id),
+                _ => None,
+            })
+            .expect("Enter opens the diff");
+        h.app.update(&Update::Diff {
+            id,
+            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(space_sample())),
+            current: true,
+        });
+        let screen = h.screen(120, 30);
+        assert!(
+            screen.contains("the thread's line only changes whitespace · W shows it"),
+            "{screen}"
+        );
+        assert!(!screen.contains("outdated"), "{screen}");
+        assert!(
+            screen.contains("This lock is held across the await."),
+            "{screen}"
+        );
+    }
+
+    /// Review of #369: with the lines above a folded hunk all shown (`E`),
+    /// they come first, then the hunk's head, in file order.
+    #[test]
+    fn an_open_gap_leads_into_a_folded_hunk() {
+        let mut h = open_pane(Theme::new(IconSet::Unicode, false), space_sample(), false);
+        let _ = h.screen(120, 30);
+        h.press(KeyCode::Char('E'));
+        let (id, path) = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::Context { id, path, .. } if path == "src/session.rs" => Some((id, path)),
+                _ => None,
+            })
+            .expect("E asks for the file's text");
+        let text: String = (1..=82)
+            .map(|n| format!("// line {n}\n"))
+            .chain([
+                "    let token = cache.get();\n".to_owned(),
+                "    let guard = lock.lock();\n".to_owned(),
+            ])
+            .collect();
+        h.app.update(&Update::Context {
+            id,
+            head_oid: sample().head_oid,
+            path: path.clone(),
+            text: std::sync::Arc::new(ngt_core::diff::FileText::new(&path, &text, false)),
+        });
+        h.press(KeyCode::Char('W'));
+        // The rows near the fold: line 82, then the head.
+        for _ in 0..80 {
+            h.press(KeyCode::Char('j'));
+        }
+        let screen = h.screen(120, 30);
+        let lines: Vec<&str> = screen.lines().collect();
+        let at = |needle: &str| {
+            lines
+                .iter()
+                .position(|l| l.contains(needle))
+                .unwrap_or_else(|| panic!("no {needle}\n{screen}"))
+        };
+        assert!(
+            at("// line 82") < at("whitespace only, hidden (W shows)"),
+            "{screen}"
+        );
+    }
+
+    /// Review of #369: when `W` folds the line on top, its hunk's head
+    /// takes its place on top; the view does not jump to another file.
+    #[test]
+    fn w_keeps_a_folded_line_on_top() {
+        let mut h = open_pane(Theme::new(IconSet::Unicode, false), space_sample(), false);
+        let _ = h.screen(120, 12);
+        // Down to a line of the hunk that `W` folds.
+        for _ in 0..3 {
+            h.press(KeyCode::Char('j'));
+        }
+        let before = h.screen(120, 12);
+        // Under the app's two lines and the diff's sticky file header.
+        let first = |s: &str| s.lines().nth(3).unwrap_or_default().to_owned();
+        assert!(
+            first(&before).contains("let guard = lock.lock();"),
+            "a folded line\n{before}"
+        );
+        h.press(KeyCode::Char('W'));
+        let after = h.screen(120, 12);
+        // The hunk's head is on top, under the sticky file header; its
+        // thread follows.
+        assert!(
+            first(&after).contains("This lock is held across the await."),
+            "{after}"
+        );
+    }
+
+    fn space_hidden(icons: IconSet) -> Harness {
+        let mut h = open_pane(Theme::new(icons, false), space_sample(), false);
+        h.press(KeyCode::Char('W'));
+        h
+    }
+
+    #[test]
+    fn diff_whitespace_hidden_80x24() {
+        insta::assert_snapshot!(space_hidden(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn diff_whitespace_hidden_ascii_80x24() {
+        insta::assert_snapshot!(space_hidden(IconSet::Ascii).screen(80, 24));
+    }
+
+    #[test]
+    fn diff_whitespace_hidden_painted() {
+        let mut h = open_pane(Theme::new(IconSet::Unicode, true), space_sample(), false);
+        h.press(KeyCode::Char('W'));
+        insta::assert_snapshot!(painted(&h, 120, 20));
+    }
+
     #[test]
     fn files_pane_140x35() {
         insta::assert_snapshot!(with_pane(Theme::new(IconSet::Unicode, false)).screen(140, 35));
