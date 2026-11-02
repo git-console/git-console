@@ -142,7 +142,10 @@ impl Picker {
         let near = filter.chosen().saturating_sub(ROWS)..filter.chosen() + ROWS;
         for (i, (field, value, count)) in rows(facets, filter.query()).into_iter().enumerate() {
             if field != last {
-                lines.push((Line::styled(format!(" {field}"), theme.title), None));
+                // A group head in faint capitals (NEX-259, founder
+                // 2026-11-02); the term it adds stays as typed.
+                let head = field.replace('-', " ").to_uppercase();
+                lines.push((Line::styled(format!(" {head}"), theme.faint), None));
                 last = field;
             }
             if !near.contains(&i) {

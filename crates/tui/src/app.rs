@@ -3470,6 +3470,11 @@ impl App {
         }
         let top = self.top();
         let typing = self.typing();
+        // The input's own keys while the user types (NEX-259, founder
+        // 2026-11-02); `? all keys` comes back when typing ends.
+        if let Some(keys) = top.typing_hints().filter(|_| typing) {
+            return keys.iter().map(|e| (e, Hint::Plain)).collect();
+        }
         let mut mode = Vec::new();
         let mut main = Vec::new();
         for (i, e) in top.keymap().iter().enumerate() {

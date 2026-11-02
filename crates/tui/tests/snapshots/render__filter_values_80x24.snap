@@ -25,4 +25,4 @@ expression: screen
 " › org/api-gateway  repo                                                        "
 "   org/billing      repo                                                        "
 " /repo:org/api-gateway                                                          "
-" esc clear filter · enter open                                                  "
+" enter apply · esc clear · tab complete                                         "

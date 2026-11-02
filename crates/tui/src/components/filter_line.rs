@@ -38,6 +38,26 @@ pub enum Step {
     Move(KeyCode),
 }
 
+/// A key the input takes, for the hint line only: its keys are handled
+/// by the input, not by `keys::dispatch`.
+const fn typing_key(hint: &'static str, label: &'static str) -> crate::keys::Entry {
+    crate::keys::Entry {
+        keys: &[],
+        hint,
+        label,
+        priority: 1,
+        group: crate::keys::Group::Navigate,
+        short: label,
+    }
+}
+
+const ENTER: crate::keys::Entry = typing_key("enter", "apply");
+const TAB: crate::keys::Entry = typing_key("tab", "complete");
+/// A new filter: Esc clears it.
+const TYPING_NEW: [crate::keys::Entry; 3] = [ENTER, typing_key("esc", "clear"), TAB];
+/// A filter being refined: Esc puts it back (NEX-271).
+const TYPING_REFINE: [crate::keys::Entry; 3] = [ENTER, typing_key("esc", "undo"), TAB];
+
 pub struct FilterLine<R: ?Sized> {
     input: LineInput,
     /// The error of the current text, if it does not parse.
@@ -98,6 +118,17 @@ impl<R: Fields + ?Sized> FilterLine<R> {
 
     pub fn editing(&self) -> bool {
         self.editing
+    }
+
+    /// The keys the input takes, for the hint line while the user types
+    /// (NEX-259, founder 2026-11-02): Esc puts back the filter being
+    /// refined, else clears it.
+    pub fn typing_hints(&self) -> &'static [crate::keys::Entry] {
+        if self.before_edit.is_some() {
+            &TYPING_REFINE
+        } else {
+            &TYPING_NEW
+        }
     }
 
     /// `/` again: the keys go back to the input, and the filter as it is

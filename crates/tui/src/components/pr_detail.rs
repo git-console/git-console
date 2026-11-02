@@ -809,7 +809,7 @@ impl PrDetailView {
     fn landed_line(&self, l: &PrLanding, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
         let short = |s: &str| s.chars().take(7).collect::<String>();
-        let mut spans = vec![Span::styled(" Landed ", t.title)];
+        let mut spans = vec![Span::styled(" Landed ", t.faint)];
         let Some(tip) = l.commits.first() else {
             let merge = self.detail.as_ref().and_then(|d| d.merge_oid.clone());
             let base = self.pr.details.as_ref().and_then(|d| d.base_ref.clone());
@@ -1099,7 +1099,8 @@ impl PrDetailView {
                 lines.push(Line::raw(""));
             }
             Some(_) => {
-                let mut title = vec![Span::styled(" Description", t.title)];
+                // Section heads in faint capitals (NEX-259, founder 2026-11-02).
+                let mut title = vec![Span::styled(" DESCRIPTION", t.faint)];
                 if let Some(tasks) = self.doc.as_ref().and_then(|d| d.tasks) {
                     title.push(Span::raw(format!(
                         " · {} of {} tasks done",
@@ -1143,12 +1144,12 @@ impl PrDetailView {
         let t = ctx.theme;
         let Some(c) = &d.conversation else {
             return vec![Line::from(vec![
-                Span::styled(" Conversation ", t.title),
+                Span::styled(" CONVERSATION ", t.faint),
                 Span::styled("not read yet", t.muted),
             ])];
         };
         let mut out = vec![Line::from(vec![
-            Span::styled(" Conversation ", t.title),
+            Span::styled(" CONVERSATION ", t.faint),
             Span::raw(count(c.total as usize, "comment")),
         ])];
         if c.total > c.comments.len() as u64 {
@@ -1640,7 +1641,7 @@ impl PrDetailView {
             review.push(format!("requested: {}", names.join(", ")));
         }
         out.push(Line::from(vec![
-            Span::styled(" Reviews ", t.title),
+            Span::styled(" REVIEWS ", t.faint),
             Span::raw(if review.is_empty() {
                 "none".to_owned()
             } else {
@@ -1682,7 +1683,7 @@ impl PrDetailView {
         let waiting = waits.iter().filter(|w| **w == Some(true)).count();
         let unknown = waits.iter().filter(|w| w.is_none()).count();
         let mut spans = vec![
-            Span::styled(" Threads ", t.title),
+            Span::styled(" THREADS ", t.faint),
             Span::raw(format!("{open} open")),
         ];
         if open > 0 {

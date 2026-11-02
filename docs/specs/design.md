@@ -175,7 +175,11 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   quit` take a row only when one is free (founder, 2026-11-01, NEX-262).
   Ctrl-E switches to the small header, saved per account.
 - Smaller terminals: one context line on top, one footer line of whole
-  hints joined by `·`. A hint is never cut; `? all keys` always shows.
+  hints joined by `·`. A hint is never cut; `? all keys` always shows,
+  except while the user types: then the hints are the input's keys, as
+  `?` types a character (`enter apply · esc clear · tab complete`; `esc
+  undo` while an applied filter is refined; founder 2026-11-02,
+  NEX-259).
 - Lists: section tabs with counts; the active tab underlined, its count
   in the accent (brackets without colour); the title column takes the
   free width; status columns are glyphs. The title is the strongest
@@ -258,6 +262,12 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   same window marks (`✦`) and tints a new landing (the accent) and CI
   that failed since (alert), as the PR list does; a branch that newly
   turned red tints the red line. A wider read (`m`) marks nothing.
+- Section and group heads in faint capitals everywhere (NEX-259,
+  founder 2026-11-02): the PR view's DESCRIPTION, CHECKS, REVIEWS,
+  THREADS and CONVERSATION (their counts after them), and the `f`
+  picker's field groups (AUTHOR KIND, REPO; the terms it adds stay as
+  typed, `author-kind:bot`). Keys that mean one thing per view stay so
+  (`m`, `p`, `l`): the hints and `?` say what they do.
 - CI words (NEX-259, founder 2026-11-02): every view says passing,
   failing, running, and "not known" when ngt cannot tell; "expected"
   stays for checks that never reported; cancelled and skipped are

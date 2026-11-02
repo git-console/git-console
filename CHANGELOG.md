@@ -417,6 +417,10 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- The PR view's section heads and the `f` picker's groups are faint
+  capitals, as in the other views (NEX-259). While you type a filter,
+  the hint line shows the input's keys (`enter apply · esc undo · tab
+  complete`).
 - `:next`, the CI board and the overlap map say nothing for the first
   300 ms of a read, then what they read with the seconds so far, as the
   other views do (NEX-259). Texts show commit ranges as `a..b` and no

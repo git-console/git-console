@@ -5,7 +5,7 @@ expression: "super::diff_view::painted(&h, 150, 26)"
  ngt · torben@github.com · Needs my review › ci #4812                                                                                   synced 1m ago
 ccccc
  org/api-gateway#4812 Fix token refresh race in session middleware
- Checks 1 failing, 1 running, 2 passing, 2 skipped · 1 replaced run not counted · as of 1m ago
+ CHECKS 1 failing, 1 running, 2 passing, 2 skipped · 1 replaced run not counted · as of 1m ago
 
      NAME                   STATE          TIME  AGAINST THE MEDIAN                      WHEN              EVENT
  CI

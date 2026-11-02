@@ -1194,7 +1194,7 @@ fn the_pr_view_never_shows_old_rows() {
     h.app.update(&Update::Pr(Box::new(fresh)));
     let screen = h.screen(120, 40);
     assert!(
-        screen.contains("Checks none"),
+        screen.contains("CHECKS none"),
         "a new detail shows\n{screen}"
     );
 
@@ -1386,7 +1386,7 @@ fn detail_with_checks_and_threads_200x50() {
         "passed checks are counted, not listed: {screen}"
     );
     assert!(
-        screen.contains("Threads 1 open · 0 waiting on you · 1 resolved · 1 outdated"),
+        screen.contains("THREADS 1 open · 0 waiting on you · 1 resolved · 1 outdated"),
         "{screen}"
     );
     assert!(
@@ -1620,7 +1620,7 @@ fn replaced_runs_and_waiting_workflows_are_said() {
     s.waiting = Some(10);
     let screen = opened_with(view).screen(120, 30);
     for want in [
-        "Checks 1 passing, 1 skipped · 1 replaced run not counted · 10 workflows wait for approval",
+        "CHECKS 1 passing, 1 skipped · 1 replaced run not counted · 10 workflows wait for approval",
         "10 workflows wait for approval by a maintainer",
         "expected (as of 2m ago; GitHub's rollup says passing)",
     ] {
@@ -1664,7 +1664,7 @@ fn a_never_fetched_detail_is_loading_not_empty() {
         screen.contains("Reading checks and review threads"),
         "{screen}"
     );
-    assert!(!screen.contains("Checks none"), "{screen}");
+    assert!(!screen.contains("CHECKS none"), "{screen}");
 }
 
 /// Leaving the PR view tells the session to stop refreshing it.
@@ -2720,7 +2720,7 @@ fn old_ci_history_reads_unknown_and_kept_states_their_age() {
         "{screen}"
     );
     assert!(
-        screen.contains("Checks not known (CI history may have expired)"),
+        screen.contains("CHECKS not known (CI history may have expired)"),
         "{screen}"
     );
 
@@ -8701,6 +8701,31 @@ fn no_view_panics_at_any_size_or_under_random_keys() {
     });
 }
 
+/// NEX-259 (founder, 2026-11-02): while the user types, the hints are
+/// the input's keys. Refining an applied filter, Esc puts it back
+/// (NEX-271): the hint says undo. Once typing ends, `? all keys` is back.
+#[test]
+fn the_hints_follow_what_esc_does_while_typing() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    let footer = |h: &Harness| {
+        h.screen(80, 6)
+            .lines()
+            .last()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    h.press(KeyCode::Char('/'));
+    type_text(&mut h, "api");
+    h.press(KeyCode::Enter);
+    assert!(footer(&h).contains("? all keys"), "{}", footer(&h));
+    h.press(KeyCode::Char('/'));
+    assert!(
+        footer(&h).contains("enter apply · esc undo · tab complete"),
+        "{}",
+        footer(&h)
+    );
+}
+
 /// NEX-73: while the filter takes text, `q` types a letter; the header
 /// offers only the keys that work then.
 #[test]
@@ -8715,7 +8740,11 @@ fn the_header_offers_no_letter_key_while_typing() {
         .last()
         .unwrap_or_default()
         .to_owned();
-    assert!(footer.contains("esc clear filter"), "{footer}");
+    // The input's keys (NEX-259, founder 2026-11-02).
+    assert!(
+        footer.contains("enter apply · esc clear · tab complete"),
+        "{footer}"
+    );
     // Nor Ctrl-E: the input keeps it, to go to the end (NEX-253).
     for letter in [
         "q quit",
@@ -11762,7 +11791,7 @@ mod opinions {
         // Bug B: a reply after an approval does not replace it.
         assert!(
             screen.contains(
-                "Reviews williammartin approved 5h ago · copilot-reviewer commented 2d ago"
+                "REVIEWS williammartin approved 5h ago · copilot-reviewer commented 2d ago"
             ),
             "{screen}"
         );
@@ -11882,7 +11911,7 @@ mod opinions {
     fn detail_approved_by_a_bot_only_200x50() {
         let screen = opened_with(copilot_approved()).screen(200, 50);
         assert!(
-            screen.contains("Reviews (copilot-pull-request-reviewer) approved 1h ago"),
+            screen.contains("REVIEWS (copilot-pull-request-reviewer) approved 1h ago"),
             "{screen}"
         );
         insta::assert_snapshot!(screen);
@@ -13246,7 +13275,7 @@ mod readable_pr {
         let h = opened_with(rich());
         let screen = h.screen(120, 80);
         assert!(
-            screen.contains("Threads 3 open · 1 waiting on you · 1 resolved · 2 outdated"),
+            screen.contains("THREADS 3 open · 1 waiting on you · 1 resolved · 2 outdated"),
             "{screen}"
         );
         assert!(
@@ -13351,7 +13380,7 @@ mod readable_pr {
     fn the_conversation_shows_hidden_comments_folded_with_their_reason() {
         let mut h = opened_with(rich());
         let screen = h.screen(120, 80);
-        assert!(screen.contains("Conversation 3 comments"), "{screen}");
+        assert!(screen.contains("CONVERSATION 3 comments"), "{screen}");
         assert!(
             screen.contains("mkoenig · 2h ago: Ready for review.  ⋯ +1 line"),
             "{screen}"
@@ -13377,7 +13406,7 @@ mod readable_pr {
         let mut h = opened_with(rich());
         let screen = h.screen(120, 80);
         assert!(
-            screen.contains("Description · 2 of 4 tasks done"),
+            screen.contains("DESCRIPTION · 2 of 4 tasks done"),
             "{screen}"
         );
         assert!(screen.contains("▸ hidden comment (2 lines)"), "{screen}");
@@ -13389,8 +13418,8 @@ mod readable_pr {
             !screen.contains("And the last line of the description."),
             "{screen}"
         );
-        let description = screen.find("Description").unwrap();
-        assert!(description < screen.find("Threads").unwrap(), "{screen}");
+        let description = screen.find("DESCRIPTION").unwrap();
+        assert!(description < screen.find("THREADS").unwrap(), "{screen}");
         h.press(KeyCode::Char('b'));
         let screen = h.screen(120, 80);
         for text in [
@@ -14792,7 +14821,11 @@ fn a_description_heading_is_not_shown_twice() {
         v
     };
     let screen = opened_with(view("## Description\n\nAdds a mutex.")).screen(120, 40);
-    assert_eq!(screen.matches("Description").count(), 1, "{screen}");
+    assert_eq!(
+        screen.to_lowercase().matches("description").count(),
+        1,
+        "{screen}"
+    );
     assert!(screen.contains("Adds a mutex."), "{screen}");
     let screen = opened_with(view("## Summary\n\nAdds a mutex.")).screen(120, 40);
     assert!(screen.contains("Summary"), "{screen}");
@@ -17235,7 +17268,7 @@ mod diff_writes {
         // The PR view below took it too.
         h.press(KeyCode::Esc);
         let screen = h.screen(200, 50);
-        assert!(screen.contains("Threads 0 open · 2 resolved"), "{screen}");
+        assert!(screen.contains("THREADS 0 open · 2 resolved"), "{screen}");
         assert!(screen.contains("✓ src/session.rs:84 resolved"), "{screen}");
     }
 }

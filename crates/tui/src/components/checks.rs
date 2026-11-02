@@ -77,7 +77,8 @@ pub(crate) fn summary_line(
     // No checks on an old head may be expired history (NEX-75).
     let expired = row.is_none_or(|x| x.retention.may_have_expired(x.head_at_ms, now));
     Line::from(vec![
-        Span::styled(" Checks ", t.title),
+        // A section head in faint capitals (NEX-259).
+        Span::styled(" CHECKS ", t.faint),
         Span::raw(match (summary.is_empty(), waiting > 0, expired) {
             (true, false, true) => "not known (CI history may have expired)".to_owned(),
             (true, false, false) => "none".to_owned(),

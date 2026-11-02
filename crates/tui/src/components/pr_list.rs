@@ -1327,6 +1327,13 @@ impl Component for PrListView {
         self.fresh_line(ctx)
     }
 
+    fn typing_hints(&self) -> Option<&'static [crate::keys::Entry]> {
+        self.filter
+            .as_ref()
+            .filter(|q| q.editing())
+            .map(FilterLine::typing_hints)
+    }
+
     fn typing(&self) -> bool {
         self.popup.is_some() || self.filter.as_ref().is_some_and(FilterLine::editing)
     }

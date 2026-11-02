@@ -930,6 +930,13 @@ impl Component for ActivityView {
         }
     }
 
+    fn typing_hints(&self) -> Option<&'static [crate::keys::Entry]> {
+        self.query
+            .as_ref()
+            .filter(|q| q.editing())
+            .map(FilterLine::typing_hints)
+    }
+
     fn typing(&self) -> bool {
         self.facets.is_open() || self.query.as_ref().is_some_and(FilterLine::editing)
     }

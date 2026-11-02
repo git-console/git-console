@@ -182,6 +182,12 @@ pub trait Component {
         keys::dispatch(self, key)
     }
 
+    /// While the user types: the keys the input takes, for the hint line
+    /// (NEX-259). `None`: the view's own non-letter keys, as before.
+    fn typing_hints(&self) -> Option<&'static [crate::keys::Entry]> {
+        None
+    }
+
     /// The view takes typed text now (a filter or a picker input):
     /// printable keys go to it, so global letter keys such as `q` do
     /// nothing and the header must not offer them (NEX-73).
