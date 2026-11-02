@@ -89,12 +89,12 @@ const KEYS: &[Entry] = &[
     Entry {
         keys: &[Key::char('r')],
         hint: "r",
-        // The cache only, no host request: "read again" (NEX-231,
-        // docs/specs/keys.md).
-        label: "read again",
+        // From GitHub: my PRs with `:next`'s searches, and the default
+        // branches (founder, 2026-11-02, NEX-278).
+        label: "sync",
         priority: 2,
         group: Group::View,
-        short: "read",
+        short: "sync",
     },
     Entry {
         keys: &[Key::char('o')],
@@ -145,7 +145,7 @@ const MOVE: usize = 0;
 const OPEN: usize = 1;
 const ENDS: usize = 2;
 const PAGE: usize = 3;
-const READ: usize = 4;
+const SYNC: usize = 4;
 const BROWSE: usize = 5;
 const FILTER: usize = 6;
 const CLEAR: usize = 7;
@@ -597,10 +597,10 @@ impl CiBoardView {
                     "   {}",
                     match part {
                         Part::Mine if b.mine_sync.is_none() =>
-                            "not read yet: ngt reads your open PRs with the searches of :next",
+                            "not read yet: r reads your open PRs with the searches of :next",
                         Part::Mine => "none failing, running or waiting",
                         Part::Branches if b.branches == 0 =>
-                            "none read yet: ngt reads the repos of your sections and of :next",
+                            "none read yet: r reads the repos of your sections and of :next",
                         Part::Branches => "none red",
                         Part::Queue => "none known to be in a merge queue",
                     }
@@ -964,7 +964,7 @@ impl Component for CiBoardView {
 
     fn available(&self, index: usize) -> bool {
         match index {
-            READ | FILTER | FACETS => true,
+            SYNC | FILTER | FACETS => true,
             CLEAR => self.query.is_some(),
             PR => self.chosen_pr().is_some(),
             _ => self.chosen().is_some(),
@@ -1082,7 +1082,7 @@ impl Component for CiBoardView {
                     )));
                 }
             }
-            (READ, _) => return Action::Send(Command::CiBoard),
+            (SYNC, _) => return Action::Send(Command::SyncBoard),
             (FACETS, _) => self.facets.open(self.facet_data()),
             (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
             (CLEAR, _) => {

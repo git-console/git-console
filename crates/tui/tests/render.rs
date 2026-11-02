@@ -11051,12 +11051,13 @@ mod ci_board {
         assert!(screen.contains("org/api-gateway#4812"), "{screen}");
     }
 
-    /// Enter opens the chosen PR's checks; `r` reads the board again.
+    /// Enter opens the chosen PR's checks; `r` syncs what the board
+    /// shows (founder, 2026-11-02, NEX-278).
     #[test]
-    fn enter_opens_the_chosen_prs_checks_and_r_reads_again() {
+    fn enter_opens_the_chosen_prs_checks_and_r_syncs() {
         let mut h = shown(IconSet::Unicode);
         h.press(KeyCode::Char('r'));
-        assert!(commands_of(&mut h).contains(&Command::CiBoard));
+        assert!(commands_of(&mut h).contains(&Command::SyncBoard));
         h.press(KeyCode::Char('j'));
         h.press(KeyCode::Enter);
         assert_eq!(h.opened_id(), Some(queue()[4].id.clone()));

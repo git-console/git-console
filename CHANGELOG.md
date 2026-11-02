@@ -452,6 +452,11 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- `r` syncs from GitHub in the CI board and the overlap map (NEX-278).
+  On `:ci` it reads your PRs with `:next`'s searches and the default
+  branches of your world; in the overlap map it syncs every section,
+  the one on screen first. Before, `r` read only the cache there, so
+  stale data had no fix in the view.
 - The large header shows more keys (NEX-278): a key that its full group
   leaves out takes a free cell of another group, the most used first.
   At 120x35 the list now shows `C checks`, `d diff` and `O overlap`.

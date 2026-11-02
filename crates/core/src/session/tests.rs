@@ -3402,6 +3402,125 @@ async fn showing_a_section_paints_its_cache_then_syncs_it() {
     );
 }
 
+/// NEX-278 (founder, 2026-11-02): `r` in the overlap map syncs every
+/// section, the one on screen first, each once. A failed sync ends the
+/// round: the status says why.
+#[tokio::test(start_paused = true)]
+async fn r_in_the_overlap_syncs_every_section() {
+    fresh_clock();
+    let (review, mine) = two_sections();
+    let dir = Dir::new("sync-sections");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed_in(&cache, &review, vec![pr(1)], 10 * MIN).await;
+    seed_in(&cache, &mine, vec![pr(7)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    run.sync_done().await;
+    let queries = |state: &State| state.queries.lock().unwrap().clone();
+    let before = queries(&state).len();
+    tokio::time::sleep(10 * SEC).await;
+    run.drain();
+
+    run.send(Command::SyncSections).await;
+    run.sync_done().await;
+    run.sync_done().await;
+    assert_eq!(
+        queries(&state)[before..],
+        [review.search_query(), mine.search_query()]
+    );
+    tokio::time::sleep(10 * SEC).await;
+    run.drain();
+    assert_eq!(queries(&state).len(), before + 2, "each section once");
+
+    state
+        .answers
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::Internal("gone".into())));
+    run.send(Command::SyncSections).await;
+    run.sync_done().await;
+    tokio::time::sleep(10 * SEC).await;
+    run.drain();
+    assert_eq!(queries(&state).len(), before + 3, "the failure ends it");
+}
+
+/// Review of #377: a section in the round keeps its own stored backoff
+/// (another ngt's failed sync of it), not the one of the section on
+/// screen. The round stops there.
+#[tokio::test(start_paused = true)]
+async fn a_round_keeps_each_sections_backoff() {
+    fresh_clock();
+    let (review, mine) = two_sections();
+    let dir = Dir::new("sync-sections-backoff");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed_in(&cache, &review, vec![pr(1)], 10 * MIN).await;
+    seed_in(&cache, &mine, vec![pr(7)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+    run.sync_done().await;
+    tokio::time::sleep(10 * SEC).await;
+    run.drain();
+    cache
+        .record_section_failure(
+            mine.key.clone(),
+            clock(),
+            &Error::Internal("502".into()),
+            Some(clock() + 10 * 60_000),
+        )
+        .await
+        .unwrap();
+
+    run.send(Command::SyncSections).await;
+    run.sync_done().await;
+    tokio::time::sleep(10 * SEC).await;
+    run.drain();
+    let queries = state.queries.lock().unwrap().clone();
+    assert!(
+        !queries.contains(&mine.search_query()),
+        "its backoff holds: {queries:?}"
+    );
+}
+
+/// Review of #377: an `r` in the overlap map that a backoff refuses
+/// drops its round. The next sync of the section on screen, when the
+/// backoff ends, syncs no other section unasked.
+#[tokio::test(start_paused = true)]
+async fn a_refused_sync_drops_its_round() {
+    fresh_clock();
+    let (review, mine) = two_sections();
+    let dir = Dir::new("sync-sections-held");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed_in(&cache, &review, vec![pr(1)], 10 * MIN).await;
+    seed_in(&cache, &mine, vec![pr(7)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    state
+        .answers
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::Internal("gone".into())));
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    run.sync_done().await; // failed: a backoff of a minute or more
+    tokio::time::sleep(10 * SEC).await;
+    run.drain();
+
+    run.send(Command::SyncSections).await;
+    // The backoff ends; the section on screen syncs on its own turn.
+    run.sync_done().await;
+    tokio::time::sleep(10 * SEC).await;
+    run.drain();
+    let queries = state.queries.lock().unwrap().clone();
+    assert!(
+        !queries.contains(&mine.search_query()),
+        "no round after a refused r: {queries:?}"
+    );
+}
+
 /// NEX-27: a sync of the section the user left, finishing after the switch,
 /// never paints over the section now on screen.
 #[tokio::test(start_paused = true)]
@@ -10890,6 +11009,49 @@ async fn a_visible_next_refreshes_at_the_focused_cadence() {
     run.until(|u| matches!(u, Update::Next { syncing: false, .. }))
         .await;
     assert!(state.queries.lock().unwrap().len() >= before + 3);
+}
+
+/// NEX-278 (founder, 2026-11-02): `r` on the CI board syncs what it
+/// shows: `:next`'s searches (my PRs) and my world's events (the default
+/// branches).
+#[tokio::test(start_paused = true)]
+async fn r_on_the_ci_board_syncs_its_prs_and_branches() {
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("board-r").await;
+    next_after_sync(&mut run).await;
+    run.send(Command::Active).await;
+    run.world_synced().await;
+    let searches = state.queries.lock().unwrap().len();
+    let events = state.activity_calls.lock().unwrap().len();
+
+    let from = run.seen.len();
+    let asked = clock();
+    run.send(Command::SyncBoard).await;
+    // The branches now, not at the world's next turn.
+    run.world_synced().await;
+    assert!(clock() - asked < 5_000, "{} ms later", clock() - asked);
+    assert!(
+        state.activity_calls.lock().unwrap().len() > events,
+        "the branches"
+    );
+    // My PRs: a `:next` sync that started and ended.
+    let next_done = |seen: &[Update]| {
+        let mut started = false;
+        seen.iter().any(|u| match u {
+            Update::Next { syncing, .. } => {
+                started |= *syncing;
+                started && !*syncing
+            }
+            _ => false,
+        })
+    };
+    while !next_done(&run.seen[from..]) {
+        run.until(|u| matches!(u, Update::Next { .. })).await;
+    }
+    assert!(
+        state.queries.lock().unwrap().len() >= searches + 3,
+        "my PRs"
+    );
 }
 
 /// The `:next` update after a sync: the first one that is not syncing

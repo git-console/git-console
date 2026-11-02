@@ -655,6 +655,13 @@ pub enum CopyWhat {
 pub enum Command {
     /// Sync the section now (or connect again, if connecting failed).
     Refresh,
+    /// Sync every section, the one on screen first (`r` in the overlap
+    /// map, founder 2026-11-02, NEX-278): the map reads them all.
+    SyncSections,
+    /// Sync what the CI board shows (`r` there, founder 2026-11-02,
+    /// NEX-278): `:next`'s searches (my PRs) and my world's events (the
+    /// default branches).
+    SyncBoard,
     /// Load one PR with its body; keep its detail fresh while it is open.
     Open(PrId),
     /// Read my world's events and landings again and replace them, one
@@ -2016,6 +2023,13 @@ struct Session<P> {
     last_manual_ms: Option<i64>,
     /// `r` was pressed and not yet answered.
     refresh_wanted: bool,
+    /// The other sections a `SyncSections` asked for. They wait for the
+    /// sync of the section on screen to start; an `r` dropped before it
+    /// starts drops them too (review of #377).
+    round: Vec<usize>,
+    /// Sections to sync next, in order, one after the other: the round
+    /// whose first sync started.
+    others_wanted: Vec<usize>,
     /// A refused token was read from gh again since the last good sync
     /// (NEX-76): a second refusal blocks.
     token_reread: bool,
@@ -2151,6 +2165,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             .store(index, std::sync::atomic::Ordering::Relaxed);
         // A pending `r` was for the section the user left.
         self.refresh_wanted = false;
+        self.round.clear();
         self.show_section().await
     }
 
@@ -2186,8 +2201,13 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// be read (NEX-107): "no claim, no wait" would be a guess that could
     /// sync over another process's claim or a rate-limit wait.
     async fn shared(&self) -> Option<ScheduleState> {
+        self.shared_of(self.section().key.clone()).await
+    }
+
+    /// `shared` for the section with `key`: its own stored backoff.
+    async fn shared_of(&self, key: String) -> Option<ScheduleState> {
         let state = match &self.shown {
-            Some((cache, _)) => match cache.schedule_state(self.section().key.clone()).await {
+            Some((cache, _)) => match cache.schedule_state(key).await {
                 Ok(state) => state,
                 Err(e) => {
                     tracing::warn!("cannot read the sync schedule: {}", e.log_text());
@@ -2243,16 +2263,32 @@ impl<P: Provider + Send + Sync> Session<P> {
         Some(due.max(self.allowed_ms(&shared).unwrap_or(due)))
     }
 
-    /// Claim the slot and start a sync. `manual`: the user pressed `r`, which
-    /// skips the interval and any claim, but never the backoff.
+    /// Claim the slot and start a sync of the section on screen.
+    /// `manual`: the user pressed `r`, which skips the interval and any
+    /// claim, but never the backoff.
     async fn start_sync<'a>(&mut self, manual: bool) -> Option<Pending<'a, P>>
     where
         P: 'a,
     {
+        self.start_sync_of(self.visible, manual).await
+    }
+
+    /// `start_sync` for section `index`. Its pages reach the screen only
+    /// while it is the section on screen (`Early`).
+    async fn start_sync_of<'a>(&mut self, index: usize, manual: bool) -> Option<Pending<'a, P>>
+    where
+        P: 'a,
+    {
+        // A refused token asks for nothing until `r` connects again: a
+        // round of `SyncSections` stops here too.
+        if self.blocked {
+            return None;
+        }
+        let key = self.sections.get(index)?.key.clone();
         let provider = self.provider.clone()?;
         let (cache, _) = self.shown.clone()?;
         let now = (self.clock)();
-        let Some(shared) = self.shared().await else {
+        let Some(shared) = self.shared_of(key.clone()).await else {
             self.backoff_until_ms = Some(now + ms(schedule::MANUAL_GAP));
             return None;
         };
@@ -2260,12 +2296,9 @@ impl<P: Provider + Send + Sync> Session<P> {
             return None;
         }
         let until = now + ms(schedule::jitter(schedule::FOCUSED, 0.0));
-        match cache
-            .claim_sync(self.section().key.clone(), now, until, manual)
-            .await
-        {
+        match cache.claim_sync(key.clone(), now, until, manual).await {
             Ok(true) => {
-                self.sync_claim = Some((cache.clone(), self.section().key.clone(), until));
+                self.sync_claim = Some((cache.clone(), key.clone(), until));
                 self.sync_claim_first = Some(until);
             }
             // Another process holds the slot; the loop shows its data.
@@ -2277,15 +2310,20 @@ impl<P: Provider + Send + Sync> Session<P> {
                 return None;
             }
         }
-        self.last_attempt_ms.insert(self.section().key.clone(), now);
-        // A sync that starts answers a pending `r`, whatever started it.
-        self.refresh_wanted = false;
+        self.last_attempt_ms.insert(key, now);
+        // A sync that starts answers a pending `r`, whatever started it,
+        // and starts the round that `r` asked for.
+        if index == self.visible {
+            self.refresh_wanted = false;
+            let round = std::mem::take(&mut self.round);
+            self.others_wanted.extend(round);
+        }
         self.jitter_unit = schedule::random_unit();
-        let section = self.section().clone();
+        let section = self.sections[index].clone();
         // Every configured key: the prune forgets other sections (NEX-36).
         let configured: Vec<String> = self.sections.iter().map(|s| s.key.clone()).collect();
         let (clock, failures) = (self.clock, self.failures);
-        let (rows, screen, index) = (self.updates.clone(), self.screen.clone(), self.visible);
+        let (rows, screen) = (self.updates.clone(), self.screen.clone());
         Some(Box::pin(async move {
             let early = Early {
                 updates: &rows,
@@ -2410,6 +2448,9 @@ impl<P: Provider + Send + Sync> Session<P> {
             self.events_hold_ms = None;
             self.events_manual = false;
             self.events_manual_ms = None;
+            // A round of the old account's sections.
+            self.round.clear();
+            self.others_wanted.clear();
         }
         // Alerts read `:next`'s searches on their own: the first read is
         // the baseline, after the section the user looks at.
@@ -2451,6 +2492,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             self.rebuild = crate::cache::Rebuild::Allowed;
             self.fail(None);
             self.refresh_wanted = false;
+            self.round.clear();
             return self
                 .send(Update::Blocked {
                     code: ErrorCode::Cache.as_str(),
@@ -2474,6 +2516,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         self.fail(retry_in);
         // This try was the answer to a pending `r`; the next `r` tries again.
         self.refresh_wanted = false;
+        self.round.clear();
         self.send(Update::blocked(err)).await
     }
 
@@ -3398,6 +3441,22 @@ impl<P: Provider + Send + Sync> Session<P> {
                 );
                 self.send(Update::OverlapFailed(e.to_string())).await
             }
+        }
+    }
+
+    /// `r` on a feed or the CI board: sync my world's events now. A rate
+    /// limit holds `r` too: the next sync waits for it. One stored by
+    /// another process stops the sync before it asks the host (NEX-183).
+    /// As in a section, `r` syncs at most once per `MANUAL_GAP`.
+    fn want_events_sync(&mut self) {
+        let now = (self.clock)();
+        if self.provider.is_some() && self.events_hold_ms.is_none_or(|h| h <= now) {
+            let at = self
+                .events_manual_ms
+                .map_or(now, |t| t + ms(schedule::MANUAL_GAP))
+                .max(now);
+            self.events_next_ms = Some(self.events_next_ms.map_or(at, |n| n.min(at)));
+            self.events_manual = true;
         }
     }
 
@@ -5687,6 +5746,8 @@ pub async fn run<P, C, F>(
         last_attempt_ms: std::collections::HashMap::new(),
         last_manual_ms: None,
         refresh_wanted: false,
+        round: Vec::new(),
+        others_wanted: Vec::new(),
         token_reread: false,
         jitter_unit: schedule::random_unit(),
         focused: None,
@@ -6011,6 +6072,8 @@ pub async fn run<P, C, F>(
                 }
                 Some(Command::Refresh) => {
                     s.refresh_wanted = true;
+                    // The list's own `r`: no round.
+                    s.round.clear();
                     // With a PR open, `r` also fetches its detail now, in
                     // the user lane: a background refresh that still runs
                     // gives way (NEX-154).
@@ -6020,6 +6083,13 @@ pub async fn run<P, C, F>(
                         s.detail_next_ms = Some(clock());
                         s.detail_user = Some(crate::provider::next_turn());
                     }
+                    s.activity(None).await
+                }
+                // The section on screen as `r` syncs it; the others follow
+                // it, each once, when it is done.
+                Some(Command::SyncSections) => {
+                    s.refresh_wanted = true;
+                    s.round = (0..s.sections.len()).filter(|i| *i != s.visible).collect();
                     s.activity(None).await
                 }
                 Some(Command::Show(i)) => s.activity(None).await && s.show(i).await,
@@ -6104,19 +6174,7 @@ pub async fn run<P, C, F>(
                     sent
                 }
                 Some(Command::SyncEvents) => {
-                    // A rate limit holds `r` too: the next sync waits for
-                    // it. One stored by another process stops the sync
-                    // before it asks the host (NEX-183). As in a section,
-                    // `r` syncs at most once per `MANUAL_GAP`.
-                    let now = clock();
-                    if s.provider.is_some() && s.events_hold_ms.is_none_or(|h| h <= now) {
-                        let at = s
-                            .events_manual_ms
-                            .map_or(now, |t| t + ms(schedule::MANUAL_GAP))
-                            .max(now);
-                        s.events_next_ms = Some(s.events_next_ms.map_or(at, |n| n.min(at)));
-                        s.events_manual = true;
-                    }
+                    s.want_events_sync();
                     s.activity(None).await
                 }
                 Some(Command::Context { id, path, colour }) => {
@@ -6161,7 +6219,12 @@ pub async fn run<P, C, F>(
                         .await
                     }
                 },
-                Some(Command::Next { sync }) => {
+                Some(cmd @ (Command::Next { .. } | Command::SyncBoard)) => {
+                    // The board's `r` syncs its branches too.
+                    if cmd == Command::SyncBoard {
+                        s.want_events_sync();
+                    }
+                    let sync = matches!(cmd, Command::Next { sync: true } | Command::SyncBoard);
                     let stale = s.send_next(next_pending.is_some(), false).await;
                     if (sync || stale) && next_pending.is_none() {
                         next_pending = s.start_next_sync(true);
@@ -6392,6 +6455,24 @@ pub async fn run<P, C, F>(
                     Done::Synced(result) => {
                         let ok = result.is_ok();
                         let alive = s.synced(result).await;
+                        let alive = alive && if s.others_wanted.is_empty() {
+                            true
+                        } else {
+                            let next = s.others_wanted.remove(0);
+                            match s.start_sync_of(next, true).await {
+                                Some(fut) => {
+                                    pending = Some(fut);
+                                    s.send(Update::Syncing(true)).await
+                                }
+                                // Held (a backoff after a failure, a
+                                // refused token): the rest waits for
+                                // another `r`; the status says why.
+                                None => {
+                                    s.others_wanted.clear();
+                                    true
+                                }
+                            }
+                        };
                         // A section can bring a new repo into my world.
                         if ok && events_pending.is_none() {
                             s.events_followup(false).await;
@@ -6819,8 +6900,14 @@ pub async fn run<P, C, F>(
                             s.send(Update::Syncing(true)).await
                         }
                         // Backoff, or another process holds the slot: show
-                        // the cache as it is now; the status says why.
-                        None => s.show_section().await,
+                        // the cache as it is now; the status says why. The
+                        // `r` that asked is answered, and its round goes.
+                        None => {
+                            if manual {
+                                s.round.clear();
+                            }
+                            s.show_section().await
+                        }
                     }
                 } else {
                     // Not due after all: another process synced (show its

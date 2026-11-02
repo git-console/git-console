@@ -535,6 +535,8 @@ impl Sent {
             | Command::Sort { .. }
             | Command::Looked { .. }
             | Command::SyncEvents
+            | Command::SyncSections
+            | Command::SyncBoard
             | Command::Snooze { .. }
             | Command::Browse(_)
             | Command::Copy { .. }

@@ -78,10 +78,12 @@ const KEYS: &[Entry] = &[
     Entry {
         keys: &[Key::char('r')],
         hint: "r",
-        label: "read again",
+        // Every section, as the map reads them all (founder, 2026-11-02,
+        // NEX-278).
+        label: "sync",
         priority: 2,
         group: Group::View,
-        short: "read",
+        short: "sync",
     },
     Entry {
         keys: &[Key::char('o')],
@@ -98,7 +100,7 @@ const MOVE: usize = 0;
 const OPEN: usize = 1;
 const ENDS: usize = 2;
 const PAGE: usize = 3;
-const READ: usize = 4;
+const SYNC: usize = 4;
 const BROWSE: usize = 5;
 
 /// The author's cells in a PR row.
@@ -438,7 +440,7 @@ impl Component for OverlapView {
     }
 
     fn available(&self, index: usize) -> bool {
-        index == READ || self.chosen().is_some()
+        index == SYNC || self.chosen().is_some()
     }
 
     /// As old as the oldest PR row it groups (NEX-157): heads and states
@@ -478,7 +480,7 @@ impl Component for OverlapView {
                     .chosen()
                     .map_or(Action::Consumed, |p| Action::Open(Box::new(p.clone())));
             }
-            (READ, _) => return Action::Send(self.read()),
+            (SYNC, _) => return Action::Send(Command::SyncSections),
             (BROWSE, _) => {
                 return self.chosen().map_or(Action::Consumed, |p| {
                     Action::Send(Command::Browse(Page::Pr {

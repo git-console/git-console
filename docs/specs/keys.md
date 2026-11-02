@@ -123,7 +123,8 @@ each one.
 | `r` | x-ray | reads the x-ray and the PR's detail from GitHub |
 | `r` | versions compared | compares again from GitHub |
 | `r` | line diff of two versions | reads it again |
-| `r` | `:ci`, overlap | read again |
+| `r` | `:ci` | sync: `:next`'s searches (your PRs) and the default branches of your world (founder, 2026-11-02, NEX-278) |
+| `r` | overlap | sync every section, the one on screen first, each once; a failure ends the round (founder, 2026-11-02, NEX-278) |
 | `r` | path | reads the path's facts and new merged PRs from GitHub |
 | `r` | doctor | run again |
 | `R` | PR | request a review |
