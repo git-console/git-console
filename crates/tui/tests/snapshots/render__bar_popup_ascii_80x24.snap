@@ -4,7 +4,7 @@ expression: screen
 ---
 " ngt                                                              synced 1m ago "
 " [1 Needs my review (7)]  2  3  4  -- sort: updated v --------------------------"
-" C+ 1 of 28 · up/down choose · enter runs · tab completes · esc closes ------+D "
+" C+ 1 of 28 -----------------------------------------------------------------+D "
 ">x| :                                                                        |m "
 " *| THIS VIEW · PR LIST                                                      |h "
 " +| > open                                                             enter |h "
@@ -21,7 +21,7 @@ expression: screen
 "  |   filter by repo, org, author, label                                   f |  "
 "  |   sort                                                                 s |  "
 "  |   merge, when ready                                                    m |  "
-"  +--------------------------------------------------------------------------+  "
+"  + up/down choose · enter run · tab complete · esc close -------------------+  "
 "                                                                                "
 "                                                                                "
 "                                                              torben@github.com "

@@ -261,7 +261,9 @@ enum Popup {
 }
 
 /// The sort popup's title: its keys.
-const SORT_TITLE: &str = "sort · j/k move · enter sorts · esc/q close";
+const SORT_TITLE: &str = "sort";
+/// The keys on its bottom border (NEX-259).
+const SORT_KEYS: &[(&str, &str)] = &[("j/k", "move"), ("enter", "sort"), ("esc/q", "close")];
 
 /// At most this many rows changed by one sync get a tint (doc 39 §10).
 const TINTS_AT_MOST: usize = 8;
@@ -645,14 +647,18 @@ impl PrListView {
             .skip(skip)
             .map(|(i, l)| {
                 if i == choice.get() {
-                    l.style(t.selected)
+                    super::popup::with_cursor(l, t).style(t.selected)
                 } else {
                     l
                 }
             })
             .collect();
+        super::popup::backdrop(frame);
         frame.render_widget(Clear, rect);
-        frame.render_widget(Paragraph::new(lines).block(t.block(SORT_TITLE)), rect);
+        frame.render_widget(
+            Paragraph::new(lines).block(t.popup(SORT_TITLE, SORT_KEYS)),
+            rect,
+        );
         // The chosen row, for screen readers (NEX-85).
         let inner = rect.inner(ratatui::layout::Margin::new(1, 1));
         if let Some(row) = choice.get().checked_sub(skip) {

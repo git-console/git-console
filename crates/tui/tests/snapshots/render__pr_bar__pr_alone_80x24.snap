@@ -4,7 +4,7 @@ expression: screen
 ---
 " ngt                                                              synced 1m ago "
 " [1 Needs my review (7)]  2  3  4  ── sort: updated ▾ ──────────────────────────"
-" C┌ 1 of 17 · up/down choose · tab accepts · enter runs · esc closes ────────┐D "
+" C┌ 1 of 17 ─────────────────────────────────────────────────────────────────┐D "
 "›✗│ :pr list                                                                 │m "
 " ◉│ › list                    Go to the list, a --section, or your PRs with -│h "
 " ✓│   show                    Open a pull request                            │h "
@@ -16,7 +16,7 @@ expression: screen
 "  │   comment          write  Comment on the pull request, not on a line     │  "
 "  │ ──────────────────────────────────────────────────────────────────────── │  "
 "  │ Go to the list, a --section, or your PRs with --mine                     │  "
-"  └──────────────────────────────────────────────────────────────────────────┘  "
+"  └ up/down choose · tab accept · enter run · esc close ─────────────────────┘  "
 "                                                                                "
 "                                                                                "
 "                                                                                "

@@ -1665,7 +1665,8 @@ impl PrDetailView {
             .map(|(n, i)| (outline_row(threads[i], self.waits(threads[i]), t), Some(n)))
             .collect();
         let look = Look {
-            title: "threads · type to filter · enter jumps · esc closes",
+            title: "threads",
+            keys: &[("type", "to filter"), ("enter", "jump"), ("esc", "close")],
             prefix: " t ",
             max_width: 100,
             max_rows: 20,

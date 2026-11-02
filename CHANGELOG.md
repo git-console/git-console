@@ -410,6 +410,9 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- Popups and dialogs draw over a dimmed view (NEX-259). Their title names them,
+  and their keys show on the bottom border as in the hint line. A
+  popup's chosen row shows the cursor.
 - `:next` and the CI board mark and tint what a new read changed, as
   the PR list does (NEX-259): `✦` until the row is chosen.
 - `:next` shows ages as `12m` and tab counts as `Waiting on me 6`, as

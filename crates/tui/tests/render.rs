@@ -2227,7 +2227,8 @@ fn s_sorts_the_section_and_saves_it_per_section() {
     }
     h.press(KeyCode::Char('s'));
     let screen = h.screen(200, 20);
-    assert!(screen.contains("sort · j/k move"), "{screen}");
+    assert!(screen.contains("sort"), "{screen}");
+    assert!(screen.contains("j/k move · enter sort"), "{screen}");
     assert!(screen.contains("failing first"), "{screen}");
     for _ in 0..3 {
         h.press(KeyCode::Char('j'));
@@ -2326,7 +2327,8 @@ fn facets(text: &str) -> Harness {
 fn f_counts_facets_and_writes_a_word_into_the_filter() {
     let mut h = facets("");
     let screen = h.screen(200, 40);
-    assert!(screen.contains("filter · type to find"), "{screen}");
+    assert!(screen.contains("filter by value"), "{screen}");
+    assert!(screen.contains("type to find"), "{screen}");
     assert!(screen.contains("org/api-gateway  2"), "{screen}");
     assert!(screen.contains("dependencies  1"), "{screen}");
     assert!(screen.contains("org  7"), "{screen}");
@@ -2393,7 +2395,7 @@ fn facet_counts_follow_a_sync_while_the_popup_is_open() {
             (0..200u16)
                 .map(|x| buf[(x, y)].symbol())
                 .collect::<String>()
-                .contains("type to find")
+                .contains("filter by value")
         })
         .expect("the popup is open");
     let chosen = (title + 1..40).any(|y| {
@@ -2830,7 +2832,9 @@ fn bar_popup(icons: IconSet) -> Harness {
 fn bar_popup_80x24() {
     let h = bar_popup(IconSet::Unicode);
     let screen = h.screen(80, 24);
-    assert!(screen.contains(" 9 of 29 · up/down choose"), "{screen}");
+    // NEX-259: the count in the title, the keys on the bottom border.
+    assert!(screen.contains(" 9 of 29 "), "{screen}");
+    assert!(screen.contains("up/down choose · enter run"), "{screen}");
     assert!(screen.contains("› copy menu "), "{screen}");
     insta::assert_snapshot!(screen);
 }
@@ -3918,6 +3922,7 @@ mod writes {
         assert_eq!(h.app.take_edit().as_deref(), Some(""));
         h.app.edited(Ok("Please add a test.\n".into()));
         insta::assert_snapshot!("confirm_comment_80x24", h.screen(80, 24));
+        insta::assert_snapshot!("confirm_comment_200x50", h.screen(200, 50));
         h.press(KeyCode::Char('y'));
         let w = writes(&mut h).pop().expect("sent");
         assert_eq!(w.body.as_deref(), Some("Please add a test."));
@@ -8844,19 +8849,20 @@ fn every_key_an_overlay_takes_is_in_its_hints() {
         let before = open().drawn(80, 24);
         let screen = before.to_string();
         let rows: Vec<&str> = screen.lines().collect();
-        // A box: its title and its last row. The bar: the title on its
-        // panel's top rule, and the line.
-        let (title, last) = match rows.iter().position(|l| l.contains('┌')) {
-            Some(top) => (
-                top,
-                rows.iter().position(|l| l.contains('└')).expect(name) - 1,
-            ),
-            None => (
-                rows.iter().rposition(|l| l.contains('─')).expect(name),
-                rows.len() - 1,
-            ),
+        // A box: its title, its last row and its bottom border, which
+        // holds its keys (NEX-259). The bar: the title on its panel's top
+        // rule, and the line.
+        let (title, last, bottom) = match rows.iter().position(|l| l.contains('┌')) {
+            Some(top) => {
+                let bottom = rows.iter().position(|l| l.contains('└')).expect(name);
+                (top, bottom - 1, bottom)
+            }
+            None => {
+                let title = rows.iter().rposition(|l| l.contains('─')).expect(name);
+                (title, rows.len() - 1, rows.len() - 1)
+            }
         };
-        let hints = format!("{} {}", rows[title], rows[last]).to_lowercase();
+        let hints = format!("{} {} {}", rows[title], rows[last], rows[bottom]).to_lowercase();
         let words: Vec<&str> = hints
             .split(|c: char| !(c.is_alphanumeric() || c == '-'))
             .collect();
@@ -12184,8 +12190,11 @@ mod reopen {
 
     /// A chosen row that says only `word`: a menu's row, not a longer
     /// line that holds the word.
+    /// A popup's chosen row starts with the cursor (NEX-259).
     fn chosen_row(h: &Harness, word: &str) -> bool {
-        chosen(h).iter().any(|r| r.trim() == word)
+        chosen(h)
+            .iter()
+            .any(|r| r.trim().trim_start_matches('›').trim() == word)
     }
 
     /// The diff of the list's PR number `row` (from 0), with `files`.
@@ -12623,6 +12632,36 @@ mod copy_menu {
     #[test]
     fn copy_menu_80x24() {
         insta::assert_snapshot!(open(IconSet::Unicode).screen(80, 24));
+    }
+
+    /// NEX-259 (design.md): a popup draws over a dimmed view; its own
+    /// cells are not dimmed.
+    #[test]
+    fn a_popup_dims_the_view_behind_it() {
+        let h = open(IconSet::Unicode);
+        let term = h.drawn(80, 24);
+        let buf = term.buffer();
+        let dim = |x: u16, y: u16| buf[(x, y)].modifier.contains(ratatui::style::Modifier::DIM);
+        let rows: Vec<String> = (0..24u16)
+            .map(|y| (0..80u16).map(|x| buf[(x, y)].symbol()).collect())
+            .collect();
+        let inside = rows
+            .iter()
+            .position(|r| r.contains("number"))
+            .expect("the menu");
+        let at = rows[inside].find("number").unwrap();
+        let x = u16::try_from(rows[inside][..at].chars().count()).unwrap();
+        assert!(dim(1, 3), "the list behind is dimmed");
+        assert!(!dim(x, u16::try_from(inside).unwrap()), "the menu is not");
+    }
+
+    /// NEX-259: in colour, the cursor in the accent and the keys on the
+    /// bottom border: each key in the key tone, what it does muted.
+    #[test]
+    fn copy_menu_painted() {
+        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        h.press(KeyCode::Char('y'));
+        insta::assert_snapshot!(super::diff_view::painted(&h, 90, 24));
     }
 
     #[test]
@@ -14372,10 +14411,7 @@ mod feed_filters {
         for (open, word, expected) in views {
             let mut h = open(IconSet::Unicode);
             h.press(KeyCode::Char('f'));
-            assert!(
-                h.screen(200, 50).contains("enter adds or removes"),
-                "{word}"
-            );
+            assert!(h.screen(200, 50).contains("enter add or remove"), "{word}");
             type_text(&mut h, word);
             h.press(KeyCode::Enter);
             assert_eq!(count(&h.screen(200, 50)), expected, "{word}");
@@ -15460,7 +15496,8 @@ mod xray_view {
                     .unwrap_or_else(|| panic!("no `{text}` in\n{screen}"))
                     .to_owned()
             };
-            assert!(chosen(&screen, "compare after v2 with").contains("enter compares"));
+            assert!(screen.contains("compare after v2 with"), "{screen}");
+            assert!(screen.contains("enter compare"), "{screen}");
             assert!(chosen(&screen, "v1 ").contains("replaced"), "{screen}");
             assert!(chosen(&screen, "v2 ").contains("my review"), "{screen}");
             let (_, asked) = opened(IconSet::Unicode);
@@ -15496,7 +15533,7 @@ mod xray_view {
             let mut h = picker(IconSet::Unicode);
             h.press(KeyCode::Esc);
             assert_eq!(h.app.view_name(), xray_name());
-            assert!(!h.screen(100, 24).contains("enter compares"));
+            assert!(!h.screen(100, 24).contains("enter compare"));
         }
 
         /// My review on v1, `c` on the group after v2: the picker starts
@@ -16836,7 +16873,8 @@ mod diff_writes {
     fn diff_thread_menu_80x24() {
         let screen = menu_open().screen(80, 24);
         assert!(screen.contains("thread at src/session.rs:84"), "{screen}");
-        assert!(screen.contains("│ reply"), "{screen}");
+        // The chosen row has the cursor (NEX-259).
+        assert!(screen.contains("│›reply"), "{screen}");
         assert!(screen.contains("│ resolve"), "{screen}");
         insta::assert_snapshot!(screen);
     }
@@ -16878,7 +16916,7 @@ mod diff_writes {
             assert!(prepare(&mut h).is_none(), "{close:?} sent a write");
             assert!(!h.app.should_quit(), "{close:?} quit");
             let screen = h.screen(80, 24);
-            assert!(!screen.contains("enter picks"), "{close:?}: {screen}");
+            assert!(!screen.contains("enter pick"), "{close:?}: {screen}");
             assert!(screen.contains("src/session.rs"), "the diff: {screen}");
         }
     }
@@ -16899,7 +16937,7 @@ mod diff_writes {
 
         let mut h = menu(resolved(false), IconSet::Unicode);
         let screen = h.screen(80, 24);
-        assert!(screen.contains("│ reply"), "{screen}");
+        assert!(screen.contains("│›reply"), "{screen}");
         assert!(!screen.contains("│ unresolve"), "{screen}");
         assert!(!screen.contains("│ resolve"), "{screen}");
         h.press(KeyCode::Down);
@@ -16925,7 +16963,7 @@ mod diff_writes {
         h.app.update(&Update::Pr(Box::new(resolved(true))));
         let screen = h.screen(80, 24);
         assert!(screen.contains("the thread changed on GitHub"), "{screen}");
-        assert!(!screen.contains("enter picks"), "{screen}");
+        assert!(!screen.contains("enter pick"), "{screen}");
         h.press(KeyCode::Enter);
         let sent = prepare(&mut h);
         assert!(
@@ -16952,7 +16990,7 @@ mod diff_writes {
             screen.contains("the thread is no longer in the PR"),
             "{screen}"
         );
-        assert!(!screen.contains("enter picks"), "{screen}");
+        assert!(!screen.contains("enter pick"), "{screen}");
         h.press(KeyCode::Enter);
         assert!(prepare(&mut h).is_none());
     }

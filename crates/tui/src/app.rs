@@ -280,7 +280,9 @@ struct CopyMenu {
 const VIEW_KINDS_KEPT: usize = 32;
 
 /// The copy menu's title: its keys (NEX-73).
-const COPY_TITLE: &str = "copy · j/k move · enter copies · esc/q close";
+const COPY_TITLE: &str = "copy";
+/// The keys on its bottom border (NEX-259).
+const COPY_KEYS: &[(&str, &str)] = &[("j/k", "move"), ("enter", "copy"), ("esc/q", "close")];
 
 /// `:theme` (NEX-256): the themes, previewed while the cursor moves.
 struct ThemePicker {
@@ -290,7 +292,9 @@ struct ThemePicker {
 }
 
 /// The theme picker's title: its keys.
-const THEME_TITLE: &str = "theme · j/k preview · enter keeps · esc/q restore";
+const THEME_TITLE: &str = "theme";
+/// The keys on its bottom border (NEX-259).
+const THEME_KEYS: &[(&str, &str)] = &[("j/k", "preview"), ("enter", "keep"), ("esc/q", "restore")];
 
 /// One row of the help: an entry of the top view's table or the global one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2790,7 +2794,8 @@ impl App {
         let mut chosen_row = None;
         // Inside the border, one space each side.
         let room = usize::from(area.width.saturating_sub(4).min(72)).saturating_sub(4);
-        let (title, lines): (&str, Vec<Line<'static>>) = match &self.flow {
+        // The keys go on the bottom border (NEX-259, founder 2026-11-02).
+        let (title, keys, lines): (&str, &[(&str, &str)], Vec<Line<'static>>) = match &self.flow {
             // Opened at once, from what the view shows (NEX-154).
             Some(Flow::Preparing(target, kind, early)) => {
                 let short = |oid: &str| oid.chars().take(12).collect::<String>();
@@ -2819,14 +2824,11 @@ impl App {
                         t.muted,
                     )
                 });
-                lines.push(Line::raw(""));
-                lines.push(Line::from(vec![
-                    Span::styled(" y ", t.key),
-                    Span::raw("send, once checked   "),
-                    Span::styled("n / q / esc / enter ", t.key),
-                    Span::raw("cancel"),
-                ]));
-                ("confirm · nothing is sent without y", lines)
+                (
+                    "confirm · nothing is sent without y",
+                    &[("y", "send, once checked"), ("n/q/esc/enter", "cancel")],
+                    lines,
+                )
             }
             Some(Flow::Stopped(target, kind, why)) => {
                 let mut lines = self.write_heading(target, *kind, room);
@@ -2835,12 +2837,7 @@ impl App {
                         .into_iter()
                         .map(|part| Line::styled(format!(" {part}"), t.warn)),
                 );
-                lines.push(Line::raw(""));
-                lines.push(Line::from(vec![
-                    Span::styled(" n / q / esc / enter ", t.key),
-                    Span::raw("close"),
-                ]));
-                ("nothing was sent", lines)
+                ("nothing was sent", &[("n/q/esc/enter", "close")], lines)
             }
             // The chosen reviewer stays in view (NEX-135): one row per
             // login, cut to the box (NEX-138).
@@ -2869,7 +2866,7 @@ impl App {
                         }
                         let row = Line::from(spans);
                         if i == choice.get() {
-                            row.style(t.selected)
+                            crate::components::popup::with_cursor(row, t).style(t.selected)
                         } else {
                             row
                         }
@@ -2885,7 +2882,8 @@ impl App {
                     ));
                 }
                 (
-                    "request a review from · j/k move · enter picks · esc/q cancel",
+                    "request a review from",
+                    &[("j/k", "move"), ("enter", "pick"), ("esc/q", "cancel")],
                     rows,
                 )
             }
@@ -2909,14 +2907,11 @@ impl App {
                         t.muted,
                     )
                 });
-                lines.push(Line::raw(""));
-                lines.push(Line::from(vec![
-                    Span::styled(" y ", t.key),
-                    Span::raw("send, once read   "),
-                    Span::styled("n / q / esc / enter ", t.key),
-                    Span::raw("cancel"),
-                ]));
-                ("confirm · nothing is sent without y", lines)
+                (
+                    "confirm · nothing is sent without y",
+                    &[("y", "send, once read"), ("n/q/esc/enter", "cancel")],
+                    lines,
+                )
             }
             Some(Flow::ConfirmingRerun(plan)) => {
                 let room = usize::from(area.width.saturating_sub(4).min(72)).saturating_sub(4);
@@ -2947,14 +2942,11 @@ impl App {
                         Line::styled(format!(" as {}", clean(account)), t.muted),
                     );
                 }
-                lines.push(Line::raw(""));
-                lines.push(Line::from(vec![
-                    Span::styled(" y ", t.key),
-                    Span::raw("send   "),
-                    Span::styled("n / q / esc / enter ", t.key),
-                    Span::raw("cancel"),
-                ]));
-                ("confirm · nothing is sent without y", lines)
+                (
+                    "confirm · nothing is sent without y",
+                    &[("y", "send"), ("n/q/esc/enter", "cancel")],
+                    lines,
+                )
             }
             Some(Flow::Confirming(w)) => {
                 let described = review::describe(w);
@@ -2985,7 +2977,7 @@ impl App {
                 lines.splice(at..at, self.thread_lines(&w.target, room));
                 // The text it sends, wrapped here: the box counts these
                 // rows, so the text never runs out of it unsaid and the keys
-                // below always show. A small screen gives up text rows
+                // on its border always show. A small screen gives up text rows
                 // first (NEX-123).
                 if let Some(body) = &w.body {
                     let bar = t.icons.border.vertical_left;
@@ -2993,10 +2985,10 @@ impl App {
                         .lines()
                         .flat_map(|l| wrap(&clean(l), room.saturating_sub(2)))
                         .collect();
-                    // Around the text: a blank row, the "more" row, a blank
-                    // row and the keys; and the border.
+                    // Around the text: a blank row and the "more" row; and
+                    // the border, with the keys on it.
                     let fits = usize::from(area.height)
-                        .saturating_sub(lines.len() + 4 + 2)
+                        .saturating_sub(lines.len() + 2 + 2)
                         .min(BODY_ROWS);
                     let shown = if rows.len() <= fits + 1 {
                         rows.len()
@@ -3019,14 +3011,11 @@ impl App {
                         ));
                     }
                 }
-                lines.push(Line::raw(""));
-                lines.push(Line::from(vec![
-                    Span::styled(" y ", t.key),
-                    Span::raw("send   "),
-                    Span::styled("n / q / esc / enter ", t.key),
-                    Span::raw("cancel"),
-                ]));
-                ("confirm · nothing is sent without y", lines)
+                (
+                    "confirm · nothing is sent without y",
+                    &[("y", "send"), ("n/q/esc/enter", "cancel")],
+                    lines,
+                )
             }
             _ => return,
         };
@@ -3035,11 +3024,12 @@ impl App {
             .unwrap_or(u16::MAX)
             .min(area.height);
         let rect = centred(area, width, height);
+        crate::components::popup::backdrop(frame);
         frame.render_widget(Clear, rect);
         frame.render_widget(
             Paragraph::new(lines)
                 .wrap(ratatui::widgets::Wrap { trim: false })
-                .block(t.block(title)),
+                .block(t.popup(title, keys)),
             rect,
         );
         let inner = rect.inner(ratatui::layout::Margin::new(1, 1));
@@ -3161,8 +3151,12 @@ impl App {
             width,
             height,
         };
+        // No backdrop: the view behind is the preview.
         frame.render_widget(Clear, rect);
-        frame.render_widget(Paragraph::new(lines).block(t.block(THEME_TITLE)), rect);
+        frame.render_widget(
+            Paragraph::new(lines).block(t.popup(THEME_TITLE, THEME_KEYS)),
+            rect,
+        );
         // The chosen row, for screen readers (NEX-85).
         let inner = rect.inner(ratatui::layout::Margin::new(1, 1));
         if let Ok(row) = u16::try_from(picker.choice.get().saturating_sub(skip))
@@ -3197,15 +3191,19 @@ impl App {
                     Span::raw(fit(&clean(text), room, t.icons.ellipsis)),
                 ]);
                 if i == menu.choice.get() {
-                    row.style(t.selected)
+                    crate::components::popup::with_cursor(row, t).style(t.selected)
                 } else {
                     row
                 }
             })
             .collect();
         let rect = centred(area, width, height);
+        crate::components::popup::backdrop(frame);
         frame.render_widget(Clear, rect);
-        frame.render_widget(Paragraph::new(lines).block(t.block(COPY_TITLE)), rect);
+        frame.render_widget(
+            Paragraph::new(lines).block(t.popup(COPY_TITLE, COPY_KEYS)),
+            rect,
+        );
         // The chosen row, for screen readers (NEX-85).
         let inner = rect.inner(ratatui::layout::Margin::new(1, 1));
         if let Some(row) = menu
@@ -3319,7 +3317,12 @@ impl App {
             lines.push((line, Some(n)));
         }
         let look = Look {
-            title: "keys · type to filter · enter runs · esc clears, then closes",
+            title: "keys",
+            keys: &[
+                ("type", "to filter"),
+                ("enter", "run"),
+                ("esc", "clear, then close"),
+            ],
             prefix: " ? ",
             max_width: 60,
             max_rows: usize::MAX,

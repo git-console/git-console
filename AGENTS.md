@@ -490,3 +490,9 @@ accepted issue are closed by default.
 - `Harness::new` in `render.rs` draws without colour: a `painted`
   snapshot needs `Harness::themed(Theme::new(.., true))`, and a view the
   compare opens can be pushed with `Action::Push` to get one.
+
+- Each worktree builds into its own `target/` (5 to 27 GB with release
+  builds). Ten worktrees filled the disk once (2026-11-02): commands
+  then fail with `ENOSPC`, and a tool cannot even write its output.
+  Delete the `target/` of a worktree whose PR merged (`rm -rf
+  <worktree>/target`); keep its source.

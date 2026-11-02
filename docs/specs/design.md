@@ -370,7 +370,12 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   runs of the same name and workflow that passed on other heads in the
   last 30 days (`check_history`, cache rule 50).
 - Popups: a box over a statically dimmed view, at once, with no
-  transition.
+  transition (built, NEX-259; the theme picker does not dim, since the
+  view is its preview). The title names the popup (`copy`, `sort`,
+  `confirm · nothing is sent without y`); its keys go on the bottom
+  border as the hint line gives them, each key in the key tone and what
+  it does muted (`j/k move · enter copy · esc/q close`; founder
+  2026-11-02). A list's chosen row has the `›` cursor in the accent.
 - The `?` help (NEX-257): the view's keys by purpose (navigate, act,
   view, go to, as the header's grid), then the keys that work
   everywhere, then the symbols; heads in faint capitals. It flows into

@@ -8,7 +8,7 @@ use ngt_proto::{CiState, ReviewDecision};
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::border;
-use ratatui::text::Line;
+use ratatui::text::{Line, Span};
 use ratatui::widgets::Block;
 
 use crate::themes::Scheme;
@@ -852,6 +852,22 @@ impl Theme {
             .border_set(self.icons.border)
             .border_style(self.faint)
             .title(Line::styled(format!(" {title} "), self.title))
+    }
+
+    /// A popup's frame (NEX-259, founder 2026-11-02): the title names the
+    /// popup; its keys go on the bottom border as the hint line gives
+    /// them (`enter pick · esc close`): the key, then what it does.
+    pub fn popup(&self, title: &str, keys: &[(&str, &str)]) -> Block<'static> {
+        let mut spans = vec![Span::raw(" ")];
+        for (i, (key, does)) in keys.iter().enumerate() {
+            if i > 0 {
+                spans.push(Span::styled(" · ", self.faint));
+            }
+            spans.push(Span::styled((*key).to_owned(), self.key));
+            spans.push(Span::styled(format!(" {does}"), self.muted));
+        }
+        spans.push(Span::raw(" "));
+        self.block(title).title_bottom(Line::from(spans))
     }
 
     /// Glyph and style for CI state. `None` inside `Some`: no checks.

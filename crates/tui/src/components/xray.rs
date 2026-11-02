@@ -829,10 +829,7 @@ impl XrayView {
                 ])
             })
             .collect();
-        let title = format!(
-            "compare {} with · j/k move · enter compares · esc/q close",
-            version_label(&versions[p.from])
-        );
+        let title = format!("compare {} with", version_label(&versions[p.from]));
         let width = area.width.saturating_sub(4).min(72);
         let height = u16::try_from(rows.len().min(12) + 2)
             .unwrap_or(u16::MAX)
@@ -845,14 +842,21 @@ impl XrayView {
             .skip(skip)
             .map(|(i, l)| {
                 if i == p.choice.get() {
-                    l.style(t.selected)
+                    super::popup::with_cursor(l, t).style(t.selected)
                 } else {
                     l
                 }
             })
             .collect();
+        super::popup::backdrop(frame);
         frame.render_widget(Clear, rect);
-        frame.render_widget(Paragraph::new(lines).block(t.block(&title)), rect);
+        frame.render_widget(
+            Paragraph::new(lines).block(t.popup(
+                &title,
+                &[("j/k", "move"), ("enter", "compare"), ("esc/q", "close")],
+            )),
+            rect,
+        );
         // The chosen row, for screen readers (NEX-85).
         let inner = rect.inner(ratatui::layout::Margin::new(1, 1));
         if let Some(row) = p.choice.get().checked_sub(skip) {

@@ -14,7 +14,7 @@
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
@@ -186,10 +186,38 @@ pub enum Step {
     Chosen(Option<usize>),
 }
 
+/// Dim the whole frame drawn so far, before a popup draws over it: the
+/// view stays where it was, behind (design.md: "a box over a statically
+/// dimmed view", NEX-259). The theme picker does not: it previews.
+pub fn backdrop(frame: &mut Frame) {
+    let area = frame.area();
+    frame
+        .buffer_mut()
+        .set_style(area, Style::new().add_modifier(Modifier::DIM));
+}
+
+/// `line` with the cursor in its first cell, in the accent, when that
+/// cell is a space: the chosen row of a popup's list, as in the views.
+pub fn with_cursor(line: Line<'static>, t: &Theme) -> Line<'static> {
+    let mut spans = line.spans;
+    let Some(first) = spans.first_mut() else {
+        return Line::from(spans).style(line.style);
+    };
+    let Some(rest) = first.content.strip_prefix(' ').map(str::to_owned) else {
+        return Line::from(spans).style(line.style);
+    };
+    let style = first.style;
+    *first = Span::styled(rest, style);
+    spans.insert(0, Span::styled(t.icons.cursor, t.accent));
+    Line::from(spans).style(line.style)
+}
+
 /// How a [`Filter`] looks.
 pub struct Look<'a> {
-    /// The title on its frame: what it lists and its keys.
+    /// The title on its frame: what it lists.
     pub title: &'a str,
+    /// Its keys, on the bottom border (`Theme::popup`).
+    pub keys: &'a [(&'a str, &'a str)],
     /// Before the typed text: the key that opened it.
     pub prefix: &'static str,
     pub max_width: u16,
@@ -293,8 +321,9 @@ impl Filter {
             let width = u16::try_from(columns.len()).unwrap_or(1) * look.column + 2;
             let height = u16::try_from(tall + 4).unwrap_or(u16::MAX);
             let rect = centred(area, width, height);
+            backdrop(frame);
             frame.render_widget(Clear, rect);
-            let block = t.block(look.title);
+            let block = t.popup(look.title, look.keys);
             let inner = block.inner(rect);
             frame.render_widget(block, rect);
             let field = Rect { height: 1, ..inner };
@@ -321,7 +350,7 @@ impl Filter {
                             t.icons.ellipsis,
                         );
                         if n == chosen {
-                            line.style(t.selected)
+                            with_cursor(line, t).style(t.selected)
                         } else {
                             line
                         }
@@ -336,8 +365,9 @@ impl Filter {
             .unwrap_or(u16::MAX)
             .min(area.height.saturating_sub(2));
         let rect = centred(area, width, height);
+        backdrop(frame);
         frame.render_widget(Clear, rect);
-        let block = t.block(look.title);
+        let block = t.popup(look.title, look.keys);
         let inner = block.inner(rect);
         frame.render_widget(block, rect);
         if inner.height < 2 {
@@ -363,7 +393,7 @@ impl Filter {
                     t.icons.ellipsis,
                 );
                 if n == chosen {
-                    line.style(t.selected)
+                    with_cursor(line, t).style(t.selected)
                 } else {
                     line
                 }

@@ -1496,12 +1496,7 @@ fn facet_budget(app: &mut ngt_tui::app::App, term: &mut queue::Sink) {
     let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
     app.handle_key(KeyEvent::from(KeyCode::Char('f')));
     check.draw(|f| app.render(f)).unwrap();
-    assert!(
-        check
-            .backend()
-            .to_string()
-            .contains("enter adds or removes")
-    );
+    assert!(check.backend().to_string().contains("enter add or remove"));
     app.handle_key(KeyEvent::from(KeyCode::Esc));
     within_budget("feed facet opening key to frame", times);
 }

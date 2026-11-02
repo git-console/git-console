@@ -565,7 +565,7 @@ impl CommandBar {
         let list = |space: usize| -> (String, Vec<Line<'static>>) {
             match &self.note {
                 Note::Error(e) => (
-                    "error · esc closes".into(),
+                    "error · esc close".into(),
                     wrap(&clean(e), room)
                         .into_iter()
                         .map(|l| Line::styled(format!(" {l}"), theme.alert))
@@ -573,7 +573,7 @@ impl CommandBar {
                 ),
                 Note::Help(text) => self.help(text, room, space),
                 Note::Finding(t) => (
-                    "esc cancels".into(),
+                    "looking up · esc cancel".into(),
                     vec![Line::styled(
                         format!(" Looking up {} {}", target_text(t), theme.icons.ellipsis),
                         theme.muted,
@@ -588,7 +588,7 @@ impl CommandBar {
                     room,
                     space,
                     theme,
-                    "up/down choose · tab accepts · enter runs · esc closes",
+                    "up/down choose · tab accept · enter run · esc close",
                 ),
             }
         };
@@ -632,13 +632,17 @@ impl CommandBar {
             width,
             height,
         };
+        super::popup::backdrop(frame);
         frame.render_widget(Clear, rect);
-        let title = if title.is_empty() {
+        // What the box shows in its title, its keys on the bottom border
+        // (NEX-259, founder 2026-11-02).
+        let (name, keys) = split_keys(&title);
+        let name = if name.is_empty() {
             "command".to_owned()
         } else {
-            title
+            name
         };
-        let block = theme.block(&title);
+        let block = theme.popup(&name, &keys);
         let inner = block.inner(rect);
         frame.render_widget(block, rect);
         let line = Rect { height: 1, ..inner };
@@ -693,7 +697,7 @@ impl CommandBar {
                     .into_iter()
                     .map(|l| Line::styled(format!(" {}", l.trim_start()), t.muted))
                     .collect();
-                return ("esc closes".into(), lines);
+                return ("esc close".into(), lines);
             }
         }
         let shown = rows.len().min(PALETTE_ROWS).min(space);
@@ -855,18 +859,18 @@ impl CommandBar {
         // What `#` and `@` look in, and how many they found there.
         let title = if word.starts_with('#') {
             format!(
-                "{} of the {} newest cached · enter opens · esc closes",
+                "{} of the {} newest cached · enter open · esc close",
                 picks.len(),
                 p.prs.len()
             )
         } else if word.starts_with('@') {
             format!(
-                "{} of {} repos · enter filters the list · esc closes",
+                "{} of {} repos · enter filter the list · esc close",
                 picks.len(),
                 p.repos.len()
             )
         } else {
-            let keys = "up/down choose · enter runs · tab completes · esc closes";
+            let keys = "up/down choose · enter run · tab complete · esc close";
             if shown < rows.len() {
                 format!("{} of {} · {keys}", chosen_pick + 1, picks.len())
             } else {
@@ -891,12 +895,12 @@ impl CommandBar {
         let from = self.scroll.min(most);
         let title = if shown < total {
             format!(
-                "help {}-{} of {total} · pgup/pgdn scroll · esc closes",
+                "help {}-{} of {total} · pgup/pgdn scroll · esc close",
                 from + 1,
                 from + shown
             )
         } else {
-            "help · esc closes".into()
+            "help · esc close".into()
         };
         let rows = all[from..from + shown]
             .iter()
@@ -946,6 +950,21 @@ fn target_text(t: &PrTarget) -> String {
             full_name, number, ..
         } => format!("{full_name}#{number}"),
     }
+}
+
+/// The parts of a title (`3 of 9 · enter run · esc close`) that name a
+/// key go on the box's bottom border; the rest is its title (NEX-259).
+fn split_keys(title: &str) -> (String, Vec<(&str, &str)>) {
+    const KEYS: &[&str] = &["esc", "enter", "tab", "up/down", "pgup/pgdn"];
+    let mut name = Vec::new();
+    let mut keys = Vec::new();
+    for part in title.split(" · ") {
+        match part.split_once(' ') {
+            Some((key, does)) if KEYS.contains(&key) => keys.push((key, does)),
+            _ => name.push(part),
+        }
+    }
+    (name.join(" · "), keys)
 }
 
 #[cfg(test)]

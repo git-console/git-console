@@ -13,7 +13,13 @@ use super::popup::{Choice, Filter, Look, Memory, Step};
 use super::text::clean;
 use crate::theme::Theme;
 
-const TITLE: &str = "filter · type to find · enter adds or removes · esc closes";
+const TITLE: &str = "filter by value";
+/// The keys on its bottom border (NEX-259).
+const KEYS: &[(&str, &str)] = &[
+    ("type", "to find"),
+    ("enter", "add or remove"),
+    ("esc", "close"),
+];
 const ROWS: usize = 18;
 
 /// A picker's last choice, shared by every view of one kind (NEX-270):
@@ -163,6 +169,7 @@ impl Picker {
             theme,
             &Look {
                 title: TITLE,
+                keys: KEYS,
                 prefix: " f ",
                 max_width: 72,
                 max_rows: ROWS,

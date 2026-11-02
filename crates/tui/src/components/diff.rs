@@ -327,7 +327,9 @@ const UNSEEN: usize = 24;
 const ORDER: usize = 25;
 
 /// The `a` menu's title: its keys (NEX-231).
-const MENU_TITLE: &str = "thread · j/k move · enter picks · esc/q close";
+const MENU_TITLE: &str = "thread";
+/// The keys on its bottom border (NEX-259).
+const MENU_KEYS: &[(&str, &str)] = &[("j/k", "move"), ("enter", "pick"), ("esc/q", "close")];
 
 /// Lines `e` shows around a hunk (NEX-206), as GitHub's expand arrows.
 const MORE_LINES: u32 = 20;
@@ -3275,7 +3277,7 @@ impl DiffView {
             };
             let row = Line::raw(format!(" {word}"));
             lines.push(if i == menu.choice.get() {
-                row.style(t.selected)
+                super::popup::with_cursor(row, t).style(t.selected)
             } else {
                 row
             });
@@ -3284,8 +3286,12 @@ impl DiffView {
             .unwrap_or(u16::MAX)
             .min(area.height);
         let rect = centred(area, width, height);
+        super::popup::backdrop(frame);
         frame.render_widget(Clear, rect);
-        frame.render_widget(Paragraph::new(lines).block(t.block(MENU_TITLE)), rect);
+        frame.render_widget(
+            Paragraph::new(lines).block(t.popup(MENU_TITLE, MENU_KEYS)),
+            rect,
+        );
         // The chosen row, for screen readers (NEX-85).
         let inner = rect.inner(ratatui::layout::Margin::new(1, 1));
         ctx.select_row(inner, menu.choice.get() + 1);
@@ -3317,7 +3323,8 @@ impl DiffView {
             })
             .collect();
         let look = Look {
-            title: "files · type to filter · enter jumps · esc closes",
+            title: "files",
+            keys: &[("type", "to filter"), ("enter", "jump"), ("esc", "close")],
             prefix: " f ",
             max_width: 80,
             max_rows: ROWS,
