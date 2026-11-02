@@ -1,0 +1,45 @@
+---
+source: crates/tui/tests/render.rs
+expression: "shot(&h, 100, 24)"
+---
+ ngt                                                                                  synced 1m ago
+ccccc
+ 1 Needs my review 7   2 My PRs   3 Failing checks   4 Involved   ── sort updated ▾ ────────────────
+..................cc
+ C R  REPO┌ 9 of 29 ─────────────────────────────────────────────────────────────────────┐      UPD
+›✗ ◦  api-│ :                                                                            │g     12m
+cr.........cc
+ ◉ ◦  web-│ THIS VIEW · PR LIST                                                          │       1h
+.c
+ ✓ ✓  api-│   open                                                                 enter │       3h
+.g.g.......ccc
+ ✓ ◦  infr│   sync                                                                     r │ate)   5h
+.g.........ccc
+ ! ◦  bill│   filter                                                                   / │      23h
+.r.........ccc
+ - -  dotf│   section                                                            tab/1-9 │wn)    4d
+...........ccc
+ ? ?  mobi│   open in browser                                                          o │       2w
+...........ccc
+          │   checks                                                                   C │
+...........ccc
+          │   diff                                                                     d │
+...........ccc
+          │   overlap                                                                  O │
+...........ccc
+          │ › copy menu                                                                y │
+...........ccc
+          │   copy ref                                                                 Y │
+...........ccc
+          │   hide/show drafts                                                    ctrl-d │
+...........ccc
+          │   filter by repo, org, author, label                                       f │
+...........ccc
+          │   sort                                                                     s │
+...........ccc
+          │   merge, when ready                                                        m │
+...........ccc
+          └ up/down choose · enter run · tab complete · esc close ───────────────────────┘
+
+
+                                                                                  torben@github.com

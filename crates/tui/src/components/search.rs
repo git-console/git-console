@@ -301,7 +301,9 @@ impl SearchView {
         .flatten()
         .collect();
         let count = if parts.is_empty() {
-            "No cached PR or landed commit matches.".to_owned()
+            // Why, and what helps (NEX-259): the cache holds only what
+            // ngt has read.
+            "No cached PR or landed commit matches; fewer words find more.".to_owned()
         } else {
             parts.join(" · ")
         };

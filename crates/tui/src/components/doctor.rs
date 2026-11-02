@@ -200,12 +200,21 @@ impl DoctorView {
     }
 }
 
-/// One line of the report as rows: a heading in the title style, a
-/// check's status word in its colour, a hint dim. Rows after the first
-/// start under the text they continue.
+/// One line of the report as rows: the version line in the title style,
+/// a section head in faint capitals as in the other views (NEX-259; the
+/// copied report keeps its text), a check's status word in its colour, a
+/// hint dim. Rows after the first start under the text they continue.
 fn styled_rows(line: &str, room: usize, t: &Theme) -> Vec<Line<'static>> {
-    let rows = grammar::wrap_help_line(line, room.saturating_sub(1).max(1), width);
-    let (lead, style): (Option<(usize, Style)>, Style) = if !line.starts_with(' ') {
+    let head = !line.starts_with(' ') && !line.starts_with("ngt ");
+    let text = if head {
+        line.to_uppercase()
+    } else {
+        line.to_owned()
+    };
+    let rows = grammar::wrap_help_line(&text, room.saturating_sub(1).max(1), width);
+    let (lead, style): (Option<(usize, Style)>, Style) = if head {
+        (None, t.faint)
+    } else if !line.starts_with(' ') {
         (None, t.title)
     } else if line.starts_with("        hint: ") {
         (None, t.muted)

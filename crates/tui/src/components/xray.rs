@@ -1638,7 +1638,8 @@ impl Component for XrayView {
             .map(|i| {
                 let line = self.line(self.rows[i], cols, ctx);
                 if i == sel {
-                    line.style(t.selected)
+                    // The cursor in the first cell, as in the list (NEX-259).
+                    super::popup::with_cursor(line, t).style(t.selected)
                 } else {
                     line
                 }

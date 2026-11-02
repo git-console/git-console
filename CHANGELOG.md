@@ -417,6 +417,9 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- Empty `:next` tabs, overlap and search say what helps (`z`, `tab`,
+  `r`, fewer words), doctor's sections are faint capitals, and the
+  x-ray shows the cursor on the chosen row (NEX-259).
 - The PR view's section heads and the `f` picker's groups are faint
   capitals, as in the other views (NEX-259). While you type a filter,
   the hint line shows the input's keys (`enter apply · esc undo · tab

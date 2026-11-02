@@ -361,9 +361,12 @@ impl OverlapView {
             Row::Blank => Line::default(),
             Row::NoGroup => Line::styled(
                 match (map.prs, map.not_known.len()) {
-                    (0, _) => "   No open PR in your sections.",
+                    (0, _) => "   No open PR in your sections. r reads again.",
                     (_, 0) => "   No two open PRs on one base change the same file.",
-                    _ => "   No two open PRs whose files are known change the same file.",
+                    _ => {
+                        "   No two open PRs whose files are known change the same file. \
+                         r reads again."
+                    }
                 },
                 t.muted,
             ),

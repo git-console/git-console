@@ -4,7 +4,7 @@ expression: "h.screen(80, 24)"
 ---
 " ngt · search                                                                   "
 " search zzz                                                                     "
-" No cached PR or landed commit matches.                                         "
+" No cached PR or landed commit matches; fewer words find more.                  "
 "                                                                                "
 "                                                                                "
 "                                                                                "

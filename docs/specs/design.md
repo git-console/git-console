@@ -268,6 +268,11 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   picker's field groups (AUTHOR KIND, REPO; the terms it adds stay as
   typed, `author-kind:bot`). Keys that mean one thing per view stay so
   (`m`, `p`, `l`): the hints and `?` say what they do.
+- Doctor's sections (PATHS, ACCOUNTS) are faint capitals, as the
+  other views' heads (NEX-259); the report `y` copies keeps its text.
+  The x-ray shows the `›` cursor on its chosen row. An empty `:next`
+  tab, the overlap map and search name what helps (`z`, `tab`, `r`,
+  fewer words).
 - CI words (NEX-259, founder 2026-11-02): every view says passing,
   failing, running, and "not known" when ngt cannot tell; "expected"
   stays for checks that never reported; cancelled and skipped are

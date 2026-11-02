@@ -1112,11 +1112,18 @@ impl Component for NextView {
             return;
         }
         if rows.is_empty() {
+            // An empty tab says why and names the key that helps
+            // (design.md, NEX-259).
             let (unread, searches) = self.unread_searches();
+            let snoozed = self.shown.as_ref().map_or(0, |s| s.snoozed.len());
             let text = if self.snoozed {
-                "   No PR is snoozed.".to_owned()
+                "   No PR is snoozed. z on a row snoozes it until it changes.".to_owned()
             } else if unread > 0 {
-                format!("   No PR found yet: {unread} of {searches} searches not read yet.")
+                format!(
+                    "   No PR found yet: {unread} of {searches} searches not read yet. r syncs them."
+                )
+            } else if snoozed > 0 {
+                format!("   Nothing waits on you. {snoozed} snoozed: tab shows them.")
             } else {
                 "   Nothing waits on you.".to_owned()
             };

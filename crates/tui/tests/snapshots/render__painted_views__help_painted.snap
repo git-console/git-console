@@ -1,0 +1,40 @@
+---
+source: crates/tui/tests/render.rs
+expression: "shot(&h, 120, 30)"
+---
+ ngt · torben@github.com                                                                                  synced 1m ago
+ccccc
+ 1 Needs my review 7   2 My PRs   3 Failing checks   4 Involved   ── sort updated ▾ ────────────────────────────────────
+..................cc
+ C R  REPO                # TI┌ keys ────────────────────────────────────────────────────┐n refresh race in session
+›✗ ◦  api-gateway     #4812 Fi│ ?                                                        │re
+cr
+ ◉ ◦  web-app         #9921 [d│                                                          │gateway#4812 · mkoenig · open
+.c
+ ✓ ✓  api-gateway     #4807 Ad│ PR LIST · NAVIGATE                                       │ 5d ago
+.g.g
+ ✓ ◦  infra-terrafo⋯   #311 Bu│›  enter      open                                        │
+.g.............................c
+ ! ◦  billing         #1204 Ha│   j/k        move                                        │✗ failing · 2m ago
+.r........................................................................................r
+ - -  dotfiles-shar⋯    #57 Do│   g/G        first/last                                  │◦ review required
+ ? ?  mobile-ios      #2210 Ca│   pgdn/pgup  page                                        │? reading the cache
+                              │   tab/1-9    section                                     │unknown · not read for this
+                              │   J/K        scroll preview                              │head yet
+                              │                                                          │12m ago · 3 comments · data
+                              │ PR LIST · ACT                                            │ago
+                              │   o          open in browser                             │
+                              │   y/Y        copy menu / copy ref                        │iption ───────────────────────
+                              │   m          merge, when ready                           │
+                              │                                                          │
+                              │ PR LIST · VIEW                                           │
+                              │   r          sync                                        │
+                              │   /          filter                                      │
+                              │   ctrl-d     hide/show drafts                            │
+                              │   f          filter by repo, org, author, label          │
+                              │   s          sort                                        │
+                              │   p          preview                                     │
+                              │                                                          │
+                              │ PR LIST · GO TO                                          │
+                              └ type to filter · enter run · esc clear, then close ──────┘
+                                                                                │

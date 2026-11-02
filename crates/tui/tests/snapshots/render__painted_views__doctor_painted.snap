@@ -1,0 +1,38 @@
+---
+source: crates/tui/tests/render.rs
+expression: "shot(&h, 120, 30)"
+---
+ ngt · torben@github.com · Needs my review › doctor                                                   checks ran 2m ago
+ccccc
+ :doctor --online
+ y copies the report. It holds your login and local paths, never a token.
+ Cost: --online, one GraphQL call per token; --verify, about 3 points.
+
+ ngt 0.1.0 (macos aarch64)
+
+ PATHS
+   config ~/.config/ngt/config.toml
+   cache  ~/.cache/ngt
+   state  ~/.local/state/ngt
+   logs   ~/.local/state/ngt/logs
+
+ ACCOUNTS
+   torben@github.com  last used, cache 2.3 MB
+     Needs my review  data from 5m ago
+     My PRs           data from 12m ago
+     Failing checks   data from 19m ago
+     Involved         not synced yet
+   user1@github.com  cache 2.3 MB
+     Needs my review  data from 5m ago
+     My PRs           data from 12m ago; the last sync failed (network) 1m ago
+     Failing checks   data from 19m ago
+     Involved         not synced yet
+
+ CHECKS
+   ok    config file: config file loaded; read-only: writes are off
+...gg
+   ok    token for github.com: token from gh, active account torben
+...gg
+   ok    gh CLI: gh 2.100.0
+...gg
+ j/k scroll · r run · : command · y copy · A activity · L landed · ctrl-e header · esc back · q quit · ? all keys

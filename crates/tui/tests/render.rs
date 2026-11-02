@@ -183,6 +183,20 @@ fn synced(ago: i64, error: Option<&str>) -> SyncStatus {
     }
 }
 
+thread_local! {
+    /// `Harness::new` draws in colour while this is set (`in_colour`).
+    static IN_COLOUR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A view as `open` builds it, but in colour: for a painted snapshot of
+/// any view (NEX-259) without a colour copy of each helper.
+fn in_colour(open: impl FnOnce() -> Harness) -> Harness {
+    IN_COLOUR.with(|c| c.set(true));
+    let h = open();
+    IN_COLOUR.with(|c| c.set(false));
+    h
+}
+
 struct Harness {
     app: App,
     commands: mpsc::Receiver<Command>,
@@ -190,7 +204,7 @@ struct Harness {
 
 impl Harness {
     fn new(icons: IconSet) -> Self {
-        Self::themed(Theme::new(icons, false))
+        Self::themed(Theme::new(icons, IN_COLOUR.with(std::cell::Cell::get)))
     }
 
     fn themed(theme: Theme) -> Self {
@@ -2594,6 +2608,44 @@ fn help_80x24() {
     h.press(KeyCode::Char('?'));
     assert!(h.app.help_open());
     insta::assert_snapshot!(h.screen(80, 24));
+}
+
+/// NEX-259: views that had no painted snapshot, in colour: their heads,
+/// the cursor and each state in its tone.
+mod painted_views {
+    use super::*;
+
+    fn shot(h: &Harness, w: u16, rows: u16) -> String {
+        super::diff_view::painted(h, w, rows)
+    }
+
+    #[test]
+    fn help_painted() {
+        let h = in_colour(|| {
+            let mut h = Harness::new(IconSet::Unicode).with(normal());
+            h.press(KeyCode::Char('?'));
+            h
+        });
+        insta::assert_snapshot!(shot(&h, 120, 30));
+    }
+
+    #[test]
+    fn palette_painted() {
+        let h = in_colour(|| bar_popup(IconSet::Unicode));
+        insta::assert_snapshot!(shot(&h, 100, 24));
+    }
+
+    #[test]
+    fn xray_tree_painted() {
+        let h = in_colour(|| super::xray_view::tree(IconSet::Unicode));
+        insta::assert_snapshot!(shot(&h, 120, 30));
+    }
+
+    #[test]
+    fn doctor_painted() {
+        let h = in_colour(|| super::doctor_view::harness(IconSet::Unicode));
+        insta::assert_snapshot!(shot(&h, 120, 30));
+    }
 }
 
 #[test]
