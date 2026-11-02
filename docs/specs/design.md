@@ -30,7 +30,7 @@ contract where the two differ; the table says where.
 | `round2.html` | 3 Command palette | NEX-257 | built: the box with the line on top, this view's actions with their keys, go to, recent PRs, commands, recent lines, ranking, Enter presses the key, `#123` from the cache, `@repo` filters the list, the merge key's verdict beside it |
 | `round2.html` | 4 Preview pane | NEX-254 | built; below 120x30 `p` is not offered, so no hint says why |
 | `round2.html` | 5 Diff: files, seen marks, overview rail | NEX-258 | heads, the overview rail, seen marks (`U`), the file order (`O`) and the files pane built |
-| `diff-v2.html` | Diff v2: the files pane, its marks, next features | NEX-258 | the files pane built (from 140 columns, B1 marks), whitespace (`W`) built; commit steps planned |
+| `diff-v2.html` | Diff v2: the files pane, its marks, next features | NEX-258 | the files pane built (from 140 columns, B1 marks), whitespace (`W`) and commit steps (`C`, `(` `)`) built |
 | `round3.html` | 1 Built-in themes, dark and light | NEX-256 | built: the palettes, `[ui] theme`, `[ui] transparent` and the `:theme` picker. The founder chose from `themes.html` (real frames in each palette; switches for theme, variant, background, contrast and the picker's place) |
 | `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | built: lanes, column heads, CI and review glyphs, who, waits, the gates (workflows wait, approved by bots only, dismissed reviews, re-review asked, commits and force pushes since your review), duplicates (`≃`, not `≈`: East Asian Ambiguous; Enter lists the PRs, as `o` already opens the browser), "since you looked" (`i`) |
 | `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write and the wait label; the badge pulse, count marks and the OS motion setting are NEX-268 |
@@ -462,6 +462,32 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   hunk's head and says why. With the lines above it all shown (`E`),
   they come before the head. A file's header keeps its own name whole
   when the line is narrow (`⋯/session.rs`); its end gives way.
+- Commit steps (NEX-258, diff v2 F3; founder 2026-11-02: `C`, then `(`
+  `)`, kept in the cache, merges labelled and skipped, threads in their
+  own commit). `C` asks for the PR's commits; the PR's diff stays, its
+  header ending `· reading the commits⋯`, until the first comes: the
+  chosen thread's commit, else the first that is not a merge (a line has
+  no commit ngt knows). Then the header is the commit's: `commit 1/3`
+  in the accent, its short oid, its headline as the title, then author,
+  age, file count and `+N −N`; `reading⋯ ·` after the place while the
+  next comes; `· 2 threads not in this commit` when the PR has threads
+  this commit's diff does not hold; `commit 3/250 of 300` when GitHub
+  lists only the first 250. The rows are the commit's own change, with
+  the files pane of its files. A thread shows in the commit it was
+  written on (GitHub's original commit: the head when it was written),
+  on its original line, when that commit touches its file; a left-side
+  thread's line is in the PR's base, so it shows in the whole PR only. `(` `)`
+  go to the previous and next commit that is not a merge, and say when
+  there is none. A merge, when shown, says `a merge, 3 files not shown:
+  mostly the base's changes · ( ) skip it` and has no rows. Not offered
+  in commit steps, since they act on the PR or read its head: approve,
+  line writes, the thread menu, Viewed (no `V`, also on the last commit,
+  which has the head's oid), lines around hunks (`e`, `E`, Enter on a
+  gap), `O`; syntax colour stays off. No seen marks: a save keeps the
+  PR's own, from `C` on. A commit still on its way is asked again when
+  the view comes back. `C` again or Esc
+  goes back to the whole PR at the same file; a PR diff that came
+  meanwhile shows then.
 - The activity heatmap (NEX-263, part 2, founder 2026-11-01): above the
   events when the view has 24 body rows or more (a terminal of about 40
   rows, also under the large header); below that every row stays for

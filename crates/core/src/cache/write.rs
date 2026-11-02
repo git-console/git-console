@@ -2312,19 +2312,22 @@ pub(super) fn record_commit_files(
     }
     let changed = tx
         .execute(
-            "INSERT INTO commit_file_lists (repo_db_id, oid, listed, complete, fetched_at_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5)
+            "INSERT INTO commit_file_lists (repo_db_id, oid, listed, complete, fetched_at_ms,
+                                            patches)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
              ON CONFLICT (repo_db_id, oid) DO UPDATE SET
                listed = excluded.listed, complete = excluded.complete,
-               fetched_at_ms = excluded.fetched_at_ms
-             WHERE commit_file_lists.complete = 0
-               AND excluded.listed >= commit_file_lists.listed",
+               fetched_at_ms = excluded.fetched_at_ms, patches = excluded.patches
+             WHERE excluded.listed >= commit_file_lists.listed
+               AND (commit_file_lists.complete = 0
+                    OR (commit_file_lists.patches = 0 AND excluded.patches = 1))",
             params![
                 repo,
                 oid,
                 to_i64(files.files.len() as u64, "file count")?,
                 files.complete,
-                files.fetched_at_ms
+                files.fetched_at_ms,
+                files.patches
             ],
         )
         .map_err(|e| Error::cache("store a commit's files", e))?;
@@ -2340,8 +2343,8 @@ pub(super) fn record_commit_files(
         let mut insert = tx
             .prepare_cached(
                 "INSERT INTO commit_files (repo_db_id, oid, position, path, previous_path,
-                                           status, additions, deletions)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                                           status, additions, deletions, patch)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
             )
             .map_err(|e| Error::cache("prepare a commit's files", e))?;
         for (i, f) in files.files.iter().enumerate() {
@@ -2359,6 +2362,7 @@ pub(super) fn record_commit_files(
                     f.lines
                         .map(|l| to_i64(l.deletions, "deletions"))
                         .transpose()?,
+                    f.patch.as_deref().filter(|_| files.patches),
                 ])
                 .map_err(|e| Error::cache("store a commit's file", e))?;
         }

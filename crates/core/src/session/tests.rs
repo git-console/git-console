@@ -12095,9 +12095,11 @@ mod xray {
                     additions: 1,
                     deletions: 0,
                 }),
+                patch: None,
             }],
             complete: true,
             fetched_at_ms: clock(),
+            patches: false,
         }
     }
 
@@ -12287,6 +12289,75 @@ mod xray {
         assert_eq!(calls, ["org/app@a", "org/app@b", "org/app@c"]);
         assert_eq!(state.lanes_of("commit_files"), [Lane::User; 3]);
         assert_eq!(cache.xray(pr_id(1)).await.unwrap().files.len(), 2);
+    }
+
+    /// NEX-258 (commit steps): a commit's diff comes with the PR's
+    /// commits and its place; its files and patches come from the host
+    /// once, in the user lane, then from the cache. A failed read says
+    /// why, for the commit it asked.
+    #[tokio::test(start_paused = true)]
+    async fn a_commit_diff_reads_its_patches_once() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("commit-diff").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_commits(pr_id(1), list(&['a', 'b']))
+            .await
+            .unwrap();
+        let mut with = files("a.rs");
+        with.patches = true;
+        with.files[0].patch = Some("@@ -0,0 +1 @@\n+one".into());
+        state.commit_files.lock().unwrap().extend([
+            Ok(with),
+            Err(Error::Network {
+                host: "github.com".into(),
+                message: "timed out".into(),
+            }),
+        ]);
+        let answer = async |run: &mut Run| {
+            run.until(|u| {
+                matches!(
+                    u,
+                    Update::CommitDiff { .. } | Update::CommitDiffFailed { .. }
+                )
+            })
+            .await
+        };
+        for _ in 0..2 {
+            run.send(Command::CommitDiff {
+                id: pr_id(1),
+                oid: Some(oid('b')),
+            })
+            .await;
+            let Update::CommitDiff {
+                steps, at, diff, ..
+            } = answer(&mut run).await
+            else {
+                panic!("a commit diff")
+            };
+            assert_eq!((steps.len(), at), (2, 1));
+            assert_eq!(diff.diff.head_oid, oid('b'));
+            assert_eq!(
+                diff.diff.files[0].patch.as_deref(),
+                Some("@@ -0,0 +1 @@\n+one")
+            );
+        }
+        assert_eq!(
+            state.commit_file_calls.lock().unwrap().len(),
+            1,
+            "then the cache"
+        );
+        assert_eq!(state.lanes_of("commit_files"), [Lane::User]);
+        run.send(Command::CommitDiff {
+            id: pr_id(1),
+            oid: Some(oid('a')),
+        })
+        .await;
+        let u = answer(&mut run).await;
+        assert!(
+            matches!(&u, Update::CommitDiffFailed { oid: Some(o), .. } if *o == oid('a')),
+            "{u:?}"
+        );
     }
 
     /// The tree is open and a fresh detail names a new head: the commits

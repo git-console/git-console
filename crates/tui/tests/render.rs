@@ -6618,6 +6618,202 @@ mod diff_view {
         );
     }
 
+    /// NEX-258 (founder 2026-11-02, F3): a PR of three commits; the
+    /// second is a merge. The PR's thread T_1 was written on the first.
+    fn steps() -> Vec<ngt_core::xray::commit_diff::Step> {
+        let step = |c: char, headline: &str, merge| ngt_core::xray::commit_diff::Step {
+            oid: super::xray_view::oid(c),
+            headline: headline.into(),
+            author: Some("mkoenig".into()),
+            at_ms: NOW - 3 * HOUR,
+            merge,
+            additions: 1,
+            deletions: 1,
+            files: Some(1),
+        };
+        vec![
+            step('a', "Hold the lock only for the swap", false),
+            step('m', "Merge main into fix-refresh", true),
+            step('c', "Drop the guard early", false),
+        ]
+    }
+
+    /// The first commit's own diff: one file, the thread's line in it.
+    fn commit_rows() -> ngt_core::diff::rows::DiffRows {
+        ngt_core::diff::rows::DiffRows::new(PrDiff {
+            head_oid: super::xray_view::oid('a'),
+            files: vec![file(
+                "src/session.rs",
+                "modified",
+                1,
+                1,
+                Some(
+                    "@@ -83,2 +83,2 @@ impl Session {\n     let token = cache.get();\n-        let _guard = lock.lock();\n+        let guard = lock.lock();",
+                ),
+            )],
+            files_total: 1,
+            ..sample()
+        })
+    }
+
+    /// The diff with the PR's detail, its thread written on commit `a`.
+    fn with_commits() -> Harness {
+        let mut h = open_pane(Theme::new(IconSet::Unicode, false), sample(), false);
+        let mut view = with_detail(MIN);
+        let detail = view.detail.as_mut().expect("detail");
+        detail.thread_commits = [("T_1".to_owned(), Some(super::xray_view::oid('a')))].into();
+        // Its line in the PR now differs: a commit places it by the line
+        // it was written on.
+        detail.threads[0].line = Some(90);
+        h.app.update(&Update::Pr(Box::new(view)));
+        h
+    }
+
+    fn commit_arrives(h: &mut Harness, at: usize) {
+        h.app.update(&Update::CommitDiff {
+            id: queue()[0].id.clone(),
+            steps: std::sync::Arc::new(steps()),
+            at,
+            total: 3,
+            diff: std::sync::Arc::new(commit_rows()),
+        });
+    }
+
+    /// `C` asks for the commits; the PR's diff stays until one comes. Then
+    /// the header names the commit, the diff holds its own change, and the
+    /// thread written on it shows on its line; GitHub's Viewed and line
+    /// writes are not offered. `)` skips the merge; `(` at the first says
+    /// so. Esc goes back to the whole PR, and stays in the diff.
+    #[test]
+    fn c_steps_through_the_commits() {
+        let mut h = with_commits();
+        let _ = h.screen(120, 30);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('C'));
+        assert!(commands_of(&mut h).contains(&Command::CommitDiff {
+            id: queue()[0].id.clone(),
+            oid: None,
+        }));
+        let waiting = h.screen(120, 30);
+        assert!(waiting.contains("reading the commits⋯"), "{waiting}");
+        assert!(
+            waiting.contains("docs/SESSION.md"),
+            "the PR's diff stays\n{waiting}"
+        );
+        commit_arrives(&mut h, 0);
+        let screen = h.screen(120, 30);
+        assert!(
+            screen.contains("commit 1/3 aaaaaaa Hold the lock only for the swap · mkoenig · 3h ago · 1 file +1 −1"),
+            "{screen}"
+        );
+        assert!(
+            !screen.contains("docs/SESSION.md"),
+            "the commit's files only\n{screen}"
+        );
+        // Its thread, under the line it was written on.
+        let lines: Vec<&str> = screen.lines().collect();
+        let at = lines
+            .iter()
+            .position(|l| l.contains("84 +"))
+            .unwrap_or_else(|| panic!("{screen}"));
+        assert!(
+            lines[at + 1].contains("This lock is held across the await."),
+            "{screen}"
+        );
+        assert!(!screen.contains("c comment"), "no line writes\n{screen}");
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('('));
+        assert!(commands_of(&mut h).is_empty());
+        assert!(h.screen(120, 30).contains("the first commit"));
+        h.press(KeyCode::Char(')'));
+        assert!(
+            commands_of(&mut h).contains(&Command::CommitDiff {
+                id: queue()[0].id.clone(),
+                oid: Some(super::xray_view::oid('c')),
+            }),
+            "the merge is skipped"
+        );
+        assert!(h.screen(120, 30).contains("reading⋯"));
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.view_name(), "Diff");
+        let back = h.screen(120, 30);
+        assert!(
+            back.contains("docs/SESSION.md") && !back.contains("commit 1/3"),
+            "{back}"
+        );
+    }
+
+    /// A merge says why its files are not shown; threads of other commits
+    /// are counted, never hidden for good.
+    #[test]
+    fn a_merge_and_other_commits_threads_are_said() {
+        let mut h = with_commits();
+        h.press(KeyCode::Char('C'));
+        commit_arrives(&mut h, 1);
+        let screen = h.screen(160, 30);
+        assert!(
+            screen.contains("commit 2/3 mmmmmmm Merge main into fix-refresh · a merge, 1 file not shown: mostly the base's changes · ( ) skip it"),
+            "{screen}"
+        );
+        assert!(screen.contains("2 threads not in this commit"), "{screen}");
+        // T_1 was written on another commit: not on this one's line 84.
+        assert!(
+            !screen.contains("This lock is held across the await."),
+            "{screen}"
+        );
+    }
+
+    /// While a commit shows, or before the first comes, a save keeps the
+    /// PR's own seen hunks, never an empty or the commit's set (NEX-258;
+    /// review of #370).
+    #[test]
+    fn commit_steps_keep_the_prs_seen_marks() {
+        for arrives in [true, false] {
+            let mut h = with_commits();
+            let _ = h.screen(120, 60);
+            let _ = commands_of(&mut h);
+            h.press(KeyCode::Char('C'));
+            if arrives {
+                commit_arrives(&mut h, 0);
+                let _ = h.screen(120, 60);
+            }
+            h.press(KeyCode::Char('q'));
+            let saved: Vec<Vec<u64>> = commands_of(&mut h)
+                .into_iter()
+                .filter_map(|c| match c {
+                    Command::SeenHunks { hunks, .. } => Some(hunks),
+                    _ => None,
+                })
+                .collect();
+            assert!(!saved.is_empty(), "a save");
+            assert!(saved.iter().all(|h| !h.is_empty()), "{arrives}: {saved:?}");
+        }
+    }
+
+    #[test]
+    fn diff_commit_step_80x24() {
+        let mut h = with_commits();
+        h.press(KeyCode::Char('C'));
+        commit_arrives(&mut h, 0);
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    #[test]
+    fn diff_commit_step_ascii_80x24() {
+        let mut h = open_pane(Theme::new(IconSet::Ascii, false), sample(), false);
+        h.press(KeyCode::Char('C'));
+        commit_arrives(&mut h, 0);
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    #[test]
+    fn diff_commit_step_painted() {
+        let mut h = open_pane(Theme::new(IconSet::Unicode, true), sample(), false);
+        h.press(KeyCode::Char('C'));
+        commit_arrives(&mut h, 0);
+        insta::assert_snapshot!(painted(&h, 120, 20));
+    }
+
     fn space_hidden(icons: IconSet) -> Harness {
         let mut h = open_pane(Theme::new(icons, false), space_sample(), false);
         h.press(KeyCode::Char('W'));
@@ -15748,6 +15944,7 @@ mod xray_view {
                 additions: adds,
                 deletions: 1,
             }),
+            patch: None,
         };
         Stored {
             commits: Some(CommitList {
@@ -15771,6 +15968,7 @@ mod xray_view {
                     ],
                     complete: true,
                     fetched_at_ms: NOW - MIN,
+                    patches: false,
                 },
             )]
             .into(),

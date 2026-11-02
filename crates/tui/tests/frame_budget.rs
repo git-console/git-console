@@ -3082,10 +3082,12 @@ fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::s
                                 additions: f,
                                 deletions: 1,
                             }),
+                            patch: None,
                         })
                         .collect(),
                     complete: true,
                     fetched_at_ms: queue::NOW,
+                    patches: false,
                 },
             )
         })

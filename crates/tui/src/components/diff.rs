@@ -38,7 +38,7 @@
 //! its patch's own mark, in that mark's colour.
 
 use std::cell::{Cell, Ref, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -307,6 +307,23 @@ const KEYS: &[Entry] = &[
         group: Group::View,
         short: "whitespace",
     },
+    // NEX-258 (founder 2026-11-02, diff v2 mockup F3): commit steps.
+    Entry {
+        keys: &[Key::char('C')],
+        hint: "C",
+        label: "one commit at a time, or the whole PR",
+        priority: 4,
+        group: Group::View,
+        short: "commits",
+    },
+    Entry {
+        keys: &[Key::char('('), Key::char(')')],
+        hint: "(/)",
+        label: "previous/next commit",
+        priority: 1,
+        group: Group::Navigate,
+        short: "commits",
+    },
 ];
 
 const SCROLL: usize = 0;
@@ -335,6 +352,8 @@ const PATH: usize = 22;
 const UNSEEN: usize = 24;
 const ORDER: usize = 25;
 const SPACE: usize = 26;
+const COMMITS: usize = 27;
+const STEP: usize = 28;
 
 /// The `a` menu's title: its keys (NEX-231).
 const MENU_TITLE: &str = "thread";
@@ -438,6 +457,31 @@ struct Drawn<'a> {
     /// Its change only touches whitespace and `W` hides such changes
     /// (NEX-258): drawn faint, not as a change.
     space: bool,
+}
+
+/// One commit of the PR at a time (NEX-258, commit steps; founder
+/// 2026-11-02: `C`, then `(` `)`).
+#[derive(Debug, Default)]
+struct Commits {
+    /// The PR's commits, oldest first, from the first answer.
+    steps: Arc<Vec<ngt_core::xray::commit_diff::Step>>,
+    /// The commit shown; `None` until the first comes, while the PR's
+    /// diff still shows.
+    at: Option<usize>,
+    /// A commit is asked for and not here yet.
+    reading: bool,
+    /// The PR's diff to go back to, and whether it is for the PR's head;
+    /// a newer one that comes meanwhile takes its place.
+    pr: Option<(Arc<DiffRows>, bool)>,
+    /// The PR diff's hunks: a save while a commit shows keeps the PR's
+    /// seen marks, never the commit's.
+    pr_hunks: Vec<HunkId>,
+    /// The commit last asked for (`None`: the first): asked again when
+    /// the view comes back while it reads.
+    asked: Option<String>,
+    /// The PR's commits as GitHub counts them: more than `steps` when
+    /// GitHub lists only the first 250.
+    total: u64,
 }
 
 /// How the diff lays out its lines (NEX-177): `s` cycles.
@@ -655,6 +699,11 @@ pub struct DiffView {
     /// Changes that only touch whitespace are hidden (`W`, NEX-258): such
     /// hunks fold to their head, such lines are faint. Kept per account.
     hide_space: bool,
+    /// Commit steps (`C`, NEX-258): one commit at a time.
+    commit: Option<Commits>,
+    /// Each thread's original commit, from the PR's detail: in commit
+    /// steps a thread shows in its own commit.
+    thread_commits: BTreeMap<String, Option<String>>,
     /// GitHub's Viewed marks, as the session last sent them (NEX-156).
     viewed: Option<Arc<ViewedFiles>>,
     /// Each file's mark, when the marks are for this diff's head; `None`
@@ -757,6 +806,8 @@ impl DiffView {
             hide_files: false,
             body_w: Cell::new(0),
             hide_space: false,
+            commit: None,
+            thread_commits: BTreeMap::new(),
             viewed: None,
             file_viewed: Vec::new(),
             viewed_error: None,
@@ -934,8 +985,9 @@ impl DiffView {
         }
         self.gaps = find_gaps(&diff);
         self.hunk_place = hunk_places(&diff);
-        // A versions diff is not the PR's: no seen marks (NEX-258).
-        self.hunk_ids = if self.versions.is_none() {
+        // A versions diff, or a commit's, is not the PR's: no seen marks
+        // (NEX-258).
+        self.hunk_ids = if self.versions.is_none() && self.shown_commit().is_none() {
             hunk_ids(&diff)
         } else {
             Vec::new()
@@ -1036,7 +1088,19 @@ impl DiffView {
         self.file_threads = vec![0; diff.file_rows.len()];
         self.on_lines = vec![Vec::new(); diff.file_rows.len()];
         self.off_lines = vec![Vec::new(); diff.file_rows.len()];
+        // In commit steps a thread shows in its own commit only, on its
+        // original line (NEX-258, founder 2026-11-02).
+        let commit = self.shown_commit().map(|s| s.oid.clone());
         for (k, th) in self.list.iter().enumerate() {
+            if let Some(oid) = &commit
+                && self
+                    .thread_commits
+                    .get(&th.node_id)
+                    .and_then(Option::as_deref)
+                    != Some(oid)
+            {
+                continue;
+            }
             let Some(i) = diff.files().iter().position(|f| f.path == th.path) else {
                 continue;
             };
@@ -1048,7 +1112,18 @@ impl DiffView {
                 .copied()
                 .unwrap_or(diff.rows.len());
             let right = th.diff_side.as_deref() != Some("LEFT");
-            let row = th.line.and_then(|n| {
+            // A left-side thread's line is in the PR's base, not in this
+            // commit's parent: it shows in the whole PR only (review of
+            // #370).
+            if commit.is_some() && !right {
+                continue;
+            }
+            let line = if commit.is_some() {
+                th.original_line
+            } else {
+                th.line
+            };
+            let row = line.and_then(|n| {
                 (start..end).find(|&r| match &diff.rows[r] {
                     Row::Line(l) => {
                         let at = if right { l.new } else { l.old };
@@ -1092,7 +1167,10 @@ impl DiffView {
     /// GitHub's marks are for the files at the head it read.
     fn map_viewed(&mut self) {
         let mut marks = vec![None; self.files().len()];
+        // A commit's files have no Viewed marks: the last commit has the
+        // PR's head oid, yet Viewed is the PR's (review of #370).
         if let (Some(d), Some(v)) = (&self.diff, &self.viewed)
+            && self.shown_commit().is_none()
             && v.head_oid == d.diff.head_oid
         {
             let by_path: HashMap<&str, Viewed> =
@@ -1106,6 +1184,9 @@ impl DiffView {
 
     /// The marks are for this diff's head.
     fn viewed_known(&self) -> bool {
+        if self.shown_commit().is_some() {
+            return false;
+        }
         match (&self.diff, &self.viewed) {
             (Some(d), Some(v)) => v.head_oid == d.diff.head_oid,
             _ => false,
@@ -1530,6 +1611,81 @@ impl DiffView {
     /// The place of file `i`'s header on screen.
     fn file_place(&self, i: usize) -> Option<usize> {
         self.shown().files.get(i).copied()
+    }
+
+    /// The commit shown in commit steps (NEX-258).
+    fn shown_commit(&self) -> Option<&ngt_core::xray::commit_diff::Step> {
+        let c = self.commit.as_ref()?;
+        c.steps.get(c.at?)
+    }
+
+    /// `C`: one commit at a time (NEX-258), from the chosen thread's
+    /// commit, else the first that is not a merge. The PR's diff shows
+    /// until the commit comes.
+    fn enter_commits(&mut self) -> Action {
+        let oid = self
+            .chosen
+            .as_ref()
+            .and_then(|t| self.thread_commits.get(t).cloned().flatten());
+        // The PR's seen hunks from the start: a save before the first
+        // commit comes keeps them (review of #370).
+        self.commit = Some(Commits {
+            reading: true,
+            pr_hunks: self.hunk_ids.clone(),
+            asked: oid.clone(),
+            ..Commits::default()
+        });
+        Action::Send(Command::CommitDiff {
+            id: self.id().clone(),
+            oid,
+        })
+    }
+
+    /// `(` `)`: the previous or next commit that is not a merge.
+    fn step_commit(&mut self, next: bool) -> Action {
+        let Some(c) = self.commit.as_mut() else {
+            return Action::Consumed;
+        };
+        let Some(at) = c.at else {
+            return Action::Consumed;
+        };
+        let mut k = at;
+        let target = loop {
+            k = match (next, k) {
+                (true, k) if k + 1 < c.steps.len() => k + 1,
+                (false, k) if k > 0 => k - 1,
+                _ => break None,
+            };
+            if !c.steps[k].merge {
+                break Some(k);
+            }
+        };
+        let Some(k) = target else {
+            self.note(if next {
+                "the last commit"
+            } else {
+                "the first commit"
+            });
+            return Action::Consumed;
+        };
+        c.reading = true;
+        let oid = c.steps[k].oid.clone();
+        c.asked = Some(oid.clone());
+        Action::Send(Command::CommitDiff {
+            id: self.id().clone(),
+            oid: Some(oid),
+        })
+    }
+
+    /// `C` again, or Esc: the whole PR, at the same file.
+    fn leave_commits(&mut self) {
+        let Some(c) = self.commit.take() else {
+            return;
+        };
+        if let Some((pr, current)) = c.pr {
+            self.set_diff(pr, current);
+        }
+        self.note("the whole PR");
     }
 
     /// The place of diff row `r` on screen, if it shows.
@@ -1973,6 +2129,11 @@ impl DiffView {
     /// place, or the whole file). One read at a time: a newer one replaces
     /// it in the session too. The header says "updating" meanwhile.
     fn read_text(&mut self, path: String, want: Option<usize>) -> Option<Command> {
+        // The text read is of the PR's head (review of #370).
+        if self.shown_commit().is_some() {
+            self.note("no lines around the hunks in commit steps: C shows the whole PR");
+            return None;
+        }
         if self.versions.is_some() {
             // Its text came with the diff, or there is none.
             self.note(if self.text_misfit {
@@ -2224,8 +2385,7 @@ impl DiffView {
             return None;
         }
         let seen = self.seen.borrow();
-        let mut per_file: std::collections::BTreeMap<usize, (usize, usize)> =
-            std::collections::BTreeMap::new();
+        let mut per_file: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
         let (mut done, mut all) = (0u64, 0u64);
         for h in &self.hunk_ids {
             let hit = seen.contains(&h.hash);
@@ -2243,9 +2403,84 @@ impl DiffView {
         ))
     }
 
+    /// The header in commit steps (NEX-258): the commit's place, its
+    /// short oid, headline, author, age and size; a merge says why its
+    /// files are not shown. Threads of other commits are counted: none is
+    /// hidden for good.
+    fn commit_header(&self, ctx: &Ctx<'_>) -> Option<Line<'static>> {
+        let c = self.commit.as_ref()?;
+        let step = c.steps.get(c.at?)?;
+        let t = ctx.theme;
+        let short: String = step.oid.chars().take(7).collect();
+        let mut spans = vec![
+            Span::styled(
+                // GitHub lists the first 250 commits: the count says so.
+                if c.total > c.steps.len() as u64 {
+                    format!(" commit {}/{} of {} ", c.at? + 1, c.steps.len(), c.total)
+                } else {
+                    format!(" commit {}/{} ", c.at? + 1, c.steps.len())
+                },
+                t.accent,
+            ),
+            Span::styled(format!("{short} "), t.muted),
+            Span::styled(clean(&step.headline), t.title),
+        ];
+        let files = step.files.map_or_else(
+            || "files not counted".to_owned(),
+            |n| super::status::count(n, "file", "files"),
+        );
+        if step.merge {
+            spans.push(Span::styled(
+                format!(" · a merge, {files} not shown: mostly the base's changes · ( ) skip it"),
+                t.muted,
+            ));
+        } else {
+            let who = step.author.as_deref().map_or_else(|| "?".to_owned(), clean);
+            spans.push(Span::styled(
+                format!(
+                    " · {who} · {} ago · {files} ",
+                    crate::format::age(ctx.now_ms, step.at_ms)
+                ),
+                t.muted,
+            ));
+            spans.push(Span::styled(format!("+{}", step.additions), t.added));
+            spans.push(Span::raw(" "));
+            spans.push(Span::styled(
+                format!("{}{}", t.icons.minus, step.deletions),
+                t.removed,
+            ));
+        }
+        // The threads this commit's diff holds; the rest show in the
+        // whole PR (review of #370: a thread's commit is the head when it
+        // was written, which need not touch its file).
+        let here: usize = self.file_threads.iter().sum();
+        let elsewhere = self.list.len().saturating_sub(here);
+        if elsewhere > 0 {
+            spans.push(Span::styled(
+                format!(
+                    " · {} not in this commit",
+                    super::status::count(elsewhere as u64, "thread", "threads")
+                ),
+                t.muted,
+            ));
+        }
+        // The next commit on its way: near the place, so a narrow line
+        // keeps it.
+        if c.reading {
+            spans.insert(
+                1,
+                Span::styled(format!("reading{} · ", t.icons.ellipsis), t.muted),
+            );
+        }
+        Some(Line::from(spans))
+    }
+
     fn header_line(&self, ctx: &Ctx<'_>, cols: usize, pane: bool) -> Line<'static> {
         if let Some(v) = &self.versions {
             return self.versions_header(v, ctx);
+        }
+        if let Some(line) = self.commit_header(ctx) {
+            return line;
         }
         let t = ctx.theme;
         let Some(d) = self.diff.as_ref().map(|d| &d.diff) else {
@@ -2350,6 +2585,13 @@ impl DiffView {
         };
         let cut = if self.wrap { "" } else { ", lines cut" };
         spans.push(Span::styled(format!(" · {layout}{cut}"), t.muted));
+        // `C` asked for the commits and none shows yet (NEX-258).
+        if self.commit.as_ref().is_some_and(|c| c.at.is_none()) {
+            spans.push(Span::styled(
+                format!(" · reading the commits{}", t.icons.ellipsis),
+                t.muted,
+            ));
+        }
         // What has been seen, at the right edge when it fits; else last.
         if let Some(seen) = self.seen_summary() {
             let used: usize = spans.iter().map(|s| width(&s.content)).sum();
@@ -3472,13 +3714,16 @@ impl DiffView {
                         // do not say.
                         // Not known (no marks for this head yet) is `?`,
                         // never a blank, which reads as not viewed (review
-                        // of #368).
-                        right.push(match self.file_viewed.get(*index).copied().flatten() {
-                            Some(Viewed::Viewed) => Span::styled(" V", t.faint),
-                            Some(Viewed::Changed) => Span::styled(" V", t.warn),
-                            Some(Viewed::Unviewed) => Span::raw("  "),
-                            None => Span::styled(format!(" {}", i.unknown), t.faint),
-                        });
+                        // of #368). A commit's files have none: Viewed is
+                        // the PR's (NEX-258).
+                        if self.shown_commit().is_none() {
+                            right.push(match self.file_viewed.get(*index).copied().flatten() {
+                                Some(Viewed::Viewed) => Span::styled(" V", t.faint),
+                                Some(Viewed::Changed) => Span::styled(" V", t.warn),
+                                Some(Viewed::Unviewed) => Span::raw("  "),
+                                None => Span::styled(format!(" {}", i.unknown), t.faint),
+                            });
+                        }
                         (left, right)
                     }
                 };
@@ -4064,10 +4309,12 @@ impl Component for DiffView {
         // The diff's hunks seen, in their order: they replace what was
         // stored for the PR, so hunks a push replaced do not pile up.
         let seen = self.seen.borrow();
+        // While a commit shows, the PR's own hunks: a save replaces the
+        // PR's stored marks (NEX-258).
+        let ids = self.commit.as_ref().map_or(&self.hunk_ids, |c| &c.pr_hunks);
         Some(Command::SeenHunks {
             id: self.id().clone(),
-            hunks: self
-                .hunk_ids
+            hunks: ids
                 .iter()
                 .map(|h| h.hash)
                 .filter(|h| seen.contains(h))
@@ -4152,6 +4399,13 @@ impl Component for DiffView {
     }
 
     fn reopen(&self) -> Option<Command> {
+        // A commit still on its way is asked again (review of #370).
+        if let Some(c) = self.commit.as_ref().filter(|c| c.reading) {
+            return Some(Command::CommitDiff {
+                id: self.id().clone(),
+                oid: c.asked.clone(),
+            });
+        }
         self.read_versions()
             .or_else(|| Some(Command::OpenDiff(self.id().clone())))
     }
@@ -4170,6 +4424,27 @@ impl Component for DiffView {
         // (NEX-233).
         if self.versions.is_some() && matches!(index, APPROVE | COMMENT | ACT | UNVIEWED) {
             return false;
+        }
+        // A commit's diff is not the PR's either: no line writes, no
+        // Viewed marks, no lines around hunks or other order, which read
+        // the PR's head (NEX-258).
+        if self.commit.is_some()
+            && matches!(
+                index,
+                APPROVE | COMMENT | ACT | UNVIEWED | ORDER | MORE | WHOLE | UNFOLD
+            )
+        {
+            return false;
+        }
+        match index {
+            COMMITS => return self.versions.is_none() && self.diff.is_some(),
+            STEP => {
+                return self
+                    .commit
+                    .as_ref()
+                    .is_some_and(|c| c.at.is_some() && c.steps.len() > 1);
+            }
+            _ => {}
         }
         match index {
             HUNK => !self.shown().hunks.is_empty(),
@@ -4206,6 +4481,11 @@ impl Component for DiffView {
         }
         if self.picker.is_some() {
             return self.picker_key(key);
+        }
+        // Esc leaves commit steps for the whole PR (founder 2026-11-02).
+        if key.code == KeyCode::Esc && key.modifiers.is_empty() && self.commit.is_some() {
+            self.leave_commits();
+            return Action::Consumed;
         }
         keys::dispatch(self, key)
     }
@@ -4251,6 +4531,10 @@ impl Component for DiffView {
                 return Action::Send(Command::HideDiffFiles(self.hide_files));
             }
             (TREE, _) => self.tree = !self.tree,
+            (COMMITS, _) if self.commit.is_some() => self.leave_commits(),
+            (COMMITS, _) => return self.enter_commits(),
+            (STEP, KeyCode::Char('(')) => return self.step_commit(false),
+            (STEP, _) => return self.step_commit(true),
             (SPACE, _) => {
                 self.hide_space = !self.hide_space;
                 self.reshow();
@@ -4399,8 +4683,57 @@ impl Component for DiffView {
             return;
         }
         match event {
+            // While a commit shows, the PR's diff waits for `C` or Esc.
+            Update::Diff { id, diff, current } if id == self.id() && self.commit.is_some() => {
+                if let Some(c) = self.commit.as_mut()
+                    && c.at.is_some()
+                {
+                    c.pr = Some((Arc::clone(diff), *current));
+                    c.pr_hunks = hunk_ids(diff);
+                    // The answer to `r` came: the commit on screen is as
+                    // read as it gets (review of #370).
+                    self.current = true;
+                } else {
+                    self.set_diff(Arc::clone(diff), *current);
+                }
+            }
             Update::Diff { id, diff, current } if id == self.id() => {
                 self.set_diff(Arc::clone(diff), *current);
+            }
+            // NEX-258: a commit of the PR, in commit steps.
+            Update::CommitDiff {
+                id,
+                steps,
+                at,
+                total,
+                diff,
+            } if id == self.id() && self.commit.is_some() => {
+                let (pr, current) = (self.diff.clone(), self.current);
+                let hunks = self.hunk_ids.clone();
+                if let Some(c) = self.commit.as_mut() {
+                    if c.pr.is_none() {
+                        c.pr = pr.map(|d| (d, current));
+                        c.pr_hunks = hunks;
+                    }
+                    c.steps = Arc::clone(steps);
+                    c.at = Some(*at);
+                    c.total = *total;
+                    c.reading = false;
+                }
+                self.set_diff(Arc::clone(diff), true);
+                self.top.set(0);
+            }
+            Update::CommitDiffFailed { id, message, .. }
+                if id == self.id() && self.commit.is_some() =>
+            {
+                self.said = Some((format!("commit not read: {}", clean(message)), true));
+                if let Some(c) = self.commit.as_mut() {
+                    c.reading = false;
+                }
+                // Nothing shown yet: back to the whole PR.
+                if self.commit.as_ref().is_some_and(|c| c.at.is_none()) {
+                    self.commit = None;
+                }
             }
             Update::DiffSeen { id, hunks } if id == self.id() => {
                 self.seen.borrow_mut().extend(hunks.iter().copied());
@@ -4417,6 +4750,7 @@ impl Component for DiffView {
                 self.pr = view.summary.clone();
                 self.node_id = Some(view.node_id.clone());
                 let Some(detail) = &view.detail else { return };
+                self.thread_commits.clone_from(&detail.thread_commits);
                 if detail.threads != self.list {
                     self.list.clone_from(&detail.threads);
                     if let Some(diff) = self.diff.clone() {
@@ -4456,6 +4790,7 @@ impl Component for DiffView {
                 head_oid,
                 files,
             } if id == self.id()
+                && self.shown_commit().is_none()
                 && self
                     .diff
                     .as_ref()
@@ -4537,8 +4872,10 @@ impl Component for DiffView {
     /// files after them, read ahead in the background lane (NEX-156). A
     /// folded file shows no lines and is not asked for.
     fn wants_colour(&mut self) -> Option<Command> {
-        // A versions diff's colours come with it (NEX-233).
-        if self.versions.is_some() {
+        // A versions diff's colours come with it (NEX-233); a commit's
+        // lines stay plain: the session's colours are of the PR's head
+        // (NEX-258).
+        if self.versions.is_some() || self.commit.is_some() {
             return None;
         }
         let d = self.diff.clone()?;

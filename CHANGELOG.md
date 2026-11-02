@@ -7,6 +7,11 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Commit steps in the diff (NEX-258): `C` shows one commit of the PR at
+  a time, `(` and `)` go to the previous and next commit, and `C` or Esc
+  goes back to the whole PR. Merge commits are skipped. A thread shows
+  in the commit it was written on. ngt keeps each commit's patches in the
+  cache: a commit never changes, so they never go stale.
 - `W` in the diff hides changes that only touch whitespace (NEX-258):
   such hunks fold to one line, and re-spaced lines in other hunks are
   faint. Threads on folded lines stay. ngt keeps the choice for the

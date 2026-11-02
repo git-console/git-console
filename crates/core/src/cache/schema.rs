@@ -1557,6 +1557,20 @@ CREATE TABLE issue_links (
 -- not.
 ALTER TABLE sync_state ADD COLUMN links_error TEXT;
 "#,
+    // Step 55 (NEX-258, founder 2026-11-02: commit steps): each file's
+    // patch is kept with its commit's file list. A commit never changes
+    // once made, so a kept patch is never stale. `patches` says the list
+    // was read with them; a list stored before keeps 0 and is read again
+    // when a commit step needs it. A list without patches holds none.
+    r#"
+ALTER TABLE commit_file_lists ADD COLUMN patches INTEGER NOT NULL DEFAULT 0
+  CHECK (patches IN (0, 1));
+ALTER TABLE commit_files ADD COLUMN patch TEXT;
+CREATE TRIGGER commit_files_patch_insert BEFORE INSERT ON commit_files
+  WHEN NEW.patch IS NOT NULL AND (SELECT patches FROM commit_file_lists
+    WHERE repo_db_id = NEW.repo_db_id AND oid = NEW.oid) IS NOT 1
+  BEGIN SELECT RAISE(ABORT, 'a patch in a list read without patches'); END;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

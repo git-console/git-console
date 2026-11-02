@@ -429,6 +429,10 @@ CREATE TABLE issue_links (               -- rule 54: the issues a :next row clos
     AND json_type(links_json, '$.issues') IS 'array'
     AND coalesce(json_type(links_json, '$.more') IN ('true', 'false'), 0))) STRICT;
 ALTER TABLE sync_state ADD COLUMN links_error TEXT;  -- rule 54: why the last read failed
+ALTER TABLE commit_file_lists ADD COLUMN patches INTEGER NOT NULL DEFAULT 0
+  CHECK (patches IN (0, 1));                         -- rule 55: read with patches
+ALTER TABLE commit_files ADD COLUMN patch TEXT;      -- rule 55: the file's patch in that commit
+CREATE TRIGGER commit_files_patch_insert ...;        -- rule 55: no patch in a list without patches
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -1452,6 +1456,23 @@ only when the stored field of its own direction is 0.
       the same issue not read: …"). A rate limit or a refused token stops
       the sync. A batch GitHub stops for asking too much is read in
       halves.
+55. A commit's patches (schema step 55, NEX-258; founder 2026-11-02:
+    commit steps, kept in the cache).
+    - GitHub's answer for one commit (`/commits/{oid}`) holds each file's
+      patch; it is kept in `commit_files.patch` with the commit's file
+      list. A commit never changes once made, so a kept patch is never
+      stale; it goes with the list (the prune of commit files).
+    - `commit_file_lists.patches` says the list was read with them. A
+      list stored before keeps 0 and is read again when a commit step
+      needs it; such a read replaces the list even when it is whole. A
+      trigger refuses a patch in a list without patches.
+    - The x-ray tree's read leaves the text out (`CommitFiles::patches`
+      is false there); `commit_patches` reads one commit with it.
+    - `Command::CommitDiff` reads the PR's commits (again when there is
+      no list, or it is for another head), then the commit's files with
+      patches from the cache or else the host (user lane), and builds its
+      rows as the PR's diff does. A merge commit is not read: its step
+      says why.
 52. A PR's life (schema step 52, NEX-263 part 4; founder 2026-11-02:
     the life line under the PR view's facts, bots' reviews too).
     - The detail read asks `mergedAt`, `closedAt` and the PR's first 50

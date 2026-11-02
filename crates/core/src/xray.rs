@@ -19,6 +19,7 @@ use crate::cache::ThreadRecord;
 use crate::{Error, Result};
 
 pub mod codeowners;
+pub mod commit_diff;
 pub mod compare;
 pub mod interdiff;
 pub mod path;
@@ -95,6 +96,10 @@ pub struct CommitFile {
     /// not "no change". So is a rename or a copy with no patch and 0/0: a
     /// renamed binary that changed reads the same (review of #294).
     pub lines: Option<LineCounts>,
+    /// GitHub's patch of the file in this commit (NEX-258, commit steps).
+    /// `None`: GitHub sent none (a binary, a diff too large), or the list
+    /// was read without patches (`CommitFiles::patches`).
+    pub patch: Option<String>,
 }
 
 /// Lines added and removed, as the host counted them.
@@ -112,6 +117,10 @@ pub struct CommitFiles {
     /// cut the list; what it leaves out is not known.
     pub complete: bool,
     pub fetched_at_ms: i64,
+    /// Each file's patch was kept (NEX-258). `false`: a list stored
+    /// before ngt kept them, or read without them; `patch` then says
+    /// nothing.
+    pub patches: bool,
 }
 
 /// Where an agent stopped reading a PR's commits (`xray pr --after`,
@@ -508,6 +517,7 @@ mod tests {
                 additions: 1,
                 deletions: 0,
             }),
+            patch: None,
         }
     }
 
@@ -542,6 +552,7 @@ mod tests {
                 files: vec![file("z.rs"), file("a.rs")],
                 complete: true,
                 fetched_at_ms: 1,
+                patches: false,
             },
         );
         let tree = Tree::build(&threads, &commits_of, Some(&l), &files, Some(&l.head_oid));

@@ -365,6 +365,22 @@ pub enum Update {
         path: String,
         message: String,
     },
+    /// One commit of a PR as a diff (NEX-258, commit steps), with the PR's
+    /// commits and its place among them.
+    CommitDiff {
+        id: PrId,
+        steps: std::sync::Arc<Vec<crate::xray::commit_diff::Step>>,
+        at: usize,
+        /// The PR's commits as GitHub counts them.
+        total: u64,
+        diff: std::sync::Arc<crate::diff::rows::DiffRows>,
+    },
+    /// The commit (`None`: the first) could not be read: why.
+    CommitDiffFailed {
+        id: PrId,
+        oid: Option<String>,
+        message: String,
+    },
     /// The viewer's Viewed marks on a PR's files (NEX-156): the stored
     /// ones when the diff opens, then a fresh read.
     Viewed {
@@ -570,6 +586,8 @@ impl Update {
             Self::CompareFailed { .. } => "CompareFailed",
             Self::VersionDiff { .. } => "VersionDiff",
             Self::VersionDiffFailed { .. } => "VersionDiffFailed",
+            Self::CommitDiff { .. } => "CommitDiff",
+            Self::CommitDiffFailed { .. } => "CommitDiffFailed",
             Self::VersionColours { .. } => "VersionColours",
             Self::Viewed { .. } => "Viewed",
             Self::ViewedFailed { .. } => "ViewedFailed",
@@ -772,6 +790,10 @@ pub enum Command {
         b: String,
         path: String,
     },
+    /// One commit of a PR as a diff (NEX-258, commit steps; `None`: the
+    /// first that is not a merge). Answered with `CommitDiff` or
+    /// `CommitDiffFailed`.
+    CommitDiff { id: PrId, oid: Option<String> },
     /// Prepare re-running the failed jobs of the run this job belongs to
     /// (NEX-31, ADR 0024): read the run and its jobs. Answered with
     /// `RerunPrepared` or `RerunRefused`.
@@ -1712,6 +1734,14 @@ enum Done<P> {
             crate::xray::version_diff::VersionDiff,
             Option<crate::xray::version_diff::ColourJob>,
         )>,
+    ),
+    /// A commit's diff (NEX-258): the PR, the commit asked for, the cache
+    /// of the account it read.
+    CommitDiffed(
+        PrId,
+        Option<String>,
+        PathBuf,
+        Result<crate::xray::commit_diff::CommitDiff>,
     ),
     /// A version diff's colours (NEX-233), for its PR, heads and path.
     VersionColoured(
@@ -4680,6 +4710,44 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
     }
 
+    /// Send a commit's diff (NEX-258), or why it could not be read. An
+    /// answer for an account no longer on screen is dropped.
+    async fn commit_diffed(
+        &self,
+        id: PrId,
+        oid: Option<String>,
+        cache: PathBuf,
+        result: Result<crate::xray::commit_diff::CommitDiff>,
+    ) -> bool {
+        let ours = cache.as_os_str().is_empty()
+            || self.shown.as_ref().is_some_and(|(c, _)| c.path() == cache);
+        if !ours {
+            return true;
+        }
+        let update = match result {
+            Ok(d) => Update::CommitDiff {
+                id,
+                steps: std::sync::Arc::new(d.steps),
+                at: d.at,
+                total: d.total,
+                diff: std::sync::Arc::new(d.rows),
+            },
+            Err(e) => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "a commit diff failed: {}",
+                    e.log_text()
+                );
+                Update::CommitDiffFailed {
+                    id,
+                    oid,
+                    message: e.to_string(),
+                }
+            }
+        };
+        self.send(update).await
+    }
+
     /// A version diff ended (NEX-233): send it, or why it failed, and
     /// return the job that colours it. A result for an account no longer
     /// on screen is dropped; one whose account never showed (`cache`
@@ -5701,6 +5769,8 @@ pub async fn run<P, C, F>(
     // One version diff at a time; a newer one replaces it, and its
     // colours, found after its rows (NEX-233).
     let mut version_pending: Option<Pending<'_, P>> = None;
+    // The commit diff the user waits for (NEX-258): a newer ask replaces it.
+    let mut commit_pending: Option<Pending<'_, P>> = None;
     let mut version_colour_pending: Option<Pending<'_, P>> = None;
     let mut log_pending: Option<Pending<'_, P>> = None;
     // `:xray path` (NEX-234): one read at a time, and the path it is for.
@@ -6189,6 +6259,29 @@ pub async fn run<P, C, F>(
                     count_pending = count;
                     alive && s.activity(None).await
                 }
+                Some(Command::CommitDiff { id, oid }) => {
+                    let (provider, shown, clock, order) =
+                        (s.provider.clone(), s.shown.clone(), s.clock, s.diff_order);
+                    commit_pending = Some(Box::pin(as_user(async move {
+                        let (cache, result) = match shown {
+                            Some((cache, _)) => {
+                                let r = crate::xray::commit_diff::read(
+                                    provider.as_deref(),
+                                    &cache,
+                                    &id,
+                                    oid.clone(),
+                                    order,
+                                    clock,
+                                )
+                                .await;
+                                (cache.path().to_owned(), r)
+                            }
+                            None => (PathBuf::new(), Err(Error::Internal("no account yet".into()))),
+                        };
+                        Done::CommitDiffed(id, oid, cache, result)
+                    })));
+                    true
+                }
                 Some(Command::VersionDiff { id, a, b, path }) => {
                     version_colour_pending = None;
                     // The user waits for the lines (NEX-154).
@@ -6317,6 +6410,7 @@ pub async fn run<P, C, F>(
                     | Done::Compared(..)
                     | Done::Counted(..)
                     | Done::VersionDiffed(..)
+                    | Done::CommitDiffed(..)
                     | Done::VersionColoured(..)
                     | Done::Coloured(..)
                     | Done::ViewedRead(..)
@@ -6477,6 +6571,13 @@ pub async fn run<P, C, F>(
                         alive
                     }
                     _ => unreachable!("only compares run here"),
+                }
+            },
+            done = async { commit_pending.as_mut().expect("guarded").await }, if commit_pending.is_some() => {
+                commit_pending = None;
+                match done {
+                    Done::CommitDiffed(id, oid, cache, result) => s.commit_diffed(id, oid, cache, result).await,
+                    _ => unreachable!("only commit diffs run here"),
                 }
             },
             done = async { version_pending.as_mut().expect("guarded").await }, if version_pending.is_some() => {

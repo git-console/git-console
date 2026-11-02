@@ -25,8 +25,9 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes steps 54 to 45, as a cache from an older release holds them.
-/// Step 54 (NEX-261): no issue links. Step 53 (NEX-261): no changes since
+/// Undoes steps 55 to 45, as a cache from an older release holds them.
+/// Step 55 (NEX-258): no commit patches. Step 54 (NEX-261): no issue
+/// links. Step 53 (NEX-261): no changes since
 /// my review. Step 52 (NEX-263): no life line. Step 51 (NEX-261): no review request
 /// times. Step 50 (NEX-263): no
 /// check history. Step 49 (NEX-262): no kind for a
@@ -35,7 +36,10 @@ impl Drop for Dir {
 /// commit files with counts always (0 for none), and compared files
 /// without `not_utf8`. Step 45 (NEX-237): `author_is_bot` flags and
 /// `bot` in stored reviews and comments.
-const UNDO_54: &str = "
+const UNDO_55: &str = "
+DROP TRIGGER commit_files_patch_insert;
+ALTER TABLE commit_files DROP COLUMN patch;
+ALTER TABLE commit_file_lists DROP COLUMN patches;
 ALTER TABLE sync_state DROP COLUMN links_error;
 DROP TABLE issue_links;
 ALTER TABLE sync_state DROP COLUMN since_error;
@@ -2991,7 +2995,7 @@ async fn unreached_events_are_mapped_again_after_the_upgrade() {
         .to_owned();
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_54).unwrap();
+    conn.execute_batch(UNDO_55).unwrap();
     conn.execute_batch(&format!(
         "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
            VALUES (7, 'R_7', 'o/r', 0, 1);
@@ -3087,7 +3091,7 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
     wait_until_closed(&path);
     // Undo steps 46 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_54).unwrap();
+    conn.execute_batch(UNDO_55).unwrap();
     conn.execute_batch(
         "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -3337,7 +3341,7 @@ async fn step_45_keeps_who_wrote_each_row() {
     };
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_54).unwrap();
+    conn.execute_batch(UNDO_55).unwrap();
     let flags: Vec<(i64, bool)> = conn
         .prepare("SELECT number, author_is_bot FROM pull_requests ORDER BY number")
         .unwrap()
@@ -9335,10 +9339,12 @@ mod xray {
                         additions: 1,
                         deletions: 0,
                     }),
+                    patch: None,
                 })
                 .collect(),
             complete,
             fetched_at_ms: 9,
+            patches: false,
         }
     }
 
@@ -9350,6 +9356,64 @@ mod xray {
             .await
             .unwrap();
         (dir, cache)
+    }
+
+    /// NEX-258 (commit steps): a list read with patches keeps each file's
+    /// patch, and a later read gets them; a list stored without patches
+    /// has none to give, and a read with patches replaces it even when it
+    /// is whole. The schema refuses a patch in a list without patches.
+    #[tokio::test]
+    async fn commit_patches_are_kept_with_their_list() {
+        let (_dir, cache) = seeded("xray-patches").await;
+        let id = id(1, 1);
+        let oid = oid('a');
+        cache
+            .record_pr_commits(id.clone(), list(&['a'], 1, 5))
+            .await
+            .unwrap();
+        assert!(
+            cache
+                .record_commit_files(1, oid.clone(), files(&["a.rs"], true))
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            cache.commit_patches(1, oid.clone()).await.unwrap(),
+            None,
+            "no patches"
+        );
+        let mut with = files(&["a.rs", "b.png"], true);
+        with.patches = true;
+        with.files[0].patch = Some("@@ -1 +1 @@\n-a\n+b".into());
+        assert!(
+            cache
+                .record_commit_files(1, oid.clone(), with.clone())
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            cache.commit_patches(1, oid.clone()).await.unwrap(),
+            Some(with.clone())
+        );
+        // The tree's read leaves the text out, and says so.
+        let stored = cache.xray(id).await.unwrap();
+        let tree = &stored.files[&oid];
+        assert!(!tree.patches && tree.files[0].patch.is_none());
+        let path = cache.path().to_owned();
+        drop(cache);
+        let conn = Connection::open(path).unwrap();
+        conn.execute("UPDATE commit_file_lists SET patches = 0", [])
+            .unwrap();
+        assert!(
+            conn.execute(
+                "INSERT INTO commit_files (repo_db_id, oid, position, path, status, additions,
+                                           deletions, patch)
+                 VALUES (1, ?1, 9, 'c.rs', 'modified', 1, 0, 'x')",
+                [&oid],
+            )
+            .is_err(),
+            "a patch in a list without patches"
+        );
     }
 
     /// A list round-trips with an unknown file count kept unknown. An
@@ -9529,7 +9593,7 @@ mod xray {
         drop(cache);
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_54).unwrap();
+        conn.execute_batch(UNDO_55).unwrap();
         conn.execute_batch(
             "UPDATE commit_files SET additions = 0, deletions = 0 WHERE path <> 'lib.rs';
              UPDATE commit_files SET status = 'renamed' WHERE path = 'moved.rs';
@@ -9694,7 +9758,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_54).unwrap();
+        conn.execute_batch(UNDO_55).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -9915,7 +9979,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_54).unwrap();
+        conn.execute_batch(UNDO_55).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;

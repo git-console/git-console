@@ -3185,6 +3185,71 @@ fn stored_since(json: &str) -> Result<crate::review::Since> {
     })
 }
 
+/// One commit's files with their patches (NEX-258, commit steps), when
+/// its list was stored with them; `None` otherwise: read it again.
+pub(super) fn commit_patches(
+    conn: &Connection,
+    repo_db_id: u64,
+    oid: &str,
+) -> Result<Option<crate::xray::CommitFiles>> {
+    let repo = to_i64(repo_db_id, "repo ID")?;
+    let list = conn
+        .query_row(
+            "SELECT complete, fetched_at_ms FROM commit_file_lists
+             WHERE repo_db_id = ?1 AND oid = ?2 AND patches = 1",
+            params![repo, oid],
+            |r| Ok((r.get::<_, bool>(0)?, r.get::<_, i64>(1)?)),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read a commit's patches", e))?;
+    let Some((complete, fetched_at_ms)) = list else {
+        return Ok(None);
+    };
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT path, previous_path, status, additions, deletions, patch FROM commit_files
+             WHERE repo_db_id = ?1 AND oid = ?2 ORDER BY position",
+        )
+        .map_err(|e| Error::cache("prepare a commit's patches", e))?;
+    let rows = stmt
+        .query_map(params![repo, oid], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, Option<i64>>(3)?,
+                r.get::<_, Option<i64>>(4)?,
+                r.get::<_, Option<String>>(5)?,
+            ))
+        })
+        .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
+        .map_err(|e| Error::cache("read a commit's patches", e))?;
+    let count = |n: i64, what: &str| u64::try_from(n).map_err(|_| corrupt(what, &n.to_string()));
+    let mut files = Vec::with_capacity(rows.len());
+    for (path, previous_path, status, adds, dels, patch) in rows {
+        let lines = match (adds, dels) {
+            (Some(a), Some(d)) => Some(crate::xray::LineCounts {
+                additions: count(a, "additions")?,
+                deletions: count(d, "deletions")?,
+            }),
+            _ => None,
+        };
+        files.push(crate::xray::CommitFile {
+            path,
+            previous_path,
+            status: crate::diff::FileStatus::parse(&status),
+            lines,
+            patch,
+        });
+    }
+    Ok(Some(crate::xray::CommitFiles {
+        files,
+        complete,
+        fetched_at_ms,
+        patches: true,
+    }))
+}
+
 /// A stored value ngt cannot read. `value` must hold no host text: the
 /// log prints `Internal` messages whole (NEX-212). Name the part, or
 /// give a number.
@@ -4647,7 +4712,7 @@ pub(super) fn xray(conn: &Connection, host: &Host, id: &PrId) -> Result<crate::x
     let mut files: std::collections::BTreeMap<String, CommitFiles> = Default::default();
     let mut lists = tx
         .prepare_cached(
-            "SELECT f.oid, f.complete, f.fetched_at_ms FROM commit_file_lists f
+            "SELECT f.oid, f.complete, f.fetched_at_ms, f.patches FROM commit_file_lists f
              JOIN pr_commit_list_commits c ON c.oid = f.oid AND c.pr_pk = ?1
              WHERE f.repo_db_id = ?2",
         )
@@ -4658,6 +4723,7 @@ pub(super) fn xray(conn: &Connection, host: &Host, id: &PrId) -> Result<crate::x
                 r.get::<_, String>(0)?,
                 r.get::<_, bool>(1)?,
                 r.get::<_, i64>(2)?,
+                r.get::<_, bool>(3)?,
             ))
         })
         .and_then(Iterator::collect::<rusqlite::Result<Vec<_>>>)
@@ -4669,7 +4735,8 @@ pub(super) fn xray(conn: &Connection, host: &Host, id: &PrId) -> Result<crate::x
              WHERE repo_db_id = ?1 AND oid = ?2 ORDER BY position",
         )
         .map_err(|e| Error::cache("prepare commit files", e))?;
-    for (oid, complete, fetched_at_ms) in read {
+    // Without the patches' text: the tree shows counts only (NEX-258).
+    for (oid, complete, fetched_at_ms, _patches) in read {
         let rows = stmt
             .query_map(params![to_i64(id.repo_db_id, "repo ID")?, oid], |r| {
                 Ok((
@@ -4697,6 +4764,7 @@ pub(super) fn xray(conn: &Connection, host: &Host, id: &PrId) -> Result<crate::x
                 previous_path,
                 status: crate::diff::FileStatus::parse(&status),
                 lines,
+                patch: None,
             });
         }
         files.insert(
@@ -4705,6 +4773,8 @@ pub(super) fn xray(conn: &Connection, host: &Host, id: &PrId) -> Result<crate::x
                 files: list,
                 complete,
                 fetched_at_ms,
+                // This read leaves the patches' text out: `commit_patches`.
+                patches: false,
             },
         );
     }

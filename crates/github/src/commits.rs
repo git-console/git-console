@@ -434,8 +434,9 @@ struct RestFile {
     additions: u64,
     deletions: u64,
     previous_filename: Option<String>,
-    /// Only whether GitHub sent a patch: its text is never kept.
-    patch: Option<serde::de::IgnoredAny>,
+    /// GitHub's patch, kept for commit steps (NEX-258); none for a binary
+    /// or a diff too large to show.
+    patch: Option<String>,
 }
 
 /// The files of one commit: every page, up to GitHub's cap. A list that
@@ -477,6 +478,7 @@ pub async fn commit_files(
                 path: f.filename,
                 previous_path: f.previous_filename.filter(|p| !p.is_empty()),
                 status: FileStatus::parse(&f.status),
+                patch: f.patch,
             }
         }));
         if !next {
@@ -498,6 +500,7 @@ pub async fn commit_files(
         files,
         complete,
         fetched_at_ms: started_ms,
+        patches: true,
     })
 }
 

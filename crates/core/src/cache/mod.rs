@@ -888,6 +888,17 @@ impl Cache {
             .await
     }
 
+    /// One commit's files with their patches (NEX-258); `None` when its
+    /// list was not stored with them. See [`read::commit_patches`].
+    pub async fn commit_patches(
+        &self,
+        repo_db_id: u64,
+        oid: String,
+    ) -> Result<Option<crate::xray::CommitFiles>> {
+        self.read(move |conn| read::commit_patches(conn, repo_db_id, &oid))
+            .await
+    }
+
     /// A PR's stored commit list and its commits' files (NEX-33).
     pub async fn xray(&self, id: PrId) -> Result<crate::xray::Stored> {
         let host = self.account.host.clone();

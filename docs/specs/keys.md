@@ -136,6 +136,8 @@ each one.
 | `v` | PR, diff | approve |
 | `w` | diff | wrap or cut long lines |
 | `W` | diff | hide or show changes that only touch whitespace: such hunks fold, such lines are faint (kept per account, NEX-258) |
+| `C` | diff | commit steps: one commit of the PR at a time, from the chosen thread's commit or the first; `C` again or Esc: the whole PR (NEX-258) |
+| `(` `)` | diff, in commit steps | previous, next commit; merges are skipped (NEX-258) |
 | `W` | PR | ready for review, or draft |
 | `x` | PR | close or reopen |
 | `X` | PR | request changes |
