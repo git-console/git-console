@@ -1117,6 +1117,8 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Fixed
+- A diff with a very long line opens about 9 ms sooner: its hunks'
+  seen hashes are made with the rows, off the UI loop (NEX-275).
 - Activity shows only the repos in your world now (NEX-272). A repo
   that left it (no PR in your sections for 14 days) kept showing its
   stored events, while the header's sync state no longer covered it.

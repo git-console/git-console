@@ -129,6 +129,11 @@ pub struct DiffRows {
     pub tree: Vec<TreeRow>,
     /// The order of the files (NEX-258).
     pub order: Order,
+    /// Each hunk's seen-mark hash (NEX-258, `seen::hunk_hash`), by the
+    /// row of its header, in row order; a generated file's hunks have
+    /// none. Hashed here, off the UI loop: a 4 MiB line took 9 ms to hash
+    /// on it (NEX-275).
+    pub hunk_hashes: Vec<(usize, u64)>,
 }
 
 /// Which layouts show a row.
@@ -166,7 +171,17 @@ impl DiffRows {
             rows.tree = flat(&rows.diff.files);
             rows.order = order;
         }
+        rows.hunk_hashes = hunk_hashes(&rows);
         rows
+    }
+
+    /// The seen-mark hash of the hunk whose header is row `row`.
+    pub fn hunk_hash(&self, row: usize) -> Option<u64> {
+        let at = self
+            .hunk_hashes
+            .binary_search_by_key(&row, |(r, _)| *r)
+            .ok()?;
+        Some(self.hunk_hashes[at].1)
     }
 
     /// The diff with each file's rows given (`files`, by file index): what
@@ -244,11 +259,53 @@ impl DiffRows {
             folded,
             tree,
             order: Order::Path,
+            hunk_hashes: Vec::new(),
         }
     }
 
     pub fn files(&self) -> &[FileDiff] {
         &self.diff.files
+    }
+}
+
+/// Each hunk's hash over its file's path and its lines (`seen::hunk_hash`),
+/// by the row of its header. A generated file is folded and not
+/// reviewed: no marks, so no hash.
+fn hunk_hashes(d: &DiffRows) -> Vec<(usize, u64)> {
+    let mut out = Vec::new();
+    for (i, f) in d.diff.files.iter().enumerate() {
+        if d.generated.get(i).copied().unwrap_or(false) {
+            continue;
+        }
+        let start = d.file_rows[i];
+        let end = d.file_rows.get(i + 1).copied().unwrap_or(d.rows.len());
+        let mut r = start;
+        while r < end {
+            if !matches!(d.rows[r], Row::Hunk(_)) {
+                r += 1;
+                continue;
+            }
+            let next = (r + 1..end)
+                .find(|k| matches!(d.rows[*k], Row::Hunk(_)))
+                .unwrap_or(end);
+            let lines = d.rows[r + 1..next].iter().filter_map(|row| match row {
+                Row::Line(l) => Some((sign(l.kind), l.raw.as_str())),
+                _ => None,
+            });
+            out.push((r, crate::seen::hunk_hash(&f.path, lines)));
+            r = next;
+        }
+    }
+    out
+}
+
+/// A line's mark in a patch, for its hash.
+fn sign(k: LineKind) -> char {
+    match k {
+        LineKind::Added => '+',
+        LineKind::Removed => '-',
+        LineKind::Context => ' ',
+        LineKind::NoNewline => '\\',
     }
 }
 
@@ -612,6 +669,27 @@ mod tests {
             .collect();
         assert_eq!(tree, ["0 src/big.rs #0", "0 README.md #1"]);
         assert_eq!(rows(d.diff.files.clone()).order, Order::Path);
+    }
+
+    /// NEX-275: each hunk's seen hash is made with the rows, over its
+    /// file's path and its lines' marks and raw text, as the view made it
+    /// before (stored marks stay valid); a generated file has none.
+    #[test]
+    fn hunks_are_hashed_with_the_rows() {
+        let d = rows(vec![
+            file("a.rs", Some("@@ -1 +1 @@\n-x\n+y\n@@ -9 +9 @@\n z")),
+            file("Cargo.lock", Some("@@ -1 +1 @@\n-a\n+b")),
+        ]);
+        let want = |lines: &[(char, &str)]| crate::seen::hunk_hash("a.rs", lines.iter().copied());
+        assert_eq!(
+            d.hunk_hashes,
+            [
+                (2, want(&[('-', "x"), ('+', "y")])),
+                (5, want(&[(' ', "z")]))
+            ]
+        );
+        assert_eq!(d.hunk_hash(2), Some(want(&[('-', "x"), ('+', "y")])));
+        assert_eq!(d.hunk_hash(3), None, "not a hunk's row");
     }
 
     /// NEX-156: the tree lists folders first, then files, each by name;

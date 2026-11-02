@@ -3413,7 +3413,6 @@ fn hunk_ids(d: &DiffRows) -> Vec<HunkId> {
         if d.generated.get(i).copied().unwrap_or(false) {
             continue;
         }
-        let path = d.files().get(i).map_or("", |f| f.path.as_str());
         let mut r = start;
         while r < end {
             if !matches!(d.rows[r], Row::Hunk(_)) {
@@ -3433,17 +3432,8 @@ fn hunk_ids(d: &DiffRows) -> Vec<HunkId> {
             let last = (r + 1..next)
                 .rev()
                 .find(|k| matches!(d.rows[*k], Row::Line(_)));
-            if let (Some(first), Some(last)) = (first, last) {
-                let sign = |k: LineKind| match k {
-                    LineKind::Added => '+',
-                    LineKind::Removed => '-',
-                    LineKind::Context => ' ',
-                    LineKind::NoNewline => '\\',
-                };
-                let hash = ngt_core::seen::hunk_hash(
-                    path,
-                    lines.iter().map(|l| (sign(l.kind), l.raw.as_str())),
-                );
+            // Hashed when the rows were built, off the UI loop (NEX-275).
+            if let (Some(first), Some(last), Some(hash)) = (first, last, d.hunk_hash(r)) {
                 let changed = lines
                     .iter()
                     .filter(|l| matches!(l.kind, LineKind::Added | LineKind::Removed))

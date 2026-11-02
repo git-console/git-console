@@ -310,3 +310,8 @@ actionable.
   flush, or it waits for the next frame. Input asks for a frame with
   `Events::request_input_frame` (at once); updates and timers with
   `request_frame` (at most 120 a second).
+
+- Work that grows with the diff's text belongs in `DiffRows`, built on a
+  blocking thread, never in `set_diff` (NEX-275). Hashing each hunk for
+  its seen mark on the UI loop took 9 ms of an 11 ms arrival for a
+  4 MiB line, and the speed gate failed on CI runners.
