@@ -10932,6 +10932,7 @@ mod next_view {
             reasons,
             facts_at_ms: None,
             not_seen_since_ms: None,
+            looked: None,
         }
     }
 
@@ -11461,6 +11462,59 @@ mod next_view {
         let _ = commands_of(&mut h);
         h.press(KeyCode::Enter);
         assert_eq!(h.opened_id(), Some(queue()[4].id.clone()));
+    }
+
+    /// NEX-261 (founder 2026-11-02): a PR that waits on my review and
+    /// moved since I opened its diff says so after its gates, in the tone
+    /// of what is new; `i` compares the head I saw with the head now. A
+    /// row I never opened offers no `i`.
+    #[test]
+    fn since_you_looked_is_said_and_compared() {
+        let mut s = shown();
+        s.queue.rows[1].looked = Some(ngt_core::seen::Looked {
+            head: "0ld".into(),
+            at_ms: NOW - 2 * HOUR,
+        });
+        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "next");
+        h.press(KeyCode::Enter);
+        answered(&mut h, s, false, None);
+        let screen = h.screen(200, 50);
+        let line = screen
+            .lines()
+            .find(|l| l.contains("#1204"))
+            .unwrap_or_else(|| panic!("{screen}"));
+        assert!(
+            line.contains("3 commits since your review · changed since you looked"),
+            "{screen}"
+        );
+        assert!(!screen.contains("i since you looked"), "not on this row");
+        let colour = |text: &str| super::colour_of(&h, text);
+        assert_ne!(colour("changed since you"), colour("3 commits since"));
+        // The first row was never opened: `i` does nothing.
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('i'));
+        assert!(commands_of(&mut h).is_empty());
+        h.press(KeyCode::Char('j'));
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("i since you looked"),
+            "offered here\n{screen}"
+        );
+        h.press(KeyCode::Char('i'));
+        let cmds = commands_of(&mut h);
+        assert!(
+            cmds.iter().any(|c| matches!(
+                c,
+                Command::Compare { id, a, b, .. }
+                    if *id == queue()[4].id && a == "0ld" && b == "abc"
+            )),
+            "{cmds:?}"
+        );
+        let screen = h.screen(120, 24);
+        assert!(screen.contains("since you looked 2h ago"), "{screen}");
+        insta::assert_snapshot!("since_you_looked_compare_80x24", h.screen(80, 24));
     }
 
     /// Review of #366: the filter's arrows move by rows, so Down from a

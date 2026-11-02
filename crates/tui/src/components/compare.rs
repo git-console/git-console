@@ -185,6 +185,9 @@ pub struct CompareView {
     /// Rows on screen less one, from the last draw: a page.
     page: Cell<usize>,
     message: Option<Message>,
+    /// The header's range when no versions name it: "since you looked"
+    /// (NEX-261).
+    range: Option<String>,
 }
 
 impl CompareView {
@@ -219,8 +222,29 @@ impl CompareView {
             top: Cell::new(0),
             page: Cell::new(20),
             message: None,
+            range: None,
         };
         v.place_threads();
+        v
+    }
+
+    /// The change from the head of the diff I last opened to the PR's
+    /// head now (NEX-261, `i` in `:next`): no versions read, so no thread
+    /// places; the line diffs say `seen..now`.
+    pub fn since_looked(pr: PrSummary, seen: String, now: String, ago: String) -> Self {
+        let side = |head: String, label: &str, version| Side {
+            head,
+            label: label.to_owned(),
+            version,
+        };
+        let mut v = Self::new(
+            pr,
+            side(seen, "seen", 0),
+            side(now, "now", 1),
+            Threads::default(),
+            None,
+        );
+        v.range = Some(format!("since you looked {ago} ago"));
         v
     }
 
@@ -286,7 +310,10 @@ impl CompareView {
     /// `v3..v5`: the change from one version to the other, as git
     /// writes a range.
     fn range_label(&self) -> String {
-        format!("{}..{}", self.a.label, self.b.label)
+        match &self.range {
+            Some(range) => range.clone(),
+            None => format!("{}..{}", self.a.label, self.b.label),
+        }
     }
 
     /// The versions between: `v4` for the next one, `v4 to v5` for more.

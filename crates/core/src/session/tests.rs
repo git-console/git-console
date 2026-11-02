@@ -4626,6 +4626,127 @@ mod diffs {
         );
     }
 
+    /// NEX-261: the head of each diff the user is shown is kept as
+    /// looked: the stored one, then the fetched one. A failed fetch keeps
+    /// the head that was on screen.
+    #[tokio::test(start_paused = true)]
+    async fn the_diff_shown_is_kept_as_looked() {
+        fresh_clock();
+        let state_dir = Dir::new("looked-state");
+        STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+        let (mut run, state, dir) = open_session("looked-diff").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let old = "1".repeat(40);
+        cache
+            .record_pr_detail(clock(), with_head(&old))
+            .await
+            .unwrap();
+        state.diffs.lock().unwrap().push_back(Ok(diff(&old)));
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        run.until(|u| got(u).is_some()).await;
+        let file = crate::seen::file(&state_dir.0, &owner().account);
+        let looked = || {
+            crate::seen::load(&file)
+                .remove(&pr_id(1).to_string())
+                .and_then(|e| e.looked)
+                .map(|l| l.head)
+        };
+        assert_eq!(looked(), Some(old.clone()));
+        // A push: the stored diff shows first, then the new one.
+        cache
+            .record_pr_detail(clock(), with_head(HEAD))
+            .await
+            .unwrap();
+        state.diffs.lock().unwrap().push_back(Ok(diff(HEAD)));
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        run.until(|u| got(u).is_some_and(|(h, _)| h == HEAD)).await;
+        assert_eq!(looked(), Some(HEAD.to_owned()));
+        // Another push whose fetch fails: the head on screen stays.
+        cache
+            .record_pr_detail(clock(), with_head(&"3".repeat(40)))
+            .await
+            .unwrap();
+        state.diffs.lock().unwrap().push_back(Err(Error::Network {
+            host: "github.com".into(),
+            message: "timed out".into(),
+        }));
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        run.until(|u| matches!(u, Update::DiffFailed { .. })).await;
+        assert_eq!(looked(), Some(HEAD.to_owned()));
+        STATE_DIR.with(|s| *s.borrow_mut() = None);
+    }
+
+    /// Review of #367: a fetch that ends after the user left the diff
+    /// showed nothing, so its head is not kept; one that ends during `O`
+    /// is shown, so it is.
+    #[tokio::test(start_paused = true)]
+    async fn only_a_diff_on_screen_counts_as_looked() {
+        fresh_clock();
+        let state_dir = Dir::new("looked-left-state");
+        STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+        let (mut run, state, dir) = open_session("looked-left").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let old = "1".repeat(40);
+        cache
+            .record_pr_detail(clock(), with_head(HEAD))
+            .await
+            .unwrap();
+        cache
+            .record_pr_diff(pr_id(1), clock(), diff(&old))
+            .await
+            .unwrap();
+        let file = crate::seen::file(&state_dir.0, &owner().account);
+        let looked = || {
+            crate::seen::load(&file)
+                .remove(&pr_id(1).to_string())
+                .and_then(|e| e.looked)
+                .map(|l| l.head)
+        };
+        // Open, see the stored diff, leave while the new head is fetched.
+        let (answer, gate) = oneshot::channel();
+        *state.diff_gate.lock().unwrap() = Some(gate);
+        state.diffs.lock().unwrap().push_back(Ok(diff(HEAD)));
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        run.until(|u| got(u).is_some()).await;
+        // The fetch starts once the shown head is saved.
+        diff_calls_reach(&state, 1, Duration::from_secs(5)).await;
+        assert_eq!(looked(), Some(old.clone()));
+        run.send(Command::DiffLeft(pr_id(1))).await;
+        // Commands run in order: once `:next` answers, the leave is done.
+        run.send(Command::Next { sync: false }).await;
+        run.until(|u| matches!(u, Update::Next { .. })).await;
+        answer.send(()).unwrap();
+        run.until(|u| got(u).is_some_and(|(h, _)| h == HEAD)).await;
+        assert_eq!(looked(), Some(old.clone()), "left before it came");
+
+        // Open again with a new head on its way, and press `O` meanwhile.
+        cache
+            .record_pr_detail(clock(), with_head(&"3".repeat(40)))
+            .await
+            .unwrap();
+        let (answer, gate) = oneshot::channel();
+        *state.diff_gate.lock().unwrap() = Some(gate);
+        state
+            .diffs
+            .lock()
+            .unwrap()
+            .push_back(Ok(diff(&"3".repeat(40))));
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        run.until(|u| got(u).is_some()).await;
+        diff_calls_reach(&state, 2, Duration::from_secs(5)).await;
+        run.send(Command::DiffOrder {
+            id: pr_id(1),
+            order: crate::diff::order::Order::Largest,
+        })
+        .await;
+        run.until(|u| got(u).is_some()).await;
+        answer.send(()).unwrap();
+        run.until(|u| got(u).is_some_and(|(h, _)| h == "3".repeat(40)))
+            .await;
+        assert_eq!(looked(), Some("3".repeat(40)), "shown during `O`");
+        STATE_DIR.with(|s| *s.borrow_mut() = None);
+    }
+
     /// After a push, the stored diff shows as not current, then the new
     /// one comes. A failed fetch says so; the old diff stays stored.
     #[tokio::test(start_paused = true)]
@@ -11001,6 +11122,49 @@ async fn a_snooze_moves_a_pr_apart_until_it_changes() {
         problem.is_some_and(|p| p.starts_with("cannot save the snooze")),
         "the failure shows"
     );
+    STATE_DIR.with(|s| *s.borrow_mut() = None);
+}
+
+/// NEX-261: `:next`'s rows carry the head of the diff last opened, from
+/// the local state; a PR never opened carries none.
+#[tokio::test(start_paused = true)]
+async fn next_rows_carry_the_looked_head() {
+    fresh_clock();
+    let state_dir = Dir::new("next-looked-state");
+    STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+    let (mut run, state, _dir) = open_session("next-looked").await;
+    *state.fallback.lock().unwrap() = Some(Vec::new());
+    state
+        .answers
+        .lock()
+        .unwrap()
+        .push_back(found(vec![pr(1), pr(2)]));
+    let file = crate::seen::file(&state_dir.0, &owner().account);
+    let mut seen = crate::seen::Seen::new();
+    crate::seen::look(&mut seen, &pr_id(1).to_string(), "abc", 7);
+    crate::seen::save(&file, &seen).unwrap();
+    run.send(Command::Next { sync: false }).await;
+    let shown = loop {
+        let Update::Next { shown, syncing, .. } =
+            run.until(|u| matches!(u, Update::Next { .. })).await
+        else {
+            unreachable!()
+        };
+        if !syncing && !shown.queue.rows.is_empty() {
+            break shown;
+        }
+    };
+    let looked = |n: u64| {
+        shown
+            .queue
+            .rows
+            .iter()
+            .find(|r| r.pr.id.number == n)
+            .and_then(|r| r.looked.clone())
+            .map(|l| (l.head, l.at_ms))
+    };
+    assert_eq!(looked(1), Some(("abc".to_owned(), 7)));
+    assert_eq!(looked(2), None);
     STATE_DIR.with(|s| *s.borrow_mut() = None);
 }
 

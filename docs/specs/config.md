@@ -19,9 +19,11 @@ prints the path.
   (`docs/specs/cli.md`). There is no config key for a default order.
   The diff's seen hunks (NEX-258) live in
   `<state dir>/seen/<host>-<user id>.json`: a hash per hunk of the PR's
-  diff as last seen, no host text, the 200 PRs seen last. A file that
+  diff as last seen, no host text, the 200 PRs seen or opened last. A file that
   cannot be read shows every hunk as not seen, and ngt does not write
-  over it.
+  over it. The same file keeps the head commit of each PR's diff when
+  the user last opened it, and when (NEX-261): `:next` says "changed
+  since you looked" and `i` compares the two heads.
 
 ## `[ui]`
 

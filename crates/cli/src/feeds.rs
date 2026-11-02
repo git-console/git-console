@@ -221,7 +221,12 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
         )));
     }
     let inputs = src.cache.next_inputs(ngt_core::session::LIST_LIMIT).await?;
-    let q = ngt_core::next::derive(inputs, src.now_ms);
+    let mut q = ngt_core::next::derive(inputs, src.now_ms);
+    // The heads of the diffs the user opened in the TUI (NEX-261): read,
+    // never changed here.
+    let seen =
+        ngt_core::seen::load_async(ngt_core::seen::file(&src.state_dir, src.cache.account())).await;
+    ngt_core::next::looked_at(q.rows.iter_mut(), &seen);
     let shown = limit.unwrap_or(usize::MAX).min(q.rows.len());
     // The TUI's snoozes (NEX-120): read, never changed here. A file that
     // cannot be read counts as none: every PR shows as awake.

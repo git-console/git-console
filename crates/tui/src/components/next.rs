@@ -153,6 +153,15 @@ const KEYS: &[Entry] = &[
         short: "values",
     },
     crate::keys::COPY,
+    // NEX-261 (founder 2026-11-02): what changed since I opened its diff.
+    Entry {
+        keys: &[Key::char('i')],
+        hint: "i",
+        label: "since you looked",
+        priority: 2,
+        group: Group::Act,
+        short: "since looked",
+    },
 ];
 
 const MOVE: usize = 0;
@@ -167,6 +176,7 @@ const SWITCH: usize = 8;
 const FILTER: usize = 9;
 const CLEAR: usize = 10;
 const FACETS: usize = 11;
+const LOOKED: usize = 13;
 
 /// Older than two missed alert rounds, `:next`'s data is stale.
 const STALE_AFTER_MS: i64 = 2 * ngt_core::alert::EVERY.as_millis() as i64;
@@ -195,6 +205,8 @@ enum Tone {
     Warn,
     /// A force push, as the PR view marks it (NEX-231).
     Notable,
+    /// New since you looked (design.md's `new` role, NEX-261).
+    New,
 }
 
 /// What a row asks of the user (NEX-261, round 3 mockup 2): the queue
@@ -723,8 +735,14 @@ impl NextView {
     /// round 3 mockup 2); the lane already says that it waits on me.
     fn why(row: &NextRow) -> Vec<(String, Tone)> {
         use ngt_core::next::Gate;
+        // The head moved since I opened its diff (NEX-261, founder
+        // 2026-11-02): after the gates, in the tone of what is new.
+        let looked = (row.changed_since_looked() == Some(true))
+            .then(|| ("changed since you looked".to_owned(), Tone::New));
         if row.gates.is_empty() {
-            return vec![(Self::reason_words(&row.reasons), Tone::Lane)];
+            let mut out = vec![(Self::reason_words(&row.reasons), Tone::Lane)];
+            out.extend(looked);
+            return out;
         }
         let mut out: Vec<(String, Tone)> = row
             .gates
@@ -777,6 +795,7 @@ impl NextView {
                 ),
             })
             .collect();
+        out.extend(looked);
         // A gate that says what changed stands for the head's re-review;
         // another reason keeps its words.
         let says_change = row.gates.iter().any(|g| {
@@ -914,6 +933,7 @@ impl NextView {
                 Tone::Lane => why_style,
                 Tone::Warn => t.warn,
                 Tone::Notable => t.notable,
+                Tone::New => t.new,
             };
             why.push(Span::styled(clean(&text), dim(style)));
         }
@@ -1313,6 +1333,9 @@ impl Component for NextView {
         match index {
             SYNC | TABS | SWITCH | FILTER | FACETS => true,
             CLEAR => self.query.is_some(),
+            LOOKED => self
+                .chosen()
+                .is_some_and(|r| r.changed_since_looked() == Some(true)),
             _ => self.chosen().is_some(),
         }
     }
@@ -1446,6 +1469,27 @@ impl Component for NextView {
                 let before = self.chosen().map(|r| r.pr.id.clone());
                 self.query = None;
                 self.refilter(before);
+            }
+            (LOOKED, _) => {
+                let Some(row) = self
+                    .chosen()
+                    .filter(|r| r.changed_since_looked() == Some(true))
+                else {
+                    return Action::Consumed;
+                };
+                let (Some(seen), Some(now)) = (
+                    row.looked.clone(),
+                    row.pr.details.as_ref().and_then(|d| d.head_sha.clone()),
+                ) else {
+                    return Action::Consumed;
+                };
+                let ago = crate::format::age(self.now_ms.get(), seen.at_ms);
+                return Action::Push(Box::new(super::compare::CompareView::since_looked(
+                    row.pr.clone(),
+                    seen.head,
+                    now,
+                    ago,
+                )));
             }
             (BROWSE, _) => {
                 return self.chosen().map_or(Action::Consumed, |r| {

@@ -2001,6 +2001,10 @@ struct Session<P> {
     /// The PR of that diff: a fetch of another diff that ends later reads
     /// no Viewed marks, so it never replaces this one's read.
     diff_pr: Option<PrId>,
+    /// The diff on screen now (NEX-261): set when it opens, cleared when
+    /// the user leaves it. Only its heads count as looked: a fetch that
+    /// ends after the user left showed nothing.
+    diff_shown: Option<PrId>,
     /// The order of the diff's files (`O`, NEX-258): the account's view
     /// choice, read with the others in `send_prefs`.
     diff_order: crate::diff::order::Order,
@@ -3585,6 +3589,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                         );
                     }
                 };
+                let head = rows.diff.head_oid.clone();
                 let u = Update::Diff {
                     id: id.clone(),
                     diff: std::sync::Arc::new(rows),
@@ -3593,6 +3598,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 if !self.send(u).await {
                     return (false, None);
                 }
+                self.save_looked(&id, &head).await;
                 if current {
                     return (true, None);
                 }
@@ -3689,6 +3695,28 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
     }
 
+    /// The user sees the diff of PR `id` at `head` (NEX-261): keep the
+    /// head for "since you looked", off the loop. A save that fails is
+    /// logged; `:next` then compares with the head kept before.
+    async fn save_looked(&self, id: &PrId, head: &str) {
+        let Some(path) = self.seen_file() else {
+            return;
+        };
+        let (key, head, now) = (id.to_string(), head.to_owned(), (self.clock)());
+        let saved = tokio::task::spawn_blocking(move || {
+            // A file that cannot be read stays as it is (logged by `read`).
+            let Some(mut seen) = crate::seen::read(&path) else {
+                return Ok(());
+            };
+            crate::seen::look(&mut seen, &key, &head, now);
+            crate::seen::save(&path, &seen)
+        })
+        .await;
+        if let Ok(Err(e)) = saved {
+            tracing::warn!("cannot save the looked head: {}", e.log_text());
+        }
+    }
+
     /// The snooze file of the account on screen.
     fn snooze_file(&self) -> Option<PathBuf> {
         let (cache, _) = self.shown.as_ref()?;
@@ -3747,7 +3775,15 @@ impl<P: Provider + Send + Sync> Session<P> {
                 .unwrap_or_default(),
             None => Default::default(),
         };
-        let (shown, woken) = crate::next::split(queue, &snoozes);
+        let (mut shown, woken) = crate::next::split(queue, &snoozes);
+        // "Since you looked" (NEX-261): the heads of the diffs opened.
+        if let Some(p) = self.seen_file() {
+            let seen = crate::seen::load_async(p).await;
+            crate::next::looked_at(
+                shown.queue.rows.iter_mut().chain(shown.snoozed.iter_mut()),
+                &seen,
+            );
+        }
         if !woken.is_empty()
             && let Some(p) = path
         {
@@ -3962,11 +3998,16 @@ impl<P: Provider + Send + Sync> Session<P> {
             return self.reorder_diff(id, Some(*current)).await;
         }
         let u = match result {
-            Ok((rows, current)) => Update::Diff {
-                id,
-                diff: std::sync::Arc::new(rows),
-                current,
-            },
+            Ok((rows, current)) => {
+                if self.diff_shown.as_ref() == Some(&id) {
+                    self.save_looked(&id, &rows.diff.head_oid).await;
+                }
+                Update::Diff {
+                    id,
+                    diff: std::sync::Arc::new(rows),
+                    current,
+                }
+            }
             Err(e) => {
                 tracing::warn!(
                     code = e.code().as_str(),
@@ -4006,6 +4047,10 @@ impl<P: Provider + Send + Sync> Session<P> {
                 Err(e) => return self.send(failed(&e)).await,
             },
         };
+        // `O` while a fetch ran sends its head here (review of #367).
+        if self.diff_shown.as_ref() == Some(&id) {
+            self.save_looked(&id, &diff.head_oid).await;
+        }
         match rows_of(diff, self.diff_order).await {
             Ok(rows) => {
                 self.send(Update::Diff {
@@ -5578,6 +5623,7 @@ pub async fn run<P, C, F>(
         detail_user: None,
         diff_turn: 0,
         diff_pr: None,
+        diff_shown: None,
         diff_order: crate::diff::order::Order::Path,
         xray_pr: None,
         compare_shown: None,
@@ -5880,6 +5926,7 @@ pub async fn run<P, C, F>(
                     files_queue.clear();
                     s.xray_pr = None;
                     s.compare_shown = None;
+                    s.diff_shown = None;
                     count_pending = None;
                     s.open_pr = None;
                     s.detail_next_ms = None;
@@ -6072,6 +6119,7 @@ pub async fn run<P, C, F>(
                 Some(Command::OpenDiff(id)) => {
                     s.diff_turn = crate::provider::next_turn();
                     s.diff_pr = Some(id.clone());
+                    s.diff_shown = Some(id.clone());
                     let (alive, fetch) = s.open_diff(id.clone()).await;
                     if fetch.is_some() {
                         // A newer request replaces one still running. The
@@ -6168,6 +6216,9 @@ pub async fn run<P, C, F>(
                     true
                 }
                 Some(Command::DiffLeft(id)) => {
+                    if s.diff_shown.as_ref() == Some(&id) {
+                        s.diff_shown = None;
+                    }
                     colour_queue.retain(|(queued, ..)| *queued != id);
                     ahead_queue.retain(|(queued, _)| *queued != id);
                     true

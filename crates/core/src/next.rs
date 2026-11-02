@@ -235,9 +235,32 @@ pub struct NextRow {
     /// What else the host says about a PR that waits on my review
     /// (`Gate::of`); empty for my own PRs.
     pub gates: Vec<Gate>,
+    /// The head of the PR's diff when the user last opened it (NEX-261),
+    /// from the local state (`looked_at`). `None`: never opened, or not
+    /// kept.
+    pub looked: Option<crate::seen::Looked>,
 }
 
 impl NextRow {
+    /// The PR waits on my review and its head moved since I last opened
+    /// its diff (NEX-261, founder 2026-11-02). My own PRs never say so:
+    /// I moved them. `None`: not known (never opened, or the head is not
+    /// known).
+    pub fn changed_since_looked(&self) -> Option<bool> {
+        if !matches!(self.group(), 1 | 2) {
+            return None;
+        }
+        let head = self.pr.details.as_ref()?.head_sha.as_deref()?;
+        let looked = self.looked.as_ref()?;
+        if looked.head == head {
+            return Some(false);
+        }
+        // Opened after the cache last read the PR: the diff's own fetch
+        // can hold a newer head than the row (review of #367). Not known
+        // until a read after it, never "changed" by mistake.
+        (looked.at_ms < self.pr.fetched_at_ms).then_some(true)
+    }
+
     pub fn group(&self) -> u8 {
         self.reasons
             .iter()
@@ -378,6 +401,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
                 reasons: vec![reason],
                 facts_at_ms: None,
                 not_seen_since_ms: None,
+                looked: None,
                 gates: Vec::new(),
             });
             rows.len() - 1
@@ -733,6 +757,15 @@ pub fn split(mut queue: NextQueue, snoozes: &snooze::Snoozes) -> (Shown, Vec<Str
     (Shown { queue, snoozed }, woken)
 }
 
+/// Each row's looked head from the seen file (NEX-261).
+pub fn looked_at<'a>(rows: impl IntoIterator<Item = &'a mut NextRow>, seen: &crate::seen::Seen) {
+    for row in rows {
+        row.looked = seen
+            .get(&row.pr.id.to_string())
+            .and_then(|e| e.looked.clone());
+    }
+}
+
 /// When my review was asked (NEX-261, founder 2026-11-01: WAITING ON YOU
 /// shows how long it waited), from the PR's open requests and its newest
 /// request events. A request to me counts first. Else, with `teams` (the
@@ -843,6 +876,45 @@ mod tests {
         }
     }
 
+    /// NEX-261 (founder 2026-11-02): a PR that waits on my review says
+    /// when its head moved since I opened its diff; never my own PR, and
+    /// nothing when the diff was never opened or the head is not known.
+    /// The rows take their heads from the seen file.
+    #[test]
+    fn changed_since_looked_is_for_others_prs_with_known_heads() {
+        let mut q = queue(vec![pr(1, "bbb", None), pr(2, "ccc", None)], true);
+        // The rows were read after the looks.
+        for r in &mut q.rows {
+            r.pr.fetched_at_ms = 10;
+        }
+        let mut seen = crate::seen::Seen::new();
+        crate::seen::look(&mut seen, &q.rows[0].pr.id.to_string(), "aaa", 5);
+        crate::seen::look(&mut seen, &q.rows[1].pr.id.to_string(), "ccc", 5);
+        looked_at(q.rows.iter_mut(), &seen);
+        assert_eq!(q.rows[0].changed_since_looked(), Some(true));
+        assert_eq!(q.rows[1].changed_since_looked(), Some(false));
+        let mut mine = q.rows[0].clone();
+        mine.reasons = vec![Reason::CiFailedOnMine];
+        assert_eq!(mine.changed_since_looked(), None, "my own PR");
+        let mut unknown = q.rows[0].clone();
+        unknown.pr.details.as_mut().unwrap().head_sha = None;
+        assert_eq!(unknown.changed_since_looked(), None, "head not known");
+        let mut never = q.rows[0].clone();
+        never.looked = None;
+        assert_eq!(never.changed_since_looked(), None, "never opened");
+        // Opened after the row's last read: the diff may hold a newer head
+        // than the row, so a difference says nothing yet.
+        let mut fresher = q.rows[0].clone();
+        fresher.looked.as_mut().unwrap().at_ms = fresher.pr.fetched_at_ms + 1;
+        assert_eq!(
+            fresher.changed_since_looked(),
+            None,
+            "row older than the look"
+        );
+        fresher.looked.as_mut().unwrap().head = "bbb".into();
+        assert_eq!(fresher.changed_since_looked(), Some(false));
+    }
+
     fn sync(complete: bool) -> Option<SyncStatus> {
         Some(SyncStatus {
             last_attempt_at_ms: 1,
@@ -871,6 +943,7 @@ mod tests {
                     reasons: vec![Reason::ReviewRequested],
                     facts_at_ms: None,
                     not_seen_since_ms: None,
+                    looked: None,
                 })
                 .collect(),
             unknown: Unknown::default(),

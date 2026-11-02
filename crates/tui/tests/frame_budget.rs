@@ -2464,6 +2464,7 @@ fn a_keystroke_in_a_full_next_view_repaints_within_budget() {
             // the last sync: the longest tag (NEX-140).
             facts_at_ms: Some(0),
             not_seen_since_ms: Some(0),
+            looked: None,
         })
         .collect();
     let shown = std::sync::Arc::new(Shown {

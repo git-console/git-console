@@ -2169,6 +2169,7 @@ mod tests {
                 reasons,
                 facts_at_ms: None,
                 not_seen_since_ms: None,
+                looked: None,
             }
         };
         let rows = vec![

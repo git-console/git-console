@@ -141,6 +141,7 @@ each one.
 | `y` | doctor | copy the report |
 | `z` | diff | show or fold generated files |
 | `z` `Z` | `:next` | snooze or wake; the other tab |
+| `i` | `:next` | since you looked: the files changed from the head of the diff you last opened to the head now (NEX-261) |
 | `/` | list, activity, landed, `:next`, `:ci` | filter; on an applied filter, `/` edits it and Esc puts it back, a second Esc clears it (NEX-271) |
 | `/` | search | change the search |
 | Tab, `1`-`9` | list, `:next` | section, tab |

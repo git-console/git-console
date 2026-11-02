@@ -16,6 +16,11 @@ tool copies the matching section into the GitHub release notes.
   since your review", or "your approval dismissed by a push". ngt reads
   it after a sync, 1 point per 25 PRs, and shows it only for the PR's
   current head.
+- `:next` says "changed since you looked" when a PR that waits on your
+  review has a new head since you last opened its diff (NEX-261). `i`
+  shows the files that changed between the two heads. ngt keeps the
+  head locally, next to the seen hunks. `ngt next --json` has it in a
+  new `changed_since_looked` field.
 - `:next` shows other open PRs that close the same issue as a row
   (NEX-261): a line under the row, `≃ 3 open PRs link issue #4402 · 1
   by bots`. Enter on it lists them with their CI, review, author and

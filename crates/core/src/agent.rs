@@ -880,6 +880,7 @@ pub fn next_row(
         mergeable: mergeable_record(crate::merge::mergeable(pr, None)),
         size: size_record(pr.details.as_ref()),
         areas: areas_record(pr.details.as_ref()),
+        changed_since_looked: row.changed_since_looked(),
         duplicates: duplicates_record(pr.details.as_ref()),
         trust: duplicates_trust(pr, vis),
     })))
@@ -3565,6 +3566,7 @@ mod golden {
                 ],
                 facts_at_ms: Some(5),
                 not_seen_since_ms: Some(4),
+                looked: None,
             }],
             unknown: Unknown {
                 merge_not_read: 1,

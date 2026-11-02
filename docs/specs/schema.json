@@ -3610,6 +3610,13 @@
               "description": "As in `pr show` (NEX-237).",
               "type": "string"
             },
+            "changed_since_looked": {
+              "description": "The PR waits on my review and its head moved since I last opened\nits diff in the TUI (NEX-261). `null`: never opened (or not kept),\nthe head is not known, or my own PR.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "draft": {
               "type": "boolean"
             },
@@ -3723,6 +3730,7 @@
             "mergeable",
             "size",
             "areas",
+            "changed_since_looked",
             "duplicates",
             "trust"
           ],

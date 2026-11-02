@@ -1012,6 +1012,52 @@ mod agent {
         assert_eq!(std::fs::read(&file).unwrap(), before, "reads are inert");
     }
 
+    /// NEX-261: `next` says whether a PR that waits on my review moved
+    /// since I opened its diff in the TUI, from the seen file, which it
+    /// never changes.
+    #[test]
+    fn next_says_what_changed_since_i_looked() {
+        let sb = Sandbox::new("agent-next-looked");
+        fixture::write(&sb.root.join("cache"), &sb.root.join("state"), 3);
+        let owner = fixture::owner();
+        let cache = ngt_core::cache::Cache::open(&sb.root.join("cache"), &owner).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let inputs = rt.block_on(cache.next_inputs(1000)).unwrap();
+        // The fixture's PR 0 has no details, so no head.
+        let prs: Vec<_> = inputs
+            .review_requested
+            .into_iter()
+            .filter(|p| p.details.as_ref().is_some_and(|d| d.head_sha.is_some()))
+            .collect();
+        assert_eq!(prs.len(), 2);
+        drop(cache);
+        let head = |p: &ngt_core::cache::PrSummary| {
+            p.details
+                .as_ref()
+                .and_then(|d| d.head_sha.clone())
+                .expect("a head")
+        };
+        let mut seen = ngt_core::seen::Seen::new();
+        ngt_core::seen::look(&mut seen, &prs[0].id.to_string(), &head(&prs[0]), 0);
+        ngt_core::seen::look(&mut seen, &prs[1].id.to_string(), "0ld", 0);
+        let file = ngt_core::seen::file(&sb.root.join("state"), &owner.account);
+        ngt_core::seen::save(&file, &seen).unwrap();
+        let before = std::fs::read(&file).unwrap();
+
+        let rows = records(&sb.run(&["next", "--ndjson"], &[]));
+        let changed = |id: &ngt_proto::PrId| {
+            rows.iter()
+                .find(|r| r["id"] == id.to_string())
+                .map(|r| r["changed_since_looked"].clone())
+        };
+        assert_eq!(changed(&prs[0].id), Some(serde_json::json!(false)));
+        assert_eq!(changed(&prs[1].id), Some(serde_json::json!(true)));
+        assert_eq!(std::fs::read(&file).unwrap(), before, "reads are inert");
+    }
+
     /// `landed` is a snapshot: its shape without data, and no cursor.
     #[test]
     fn landed_is_a_snapshot() {

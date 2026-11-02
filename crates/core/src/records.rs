@@ -689,6 +689,10 @@ pub struct NextPr {
     pub size: OrUnknown<Size>,
     /// Where the PR changes, from its file list for the head (NEX-173).
     pub areas: OrUnknown<Areas>,
+    /// The PR waits on my review and its head moved since I last opened
+    /// its diff in the TUI (NEX-261). `null`: never opened (or not kept),
+    /// the head is not known, or my own PR.
+    pub changed_since_looked: Option<bool>,
     /// Each issue the PR closes that other open PRs close too (NEX-261),
     /// in GitHub's order; `[]`: none. `unknown`: not read since the PR's
     /// last update.

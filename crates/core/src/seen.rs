@@ -2,6 +2,10 @@
 //! local state in the state directory, one file per account, never sent
 //! to the host. A hunk is known by a hash of its file and its lines, so a
 //! hunk that changes is new again, and one that only moves stays seen.
+//!
+//! Each PR also keeps the head of the diff the user last opened (NEX-261,
+//! founder 2026-11-02: "since you looked"): `:next` says when the PR's
+//! head moved since, and `i` compares the two heads.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -17,11 +21,22 @@ pub const PRS_KEPT: usize = 200;
 /// Seen hunks kept per PR, at most: a diff shows at most this many.
 pub const HUNKS_KEPT: usize = 20_000;
 
-/// One PR's seen hunks and when they last grew.
+/// One PR's seen hunks and when they last grew, and the head of the
+/// diff the user last opened.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
     pub at_ms: i64,
     pub hunks: BTreeSet<u64>,
+    /// Absent in files written before NEX-261.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub looked: Option<Looked>,
+}
+
+/// The head of a PR's diff when the user opened it (NEX-261).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Looked {
+    pub head: String,
+    pub at_ms: i64,
 }
 
 /// Every PR's seen hunks, by the PR's ID (`PrId`'s text).
@@ -41,6 +56,13 @@ pub fn file(state_dir: &Path, account: &AccountId) -> PathBuf {
 /// other way round.
 pub fn load(path: &Path) -> Seen {
     read(path).unwrap_or_default()
+}
+
+/// [`load`] off the async loop, for a caller that may not block.
+pub async fn load_async(path: PathBuf) -> Seen {
+    tokio::task::spawn_blocking(move || load(&path))
+        .await
+        .unwrap_or_default()
 }
 
 /// The seen hunks, or `None` when the file is there but cannot be read
@@ -71,8 +93,8 @@ pub fn save(path: &Path, seen: &Seen) -> Result<()> {
 /// replaced is gone with it), at `now_ms`; keep at most `HUNKS_KEPT` per
 /// PR and `PRS_KEPT` PRs, the ones seen last. None seen removes the PR.
 pub fn put(seen: &mut Seen, pr: &str, hunks: &[u64], now_ms: i64) {
-    if hunks.is_empty() {
-        seen.remove(pr);
+    let looked = seen.remove(pr).and_then(|e| e.looked);
+    if hunks.is_empty() && looked.is_none() {
         return;
     }
     seen.insert(
@@ -80,8 +102,26 @@ pub fn put(seen: &mut Seen, pr: &str, hunks: &[u64], now_ms: i64) {
         Entry {
             at_ms: now_ms,
             hunks: hunks.iter().copied().take(HUNKS_KEPT).collect(),
+            looked,
         },
     );
+    keep_newest(seen);
+}
+
+/// The user opened PR `pr`'s diff at `head`, at `now_ms` (NEX-261). Its
+/// seen hunks stay.
+pub fn look(seen: &mut Seen, pr: &str, head: &str, now_ms: i64) {
+    let entry = seen.entry(pr.to_owned()).or_default();
+    entry.at_ms = now_ms;
+    entry.looked = Some(Looked {
+        head: head.to_owned(),
+        at_ms: now_ms,
+    });
+    keep_newest(seen);
+}
+
+/// At most `PRS_KEPT` PRs: the ones seen or opened last.
+fn keep_newest(seen: &mut Seen) {
     while seen.len() > PRS_KEPT {
         let Some(oldest) = seen
             .iter()
@@ -155,5 +195,28 @@ mod tests {
         assert_eq!(s["pr1"].hunks, [2, 3].into());
         put(&mut s, "pr1", &[], 1000);
         assert!(!s.contains_key("pr1"));
+    }
+
+    /// NEX-261: opening a diff keeps its head with the seen hunks; a put
+    /// of no hunks keeps the head, and the newest head wins. A file from
+    /// before NEX-261 reads with no head.
+    #[test]
+    fn a_looked_head_stays_with_the_hunks() {
+        let mut s = Seen::new();
+        put(&mut s, "pr", &[1], 1);
+        look(&mut s, "pr", "aaa", 2);
+        assert_eq!(s["pr"].hunks, [1].into());
+        put(&mut s, "pr", &[], 3);
+        let looked = s["pr"].looked.clone().expect("kept");
+        assert_eq!((looked.head.as_str(), looked.at_ms), ("aaa", 2));
+        look(&mut s, "pr", "bbb", 4);
+        assert_eq!(
+            s["pr"].looked.as_ref().map(|l| l.head.as_str()),
+            Some("bbb")
+        );
+        let old: Seen = serde_json::from_str(r#"{"pr":{"at_ms":1,"hunks":[5]}}"#).unwrap();
+        assert_eq!(old["pr"].looked, None);
+        let text = serde_json::to_string(&s).unwrap();
+        assert_eq!(serde_json::from_str::<Seen>(&text).unwrap(), s);
     }
 }

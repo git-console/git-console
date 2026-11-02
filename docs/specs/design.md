@@ -31,7 +31,7 @@ contract where the two differ; the table says where.
 | `round2.html` | 4 Preview pane | NEX-254 | built; below 120x30 `p` is not offered, so no hint says why |
 | `round2.html` | 5 Diff: files, seen marks, overview rail | NEX-258 | heads, the overview rail, seen marks (`U`) and the file order (`O`) built; the files pane planned |
 | `round3.html` | 1 Built-in themes, dark and light | NEX-256 | built: the palettes, `[ui] theme`, `[ui] transparent` and the `:theme` picker. The founder chose from `themes.html` (real frames in each palette; switches for theme, variant, background, contrast and the picker's place) |
-| `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | built: lanes, column heads, CI and review glyphs, who, waits, the gates (workflows wait, approved by bots only, dismissed reviews, re-review asked, commits and force pushes since your review), duplicates (`≃`, not `≈`: East Asian Ambiguous; Enter lists the PRs, as `o` already opens the browser); "since you looked" planned |
+| `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | built: lanes, column heads, CI and review glyphs, who, waits, the gates (workflows wait, approved by bots only, dismissed reviews, re-review asked, commits and force pushes since your review), duplicates (`≃`, not `≈`: East Asian Ambiguous; Enter lists the PRs, as `o` already opens the browser), "since you looked" (`i`) |
 | `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write and the wait label; the badge pulse, count marks and the OS motion setting are NEX-268 |
 | `round3.html` | 4 Calm data views | NEX-262 (landed per hour: built), NEX-263 (the others) | built: people and bots apart under the PR view's Review line, the activity heatmap, CI bars against a 30-day median, the PR life line |
 | `themes.html` | Themes and the `:theme` picker | NEX-256 | built: palettes and picker A (docked); its variant and background rows name the config keys instead of `tab` and `b` keys |
@@ -348,6 +348,17 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   ref, `[this PR]` and `[draft]` tags before the title, who wrote it
   (a bot `(name)` faint and italic) and its age. Enter opens the PR;
   the popup opens again on the PR chosen last.
+  A row that waits on my review and whose head moved since I last
+  opened its diff says `changed since you looked` after its gates and
+  before its other reasons, in the `new` tone (founder 2026-11-02).
+  Only a diff on screen counts: its stored head, then its fetched one,
+  also during `O`; a fetch that ends after I left counts not. A row
+  read before I opened the diff says nothing until its next read: the
+  diff can hold a newer head than the row. My own PRs never say it.
+  `i` (ACT, offered only on such a row) opens the versions compare from
+  the head seen to the head now, titled `since you looked 2h ago`; its
+  line diffs say `seen..now`. No versions are read for it, so it places
+  no threads.
 - The PR view's Review line (NEX-263, part 1, founder 2026-11-01): GitHub's
   decision, then under it each reviewer's latest opinion as a glyph
   (`✓` approved in good, `✗` changes requested in alert), people and
