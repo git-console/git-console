@@ -299,6 +299,9 @@ pub struct PrDetailRecord {
     pub stack_layers: Option<crate::stack::Layers>,
     /// The conversation's last comments (NEX-161). `None`: not asked.
     pub conversation: Option<Conversation>,
+    /// When the PR ended and its first reviews, for its life line
+    /// (NEX-263). `None`: not asked.
+    pub life: Option<crate::life::Life>,
 }
 
 /// The messages of a PR's commits: the first 100, and how many it has.
@@ -876,19 +879,27 @@ pub(super) fn record_pr_detail(
         .to_string()
     });
     let conversation = d.conversation.as_ref().map(conversation_json);
+    let life = d.life.as_ref().map(|l| {
+        serde_json::json!({
+            "merged": l.merged_at_ms, "closed": l.closed_at_ms, "total": l.reviews_total,
+            "reviews": l.reviews.iter().map(review_json).collect::<Vec<_>>(),
+        })
+        .to_string()
+    });
     tx.execute(
         "INSERT INTO pr_detail_state (pr_pk, fetched_at_ms, checks_total, threads_total,
                                       requested_total, requested_json, reviews_json, head_oid,
                                       merge_known, merge_oid, checks_at_ms, events_known,
                                       merge_json, pr_updated_at_ms, stack_json, opinions_json,
-                                      conversation_json)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?2, 1, ?11, ?12, ?13, ?14, ?15)
+                                      conversation_json, life_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?2, 1, ?11, ?12, ?13, ?14, ?15, ?16)
          ON CONFLICT (pr_pk) DO UPDATE SET
            fetched_at_ms = excluded.fetched_at_ms,
            pr_updated_at_ms = excluded.pr_updated_at_ms,
            stack_json = excluded.stack_json,
            opinions_json = excluded.opinions_json,
            conversation_json = excluded.conversation_json,
+           life_json = excluded.life_json,
            checks_total = CASE WHEN ?10 THEN checks_total ELSE excluded.checks_total END,
            checks_at_ms = CASE WHEN ?10 THEN coalesce(checks_at_ms, fetched_at_ms)
                                ELSE excluded.checks_at_ms END,
@@ -917,6 +928,7 @@ pub(super) fn record_pr_detail(
             d.stack_layers.as_ref().map(layers_json),
             opinions,
             conversation,
+            life,
         ],
     )
     .map_err(|e| Error::cache("record detail state", e))?;

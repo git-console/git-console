@@ -129,7 +129,10 @@ fn cases() -> Vec<Case> {
         // NEX-237: a Copilot approval alone (a bot), a deleted author
         // (GitHub's `ghost` user), and an app's PR (Dependabot).
         Case {
-            fixtures: &["pr_detail_kyverno_18298_bot_approval.json"],
+            fixtures: &[
+                "pr_detail_kyverno_18298_bot_approval.json",
+                "pr_detail_kyverno_18298_life.json",
+            ],
             replay: by_number("kyverno", "kyverno", 18298),
         },
         Case {

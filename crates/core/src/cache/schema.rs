@@ -1493,6 +1493,18 @@ ALTER TABLE pull_requests ADD COLUMN asked_at_ms INTEGER
 -- did not.
 ALTER TABLE sync_state ADD COLUMN asks_error TEXT;
 "#,
+    // Step 52 (NEX-263, founder 2026-11-01): the PR's life line. When it
+    // merged and closed, and its first reviews (`reviews`: as
+    // `reviews_json` holds them; `total`: the host's count), from the
+    // detail read. NULL: a snapshot from before this step, not known.
+    r#"
+ALTER TABLE pr_detail_state ADD COLUMN life_json TEXT
+  CHECK (life_json IS NULL
+         OR (json_valid(life_json) AND json_type(life_json) = 'object'
+             AND json_type(life_json, '$.reviews') = 'array'
+             AND json_type(life_json, '$.total') = 'integer'
+             AND json_extract(life_json, '$.total') >= json_array_length(life_json, '$.reviews')));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

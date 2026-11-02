@@ -407,6 +407,10 @@ CREATE INDEX check_history_end ON check_history (completed_at_ms);
 ALTER TABLE pull_requests ADD COLUMN asked_updated_ms INTEGER;  -- rule 51: the update read for
 ALTER TABLE pull_requests ADD COLUMN asked_read_ms INTEGER;     -- when; NULL with the one above
 ALTER TABLE pull_requests ADD COLUMN asked_at_ms INTEGER;       -- my request; NULL: not known
+ALTER TABLE pr_detail_state ADD COLUMN life_json TEXT  -- rule 52; NULL: not read yet
+  CHECK (life_json IS NULL OR (json_valid(life_json) AND json_type(life_json) = 'object'
+    AND json_type(life_json, '$.reviews') = 'array' AND json_type(life_json, '$.total') = 'integer'
+    AND json_extract(life_json, '$.total') >= json_array_length(life_json, '$.reviews')));
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -1375,6 +1379,21 @@ only when the stored field of its own direction is 0.
       the sync, as after the other reads; another failure does not. A
       batch GitHub stops for asking too much is read in halves; one PR
       that still does stays due.
+52. A PR's life (schema step 52, NEX-263 part 4; founder 2026-11-02:
+    the life line under the PR view's facts, bots' reviews too).
+    - The detail read asks `mergedAt`, `closedAt` and the PR's first 50
+      reviews, oldest first, with their total (`reviews(first: 50)`;
+      the other review reads hold the newest 100 or each reviewer's
+      latest, so they cannot give the first one). `pr_detail_state.life_json` holds
+      them: `{ "merged", "closed", "total", "reviews": [...] }`, each
+      review as in `reviews_json`. The schema rejects a total under the
+      reviews held.
+    - `life::events` (core) makes the line: opened, the first review
+      that is not pending, the latest change request and approval only
+      when every review was read (`total` at most 50), the head
+      commit's date, and the merge or close. A time before the PR
+      opened counts as when it opened. NULL (a detail stored before
+      step 52) is "not read yet" until the next detail read.
 50. Check history (schema step 50, NEX-263; founder 2026-11-01).
     - Each PR detail write stores its finished check runs: a run with a
       conclusion, a start and an end no earlier than its start, for a

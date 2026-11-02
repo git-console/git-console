@@ -1,0 +1,34 @@
+---
+source: crates/tui/tests/render.rs
+expression: "diff_view::painted(&h, 80, 24)"
+---
+ ngt                                                             STALE · 1m ago
+ccccc...........................................................yyyyyyyyyyyyyyy
+ Fix token refresh race in session middleware
+ org/api-gateway#4812 · open · by mkoenig · head abc
+ Size   ? not known (not read for this head yet)
+ Areas  ? not known (files not read for this head yet)
+
+ Merge  ? not known: not read for this head yet
+ Base   ? not known (not read for this head yet)
+ Shared ? not known (files not read for this head yet)
+ Review ◦ review required (as of 2m ago)
+ CI     ✗ failing (as of 2m ago)
+........r
+ Updated 12m ago · opened 5d ago · 3 comments · data from 2m ago
+ Life   ◦───◉──────────────────────────────────────────✗↻
+............c..........................................rc
+        ◉ first review after 9h (bot)  ✗ changes requested 1h  ↻ last commit 2m
+........c..............................r.......................c
+ ──────────────────────────────────────────────────────────────────────────────
+ Description
+ Adds a mutex around the refresh.
+
+ Checks 1 failing, 1 running, 1 not known, 1 passing, 1 skipped · as of 1m ago
+   ✗ test (linux) (CI) failing 2m ago
+...r
+   ◉ test (macos) (CI) running, started 2m ago
+...c
+   ? deploy-preview (CI) not known (COMPLETED/SOMETHING_NEW) 1m ago
+ Reviews lena-s changes requested 1h ago · requested: org/platform
+ j/k scroll · : command · r sync · d diff · esc back · q quit · ? all keys

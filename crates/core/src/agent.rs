@@ -3905,6 +3905,7 @@ mod golden {
                 merge_oid: None,
                 stack_layers: None,
                 conversation: None,
+                life: None,
             });
             let commit = |c: char, files: Option<u64>| Commit {
                 oid: c.to_string().repeat(40),

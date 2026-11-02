@@ -1075,6 +1075,8 @@ impl PrDetailView {
             ),
             t.muted,
         ));
+        // NEX-263 (founder 2026-11-02): the PR's life, under its facts.
+        lines.extend(self.life_lines(ctx, cols));
         let rule = Line::styled(
             format!(" {}", t.icons.rule.repeat(cols.saturating_sub(2))),
             t.muted,
@@ -1221,6 +1223,108 @@ impl PrDetailView {
             Some(_) => Span::raw(words),
         };
         Some(Line::from(vec![Span::styled(" Stack  ", t.faint), words]))
+    }
+
+    /// The PR's life on a time scale (NEX-263, round 3 mockup): a track
+    /// from when it opened to when it ended or now, a mark per event, and
+    /// the events in words under it. Not read yet: says so.
+    fn life_lines(&self, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
+        use ngt_core::life::Mark;
+        let t = ctx.theme;
+        let label = Span::styled(" Life   ", t.faint);
+        let Some(life) = self.detail.as_ref().and_then(|d| d.life.as_ref()) else {
+            return vec![Line::from(vec![
+                label,
+                Span::styled(t.icons.unknown, t.muted),
+                Span::styled(" not read yet", t.muted),
+            ])];
+        };
+        let p = &self.pr;
+        let head_at = p.details.as_ref().and_then(|d| d.head_at_ms);
+        let (events, until) =
+            ngt_core::life::events(p.created_at_ms, p.state, head_at, life, ctx.now_ms);
+        let cells = cols.saturating_sub(10).clamp(8, 48);
+        let at = ngt_core::life::places(&events, p.created_at_ms, until, cells);
+        let glyph = |m: Mark| match m {
+            Mark::Opened => (t.icons.expected, t.muted),
+            Mark::FirstReview { .. } => (t.icons.pending, t.accent),
+            Mark::ChangesRequested { .. } => (t.icons.bad, t.alert),
+            Mark::Approved { .. } => (t.icons.approved, t.good),
+            Mark::LastCommit => (t.icons.changed, t.pending),
+            Mark::Merged => (t.icons.ok, t.good),
+            Mark::Closed => (t.icons.bad, t.muted),
+        };
+        let mut track = vec![label];
+        let mut x = 0;
+        for (e, &place) in events.iter().zip(&at) {
+            if place > x {
+                track.push(Span::styled(t.icons.rule.repeat(place - x), t.faint));
+            }
+            let (g, style) = glyph(e.mark);
+            track.push(Span::styled(g, style));
+            x = place + 1;
+        }
+        let bot = |b: bool| if b { " (bot)" } else { "" };
+        // A wait in its largest unit, as ages are; under a minute in seconds.
+        let wait = |ms: i64| match ms {
+            ms if ms < 60_000 => crate::format::duration(ms),
+            ms => crate::format::age(ms, 0),
+        };
+        // An open PR's events by age: what a reviewer acts on. An ended
+        // PR's ages are all about the same: its events say how long after
+        // it opened.
+        let ended = events
+            .last()
+            .is_some_and(|e| matches!(e.mark, Mark::Merged | Mark::Closed));
+        let age = |at: i64| match ended {
+            true => format!("after {}", wait(at - p.created_at_ms)),
+            false => crate::format::age(ctx.now_ms, at),
+        };
+        // Each word starts with its mark: the words are the line's legend.
+        // The Updated line says when it opened.
+        let mut words: Vec<Span<'static>> = Vec::new();
+        for e in &events {
+            let text = match e.mark {
+                Mark::Opened => continue,
+                Mark::FirstReview { bot: b } => format!(
+                    "first review after {}{}",
+                    wait(e.at_ms - p.created_at_ms),
+                    bot(b)
+                ),
+                Mark::ChangesRequested { bot: b } => {
+                    format!("changes requested {}{}", age(e.at_ms), bot(b))
+                }
+                Mark::Approved { bot: b } => format!("approved {}{}", age(e.at_ms), bot(b)),
+                Mark::LastCommit => format!("last commit {}", age(e.at_ms)),
+                Mark::Merged => format!("merged {}", age(e.at_ms)),
+                Mark::Closed => format!("closed {}", age(e.at_ms)),
+            };
+            if !words.is_empty() {
+                words.push(Span::raw("  "));
+            }
+            let (g, style) = glyph(e.mark);
+            words.push(Span::styled(g, style));
+            words.push(Span::styled(format!(" {text}"), t.muted));
+        }
+        let reviewed = events
+            .iter()
+            .any(|e| matches!(e.mark, Mark::FirstReview { .. }));
+        if !reviewed && life.reviews_total == 0 {
+            if !words.is_empty() {
+                words.push(Span::raw("  "));
+            }
+            words.push(Span::styled("no review yet", t.muted));
+        }
+        let mut out = vec![Line::from(track)];
+        out.extend(
+            wrap_line(&Line::from(words), cols.saturating_sub(9).max(10))
+                .into_iter()
+                .map(|mut l| {
+                    l.spans.insert(0, Span::raw("        "));
+                    l
+                }),
+        );
+        out
     }
 
     /// Lines added and removed, and files changed, for the head (NEX-160).

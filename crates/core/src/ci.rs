@@ -398,6 +398,7 @@ mod board_tests {
             merge_oid: None,
             stack_layers: None,
             conversation: None,
+            life: None,
         }
     }
 

@@ -4132,6 +4132,7 @@ mod tests {
                 since_review: None,
                 landing: None,
                 detail: Some(Detail {
+                    life: None,
                     stack_layers: None,
                     fetched_at_ms: 1,
                     pr_updated_at_ms: None,

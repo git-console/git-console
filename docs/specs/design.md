@@ -33,7 +33,7 @@ contract where the two differ; the table says where.
 | `round3.html` | 1 Built-in themes, dark and light | NEX-256 | built: the palettes, `[ui] theme`, `[ui] transparent` and the `:theme` picker. The founder chose from `themes.html` (real frames in each palette; switches for theme, variant, background, contrast and the picker's place) |
 | `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | part 1 built: lanes, column heads, CI and review glyphs, who; the gates that need new host facts, "since you looked", ageing and duplicates planned |
 | `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write and the wait label; the badge pulse, count marks and the OS motion setting are NEX-268 |
-| `round3.html` | 4 Calm data views | NEX-262 (landed per hour: built), NEX-263 (the others) | built: people and bots apart under the PR view's Review line, the activity heatmap, CI bars against a 30-day median; the PR life line planned |
+| `round3.html` | 4 Calm data views | NEX-262 (landed per hour: built), NEX-263 (the others) | built: people and bots apart under the PR view's Review line, the activity heatmap, CI bars against a 30-day median, the PR life line |
 | `themes.html` | Themes and the `:theme` picker | NEX-256 | built: palettes and picker A (docked); its variant and background rows name the config keys instead of `tab` and `b` keys |
 | `landed.html` | Landed at 120x35 | NEX-262, NEX-255 | built: strip, hourly bar, red line, tabs, rows, `n`/`N`, change marks |
 
@@ -314,6 +314,25 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   `+N`, and the counts in words for screen readers and no colour. No
   such line when no one gave an opinion, or when the kinds are not
   known: a guess would split them wrong.
+- The PR view's life line (NEX-263, part 4, round 3 mockup 4; founder
+  2026-11-02: under the facts, bots' reviews too). It is under the
+  Updated line: `Life`, then a faint track from when the PR opened to
+  when it merged or closed, or to now. A mark sits at each event's
+  place in time, at least one cell after the one before: `◦` opened
+  (muted), `◉` the first review (accent), `✗` the latest change request
+  (alert), `☑` the latest approval (good: one review, not GitHub's
+  decision), `↻` the last commit (pending), `✓` merged (good), `✗`
+  closed (muted). The track is at most 48 cells. The line under it
+  says the events in words, each after its mark, so the words are the
+  legend: `◉ first review after 9h (bot)  ✗ changes requested 1h  ↻
+  last commit 2m`. An open PR's events say their age, which a reviewer
+  acts on. An ended PR's ages would all be about the same, so its
+  events say how long after it opened: `☑ approved after 1h  ✓ merged
+  after 1h`. A bot's review says `(bot)`. Only stored facts are
+  drawn: a review with no time is left out, and when GitHub holds more
+  than the 50 reviews read, the latest change request and approval are
+  not drawn. With no review at all it says `no review yet`. A detail
+  read before ngt read these facts says `? not read yet`.
 - The diff's seen marks (NEX-258, part 3, round 2 mockup 5; founder
   2026-11-01: `U`): local only, never sent to GitHub. A hunk is seen once
   its lines have been on screen from its first to its last without a gap,

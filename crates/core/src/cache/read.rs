@@ -408,6 +408,9 @@ pub struct PrDetailView {
     /// The conversation's last comments (NEX-161). `None`: not asked (a
     /// snapshot from before NEX-161), which is not "no comments".
     pub conversation: Option<super::write::Conversation>,
+    /// The PR's life line facts (NEX-263). `None`: not asked (a snapshot
+    /// from before NEX-263).
+    pub life: Option<crate::life::Life>,
 }
 
 const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_login,
@@ -2602,12 +2605,13 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
         (fetched_at_ms, checks_total, threads_total, requested_total),
         (requested, reviews, head_sha, merge_known, merge_oid, checks_at_ms),
         (events_known, merge_json, pr_updated_at_ms, stack_json, opinions_json, conversation_json),
+        life_json,
     )) = conn
         .query_row(
             "SELECT fetched_at_ms, checks_total, threads_total, requested_total,
                     requested_json, reviews_json, head_oid, merge_known, merge_oid,
                     coalesce(checks_at_ms, fetched_at_ms), events_known, merge_json,
-                    pr_updated_at_ms, stack_json, opinions_json, conversation_json
+                    pr_updated_at_ms, stack_json, opinions_json, conversation_json, life_json
              FROM pr_detail_state WHERE pr_pk = ?1",
             [pk],
             |r| {
@@ -2634,6 +2638,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
                         r.get::<_, Option<String>>(14)?,
                         r.get::<_, Option<String>>(15)?,
                     ),
+                    r.get::<_, Option<String>>(16)?,
                 ))
             },
         )
@@ -2665,6 +2670,22 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
         })
         .transpose()?;
     let conversation = conversation_json.map(|j| conversation(&j)).transpose()?;
+    let life = life_json
+        .map(|j| {
+            let bad = |what: &str| corrupt("life line", what);
+            let v: serde_json::Value = serde_json::from_str(&j).map_err(|_| bad("JSON"))?;
+            let list = v["reviews"]
+                .as_array()
+                .cloned()
+                .ok_or_else(|| bad("reviews"))?;
+            Ok::<_, Error>(crate::life::Life {
+                merged_at_ms: v["merged"].as_i64(),
+                closed_at_ms: v["closed"].as_i64(),
+                reviews: review_records(list)?,
+                reviews_total: v["total"].as_u64().ok_or_else(|| bad("total"))?,
+            })
+        })
+        .transpose()?;
 
     let mut stmt = conn
         .prepare(
@@ -2820,6 +2841,7 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
         merge_oid: merge_known.then_some(merge_oid),
         stack_layers: stack_json.map(|j| layers(&j)).transpose()?,
         conversation,
+        life,
     }))
 }
 

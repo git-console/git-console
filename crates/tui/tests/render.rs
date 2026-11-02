@@ -981,6 +981,27 @@ fn with_detail(fetched_ago: i64) -> PrView {
             checks_at_ms: NOW - fetched_ago,
             opinions: None,
             conversation: None,
+            // A bot's comment 9 hours in, then lena-s asks for changes.
+            life: Some(ngt_core::life::Life {
+                reviews: vec![
+                    ReviewRecord {
+                        author_login: Some("coderabbitai".into()),
+                        author_kind: ngt_proto::AuthorKind::Bot,
+                        state: "COMMENTED".into(),
+                        submitted_at_ms: Some(NOW - 5 * DAY + 9 * HOUR),
+                        body: None,
+                    },
+                    ReviewRecord {
+                        author_login: Some("lena-s".into()),
+                        author_kind: ngt_proto::AuthorKind::User,
+                        state: "CHANGES_REQUESTED".into(),
+                        submitted_at_ms: Some(NOW - HOUR),
+                        body: None,
+                    },
+                ],
+                reviews_total: 2,
+                ..Default::default()
+            }),
         }),
         files: None,
         overlap: None,
@@ -1040,7 +1061,11 @@ mod merged_pr {
     fn merged(commits: Vec<LandedRow>, merge: Option<Option<String>>) -> PrView {
         let mut v = with_detail(MIN);
         v.summary.state = PrState::Merged;
-        v.detail.as_mut().unwrap().merge_oid = merge;
+        let d = v.detail.as_mut().unwrap();
+        d.merge_oid = merge;
+        if let Some(life) = d.life.as_mut() {
+            life.merged_at_ms = Some(NOW - MIN);
+        }
         v.landing = Some(PrLanding {
             commits,
             branch: Some("trunk".into()),
@@ -1240,6 +1265,102 @@ fn checks_of_an_older_head_say_so() {
             .screen(200, 50)
             .contains("these checks are for")
     );
+}
+
+/// NEX-263: the PR's life under its facts. A mark per stored event, in
+/// time order; the words start with the same marks.
+mod life_line {
+    use super::*;
+
+    fn row<'a>(screen: &'a str, starts: &str) -> &'a str {
+        screen
+            .lines()
+            .find(|l| l.trim_start_matches('"').starts_with(starts))
+            .unwrap_or_else(|| panic!("no `{starts}` row\n{screen}"))
+    }
+
+    fn marks(row: &str) -> String {
+        row.chars().filter(|c| "◦◉✗↻☑✓".contains(*c)).collect()
+    }
+
+    #[test]
+    fn marks_and_words_follow_the_stored_events() {
+        let screen = opened_with(with_detail(MIN)).screen(80, 24);
+        let life = row(&screen, " Life");
+        assert_eq!(marks(life), "◦◉✗↻", "{screen}");
+        let words = row(&screen, "        ◉");
+        assert!(
+            words.contains(
+                "◉ first review after 9h (bot)  ✗ changes requested 1h  ↻ last commit 2m"
+            ),
+            "{screen}"
+        );
+    }
+
+    /// More reviews than the read holds: the latest change request is not
+    /// known, so it is not marked. A merge ends the line, and its words
+    /// count from when the PR opened.
+    #[test]
+    fn what_is_not_known_is_not_drawn() {
+        let mut v = merged_pr_view();
+        v.detail
+            .as_mut()
+            .unwrap()
+            .life
+            .as_mut()
+            .unwrap()
+            .reviews_total = 51;
+        let screen = opened_with(v).screen(80, 24);
+        assert_eq!(marks(row(&screen, " Life")), "◦◉↻✓", "{screen}");
+        let words = row(&screen, "        ◉");
+        assert!(!words.contains("changes requested"), "{screen}");
+        // An ended PR's ages would all be about the same: its words say
+        // how long after it opened.
+        assert!(
+            words.contains("↻ last commit after 4d  ✓ merged after"),
+            "{screen}"
+        );
+    }
+
+    #[test]
+    fn a_detail_read_before_the_life_says_so() {
+        let mut v = with_detail(MIN);
+        v.detail.as_mut().unwrap().life = None;
+        let screen = opened_with(v).screen(80, 24);
+        assert!(row(&screen, " Life").contains("? not read yet"), "{screen}");
+    }
+
+    #[test]
+    fn no_review_is_said() {
+        let mut v = with_detail(MIN);
+        v.detail.as_mut().unwrap().life = Some(ngt_core::life::Life::default());
+        let screen = opened_with(v).screen(80, 24);
+        assert!(
+            screen.contains("↻ last commit 2m  no review yet"),
+            "{screen}"
+        );
+    }
+
+    fn merged_pr_view() -> PrView {
+        let mut v = with_detail(MIN);
+        v.summary.state = PrState::Merged;
+        v.detail
+            .as_mut()
+            .unwrap()
+            .life
+            .as_mut()
+            .unwrap()
+            .merged_at_ms = Some(NOW - MIN);
+        v
+    }
+
+    #[test]
+    fn painted() {
+        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
+        insta::assert_snapshot!(diff_view::painted(&h, 80, 24));
+    }
 }
 
 #[test]

@@ -132,6 +132,10 @@ struct Extra {
     stack: Option<GqlStack>,
     /// NEX-161. Without `nodes`: not asked (an answer shape from before).
     comments: Option<ConversationPage>,
+    /// NEX-263: the life line. Missing: not asked (a shape from before).
+    merged_at: Option<String>,
+    closed_at: Option<String>,
+    review_history: Option<Page<GqlReview>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -656,10 +660,25 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, check
         .transpose()
         .map_err(bad)?
         .flatten();
+    // The life line (NEX-263): its first reviews and when it ended. A time
+    // ngt cannot read fails the read, as the other times do.
+    let time = |t: Option<String>, what: &str| {
+        t.map(|t| parse_ms(&t).ok_or_else(|| bad(what))).transpose()
+    };
+    let life = match extra.review_history {
+        None => None,
+        Some(history) => Some(ngt_core::life::Life {
+            merged_at_ms: time(extra.merged_at, "merge time")?,
+            closed_at_ms: time(extra.closed_at, "close time")?,
+            reviews_total: history.total_count,
+            reviews: history.nodes.into_iter().flatten().map(review).collect(),
+        }),
+    };
     let record = PrDetailRecord {
         pr,
         stack_layers,
         conversation,
+        life,
         merge_oid,
         checks: std::mem::take(&mut read.checks),
         checks_total: read.total,
@@ -1863,6 +1882,33 @@ mod conversation_tests {
                 .flat_map(|t| &t.comments)
                 .all(|c| c.minimized.is_some())
         );
+    }
+
+    /// NEX-263: a real answer (kyverno/kyverno#18298, 2026-11-02, open):
+    /// its first reviews oldest first with their kinds and times, the
+    /// host's count, and no end yet. An answer from before has no life.
+    #[test]
+    fn the_life_line_facts_are_read() {
+        let d = record(include_str!(
+            "../tests/fixtures/pr_detail_kyverno_18298_life.json"
+        ));
+        let life = d.life.expect("asked");
+        assert_eq!((life.merged_at_ms, life.closed_at_ms), (None, None));
+        assert_eq!(life.reviews_total, 2);
+        let got: Vec<(&str, ngt_proto::AuthorKind, bool)> = life
+            .reviews
+            .iter()
+            .map(|r| (r.state.as_str(), r.author_kind, r.submitted_at_ms.is_some()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("APPROVED", ngt_proto::AuthorKind::Bot, true),
+                ("CHANGES_REQUESTED", ngt_proto::AuthorKind::Bot, true),
+            ]
+        );
+        let old = record(include_str!("../tests/fixtures/pr_detail_cli_14474.json"));
+        assert_eq!(old.life, None, "not asked");
     }
 
     /// An answer shape from before NEX-161: not asked, not "none".

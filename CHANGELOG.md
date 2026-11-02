@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The PR view shows the PR's life under its facts (NEX-263): a time
+  line from when it opened to its merge, close or now, with a mark for
+  the first review, the latest change request and approval, and the
+  last commit. The words under it say when; a bot's review says so.
 - `:next` knows the teams you are in, so a review asked of two teams
   gets its wait time too (NEX-273). On the founder's account every open
   review request has one now.

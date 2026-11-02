@@ -25,15 +25,17 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes steps 51 to 45, as a cache from an older release holds them.
-/// Step 51 (NEX-261): no review request times. Step 50 (NEX-263): no
+/// Undoes steps 52 to 45, as a cache from an older release holds them.
+/// Step 52 (NEX-263): no life line. Step 51 (NEX-261): no review request
+/// times. Step 50 (NEX-263): no
 /// check history. Step 49 (NEX-262): no kind for a
 /// landed PR's author. Step 48 (NEX-234): merged PRs with their files, and path facts. Step
 /// 47 (NEX-247): no counts of the PR's own change. Step 46 (NEX-244):
 /// commit files with counts always (0 for none), and compared files
 /// without `not_utf8`. Step 45 (NEX-237): `author_is_bot` flags and
 /// `bot` in stored reviews and comments.
-const UNDO_51: &str = "
+const UNDO_52: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN life_json;
 ALTER TABLE sync_state DROP COLUMN asks_error;
 ALTER TABLE pull_requests DROP COLUMN asked_at_ms;
 ALTER TABLE pull_requests DROP COLUMN asked_read_ms;
@@ -2163,6 +2165,7 @@ fn detail(checks: Vec<CheckRecord>, threads: Vec<ThreadRecord>) -> PrDetailRecor
         threads,
         opinions: None,
         conversation: None,
+        life: None,
     }
 }
 
@@ -2981,7 +2984,7 @@ async fn unreached_events_are_mapped_again_after_the_upgrade() {
         .to_owned();
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_51).unwrap();
+    conn.execute_batch(UNDO_52).unwrap();
     conn.execute_batch(&format!(
         "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
            VALUES (7, 'R_7', 'o/r', 0, 1);
@@ -3077,7 +3080,7 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
     wait_until_closed(&path);
     // Undo steps 46 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_51).unwrap();
+    conn.execute_batch(UNDO_52).unwrap();
     conn.execute_batch(
         "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -3327,7 +3330,7 @@ async fn step_45_keeps_who_wrote_each_row() {
     };
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_51).unwrap();
+    conn.execute_batch(UNDO_52).unwrap();
     let flags: Vec<(i64, bool)> = conn
         .prepare("SELECT number, author_is_bot FROM pull_requests ORDER BY number")
         .unwrap()
@@ -4897,6 +4900,46 @@ async fn marking_another_hosts_pr_is_an_error() {
     other.host = Host::parse("ghe.example.com").unwrap();
     assert!(cache.mark_opened(other, 100).await.is_err());
     assert!(cache.mark_opened(id(1, 1), 100).await.is_ok());
+}
+
+/// NEX-263: the life line facts are stored with the detail and read back
+/// as they were; a detail read without them reads as not asked.
+#[tokio::test]
+async fn the_life_line_facts_round_trip() {
+    let dir = Dir::new("life-round-trip");
+    let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut d = detail(vec![], vec![]);
+    let life = crate::life::Life {
+        merged_at_ms: Some(90),
+        closed_at_ms: Some(90),
+        reviews: vec![ReviewRecord {
+            author_login: Some("lena-s".into()),
+            author_kind: ngt_proto::AuthorKind::Bot,
+            state: "APPROVED".into(),
+            submitted_at_ms: Some(40),
+            body: None,
+        }],
+        reviews_total: 3,
+    };
+    d.life = Some(life.clone());
+    c.record_pr_detail(200, d).await.unwrap();
+    let life_of = |c: &Cache| {
+        let c = c.clone();
+        async move {
+            c.get_pr(id(1, 1))
+                .await
+                .unwrap()
+                .unwrap()
+                .detail
+                .unwrap()
+                .life
+        }
+    };
+    assert_eq!(life_of(&c).await, Some(life));
+    c.record_pr_detail(300, detail(vec![], vec![]))
+        .await
+        .unwrap();
+    assert_eq!(life_of(&c).await, None, "not asked: not known");
 }
 
 /// NEX-261: when my review was asked, read after a sync of the section.
@@ -9263,7 +9306,7 @@ mod xray {
         drop(cache);
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_51).unwrap();
+        conn.execute_batch(UNDO_52).unwrap();
         conn.execute_batch(
             "UPDATE commit_files SET additions = 0, deletions = 0 WHERE path <> 'lib.rs';
              UPDATE commit_files SET status = 'renamed' WHERE path = 'moved.rs';
@@ -9428,7 +9471,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_51).unwrap();
+        conn.execute_batch(UNDO_52).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -9649,7 +9692,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_51).unwrap();
+        conn.execute_batch(UNDO_52).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;

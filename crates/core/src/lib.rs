@@ -27,6 +27,7 @@ pub mod filter;
 pub mod grammar;
 pub mod history;
 pub mod landed;
+pub mod life;
 pub mod markdown;
 pub mod merge;
 pub mod next;

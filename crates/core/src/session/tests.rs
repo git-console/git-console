@@ -2566,6 +2566,7 @@ fn detail_of(number: u64, conclusion: &str) -> PrDetailRecord {
         commits: None,
         opinions: None,
         conversation: None,
+        life: None,
     }
 }
 

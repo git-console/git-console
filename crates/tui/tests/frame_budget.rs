@@ -1903,6 +1903,7 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
         since_review: None,
         landing: None,
         detail: Some(PrDetailView {
+            life: None,
             stack_layers: None,
             fetched_at_ms: 1,
             pr_updated_at_ms: None,
@@ -2116,6 +2117,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
         })
         .collect();
     let detail = PrDetailView {
+        life: None,
         stack_layers: None,
         fetched_at_ms: 1,
         pr_updated_at_ms: None,
@@ -2317,6 +2319,7 @@ fn job_log_budget(text: String) {
             since_review: None,
             landing: None,
             detail: Some(ngt_core::cache::PrDetailView {
+                life: None,
                 stack_layers: None,
                 fetched_at_ms: 1,
                 pr_updated_at_ms: None,
@@ -2982,6 +2985,7 @@ fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::s
         overlap: None,
     };
     let mut detail = ngt_core::cache::PrDetailView {
+        life: None,
         stack_layers: None,
         pr_updated_at_ms: None,
         fetched_at_ms: queue::NOW,
@@ -3285,6 +3289,7 @@ fn the_preview_of_a_long_pr_repaints_within_budget() {
         doc: doc.clone(),
         node_id: format!("PR_{n}"),
         detail: Some(PrDetailView {
+            life: None,
             stack_layers: None,
             pr_updated_at_ms: None,
             fetched_at_ms: queue::NOW,

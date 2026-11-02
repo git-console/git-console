@@ -3,6 +3,12 @@
 # Its stack is in `stack_layers.graphql` (NEX-193).
 fragment Detail on PullRequest {
   id number title body isDraft state createdAt updatedAt
+  # The PR's life line (NEX-263): when it ended, and its first reviews.
+  mergedAt closedAt
+  reviewHistory: reviews(first: 50) {
+    totalCount
+    nodes { author { login __typename } state submittedAt }
+  }
   author { login __typename }
   repository { databaseId id nameWithOwner isPrivate }
   labels(first: 100) { nodes { name color } }
