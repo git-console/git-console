@@ -1614,6 +1614,73 @@ pub(super) fn record_asks(
     Ok(())
 }
 
+/// Store what changed since my latest review of some PRs (NEX-261), each
+/// with the `updated_at_ms` it was read for, in one transaction. A read
+/// that started before the stored one changes nothing, unless the stored
+/// one is from after a backward clock step. A PR the cache does not hold
+/// is skipped.
+pub(super) fn record_since(
+    conn: &mut Connection,
+    started: i64,
+    reads: &[(crate::provider::SinceMyReview, i64)],
+) -> Result<()> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    for (r, updated_ms) in reads {
+        execute_cached(
+            &tx,
+            "INSERT INTO review_since (pr_pk, updated_ms, read_ms, head_oid, review_oid,
+                                       review_at_ms, review_state, commits, forced, forced_more,
+                                       dismissed_from, dismissed_by_push)
+             SELECT pk, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12
+             FROM pull_requests WHERE node_id = ?1
+             ON CONFLICT (pr_pk) DO UPDATE SET
+               updated_ms = excluded.updated_ms, read_ms = excluded.read_ms,
+               head_oid = excluded.head_oid, review_oid = excluded.review_oid,
+               review_at_ms = excluded.review_at_ms, review_state = excluded.review_state,
+               commits = excluded.commits, forced = excluded.forced,
+               forced_more = excluded.forced_more, dismissed_from = excluded.dismissed_from,
+               dismissed_by_push = excluded.dismissed_by_push
+             WHERE review_since.read_ms <= excluded.read_ms
+                OR review_since.read_ms > excluded.read_ms + ?13",
+            params![
+                r.node_id,
+                updated_ms,
+                started,
+                r.head_oid,
+                r.review_oid,
+                r.review_at_ms,
+                r.review_state,
+                r.commits.map(|n| i64::try_from(n).unwrap_or(i64::MAX)),
+                i64::try_from(r.forced).unwrap_or(i64::MAX),
+                r.forced_more,
+                r.dismissed_from,
+                r.dismissed_by_push,
+                CLOCK_STEP_MS
+            ],
+        )
+        .map_err(|e| Error::cache("store changes since my review", e))?;
+    }
+    tx.commit().map_err(|e| Error::cache("commit write", e))?;
+    Ok(())
+}
+
+/// Why the last read of the section's changes since my review failed
+/// (NEX-261); `None`: it did not.
+pub(super) fn record_since_error(
+    conn: &Connection,
+    section_key: &str,
+    error: Option<&str>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE sync_state SET since_error = ?2 WHERE scope = ?1",
+        params![section_scope(section_key), error],
+    )
+    .map_err(|e| Error::cache("store the since-review error", e))?;
+    Ok(())
+}
+
 type DetailParams<'a> = (
     Option<&'static str>,
     Option<&'static str>,

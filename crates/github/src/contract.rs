@@ -30,6 +30,10 @@ struct Case {
 /// Fixtures the weekly job cannot replay, and why.
 const SKIPPED: &[(&str, &str)] = &[
     (
+        "since_my_reviews_five_prs.json",
+        "the viewer's own reviews of private PRs, IDs and oids cut (NEX-261)",
+    ),
+    (
         "my_teams_cut.json",
         "the viewer's own teams, names cut (NEX-273); another token has other teams",
     ),

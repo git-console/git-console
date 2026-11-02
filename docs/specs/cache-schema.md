@@ -411,6 +411,17 @@ ALTER TABLE pr_detail_state ADD COLUMN life_json TEXT  -- rule 52; NULL: not rea
   CHECK (life_json IS NULL OR (json_valid(life_json) AND json_type(life_json) = 'object'
     AND json_type(life_json, '$.reviews') = 'array' AND json_type(life_json, '$.total') = 'integer'
     AND json_extract(life_json, '$.total') >= json_array_length(life_json, '$.reviews')));
+CREATE TABLE review_since (              -- rule 53: what changed since my latest review
+  pr_pk INTEGER PRIMARY KEY REFERENCES pull_requests ON DELETE CASCADE,
+  updated_ms INTEGER NOT NULL, read_ms INTEGER NOT NULL,   -- the update read for; when
+  head_oid TEXT NOT NULL, review_oid TEXT NOT NULL,        -- the pair read for
+  review_at_ms INTEGER NOT NULL, review_state TEXT NOT NULL,  -- verbatim; DISMISSED once dismissed
+  commits INTEGER,                        -- after the reviewed one; NULL: not among the last 100
+  forced INTEGER NOT NULL, forced_more INTEGER NOT NULL,   -- force pushes after my review
+  dismissed_from TEXT, dismissed_by_push INTEGER,          -- from the dismissal event; NULL: not read
+  CHECK (review_state = 'DISMISSED' OR (dismissed_from IS NULL AND dismissed_by_push IS NULL)),
+  CHECK (head_oid <> review_oid OR (commits IS 0 AND forced = 0))) STRICT;
+ALTER TABLE sync_state ADD COLUMN since_error TEXT;  -- rule 53: why the last read failed
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -1379,6 +1390,35 @@ only when the stored field of its own direction is 0.
       the sync, as after the other reads; another failure does not. A
       batch GitHub stops for asking too much is read in halves; one PR
       that still does stays due.
+53. What changed since my latest review (schema step 53, NEX-261;
+    founder 2026-11-02: commits and force pushes since, and dismissals).
+    - After a sync of the review-requested or the reviewed-by-me search,
+      its open rows whose head is not the commit of my latest review are
+      read when due: never read, or read for another head, review or
+      update, or read after now (a backward clock step). Most recently
+      updated first, 25 per query (1 point), at most 60 a sync.
+    - The query asks `viewerLatestReview` (a pending review is none: the
+      PR is left out), the last 100 commits, the newest 50 force pushes
+      and the newest 10 dismissals. `commits`: the commits after the
+      reviewed one, when it is among the 100; NULL when not (a force
+      push rewrote it: on the founder's account, 8 of 8 such PRs had
+      one since). `forced`: force pushes after my review; `forced_more`:
+      GitHub holds older ones and all 50 read are after it. A head that
+      is the reviewed commit stores 0 and 0.
+    - `dismissed_from`, `dismissed_by_push`: from the dismissal event of
+      my latest review, matched by the review's ID (`previousReviewState`;
+      a `pullRequestCommit` says a push dismissed it). NULL when that
+      event was not among the 10 read.
+    - A row shows the read only while its head, my review's commit and
+      its `updated_at_ms` are the stored ones: a new push or a new
+      activity shows nothing until the next read, never an old count.
+      An older read never replaces a newer one; each chunk is one
+      transaction.
+    - A failed read keeps what is stored and logs; `sync_state.since_error`
+      keeps why until a read works, and `:next` says it ("changes since
+      your reviews not read: …"). A rate limit or a refused token stops
+      the sync. A batch GitHub stops for asking too much is read in
+      halves.
 52. A PR's life (schema step 52, NEX-263 part 4; founder 2026-11-02:
     the life line under the PR view's facts, bots' reviews too).
     - The detail read asks `mergedAt`, `closedAt` and the PR's first 50

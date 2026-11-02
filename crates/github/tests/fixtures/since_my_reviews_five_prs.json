@@ -1,0 +1,261 @@
+{
+  "data": {
+    "nodes": [
+      {
+        "__typename": "PullRequest",
+        "id": "PR_fake01",
+        "headRefOid": "00000000000000000000000000000000a11ce000",
+        "viewerLatestReview": {
+          "id": "PRR_fake02",
+          "submittedAt": "2026-11-02T13:42:00Z",
+          "state": "APPROVED",
+          "commit": {
+            "oid": "00000000000000000000000000000000a11ce000"
+          }
+        },
+        "commits": {
+          "nodes": [
+            {
+              "commit": {
+                "oid": "00000000000000000000000000000000a11ce000"
+              }
+            }
+          ]
+        },
+        "forced": {
+          "pageInfo": {
+            "hasPreviousPage": false
+          },
+          "nodes": []
+        },
+        "dismissed": {
+          "nodes": []
+        }
+      },
+      {
+        "__typename": "PullRequest",
+        "id": "PR_fake03",
+        "headRefOid": "00000000000000000000000000000000a11ce001",
+        "viewerLatestReview": {
+          "id": "PRR_fake04",
+          "submittedAt": "2026-10-30T19:30:47Z",
+          "state": "APPROVED",
+          "commit": {
+            "oid": "00000000000000000000000000000000a11ce002"
+          }
+        },
+        "commits": {
+          "nodes": [
+            {
+              "commit": {
+                "oid": "00000000000000000000000000000000a11ce003"
+              }
+            },
+            {
+              "commit": {
+                "oid": "00000000000000000000000000000000a11ce002"
+              }
+            },
+            {
+              "commit": {
+                "oid": "00000000000000000000000000000000a11ce001"
+              }
+            }
+          ]
+        },
+        "forced": {
+          "pageInfo": {
+            "hasPreviousPage": false
+          },
+          "nodes": []
+        },
+        "dismissed": {
+          "nodes": []
+        }
+      },
+      {
+        "__typename": "PullRequest",
+        "id": "PR_fake05",
+        "headRefOid": "00000000000000000000000000000000a11ce004",
+        "viewerLatestReview": {
+          "id": "PRR_fake06",
+          "submittedAt": "2026-10-29T15:51:32Z",
+          "state": "COMMENTED",
+          "commit": {
+            "oid": "00000000000000000000000000000000a11ce005"
+          }
+        },
+        "commits": {
+          "nodes": [
+            {
+              "commit": {
+                "oid": "00000000000000000000000000000000a11ce006"
+              }
+            },
+            {
+              "commit": {
+                "oid": "00000000000000000000000000000000a11ce007"
+              }
+            },
+            {
+              "commit": {
+                "oid": "00000000000000000000000000000000a11ce008"
+              }
+            },
+            {
+              "commit": {
+                "oid": "00000000000000000000000000000000a11ce009"
+              }
+            },
+            {
+              "commit": {
+                "oid": "00000000000000000000000000000000a11ce00a"
+              }
+            },
+            {
+              "commit": {
+                "oid": "00000000000000000000000000000000a11ce00b"
+              }
+            },
+            {
+              "commit": {
+                "oid": "00000000000000000000000000000000a11ce00c"
+              }
+            },
+            {
+              "commit": {
+                "oid": "00000000000000000000000000000000a11ce00d"
+              }
+            },
+            {
+              "commit": {
+                "oid": "00000000000000000000000000000000a11ce00e"
+              }
+            },
+            {
+              "commit": {
+                "oid": "00000000000000000000000000000000a11ce004"
+              }
+            }
+          ]
+        },
+        "forced": {
+          "pageInfo": {
+            "hasPreviousPage": false
+          },
+          "nodes": [
+            {
+              "__typename": "HeadRefForcePushedEvent",
+              "createdAt": "2026-10-30T07:56:39Z"
+            }
+          ]
+        },
+        "dismissed": {
+          "nodes": []
+        }
+      },
+      {
+        "__typename": "PullRequest",
+        "id": "PR_fake07",
+        "headRefOid": "00000000000000000000000000000000a11ce00f",
+        "viewerLatestReview": {
+          "id": "PRR_fake08",
+          "submittedAt": "2026-10-15T07:20:49Z",
+          "state": "DISMISSED",
+          "commit": {
+            "oid": "00000000000000000000000000000000a11ce010"
+          }
+        },
+        "commits": {
+          "nodes": [
+            {
+              "commit": {
+                "oid": "00000000000000000000000000000000a11ce010"
+              }
+            },
+            {
+              "commit": {
+                "oid": "00000000000000000000000000000000a11ce00f"
+              }
+            }
+          ]
+        },
+        "forced": {
+          "pageInfo": {
+            "hasPreviousPage": false
+          },
+          "nodes": []
+        },
+        "dismissed": {
+          "nodes": [
+            {
+              "__typename": "ReviewDismissedEvent",
+              "previousReviewState": "APPROVED",
+              "pullRequestCommit": {
+                "id": "PURC_fake09"
+              },
+              "review": {
+                "id": "PRR_fake08"
+              }
+            },
+            {
+              "__typename": "ReviewDismissedEvent",
+              "previousReviewState": "APPROVED",
+              "pullRequestCommit": {
+                "id": "PURC_fake09"
+              },
+              "review": {
+                "id": "PRR_fake10"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "__typename": "PullRequest",
+        "id": "PR_fake11",
+        "headRefOid": "00000000000000000000000000000000a11ce011",
+        "viewerLatestReview": {
+          "id": "PRR_fake12",
+          "submittedAt": "2025-02-11T09:32:50Z",
+          "state": "DISMISSED",
+          "commit": {
+            "oid": "00000000000000000000000000000000a11ce012"
+          }
+        },
+        "commits": {
+          "nodes": [
+            {
+              "commit": {
+                "oid": "00000000000000000000000000000000a11ce012"
+              }
+            },
+            {
+              "commit": {
+                "oid": "00000000000000000000000000000000a11ce011"
+              }
+            }
+          ]
+        },
+        "forced": {
+          "pageInfo": {
+            "hasPreviousPage": false
+          },
+          "nodes": []
+        },
+        "dismissed": {
+          "nodes": [
+            {
+              "__typename": "ReviewDismissedEvent",
+              "previousReviewState": "CHANGES_REQUESTED",
+              "pullRequestCommit": null,
+              "review": {
+                "id": "PRR_fake12"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -1505,6 +1505,37 @@ ALTER TABLE pr_detail_state ADD COLUMN life_json TEXT
              AND json_type(life_json, '$.total') = 'integer'
              AND json_extract(life_json, '$.total') >= json_array_length(life_json, '$.reviews')));
 "#,
+    // Step 53 (NEX-261, founder 2026-11-02): what changed since my latest
+    // review of a PR, read after a sync of the review-requested or the
+    // reviewed-by-me search. One row per PR, for the head, my review and
+    // the PR's update it was read for; a row shows only while they are
+    // the PR's own. `commits` NULL: the reviewed commit is not among the
+    // last 100 (a force push rewrote it). `dismissed_*`: from the
+    // dismissal event of a dismissed review, NULL when not read.
+    // `sync_state.since_error`: why the section's last read failed.
+    r#"
+CREATE TABLE review_since (
+  pr_pk             INTEGER PRIMARY KEY REFERENCES pull_requests ON DELETE CASCADE,
+  updated_ms        INTEGER NOT NULL,
+  read_ms           INTEGER NOT NULL,
+  head_oid          TEXT NOT NULL CHECK (head_oid <> ''),
+  review_oid        TEXT NOT NULL CHECK (review_oid <> ''),
+  review_at_ms      INTEGER NOT NULL,
+  review_state      TEXT NOT NULL CHECK (review_state <> ''),
+  commits           INTEGER CHECK (commits IS NULL OR commits >= 0),
+  forced            INTEGER NOT NULL CHECK (forced >= 0),
+  forced_more       INTEGER NOT NULL CHECK (forced_more IN (0, 1) AND (forced_more = 0 OR forced > 0)),
+  dismissed_from    TEXT CHECK (dismissed_from IS NULL OR dismissed_from <> ''),
+  dismissed_by_push INTEGER CHECK (dismissed_by_push IS NULL OR dismissed_by_push IN (0, 1)),
+  -- A dismissal's facts belong to a dismissed review only.
+  CHECK (review_state = 'DISMISSED' OR (dismissed_from IS NULL AND dismissed_by_push IS NULL)),
+  -- No commit is after the reviewed one when it is the head.
+  CHECK (head_oid <> review_oid OR (commits IS 0 AND forced = 0))
+) STRICT;
+-- Why the last read of the section's changes since my review failed;
+-- NULL: it did not.
+ALTER TABLE sync_state ADD COLUMN since_error TEXT;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

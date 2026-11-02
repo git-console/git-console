@@ -11,6 +11,11 @@ tool copies the matching section into the GitHub release notes.
   review (NEX-261): workflows that wait for approval, approved by bots
   only, and a re-review asked after your last review. Warnings show in
   the warn colour. `ngt next --json` has them in a new `gates` field.
+- `:next` says what changed since your review of a PR that waits on
+  you (NEX-261): "3 commits since your review", "force-pushed 2 times
+  since your review", or "your approval dismissed by a push". ngt reads
+  it after a sync, 1 point per 25 PRs, and shows it only for the PR's
+  current head.
 - The PR view shows the PR's life under its facts (NEX-263): a time
   line from when it opened to its merge, close or now, with a mark for
   the first review, the latest change request and approval, and the

@@ -152,6 +152,12 @@ pub enum Gate {
     WorkflowsWaiting(u64),
     /// GitHub says approved, and every approval is a bot's (NEX-248).
     ApprovedByBotsOnly,
+    /// My latest review is dismissed (founder 2026-11-02).
+    Dismissed(crate::review::Dismissal),
+    /// Force pushes after my latest review; `more`: at least this many.
+    ForcePushedSince { times: u64, more: bool },
+    /// Commits after the one I reviewed (no force push since).
+    CommitsSince(u64),
 }
 
 impl Gate {
@@ -161,6 +167,9 @@ impl Gate {
             Gate::ReReviewAsked => "re_review_asked",
             Gate::WorkflowsWaiting(_) => "workflows_waiting_approval",
             Gate::ApprovedByBotsOnly => "approved_by_bots_only",
+            Gate::Dismissed(_) => "review_dismissed",
+            Gate::ForcePushedSince { .. } => "force_pushed_since_review",
+            Gate::CommitsSince(_) => "commits_since_review",
         }
     }
 
@@ -183,10 +192,27 @@ impl Gate {
         }
         // `asked_at_ms` is known only for the PR's last update; a review
         // at the same millisecond is not before the request.
+        if let Some(since) = d.since
+            && let Some(dismissal) = since.dismissed
+        {
+            out.push(Gate::Dismissed(dismissal));
+        }
         if let (Some(asked), Some(Some(mine))) = (d.asked_at_ms, &d.my_review)
             && asked > mine.submitted_at_ms
         {
             out.push(Gate::ReReviewAsked);
+        }
+        // A force push rewrote what I reviewed: its commits are not
+        // counted (GitHub has no event for a plain push).
+        match d.since {
+            Some(s) if s.forced > 0 => out.push(Gate::ForcePushedSince {
+                times: s.forced,
+                more: s.forced_more,
+            }),
+            Some(crate::review::Since {
+                commits: Some(n), ..
+            }) if n > 0 => out.push(Gate::CommitsSince(n)),
+            _ => {}
         }
         out
     }
@@ -802,6 +828,7 @@ mod tests {
                 waiting: None,
                 checking_waiting: false,
                 asked_at_ms: None,
+                since: None,
                 head_at_ms: None,
                 retention: crate::ci::Retention::default(),
                 review_known: true,
@@ -827,6 +854,7 @@ mod tests {
             hidden: None,
             waiting_error: None,
             asks_error: None,
+            since_error: None,
         })
     }
 
@@ -920,6 +948,72 @@ mod tests {
         d.my_review = None;
         d.waiting = None;
         assert_eq!(Gate::of(&asked), []);
+    }
+
+    /// NEX-261: what changed since my review. A dismissal comes first of
+    /// them; a force push stands for the commits it rewrote; commits are
+    /// counted only when none was; nothing new is no gate.
+    #[test]
+    fn what_changed_since_my_review_is_a_gate() {
+        use crate::review::{Dismissal, Since};
+        let with = |since: Since| {
+            let mut p = pr(7, "abc", None);
+            p.details.as_mut().unwrap().since = Some(since);
+            Gate::of(&p)
+        };
+        let none = Since {
+            commits: Some(0),
+            forced: 0,
+            forced_more: false,
+            dismissed: None,
+        };
+        let pushed = Dismissal {
+            was_approval: Some(true),
+            by_push: Some(true),
+        };
+        assert_eq!(with(none), []);
+        assert_eq!(
+            with(Since {
+                commits: Some(3),
+                ..none
+            }),
+            [Gate::CommitsSince(3)]
+        );
+        assert_eq!(
+            with(Since {
+                commits: None,
+                forced: 2,
+                forced_more: true,
+                dismissed: Some(pushed),
+            }),
+            [
+                Gate::Dismissed(pushed),
+                Gate::ForcePushedSince {
+                    times: 2,
+                    more: true
+                }
+            ]
+        );
+        assert_eq!(
+            with(Since {
+                commits: Some(4),
+                forced: 1,
+                ..none
+            }),
+            [Gate::ForcePushedSince {
+                times: 1,
+                more: false
+            }],
+            "a force push says it, not the commits"
+        );
+        assert_eq!(
+            with(Since {
+                commits: None,
+                ..none
+            }),
+            [],
+            "not counted, no force push: nothing to say"
+        );
     }
 
     /// NEX-220 review: a row a sync page stored shows CI "checking" until

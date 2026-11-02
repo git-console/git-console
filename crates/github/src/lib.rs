@@ -20,6 +20,7 @@ pub mod files;
 mod gate;
 pub mod landed;
 pub mod paths;
+pub mod review_since;
 pub mod search;
 pub mod since;
 pub mod states;
@@ -219,6 +220,13 @@ impl Provider for GitHub {
         node_ids: &[String],
     ) -> Result<Vec<ngt_core::provider::ReviewAsks>> {
         asks::asks_of(&self.client, node_ids).await
+    }
+
+    async fn since_my_reviews(
+        &self,
+        node_ids: &[String],
+    ) -> Result<Vec<ngt_core::provider::SinceMyReview>> {
+        review_since::since_of(&self.client, node_ids).await
     }
 
     async fn my_teams(&self, login: &str) -> Result<Option<Vec<String>>> {

@@ -623,13 +623,24 @@ pub enum Reason {
 }
 
 /// What else the host says about a PR that waits on my review
-/// (NEX-261): `re_review_asked`, `workflows_waiting_approval` (with `count`),
-/// `approved_by_bots_only`.
+/// (NEX-261): `workflows_waiting_approval` (with `count`),
+/// `approved_by_bots_only`, `review_dismissed`, `re_review_asked`,
+/// `force_pushed_since_review` and `commits_since_review` (with `count`).
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct Gate {
     pub code: &'static str,
-    /// How many: workflows that wait. `null` for a gate without a count.
+    /// How many: workflows that wait, force pushes or commits since my
+    /// review. `null` for a gate without a count.
     pub count: Option<u64>,
+    /// `force_pushed_since_review`: there are more than `count` (the host
+    /// holds older force pushes than read, all after my review).
+    pub more: bool,
+    /// `review_dismissed`: the review was an approval. `null`: not known,
+    /// or another gate.
+    pub was_approval: Option<bool>,
+    /// `review_dismissed`: a push dismissed it. `null`: not known, or
+    /// another gate.
+    pub by_push: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]

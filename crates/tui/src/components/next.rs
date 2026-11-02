@@ -175,7 +175,7 @@ const REASONS_W: usize = 22;
 const REASONS_WIDE: usize = 38;
 /// The most a wide screen gives the reasons, and the least it leaves
 /// the title when they grow (NEX-261).
-const REASONS_MAX: usize = 64;
+const REASONS_MAX: usize = 80;
 const TITLE_MIN: usize = 40;
 /// From this width the rows show who wrote the PR (round 3 mockup 2).
 const WIDE: usize = 120;
@@ -184,6 +184,17 @@ const WHO_W: usize = 18;
 /// narrow screen, where the title needs the room.
 const REF_W: usize = 22;
 const REF_NARROW: usize = 16;
+
+/// The tone of a part of WHY IT IS HERE (NEX-261).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tone {
+    /// The lane's own tone.
+    Lane,
+    /// Care before a review: workflows wait, bots alone approved.
+    Warn,
+    /// A force push, as the PR view marks it (NEX-231).
+    Notable,
+}
 
 /// What a row asks of the user (NEX-261, round 3 mockup 2): the queue
 /// shows its rows in these lanes, in this order. From the row's reasons
@@ -565,38 +576,81 @@ impl NextView {
         Action::Consumed
     }
 
-    /// Why it is here, as parts, each marked when it warns: a PR that
-    /// waits on my review says its gates in place of "review requested"
-    /// (NEX-261, round 3 mockup 2); the lane already says that it waits
-    /// on me.
-    fn why(row: &NextRow) -> Vec<(String, bool)> {
+    /// Why it is here, as parts with their tone: a PR that waits on my
+    /// review says its gates in place of "review requested" (NEX-261,
+    /// round 3 mockup 2); the lane already says that it waits on me.
+    fn why(row: &NextRow) -> Vec<(String, Tone)> {
         use ngt_core::next::Gate;
         if row.gates.is_empty() {
-            return vec![(Self::reason_words(&row.reasons), false)];
+            return vec![(Self::reason_words(&row.reasons), Tone::Lane)];
         }
-        let mut out: Vec<(String, bool)> = row
+        let mut out: Vec<(String, Tone)> = row
             .gates
             .iter()
-            .map(|g| {
-                let text = match *g {
-                    Gate::WorkflowsWaiting(n) => format!(
+            .map(|g| match *g {
+                Gate::WorkflowsWaiting(n) => (
+                    format!(
                         "{} wait{} for approval",
                         crate::components::status::count(n, "workflow", "workflows"),
                         if n == 1 { "s" } else { "" }
                     ),
-                    Gate::ApprovedByBotsOnly => "approved by bots only".to_owned(),
-                    Gate::ReReviewAsked => "re-review asked".to_owned(),
-                };
-                (text, g.warns())
+                    Tone::Warn,
+                ),
+                Gate::ApprovedByBotsOnly => ("approved by bots only".to_owned(), Tone::Warn),
+                Gate::Dismissed(d) => (
+                    format!(
+                        "your {} {}",
+                        if d.was_approval == Some(true) {
+                            "approval"
+                        } else {
+                            "review"
+                        },
+                        if d.by_push == Some(true) {
+                            "dismissed by a push"
+                        } else {
+                            "was dismissed"
+                        }
+                    ),
+                    Tone::Lane,
+                ),
+                Gate::ReReviewAsked => ("re-review asked".to_owned(), Tone::Lane),
+                // As the PR view says it (NEX-38), in its tone (NEX-231).
+                Gate::ForcePushedSince { times, more } => (
+                    format!(
+                        "force-pushed {} since your review",
+                        if more {
+                            format!("{times}+ times")
+                        } else {
+                            crate::components::status::count(times, "time", "times")
+                        }
+                    ),
+                    Tone::Notable,
+                ),
+                Gate::CommitsSince(n) => (
+                    format!(
+                        "{} since your review",
+                        crate::components::status::count(n, "commit", "commits")
+                    ),
+                    Tone::Lane,
+                ),
             })
             .collect();
-        // Asked again says re-review; another reason keeps its words.
-        let asked_again = row.gates.contains(&Gate::ReReviewAsked);
+        // A gate that says what changed stands for the head's re-review;
+        // another reason keeps its words.
+        let says_change = row.gates.iter().any(|g| {
+            matches!(
+                g,
+                Gate::ReReviewAsked
+                    | Gate::Dismissed(_)
+                    | Gate::ForcePushedSince { .. }
+                    | Gate::CommitsSince(_)
+            )
+        });
         for r in &row.reasons {
             match r {
                 Reason::ReviewRequested => {}
-                Reason::ReReview if asked_again => {}
-                _ => out.push((Self::reason_words(std::slice::from_ref(r)), false)),
+                Reason::ReReview if says_change => {}
+                _ => out.push((Self::reason_words(std::slice::from_ref(r)), Tone::Lane)),
             }
         }
         out
@@ -710,11 +764,15 @@ impl NextView {
         ];
         // The parts, ` · ` between them, cut to the column and padded.
         let mut why: Vec<Span<'static>> = Vec::new();
-        for (i, (text, warns)) in Self::why(row).into_iter().enumerate() {
+        for (i, (text, tone)) in Self::why(row).into_iter().enumerate() {
             if i > 0 {
                 why.push(Span::styled(" · ", dim(t.faint)));
             }
-            let style = if warns { t.warn } else { why_style };
+            let style = match tone {
+                Tone::Lane => why_style,
+                Tone::Warn => t.warn,
+                Tone::Notable => t.notable,
+            };
             why.push(Span::styled(clean(&text), dim(style)));
         }
         let why = crate::components::status::fit_line(Line::from(why), c.why, ell);

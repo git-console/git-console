@@ -142,6 +142,33 @@ pub struct ReviewedAt {
     pub submitted_at_ms: i64,
 }
 
+/// What changed since my latest review of a PR (NEX-261, founder
+/// 2026-11-02), from one read for the PR's head and that review. GitHub
+/// has no event for a plain push: commits are counted, and force pushes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Since {
+    /// Commits after the reviewed one. `None`: it is not among the PR's
+    /// last 100 commits: a force push rewrote it, or the PR has more.
+    pub commits: Option<u64>,
+    /// Force pushes after my review.
+    pub forced: u64,
+    /// The host holds older force pushes than those read, and every one
+    /// read is after my review: there are more than `forced`.
+    pub forced_more: bool,
+    /// My latest review is dismissed.
+    pub dismissed: Option<Dismissal>,
+}
+
+/// How my latest review was dismissed, from its event. `None`: the
+/// event was not among those read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dismissal {
+    /// It was an approval.
+    pub was_approval: Option<bool>,
+    /// A push made it stale (GitHub's "dismiss stale approvals").
+    pub by_push: Option<bool>,
+}
+
 /// One commit after the reviewed one.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CommitLine {

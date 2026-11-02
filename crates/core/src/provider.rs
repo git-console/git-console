@@ -173,6 +173,29 @@ pub struct ReviewAsks {
     pub older: bool,
 }
 
+/// What changed since my latest review of one PR (NEX-261), as the host
+/// said at one read. A PR with no submitted review of mine is left out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SinceMyReview {
+    /// The PR's node ID.
+    pub node_id: String,
+    /// The head this read is for.
+    pub head_oid: String,
+    /// My latest submitted review: its commit, its time (UTC ms) and its
+    /// state, verbatim (`DISMISSED` once dismissed).
+    pub review_oid: String,
+    pub review_at_ms: i64,
+    pub review_state: String,
+    /// The state the review had before its dismissal, verbatim, and
+    /// whether a push dismissed it: from the dismissal event, when the
+    /// review is dismissed and its event was among those read.
+    pub dismissed_from: Option<String>,
+    pub dismissed_by_push: Option<bool>,
+    pub commits: Option<u64>,
+    pub forced: u64,
+    pub forced_more: bool,
+}
+
 /// Told the new PRs of each search page as it comes (NEX-169).
 pub type OnPage<'a> = &'a (dyn Fn(&[PrRecord]) + Sync);
 
@@ -234,6 +257,14 @@ pub trait Provider {
         &self,
         node_ids: &[String],
     ) -> impl Future<Output = Result<Vec<ReviewAsks>>> + Send;
+
+    /// What changed since my latest review of these PRs (node IDs), at
+    /// most 25 (NEX-261): for `:next`'s WAITING ON YOU. A PR the host
+    /// does not return, or with no submitted review of mine, is left out.
+    fn since_my_reviews(
+        &self,
+        node_ids: &[String],
+    ) -> impl Future<Output = Result<Vec<SinceMyReview>>> + Send;
 
     /// The teams `login` is in, as `org/team` (NEX-273): a review request
     /// through one of them is mine. `None`: the host gave only part of
@@ -601,6 +632,13 @@ impl<P: Provider> Provider for Guarded<P> {
         node_ids: &[String],
     ) -> impl Future<Output = Result<Vec<ReviewAsks>>> + Send {
         self.inner.review_asks(node_ids)
+    }
+
+    fn since_my_reviews(
+        &self,
+        node_ids: &[String],
+    ) -> impl Future<Output = Result<Vec<SinceMyReview>>> + Send {
+        self.inner.since_my_reviews(node_ids)
     }
 
     fn my_teams(&self, login: &str) -> impl Future<Output = Result<Option<Vec<String>>>> + Send {

@@ -3401,24 +3401,45 @@
           "type": "string"
         },
         "Gate": {
-          "description": "What else the host says about a PR that waits on my review\n(NEX-261): `re_review_asked`, `workflows_waiting_approval` (with `count`),\n`approved_by_bots_only`.",
+          "description": "What else the host says about a PR that waits on my review\n(NEX-261): `workflows_waiting_approval` (with `count`),\n`approved_by_bots_only`, `review_dismissed`, `re_review_asked`,\n`force_pushed_since_review` and `commits_since_review` (with `count`).",
           "properties": {
+            "by_push": {
+              "description": "`review_dismissed`: a push dismissed it. `null`: not known, or\nanother gate.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "code": {
               "type": "string"
             },
             "count": {
-              "description": "How many: workflows that wait. `null` for a gate without a count.",
+              "description": "How many: workflows that wait, force pushes or commits since my\nreview. `null` for a gate without a count.",
               "format": "uint64",
               "minimum": 0,
               "type": [
                 "integer",
                 "null"
               ]
+            },
+            "more": {
+              "description": "`force_pushed_since_review`: there are more than `count` (the host\nholds older force pushes than read, all after my review).",
+              "type": "boolean"
+            },
+            "was_approval": {
+              "description": "`review_dismissed`: the review was an approval. `null`: not known,\nor another gate.",
+              "type": [
+                "boolean",
+                "null"
+              ]
             }
           },
           "required": [
             "code",
-            "count"
+            "count",
+            "more",
+            "was_approval",
+            "by_push"
           ],
           "type": "object"
         },

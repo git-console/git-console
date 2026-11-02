@@ -176,6 +176,8 @@ struct State {
     /// Answers for `review_asks` (NEX-261), and the PRs each asked for;
     /// with none queued, the host returns no PR.
     asks: Mutex<VecDeque<Result<Vec<crate::provider::ReviewAsks>>>>,
+    since_my: Mutex<VecDeque<Result<Vec<crate::provider::SinceMyReview>>>>,
+    since_my_calls: Mutex<Vec<Vec<String>>>,
     asks_calls: Mutex<Vec<Vec<String>>>,
     /// Answers for `my_teams` (NEX-273), and the logins each asked for;
     /// with none queued, the teams are not known.
@@ -747,6 +749,20 @@ impl Provider for Fake {
         self.0.request("review_asks").await;
         self.0.asks_calls.lock().unwrap().push(node_ids.to_vec());
         let next = self.0.asks.lock().unwrap().pop_front();
+        next.unwrap_or(Ok(Vec::new()))
+    }
+
+    async fn since_my_reviews(
+        &self,
+        node_ids: &[String],
+    ) -> Result<Vec<crate::provider::SinceMyReview>> {
+        self.0.request("since_my_reviews").await;
+        self.0
+            .since_my_calls
+            .lock()
+            .unwrap()
+            .push(node_ids.to_vec());
+        let next = self.0.since_my.lock().unwrap().pop_front();
         next.unwrap_or(Ok(Vec::new()))
     }
 
@@ -9197,6 +9213,166 @@ async fn a_sync_of_my_review_requests_reads_when_they_were_asked() {
         .await
         .unwrap();
     assert_eq!(error(&cache).await, None, "read again");
+}
+
+/// NEX-261 (founder 2026-11-02): a sync of the review-requested or the
+/// reviewed-by-me search reads what changed since my review of its rows
+/// whose head moved since: 25 PRs per query, the most recently updated
+/// first. A row shows what was read only for its head, my review and its
+/// update. A failed read keeps what is stored and says why; a rate limit
+/// stops the sync and changes nothing stored.
+#[tokio::test(start_paused = true)]
+async fn a_sync_reads_what_changed_since_my_reviews() {
+    use crate::provider::SinceMyReview;
+    use crate::review::{Dismissal, ReviewedAt, Since};
+    fresh_clock();
+    let dir = Dir::new("since-sync");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let queue = Section::review_queue();
+    let reviewed = crate::next::Source::Reviewed.section();
+    let mine = crate::next::Source::Mine.section();
+    let keys = vec![queue.key.clone(), reviewed.key.clone(), mine.key.clone()];
+    let state = Arc::new(State::default());
+    let fake = Fake(state.clone());
+    let (old, new) = ("a".repeat(40), "b".repeat(40));
+    // Odd PRs: I reviewed `old` and the head is `new`. #1: I reviewed the
+    // head. Even PRs: I never reviewed them.
+    let listed = |n: u64| {
+        let mut p = pr(n);
+        p.details = Some(PrDetails {
+            stack: None,
+            read_by_viewer: None,
+            base_ref: None,
+            head_ref: None,
+            my_review: Some((n % 2 == 1).then(|| ReviewedAt {
+                commit_oid: if n == 1 { new.clone() } else { old.clone() },
+                submitted_at_ms: 10,
+            })),
+            review_decision: None,
+            ci_state: None,
+            head_sha: Some(new.clone()),
+            ci_known: true,
+            head_at_ms: None,
+            review_known: true,
+            opinions: None,
+            size: None,
+            mergeable: None,
+        });
+        p
+    };
+    let prs: Vec<PrRecord> = (1..=60).map(listed).collect();
+    let since = |n: u64, commits, forced| SinceMyReview {
+        node_id: format!("PR_{n}"),
+        head_oid: new.clone(),
+        review_oid: old.clone(),
+        review_at_ms: 10,
+        review_state: if n == 57 { "DISMISSED" } else { "APPROVED" }.into(),
+        dismissed_from: (n == 57).then(|| "APPROVED".to_owned()),
+        dismissed_by_push: (n == 57).then_some(true),
+        commits,
+        forced,
+        forced_more: false,
+    };
+    state
+        .answers
+        .lock()
+        .unwrap()
+        .extend([found(prs.clone()), found(prs.clone())]);
+    state.since_my.lock().unwrap().extend([
+        // The newest first; an answer for a PR not asked is dropped.
+        Ok(vec![
+            since(59, Some(3), 0),
+            since(57, Some(1), 0),
+            since(2, Some(9), 0),
+        ]),
+        Err(Error::Internal("the read failed".into())),
+    ]);
+    sync_section(&fake, &cache, &queue, &keys, clock, 0)
+        .await
+        .unwrap();
+    let calls = state.since_my_calls.lock().unwrap().clone();
+    // 29 odd PRs moved since my review (#1 did not), in two queries.
+    assert_eq!(calls.iter().map(Vec::len).collect::<Vec<_>>(), [25, 4]);
+    assert_eq!(calls[0][0], "PR_59", "most recently updated first");
+    assert!(calls.concat().iter().all(|id| id != "PR_1" && id != "PR_2"));
+    let shown = |cache: &Cache, n: u64| {
+        let (cache, key) = (cache.clone(), queue.key.clone());
+        async move {
+            let view = cache.section(key, 100).await.unwrap();
+            let p = view.prs.iter().find(|p| p.id.number == n).unwrap().clone();
+            p.details.and_then(|d| d.since)
+        }
+    };
+    assert_eq!(
+        shown(&cache, 59).await,
+        Some(Since {
+            commits: Some(3),
+            forced: 0,
+            forced_more: false,
+            dismissed: None,
+        })
+    );
+    assert_eq!(
+        shown(&cache, 57).await.and_then(|s| s.dismissed),
+        Some(Dismissal {
+            was_approval: Some(true),
+            by_push: Some(true),
+        })
+    );
+    assert_eq!(shown(&cache, 3).await, None, "its read failed");
+    assert_eq!(shown(&cache, 2).await, None, "not asked");
+    let error = |cache: &Cache| {
+        let (cache, key) = (cache.clone(), queue.key.clone());
+        async move {
+            cache
+                .section(key, 1)
+                .await
+                .unwrap()
+                .sync
+                .unwrap()
+                .since_error
+        }
+    };
+    assert!(error(&cache).await.is_some(), "the section says why");
+    // Read for this head and update: not due again; my own PRs read none.
+    sync_section(&fake, &cache, &mine, &keys, clock, 0)
+        .await
+        .unwrap();
+    assert_eq!(
+        state.since_my_calls.lock().unwrap().len(),
+        2,
+        "mine reads none"
+    );
+
+    // A rate limit stops the sync and changes nothing stored.
+    state.answers.lock().unwrap().push_back(found(prs.clone()));
+    state
+        .since_my
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 300,
+        }));
+    let failure = sync_section(&fake, &cache, &reviewed, &keys, clock, 0)
+        .await
+        .unwrap_err();
+    assert!(matches!(failure.error, Error::RateLimited { .. }));
+    assert_eq!(shown(&cache, 59).await.map(|s| s.commits), Some(Some(3)));
+
+    // A new head: what was read is for another one, so it shows nothing
+    // until it is read again.
+    let mut moved = prs;
+    for p in &mut moved {
+        p.updated_at_ms += 1;
+        p.details.as_mut().unwrap().head_sha = Some("c".repeat(40));
+    }
+    state.answers.lock().unwrap().push_back(found(moved));
+    state.since_my.lock().unwrap().push_back(Ok(Vec::new()));
+    sync_section(&fake, &cache, &queue, &keys, clock, 0)
+        .await
+        .unwrap();
+    assert_eq!(shown(&cache, 59).await, None, "another head");
 }
 
 /// NEX-89: after each sync, the heads whose waiting workflows are due

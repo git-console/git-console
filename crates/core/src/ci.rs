@@ -355,6 +355,7 @@ mod board_tests {
                 waiting: None,
                 checking_waiting: false,
                 asked_at_ms: None,
+                since: None,
                 head_at_ms: Some(NOW),
                 retention: Retention::default(),
                 review_known: true,

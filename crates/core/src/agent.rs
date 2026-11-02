@@ -852,12 +852,21 @@ pub fn next_row(
         gates: row
             .gates
             .iter()
-            .map(|g| r::Gate {
-                code: g.code(),
-                count: match g {
-                    crate::next::Gate::WorkflowsWaiting(n) => Some(*n),
-                    _ => None,
-                },
+            .map(|g| {
+                use crate::next::Gate;
+                let (count, more, dismissal) = match *g {
+                    Gate::WorkflowsWaiting(n) | Gate::CommitsSince(n) => (Some(n), false, None),
+                    Gate::ForcePushedSince { times, more } => (Some(times), more, None),
+                    Gate::Dismissed(d) => (None, false, Some(d)),
+                    Gate::ReReviewAsked | Gate::ApprovedByBotsOnly => (None, false, None),
+                };
+                r::Gate {
+                    code: g.code(),
+                    count,
+                    more,
+                    was_approval: dismissal.and_then(|d| d.was_approval),
+                    by_push: dismissal.and_then(|d| d.by_push),
+                }
             })
             .collect(),
         updated_at_ms: pr.updated_at_ms,
@@ -3296,6 +3305,7 @@ mod golden {
                 waiting: None,
                 checking_waiting: false,
                 asked_at_ms: None,
+                since: None,
                 head_at_ms: None,
                 retention: crate::ci::Retention::default(),
                 review_known: false,
@@ -3440,7 +3450,15 @@ mod golden {
                 // Both shapes: a gate with a count and one without.
                 gates: vec![
                     crate::next::Gate::WorkflowsWaiting(2),
+                    crate::next::Gate::Dismissed(crate::review::Dismissal {
+                        was_approval: Some(true),
+                        by_push: None,
+                    }),
                     crate::next::Gate::ReReviewAsked,
+                    crate::next::Gate::ForcePushedSince {
+                        times: 50,
+                        more: true,
+                    },
                 ],
                 pr: summary(7, true),
                 reasons: vec![
@@ -3487,6 +3505,7 @@ mod golden {
                         next_allowed_at_ms: None,
                         waiting_error: Some("rate limited by github.com; retry in 60 s".into()),
                         asks_error: None,
+                        since_error: None,
                     }),
                 ),
             ],

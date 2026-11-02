@@ -34,7 +34,9 @@ impl Drop for Dir {
 /// commit files with counts always (0 for none), and compared files
 /// without `not_utf8`. Step 45 (NEX-237): `author_is_bot` flags and
 /// `bot` in stored reviews and comments.
-const UNDO_52: &str = "
+const UNDO_53: &str = "
+ALTER TABLE sync_state DROP COLUMN since_error;
+DROP TABLE review_since;
 ALTER TABLE pr_detail_state DROP COLUMN life_json;
 ALTER TABLE sync_state DROP COLUMN asks_error;
 ALTER TABLE pull_requests DROP COLUMN asked_at_ms;
@@ -2677,6 +2679,7 @@ fn no_checks_on_an_old_head_is_unknown() {
         waiting: None,
         checking_waiting: false,
         asked_at_ms: None,
+        since: None,
         head_at_ms: head_ago.map(|d| NOW - d * DAY_MS),
         retention,
         review_known: true,
@@ -2984,7 +2987,7 @@ async fn unreached_events_are_mapped_again_after_the_upgrade() {
         .to_owned();
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_52).unwrap();
+    conn.execute_batch(UNDO_53).unwrap();
     conn.execute_batch(&format!(
         "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
            VALUES (7, 'R_7', 'o/r', 0, 1);
@@ -3080,7 +3083,7 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
     wait_until_closed(&path);
     // Undo steps 46 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_52).unwrap();
+    conn.execute_batch(UNDO_53).unwrap();
     conn.execute_batch(
         "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -3330,7 +3333,7 @@ async fn step_45_keeps_who_wrote_each_row() {
     };
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_52).unwrap();
+    conn.execute_batch(UNDO_53).unwrap();
     let flags: Vec<(i64, bool)> = conn
         .prepare("SELECT number, author_is_bot FROM pull_requests ORDER BY number")
         .unwrap()
@@ -5043,6 +5046,125 @@ mod asks {
         ] {
             assert!(conn.execute(sql, []).is_err(), "accepted: {sql}");
         }
+    }
+}
+
+/// NEX-261: what changed since my latest review, read after a sync.
+mod since_my_review {
+    use super::*;
+    use crate::provider::SinceMyReview;
+
+    const NOW: i64 = 10_000_000;
+    const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const REVIEWED: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    fn row(updated: i64, reviewed: &str) -> PrRecord {
+        let mut p = with_ci(pr(1, 1, "a", updated), Some(CiState::Success), None);
+        p.details.as_mut().unwrap().my_review = Some(Some(crate::review::ReviewedAt {
+            commit_oid: reviewed.into(),
+            submitted_at_ms: 5,
+        }));
+        p
+    }
+
+    fn read(commits: Option<u64>) -> SinceMyReview {
+        SinceMyReview {
+            node_id: "PR_1_1".into(),
+            head_oid: HEAD.into(),
+            review_oid: REVIEWED.into(),
+            review_at_ms: 5,
+            review_state: "APPROVED".into(),
+            dismissed_from: None,
+            dismissed_by_push: None,
+            commits,
+            forced: 0,
+            forced_more: false,
+        }
+    }
+
+    async fn due(cache: &Cache) -> Vec<(String, i64)> {
+        cache.since_due("s".into(), 10, NOW).await.unwrap()
+    }
+
+    async fn commits(cache: &Cache) -> Option<Option<u64>> {
+        let d = summary(cache, 1, 1).await.details.unwrap();
+        d.since.map(|s| s.commits)
+    }
+
+    /// Due when the head moved since my review and it was not read for
+    /// this head, review and update. An older read never replaces a
+    /// newer one; a row shows only what was read for its own head.
+    #[tokio::test]
+    async fn changes_since_my_review_are_stored_and_read_when_due() {
+        let dir = Dir::new("since-mine-due");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![row(10, HEAD)]))
+            .await
+            .unwrap();
+        assert!(due(&cache).await.is_empty(), "the head is what I reviewed");
+        cache
+            .record_section_fetch(fetch("s", 200, true, vec![row(20, REVIEWED)]))
+            .await
+            .unwrap();
+        assert_eq!(due(&cache).await, [("PR_1_1".to_owned(), 20)]);
+        cache
+            .record_since(NOW, vec![(read(Some(3)), 20)])
+            .await
+            .unwrap();
+        assert_eq!(commits(&cache).await, Some(Some(3)));
+        assert!(due(&cache).await.is_empty());
+        cache
+            .record_since(NOW - 1, vec![(read(Some(1)), 20)])
+            .await
+            .unwrap();
+        assert_eq!(commits(&cache).await, Some(Some(3)), "an older read");
+        // The PR changes: not read for this update, so nothing shows.
+        cache
+            .record_section_fetch(fetch("s", 300, true, vec![row(30, REVIEWED)]))
+            .await
+            .unwrap();
+        assert_eq!(commits(&cache).await, None, "read for another update");
+        assert_eq!(due(&cache).await, [("PR_1_1".to_owned(), 30)]);
+        cache
+            .record_since(NOW + 1, vec![(read(None), 30)])
+            .await
+            .unwrap();
+        assert_eq!(commits(&cache).await, Some(None), "rewritten: not counted");
+    }
+
+    /// The schema refuses facts that cannot be: more force pushes than
+    /// none, a dismissal of a review that is not dismissed, or commits
+    /// after a head that is the reviewed commit.
+    #[tokio::test]
+    async fn the_schema_refuses_what_cannot_be() {
+        let dir = Dir::new("since-mine-schema");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![row(10, REVIEWED)]))
+            .await
+            .unwrap();
+        cache
+            .record_since(NOW, vec![(read(Some(3)), 10)])
+            .await
+            .unwrap();
+        let path = cache.path().to_owned();
+        drop(cache);
+        let conn = Connection::open(path).unwrap();
+        for sql in [
+            "UPDATE review_since SET forced_more = 1",
+            "UPDATE review_since SET dismissed_from = 'APPROVED'",
+            "UPDATE review_since SET dismissed_by_push = 1",
+            "UPDATE review_since SET review_oid = head_oid",
+            "UPDATE review_since SET commits = -1",
+        ] {
+            assert!(conn.execute(sql, []).is_err(), "accepted: {sql}");
+        }
+        conn.execute(
+            "UPDATE review_since SET review_state = 'DISMISSED', dismissed_by_push = 1",
+            [],
+        )
+        .unwrap();
     }
 }
 
@@ -9306,7 +9428,7 @@ mod xray {
         drop(cache);
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_52).unwrap();
+        conn.execute_batch(UNDO_53).unwrap();
         conn.execute_batch(
             "UPDATE commit_files SET additions = 0, deletions = 0 WHERE path <> 'lib.rs';
              UPDATE commit_files SET status = 'renamed' WHERE path = 'moved.rs';
@@ -9471,7 +9593,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_52).unwrap();
+        conn.execute_batch(UNDO_53).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -9692,7 +9814,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_52).unwrap();
+        conn.execute_batch(UNDO_53).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;

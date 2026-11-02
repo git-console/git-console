@@ -70,6 +70,9 @@ pub struct PrDetailsView {
     /// read for the PR's last update (a new request moves it), or not
     /// known.
     pub asked_at_ms: Option<i64>,
+    /// What changed since my latest review (NEX-261), read for the PR's
+    /// head, my review and its last update. `None`: not read for them.
+    pub since: Option<crate::review::Since>,
 }
 
 impl PrDetailsView {
@@ -195,6 +198,9 @@ pub struct SyncStatus {
     /// Why the last read of when my reviews were asked failed (NEX-261).
     /// Rows not read since their update then show no wait.
     pub asks_error: Option<String>,
+    /// Why the last read of what changed since my reviews failed
+    /// (NEX-261); `None`: it did not.
+    pub since_error: Option<String>,
 }
 
 impl SyncStatus {
@@ -430,9 +436,13 @@ const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_lo
     (SELECT json_array(l.areas_json, l.listed, l.total, l.fetched_at_ms) FROM pr_file_lists l
       WHERE l.pr_pk = p.pk AND l.head_oid = p.head_sha AND l.base_ref = p.base_ref),
     p.head_ref, p.bot_approvals, p.bot_changes_requested,
-    CASE WHEN p.asked_updated_ms = p.updated_at_ms THEN p.asked_at_ms END";
+    CASE WHEN p.asked_updated_ms = p.updated_at_ms THEN p.asked_at_ms END,
+    (SELECT json_array(s.commits, s.forced, s.forced_more, s.review_state, s.dismissed_from,
+                       s.dismissed_by_push) FROM review_since s
+      WHERE s.pr_pk = p.pk AND s.head_oid = p.head_sha AND s.review_oid = p.my_review_oid
+        AND s.updated_ms = p.updated_at_ms)";
 /// How many columns `COLUMNS` holds: the list's extra column comes next.
-const COLUMN_COUNT: usize = 46;
+const COLUMN_COUNT: usize = 47;
 
 pub(super) fn section(
     conn: &Connection,
@@ -593,7 +603,7 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
             "SELECT last_attempt_at_ms, last_synced_at_ms, last_complete, last_total,
                     last_error_code, last_error, next_allowed_at_ms,
                     hidden_count, hidden_why, hidden_hint, last_synced_end_ms, waiting_error,
-                    last_read_all, asks_error
+                    last_read_all, asks_error, since_error
              FROM sync_state WHERE scope = ?1",
             [super::write::section_scope(section_key)],
             |r| {
@@ -616,6 +626,7 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
                         r.get::<_, Option<bool>>(12)?,
                         r.get::<_, Option<String>>(13)?,
                     ),
+                    r.get::<_, Option<String>>(14)?,
                 ))
             },
         )
@@ -624,6 +635,7 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
     let Some((
         (attempt, synced, complete, total, code, message, next_allowed),
         (hidden_count, hidden_why, hidden_hint, synced_end, waiting_error, read_all, asks_error),
+        since_error,
     )) = row
     else {
         return Ok(None);
@@ -660,6 +672,7 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
         hidden,
         waiting_error,
         asks_error,
+        since_error,
     }))
 }
 
@@ -2599,6 +2612,44 @@ pub(super) fn asks_due(
     .map_err(|e| Error::cache("read PRs with review requests due", e))
 }
 
+/// The section's open PRs whose head moved since my latest review and
+/// whose changes since it are due (NEX-261): never read, or read for
+/// another head, review or update, or read after now (a backward clock
+/// step). Most recently updated first; node ID and `updated_at_ms`.
+pub(super) fn since_due(
+    conn: &Connection,
+    section_key: &str,
+    limit: usize,
+    now_ms: i64,
+) -> Result<Vec<(String, i64)>> {
+    conn.prepare_cached(
+        "SELECT p.node_id, p.updated_at_ms FROM section_members m
+         JOIN pull_requests p ON p.pk = m.pr_pk
+         LEFT JOIN review_since s ON s.pr_pk = p.pk
+         WHERE m.section_key = ?1 AND p.state = 'open'
+           AND p.my_review_oid IS NOT NULL AND p.head_sha IS NOT NULL
+           AND p.head_sha <> p.my_review_oid
+           AND (s.pr_pk IS NULL OR s.updated_ms IS NOT p.updated_at_ms
+                OR s.head_oid IS NOT p.head_sha OR s.review_oid IS NOT p.my_review_oid
+                OR s.read_ms > ?3 + ?4)
+         ORDER BY p.updated_at_ms DESC, p.pk
+         LIMIT ?2",
+    )
+    .and_then(|mut s| {
+        s.query_map(
+            params![
+                section_key,
+                i64::try_from(limit).unwrap_or(i64::MAX),
+                now_ms,
+                crate::time::CLOCK_STEP_MS
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?
+        .collect::<rusqlite::Result<Vec<(String, i64)>>>()
+    })
+    .map_err(|e| Error::cache("read PRs with changes since my review due", e))
+}
+
 fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
     let err = |what: &'static str| move |e| Error::cache(what, e);
     let Some((
@@ -2975,6 +3026,10 @@ struct Raw {
     bot_approvals: Option<i64>,
     bot_changes_requested: Option<i64>,
     asked_at_ms: Option<i64>,
+    /// NEX-261: `[commits, forced, forced_more, review_state,
+    /// dismissed_from, dismissed_by_push]` of the read for the row's head,
+    /// my review and update; NULL otherwise.
+    since: Option<String>,
 }
 
 fn raw(row: &Row<'_>) -> Result<Raw> {
@@ -3026,6 +3081,40 @@ fn raw(row: &Row<'_>) -> Result<Raw> {
         bot_approvals: row.get(43).map_err(e)?,
         bot_changes_requested: row.get(44).map_err(e)?,
         asked_at_ms: row.get(45).map_err(e)?,
+        since: row.get(46).map_err(e)?,
+    })
+}
+
+/// A `review_since` read as `COLUMNS` gives it (NEX-261).
+fn stored_since(json: &str) -> Result<crate::review::Since> {
+    let bad = || corrupt("review since", "a JSON array");
+    let v: serde_json::Value = serde_json::from_str(json).map_err(|_| bad())?;
+    let a = v.as_array().filter(|a| a.len() == 6).ok_or_else(bad)?;
+    let count = |v: &serde_json::Value| v.as_u64().ok_or_else(bad);
+    let flag = |v: &serde_json::Value| match v.as_i64() {
+        Some(0) => Ok(false),
+        Some(1) => Ok(true),
+        _ => Err(bad()),
+    };
+    let commits = match &a[0] {
+        serde_json::Value::Null => None,
+        v => Some(count(v)?),
+    };
+    let dismissed = match a[3].as_str().ok_or_else(bad)? {
+        "DISMISSED" => Some(crate::review::Dismissal {
+            was_approval: a[4].as_str().map(|f| f == "APPROVED"),
+            by_push: match &a[5] {
+                serde_json::Value::Null => None,
+                v => Some(flag(v)?),
+            },
+        }),
+        _ => None,
+    };
+    Ok(crate::review::Since {
+        commits,
+        forced: count(&a[1])?,
+        forced_more: flag(&a[2])?,
+        dismissed,
     })
 }
 
@@ -3181,6 +3270,7 @@ impl Raw {
                 },
                 areas: self.areas.as_deref().map(stored_areas).transpose()?,
                 asked_at_ms: self.asked_at_ms,
+                since: self.since.as_deref().map(stored_since).transpose()?,
                 my_review: self.my_review_known.then(|| {
                     self.my_review_oid.zip(self.my_review_at_ms).map(
                         |(commit_oid, submitted_at_ms)| crate::review::ReviewedAt {

@@ -1064,6 +1064,45 @@ async fn sync_section_showing<P: Provider>(
                     });
                 }
             }
+            // What changed since my latest review (NEX-261), for `:next`'s
+            // WAITING ON YOU: in the two searches whose rows I may have
+            // reviewed. As for request times, a failure keeps what is
+            // stored; a row then shows nothing for a head not read, never
+            // an old count.
+            if [
+                crate::next::Source::ReviewRequested,
+                crate::next::Source::Reviewed,
+            ]
+            .iter()
+            .any(|s| s.section().key == section.key)
+            {
+                let since = read_since(provider, cache, &section.key, clock).await;
+                if let Err(e) = &since {
+                    tracing::warn!(
+                        code = e.code().as_str(),
+                        "cannot read changes since my reviews: {}",
+                        e.log_text()
+                    );
+                    hold_on_rate_limit(cache, &section.key, e, clock).await;
+                }
+                if let Err(e) = cache
+                    .record_since_error(
+                        section.key.clone(),
+                        since.as_ref().err().map(Error::to_string),
+                    )
+                    .await
+                {
+                    tracing::warn!("cannot store the since-review outcome: {}", e.log_text());
+                }
+                if let Err(e) = since
+                    && e.stops_all()
+                {
+                    return Err(Failure {
+                        listed: true,
+                        ..fail(e)
+                    });
+                }
+            }
             // An incomplete walk prunes nothing (rule 6). In a section of
             // open PRs, the members it did not see are read one by one:
             // a closed, merged or gone PR leaves now (NEX-100). A walk
@@ -1311,6 +1350,40 @@ async fn read_asks<P: Provider>(
             })
             .collect();
         cache.record_asks(started, teams.clone(), reads).await?;
+    }
+    Ok(())
+}
+
+/// PRs whose changes since my review one sync reads at most (NEX-261),
+/// in chunks of 25: about 1 point each (founder's account, 2026-11-02).
+const SINCE_MAX: usize = 60;
+const SINCE_CHUNK: usize = 25;
+
+/// Read what changed since my latest review of the section's open PRs
+/// that are due (NEX-261). Each chunk is stored as it comes, in one
+/// transaction; a failed one keeps what is stored.
+async fn read_since<P: Provider>(
+    provider: &P,
+    cache: &Cache,
+    section_key: &str,
+    clock: Clock,
+) -> Result<()> {
+    let due = cache
+        .since_due(section_key.to_owned(), SINCE_MAX, clock())
+        .await?;
+    for chunk in due.chunks(SINCE_CHUNK) {
+        let started = clock();
+        let ids: Vec<String> = chunk.iter().map(|(node, _)| node.clone()).collect();
+        let reads = provider
+            .since_my_reviews(&ids)
+            .await?
+            .into_iter()
+            .filter_map(|r| {
+                let updated = chunk.iter().find(|(node, _)| *node == r.node_id)?.1;
+                Some((r, updated))
+            })
+            .collect();
+        cache.record_since(started, reads).await?;
     }
     Ok(())
 }
@@ -6570,6 +6643,12 @@ fn stored_next_problems(
         }
         if let Some(w) = &status.asks_error {
             let text = format!("review request times not read: {w}");
+            if !out.waiting.contains(&text) {
+                out.waiting.push(text);
+            }
+        }
+        if let Some(w) = &status.since_error {
+            let text = format!("changes since your reviews not read: {w}");
             if !out.waiting.contains(&text) {
                 out.waiting.push(text);
             }

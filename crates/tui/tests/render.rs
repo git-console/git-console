@@ -77,6 +77,7 @@ fn pr(
             waiting: None,
             checking_waiting: false,
             asked_at_ms: None,
+            since: None,
             head_at_ms: Some(NOW - 2 * MIN),
             retention: ngt_core::ci::Retention::default(),
             review_known: true,
@@ -180,6 +181,7 @@ fn synced(ago: i64, error: Option<&str>) -> SyncStatus {
         hidden: None,
         waiting_error: None,
         asks_error: None,
+        since_error: None,
     }
 }
 
@@ -421,6 +423,7 @@ fn list_never_synced_and_failed_says_so() {
             hidden: None,
             waiting_error: None,
             asks_error: None,
+            since_error: None,
         }),
         prs: vec![],
     };
@@ -4769,6 +4772,7 @@ mod since_review {
                 waiting: None,
                 checking_waiting: false,
                 asked_at_ms: None,
+                since: None,
                 head_at_ms: Some(NOW),
                 retention: ngt_core::ci::Retention::default(),
                 review_known: true,
@@ -10940,11 +10944,14 @@ mod next_view {
             vec![Reason::ReviewRequested, Reason::ReReview],
         );
         first.gates = vec![Gate::WorkflowsWaiting(2), Gate::ReReviewAsked];
+        // Three commits came after my review of the second.
+        let mut second = row(q[4].clone(), vec![Reason::ReReview]);
+        second.gates = vec![Gate::CommitsSince(3)];
         Shown {
             queue: NextQueue {
                 rows: vec![
                     first,
-                    row(q[4].clone(), vec![Reason::ReReview]),
+                    second,
                     row(
                         q[1].clone(),
                         vec![Reason::ChangesRequestedOnMine, Reason::CiFailedOnMine],
@@ -11054,6 +11061,62 @@ mod next_view {
         let warn = |text: &str| super::colour_of(&h, text);
         assert_eq!(warn("2 workflows wait"), warn("approved by bots only"));
         assert_ne!(warn("2 workflows wait"), warn("re-review asked"));
+    }
+
+    /// NEX-261: what changed since my review, in words. A dismissal says
+    /// what it dismissed and how, when known; a force push takes the
+    /// notable tone, as in the PR view; past the events read, "50+".
+    #[test]
+    fn what_changed_since_your_review_is_said() {
+        use ngt_core::review::Dismissal;
+        let mut s = shown();
+        s.queue.rows[0].gates = vec![
+            Gate::Dismissed(Dismissal {
+                was_approval: Some(true),
+                by_push: Some(true),
+            }),
+            Gate::ForcePushedSince {
+                times: 2,
+                more: false,
+            },
+        ];
+        s.queue.rows[1].gates = vec![
+            Gate::Dismissed(Dismissal {
+                was_approval: None,
+                by_push: None,
+            }),
+            Gate::ForcePushedSince {
+                times: 50,
+                more: true,
+            },
+        ];
+        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "next");
+        h.press(KeyCode::Enter);
+        answered(&mut h, s, false, None);
+        let screen = h.screen(200, 50);
+        let line = |n: &str| {
+            screen
+                .lines()
+                .find(|l| l.contains(n))
+                .unwrap_or_else(|| panic!("no {n}\n{screen}"))
+        };
+        assert!(
+            line("#4812").contains(
+                "your approval dismissed by a push · force-pushed 2 times since your review  "
+            ),
+            "{screen}"
+        );
+        assert!(!line("#4812").contains("re-review"), "{screen}");
+        assert!(
+            line("#1204")
+                .contains("your review was dismissed · force-pushed 50+ times since your review"),
+            "{screen}"
+        );
+        let colour = |text: &str| super::colour_of(&h, text);
+        assert_ne!(colour("force-pushed 2"), colour("your approval"));
+        assert_eq!(colour("force-pushed 2"), colour("force-pushed 50+"));
     }
 
     /// NEX-257 audit: when the chosen PR leaves the queue (snoozed, or a
