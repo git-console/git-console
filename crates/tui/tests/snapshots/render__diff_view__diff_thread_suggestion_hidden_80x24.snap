@@ -25,4 +25,4 @@ expression: screen
 "─ R docs/session.md › docs/SESSION.md  +1 −0 · not seen · file 2/5 ────────────⋅"
 "       lines 1-3 · ◦ not seen                                                  +"
 "  1  1   # Sessions                                                            +"
-" j/k scroll · : command · ]/[ hunks · esc back · q quit · ? all keys            "
+" j/k scroll · : command · ]/[ hunks · }/{ files · esc back · ? all keys         "

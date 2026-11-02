@@ -43,11 +43,12 @@ joined by `·`.
 A hint is never cut. The footer shows every key with its long label
 when all fit; else short labels, the view's mode keys (`esc clear
 filter`, in the accent colour) first, then keys by priority up to the
-first that does not fit. `esc back`, `q quit` and `? all keys` always
-show (NEX-44, NEX-73); below about 30 columns back gives way first,
-then help, and quit stays. The large header's grid shows the view's own
-keys first and always `? all keys`; `esc back` and `q quit` take a row
-there only when one is free (founder, 2026-11-01). The `?` overlay lists every key. While you
+first that does not fit. `esc back` (above the list), `q quit` (at the
+list) and `? all keys` always show (NEX-44, NEX-73, NEX-278); below
+about 30 columns back gives way first, then help, and quit stays. The
+large header's grid shows the view's own keys first and always `? all
+keys`; `esc back` and `q quit` take a row there only when one is free
+(founder, 2026-11-01). The `?` overlay lists every key. While you
 type, letter keys and Ctrl-E go to the input and are not offered. The
 bar, the help, the copy menu, the theme picker and the write dialogs
 show their own keys:
@@ -60,7 +61,8 @@ and short label in its table (`Entry::group`, `Entry::short`).
 | --- | --- |
 | `esc` | back (in a view with a filter: clear the filter first; in search, while you type: leave the input) |
 | `?` | all keys: every key that works now, grouped by purpose (as the header's grid), in up to three columns when the width and height allow (NEX-257); type to filter, Enter runs the chosen key, Esc clears the text and then closes |
-| `q`, Ctrl-C | quit; Ctrl-C also cancels what you type |
+| `q` | above the list, what `esc` does there (back, or first clear a filter); at the list, quit (founder, 2026-11-02, NEX-278). The header shows only the `esc` hint for it, and the palette's "quit" runs Ctrl-C |
+| Ctrl-C | quit from any view; also cancels what you type |
 | Ctrl-Z | suspend (`fg` returns) |
 | Ctrl-E | small or large header (NEX-253); kept per account |
 | `:` | command bar and palette (NEX-257): an empty line lists this view's actions with their keys, the views, the PRs opened last, the commands and recent lines; type to narrow them, Enter runs the chosen one; `#48` finds a PR among the 200 newest cached by number, `@bil` filters the list with `repo:`; `:theme` picks the colours (NEX-256): `j` `k` preview each theme at once, Enter keeps it and writes `[ui] theme` to `config.toml`, Esc or `q` puts the old one back |

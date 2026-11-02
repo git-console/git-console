@@ -25,4 +25,4 @@ expression: "suggestion_shot(IconSet::Unicode, 80, 24)"
 "   let who = "👩 💻";                                                           " Hidden by multi-width symbols: [(15, " "), (18, " ")]
 "                                                                                "
 " CHECKS 1 failing, 1 running, 1 not known, 1 passing, 1 skipped · as of just now"
-" j/k scroll · : command · r sync · d diff · esc back · q quit · ? all keys      "
+" j/k scroll · : command · r sync · d diff · A activity · esc back · ? all keys  "

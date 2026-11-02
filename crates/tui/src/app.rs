@@ -49,6 +49,8 @@ const GLOBAL: &[Entry] = &[
         group: Group::GoTo,
         short: "all keys",
     },
+    // Founder, 2026-11-02 (NEX-278): `q` goes back in a view above the
+    // list and quits only at the list; Ctrl-C quits from anywhere.
     Entry {
         keys: &[Key::char('q')],
         hint: "q",
@@ -1285,7 +1287,15 @@ impl App {
             BACK_KEY
         };
         for i in [ACTIVITY, LANDED, back, FORWARD, LAST, HEADER, HELP, QUIT] {
-            if self.global_usable(i) && !self.opens_the_top(i) {
+            if self.q_goes_back(i) {
+                // `q` goes back here: "quit" runs Ctrl-C, which quits from
+                // every view (NEX-278).
+                out.push(action(true, None)((
+                    GLOBAL[QUIT].label.to_owned(),
+                    "ctrl-c".to_owned(),
+                    KeyEvent::new(KeyCode::Char('c'), crossterm::event::KeyModifiers::CONTROL),
+                )));
+            } else if self.global_usable(i) && !self.opens_the_top(i) {
                 out.extend(
                     keys::palette_parts(&GLOBAL[i])
                         .into_iter()
@@ -2005,9 +2015,33 @@ impl App {
         self.top().view_key().as_deref() == Some(key.as_str())
     }
 
+    /// Global entry `index` is `q` above the list, where it goes back
+    /// (NEX-278): the header leaves it out (it shows `esc back`), the
+    /// palette's "quit" runs Ctrl-C, and the help says "back".
+    fn q_goes_back(&self, index: usize) -> bool {
+        index == QUIT && self.stack.len() > 1
+    }
+
+    /// What global entry `index` does here, for the help.
+    fn global_label(&self, index: usize) -> &'static str {
+        if self.q_goes_back(index) {
+            "back, as esc (quit at the list)"
+        } else {
+            GLOBAL[index].label
+        }
+    }
+
     fn run_global(&mut self, index: usize) -> Action {
         match index {
             BACK | BACK_KEY => Action::Back,
+            // As Esc: the view's own Esc first, such as clearing a filter.
+            QUIT if self.stack.len() > 1 => {
+                if keys::shadowed(self.top(), &GLOBAL[BACK]) {
+                    self.top_mut().handle_key(KeyEvent::from(KeyCode::Esc))
+                } else {
+                    Action::Back
+                }
+            }
             FORWARD => Action::Forward,
             // After a top-level view: back to the views it replaced.
             LAST if self.swap => {
@@ -2088,7 +2122,11 @@ impl App {
             .iter()
             .enumerate()
             .filter(|(i, e)| {
-                self.global_available(*i) && *i != HELP && hit(e) && !keys::shadowed(top, e)
+                let named = query.is_empty()
+                    || format!("{} {}", e.hint, self.global_label(*i))
+                        .to_lowercase()
+                        .contains(&query);
+                self.global_available(*i) && *i != HELP && named && !keys::shadowed(top, e)
             })
             .map(|(i, _)| Row::Global(i));
         let symbols = symbols(&self.theme)
@@ -3447,7 +3485,7 @@ impl App {
                 Row::Global(i) => (
                     "Everywhere".to_owned(),
                     GLOBAL[*i].hint.to_owned(),
-                    GLOBAL[*i].label,
+                    self.global_label(*i),
                     t.key,
                 ),
                 Row::Symbol(i) => (
@@ -3614,6 +3652,7 @@ impl App {
     /// other keys by priority, then back, quit and help: the footer
     /// always shows those (NEX-44, NEX-73), help last; the large header's
     /// grid always shows help, and back and quit where a row is free.
+    /// Above the list `q` goes back, so only `esc back` shows (NEX-278).
     /// The bar, a write dialog, the copy menu and the help show their own
     /// keys: then none. While the user types, letter keys go to the input: not
     /// offered.
@@ -3647,7 +3686,11 @@ impl App {
         }
         let mut pinned = Vec::new();
         for (i, e) in GLOBAL.iter().enumerate() {
-            if e.priority == HELP_ONLY || !self.global_available(i) || self.opens_the_top(i) {
+            if e.priority == HELP_ONLY
+                || !self.global_available(i)
+                || self.opens_the_top(i)
+                || self.q_goes_back(i)
+            {
                 continue;
             }
             if e.priority == 0 {
@@ -3657,7 +3700,7 @@ impl App {
             }
         }
         main.sort_by_key(|(e, _)| e.priority);
-        // Back, quit, then help: help ends the line.
+        // Back, quit (at the list), then help: help ends the line.
         pinned.sort_by_key(|(e, _)| e.hint == GLOBAL[HELP].hint);
         mode.into_iter().chain(main).chain(pinned).collect()
     }
@@ -4626,12 +4669,26 @@ mod tests {
         assert!(!app.should_quit());
     }
 
+    /// Founder, 2026-11-02 (NEX-278): above the list `q` goes back, as
+    /// Esc does; at the list it quits. Ctrl-C quits from anywhere.
     #[test]
-    fn q_quits_from_any_depth() {
+    fn q_goes_back_above_the_list_and_quits_at_it() {
         let mut app = app();
         press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Char('d'));
+        assert_eq!(app.depth(), 3);
+        press(&mut app, KeyCode::Char('q'));
+        assert_eq!(app.depth(), 2);
+        assert!(!app.should_quit());
+        press(&mut app, KeyCode::Char('q'));
+        assert_eq!(app.depth(), 1);
+        assert!(!app.should_quit());
         press(&mut app, KeyCode::Char('q'));
         assert!(app.should_quit());
+        let mut other = super::tests::app();
+        press(&mut other, KeyCode::Enter);
+        other.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        assert!(other.should_quit(), "Ctrl-C quits from a view");
     }
 
     #[test]

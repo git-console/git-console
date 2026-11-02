@@ -5,7 +5,7 @@ expression: "lines_shown(IconSet::Unicode, lines_of(old_session())).screen(200, 
 " ngt · Needs my review › org/api-gateway#4812 › tree › v2..after v2 › diff v2..after v2                                                                                                   synced 1m ago "
 "                                                                                                                                                                                                        "
 "  CONTEXT                       NAVIGATE                                  ACT                                       VIEW                                      GO TO                                     "
-"  account  torben@github.com    j/k scroll           q quit               o open in browser                         f files              s      split         : command            ? all keys           "
+"  account  torben@github.com    j/k scroll                                o open in browser                         f files              s      split         : command            ? all keys           "
 "                                ]/[ hunks                                                                           t files pane         E      whole file    A activity                                "
 "                                }/{ files                                                                           r sync               W      whitespace    L landed                                  "
 "                                esc back                                                                            w wrap               ctrl-e header        T path                                    "

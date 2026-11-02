@@ -121,7 +121,8 @@ actionable.
   `Entry::group`; smaller, or after Ctrl-E (`Prefs::small_header`), one
   line and a footer of whole hints (`keys::fit`). `App::hints` is the one
   list both draw from: mode keys (view priority 0), others by priority,
-  then the pinned `esc back`, `q quit`, `? all keys`. A new `Entry` needs
+  then the pinned `esc back`, `q quit` (at the list only: above it `q`
+  does what Esc does, NEX-278), `? all keys`. A new `Entry` needs
   a group and a short label of at most 14 cells
   (`every_hint_has_a_short_label`). The top line has no keys: where the
   user is, a message, the freshness (`WIDE_HEADER` = 120 still adds the

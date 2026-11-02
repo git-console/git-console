@@ -25,4 +25,4 @@ expression: shot
 "─ M fixtures/big.json  +40000 −40000 · viewed · file 4/7 ──────────────────────+"
 "   too large to show here (80000 changed lines)                                +"
 "─ D assets/logo.png  +0 −0 · file 5/7 ─────────────────────────────────────────~"
-" j/k scroll · : command · ]/[ hunks · esc back · q quit · ? all keys            "
+" j/k scroll · : command · ]/[ hunks · }/{ files · esc back · ? all keys         "

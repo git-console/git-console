@@ -25,4 +25,4 @@ expression: screen
 "   binary file                                                                 ┃"
 "─ A src/lock.rs  +3 −0 · not seen · file 5/5 ──────────────────────────────────+"
 "     new file · 3 lines · ◦ not seen                                           +"
-" j/k scroll · : command · ]/[ hunks · esc back · q quit · ? all keys            "
+" j/k scroll · : command · ]/[ hunks · }/{ files · esc back · ? all keys         "

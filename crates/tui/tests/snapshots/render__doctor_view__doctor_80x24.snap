@@ -25,4 +25,4 @@ expression: screen
 "     Needs my review  data from 5m ago                                          "
 "     My PRs           data from 12m ago; the last sync failed (network) 1m ago  "
 "     Failing checks   data from 19m ago                                         "
-" j/k scroll · r run · : command · y copy · esc back · q quit · ? all keys       "
+" j/k scroll · r run · : command · y copy · A activity · esc back · ? all keys   "

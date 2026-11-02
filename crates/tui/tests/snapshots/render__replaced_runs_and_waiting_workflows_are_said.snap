@@ -31,4 +31,4 @@ expression: screen
 "     lena-s · 1h ago: This lock is held across the await.                                                               "
 "     mkoenig · 30m ago: Good catch, moving it.                                                                          "
 "   ✓ src/client.rs:12 (outdated) resolved                                                                               "
-" j/k scroll · : command · r sync · d diff · A activity · L landed · v approve · esc back · q quit · ? all keys          "
+" j/k scroll · : command · r sync · d diff · A activity · L landed · v approve · c comment · esc back · ? all keys       "

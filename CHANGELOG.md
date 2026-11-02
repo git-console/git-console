@@ -452,6 +452,9 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- `q` does what Esc does in every view above the list (back, or first
+  clear a filter), and quits only at the list (NEX-278). Ctrl-C still quits from any view, and
+  `:quit` quits.
 - Empty `:next` tabs, overlap and search say what helps (`z`, `tab`,
   `r`, fewer words), doctor's sections are faint capitals, and the
   x-ray shows the cursor on the chosen row (NEX-259).

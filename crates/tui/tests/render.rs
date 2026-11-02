@@ -1815,7 +1815,8 @@ fn the_end_of_a_body_of_long_words_is_reachable() {
 }
 
 /// NEX-55, NEX-253: below 120x35 the header is one line and the keys go
-/// to the footer, whole: no `+N`, and quit and help always show. The PR
+/// to the footer, whole: no `+N`, and back (`q quit` at the list) and
+/// help always show. The PR
 /// view drops the crumb (it shows its ref), and the list shows the
 /// account on its status line. From 120x35 the large header has the
 /// account in its context block.
@@ -1828,9 +1829,10 @@ fn a_narrow_header_keeps_keys_and_counts_the_rest() {
     assert!(!header.contains("Needs my review"), "{header}");
     assert!(!header.contains("torben@github.com"), "{header}");
     let footer = screen.lines().last().unwrap_or_default();
-    for want in ["j/k scroll", "q quit", "? all keys"] {
+    for want in ["j/k scroll", "esc back", "? all keys"] {
         assert!(footer.contains(want), "{want}: {footer}");
     }
+    assert!(!footer.contains("q quit"), "q goes back here: {footer}");
     assert!(
         footer.trim_end_matches(['"', ' ']).ends_with("? all keys"),
         "{footer}"
@@ -3096,9 +3098,45 @@ fn the_palette_offers_what_works_here() {
     assert!(!all.contains("  move  "), "{all}");
 }
 
+/// NEX-278: above the list `q` does what Esc does: in a feed with a
+/// filter it clears the filter first, then goes back.
+#[test]
+fn q_clears_a_feed_filter_first_as_esc_does() {
+    let mut h = activity_view::opened(IconSet::Unicode);
+    h.press(KeyCode::Char('/'));
+    type_text(&mut h, "BagToad");
+    h.press(KeyCode::Enter);
+    assert!(h.screen(120, 24).contains("esc clear filter"));
+    h.press(KeyCode::Char('q'));
+    assert_eq!(h.app.depth(), 2, "the filter goes first");
+    assert!(!h.screen(120, 24).contains("esc clear filter"));
+    h.press(KeyCode::Char('q'));
+    assert_eq!(h.app.depth(), 1);
+    assert!(!h.app.should_quit());
+}
+
+/// NEX-278: above the list the help says what `q` does there.
+#[test]
+fn the_help_says_q_goes_back_above_the_list() {
+    let mut h = opened();
+    h.press(KeyCode::Char('?'));
+    type_text(&mut h, "back");
+    let screen = h.screen(120, 40);
+    assert!(
+        screen.contains("back, as esc (quit at the list)"),
+        "{screen}"
+    );
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Char('?'));
+    type_text(&mut h, "quit");
+    let screen = h.screen(120, 40);
+    assert!(!screen.contains("quit at the list"), "{screen}");
+}
+
 /// Review of #330: Enter takes the best match over every section, not
-/// the first row: `qu` in the PR view is quit, never "request changes"
-/// (its letters in order) above it; `draft` finds Ctrl-D.
+/// the first row: `qu` is quit, never "request changes" (its letters in
+/// order) above it; `draft` finds Ctrl-D. In the PR view `q` goes back,
+/// so "quit" runs Ctrl-C (NEX-278).
 #[test]
 fn the_palette_takes_the_best_match() {
     let mut h = opened_with(with_detail(MIN));
@@ -9323,8 +9361,15 @@ fn every_view_draws_on_tiny_terminals() {
                     "ci facets",
                 ]
                 .contains(name);
+                // Above the list `q` goes back: `esc back` stands for it
+                // (NEX-278).
+                let pinned = if h.app.depth() == 1 {
+                    "q quit"
+                } else {
+                    "esc back"
+                };
                 assert_eq!(
-                    header.contains("q quit"),
+                    header.contains(pinned),
                     !typing,
                     "{name} at 40x10:\n{screen}"
                 );
