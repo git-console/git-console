@@ -258,6 +258,19 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   same window marks (`✦`) and tints a new landing (the accent) and CI
   that failed since (alert), as the PR list does; a branch that newly
   turned red tints the red line. A wider read (`m`) marks nothing.
+- CI words (NEX-259, founder 2026-11-02): every view says passing,
+  failing, running, and "not known" when ngt cannot tell; "expected"
+  stays for checks that never reported; cancelled and skipped are
+  their own. GitHub's words (SUCCESS, FAILURE) appear only as the raw
+  state of a check ngt cannot read: `not known (COMPLETED/X)`.
+- The CI view and the CI board (NEX-259, part 1) take the list's look:
+  the `›` cursor in the accent on the chosen row; ngt's own group heads
+  in faint capitals (`COMMIT STATUSES`, `OTHER CHECKS`, `MY PRS`,
+  `DEFAULT BRANCHES`, `MERGE QUEUE`), a workflow's name faint as GitHub
+  has it; in the CI view faint column heads (NAME, STATE, TIME, AGAINST
+  THE MEDIAN from 110 columns, WHEN, EVENT when it fits) and Enter for
+  the job log (`l` too). A header line that wraps goes on under its
+  own indent.
 - `:next` (NEX-261, part 1, from round 3 mockup 2): the rows in lanes
   by what they ask of you, in this order: WAITING ON YOU (a review asked
   of you, or asked again), YOURS · FAILING (changes requested, CI

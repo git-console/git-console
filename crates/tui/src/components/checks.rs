@@ -31,7 +31,7 @@ fn waiting(row: Option<&PrDetailsView>) -> u64 {
     row.and_then(|x| x.waiting).unwrap_or(0)
 }
 
-/// ` Checks 2 failed, 14 passed · … · as of 3m ago`.
+/// ` Checks 2 failing, 14 passing · … · as of 3m ago`.
 pub(crate) fn summary_line(
     checks: &[(Outcome, &CheckRecord)],
     replaced: usize,
@@ -79,7 +79,7 @@ pub(crate) fn summary_line(
     Line::from(vec![
         Span::styled(" Checks ", t.title),
         Span::raw(match (summary.is_empty(), waiting > 0, expired) {
-            (true, false, true) => "unknown (CI history may have expired)".to_owned(),
+            (true, false, true) => "not known (CI history may have expired)".to_owned(),
             (true, false, false) => "none".to_owned(),
             (true, true, _) => "none started".to_owned(),
             (false, _, _) => summary.join(", "),
@@ -149,7 +149,7 @@ pub(crate) fn mark(o: Outcome, t: &Theme) -> (&'static str, Style) {
 /// A check's state in words; an unknown one says what the host sent.
 pub(crate) fn word(o: Outcome, c: &CheckRecord) -> String {
     match o {
-        Outcome::Unknown => format!("unknown ({})", clean(&raw(c))),
+        Outcome::Unknown => format!("not known ({})", clean(&raw(c))),
         o => o.word().to_owned(),
     }
 }

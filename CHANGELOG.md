@@ -407,6 +407,10 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- Every view says passing, failing and running for CI, and "not
+  known" when ngt cannot tell (NEX-259). The CI view and the CI board
+  show the cursor, faint heads and, in the CI view, column heads; Enter
+  opens a job's log there, as `l` does.
 - `:next` puts a PR that only being a draft blocks under WORKING, not
   YOURS · FAILING (NEX-261): it asks nothing of anyone yet.
 - Navigation (NEX-271, founder decisions): Esc while you refine an

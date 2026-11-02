@@ -1159,7 +1159,7 @@ fn the_pr_view_never_shows_old_rows() {
     let mut h = opened_with(with_detail(MIN));
     let screen = h.screen(120, 40);
     assert!(screen.contains("as of 1m ago"), "{screen}");
-    assert!(screen.contains("1 failed"), "{screen}");
+    assert!(screen.contains("1 failing"), "{screen}");
 
     let mut fresh = with_detail(MIN);
     fresh.detail.as_mut().unwrap().checks.clear();
@@ -1250,12 +1250,12 @@ fn detail_with_checks_and_threads_200x50() {
     let screen = opened_with(with_detail(20_000)).screen(200, 50);
     // What needs attention is listed; what passed is counted.
     assert!(
-        screen.contains("1 failed, 1 running, 1 unknown, 1 passed, 1 skipped"),
+        screen.contains("1 failing, 1 running, 1 not known, 1 passing, 1 skipped"),
         "{screen}"
     );
-    assert!(screen.contains("test (linux) (CI) failed"), "{screen}");
+    assert!(screen.contains("test (linux) (CI) failing"), "{screen}");
     assert!(
-        screen.contains("unknown (COMPLETED/SOMETHING_NEW)"),
+        screen.contains("not known (COMPLETED/SOMETHING_NEW)"),
         "{screen}"
     );
     assert!(
@@ -1497,7 +1497,7 @@ fn replaced_runs_and_waiting_workflows_are_said() {
     s.waiting = Some(10);
     let screen = opened_with(view).screen(120, 30);
     for want in [
-        "Checks 1 passed, 1 skipped · 1 replaced run not counted · 10 workflows wait for approval",
+        "Checks 1 passing, 1 skipped · 1 replaced run not counted · 10 workflows wait for approval",
         "10 workflows wait for approval by a maintainer",
         "expected (as of 2m ago; GitHub's rollup says passing)",
     ] {
@@ -2595,7 +2595,7 @@ fn old_ci_history_reads_unknown_and_kept_states_their_age() {
         "{screen}"
     );
     assert!(
-        screen.contains("Checks unknown (CI history may have expired)"),
+        screen.contains("Checks not known (CI history may have expired)"),
         "{screen}"
     );
 
@@ -9610,6 +9610,30 @@ mod ci_view {
         insta::assert_snapshot!(asked().screen(80, 24));
     }
 
+    /// NEX-259: the dialog at the large size, and with the ascii set.
+    #[test]
+    fn rerun_confirm_200x50() {
+        insta::assert_snapshot!(asked().screen(200, 50));
+    }
+
+    #[test]
+    fn rerun_confirm_ascii_80x24() {
+        let mut h = shown(IconSet::Ascii);
+        h.press(KeyCode::Char('R'));
+        h.app.update(&Update::RerunPrepared(Box::new(rerun_plan())));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// NEX-259: the CI view in colour: faint heads, the cursor in the
+    /// accent, each state in its tone.
+    #[test]
+    fn ci_painted() {
+        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        h.press(KeyCode::Char('C'));
+        h.app.update(&Update::Pr(Box::new(detail())));
+        insta::assert_snapshot!(super::diff_view::painted(&h, 150, 26));
+    }
+
     /// A title that wraps keeps its rows together; the account follows it
     /// (seen live: it split `…test on / o/r#3`).
     #[test]
@@ -9710,6 +9734,20 @@ mod ci_view {
     #[test]
     fn rerun_checking_80x24() {
         let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Char('R'));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    #[test]
+    fn rerun_checking_200x50() {
+        let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Char('R'));
+        insta::assert_snapshot!(h.screen(200, 50));
+    }
+
+    #[test]
+    fn rerun_checking_ascii_80x24() {
+        let mut h = shown(IconSet::Ascii);
         h.press(KeyCode::Char('R'));
         insta::assert_snapshot!(h.screen(80, 24));
     }
@@ -9977,11 +10015,11 @@ mod ci_board {
         let screen = shown(IconSet::Unicode).screen(200, 50);
         for want in [
             "2 of 5 branches red, 1 not known",
-            "my PRs: 2 failing, 1 running, 1 waiting, 2 unknown",
+            "my PRs: 2 failing, 1 running, 1 waiting, 2 not known",
             "1 in a merge queue",
-            " My PRs",
-            " Default branches",
-            " Merge queue",
+            " MY PRS",
+            " DEFAULT BRANCHES",
+            " MERGE QUEUE",
             "org/api-gateway  bbbbbbb  red since 3h ago at 7777777  Bump the TLS crate",
             "1 landing after it, CI not settled yet",
             "failing: Lint, Tests",
@@ -16395,10 +16433,12 @@ mod review_fixes {
         // `:ci` pages by lines: a PR row takes its line and its checks.
         // The whole board, top to bottom, gives each row's line.
         let all = ci_board::shown(IconSet::Unicode).screen(120, 60);
+        // The chosen row has the cursor in its first cell (NEX-259).
+        let tail = |l: &str| l.chars().skip(1).collect::<String>();
         let line_of = |row: &Option<String>| {
             let row = row.as_deref().expect("a selected row");
             all.lines()
-                .position(|l| l.trim_matches('"') == row)
+                .position(|l| tail(l.trim_matches('"')) == tail(row))
                 .unwrap_or_else(|| panic!("`{row}` not on the board\n{all}"))
         };
         let mut h = ci_board::shown(IconSet::Unicode);
@@ -18012,7 +18052,7 @@ mod preview {
         let h = answered(200, 50, IconSet::Unicode);
         let screen = h.screen(200, 50);
         for text in [
-            "✗ failing · 1 failed, 1 running, 1 unknown, 1 passed, 1 skipped",
+            "✗ failing · 1 failing, 1 running, 1 not known, 1 passing, 1 skipped",
             "✗ test (linux)",
             "Review  ◦ review required · asked: org/platform",
             "Size    unknown · not read for this head yet · 1 open thread",

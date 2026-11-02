@@ -99,7 +99,7 @@ each one.
 | `h` `l` `0` | diff, log | scroll sideways |
 | `l` `h` | x-ray | unfold, fold |
 | `l` `h` | versions compared | unfold, fold the files only the new base changed |
-| `l` | checks | job log |
+| Enter, `l` | checks | job log |
 | `m` | list, PR | merge, when ready |
 | `m` | activity, landed | read older cached data: more rows in a cut window first, then a longer window, up to 30 days; keep the selection and `/` filter |
 | `n` `N` | PR, diff | next, previous open thread |

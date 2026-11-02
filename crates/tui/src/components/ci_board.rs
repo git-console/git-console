@@ -29,7 +29,7 @@ use super::checks;
 use super::facets;
 use super::filter_line::{self, FilterLine};
 use super::status::{Fresh, count as plural};
-use super::text::{clean, fit, wrap_line};
+use super::text::{clean, fit, wrap_indented};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -457,12 +457,13 @@ impl CiBoardView {
         };
         match row {
             Row::Heading(part) => vec![Line::styled(
+                // Faint capitals, as the other views' heads (NEX-259).
                 match part {
-                    Part::Mine => " My PRs",
-                    Part::Branches => " Default branches",
-                    Part::Queue => " Merge queue",
+                    Part::Mine => " MY PRS",
+                    Part::Branches => " DEFAULT BRANCHES",
+                    Part::Queue => " MERGE QUEUE",
                 },
-                t.title,
+                t.faint,
             )],
             Row::Empty(part) => vec![Line::styled(
                 format!(
@@ -740,7 +741,7 @@ impl CiBoardView {
             mine.push_str(&format!(", {waiting} waiting"));
         }
         if b.mine_unknown > 0 {
-            mine.push_str(&format!(", {} unknown", b.mine_unknown));
+            mine.push_str(&format!(", {} not known", b.mine_unknown));
         }
         if b.mine_sync.is_none() {
             mine = "my PRs not read yet".into();
@@ -1007,7 +1008,7 @@ impl Component for CiBoardView {
         let head: Vec<Line<'static>> = self
             .header(ctx)
             .iter()
-            .flat_map(|l| wrap_line(l, cols))
+            .flat_map(|l| wrap_indented(l, cols))
             .collect();
         let head_h = u16::try_from(head.len() + 1).unwrap_or(u16::MAX);
         let [top, body] =
@@ -1047,7 +1048,11 @@ impl Component for CiBoardView {
                 let mut own = self.lines(*r, cols, ctx).into_iter();
                 if i == self.sel && r.item() {
                     chosen = Some(lines.len());
-                    if let Some(first) = own.next() {
+                    if let Some(mut first) = own.next() {
+                        // The cursor in the first cell, as in the list.
+                        if let Some(lead) = first.spans.first_mut().filter(|s| s.content == " ") {
+                            *lead = Span::styled(t.icons.cursor, t.accent);
+                        }
                         lines.push(first.style(t.selected));
                     }
                 }

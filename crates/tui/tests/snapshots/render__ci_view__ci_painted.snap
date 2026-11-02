@@ -1,0 +1,37 @@
+---
+source: crates/tui/tests/render.rs
+expression: "super::diff_view::painted(&h, 150, 26)"
+---
+ ngt · torben@github.com · Needs my review › ci #4812                                                                                   synced 1m ago
+ccccc
+ org/api-gateway#4812 Fix token refresh race in session middleware
+ Checks 1 failing, 1 running, 2 passing, 2 skipped · 1 replaced run not counted · as of 1m ago
+
+     NAME                   STATE          TIME  AGAINST THE MEDIAN                      WHEN              EVENT
+ CI
+ › ✗ test (linux)           failing      1m 00s  ████████████████████  median not known  2m ago            pull_request
+cccr........................rrrrrrrrrr...........rrrrrrrrrrrrrrrrrrrr
+   ◉ test (macos)           running              ████████████████████  median not known  started 2m ago    pull_request
+cccc........................cccccccccc...........cccccccccccccccccccc
+   ✓ build                  passing      1m 00s  ████████████████████  median not known  3m ago            pull_request
+cccg........................gggggggggg...........gggggggggggggggggggg
+ COMMIT STATUSES
+   ✓ netlify/deploy-preview passing                                                      5m ago
+cccg........................gggggggggg
+ Lint
+   - lint                   skipped      1m 00s  ████████████████████  median not known  3m ago            pull_request
+ccc
+ OTHER CHECKS
+   - codecov/patch          skipped      1m 00s  ████████████████████  median not known  4m ago            pull_request
+ccc
+
+
+
+
+
+
+
+
+
+
+ j/k move · enter log · : command · r sync · R re-run · A activity · L landed · o browser · p PR · ctrl-e header · esc back · q quit · ? all keys

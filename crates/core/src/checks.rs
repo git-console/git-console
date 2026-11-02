@@ -18,11 +18,12 @@ pub enum Outcome {
 impl Outcome {
     pub fn word(self) -> &'static str {
         match self {
-            Self::Failed => "failed",
+            // One set of CI words in every view (founder, 2026-11-02).
+            Self::Failed => "failing",
             Self::Running => "running",
-            Self::Unknown => "unknown",
+            Self::Unknown => "not known",
             Self::Cancelled => "cancelled",
-            Self::Passed => "passed",
+            Self::Passed => "passing",
             Self::Skipped => "skipped",
         }
     }

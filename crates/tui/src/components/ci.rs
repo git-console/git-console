@@ -19,7 +19,7 @@ use ratatui::widgets::Paragraph;
 
 use super::checks;
 use super::status::{Fresh, Message};
-use super::text::{clean, fit, right, width, wrap_line};
+use super::text::{clean, fit, right, width, wrap_indented};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -42,8 +42,8 @@ const KEYS: &[Entry] = &[
         short: "move",
     },
     Entry {
-        keys: &[Key::char('l'), Key::plain(KeyCode::Enter)],
-        hint: "l",
+        keys: &[Key::plain(KeyCode::Enter), Key::char('l')],
+        hint: "enter",
         label: "log",
         priority: 1,
         group: Group::GoTo,
@@ -154,6 +154,21 @@ pub struct CiView {
     tz: TimeZone,
 }
 
+/// The fixed columns of a check row: its state, duration and when.
+const WORD: usize = 10;
+const DUR: usize = 8;
+const WHEN: usize = 16;
+/// `pull_request_target`, the longest common event, fits.
+const EVENT: usize = 19;
+
+/// The widths of a check row's columns for one width of screen.
+#[derive(Debug, Clone, Copy)]
+struct Columns {
+    name: usize,
+    bars: bool,
+    event: usize,
+}
+
 /// From this width, a check's time shows as a bar against its median
 /// (NEX-263); `BAR_W` cells of bar, `MEDIAN_W` of "median 4m 12s".
 const BARS_FROM: usize = 110;
@@ -174,9 +189,11 @@ fn took(ms: i64) -> String {
 /// commit statuses.
 fn group(c: &CheckRecord) -> String {
     match (c.kind, c.workflow.as_deref()) {
-        (CheckKind::Status, _) => "Commit statuses".into(),
+        // ngt's own heads in faint capitals, as the other views' (NEX-259);
+        // a workflow keeps its name as GitHub has it.
+        (CheckKind::Status, _) => "COMMIT STATUSES".into(),
         (CheckKind::Run, Some(w)) => clean(w),
-        (CheckKind::Run, None) => "Other checks".into(),
+        (CheckKind::Run, None) => "OTHER CHECKS".into(),
     }
 }
 
@@ -360,16 +377,59 @@ impl CiView {
         out
     }
 
-    /// `names`: the widest name's cells; the column never takes more.
-    /// From `BARS_FROM` columns, after the duration: a bar of the time
-    /// against `scale` and the check's median (NEX-263).
+    /// The columns for `cols` cells: the name's width, the bars (from
+    /// `BARS_FROM`), and the event's width (0: no room).
+    fn columns(cols: usize, names: usize) -> Columns {
+        let bars = cols >= BARS_FROM;
+        let fixed =
+            5 + 1 + WORD + 1 + DUR + 2 + WHEN + if bars { 2 + BAR_W + 2 + MEDIAN_W } else { 0 };
+        let event = if cols >= fixed + 30 + 2 + EVENT {
+            EVENT
+        } else {
+            0
+        };
+        let room = cols.saturating_sub(fixed + event + usize::from(event > 0) * 2);
+        Columns {
+            name: names.min(room).max(8),
+            bars,
+            event,
+        }
+    }
+
+    /// The column heads, faint, over the rows' columns (NEX-259).
+    fn heads(c: Columns, t: &crate::theme::Theme) -> Line<'static> {
+        let ell = t.icons.ellipsis;
+        let mut text = format!(
+            "     {} {} {}",
+            fit("NAME", c.name, ell),
+            fit("STATE", WORD, ell),
+            right("TIME", DUR, ell)
+        );
+        if c.bars {
+            text.push_str(&format!(
+                "  {}  {}",
+                fit("AGAINST THE MEDIAN", BAR_W, ell),
+                fit("", MEDIAN_W, ell)
+            ));
+        }
+        text.push_str(&format!("  {}", fit("WHEN", WHEN, ell)));
+        if c.event > 0 {
+            text.push_str(&format!("  {}", fit("EVENT", c.event, ell)));
+        }
+        Line::styled(text.trim_end().to_owned(), t.faint)
+    }
+
+    /// `c`: the columns (`columns`). From `BARS_FROM` columns, after the
+    /// duration: a bar of the time against `scale` and the check's median
+    /// (NEX-263). `chosen`: the row starts with the cursor.
+    #[allow(clippy::too_many_arguments)]
     fn check_line(
         o: Outcome,
         c: &CheckRecord,
         time: (Option<i64>, Option<CheckMedian>),
         scale: i64,
-        cols: usize,
-        names: usize,
+        cols: Columns,
+        chosen: bool,
         ctx: &Ctx<'_>,
     ) -> Line<'static> {
         let t = ctx.theme;
@@ -382,24 +442,11 @@ impl CiView {
         };
         let when = checks::when(o, c, ctx.now_ms);
         let event = c.event.as_deref().map(clean).unwrap_or_default();
-        // "   ✗ " then name, state, duration, when, and the event if room.
-        const WORD: usize = 10;
-        const DUR: usize = 8;
-        const WHEN: usize = 16;
-        let bars = cols >= BARS_FROM;
-        let fixed =
-            5 + 1 + WORD + 1 + DUR + 2 + WHEN + if bars { 2 + BAR_W + 2 + MEDIAN_W } else { 0 };
-        // `pull_request_target`, the longest common event, fits.
-        const EVENT: usize = 19;
-        let event_w = if cols >= fixed + 30 + 2 + EVENT {
-            EVENT
-        } else {
-            0
-        };
-        let room = cols.saturating_sub(fixed + event_w + usize::from(event_w > 0) * 2);
-        let name_w = names.min(room).max(8);
+        // " › ✗ " then name, state, duration, when, and the event if room.
+        let (bars, event_w, name_w) = (cols.bars, cols.event, cols.name);
+        let cursor = if chosen { t.icons.cursor } else { " " };
         let mut spans = vec![
-            Span::raw("   "),
+            Span::styled(format!(" {cursor} "), t.accent),
             Span::styled(glyph, style),
             Span::raw(" "),
             Span::raw(fit(&clean(&c.name), name_w, ell)),
@@ -577,10 +624,11 @@ impl Component for CiView {
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
         // Long notes wrap; nothing in the header is cut.
         let cols = usize::from(area.width.max(1));
+        // A long line goes on under its own indent (NEX-259).
         let head: Vec<Line<'static>> = self
             .header(ctx)
             .iter()
-            .flat_map(|l| wrap_line(l, cols))
+            .flat_map(|l| wrap_indented(l, cols))
             .collect();
         let head_h = u16::try_from(head.len() + 1).unwrap_or(u16::MAX);
         let [top, body] =
@@ -593,10 +641,12 @@ impl Component for CiView {
         }
         let t = ctx.theme;
         if self.rows.is_empty() {
-            frame.render_widget(Line::styled("   No checks to list.", t.muted), body);
+            frame.render_widget(
+                Line::styled("   No checks to list · r syncs the PR", t.muted),
+                body,
+            );
             return;
         }
-        let cols = usize::from(body.width);
         let names = self
             .checks
             .iter()
@@ -604,6 +654,12 @@ impl Component for CiView {
             .max()
             .unwrap_or(0)
             .min(60);
+        let c = Self::columns(usize::from(body.width), names);
+        let [heads, body] =
+            Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
+        frame.render_widget(Self::heads(c, t), heads);
+        let height = usize::from(body.height);
+        self.page.set(height.max(1));
         // The chosen row stays in view even if the body shrank.
         let top_row = if self.sel >= self.top + height {
             self.sel + 1 - height.max(1)
@@ -617,12 +673,13 @@ impl Component for CiView {
             .skip(top_row)
             .take(height)
             .map(|(at, row)| match row {
-                Row::Group(name) => Line::styled(format!(" {name}"), t.title),
+                Row::Group(name) => Line::styled(format!(" {name}"), t.faint),
                 Row::Check(i) => {
-                    let (o, c) = &self.checks[*i];
+                    let (o, check) = &self.checks[*i];
                     let time = self.times.get(*i).copied().unwrap_or((None, None));
-                    let line = Self::check_line(*o, c, time, self.scale, cols, names, ctx);
-                    if at == self.sel {
+                    let chosen = at == self.sel;
+                    let line = Self::check_line(*o, check, time, self.scale, c, chosen, ctx);
+                    if chosen {
                         ctx.select_row(body, at - top_row);
                         line.style(t.selected)
                     } else {
