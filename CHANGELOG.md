@@ -410,6 +410,10 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- `:next`, the CI board and the overlap map say nothing for the first
+  300 ms of a read, then what they read with the seconds so far, as the
+  other views do (NEX-259). Texts show commit ranges as `a..b` and no
+  longer use `→`, which can take two cells.
 - A narrow header keeps where you are in the x-ray (`tree`) and in a
   compare (its range), and a log group starts with `▾`, not the `›`
   that reads as the cursor (NEX-259).

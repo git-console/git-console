@@ -118,7 +118,7 @@ pub fn describe(plan: &RerunPlan) -> Vec<String> {
             plan.pr_ref
         ),
         format!(
-            "run {}, attempt {} → {}, commit {}",
+            "run {}, attempt {} then {}, commit {}",
             plan.run.id,
             plan.run.attempt,
             plan.run.attempt + 1,
@@ -302,7 +302,7 @@ mod tests {
         let p = plan("completed", &["lint", "vet"], &"b".repeat(40));
         let lines = describe(&p);
         assert_eq!(lines[0], "Re-run the failed jobs of Lint on o/r#7");
-        assert_eq!(lines[1], "run 42, attempt 1 → 2, commit aaaaaaaaaaaa");
+        assert_eq!(lines[1], "run 42, attempt 1 then 2, commit aaaaaaaaaaaa");
         assert_eq!(lines[2], "jobs: lint, vet");
         // NEX-127: the endpoint also re-runs the dependent jobs.
         assert_eq!(

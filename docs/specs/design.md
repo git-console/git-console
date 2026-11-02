@@ -455,7 +455,8 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   its `✓` message in the accent for 150 ms, then fades in 600 ms. A
   view's first read, the PR view's description and detail, and the
   preview of the selected row show nothing for 300 ms, then
-  `Reading the checks⋯`, and from 1 s on the whole seconds so far
+  `Reading the checks⋯` (`:next`, the CI board and the overlap map too,
+  NEX-259), and from 1 s on the whole seconds so far
   (`⋯ 2s`). The empty row is there from the first frame, so nothing
   moves when the words appear. The clock starts at the first frame
   that draws the wait; in the preview each row the cursor reaches

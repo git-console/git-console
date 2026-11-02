@@ -220,6 +220,8 @@ pub struct CiBoardView {
     tints: std::collections::HashMap<Kept, (Change, Cell<Option<i64>>)>,
     /// The last read changed more items than `TINTS_AT_MOST`.
     burst: bool,
+    /// The first read on its way (NEX-259).
+    wait: super::status::Wait,
 }
 
 /// More changed items than this at once: no tints, a count (doc 39 §10).
@@ -343,6 +345,7 @@ impl CiBoardView {
             marks: Default::default(),
             tints: Default::default(),
             burst: false,
+            wait: super::status::Wait::default(),
         }
     }
 
@@ -836,7 +839,10 @@ impl CiBoardView {
         let Some(b) = &self.board else {
             return vec![match &self.error {
                 Some(e) => Line::styled(format!(" {} {}", t.icons.bad, clean(e)), t.alert),
-                None => Line::styled(format!(" Reading{}", t.icons.ellipsis), t.muted),
+                None => Line::styled(
+                    self.wait.label("the board", t.icons.ellipsis, ctx.now_ms),
+                    t.muted,
+                ),
             }];
         };
         let count = |f: fn(&CiState) -> bool| b.mine.iter().filter(|r| f(&r.ci)).count();
@@ -964,6 +970,10 @@ impl Component for CiBoardView {
     /// What changed since the last read is tinted until its fade ends
     /// (NEX-255).
     fn next_frame_ms(&self, now_ms: i64, t: &crate::theme::Theme) -> Option<i64> {
+        // The first read on its way: its wait label's next step.
+        if self.board.is_none() && self.error.is_none() {
+            return self.wait.next_frame_ms(now_ms);
+        }
         self.tints
             .values()
             .filter_map(|(change, since)| {

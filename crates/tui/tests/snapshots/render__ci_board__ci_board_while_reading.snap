@@ -1,9 +1,9 @@
 ---
 source: crates/tui/tests/render.rs
-expression: "asked(IconSet::Unicode).screen(80, 24)"
+expression: "h.waited(80, 24)"
 ---
 " ngt · ci                                                          not read yet "
-" Reading⋯                                                                       "
+" Reading the board⋯                                                             "
 "                                                                                "
 "                                                                                "
 "                                                                                "

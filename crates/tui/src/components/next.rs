@@ -377,6 +377,9 @@ pub struct NextView {
     tints: std::collections::HashMap<ngt_proto::PrId, (Change, Cell<Option<i64>>)>,
     /// The last read changed more rows than `TINTS_AT_MOST`.
     burst: bool,
+    /// The first read on its way (NEX-259): nothing for 300 ms, then the
+    /// label with the seconds so far.
+    wait: super::status::Wait,
 }
 
 /// More changed rows than this at once: no tints, a count (doc 39 §10),
@@ -476,6 +479,7 @@ impl NextView {
             marks: Default::default(),
             tints: Default::default(),
             burst: false,
+            wait: super::status::Wait::default(),
         }
     }
 
@@ -712,7 +716,7 @@ impl NextView {
         let Some(s) = &self.shown else {
             // Nothing read yet: no count, which would claim 0 PRs.
             let mut out = vec![Line::styled(
-                format!(" Reading{}", t.icons.ellipsis),
+                self.wait.label("the queue", t.icons.ellipsis, ctx.now_ms),
                 t.muted,
             )];
             if let Some(p) = &self.problem {
@@ -901,6 +905,10 @@ impl Component for NextView {
     /// What changed since the last read is marked and tinted until its
     /// row is chosen (NEX-255).
     fn next_frame_ms(&self, now_ms: i64, t: &crate::theme::Theme) -> Option<i64> {
+        // The first read on its way: its wait label's next step.
+        if self.shown.is_none() && self.problem.is_none() {
+            return self.wait.next_frame_ms(now_ms);
+        }
         self.tints
             .values()
             .filter_map(|(change, since)| {

@@ -47,7 +47,7 @@ pub fn check(given: &str, now: &str) -> Result<()> {
             crate::text::clean(given)
         ),
         (Some(a), Some(b)) if a != b => {
-            format!("the PR's head moved since the dry run ({a} → {b})")
+            format!("the PR's head moved since the dry run ({a}..{b})")
         }
         _ => "what the write would send changed since the dry run".into(),
     };

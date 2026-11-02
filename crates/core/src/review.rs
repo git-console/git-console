@@ -719,7 +719,7 @@ pub fn describe(w: &Write) -> Vec<String> {
         && *seen != w.context.head_oid
     {
         lines.push(format!(
-            "The PR has new commits since you looked ({} → {}).",
+            "The PR has new commits since you looked ({}..{}).",
             short(seen),
             short(&w.context.head_oid)
         ));
@@ -1324,7 +1324,7 @@ mod tests {
         let lines = describe(&moved);
         assert_eq!(
             lines[2],
-            "The PR has new commits since you looked (aaaaaaaaaaaa → 0123456789ab)."
+            "The PR has new commits since you looked (aaaaaaaaaaaa..0123456789ab)."
         );
         moved.target.seen_head = Some("0123456789abcdef".into());
         assert_eq!(describe(&moved).len(), 2, "not moved: no warning");

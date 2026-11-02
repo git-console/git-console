@@ -140,6 +140,8 @@ pub struct OverlapView {
     top: Cell<usize>,
     /// Rows on screen less one, from the last draw: a page (NEX-231).
     page: Cell<usize>,
+    /// The first read on its way (NEX-259).
+    wait: super::status::Wait,
 }
 
 impl OverlapView {
@@ -154,6 +156,7 @@ impl OverlapView {
             sel: 0,
             top: Cell::new(0),
             page: Cell::new(20),
+            wait: super::status::Wait::default(),
         }
     }
 
@@ -217,7 +220,11 @@ impl OverlapView {
         let Some(map) = &self.map else {
             return vec![match &self.error {
                 Some(e) => Line::styled(format!(" {} {}", t.icons.bad, clean(e)), t.alert),
-                None => Line::styled(format!(" Reading{}", t.icons.ellipsis), t.muted),
+                None => Line::styled(
+                    self.wait
+                        .label("the files of open PRs", t.icons.ellipsis, ctx.now_ms),
+                    t.muted,
+                ),
             }];
         };
         let scope = match &self.repo {
@@ -386,6 +393,13 @@ impl OverlapView {
 }
 
 impl Component for OverlapView {
+    /// The first read on its way: its wait label's next step (NEX-259).
+    fn next_frame_ms(&self, now_ms: i64, _theme: &crate::theme::Theme) -> Option<i64> {
+        (self.map.is_none() && self.error.is_none())
+            .then(|| self.wait.next_frame_ms(now_ms))
+            .flatten()
+    }
+
     fn name(&self) -> &'static str {
         NAME
     }

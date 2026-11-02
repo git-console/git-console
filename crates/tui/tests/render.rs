@@ -10024,9 +10024,36 @@ mod ci_board {
         insta::assert_snapshot!(shown(IconSet::Ascii).screen(80, 24));
     }
 
+    /// NEX-259: nothing for 300 ms, then what it reads.
     #[test]
     fn ci_board_while_reading() {
-        insta::assert_snapshot!(asked(IconSet::Unicode).screen(80, 24));
+        let mut h = asked(IconSet::Unicode);
+        assert!(!h.screen(80, 24).contains("Reading"), "quiet at first");
+        insta::assert_snapshot!(h.waited(80, 24));
+    }
+
+    /// NEX-259: `:next`, the board and the overlap map say nothing for
+    /// 300 ms of their first read, then what they read; a read that
+    /// answers sooner never flashes a label.
+    #[test]
+    fn a_first_read_waits_quietly() {
+        for (name, mut h, words) in [
+            (
+                "next",
+                super::next_view::opened(IconSet::Unicode),
+                "Reading the queue",
+            ),
+            ("board", asked(IconSet::Unicode), "Reading the board"),
+            (
+                "overlap",
+                super::change_areas::asked(IconSet::Unicode),
+                "Reading the files of open PRs",
+            ),
+        ] {
+            assert!(!h.screen(100, 24).contains(words), "{name}: quiet at first");
+            let later = h.waited(100, 24);
+            assert!(later.contains(words), "{name}: {later}");
+        }
     }
 
     /// Nothing red: each part says so; my PRs not read yet say how they
@@ -10747,7 +10774,7 @@ mod next_view {
         }
     }
 
-    fn opened(icons: IconSet) -> Harness {
+    pub(super) fn opened(icons: IconSet) -> Harness {
         let mut h = Harness::new(icons).with(normal());
         let _ = commands_of(&mut h);
         h.press(KeyCode::Char(':'));
@@ -13840,7 +13867,7 @@ mod change_areas {
     }
 
     /// The list, then `O`: the app asks the session for the map.
-    fn asked(icons: IconSet) -> Harness {
+    pub(super) fn asked(icons: IconSet) -> Harness {
         let mut h = Harness::new(icons).with(normal());
         let _ = commands_of(&mut h);
         h.press(KeyCode::Char('O'));
