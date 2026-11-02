@@ -405,6 +405,9 @@ tool copies the matching section into the GitHub release notes.
   `since:7d`, alone or with terms (NEX-159).
 
 ### Security
+- Update the Markdown parser to 0.13.6 for RUSTSEC-2026-0433 (quadratic
+  parsing of nested image wikilinks). ngt keeps the wikilink option off,
+  so it was not exposed.
 - Update the Markdown parser to 0.13.5 and require that patch version.
   It fixes RUSTSEC-2026-0414 and malformed Markdown panics. The wikilink
   option affected by the advisory is off in ngt.
