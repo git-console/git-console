@@ -311,8 +311,8 @@ pub fn words(verdict: &Verdict, blockers: &[Blocker]) -> String {
             let state = crate::text::clean(&q.state.to_lowercase().replace('_', " "));
             format!("in merge queue: {}, {state}{eta}", ordinal(q.position))
         }
-        Verdict::Unknown => "unknown: GitHub is still computing it".into(),
-        Verdict::NotRead => "unknown: not read for this head yet".into(),
+        Verdict::Unknown => "not known: GitHub is still computing it".into(),
+        Verdict::NotRead => "not known: not read for this head yet".into(),
     }
 }
 

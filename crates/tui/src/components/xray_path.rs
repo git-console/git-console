@@ -434,9 +434,12 @@ impl PathView {
             Some((Mergeable::Unknown, _)) | None => (t.icons.unknown, t.muted),
         };
         let ci = match d.map(|d| d.ci(ctx.now_ms)) {
-            Some(ngt_core::ci::CiNow::Known(Some(c))) => format!("CI {}", c.as_str()),
+            // The PR view's words, never GitHub's (NEX-259).
+            Some(ngt_core::ci::CiNow::Known(Some(c))) => {
+                format!("CI {}", super::pr_detail::ci_word(Some(c)))
+            }
             Some(ngt_core::ci::CiNow::Known(None)) => "no CI".to_owned(),
-            _ => "CI unknown".to_owned(),
+            _ => "CI not known".to_owned(),
         };
         let review = match d.map(|d| d.review_now()) {
             Some(ngt_core::review::ReviewNow::Decision(r)) => match r {
@@ -520,7 +523,8 @@ impl PathView {
                 let facts = facts.join(" · ");
                 let number = format!("#{}", r.pr.number);
                 let author = match (r.pr.author.as_deref(), r.pr.author_kind) {
-                    (Some(a), ngt_proto::AuthorKind::Bot) => format!("{} (bot)", clean(a)),
+                    // A bot as the list shows it (NEX-259).
+                    (Some(a), ngt_proto::AuthorKind::Bot) => format!("({})", clean(a)),
                     (Some(a), _) => clean(a),
                     (None, _) => "ghost".to_owned(),
                 };
@@ -664,7 +668,7 @@ impl PathView {
                     Span::styled(
                         fit(
                             &if h.kind == ngt_proto::AuthorKind::Bot {
-                                format!("{} (bot)", clean(&h.login))
+                                format!("({})", clean(&h.login))
                             } else {
                                 clean(&h.login)
                             },

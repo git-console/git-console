@@ -578,7 +578,7 @@ fn detail_200x50_unknown_details() {
     h.press(KeyCode::Enter);
     let screen = h.waited(200, 50);
     assert!(
-        screen.contains("Review ? unknown") && screen.contains("CI     ? unknown"),
+        screen.contains("Review ? not known") && screen.contains("CI     ? not known"),
         "{screen}"
     );
     insta::assert_snapshot!(screen);
@@ -2593,7 +2593,7 @@ fn old_ci_history_reads_unknown_and_kept_states_their_age() {
     v.detail.as_mut().unwrap().checks_total = 0;
     let screen = opened_with(v).screen(120, 30);
     assert!(
-        screen.contains("CI     ? unknown (CI history may have expired)"),
+        screen.contains("CI     ? not known (CI history may have expired)"),
         "{screen}"
     );
     assert!(
@@ -2637,7 +2637,7 @@ fn a_review_ngt_could_not_read_is_unknown() {
     v.summary.details.as_mut().unwrap().review_known = false;
     let screen = opened_with(v).screen(120, 30);
     assert!(
-        screen.contains("Review ? unknown (the host's answer did not say)"),
+        screen.contains("Review ? not known (the host's answer did not say)"),
         "{screen}"
     );
 }
@@ -8954,14 +8954,14 @@ mod merge_line {
         );
         assert_eq!(
             row(state("UNKNOWN")),
-            "Merge  ? unknown: GitHub is still computing it · as of 1m ago"
+            "Merge  ? not known: GitHub is still computing it · as of 1m ago"
         );
         // A detail for another head says nothing about this one.
         let mut old = view(state("CLEAN"));
         old.detail.as_mut().unwrap().head_sha = Some("0".repeat(40));
         assert_eq!(
             merge_row(&opened_with(old).screen(120, 30)),
-            "Merge  ? unknown: not read for this head yet"
+            "Merge  ? not known: not read for this head yet"
         );
     }
 
@@ -11246,8 +11246,9 @@ mod stacked {
     fn what_is_not_read_is_unknown() {
         let screen = opened(IconSet::Unicode, None).screen(120, 30);
         assert!(
-            screen
-                .contains("Stack  layer 3 of 7 in stack #14457 onto trunk · layers below unknown"),
+            screen.contains(
+                "Stack  layer 3 of 7 in stack #14457 onto trunk · layers below not known"
+            ),
             "{screen}"
         );
         let screen = opened(
@@ -11256,7 +11257,7 @@ mod stacked {
         )
         .screen(120, 30);
         assert!(
-            screen.contains("layers below unknown"),
+            screen.contains("layers below not known"),
             "a layer is missing: {screen}"
         );
 
@@ -11268,7 +11269,7 @@ mod stacked {
         let screen = h.screen(120, 30);
         // Never "not in a stack", and never "not read yet": on GitHub
         // Enterprise Server it is never read (NEX-193).
-        assert!(screen.contains("Stack  unknown"), "{screen}");
+        assert!(screen.contains("Stack  not known"), "{screen}");
         assert!(!screen.contains("not read yet"), "{screen}");
         assert!(
             !harness(IconSet::Unicode)
@@ -11613,7 +11614,7 @@ mod opinions {
         v.summary.details.as_mut().unwrap().opinions = None;
         assert_eq!(
             review_line(v),
-            "Review ? unknown (the host's answer did not say)"
+            "Review ? not known (the host's answer did not say)"
         );
     }
     /// kyverno/kyverno#18298's shape (NEX-237): Copilot code review
@@ -11653,7 +11654,7 @@ mod opinions {
     fn detail_approved_by_a_bot_only_200x50() {
         let screen = opened_with(copilot_approved()).screen(200, 50);
         assert!(
-            screen.contains("Reviews copilot-pull-request-reviewer (bot) approved 1h ago"),
+            screen.contains("Reviews (copilot-pull-request-reviewer) approved 1h ago"),
             "{screen}"
         );
         insta::assert_snapshot!(screen);
@@ -11698,8 +11699,8 @@ mod opinions {
         let at = lines.iter().position(|l| l.starts_with("Review ")).unwrap();
         assert_eq!(
             lines[at],
-            "Review ✗ changes requested by coderabbitai (bot), approved by \
-             copilot-pull-request-reviewer (bot), lena-s; GitHub gives no decision \
+            "Review ✗ changes requested by (coderabbitai), approved by \
+             (copilot-pull-request-reviewer), lena-s; GitHub gives no decision \
              (as of 2m ago)"
         );
         // NEX-263: each opinion as a glyph, people and bots apart, and the
@@ -11714,7 +11715,7 @@ mod opinions {
         v.summary.details.as_mut().unwrap().review_decision = None;
         assert_eq!(
             review_line(v),
-            "Review - approved by copilot-pull-request-reviewer (bot); GitHub gives no decision \
+            "Review - approved by (copilot-pull-request-reviewer); GitHub gives no decision \
              (as of 2m ago) | bots ✓ · approvals: 0 people, 1 bot"
         );
         // Kinds not known: no split, never "0 bots".
@@ -11906,7 +11907,7 @@ mod size_and_conflicts {
     fn pr_view_conflicting_80x24() {
         let screen =
             opened_with(view(Some((1_299, 340, 8)), Some(Mergeable::Conflicting))).screen(80, 24);
-        assert_eq!(line(&screen, " +"), " +1299 −340 in 8 files");
+        assert_eq!(line(&screen, " Size"), " Size   +1299 −340 in 8 files");
         assert_eq!(
             line(&screen, " Base"),
             " Base   ↯ conflicts with main (as of 2m ago)"
@@ -11918,7 +11919,7 @@ mod size_and_conflicts {
     fn pr_view_mergeable_200x50() {
         let screen =
             opened_with(view(Some((12, 3, 1)), Some(Mergeable::Mergeable))).screen(200, 50);
-        assert_eq!(line(&screen, " +"), " +12 −3 in 1 file");
+        assert_eq!(line(&screen, " Size"), " Size   +12 −3 in 1 file");
         assert_eq!(
             line(&screen, " Base"),
             " Base   ✓ no conflicts with main (as of 2m ago)"
@@ -11935,7 +11936,7 @@ mod size_and_conflicts {
             Some(Mergeable::Unknown),
         ))));
         let screen = h.screen(80, 24);
-        assert_eq!(line(&screen, " +"), " +12 -3 in 1 file");
+        assert_eq!(line(&screen, " Size"), " Size   +12 -3 in 1 file");
         assert_eq!(
             line(&screen, " Base"),
             " Base   ? GitHub is still checking for conflicts (as of 2m ago)"
@@ -11958,11 +11959,11 @@ mod size_and_conflicts {
         let screen = opened_with(v).screen(80, 24);
         assert_eq!(
             line(&screen, " Base"),
-            " Base   ? unknown (not read for this head yet)"
+            " Base   ? not known (not read for this head yet)"
         );
         assert_eq!(
-            line(&screen, " size"),
-            " size unknown (not read for this head yet)"
+            line(&screen, " Size"),
+            " Size   ? not known (not read for this head yet)"
         );
     }
 

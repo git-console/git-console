@@ -281,6 +281,13 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   a failed read while the map stays is in warn. Landed says passing,
   failing and not known; its `ci:` filter keeps its values
   (`ci:pass`), which are grammar.
+- The PR view and the path view (NEX-259, part 4): the PR view's fact
+  labels (Size, Areas, Merge, Base, Shared, Review, CI, Stack) are
+  faint, as the preview's; the size line has its label too. A value
+  ngt does not know says "not known", with why in brackets, in every
+  fact. A bot is `(name)`, as in the list, in the PR line, the reviews
+  and the path view. The path view's CI says the PR view's words,
+  never GitHub's (`CI passing`, not `CI success`).
 - `:next` (NEX-261, part 1, from round 3 mockup 2): the rows in lanes
   by what they ask of you, in this order: WAITING ON YOU (a review asked
   of you, or asked again), YOURS · FAILING (changes requested, CI

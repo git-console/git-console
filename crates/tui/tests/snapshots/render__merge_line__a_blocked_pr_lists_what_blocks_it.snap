@@ -12,7 +12,7 @@ expression: screen
 "                                                                                                                                                                                                        "
 " Fix token refresh race in session middleware                                                                                                                                                           "
 " org/api-gateway#4812 · open · by mkoenig · head abc                                                                                                                                                    "
-" size unknown (not read for this head yet)                                                                                                                                                              "
+" Size   ? not known (not read for this head yet)                                                                                                                                                        "
 " Areas  ? not known (files not read for this head yet)                                                                                                                                                  "
 "                                                                                                                                                                                                        "
 " Merge  ✗ blocked: 1 required check failing (test (linux)), 1 required check not reported yet (e2e), 1 required check running (test (macos)), review required (2 approvals), 1 unresolved thread · as of"

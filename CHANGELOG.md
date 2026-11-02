@@ -407,6 +407,9 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- The PR view's fact labels are faint, and every fact it does not know
+  says "not known" (NEX-259). Bots show as `(name)` there and in the
+  path view, and the path view's CI uses the PR view's words.
 - Activity, search and overlap show the cursor on the chosen row (NEX-259).
   Activity has column heads like landed, says `-` for an event
   with no PR, and writes commit ranges as `before..after`. Landed says

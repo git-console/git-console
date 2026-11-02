@@ -446,8 +446,9 @@ pub(crate) fn ci_word(ci: Option<CiState>) -> &'static str {
         None => "no checks",
         Some(CiState::Success) => "passing",
         Some(CiState::Failure) => "failing",
-        Some(CiState::Error) => "error",
-        Some(CiState::Pending) => "pending",
+        // One set of CI words in every view (founder, 2026-11-02).
+        Some(CiState::Error) => "failing",
+        Some(CiState::Pending) => "running",
         Some(CiState::Expected) => "expected",
     }
 }
@@ -467,7 +468,7 @@ fn reviewer(r: &ReviewRecord) -> String {
         .as_deref()
         .map_or("unknown author".into(), clean);
     match r.author_kind {
-        ngt_proto::AuthorKind::Bot => format!("{who} (bot)"),
+        ngt_proto::AuthorKind::Bot => format!("({who})"),
         _ => who,
     }
 }
@@ -950,7 +951,8 @@ impl PrDetailView {
         };
         let author = match (&p.author_login, p.author_kind) {
             (None, _) => "unknown author".to_owned(),
-            (Some(a), ngt_proto::AuthorKind::Bot) => format!("{a} (bot)"),
+            // A bot as the list shows it (NEX-259).
+            (Some(a), ngt_proto::AuthorKind::Bot) => format!("({a})"),
             (Some(a), _) => a.clone(),
         };
         // Messages and how fresh the detail is are in the app's header
@@ -985,15 +987,15 @@ impl PrDetailView {
             None => {
                 let (g, s) = t.review(ReviewNow::Unknown);
                 lines.push(Line::from(vec![
-                    Span::raw(" Review "),
+                    Span::styled(" Review ", t.faint),
                     Span::styled(g, s),
-                    Span::raw(" unknown"),
+                    Span::raw(" not known"),
                 ]));
                 let (g, s) = t.ci(None);
                 lines.push(Line::from(vec![
-                    Span::raw(" CI     "),
+                    Span::styled(" CI     ", t.faint),
                     Span::styled(g, s),
-                    Span::raw(" unknown"),
+                    Span::raw(" not known"),
                 ]));
             }
             Some(d) => {
@@ -1013,12 +1015,12 @@ impl PrDetailView {
                     // NEX-90: a decision ngt could not read. NEX-151: with
                     // no decision, what reviewers said is not read yet.
                     ReviewNow::Unknown => (
-                        format!(" unknown ({})", ngt_core::ci::Why::NotRead.words()),
+                        format!(" not known ({})", ngt_core::ci::Why::NotRead.words()),
                         None,
                     ),
                 };
                 lines.push(Line::from(vec![
-                    Span::raw(" Review "),
+                    Span::styled(" Review ", t.faint),
                     Span::styled(g, s),
                     Span::raw(words),
                 ]));
@@ -1039,20 +1041,20 @@ impl PrDetailView {
                     ngt_core::ci::CiNow::Unknown(ngt_core::ci::Why::Checking)
                         if self.detail_error.is_some() =>
                     {
-                        let words = " unknown (workflows that wait for approval not read: \
+                        let words = " not known (workflows that wait for approval not read: \
                                      the last sync failed)";
                         (t.ci(None), words.to_owned())
                     }
                     ngt_core::ci::CiNow::Unknown(ngt_core::ci::Why::Checking) if !self.reading => {
-                        let words = " unknown (workflows that wait for approval not read yet)";
+                        let words = " not known (workflows that wait for approval not read yet)";
                         (t.ci(None), words.to_owned())
                     }
                     ngt_core::ci::CiNow::Unknown(why) => {
-                        (t.ci(None), format!(" unknown ({})", why.words()))
+                        (t.ci(None), format!(" not known ({})", why.words()))
                     }
                 };
                 lines.push(Line::from(vec![
-                    Span::raw(" CI     "),
+                    Span::styled(" CI     ", t.faint),
                     Span::styled(glyph.0, glyph.1),
                     Span::raw(words),
                 ]));
@@ -1186,7 +1188,7 @@ impl PrDetailView {
         let words = match &d.stack {
             // Not "not read yet": GitHub Enterprise Server has no stacks, so
             // there it stays unknown for good (NEX-193).
-            None => "unknown".to_owned(),
+            None => "not known".to_owned(),
             Some(None) => return None,
             Some(Some(place)) => {
                 // The layers come from the last detail read: say how old.
@@ -1204,7 +1206,7 @@ impl PrDetailView {
                             ago(ctx.now_ms, x.fetched_at_ms)
                         ))
                     })
-                    .unwrap_or_else(|| "layers below unknown".to_owned());
+                    .unwrap_or_else(|| "layers below not known".to_owned());
                 format!(
                     "layer {} of {} in stack #{} onto {} · {below}",
                     place.position,
@@ -1218,16 +1220,21 @@ impl PrDetailView {
             None => Span::styled(words, t.muted),
             Some(_) => Span::raw(words),
         };
-        Some(Line::from(vec![Span::raw(" Stack  "), words]))
+        Some(Line::from(vec![Span::styled(" Stack  ", t.faint), words]))
     }
 
     /// Lines added and removed, and files changed, for the head (NEX-160).
     fn size_line(&self, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
         match self.pr.details.as_ref().and_then(|d| d.size) {
-            None => Line::styled(" size unknown (not read for this head yet)", t.muted),
+            // A fact with its faint label, as the others (NEX-259).
+            None => Line::from(vec![
+                Span::styled(" Size   ", t.faint),
+                Span::styled(t.icons.unknown, t.muted),
+                Span::styled(" not known (not read for this head yet)", t.muted),
+            ]),
             Some(s) => Line::from(vec![
-                Span::raw(" "),
+                Span::styled(" Size   ", t.faint),
                 Span::styled(format!("+{}", s.additions), t.added),
                 Span::raw(" "),
                 Span::styled(format!("{}{}", t.icons.minus, s.deletions), t.removed),
@@ -1244,7 +1251,7 @@ impl PrDetailView {
     /// list for the head. A cut list says how much it counts.
     fn areas_line(&self, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
-        let label = Span::raw(" Areas  ");
+        let label = Span::styled(" Areas  ", t.faint);
         if let Some(e) = &self.files_error {
             return Line::from(vec![
                 label,
@@ -1290,7 +1297,7 @@ impl PrDetailView {
             .enumerate()
             .map(|(i, mut row)| {
                 let lead = if i == 0 { LABEL } else { "        " };
-                row.spans.insert(0, Span::raw(lead));
+                row.spans.insert(0, Span::styled(lead, ctx.theme.faint));
                 row
             })
             .collect()
@@ -1382,7 +1389,7 @@ impl PrDetailView {
             None => (
                 t.icons.unknown,
                 t.muted,
-                "unknown (not read for this head yet)".to_owned(),
+                "not known (not read for this head yet)".to_owned(),
             ),
             Some((Mergeable::Unknown, _)) => (
                 t.icons.unknown,
@@ -1397,7 +1404,7 @@ impl PrDetailView {
             }
         };
         let mut spans = vec![
-            Span::raw(" Base   "),
+            Span::styled(" Base   ", t.faint),
             Span::styled(glyph, style),
             Span::raw(format!(" {words}")),
         ];
@@ -1439,7 +1446,7 @@ impl PrDetailView {
             .enumerate()
             .map(|(i, mut row)| {
                 let lead = if i == 0 { LABEL } else { "        " };
-                row.spans.insert(0, Span::raw(lead));
+                row.spans.insert(0, Span::styled(lead, ctx.theme.faint));
                 row
             })
             .collect()
