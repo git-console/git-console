@@ -235,6 +235,33 @@ fn cases() -> Vec<Case> {
                 ] }),
             ),
         },
+        // NEX-261: two groups of two, an issue alone, an issue a merged
+        // PR also closes, and a PR that closes none.
+        Case {
+            fixtures: &["issue_links_cli_five_prs.json"],
+            replay: Replay::Graphql(
+                crate::links::QUERY.into(),
+                json!({ "ids": [
+                    "PR_kwDODKw3uc7uRzzA",
+                    "PR_kwDODKw3uc7tijZP",
+                    "PR_kwDODKw3uc8AAAABLE_4eQ",
+                    "PR_kwDODKw3uc6jcF1R",
+                    "PR_kwDODKw3uc8AAAABJwiFQg",
+                ] }),
+            ),
+        },
+        Case {
+            fixtures: &["issue_links_ci_cli_four_prs.json"],
+            replay: Replay::Graphql(
+                crate::links::ROLLUPS.into(),
+                json!({ "ids": [
+                    "PR_kwDODKw3uc7YJqVF",
+                    "PR_kwDODKw3uc7uRzzA",
+                    "PR_kwDODKw3uc7sNeYY",
+                    "PR_kwDODKw3uc7tijZP",
+                ] }),
+            ),
+        },
         Case {
             fixtures: &["states_cli.json"],
             replay: Replay::Graphql(

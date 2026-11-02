@@ -390,6 +390,7 @@ mod tests {
             checking_waiting: false,
             asked_at_ms: None,
             since: None,
+            links: None,
             head_at_ms: None,
             retention: crate::ci::Retention::default(),
             head_sha: Some("a".repeat(40)),

@@ -1666,6 +1666,58 @@ pub(super) fn record_since(
     Ok(())
 }
 
+/// Store the issues some PRs close (NEX-261), each with the
+/// `updated_at_ms` it was read for, in one transaction. A read that
+/// started before the stored one changes nothing, unless the stored one
+/// is from after a backward clock step. A PR the cache does not hold is
+/// skipped.
+pub(super) fn record_links(
+    conn: &mut Connection,
+    started: i64,
+    reads: &[(crate::provider::IssueLinks, i64)],
+) -> Result<()> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    for (r, updated_ms) in reads {
+        execute_cached(
+            &tx,
+            "INSERT INTO issue_links (pr_pk, updated_ms, read_ms, links_json)
+             SELECT pk, ?2, ?3, ?4 FROM pull_requests WHERE node_id = ?1
+             ON CONFLICT (pr_pk) DO UPDATE SET
+               updated_ms = excluded.updated_ms, read_ms = excluded.read_ms,
+               links_json = excluded.links_json
+             WHERE issue_links.read_ms <= excluded.read_ms
+                OR issue_links.read_ms > excluded.read_ms + ?5",
+            params![
+                r.node_id,
+                updated_ms,
+                started,
+                crate::links::to_stored(&r.links),
+                CLOCK_STEP_MS
+            ],
+        )
+        .map_err(|e| Error::cache("store issue links", e))?;
+    }
+    tx.commit().map_err(|e| Error::cache("commit write", e))?;
+    Ok(())
+}
+
+/// Why the last read of the section's issue links failed (NEX-261);
+/// `None`: it did not.
+pub(super) fn record_links_error(
+    conn: &Connection,
+    section_key: &str,
+    error: Option<&str>,
+) -> Result<()> {
+    conn.execute(
+        "UPDATE sync_state SET links_error = ?2 WHERE scope = ?1",
+        params![section_scope(section_key), error],
+    )
+    .map_err(|e| Error::cache("store the issue-links error", e))?;
+    Ok(())
+}
+
 /// Why the last read of the section's changes since my review failed
 /// (NEX-261); `None`: it did not.
 pub(super) fn record_since_error(

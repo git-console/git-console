@@ -20,11 +20,15 @@ pub enum Change {
 
 /// The rows of `new` that changed since `old`, a read of the same
 /// section, in `new`'s order. `now_ms` decides the CI shown, as the
-/// list does.
-pub fn of(old: &[PrSummary], new: &[PrSummary], now_ms: i64) -> Vec<(PrId, Change)> {
+/// list does. By reference: a view's rows are never cloned for it.
+pub fn of<'a>(
+    old: impl IntoIterator<Item = &'a PrSummary>,
+    new: impl IntoIterator<Item = &'a PrSummary>,
+    now_ms: i64,
+) -> Vec<(PrId, Change)> {
     let before: std::collections::HashMap<&PrId, &PrSummary> =
-        old.iter().map(|p| (&p.id, p)).collect();
-    new.iter()
+        old.into_iter().map(|p| (&p.id, p)).collect();
+    new.into_iter()
         .filter_map(|p| {
             let change = match before.get(&p.id) {
                 None => Some(Change::Update),
@@ -125,6 +129,7 @@ mod tests {
             checking_waiting: false,
             asked_at_ms: None,
             since: None,
+            links: None,
             head_at_ms: Some(NOW),
             retention: crate::ci::Retention::default(),
             review_known: true,

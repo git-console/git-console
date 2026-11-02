@@ -1536,6 +1536,27 @@ CREATE TABLE review_since (
 -- NULL: it did not.
 ALTER TABLE sync_state ADD COLUMN since_error TEXT;
 "#,
+    // Step 54 (NEX-261, founder 2026-11-02): the issues a `:next` row
+    // closes and the open PRs that close each, for its duplicates. One
+    // row per PR, for the PR's update it was read for; a row shows only
+    // while that is the PR's own. `links_json`: `links::to_stored`.
+    // `sync_state.links_error`: why the section's last read failed.
+    r#"
+CREATE TABLE issue_links (
+  pr_pk      INTEGER PRIMARY KEY REFERENCES pull_requests ON DELETE CASCADE,
+  updated_ms INTEGER NOT NULL,
+  read_ms    INTEGER NOT NULL,
+  -- `IS` and `coalesce`: a missing key gives NULL, which a CHECK lets
+  -- pass.
+  links_json TEXT NOT NULL CHECK (
+    json_valid(links_json)
+    AND json_type(links_json, '$.issues') IS 'array'
+    AND coalesce(json_type(links_json, '$.more') IN ('true', 'false'), 0))
+) STRICT;
+-- Why the last read of the section's issue links failed; NULL: it did
+-- not.
+ALTER TABLE sync_state ADD COLUMN links_error TEXT;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

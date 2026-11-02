@@ -253,14 +253,14 @@ impl CiBoardView {
         let Some(old) = &self.board else {
             return;
         };
-        let prs = |b: &CiBoard| -> Vec<ngt_core::cache::PrSummary> {
-            b.mine.iter().map(|r| r.pr.clone()).collect()
-        };
-        let mut changed: Vec<(Kept, Change)> =
-            ngt_core::changes::of(&prs(old), &prs(board), self.now_ms.get())
-                .into_iter()
-                .map(|(id, c)| (Kept::Pr(id, false), c))
-                .collect();
+        let mut changed: Vec<(Kept, Change)> = ngt_core::changes::of(
+            old.mine.iter().map(|r| &r.pr),
+            board.mine.iter().map(|r| &r.pr),
+            self.now_ms.get(),
+        )
+        .into_iter()
+        .map(|(id, c)| (Kept::Pr(id, false), c))
+        .collect();
         changed.extend(
             board
                 .queue

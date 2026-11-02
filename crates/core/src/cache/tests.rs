@@ -25,8 +25,9 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes steps 52 to 45, as a cache from an older release holds them.
-/// Step 52 (NEX-263): no life line. Step 51 (NEX-261): no review request
+/// Undoes steps 54 to 45, as a cache from an older release holds them.
+/// Step 54 (NEX-261): no issue links. Step 53 (NEX-261): no changes since
+/// my review. Step 52 (NEX-263): no life line. Step 51 (NEX-261): no review request
 /// times. Step 50 (NEX-263): no
 /// check history. Step 49 (NEX-262): no kind for a
 /// landed PR's author. Step 48 (NEX-234): merged PRs with their files, and path facts. Step
@@ -34,7 +35,9 @@ impl Drop for Dir {
 /// commit files with counts always (0 for none), and compared files
 /// without `not_utf8`. Step 45 (NEX-237): `author_is_bot` flags and
 /// `bot` in stored reviews and comments.
-const UNDO_53: &str = "
+const UNDO_54: &str = "
+ALTER TABLE sync_state DROP COLUMN links_error;
+DROP TABLE issue_links;
 ALTER TABLE sync_state DROP COLUMN since_error;
 DROP TABLE review_since;
 ALTER TABLE pr_detail_state DROP COLUMN life_json;
@@ -2680,6 +2683,7 @@ fn no_checks_on_an_old_head_is_unknown() {
         checking_waiting: false,
         asked_at_ms: None,
         since: None,
+        links: None,
         head_at_ms: head_ago.map(|d| NOW - d * DAY_MS),
         retention,
         review_known: true,
@@ -2987,7 +2991,7 @@ async fn unreached_events_are_mapped_again_after_the_upgrade() {
         .to_owned();
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_53).unwrap();
+    conn.execute_batch(UNDO_54).unwrap();
     conn.execute_batch(&format!(
         "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
            VALUES (7, 'R_7', 'o/r', 0, 1);
@@ -3083,7 +3087,7 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
     wait_until_closed(&path);
     // Undo steps 46 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_53).unwrap();
+    conn.execute_batch(UNDO_54).unwrap();
     conn.execute_batch(
         "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -3333,7 +3337,7 @@ async fn step_45_keeps_who_wrote_each_row() {
     };
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_53).unwrap();
+    conn.execute_batch(UNDO_54).unwrap();
     let flags: Vec<(i64, bool)> = conn
         .prepare("SELECT number, author_is_bot FROM pull_requests ORDER BY number")
         .unwrap()
@@ -5165,6 +5169,103 @@ mod since_my_review {
             [],
         )
         .unwrap();
+    }
+}
+
+/// NEX-261: the issues a `:next` row closes, read after a sync.
+mod issue_links {
+    use super::*;
+    use crate::links::{Issue, Links};
+    use crate::provider::IssueLinks;
+
+    const NOW: i64 = 10_000_000;
+    const FRESH: i64 = 30 * 60 * 1000;
+
+    fn read(issue: u64) -> IssueLinks {
+        IssueLinks {
+            node_id: "PR_1_1".into(),
+            links: Links {
+                issues: vec![Issue {
+                    repo: "o/r".into(),
+                    number: issue,
+                    prs: vec![],
+                    more: false,
+                }],
+                more_issues: false,
+            },
+        }
+    }
+
+    async fn due(cache: &Cache, now: i64) -> Vec<(String, i64)> {
+        cache.links_due("s".into(), 10, now, FRESH).await.unwrap()
+    }
+
+    async fn issue(cache: &Cache) -> Option<u64> {
+        let d = summary(cache, 1, 1).await.details.unwrap();
+        d.links.map(|(l, _)| l.issues[0].number)
+    }
+
+    /// Due when never read, read for another update, or read more than
+    /// `FRESH` ago. An older read never replaces a newer one; a row shows
+    /// only what was read for its own update.
+    #[tokio::test]
+    async fn links_are_stored_and_read_when_due() {
+        let dir = Dir::new("links-due");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let row = |updated| with_ci(pr(1, 1, "a", updated), Some(CiState::Success), None);
+        cache
+            .record_section_fetch(fetch("s", 100, true, vec![row(10)]))
+            .await
+            .unwrap();
+        assert_eq!(due(&cache, NOW).await, [("PR_1_1".to_owned(), 10)]);
+        cache.record_links(NOW, vec![(read(7), 10)]).await.unwrap();
+        assert_eq!(issue(&cache).await, Some(7));
+        assert!(due(&cache, NOW).await.is_empty());
+        assert_eq!(due(&cache, NOW + FRESH + 1).await.len(), 1, "old");
+        cache
+            .record_links(NOW - 1, vec![(read(8), 10)])
+            .await
+            .unwrap();
+        assert_eq!(issue(&cache).await, Some(7), "an older read");
+        cache
+            .record_section_fetch(fetch("s", 200, true, vec![row(20)]))
+            .await
+            .unwrap();
+        assert_eq!(issue(&cache).await, None, "read for another update");
+        assert_eq!(due(&cache, NOW).await, [("PR_1_1".to_owned(), 20)]);
+        cache
+            .record_links(NOW + 1, vec![(read(9), 20)])
+            .await
+            .unwrap();
+        assert_eq!(issue(&cache).await, Some(9));
+    }
+
+    /// The schema refuses links that are not the stored shape.
+    #[tokio::test]
+    async fn the_schema_refuses_other_shapes() {
+        let dir = Dir::new("links-schema");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch(
+                "s",
+                100,
+                true,
+                vec![with_ci(pr(1, 1, "a", 10), Some(CiState::Success), None)],
+            ))
+            .await
+            .unwrap();
+        cache.record_links(NOW, vec![(read(7), 10)]).await.unwrap();
+        let path = cache.path().to_owned();
+        drop(cache);
+        let conn = Connection::open(path).unwrap();
+        for sql in [
+            "UPDATE issue_links SET links_json = 'not json'",
+            "UPDATE issue_links SET links_json = '[]'",
+            "UPDATE issue_links SET links_json = '{\"issues\": [], \"more\": 1}'",
+            "UPDATE issue_links SET links_json = '{\"issues\": {}, \"more\": false}'",
+        ] {
+            assert!(conn.execute(sql, []).is_err(), "accepted: {sql}");
+        }
     }
 }
 
@@ -9428,7 +9529,7 @@ mod xray {
         drop(cache);
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_53).unwrap();
+        conn.execute_batch(UNDO_54).unwrap();
         conn.execute_batch(
             "UPDATE commit_files SET additions = 0, deletions = 0 WHERE path <> 'lib.rs';
              UPDATE commit_files SET status = 'renamed' WHERE path = 'moved.rs';
@@ -9593,7 +9694,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_53).unwrap();
+        conn.execute_batch(UNDO_54).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -9814,7 +9915,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_53).unwrap();
+        conn.execute_batch(UNDO_54).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;

@@ -19,6 +19,7 @@ pub mod file_lists;
 pub mod files;
 mod gate;
 pub mod landed;
+pub mod links;
 pub mod paths;
 pub mod review_since;
 pub mod search;
@@ -227,6 +228,17 @@ impl Provider for GitHub {
         node_ids: &[String],
     ) -> Result<Vec<ngt_core::provider::SinceMyReview>> {
         review_since::since_of(&self.client, node_ids).await
+    }
+
+    async fn issue_links(
+        &self,
+        node_ids: &[String],
+    ) -> Result<Vec<ngt_core::provider::IssueLinks>> {
+        links::links_of(&self.client, node_ids).await
+    }
+
+    async fn pr_rollups(&self, node_ids: &[String]) -> Result<ngt_core::provider::Rollups> {
+        links::rollups_of(&self.client, node_ids).await
     }
 
     async fn my_teams(&self, login: &str) -> Result<Option<Vec<String>>> {

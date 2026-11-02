@@ -555,7 +555,7 @@ pub struct OneEnd {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum NextRecord {
     Meta(NextMeta),
-    Pr(NextPr),
+    Pr(Box<NextPr>),
     End(OneEnd),
 }
 
@@ -689,7 +689,38 @@ pub struct NextPr {
     pub size: OrUnknown<Size>,
     /// Where the PR changes, from its file list for the head (NEX-173).
     pub areas: OrUnknown<Areas>,
+    /// Each issue the PR closes that other open PRs close too (NEX-261),
+    /// in GitHub's order; `[]`: none. `unknown`: not read since the PR's
+    /// last update.
+    pub duplicates: OrUnknown<Vec<Duplicate>>,
     pub trust: Trust,
+}
+
+/// An issue that more than one open PR closes (NEX-261): from the
+/// issue's own list, so it holds PRs outside the queue too.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct Duplicate {
+    /// The issue's repo, `owner/name`.
+    pub repo: String,
+    pub number: u64,
+    /// Its open PRs read, this one too.
+    pub prs: Vec<DuplicatePr>,
+    /// More PRs close the issue than were read: there can be more open.
+    pub more: bool,
+    pub read_at_ms: i64,
+}
+
+/// One open PR that closes the issue.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct DuplicatePr {
+    pub repo: String,
+    pub number: u64,
+    pub title: String,
+    pub author: Option<String>,
+    /// As in `pr show` (NEX-237).
+    pub author_kind: &'static str,
+    pub draft: bool,
+    pub created_at_ms: i64,
 }
 
 /// Where a PR changes (NEX-173): its files per area, from its file list

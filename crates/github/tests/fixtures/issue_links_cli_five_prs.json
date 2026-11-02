@@ -1,0 +1,206 @@
+{
+  "data": {
+    "nodes": [
+      {
+        "__typename": "PullRequest",
+        "id": "PR_kwDODKw3uc7uRzzA",
+        "closingIssuesReferences": {
+          "totalCount": 1,
+          "nodes": [
+            {
+              "number": 11247,
+              "repository": {
+                "nameWithOwner": "cli/cli"
+              },
+              "closedByPullRequestsReferences": {
+                "totalCount": 2,
+                "nodes": [
+                  {
+                    "id": "PR_kwDODKw3uc7YJqVF",
+                    "number": 13348,
+                    "title": "Add `--json` and `--jq` flags to `gh pr create`",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "createdAt": "2026-05-04T20:11:52Z",
+                    "reviewDecision": "REVIEW_REQUIRED",
+                    "repository": {
+                      "nameWithOwner": "cli/cli"
+                    },
+                    "author": {
+                      "__typename": "User",
+                      "login": "SebTardif"
+                    }
+                  },
+                  {
+                    "id": "PR_kwDODKw3uc7uRzzA",
+                    "number": 13798,
+                    "title": "Add JSON output support to pr create",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "createdAt": "2026-07-06T09:38:35Z",
+                    "reviewDecision": "REVIEW_REQUIRED",
+                    "repository": {
+                      "nameWithOwner": "cli/cli"
+                    },
+                    "author": {
+                      "__typename": "User",
+                      "login": "natsu0529"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "__typename": "PullRequest",
+        "id": "PR_kwDODKw3uc7tijZP",
+        "closingIssuesReferences": {
+          "totalCount": 1,
+          "nodes": [
+            {
+              "number": 13546,
+              "repository": {
+                "nameWithOwner": "cli/cli"
+              },
+              "closedByPullRequestsReferences": {
+                "totalCount": 2,
+                "nodes": [
+                  {
+                    "id": "PR_kwDODKw3uc7sNeYY",
+                    "number": 13758,
+                    "title": "fix(text): preserve percent-encoding in DisplayURL",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "createdAt": "2026-06-30T12:00:22Z",
+                    "reviewDecision": "REVIEW_REQUIRED",
+                    "repository": {
+                      "nameWithOwner": "cli/cli"
+                    },
+                    "author": {
+                      "__typename": "User",
+                      "login": "salarkhannn"
+                    }
+                  },
+                  {
+                    "id": "PR_kwDODKw3uc7tijZP",
+                    "number": 13788,
+                    "title": "fix: preserve percent-encoded path in DisplayURL",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "createdAt": "2026-07-03T10:12:24Z",
+                    "reviewDecision": "REVIEW_REQUIRED",
+                    "repository": {
+                      "nameWithOwner": "cli/cli"
+                    },
+                    "author": {
+                      "__typename": "User",
+                      "login": "happysnaker"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "__typename": "PullRequest",
+        "id": "PR_kwDODKw3uc8AAAABLE_4eQ",
+        "closingIssuesReferences": {
+          "totalCount": 1,
+          "nodes": [
+            {
+              "number": 14844,
+              "repository": {
+                "nameWithOwner": "cli/cli"
+              },
+              "closedByPullRequestsReferences": {
+                "totalCount": 1,
+                "nodes": [
+                  {
+                    "id": "PR_kwDODKw3uc8AAAABLE_4eQ",
+                    "number": 14845,
+                    "title": "Skip token refresh when gh's state directory is not writable",
+                    "state": "OPEN",
+                    "isDraft": false,
+                    "createdAt": "2026-10-27T17:35:19Z",
+                    "reviewDecision": "REVIEW_REQUIRED",
+                    "repository": {
+                      "nameWithOwner": "cli/cli"
+                    },
+                    "author": {
+                      "__typename": "User",
+                      "login": "babakks"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "__typename": "PullRequest",
+        "id": "PR_kwDODKw3uc6jcF1R",
+        "closingIssuesReferences": {
+          "totalCount": 1,
+          "nodes": [
+            {
+              "number": 10527,
+              "repository": {
+                "nameWithOwner": "cli/cli"
+              },
+              "closedByPullRequestsReferences": {
+                "totalCount": 2,
+                "nodes": [
+                  {
+                    "id": "PR_kwDODKw3uc6NlcUR",
+                    "number": 10547,
+                    "title": "Fix: `gh pr create` prioritize `--title` and `--body` over `--fill` when `--web` is present",
+                    "state": "MERGED",
+                    "isDraft": false,
+                    "createdAt": "2025-03-06T05:16:35Z",
+                    "reviewDecision": "APPROVED",
+                    "repository": {
+                      "nameWithOwner": "cli/cli"
+                    },
+                    "author": {
+                      "__typename": "User",
+                      "login": "dankrzeminski32"
+                    }
+                  },
+                  {
+                    "id": "PR_kwDODKw3uc6jcF1R",
+                    "number": 11500,
+                    "title": "Respect `--title` and `--body` in `pr create` web mode",
+                    "state": "OPEN",
+                    "isDraft": true,
+                    "createdAt": "2025-08-13T09:06:33Z",
+                    "reviewDecision": "REVIEW_REQUIRED",
+                    "repository": {
+                      "nameWithOwner": "cli/cli"
+                    },
+                    "author": {
+                      "__typename": "User",
+                      "login": "babakks"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "__typename": "PullRequest",
+        "id": "PR_kwDODKw3uc8AAAABJwiFQg",
+        "closingIssuesReferences": {
+          "totalCount": 0,
+          "nodes": []
+        }
+      }
+    ]
+  }
+}

@@ -2397,8 +2397,44 @@ fn job_log_budget(text: String) {
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
 
+/// The most a read gives a PR (NEX-261): 3 issues, each closed by 10
+/// open PRs, so each row has 3 group lines under it.
+fn with_groups(mut pr: ngt_core::cache::PrSummary) -> ngt_core::cache::PrSummary {
+    use ngt_core::links::{ISSUES_READ, Issue, LinkingPr, Links, PRS_READ};
+    let linking = |n: usize| LinkingPr {
+        node_id: format!("PR_{n}"),
+        repo: "example-org/service-01".into(),
+        number: 20_000 + n as u64,
+        title: "Retry token refresh on 401 with a backoff that grows".into(),
+        author: Some("copilot-swe-agent".into()),
+        author_kind: ngt_proto::AuthorKind::Bot,
+        draft: n.is_multiple_of(2),
+        created_at_ms: queue::NOW,
+        review: Some(None),
+        ci: Some(Some(ngt_proto::CiState::Pending)),
+    };
+    if let Some(d) = pr.details.as_mut() {
+        d.links = Some((
+            Links {
+                issues: (0..ISSUES_READ)
+                    .map(|i| Issue {
+                        repo: "example-org/tracker".into(),
+                        number: 4_000 + i as u64,
+                        prs: (0..PRS_READ).map(linking).collect(),
+                        more: true,
+                    })
+                    .collect(),
+                more_issues: true,
+            },
+            queue::NOW,
+        ));
+    }
+    pr
+}
+
 /// NEX-64: `:next` at its limit, three searches of `LIST_LIMIT` PRs each
-/// with two reasons. Its arrival and every key fit the budget.
+/// with two reasons, and 3 groups each (NEX-261). Its arrival and every
+/// key fit the budget.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_next_view_repaints_within_budget() {
@@ -2419,7 +2455,7 @@ fn a_keystroke_in_a_full_next_view_repaints_within_budget() {
                 ngt_core::next::Gate::ApprovedByBotsOnly,
                 ngt_core::next::Gate::ReReviewAsked,
             ],
-            pr: queue::pr(i),
+            pr: with_groups(queue::pr(i)),
             reasons: vec![
                 Reason::ChangesRequestedOnMine,
                 Reason::Blocked(vec![Blocker::Conflicts, Blocker::BehindBase]),

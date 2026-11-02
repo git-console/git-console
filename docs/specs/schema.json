@@ -3400,6 +3400,86 @@
           ],
           "type": "string"
         },
+        "Duplicate": {
+          "description": "An issue that more than one open PR closes (NEX-261): from the\nissue's own list, so it holds PRs outside the queue too.",
+          "properties": {
+            "more": {
+              "description": "More PRs close the issue than were read: there can be more open.",
+              "type": "boolean"
+            },
+            "number": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "prs": {
+              "description": "Its open PRs read, this one too.",
+              "items": {
+                "$ref": "#/$defs/DuplicatePr"
+              },
+              "type": "array"
+            },
+            "read_at_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "repo": {
+              "description": "The issue's repo, `owner/name`.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "repo",
+            "number",
+            "prs",
+            "more",
+            "read_at_ms"
+          ],
+          "type": "object"
+        },
+        "DuplicatePr": {
+          "description": "One open PR that closes the issue.",
+          "properties": {
+            "author": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "author_kind": {
+              "description": "As in `pr show` (NEX-237).",
+              "type": "string"
+            },
+            "created_at_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "draft": {
+              "type": "boolean"
+            },
+            "number": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "repo": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "repo",
+            "number",
+            "title",
+            "author",
+            "author_kind",
+            "draft",
+            "created_at_ms"
+          ],
+          "type": "object"
+        },
         "Gate": {
           "description": "What else the host says about a PR that waits on my review\n(NEX-261): `workflows_waiting_approval` (with `count`),\n`approved_by_bots_only`, `review_dismissed`, `re_review_asked`,\n`force_pushed_since_review` and `commits_since_review` (with `count`).",
           "properties": {
@@ -3533,6 +3613,10 @@
             "draft": {
               "type": "boolean"
             },
+            "duplicates": {
+              "$ref": "#/$defs/OrUnknown4",
+              "description": "Each issue the PR closes that other open PRs close too (NEX-261),\nin GitHub's order; `[]`: none. `unknown`: not read since the PR's\nlast update."
+            },
             "facts_read_at_ms": {
               "description": "When the PR's detail behind a merge reason (`blocked`,\n`in_merge_queue`, `ready_to_merge`) was read; `null` without such a\nreason (NEX-126).",
               "format": "int64",
@@ -3639,6 +3723,7 @@
             "mergeable",
             "size",
             "areas",
+            "duplicates",
             "trust"
           ],
           "type": "object"
@@ -3782,6 +3867,20 @@
           "anyOf": [
             {
               "$ref": "#/$defs/Areas"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown4": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Duplicate"
+              },
+              "type": "array"
             },
             {
               "$ref": "#/$defs/UnknownWord"

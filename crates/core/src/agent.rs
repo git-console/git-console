@@ -748,6 +748,7 @@ pub const UNTRUSTED_NEXT: &[&str] = &[
     "blockers",
     "waiting_error",
     "areas",
+    "duplicates",
 ];
 
 /// The `meta` record of `next`: each built-in search's freshness, and
@@ -822,7 +823,7 @@ pub fn next_row(
 ) -> Value {
     use crate::next::Reason;
     let pr = &row.pr;
-    value(NextRecord::Pr(r::NextPr {
+    value(NextRecord::Pr(Box::new(r::NextPr {
         id: pr.id.to_string(),
         repo: clean(&pr.pr_ref.full_name),
         number: pr.pr_ref.number,
@@ -879,8 +880,60 @@ pub fn next_row(
         mergeable: mergeable_record(crate::merge::mergeable(pr, None)),
         size: size_record(pr.details.as_ref()),
         areas: areas_record(pr.details.as_ref()),
-        trust: Trust::host_text(vis.of_id(pr.id.repo_db_id)),
-    }))
+        duplicates: duplicates_record(pr.details.as_ref()),
+        trust: duplicates_trust(pr, vis),
+    })))
+}
+
+/// The issues the PR closes that other open PRs close too (NEX-261).
+fn duplicates_record(d: Option<&crate::cache::PrDetailsView>) -> OrUnknown<Vec<r::Duplicate>> {
+    let Some((links, read_at_ms)) = d.and_then(|d| d.links.as_ref()) else {
+        return OrUnknown::UNKNOWN;
+    };
+    OrUnknown::Known(
+        links
+            .groups()
+            .map(|i| r::Duplicate {
+                repo: clean(&i.repo),
+                number: i.number,
+                prs: i
+                    .prs
+                    .iter()
+                    .map(|p| r::DuplicatePr {
+                        repo: clean(&p.repo),
+                        number: p.number,
+                        title: clean(&p.title),
+                        author: p.author.as_deref().map(clean),
+                        author_kind: p.author_kind.as_str(),
+                        draft: p.draft,
+                        created_at_ms: p.created_at_ms,
+                    })
+                    .collect(),
+                more: i.more,
+                read_at_ms: *read_at_ms,
+            })
+            .collect(),
+    )
+}
+
+/// A `:next` row's label: its repo's, and at least "unknown" when a
+/// duplicate is from another repo, whose visibility ngt does not hold.
+fn duplicates_trust(pr: &crate::cache::PrSummary, vis: &Visibility) -> Trust {
+    let own = Trust::host_text(vis.of_id(pr.id.repo_db_id));
+    let foreign = pr
+        .details
+        .as_ref()
+        .and_then(|d| d.links.as_ref())
+        .is_some_and(|(links, _)| {
+            links.groups().any(|i| {
+                i.repo != pr.pr_ref.full_name || i.prs.iter().any(|p| p.repo != pr.pr_ref.full_name)
+            })
+        });
+    if foreign {
+        Trust::strictest([own, Trust::host_text(r::Confidentiality::Unknown)])
+    } else {
+        own
+    }
 }
 
 /// Where the PR changes, from its file list for the head (NEX-173).
@@ -3306,6 +3359,7 @@ mod golden {
                 checking_waiting: false,
                 asked_at_ms: None,
                 since: None,
+                links: None,
                 head_at_ms: None,
                 retention: crate::ci::Retention::default(),
                 review_known: false,
@@ -3460,7 +3514,38 @@ mod golden {
                         more: true,
                     },
                 ],
-                pr: summary(7, true),
+                // NEX-261: a group, its title cleaned of escapes; a second
+                // issue only this PR closes is left out.
+                pr: {
+                    use crate::links::{Issue, LinkingPr, Links};
+                    let mut pr = summary(7, true);
+                    let linking = |number| LinkingPr {
+                        node_id: format!("PR_{number}"),
+                        repo: "o/r".into(),
+                        number,
+                        title: "Also\u{1b}[31m a fix".into(),
+                        author: None,
+                        author_kind: ngt_proto::AuthorKind::Bot,
+                        draft: true,
+                        created_at_ms: 3,
+                        review: None,
+                        ci: None,
+                    };
+                    let issue = |prs| Issue {
+                        repo: "o/r".into(),
+                        number: 4,
+                        prs,
+                        more: true,
+                    };
+                    pr.details.as_mut().expect("details").links = Some((
+                        Links {
+                            issues: vec![issue(vec![linking(7), linking(8)]), issue(vec![])],
+                            more_issues: false,
+                        },
+                        6,
+                    ));
+                    pr
+                },
                 reasons: vec![
                     Reason::CiFailedOnMine,
                     Reason::Blocked(vec![
@@ -3506,6 +3591,7 @@ mod golden {
                         waiting_error: Some("rate limited by github.com; retry in 60 s".into()),
                         asks_error: None,
                         since_error: None,
+                        links_error: None,
                     }),
                 ),
             ],

@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/render.rs
+expression: screen
+---
+" ngt · next                                                       synced 3m ago "
+" [1 Waiting on me 6]  2 Snoozed 1 · 2 not known                                 "
+"                                                                                "
+"        PR                TITLE                     WHY IT IS HERE          AGE "
+"  WAITING ON YOU  2                                                             "
+" > x o  api-gateway#4812  [new activity] Fix toke~  2 workflows wait for ~  12m "
+"        ~ 3 open PRs link issue #4402 · 1 by bots                               "
+"   ! o  billing#1204      Handle Stripe webhook r~  3 commits since your ~  23h "
+"  YOURS · FAILING  2                                                            "
+"   * o  web-app#9921      Migrate settings page t~  changes requested · C~   1h "
+"   + +  api-gateway#4807  Add rate-limit headers ~  blocked: conflicts, b~   3h "
+"  WORKING  1                                                                    "
+"   + o  infra-terra~#311  Bump aws provider to 6.~  in merge queue #2        5h "
+"  READY TO MERGE  1                                                             "
+"   ? ?  mobile-ios#2210   Cache avatar images on ~  ready to merge           2w "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+" j/k move · enter open · : command · z snooze · esc back · q quit · ? all keys  "

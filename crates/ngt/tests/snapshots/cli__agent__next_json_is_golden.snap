@@ -15,6 +15,7 @@ expression: v
       "author": "author-1",
       "author_kind": "user",
       "draft": false,
+      "duplicates": "unknown",
       "facts_read_at_ms": null,
       "gates": [],
       "group": 1,
@@ -46,6 +47,7 @@ expression: v
       "author": "author-0",
       "author_kind": "bot",
       "draft": true,
+      "duplicates": "unknown",
       "facts_read_at_ms": null,
       "gates": [],
       "group": 1,
@@ -125,7 +127,8 @@ expression: v
       "author",
       "blockers",
       "waiting_error",
-      "areas"
+      "areas",
+      "duplicates"
     ]
   }
 }

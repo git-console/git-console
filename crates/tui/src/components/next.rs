@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ngt_core::changes::Change;
+use ngt_core::links::Issue;
 use ngt_core::merge::Blocker;
 use ngt_core::next::{NextRow, Reason, Shown};
 use ngt_core::review::ReviewNow;
@@ -239,15 +240,28 @@ impl Lane {
     }
 }
 
-/// A line of the queue under its column heads: a lane's head, or row
-/// `k` of the rows shown.
+/// A line of the queue under its column heads: a lane's head, row `k`
+/// of the rows shown, or its group `g` (NEX-261).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
     Lane(Lane, usize),
     Row(usize),
+    Group(usize, usize),
 }
 
-/// The lane heads and rows in order: a lane with no row shows no head.
+/// The issues the row's PR closes that other open PRs close too
+/// (NEX-261): a line each under the row.
+fn groups(row: &NextRow) -> impl Iterator<Item = &Issue> {
+    row.pr
+        .details
+        .as_ref()
+        .and_then(|d| d.links.as_ref())
+        .into_iter()
+        .flat_map(|(links, _)| links.groups())
+}
+
+/// The lane heads, rows and groups in order: a lane with no row shows no
+/// head.
 fn places(rows: &[&NextRow]) -> Vec<Place> {
     let mut out = Vec::with_capacity(rows.len() + 4);
     let mut lane = None;
@@ -259,9 +273,25 @@ fn places(rows: &[&NextRow]) -> Vec<Place> {
             lane = Some(l);
         }
         out.push(Place::Row(k));
+        out.extend((0..groups(r).count()).map(|g| Place::Group(k, g)));
     }
     out
 }
+
+/// The open PRs of one group, in a popup (NEX-261, founder 2026-11-02):
+/// Enter opens one.
+struct GroupPopup {
+    /// The row's PR, marked in the list.
+    from: PrKey,
+    issue: Issue,
+    read_at_ms: i64,
+    choice: super::popup::Choice,
+}
+
+/// An issue, for the popup's memory: its repo and number.
+type IssueKey = (String, u64);
+/// A PR in a popup: its repo and number.
+type PrKey = (String, u64);
 
 /// The columns' widths for `cols` cells (NEX-261).
 #[derive(Debug, Clone, Copy)]
@@ -380,6 +410,11 @@ pub struct NextView {
     /// (NEX-257).
     other_pick: Option<ngt_proto::PrId>,
     sel: usize,
+    /// The chosen row's group line the cursor is on; `None`: the row.
+    group: Option<usize>,
+    /// A group's PRs (NEX-261), and where each group's popup was last.
+    popup: Option<GroupPopup>,
+    popup_memory: super::popup::Memories<IssueKey, PrKey>,
     top: Cell<usize>,
     /// Rows on screen less one, from the last draw: a page (NEX-231).
     page: Cell<usize>,
@@ -419,6 +454,9 @@ impl Default for NextView {
 impl NextView {
     /// A key, before the chosen row counts as seen.
     fn key(&mut self, key: KeyEvent) -> Action {
+        if self.popup.is_some() {
+            return self.popup_key(key);
+        }
         if self.facets.is_open() {
             if let Some(word) = self.facets.key(key) {
                 let step = filter_line::toggle(&mut self.query, &word);
@@ -442,10 +480,11 @@ impl NextView {
         let Some(old) = &self.shown else {
             return;
         };
-        let prs = |s: &Shown| -> Vec<ngt_core::cache::PrSummary> {
-            s.queue.rows.iter().map(|r| r.pr.clone()).collect()
-        };
-        let changed = ngt_core::changes::of(&prs(old), &prs(shown), self.now_ms.get());
+        let changed = ngt_core::changes::of(
+            old.queue.rows.iter().map(|r| &r.pr),
+            shown.queue.rows.iter().map(|r| &r.pr),
+            self.now_ms.get(),
+        );
         let listed: std::collections::HashSet<&ngt_proto::PrId> =
             shown.queue.rows.iter().map(|r| &r.pr.id).collect();
         self.marks.retain(|id| listed.contains(id));
@@ -458,6 +497,101 @@ impl NextView {
             }
             self.marks.insert(id);
         }
+    }
+
+    /// A key in a group's popup: j/k move, Enter opens the PR (from the
+    /// cache, or read from the host), Esc and q close.
+    fn popup_key(&mut self, key: KeyEvent) -> Action {
+        let ctrl = key
+            .modifiers
+            .contains(crossterm::event::KeyModifiers::CONTROL);
+        let Some(p) = self.popup.as_mut() else {
+            return Action::None;
+        };
+        let rows = p.issue.prs.len();
+        match key.code {
+            KeyCode::Down | KeyCode::Char('j') if !ctrl => p.choice.down(rows),
+            KeyCode::Up | KeyCode::Char('k') if !ctrl => p.choice.up(),
+            KeyCode::Enter | KeyCode::Esc | KeyCode::Char('q') if !ctrl => {
+                let p = self.popup.take().expect("open");
+                let Some(i) = p.choice.of(rows) else {
+                    return Action::Consumed;
+                };
+                let pr = &p.issue.prs[i];
+                self.popup_memory.keep(
+                    (p.issue.repo.clone(), p.issue.number),
+                    (pr.repo.clone(), pr.number),
+                    i,
+                );
+                if key.code == KeyCode::Enter {
+                    return Action::Find(ngt_core::grammar::PrTarget::Ref {
+                        host: None,
+                        full_name: pr.repo.clone(),
+                        number: pr.number,
+                    });
+                }
+            }
+            _ => {}
+        }
+        Action::Consumed
+    }
+
+    /// Open the popup of the chosen row's group `g`, on the PR chosen
+    /// last in it.
+    fn open_group(&mut self, g: usize) -> Action {
+        let Some(row) = self.chosen() else {
+            return Action::Consumed;
+        };
+        let Some(read_at_ms) = row
+            .pr
+            .details
+            .as_ref()
+            .and_then(|d| d.links.as_ref())
+            .map(|(_, at)| *at)
+        else {
+            return Action::Consumed;
+        };
+        let Some(issue) = groups(row).nth(g).cloned() else {
+            return Action::Consumed;
+        };
+        let at = self
+            .popup_memory
+            .find(
+                &(issue.repo.clone(), issue.number),
+                issue.prs.iter().map(|p| (p.repo.clone(), p.number)),
+            )
+            .unwrap_or(0);
+        self.popup = Some(GroupPopup {
+            from: (row.pr.pr_ref.full_name.clone(), row.pr.pr_ref.number),
+            issue,
+            read_at_ms,
+            choice: super::popup::Choice::at(at),
+        });
+        Action::Consumed
+    }
+
+    /// The cursor's places in order: each row, then its groups.
+    fn stops(&self) -> Vec<(usize, Option<usize>)> {
+        self.rows()
+            .iter()
+            .enumerate()
+            .flat_map(|(k, r)| {
+                std::iter::once((k, None)).chain((0..groups(r).count()).map(move |g| (k, Some(g))))
+            })
+            .collect()
+    }
+
+    /// Move the cursor `by` places, rows and groups alike.
+    fn step(&mut self, by: isize) {
+        let stops = self.stops();
+        let Some(at) = stops.iter().position(|s| *s == (self.sel, self.group)) else {
+            self.group = None;
+            return;
+        };
+        let to = at
+            .saturating_add_signed(by)
+            .min(stops.len().saturating_sub(1));
+        (self.sel, self.group) = stops[to];
     }
 
     /// The chosen row is seen: its mark goes (NEX-255).
@@ -493,6 +627,9 @@ impl NextView {
             snoozed: false,
             other_pick: None,
             sel: 0,
+            group: None,
+            popup: None,
+            popup_memory: super::popup::Memories::new(super::popup::PRS_KEPT),
             top: Cell::new(0),
             page: Cell::new(20),
             query: None,
@@ -567,8 +704,13 @@ impl NextView {
                 self.query = None;
                 self.refilter(before);
             }
-            filter_line::Step::Move(KeyCode::Up) => self.sel = self.sel.saturating_sub(1),
+            // The arrows in the filter move by rows: off a group's line.
+            filter_line::Step::Move(KeyCode::Up) => {
+                self.group = None;
+                self.sel = self.sel.saturating_sub(1);
+            }
             filter_line::Step::Move(_) => {
+                self.group = None;
                 self.sel = (self.sel + 1).min(self.passing.len().saturating_sub(1));
             }
             filter_line::Step::Kept => {}
@@ -797,6 +939,152 @@ impl NextView {
         Line::from(spans)
     }
 
+    /// A group's line under its row (NEX-261, founder 2026-11-02): how
+    /// many open PRs close the issue, and how many are by bots when that
+    /// is known. The glyph sits under the row's PR column.
+    fn group_line(
+        issue: &Issue,
+        row: &NextRow,
+        chosen: bool,
+        cols: usize,
+        t: &crate::theme::Theme,
+    ) -> Line<'static> {
+        let cursor = if chosen { t.icons.cursor } else { " " };
+        let n = issue.prs.len();
+        let more = if issue.more { "+" } else { "" };
+        let at = if issue.repo == row.pr.pr_ref.full_name {
+            format!("#{}", issue.number)
+        } else {
+            format!("{}#{}", clean(&issue.repo), issue.number)
+        };
+        let mut text = format!("{n}{more} open PRs link issue {at}");
+        if let Some(bots) = issue.bots().filter(|b| *b > 0) {
+            text.push_str(&format!(" · {bots} by bots"));
+        }
+        let room = cols.saturating_sub(8 + width(t.icons.same_issue) + 1);
+        Line::from(vec![
+            Span::styled(format!(" {cursor}"), t.accent),
+            Span::raw("      "),
+            Span::styled(t.icons.same_issue, t.accent),
+            Span::raw(" "),
+            Span::styled(fit(&text, room, t.icons.ellipsis), t.muted),
+        ])
+    }
+
+    /// A group's popup: each open PR with its CI and review, who wrote
+    /// it and when it was opened. The row's own PR says so.
+    fn render_popup(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>, p: &GroupPopup) {
+        use ratatui::widgets::Clear;
+        let t = ctx.theme;
+        let ell = t.icons.ellipsis;
+        let width_all = area.width.saturating_sub(4).min(100);
+        let inner = usize::from(width_all.saturating_sub(2));
+        let refs: Vec<String> = p
+            .issue
+            .prs
+            .iter()
+            .map(|pr| clean(&format!("{}#{}", pr.repo, pr.number)))
+            .collect();
+        let ref_w = refs.iter().map(|r| width(r)).max().unwrap_or(0).min(30);
+        let whos: Vec<(String, Style)> = p
+            .issue
+            .prs
+            .iter()
+            .map(|pr| match (&pr.author, pr.author_kind) {
+                (None, _) => (
+                    "(unknown)".to_owned(),
+                    t.faint.add_modifier(Modifier::ITALIC),
+                ),
+                (Some(a), AuthorKind::Bot) => (
+                    clean(&format!("({a})")),
+                    t.faint.add_modifier(Modifier::ITALIC),
+                ),
+                (Some(a), _) => (clean(a), t.muted),
+            })
+            .collect();
+        let who_w = whos
+            .iter()
+            .map(|(w, _)| width(w))
+            .max()
+            .unwrap_or(0)
+            .min(20);
+        let age_w = 4;
+        // The glyphs, and the gaps between the columns.
+        let title_w = inner.saturating_sub(12 + ref_w + who_w + age_w);
+        let rows: Vec<Line<'static>> = p
+            .issue
+            .prs
+            .iter()
+            .zip(&refs)
+            .zip(&whos)
+            .map(|((pr, r), (who, who_style))| {
+                let (ci, ci_style) = t.ci(pr.ci);
+                let (rv, rv_style) = match pr.review {
+                    None => (t.icons.unknown, t.muted),
+                    Some(None) => (t.icons.none, t.muted),
+                    Some(Some(d)) => t.review(ReviewNow::Decision(d)),
+                };
+                let this = pr.repo == p.from.0 && pr.number == p.from.1;
+                let mut tag = String::new();
+                if this {
+                    tag.push_str("[this PR] ");
+                }
+                if pr.draft {
+                    tag.push_str("[draft] ");
+                }
+                let title = fit(&format!("{tag}{}", clean(&pr.title)), title_w, ell);
+                let age = crate::format::age(ctx.now_ms, pr.created_at_ms);
+                Line::from(vec![
+                    Span::raw(" "),
+                    Span::styled(ci, ci_style),
+                    Span::raw(" "),
+                    Span::styled(rv, rv_style),
+                    Span::raw("  "),
+                    Span::styled(fit(r, ref_w, ell), t.muted),
+                    Span::raw("  "),
+                    Span::styled(title, if this { t.muted } else { Style::default() }),
+                    Span::raw("  "),
+                    Span::styled(fit(who, who_w, ell), *who_style),
+                    Span::styled(format!("  {age:>age_w$}"), t.muted),
+                ])
+            })
+            .collect();
+        let issue = format!("{}#{}", clean(&p.issue.repo), p.issue.number);
+        let more = if p.issue.more { "+" } else { "" };
+        let title = format!(
+            "{}{more} open PRs link {issue} · read {} ago",
+            p.issue.prs.len(),
+            crate::format::age(ctx.now_ms, p.read_at_ms)
+        );
+        let height = u16::try_from(rows.len().min(12) + 2)
+            .unwrap_or(u16::MAX)
+            .min(area.height);
+        let rect = super::popup::centred(area, width_all, height);
+        let chosen = p.choice.of(rows.len()).unwrap_or(0);
+        let skip = super::popup::skip_to(chosen, usize::from(height.saturating_sub(2)));
+        let lines: Vec<Line<'static>> = rows
+            .into_iter()
+            .enumerate()
+            .skip(skip)
+            .map(|(i, l)| {
+                if i == chosen {
+                    super::popup::with_cursor(l, t).style(t.selected)
+                } else {
+                    l
+                }
+            })
+            .collect();
+        super::popup::backdrop(frame);
+        frame.render_widget(Clear, rect);
+        frame.render_widget(
+            Paragraph::new(lines).block(t.popup(
+                &title,
+                &[("j/k", "move"), ("enter", "open"), ("esc/q", "close")],
+            )),
+            rect,
+        );
+    }
+
     /// The column heads, faint, over the rows' columns.
     fn heads(c: Columns, t: &crate::theme::Theme) -> Line<'static> {
         // `fit` cuts a head to its column, so the heads stay over their
@@ -949,11 +1237,16 @@ impl NextView {
     /// gone (snoozed, or a sync removed it), on the row in its place.
     fn keep(&mut self, before: Option<ngt_proto::PrId>) {
         let rows = self.rows();
-        let sel = before
-            .and_then(|id| rows.iter().position(|r| r.pr.id == id))
-            .unwrap_or(self.sel)
-            .min(rows.len().saturating_sub(1));
+        let found = before
+            .as_ref()
+            .and_then(|id| rows.iter().position(|r| r.pr.id == *id));
+        let sel = found.unwrap_or(self.sel).min(rows.len().saturating_sub(1));
+        // On a group line: it stays when its row does and still has it.
+        let group = self
+            .group
+            .filter(|g| found.is_some() && *g < rows.get(sel).map_or(0, |r| groups(r).count()));
         self.sel = sel;
+        self.group = group;
     }
 }
 
@@ -1032,7 +1325,14 @@ impl Component for NextView {
     }
 
     fn typing(&self) -> bool {
-        self.facets.is_open() || self.query.as_ref().is_some_and(FilterLine::editing)
+        self.popup.is_some()
+            || self.facets.is_open()
+            || self.query.as_ref().is_some_and(FilterLine::editing)
+    }
+
+    /// A group's popup is a menu: no input line.
+    fn has_input(&self) -> bool {
+        self.popup.is_none() && self.typing()
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> Action {
@@ -1096,12 +1396,20 @@ impl Component for NextView {
     fn run(&mut self, index: usize, key: KeyEvent) -> Action {
         let len = self.passing.len();
         match (index, key.code) {
-            (MOVE, KeyCode::Char('k') | KeyCode::Up) => self.sel = self.sel.saturating_sub(1),
-            (MOVE, _) => self.sel = (self.sel + 1).min(len.saturating_sub(1)),
-            (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.sel = 0,
-            (ENDS, _) => self.sel = len.saturating_sub(1),
-            (PAGE, KeyCode::PageUp) => self.sel = self.sel.saturating_sub(self.page.get()),
-            (PAGE, _) => self.sel = (self.sel + self.page.get()).min(len.saturating_sub(1)),
+            (MOVE, KeyCode::Char('k') | KeyCode::Up) => self.step(-1),
+            (MOVE, _) => self.step(1),
+            (ENDS | PAGE, _) => {
+                self.group = None;
+                match (index, key.code) {
+                    (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.sel = 0,
+                    (ENDS, _) => self.sel = len.saturating_sub(1),
+                    (_, KeyCode::PageUp) => self.sel = self.sel.saturating_sub(self.page.get()),
+                    _ => self.sel = (self.sel + self.page.get()).min(len.saturating_sub(1)),
+                }
+            }
+            (OPEN, _) if self.group.is_some() => {
+                return self.open_group(self.group.unwrap_or(0));
+            }
             (OPEN, _) => {
                 return self
                     .chosen()
@@ -1126,6 +1434,7 @@ impl Component for NextView {
                     let back = std::mem::replace(&mut self.other_pick, here);
                     self.snoozed = snoozed;
                     self.sel = 0;
+                    self.group = None;
                     self.top.set(0);
                     self.refilter(back);
                 }
@@ -1179,6 +1488,10 @@ impl Component for NextView {
     }
 
     fn render_over(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
+        if let Some(p) = &self.popup {
+            self.render_popup(frame, area, ctx, p);
+            return;
+        }
         if let Some(q) = self.query.as_ref().filter(|_| self.shown.is_some()) {
             let above = Rect {
                 height: area.height.saturating_sub(1),
@@ -1269,10 +1582,11 @@ impl Component for NextView {
         let places = places(&rows);
         let height = usize::from(body.height).max(1);
         self.page.set(height.saturating_sub(1).max(1));
-        let at = places
-            .iter()
-            .position(|p| *p == Place::Row(self.sel))
-            .unwrap_or(0);
+        let here = match self.group {
+            Some(g) => Place::Group(self.sel, g),
+            None => Place::Row(self.sel),
+        };
+        let at = places.iter().position(|p| *p == here).unwrap_or(0);
         let mut top = self.top.get().min(places.len().saturating_sub(1));
         // The chosen row's lane head shows when the row is the lane's first.
         let first = if at > 0 && height > 1 && matches!(places[at - 1], Place::Lane(..)) {
@@ -1293,8 +1607,17 @@ impl Component for NextView {
             .enumerate()
             .map(|(y, p)| match *p {
                 Place::Lane(lane, n) => Self::lane_line(lane, n, oldest, ctx.now_ms, t),
+                Place::Group(k, g) => {
+                    let chosen = here == Place::Group(k, g);
+                    if chosen {
+                        ctx.select_row(body, y);
+                    }
+                    let issue = groups(rows[k]).nth(g).expect("a group");
+                    let line = Self::group_line(issue, rows[k], chosen, cols, t);
+                    if chosen { line.style(t.selected) } else { line }
+                }
                 Place::Row(k) => {
-                    let chosen = k == self.sel;
+                    let chosen = here == Place::Row(k);
                     if chosen {
                         ctx.select_row(body, y);
                     }

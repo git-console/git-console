@@ -1103,6 +1103,41 @@ async fn sync_section_showing<P: Provider>(
                     });
                 }
             }
+            // The issues `:next`'s rows close and the open PRs that close
+            // each (NEX-261), for its duplicates: in the three searches.
+            // As above, a failure keeps what is stored; a row then shows
+            // no group until it is read for its update.
+            if crate::next::Source::ALL
+                .iter()
+                .any(|s| s.section().key == section.key)
+            {
+                let links = read_links(provider, cache, &section.key, clock).await;
+                if let Err(e) = &links {
+                    tracing::warn!(
+                        code = e.code().as_str(),
+                        "cannot read issue links: {}",
+                        e.log_text()
+                    );
+                    hold_on_rate_limit(cache, &section.key, e, clock).await;
+                }
+                if let Err(e) = cache
+                    .record_links_error(
+                        section.key.clone(),
+                        links.as_ref().err().map(Error::to_string),
+                    )
+                    .await
+                {
+                    tracing::warn!("cannot store the issue-links outcome: {}", e.log_text());
+                }
+                if let Err(e) = links
+                    && e.stops_all()
+                {
+                    return Err(Failure {
+                        listed: true,
+                        ..fail(e)
+                    });
+                }
+            }
             // An incomplete walk prunes nothing (rule 6). In a section of
             // open PRs, the members it did not see are read one by one:
             // a closed, merged or gone PR leaves now (NEX-100). A walk
@@ -1384,6 +1419,63 @@ async fn read_since<P: Provider>(
             })
             .collect();
         cache.record_since(started, reads).await?;
+    }
+    Ok(())
+}
+
+/// PRs whose issue links one sync reads at most (NEX-261), in chunks
+/// of 25: 1 point each on cli/cli (2026-11-02). A PR not updated is read
+/// again after `LINKS_FRESH_MS`: another PR can link its issue without a
+/// change to it.
+const LINKS_MAX: usize = 60;
+const LINKS_CHUNK: usize = 25;
+const LINKS_FRESH_MS: i64 = 30 * 60 * 1000;
+/// PRs per rollup query (NEX-261).
+const ROLLUPS_CHUNK: usize = 50;
+
+/// Read the due rows' issue links, 25 a query, then the checks of the PRs
+/// in a group (two open PRs or more on one issue). Each chunk is stored
+/// whole, with its rollups, or not at all.
+async fn read_links<P: Provider>(
+    provider: &P,
+    cache: &Cache,
+    section_key: &str,
+    clock: Clock,
+) -> Result<()> {
+    let due = cache
+        .links_due(section_key.to_owned(), LINKS_MAX, clock(), LINKS_FRESH_MS)
+        .await?;
+    for chunk in due.chunks(LINKS_CHUNK) {
+        let started = clock();
+        let ids: Vec<String> = chunk.iter().map(|(node, _)| node.clone()).collect();
+        let mut reads = provider.issue_links(&ids).await?;
+        let mut grouped: Vec<String> = Vec::new();
+        for r in &reads {
+            for p in r.links.groups().flat_map(|i| &i.prs) {
+                if !grouped.contains(&p.node_id) {
+                    grouped.push(p.node_id.clone());
+                }
+            }
+        }
+        let mut rollups = std::collections::HashMap::new();
+        for ids in grouped.chunks(ROLLUPS_CHUNK) {
+            rollups.extend(provider.pr_rollups(ids).await?);
+        }
+        for r in &mut reads {
+            for issue in &mut r.links.issues {
+                for p in &mut issue.prs {
+                    p.ci = rollups.get(&p.node_id).copied().flatten();
+                }
+            }
+        }
+        let reads = reads
+            .into_iter()
+            .filter_map(|r| {
+                let updated = chunk.iter().find(|(node, _)| *node == r.node_id)?.1;
+                Some((r, updated))
+            })
+            .collect();
+        cache.record_links(started, reads).await?;
     }
     Ok(())
 }
@@ -6649,6 +6741,12 @@ fn stored_next_problems(
         }
         if let Some(w) = &status.since_error {
             let text = format!("changes since your reviews not read: {w}");
+            if !out.waiting.contains(&text) {
+                out.waiting.push(text);
+            }
+        }
+        if let Some(w) = &status.links_error {
+            let text = format!("PRs that close the same issue not read: {w}");
             if !out.waiting.contains(&text) {
                 out.waiting.push(text);
             }

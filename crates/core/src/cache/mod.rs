@@ -382,6 +382,40 @@ impl Cache {
             .await
     }
 
+    /// [`read::links_due`].
+    pub async fn links_due(
+        &self,
+        section_key: String,
+        limit: usize,
+        now_ms: i64,
+        fresh_ms: i64,
+    ) -> Result<Vec<(String, i64)>> {
+        self.read(move |conn| read::links_due(conn, &section_key, limit, now_ms, fresh_ms))
+            .await
+    }
+
+    /// Store the issues some PRs close, read at `started_ms`, each with
+    /// the `updated_at_ms` it was due for (NEX-261).
+    pub async fn record_links(
+        &self,
+        started_ms: i64,
+        reads: Vec<(crate::provider::IssueLinks, i64)>,
+    ) -> Result<()> {
+        self.call(move |conn| write::record_links(conn, started_ms, &reads))
+            .await
+    }
+
+    /// Why the last read of the section's issue links failed (NEX-261);
+    /// `None`: it did not.
+    pub async fn record_links_error(
+        &self,
+        section_key: String,
+        error: Option<String>,
+    ) -> Result<()> {
+        self.call(move |conn| write::record_links_error(conn, &section_key, error.as_deref()))
+            .await
+    }
+
     /// Store what changed since my latest review of some PRs, read at
     /// `started_ms`, each with the `updated_at_ms` it was due for
     /// (NEX-261).

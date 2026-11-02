@@ -115,6 +115,14 @@ Controls:
   `hidden_tag_text_never_passes`, `hidden_carriers_never_pass`,
   `escape_sequences_in_titles_never_reach_the_terminal`,
   `odd_spaces_show_as_plain_spaces`.
+- PRs that close the same issue (NEX-261): the titles and logins of open
+  PRs from any repo and author, also outside the user's queue, reach
+  `:next`'s popup and `ngt next --json` (`duplicates`). Both go through
+  `clean`, and a row with a duplicate from another repo is labelled at
+  least `unknown` confidentiality: ngt does not hold that repo's
+  visibility. Enter opens such a PR only through `Find`, by repo and
+  number, never by a URL from the host. Test
+  `every_record_shape_is_golden` (an escape in a duplicate's title).
 - Hidden characters in code are shown, not only removed (NEX-242), as
   GitHub's banner for hidden or bidirectional text does.
   `text::hidden_chars` counts, with the rows in the session's blocking

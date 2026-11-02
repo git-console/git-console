@@ -178,6 +178,11 @@ struct State {
     asks: Mutex<VecDeque<Result<Vec<crate::provider::ReviewAsks>>>>,
     since_my: Mutex<VecDeque<Result<Vec<crate::provider::SinceMyReview>>>>,
     since_my_calls: Mutex<Vec<Vec<String>>>,
+    /// `issue_links` and `pr_rollups` answers and calls (NEX-261).
+    links: Mutex<VecDeque<Result<Vec<crate::provider::IssueLinks>>>>,
+    links_calls: Mutex<Vec<Vec<String>>>,
+    rollups: Mutex<VecDeque<Result<crate::provider::Rollups>>>,
+    rollups_calls: Mutex<Vec<Vec<String>>>,
     asks_calls: Mutex<Vec<Vec<String>>>,
     /// Answers for `my_teams` (NEX-273), and the logins each asked for;
     /// with none queued, the teams are not known.
@@ -763,6 +768,20 @@ impl Provider for Fake {
             .unwrap()
             .push(node_ids.to_vec());
         let next = self.0.since_my.lock().unwrap().pop_front();
+        next.unwrap_or(Ok(Vec::new()))
+    }
+
+    async fn issue_links(&self, node_ids: &[String]) -> Result<Vec<crate::provider::IssueLinks>> {
+        self.0.request("issue_links").await;
+        self.0.links_calls.lock().unwrap().push(node_ids.to_vec());
+        let next = self.0.links.lock().unwrap().pop_front();
+        next.unwrap_or(Ok(Vec::new()))
+    }
+
+    async fn pr_rollups(&self, node_ids: &[String]) -> Result<crate::provider::Rollups> {
+        self.0.request("pr_rollups").await;
+        self.0.rollups_calls.lock().unwrap().push(node_ids.to_vec());
+        let next = self.0.rollups.lock().unwrap().pop_front();
         next.unwrap_or(Ok(Vec::new()))
     }
 
@@ -9373,6 +9392,178 @@ async fn a_sync_reads_what_changed_since_my_reviews() {
         .await
         .unwrap();
     assert_eq!(shown(&cache, 59).await, None, "another head");
+}
+
+/// NEX-261 (founder 2026-11-02): a sync of any of `:next`'s searches
+/// reads the issues its rows close, 25 PRs per query, the most recently
+/// updated first, and then the checks of the PRs in a group only (two
+/// open PRs or more on one issue). A row shows a read only for its
+/// update. A failed chunk keeps what is stored and says why; a read is
+/// due again after 30 minutes, as another PR can link the issue; a rate
+/// limit stops the sync and changes nothing stored.
+#[tokio::test(start_paused = true)]
+async fn a_sync_reads_the_issues_its_rows_close() {
+    use crate::links::{Issue, LinkingPr, Links};
+    use crate::provider::IssueLinks;
+    fresh_clock();
+    let dir = Dir::new("links-sync");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let queue = Section::review_queue();
+    let mine = crate::next::Source::Mine.section();
+    let keys = vec![queue.key.clone(), mine.key.clone()];
+    let state = Arc::new(State::default());
+    let fake = Fake(state.clone());
+    let listed = |n: u64| {
+        let mut p = pr(n);
+        p.details = Some(PrDetails {
+            stack: None,
+            read_by_viewer: None,
+            base_ref: None,
+            head_ref: None,
+            my_review: None,
+            review_decision: None,
+            ci_state: None,
+            head_sha: Some("a".repeat(40)),
+            ci_known: true,
+            head_at_ms: None,
+            review_known: true,
+            opinions: None,
+            size: None,
+            mergeable: None,
+        });
+        p
+    };
+    let prs: Vec<PrRecord> = (1..=30).map(listed).collect();
+    let linking = |id: &str, number: u64| LinkingPr {
+        node_id: id.into(),
+        repo: "o/r".into(),
+        number,
+        title: format!("Fix {number}"),
+        author: Some("someone".into()),
+        author_kind: ngt_proto::AuthorKind::User,
+        draft: false,
+        created_at_ms: 10,
+        review: Some(None),
+        ci: None,
+    };
+    let issue = |number: u64, prs: Vec<LinkingPr>| Issue {
+        repo: "o/r".into(),
+        number,
+        prs,
+        more: false,
+    };
+    let links = |n: u64, issues: Vec<Issue>| IssueLinks {
+        node_id: format!("PR_{n}"),
+        links: Links {
+            issues,
+            more_issues: false,
+        },
+    };
+    state.answers.lock().unwrap().push_back(found(prs.clone()));
+    // The newest first. #30 is in a group with #99, which is not in the
+    // queue; #29 alone closes its issue; the others close none.
+    let mut first = vec![
+        links(
+            30,
+            vec![issue(7, vec![linking("PR_30", 30), linking("PR_99", 99)])],
+        ),
+        links(29, vec![issue(8, vec![linking("PR_29", 29)])]),
+    ];
+    first.extend((6..=28).map(|n| links(n, vec![])));
+    state
+        .links
+        .lock()
+        .unwrap()
+        .extend([Ok(first), Err(Error::Internal("the read failed".into()))]);
+    state.rollups.lock().unwrap().push_back(Ok(vec![
+        ("PR_30".into(), Some(Some(CiState::Failure))),
+        ("PR_99".into(), Some(None)),
+    ]));
+    sync_section(&fake, &cache, &queue, &keys, clock, 0)
+        .await
+        .unwrap();
+    let calls = state.links_calls.lock().unwrap().clone();
+    assert_eq!(calls.iter().map(Vec::len).collect::<Vec<_>>(), [25, 5]);
+    assert_eq!(calls[0][0], "PR_30", "most recently updated first");
+    assert_eq!(
+        state.rollups_calls.lock().unwrap().clone(),
+        [vec!["PR_30".to_owned(), "PR_99".to_owned()]],
+        "the checks of a group's PRs only"
+    );
+    let shown = |cache: &Cache, n: u64| {
+        let (cache, key) = (cache.clone(), queue.key.clone());
+        async move {
+            let view = cache.section(key, 100).await.unwrap();
+            let p = view.prs.iter().find(|p| p.id.number == n).unwrap().clone();
+            p.details.and_then(|d| d.links).map(|(l, _)| l)
+        }
+    };
+    let group = shown(&cache, 30).await.expect("read");
+    let ci: Vec<_> = group.issues[0].prs.iter().map(|p| p.ci).collect();
+    assert_eq!(ci, [Some(Some(CiState::Failure)), Some(None)]);
+    assert_eq!(
+        shown(&cache, 28).await,
+        Some(Links::default()),
+        "none: read"
+    );
+    assert_eq!(shown(&cache, 3).await, None, "its chunk failed");
+    let error = |cache: &Cache, key: String| {
+        let cache = cache.clone();
+        async move {
+            cache
+                .section(key, 1)
+                .await
+                .unwrap()
+                .sync
+                .unwrap()
+                .links_error
+        }
+    };
+    assert!(error(&cache, queue.key.clone()).await.is_some(), "says why");
+
+    // The next sync reads only what failed, and clears the error.
+    state.answers.lock().unwrap().push_back(found(prs.clone()));
+    sync_section(&fake, &cache, &queue, &keys, clock, 0)
+        .await
+        .unwrap();
+    let calls = state.links_calls.lock().unwrap().clone();
+    assert_eq!(calls[2].len(), 5, "{calls:?}");
+    assert_eq!(error(&cache, queue.key.clone()).await, None);
+    assert!(
+        shown(&cache, 30).await.is_some(),
+        "an empty answer drops nothing"
+    );
+
+    // After 30 minutes, every row is due again: another PR may link it.
+    tokio::time::advance(std::time::Duration::from_secs(31 * 60)).await;
+    state.answers.lock().unwrap().push_back(found(prs.clone()));
+    state
+        .links
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 300,
+        }));
+    let failure = sync_section(&fake, &cache, &queue, &keys, clock, 0)
+        .await
+        .unwrap_err();
+    assert!(matches!(failure.error, Error::RateLimited { .. }));
+    assert_eq!(state.links_calls.lock().unwrap()[3].len(), 25);
+    assert!(shown(&cache, 30).await.is_some(), "a rate limit keeps it");
+
+    // A new update: the read is for another one, so it shows nothing
+    // until it is read again.
+    let mut moved = prs;
+    for p in &mut moved {
+        p.updated_at_ms += 1;
+    }
+    tokio::time::advance(std::time::Duration::from_secs(600)).await;
+    state.answers.lock().unwrap().push_back(found(moved));
+    sync_section(&fake, &cache, &mine, &keys, clock, 0)
+        .await
+        .unwrap();
+    assert_eq!(shown(&cache, 30).await, None, "another update");
 }
 
 /// NEX-89: after each sync, the heads whose waiting workflows are due

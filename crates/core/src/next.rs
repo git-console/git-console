@@ -73,7 +73,8 @@ pub async fn sync<P: crate::provider::Provider>(
             .map_err(|f| f.error)?;
     }
     // Alerts read only the searches (NEX-132): 3 points a round, and a
-    // point for each 25 review requests due (NEX-261), at most 3.
+    // point for each 25 review requests, changes since my review or
+    // issue links due (NEX-261), at most 3 each.
     if !details {
         return Ok(());
     }
@@ -829,6 +830,7 @@ mod tests {
                 checking_waiting: false,
                 asked_at_ms: None,
                 since: None,
+                links: None,
                 head_at_ms: None,
                 retention: crate::ci::Retention::default(),
                 review_known: true,
@@ -855,6 +857,7 @@ mod tests {
             waiting_error: None,
             asks_error: None,
             since_error: None,
+            links_error: None,
         })
     }
 

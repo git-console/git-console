@@ -28,6 +28,7 @@ pub mod grammar;
 pub mod history;
 pub mod landed;
 pub mod life;
+pub mod links;
 pub mod markdown;
 pub mod merge;
 pub mod next;

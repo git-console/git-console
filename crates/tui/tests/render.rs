@@ -78,6 +78,7 @@ fn pr(
             checking_waiting: false,
             asked_at_ms: None,
             since: None,
+            links: None,
             head_at_ms: Some(NOW - 2 * MIN),
             retention: ngt_core::ci::Retention::default(),
             review_known: true,
@@ -182,6 +183,7 @@ fn synced(ago: i64, error: Option<&str>) -> SyncStatus {
         waiting_error: None,
         asks_error: None,
         since_error: None,
+        links_error: None,
     }
 }
 
@@ -424,6 +426,7 @@ fn list_never_synced_and_failed_says_so() {
             waiting_error: None,
             asks_error: None,
             since_error: None,
+            links_error: None,
         }),
         prs: vec![],
     };
@@ -4773,6 +4776,7 @@ mod since_review {
                 checking_waiting: false,
                 asked_at_ms: None,
                 since: None,
+                links: None,
                 head_at_ms: Some(NOW),
                 retention: ngt_core::ci::Retention::default(),
                 review_known: true,
@@ -11291,6 +11295,202 @@ mod next_view {
             lanes(vec![Blocker::Draft, Blocker::Conflicts]),
             ["YOURS · FAILING  2", "WORKING  1", "READY TO MERGE  1"]
         );
+    }
+
+    /// NEX-261 (founder 2026-11-02): the first row's issue has two
+    /// other open PRs, one by a bot; its second issue has none.
+    fn with_group() -> Shown {
+        use ngt_core::links::{Issue, LinkingPr, Links};
+        let linking = |number: u64, title: &str, who: &str, kind, draft, ci| LinkingPr {
+            node_id: format!("PR_{number}"),
+            repo: "org/api-gateway".into(),
+            number,
+            title: title.into(),
+            author: Some(who.into()),
+            author_kind: kind,
+            draft,
+            created_at_ms: NOW - 2 * DAY,
+            review: Some(Some(ReviewDecision::ReviewRequired)),
+            ci: Some(ci),
+        };
+        let mut s = shown();
+        let d = s.queue.rows[0].pr.details.as_mut().expect("details");
+        d.links = Some((
+            Links {
+                issues: vec![
+                    Issue {
+                        repo: "org/api-gateway".into(),
+                        number: 4402,
+                        prs: vec![
+                            linking(
+                                4812,
+                                "Fix token refresh race in session middleware",
+                                "mkoenig",
+                                ngt_proto::AuthorKind::User,
+                                false,
+                                Some(CiState::Failure),
+                            ),
+                            linking(
+                                4815,
+                                "Retry token refresh on 401",
+                                "copilot-swe-agent",
+                                ngt_proto::AuthorKind::Bot,
+                                true,
+                                Some(CiState::Pending),
+                            ),
+                            linking(
+                                4790,
+                                "Guard session refresh with a lock",
+                                "akira",
+                                ngt_proto::AuthorKind::User,
+                                false,
+                                None,
+                            ),
+                        ],
+                        more: false,
+                    },
+                    Issue {
+                        repo: "org/docs".into(),
+                        number: 12,
+                        prs: vec![linking(
+                            4812,
+                            "Fix token refresh race in session middleware",
+                            "mkoenig",
+                            ngt_proto::AuthorKind::User,
+                            false,
+                            Some(CiState::Failure),
+                        )],
+                        more: false,
+                    },
+                ],
+                more_issues: false,
+            },
+            NOW - 5 * MIN,
+        ));
+        s
+    }
+
+    fn with_group_queue(icons: IconSet) -> Harness {
+        let mut h = opened(icons);
+        answered(&mut h, with_group(), false, None);
+        h
+    }
+
+    /// A group's line sits under its row: how many open PRs close the
+    /// issue, and how many of them bots wrote. An issue only this PR
+    /// closes shows nothing.
+    #[test]
+    fn next_group_80x24() {
+        let h = with_group_queue(IconSet::Unicode);
+        let screen = h.screen(80, 24);
+        let lines: Vec<&str> = screen.lines().collect();
+        let row = lines
+            .iter()
+            .position(|l| l.contains("#4812"))
+            .expect("the row");
+        assert!(
+            lines[row + 1].contains("≃ 3 open PRs link issue #4402 · 1 by bots"),
+            "{screen}"
+        );
+        assert!(!screen.contains("docs"), "{screen}");
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn next_group_200x50() {
+        insta::assert_snapshot!(with_group_queue(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn next_group_ascii_80x24() {
+        let screen = with_group_queue(IconSet::Ascii).screen(80, 24);
+        assert!(screen.contains("~ 3 open PRs link issue #4402"), "{screen}");
+        insta::assert_snapshot!(screen);
+    }
+
+    /// `j` steps onto the group's line; Enter there lists its PRs, the
+    /// row's own marked; Enter in the list opens one, from the cache or
+    /// the host. Opened again, the list starts on the PR chosen last.
+    /// Other keys on the line act on its row.
+    #[test]
+    fn a_group_lists_its_prs() {
+        let mut h = with_group_queue(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        let screen = h.screen(120, 24);
+        let chosen = screen.lines().find(|l| l.contains('›')).expect("a cursor");
+        assert!(chosen.contains("3 open PRs link issue #4402"), "{screen}");
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        assert!(commands_of(&mut h).is_empty(), "the list only opens");
+        let screen = h.screen(120, 24);
+        assert!(
+            screen.contains("3 open PRs link org/api-gateway#4402 · read 5m ago"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("[this PR] Fix token refresh race"),
+            "{screen}"
+        );
+        assert!(screen.contains("[draft] Retry token refresh"), "{screen}");
+        assert!(screen.contains("(copilot-swe-agent)"), "{screen}");
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Enter);
+        let target = ngt_core::grammar::PrTarget::Ref {
+            host: None,
+            full_name: "org/api-gateway".into(),
+            number: 4815,
+        };
+        assert!(
+            commands_of(&mut h).contains(&Command::Find(target)),
+            "Enter opens the chosen PR"
+        );
+        // The session opens it when it answers; the queue stays. The list
+        // opens on #4815 again, and Esc closes it with nothing sent.
+        h.press(KeyCode::Enter);
+        let screen = h.screen(120, 24);
+        let chosen = screen
+            .lines()
+            .find(|l| l.contains("│›"))
+            .expect("a cursor in the list");
+        assert!(chosen.contains("#4815"), "{screen}");
+        h.press(KeyCode::Esc);
+        assert!(commands_of(&mut h).is_empty());
+        assert!(!h.screen(120, 24).contains("read 5m ago"));
+        // `j` goes on to the next row.
+        h.press(KeyCode::Char('j'));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        assert_eq!(h.opened_id(), Some(queue()[4].id.clone()));
+    }
+
+    /// Review of #366: the filter's arrows move by rows, so Down from a
+    /// group's line chooses the next row, never a group line it lacks.
+    #[test]
+    fn filter_arrows_leave_a_group_line() {
+        let mut h = with_group_queue(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('/'));
+        h.press(KeyCode::Down);
+        let screen = h.screen(120, 24);
+        let chosen = screen
+            .lines()
+            .find(|l| l.starts_with("\" ›"))
+            .unwrap_or_else(|| panic!("no cursor\n{screen}"));
+        assert!(chosen.contains("#1204"), "{screen}");
+    }
+
+    /// NEX-261: the group's line and its list in colour: the glyph in the
+    /// accent, the CI and review glyphs as in the list.
+    #[test]
+    fn next_group_painted() {
+        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "next");
+        h.press(KeyCode::Enter);
+        answered(&mut h, with_group(), false, None);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Enter);
+        insta::assert_snapshot!(super::diff_view::painted(&h, 120, 24));
     }
 
     #[test]

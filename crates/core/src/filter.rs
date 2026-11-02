@@ -1477,6 +1477,7 @@ mod tests {
             checking_waiting: false,
             asked_at_ms: None,
             since: None,
+            links: None,
             head_at_ms: Some(NOW - 3_600_000),
             retention: Retention::default(),
             head_sha: Some("a".repeat(40)),

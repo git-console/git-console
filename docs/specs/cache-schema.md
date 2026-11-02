@@ -422,6 +422,13 @@ CREATE TABLE review_since (              -- rule 53: what changed since my lates
   CHECK (review_state = 'DISMISSED' OR (dismissed_from IS NULL AND dismissed_by_push IS NULL)),
   CHECK (head_oid <> review_oid OR (commits IS 0 AND forced = 0))) STRICT;
 ALTER TABLE sync_state ADD COLUMN since_error TEXT;  -- rule 53: why the last read failed
+CREATE TABLE issue_links (               -- rule 54: the issues a :next row closes
+  pr_pk INTEGER PRIMARY KEY REFERENCES pull_requests ON DELETE CASCADE,
+  updated_ms INTEGER NOT NULL, read_ms INTEGER NOT NULL,   -- the update read for; when
+  links_json TEXT NOT NULL CHECK (json_valid(links_json)   -- links::to_stored
+    AND json_type(links_json, '$.issues') IS 'array'
+    AND coalesce(json_type(links_json, '$.more') IN ('true', 'false'), 0))) STRICT;
+ALTER TABLE sync_state ADD COLUMN links_error TEXT;  -- rule 54: why the last read failed
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -1417,6 +1424,32 @@ only when the stored field of its own direction is 0.
     - A failed read keeps what is stored and logs; `sync_state.since_error`
       keeps why until a read works, and `:next` says it ("changes since
       your reviews not read: …"). A rate limit or a refused token stops
+      the sync. A batch GitHub stops for asking too much is read in
+      halves.
+54. The issues a `:next` row closes, and the open PRs that close each
+    (schema step 54, NEX-261; founder 2026-11-02: duplicates).
+    - After a sync of any of `:next`'s three searches, its open rows are
+      read when due: never read, read for another update, read more than
+      30 minutes ago (another PR can link the issue with no change to
+      this one), or read after now (a backward clock step). Most recently
+      updated first, 25 per query (1 point on cli/cli), at most 60 a
+      sync.
+    - The query asks each PR's first 3 `closingIssuesReferences` and each
+      issue's first 10 `closedByPullRequestsReferences(includeClosedPrs:
+      false)`. Live on cli/cli (2026-11-02), that list still holds merged
+      PRs and its `totalCount` counts them: only `OPEN` PRs are kept, and
+      `more` says that GitHub holds more than were read.
+    - The checks of the PRs in a group (two open PRs or more on one issue)
+      come from a second query by node ID, 50 per query: with every
+      linking PR's checks the first query cost 9 points, not 1. The other
+      PRs store no CI (not known).
+    - A row shows the read only while its `updated_at_ms` is the stored
+      one. An older read never replaces a newer one; each chunk, with its
+      checks, is one transaction. A PR the host does not return stays
+      due.
+    - A failed read keeps what is stored and logs; `sync_state.links_error`
+      keeps why until a read works, and `:next` says it ("PRs that close
+      the same issue not read: …"). A rate limit or a refused token stops
       the sync. A batch GitHub stops for asking too much is read in
       halves.
 52. A PR's life (schema step 52, NEX-263 part 4; founder 2026-11-02:

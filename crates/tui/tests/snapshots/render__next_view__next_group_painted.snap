@@ -1,0 +1,39 @@
+---
+source: crates/tui/tests/render.rs
+expression: "super::diff_view::painted(&h, 120, 24)"
+---
+ ngt · torben@github.com · next                                                                           synced 3m ago
+ccccc
+ [1 Waiting on me 6]  2 Snoozed 1 · 2 not known
+.................................yyyyyyyyyyyyyy
+
+        PR                      TITLE                   WHY IT IS HERE                          WHO                 AGE
+  WAITING ON YOU  2
+................ccc
+   ✗ ◦  api-gateway#4812        [new activity] Fix to⋯  2 workflows wait for approval · re-re⋯  mkoenig             12m
+cc.r....................................................yyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+ ›      ≃ 3 open PRs link issue #4402 · 1 by bots
+cc......c
+   ! ◦  billing#1204            Handle Stripe webhook⋯  3 commits since your review             akira               23h
+cc.r
+  YOURS · FAILING  2
+   ◉ ◦  we┌ 3 open PRs link org/api-gateway#4402 · read 5m ago ──────────────────────────────────────────────┐       1h
+cc.c
+   ✓ ✓  ap│›✗ ◦  org/api-gateway#4812  [this PR] Fix token refresh race in sessio⋯  mkoenig                2d│       3h
+cc.g.g.....cr
+  WORKING │ ◉ ◦  org/api-gateway#4815  [draft] Retry token refresh on 401           (copilot-swe-agent)    2d│
+............c
+   ✓ ◦  in│ - ◦  org/api-gateway#4790  Guard session refresh with a lock            akira                  2d│       5h
+cc.g
+  READY TO└ j/k move · enter open · esc/q close ─────────────────────────────────────────────────────────────┘
+   ? ?  mobile-ios#2210         Cache avatar images o⋯  ready to merge                          nina                 2w
+cc......................................................gggggggggggggg
+
+
+
+
+
+
+
+
+ enter open

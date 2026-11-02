@@ -147,6 +147,7 @@ each one.
 | Enter | list filter input | finish a valid filter; keep an invalid query open for correction |
 | Enter | most views | open the chosen item |
 | Enter | PR | the diff at the chosen thread's line; with no thread, the diff (NEX-271) |
+| Enter | `:next`, on a `≃` line | list the open PRs that close the same issue; Enter there opens one (NEX-261) |
 
 The x-ray's `c` picker takes `j` `k` to move, Enter to compare and
 `esc` or `q` to close (NEX-233).

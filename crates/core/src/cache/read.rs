@@ -73,6 +73,10 @@ pub struct PrDetailsView {
     /// What changed since my latest review (NEX-261), read for the PR's
     /// head, my review and its last update. `None`: not read for them.
     pub since: Option<crate::review::Since>,
+    /// The issues the PR closes and the open PRs that close each
+    /// (NEX-261), with the start of the read: read for the PR's last
+    /// update. `None`: not read for it.
+    pub links: Option<(crate::links::Links, i64)>,
 }
 
 impl PrDetailsView {
@@ -201,6 +205,9 @@ pub struct SyncStatus {
     /// Why the last read of what changed since my reviews failed
     /// (NEX-261); `None`: it did not.
     pub since_error: Option<String>,
+    /// Why the last read of the issues the rows close failed (NEX-261);
+    /// `None`: it did not.
+    pub links_error: Option<String>,
 }
 
 impl SyncStatus {
@@ -440,9 +447,11 @@ const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_lo
     (SELECT json_array(s.commits, s.forced, s.forced_more, s.review_state, s.dismissed_from,
                        s.dismissed_by_push) FROM review_since s
       WHERE s.pr_pk = p.pk AND s.head_oid = p.head_sha AND s.review_oid = p.my_review_oid
-        AND s.updated_ms = p.updated_at_ms)";
+        AND s.updated_ms = p.updated_at_ms),
+    (SELECT json_array(l.read_ms, json(l.links_json)) FROM issue_links l
+      WHERE l.pr_pk = p.pk AND l.updated_ms = p.updated_at_ms)";
 /// How many columns `COLUMNS` holds: the list's extra column comes next.
-const COLUMN_COUNT: usize = 47;
+const COLUMN_COUNT: usize = 48;
 
 pub(super) fn section(
     conn: &Connection,
@@ -603,7 +612,7 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
             "SELECT last_attempt_at_ms, last_synced_at_ms, last_complete, last_total,
                     last_error_code, last_error, next_allowed_at_ms,
                     hidden_count, hidden_why, hidden_hint, last_synced_end_ms, waiting_error,
-                    last_read_all, asks_error, since_error
+                    last_read_all, asks_error, since_error, links_error
              FROM sync_state WHERE scope = ?1",
             [super::write::section_scope(section_key)],
             |r| {
@@ -626,7 +635,10 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
                         r.get::<_, Option<bool>>(12)?,
                         r.get::<_, Option<String>>(13)?,
                     ),
-                    r.get::<_, Option<String>>(14)?,
+                    (
+                        r.get::<_, Option<String>>(14)?,
+                        r.get::<_, Option<String>>(15)?,
+                    ),
                 ))
             },
         )
@@ -635,7 +647,7 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
     let Some((
         (attempt, synced, complete, total, code, message, next_allowed),
         (hidden_count, hidden_why, hidden_hint, synced_end, waiting_error, read_all, asks_error),
-        since_error,
+        (since_error, links_error),
     )) = row
     else {
         return Ok(None);
@@ -673,6 +685,7 @@ pub(super) fn sync_status(conn: &Connection, section_key: &str) -> Result<Option
         waiting_error,
         asks_error,
         since_error,
+        links_error,
     }))
 }
 
@@ -2612,6 +2625,44 @@ pub(super) fn asks_due(
     .map_err(|e| Error::cache("read PRs with review requests due", e))
 }
 
+/// The section's open PRs whose issue links are due (NEX-261): never
+/// read, read for another update, read more than `fresh_ms` ago (another
+/// PR can link the issue without a change to this one), or read after
+/// now (a backward clock step). Most recently updated first; node ID and
+/// `updated_at_ms`.
+pub(super) fn links_due(
+    conn: &Connection,
+    section_key: &str,
+    limit: usize,
+    now_ms: i64,
+    fresh_ms: i64,
+) -> Result<Vec<(String, i64)>> {
+    conn.prepare_cached(
+        "SELECT p.node_id, p.updated_at_ms FROM section_members m
+         JOIN pull_requests p ON p.pk = m.pr_pk
+         LEFT JOIN issue_links l ON l.pr_pk = p.pk
+         WHERE m.section_key = ?1 AND p.state = 'open'
+           AND (l.pr_pk IS NULL OR l.updated_ms IS NOT p.updated_at_ms
+                OR l.read_ms < ?3 - ?5 OR l.read_ms > ?3 + ?4)
+         ORDER BY p.updated_at_ms DESC, p.pk
+         LIMIT ?2",
+    )
+    .and_then(|mut s| {
+        s.query_map(
+            params![
+                section_key,
+                i64::try_from(limit).unwrap_or(i64::MAX),
+                now_ms,
+                crate::time::CLOCK_STEP_MS,
+                fresh_ms
+            ],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?
+        .collect::<rusqlite::Result<Vec<(String, i64)>>>()
+    })
+    .map_err(|e| Error::cache("read PRs with issue links due", e))
+}
+
 /// The section's open PRs whose head moved since my latest review and
 /// whose changes since it are due (NEX-261): never read, or read for
 /// another head, review or update, or read after now (a backward clock
@@ -3030,6 +3081,9 @@ struct Raw {
     /// dismissed_from, dismissed_by_push]` of the read for the row's head,
     /// my review and update; NULL otherwise.
     since: Option<String>,
+    /// NEX-261: `[read_ms, links]` of the read for the row's update;
+    /// NULL otherwise.
+    links: Option<String>,
 }
 
 fn raw(row: &Row<'_>) -> Result<Raw> {
@@ -3082,7 +3136,20 @@ fn raw(row: &Row<'_>) -> Result<Raw> {
         bot_changes_requested: row.get(44).map_err(e)?,
         asked_at_ms: row.get(45).map_err(e)?,
         since: row.get(46).map_err(e)?,
+        links: row.get(47).map_err(e)?,
     })
+}
+
+/// An `issue_links` read as `COLUMNS` gives it (NEX-261): its links and
+/// the start of the read.
+fn stored_links(json: &str) -> Result<(crate::links::Links, i64)> {
+    let bad = || corrupt("issue links", "a JSON array");
+    let v: serde_json::Value = serde_json::from_str(json).map_err(|_| bad())?;
+    let [read_ms, links] = v.as_array().map(Vec::as_slice).ok_or_else(bad)? else {
+        return Err(bad());
+    };
+    let read_ms = read_ms.as_i64().ok_or_else(bad)?;
+    Ok((crate::links::from_stored(&links.to_string())?, read_ms))
 }
 
 /// A `review_since` read as `COLUMNS` gives it (NEX-261).
@@ -3271,6 +3338,7 @@ impl Raw {
                 areas: self.areas.as_deref().map(stored_areas).transpose()?,
                 asked_at_ms: self.asked_at_ms,
                 since: self.since.as_deref().map(stored_since).transpose()?,
+                links: self.links.as_deref().map(stored_links).transpose()?,
                 my_review: self.my_review_known.then(|| {
                     self.my_review_oid.zip(self.my_review_at_ms).map(
                         |(commit_oid, submitted_at_ms)| crate::review::ReviewedAt {

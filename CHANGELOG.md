@@ -16,6 +16,12 @@ tool copies the matching section into the GitHub release notes.
   since your review", or "your approval dismissed by a push". ngt reads
   it after a sync, 1 point per 25 PRs, and shows it only for the PR's
   current head.
+- `:next` shows other open PRs that close the same issue as a row
+  (NEX-261): a line under the row, `≃ 3 open PRs link issue #4402 · 1
+  by bots`. Enter on it lists them with their CI, review, author and
+  age; Enter opens one. ngt reads the issues after a sync, 1 point per
+  25 PRs, and again every 30 minutes. `ngt next --json` has them in a
+  new `duplicates` field.
 - The PR view shows the PR's life under its facts (NEX-263): a time
   line from when it opened to its merge, close or now, with a mark for
   the first review, the latest change request and approval, and the

@@ -31,7 +31,7 @@ contract where the two differ; the table says where.
 | `round2.html` | 4 Preview pane | NEX-254 | built; below 120x30 `p` is not offered, so no hint says why |
 | `round2.html` | 5 Diff: files, seen marks, overview rail | NEX-258 | heads, the overview rail, seen marks (`U`) and the file order (`O`) built; the files pane planned |
 | `round3.html` | 1 Built-in themes, dark and light | NEX-256 | built: the palettes, `[ui] theme`, `[ui] transparent` and the `:theme` picker. The founder chose from `themes.html` (real frames in each palette; switches for theme, variant, background, contrast and the picker's place) |
-| `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | built: lanes, column heads, CI and review glyphs, who, waits, the gates (workflows wait, approved by bots only, dismissed reviews, re-review asked, commits and force pushes since your review); "since you looked" and duplicates planned |
+| `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | built: lanes, column heads, CI and review glyphs, who, waits, the gates (workflows wait, approved by bots only, dismissed reviews, re-review asked, commits and force pushes since your review), duplicates (`≃`, not `≈`: East Asian Ambiguous; Enter lists the PRs, as `o` already opens the browser); "since you looked" planned |
 | `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write and the wait label; the badge pulse, count marks and the OS motion setting are NEX-268 |
 | `round3.html` | 4 Calm data views | NEX-262 (landed per hour: built), NEX-263 (the others) | built: people and bots apart under the PR view's Review line, the activity heatmap, CI bars against a 30-day median, the PR life line |
 | `themes.html` | Themes and the `:theme` picker | NEX-256 | built: palettes and picker A (docked); its variant and background rows name the config keys instead of `tab` and `b` keys |
@@ -336,6 +336,18 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   changed stands for the head's `re-review`. From 120 columns WHY IT IS
   HERE grows to its widest reason, at most 80 cells, while the title
   keeps 40.
+  A row whose issue other open PRs also close has a line under it per
+  such issue (founder 2026-11-02): `≃ 3 open PRs link issue #4402 · 1
+  by bots`, the glyph in the accent under the PR column, the words
+  muted; the repo shows when the issue is in another one, `+` after the
+  count when GitHub holds more than were read, and the bots only when
+  every PR's kind is known. `≃`, not the mockup's `≈`, which is East
+  Asian Ambiguous; ascii `~`. The cursor steps onto the line; Enter
+  opens a popup over the dimmed view, titled `3 open PRs link
+  org/repo#4402 · read 5m ago`: each PR's CI and review glyphs, its
+  ref, `[this PR]` and `[draft]` tags before the title, who wrote it
+  (a bot `(name)` faint and italic) and its age. Enter opens the PR;
+  the popup opens again on the PR chosen last.
 - The PR view's Review line (NEX-263, part 1, founder 2026-11-01): GitHub's
   decision, then under it each reviewer's latest opinion as a glyph
   (`✓` approved in good, `✗` changes requested in alert), people and

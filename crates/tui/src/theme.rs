@@ -93,6 +93,9 @@ pub struct Icons {
     pub partly: &'static str,
     pub rail_track: &'static str,
     pub rail_both: &'static str,
+    /// Open PRs that close the same issue (NEX-261). `≃`, not the
+    /// mockup's `≈`, which is East Asian Ambiguous.
+    pub same_issue: &'static str,
 }
 
 impl Icons {
@@ -126,6 +129,7 @@ impl Icons {
             mark: "✦",
             bars: &[" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"],
             not_read: "⋅",
+            same_issue: "≃",
             shades: &[" ", "░", "▒", "▓", "█"],
             rail_here: "┃",
             partly: "◒",
@@ -170,6 +174,7 @@ impl Icons {
                 mark: "*",
                 bars: &[" ", ".", ":", "-", "=", "+", "*", "#"],
                 not_read: "?",
+                same_issue: "~",
                 shades: &[" ", ".", "o", "O", "@"],
                 rail_here: "#",
                 partly: "~",
@@ -1420,6 +1425,7 @@ mod tests {
                 i.rail_track,
                 i.rail_both,
                 i.partly,
+                i.same_issue,
             ] {
                 assert!(!g.chars().any(ambiguous), "{set:?} {g:?}");
             }

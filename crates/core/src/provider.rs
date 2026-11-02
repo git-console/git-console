@@ -196,6 +196,20 @@ pub struct SinceMyReview {
     pub forced_more: bool,
 }
 
+/// The issues one PR closes and the open PRs that close each (NEX-261),
+/// as the host said at one read. CI is not in it: `pr_rollups` reads it
+/// for the PRs of a group only.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueLinks {
+    /// The PR's node ID.
+    pub node_id: String,
+    pub links: crate::links::Links,
+}
+
+/// GitHub's rollup of some PRs' head checks, by node ID (NEX-261). Inner
+/// `None`: no checks; `None`: a word new to ngt.
+pub type Rollups = Vec<(String, Option<Option<ngt_proto::CiState>>)>;
+
 /// Told the new PRs of each search page as it comes (NEX-169).
 pub type OnPage<'a> = &'a (dyn Fn(&[PrRecord]) + Sync);
 
@@ -265,6 +279,22 @@ pub trait Provider {
         &self,
         node_ids: &[String],
     ) -> impl Future<Output = Result<Vec<SinceMyReview>>> + Send;
+
+    /// The issues these PRs (node IDs) close, at most 25, and the open
+    /// PRs that close each (NEX-261): for `:next`'s duplicates. A PR the
+    /// host does not return is left out.
+    fn issue_links(
+        &self,
+        node_ids: &[String],
+    ) -> impl Future<Output = Result<Vec<IssueLinks>>> + Send;
+
+    /// GitHub's rollup of the head's checks of these PRs (node IDs), at
+    /// most 50 (NEX-261). Inner `None`: no checks; `None`: a word new to
+    /// ngt. A PR the host does not return is left out.
+    fn pr_rollups(
+        &self,
+        node_ids: &[String],
+    ) -> impl Future<Output = Result<crate::provider::Rollups>> + Send;
 
     /// The teams `login` is in, as `org/team` (NEX-273): a review request
     /// through one of them is mine. `None`: the host gave only part of
@@ -639,6 +669,20 @@ impl<P: Provider> Provider for Guarded<P> {
         node_ids: &[String],
     ) -> impl Future<Output = Result<Vec<SinceMyReview>>> + Send {
         self.inner.since_my_reviews(node_ids)
+    }
+
+    fn issue_links(
+        &self,
+        node_ids: &[String],
+    ) -> impl Future<Output = Result<Vec<IssueLinks>>> + Send {
+        self.inner.issue_links(node_ids)
+    }
+
+    fn pr_rollups(
+        &self,
+        node_ids: &[String],
+    ) -> impl Future<Output = Result<crate::provider::Rollups>> + Send {
+        self.inner.pr_rollups(node_ids)
     }
 
     fn my_teams(&self, login: &str) -> impl Future<Output = Result<Option<Vec<String>>>> + Send {
