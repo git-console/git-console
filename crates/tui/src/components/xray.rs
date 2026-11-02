@@ -1420,8 +1420,10 @@ impl Component for XrayView {
         Some("tree".into())
     }
 
+    /// Its ref is in its header, but not where you are: a narrow header
+    /// keeps `tree` (NEX-259), as the CI view keeps `ci #4812`.
     fn shows_its_ref(&self) -> bool {
-        true
+        false
     }
 
     fn chosen_pr(&self) -> Option<&PrSummary> {

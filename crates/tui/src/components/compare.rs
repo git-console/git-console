@@ -693,8 +693,9 @@ impl Component for CompareView {
         Some(self.range_label())
     }
 
+    /// A narrow header keeps the range compared (NEX-259).
     fn shows_its_ref(&self) -> bool {
-        true
+        false
     }
 
     fn chosen_pr(&self) -> Option<&PrSummary> {

@@ -410,6 +410,9 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- A narrow header keeps where you are in the x-ray (`tree`) and in a
+  compare (its range), and a log group starts with `▾`, not the `›`
+  that reads as the cursor (NEX-259).
 - Popups and dialogs draw over a dimmed view (NEX-259). Their title names them,
   and their keys show on the bottom border as in the hint line. A
   popup's chosen row shows the cursor.

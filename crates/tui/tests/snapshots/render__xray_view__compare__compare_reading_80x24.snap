@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt                                                         updating · no data "
+" ngt · v2..after v2                                          updating · no data "
 " org/api-gateway#4812 · v2..after v2  Fix token refresh race in session         "
 "middleware                                                                      "
 " comparing v2 and after v2⋯                                                     "

@@ -303,7 +303,9 @@ impl LogView {
         let (mark, style) = match row.kind {
             _ if is_error => (t.icons.bad, t.alert),
             Kind::Warning => (t.icons.expected, t.warn),
-            Kind::Group => (t.icons.crumb, t.title),
+            // A group's lines follow it: the open-group glyph, not the
+            // crumb, which reads as the cursor (NEX-259).
+            Kind::Group => (t.icons.unfolded, t.title),
             Kind::Command => (" ", t.muted),
             Kind::Plain | Kind::Error => (" ", ratatui::style::Style::new()),
         };
