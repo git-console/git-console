@@ -622,6 +622,16 @@ pub enum Reason {
     },
 }
 
+/// What else the host says about a PR that waits on my review
+/// (NEX-261): `re_review_asked`, `workflows_waiting_approval` (with `count`),
+/// `approved_by_bots_only`.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct Gate {
+    pub code: &'static str,
+    /// How many: workflows that wait. `null` for a gate without a count.
+    pub count: Option<u64>,
+}
+
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct NextPr {
     pub id: String,
@@ -635,6 +645,9 @@ pub struct NextPr {
     /// 1 review requested … 5 ready to merge; the first reason decides.
     pub group: u8,
     pub reasons: Vec<Reason>,
+    /// What else the host says, for a PR that waits on my review (groups
+    /// 1 and 2), warnings first; `[]` for my own PRs (NEX-261).
+    pub gates: Vec<Gate>,
     pub updated_at_ms: i64,
     pub read_at_ms: i64,
     /// When the PR's detail behind a merge reason (`blocked`,

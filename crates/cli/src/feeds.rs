@@ -230,7 +230,13 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
         let mut lines: Vec<String> = q.rows[..shown]
             .iter()
             .map(|r| {
-                let reasons: Vec<&str> = r.reasons.iter().map(|x| x.code()).collect();
+                let mut reasons: Vec<String> =
+                    r.reasons.iter().map(|x| x.code().to_owned()).collect();
+                // What else the host says (NEX-261), with its count.
+                reasons.extend(r.gates.iter().map(|g| match g {
+                    ngt_core::next::Gate::WorkflowsWaiting(n) => format!("{} {n}", g.code()),
+                    _ => g.code().to_owned(),
+                }));
                 format!(
                     "{}#{}  {}  [{}]{}{}{}{}",
                     clean(&r.pr.pr_ref.full_name),

@@ -849,6 +849,17 @@ pub fn next_row(
                 },
             })
             .collect(),
+        gates: row
+            .gates
+            .iter()
+            .map(|g| r::Gate {
+                code: g.code(),
+                count: match g {
+                    crate::next::Gate::WorkflowsWaiting(n) => Some(*n),
+                    _ => None,
+                },
+            })
+            .collect(),
         updated_at_ms: pr.updated_at_ms,
         read_at_ms: pr.fetched_at_ms,
         facts_read_at_ms: row.facts_at_ms,
@@ -3426,6 +3437,11 @@ mod golden {
 
         let mut queue = NextQueue {
             rows: vec![NextRow {
+                // Both shapes: a gate with a count and one without.
+                gates: vec![
+                    crate::next::Gate::WorkflowsWaiting(2),
+                    crate::next::Gate::ReReviewAsked,
+                ],
                 pr: summary(7, true),
                 reasons: vec![
                     Reason::CiFailedOnMine,

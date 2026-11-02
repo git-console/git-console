@@ -2413,6 +2413,12 @@ fn a_keystroke_in_a_full_next_view_repaints_within_budget() {
     let limit = 3 * ngt_core::session::LIST_LIMIT as u64;
     let rows: Vec<NextRow> = (0..limit)
         .map(|i| NextRow {
+            // Every row measures its gates for the reasons' width (NEX-261).
+            gates: vec![
+                ngt_core::next::Gate::WorkflowsWaiting(2),
+                ngt_core::next::Gate::ApprovedByBotsOnly,
+                ngt_core::next::Gate::ReReviewAsked,
+            ],
             pr: queue::pr(i),
             reasons: vec![
                 Reason::ChangesRequestedOnMine,

@@ -10,21 +10,21 @@ ccccc
         PR                      TITLE                   WHY IT IS HERE                          WHO                 AGE
   WAITING ON YOU  2
 ................ccc
- › ✗ ◦  api-gateway#4812        [new activity] Fix to⋯  review requested · re-review            mkoenig             12m
-cc.r
+ › ✗ ◦  api-gateway#4812        [new activity] Fix to⋯  2 workflows wait for approval · re-re⋯  mkoenig             12m
+cc.r....................................................yyyyyyyyyyyyyyyyyyyyyyyyyyyyy
    ! ◦  billing#1204            Handle Stripe webhook⋯  re-review                               akira               23h
 cc.r
   YOURS · FAILING  2
    ◉ ◦  web-app#9921            Migrate settings page⋯  changes requested · CI failing          lena-s               1h
-cc.c....................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+cc.c....................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
    ✓ ✓  api-gateway#4807        Add rate-limit header⋯  blocked: conflicts, behind base         jdoe                 3h
-cc.g.g..................................................mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm
+cc.g.g..................................................mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm
   WORKING  1
    ✓ ◦  infra-terraform-m⋯#311  Bump aws provider to ⋯  in merge queue #2                       (renovate)           5h
 cc.g
   READY TO MERGE  1
    ? ?  mobile-ios#2210         Cache avatar images o⋯  ready to merge                          nina                 2w
-cc......................................................gggggggggggggggggggggggggggggggggggggg
+cc......................................................gggggggggggggg
 
 
 

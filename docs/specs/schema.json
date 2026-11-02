@@ -3400,6 +3400,28 @@
           ],
           "type": "string"
         },
+        "Gate": {
+          "description": "What else the host says about a PR that waits on my review\n(NEX-261): `re_review_asked`, `workflows_waiting_approval` (with `count`),\n`approved_by_bots_only`.",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "count": {
+              "description": "How many: workflows that wait. `null` for a gate without a count.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "code",
+            "count"
+          ],
+          "type": "object"
+        },
         "Integrity": {
           "enum": [
             "trusted",
@@ -3498,6 +3520,13 @@
                 "null"
               ]
             },
+            "gates": {
+              "description": "What else the host says, for a PR that waits on my review (groups\n1 and 2), warnings first; `[]` for my own PRs (NEX-261).",
+              "items": {
+                "$ref": "#/$defs/Gate"
+              },
+              "type": "array"
+            },
             "group": {
               "description": "1 review requested … 5 ready to merge; the first reason decides.",
               "format": "uint8",
@@ -3578,6 +3607,7 @@
             "draft",
             "group",
             "reasons",
+            "gates",
             "updated_at_ms",
             "read_at_ms",
             "facts_read_at_ms",

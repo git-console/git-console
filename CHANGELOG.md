@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `:next` says what else GitHub said about a PR that waits on your
+  review (NEX-261): workflows that wait for approval, approved by bots
+  only, and a re-review asked after your last review. Warnings show in
+  the warn colour. `ngt next --json` has them in a new `gates` field.
 - The PR view shows the PR's life under its facts (NEX-263): a time
   line from when it opened to its merge, close or now, with a mark for
   the first review, the latest change request and approval, and the

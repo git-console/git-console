@@ -31,7 +31,7 @@ contract where the two differ; the table says where.
 | `round2.html` | 4 Preview pane | NEX-254 | built; below 120x30 `p` is not offered, so no hint says why |
 | `round2.html` | 5 Diff: files, seen marks, overview rail | NEX-258 | heads, the overview rail, seen marks (`U`) and the file order (`O`) built; the files pane planned |
 | `round3.html` | 1 Built-in themes, dark and light | NEX-256 | built: the palettes, `[ui] theme`, `[ui] transparent` and the `:theme` picker. The founder chose from `themes.html` (real frames in each palette; switches for theme, variant, background, contrast and the picker's place) |
-| `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | part 1 built: lanes, column heads, CI and review glyphs, who; the gates that need new host facts, "since you looked", ageing and duplicates planned |
+| `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | built: lanes, column heads, CI and review glyphs, who, waits, the gates from stored facts (workflows wait, approved by bots only, re-review asked); commits and force pushes since your review, dismissed approvals, "since you looked" and duplicates planned |
 | `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write and the wait label; the badge pulse, count marks and the OS motion setting are NEX-268 |
 | `round3.html` | 4 Calm data views | NEX-262 (landed per hour: built), NEX-263 (the others) | built: people and bots apart under the PR view's Review line, the activity heatmap, CI bars against a 30-day median, the PR life line |
 | `themes.html` | Themes and the `:theme` picker | NEX-256 | built: palettes and picker A (docked); its variant and background rows name the config keys instead of `tab` and `b` keys |
@@ -322,6 +322,13 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   the cursor, then CI and review glyphs, as in the list. The reason's
   tone follows its lane: failing in alert, a blocker notable, working
   muted, ready good.
+  A row that waits on my review says its gates in place of "review
+  requested" (NEX-261, part 2, founder 2026-11-02), warnings first and
+  in the warn tone, ` · ` faint between parts: `2 workflows wait for
+  approval`, `approved by bots only`, then `re-review asked` (my review
+  was asked again after my latest one; it also stands for the head's
+  `re-review`). From 120 columns WHY IT IS HERE grows to its widest
+  reason, at most 64 cells, while the title keeps 40.
 - The PR view's Review line (NEX-263, part 1, founder 2026-11-01): GitHub's
   decision, then under it each reviewer's latest opinion as a glyph
   (`✓` approved in good, `✗` changes requested in alert), people and

@@ -173,6 +173,10 @@ const STALE_AFTER_MS: i64 = 2 * ngt_core::alert::EVERY.as_millis() as i64;
 /// Cells for the reasons column, and from `WIDE` on (NEX-261).
 const REASONS_W: usize = 22;
 const REASONS_WIDE: usize = 38;
+/// The most a wide screen gives the reasons, and the least it leaves
+/// the title when they grow (NEX-261).
+const REASONS_MAX: usize = 64;
+const TITLE_MIN: usize = 40;
 /// From this width the rows show who wrote the PR (round 3 mockup 2).
 const WIDE: usize = 120;
 const WHO_W: usize = 18;
@@ -261,7 +265,7 @@ struct Columns {
 impl Columns {
     /// The gutter, CI and review glyphs and the gaps take the rest. The
     /// title gives way first, then who, then the PR's width.
-    fn new(cols: usize, rows: &[&NextRow], now_ms: i64) -> Self {
+    fn new(cols: usize, rows: &[&NextRow], why_widest: usize, now_ms: i64) -> Self {
         let most = if cols >= WIDE { REF_W } else { REF_NARROW };
         let pr = rows
             .iter()
@@ -285,26 +289,32 @@ impl Columns {
             .max()
             .unwrap_or(0)
             .max("AGE".len());
+        // A wide screen gives the reasons the room they need (NEX-261),
+        // up to `REASONS_MAX`, while the title keeps `TITLE_MIN`.
         let (why, who) = if cols >= WIDE {
-            (REASONS_WIDE, WHO_W)
+            (why_widest.clamp(REASONS_WIDE, REASONS_MAX), WHO_W)
         } else {
             (REASONS_W, 0)
         };
-        let fixed = |pr: usize, who: usize| {
+        let fixed = |pr: usize, why: usize| {
             // ` ›` gutter, ` C Rᵇ ` glyphs, a gap before each column, and
             // one free cell at the end.
             2 + 6 + pr + 2 + 2 + why + if who > 0 { 2 + who } else { 0 } + 2 + age + 1
         };
         let mut c = Self {
             pr,
-            title: cols.saturating_sub(fixed(pr, who)),
+            title: cols.saturating_sub(fixed(pr, why)),
             why,
             who,
             age,
         };
+        if c.why > REASONS_WIDE && c.title < TITLE_MIN {
+            c.why = c.why.saturating_sub(TITLE_MIN - c.title).max(REASONS_WIDE);
+            c.title = cols.saturating_sub(fixed(pr, c.why));
+        }
         if c.title < 12 {
             c.pr = pr.min(12);
-            c.title = cols.saturating_sub(fixed(c.pr, who));
+            c.title = cols.saturating_sub(fixed(c.pr, c.why));
         }
         c
     }
@@ -369,6 +379,9 @@ pub struct NextView {
     /// The values the session sent, for the filter's popup (NEX-179).
     values: std::sync::Arc<ngt_core::complete::Values>,
     passing: Vec<usize>,
+    /// The widest reasons of the rows that pass (`why_width`), measured
+    /// when they change, not at each frame: 6,000 rows took 6 ms.
+    why_widest: usize,
     /// The time of the last frame: `ci:` filters on the CI shown then.
     now_ms: Cell<i64>,
     /// Rows a new read changed, not chosen yet, and their tints (NEX-259,
@@ -475,6 +488,7 @@ impl NextView {
             facets: facets::Picker::default(),
             values: std::sync::Arc::default(),
             passing: Vec::new(),
+            why_widest: 0,
             now_ms: Cell::new(0),
             marks: Default::default(),
             tints: Default::default(),
@@ -524,6 +538,11 @@ impl NextView {
         let mut passing = std::mem::take(&mut self.passing);
         let all = self.tab_rows();
         passing.sort_by_key(|&i| Lane::of(&all[i]));
+        self.why_widest = passing
+            .iter()
+            .map(|&i| Self::why_width(&all[i]))
+            .max()
+            .unwrap_or(0);
         self.passing = passing;
         self.keep(keep);
     }
@@ -546,8 +565,51 @@ impl NextView {
         Action::Consumed
     }
 
+    /// Why it is here, as parts, each marked when it warns: a PR that
+    /// waits on my review says its gates in place of "review requested"
+    /// (NEX-261, round 3 mockup 2); the lane already says that it waits
+    /// on me.
+    fn why(row: &NextRow) -> Vec<(String, bool)> {
+        use ngt_core::next::Gate;
+        if row.gates.is_empty() {
+            return vec![(Self::reason_words(&row.reasons), false)];
+        }
+        let mut out: Vec<(String, bool)> = row
+            .gates
+            .iter()
+            .map(|g| {
+                let text = match *g {
+                    Gate::WorkflowsWaiting(n) => format!(
+                        "{} wait{} for approval",
+                        crate::components::status::count(n, "workflow", "workflows"),
+                        if n == 1 { "s" } else { "" }
+                    ),
+                    Gate::ApprovedByBotsOnly => "approved by bots only".to_owned(),
+                    Gate::ReReviewAsked => "re-review asked".to_owned(),
+                };
+                (text, g.warns())
+            })
+            .collect();
+        // Asked again says re-review; another reason keeps its words.
+        let asked_again = row.gates.contains(&Gate::ReReviewAsked);
+        for r in &row.reasons {
+            match r {
+                Reason::ReviewRequested => {}
+                Reason::ReReview if asked_again => {}
+                _ => out.push((Self::reason_words(std::slice::from_ref(r)), false)),
+            }
+        }
+        out
+    }
+
+    /// `why`'s width, with ` · ` between its parts.
+    fn why_width(row: &NextRow) -> usize {
+        let parts = Self::why(row);
+        parts.iter().map(|(p, _)| width(p)).sum::<usize>() + 3 * parts.len().saturating_sub(1)
+    }
+
     /// The reasons in words: `review requested`, `blocked: conflicts`.
-    fn reasons(row: &NextRow) -> String {
+    fn reason_words(reasons: &[Reason]) -> String {
         let blocker = |b: &Blocker| match b {
             Blocker::Draft => "draft",
             Blocker::Conflicts => "conflicts",
@@ -558,7 +620,7 @@ impl NextView {
             Blocker::Unexplained => "reason unknown",
             _ => "waits",
         };
-        row.reasons
+        reasons
             .iter()
             .map(|r| match r {
                 Reason::ReviewRequested => "review requested".to_owned(),
@@ -645,8 +707,20 @@ impl NextView {
             Span::styled(tag, dim(t.title)),
             Span::styled(title, dim(Style::default())),
             Span::raw("  "),
-            Span::styled(fit(&Self::reasons(row), c.why, ell), dim(why_style)),
         ];
+        // The parts, ` · ` between them, cut to the column and padded.
+        let mut why: Vec<Span<'static>> = Vec::new();
+        for (i, (text, warns)) in Self::why(row).into_iter().enumerate() {
+            if i > 0 {
+                why.push(Span::styled(" · ", dim(t.faint)));
+            }
+            let style = if warns { t.warn } else { why_style };
+            why.push(Span::styled(clean(&text), dim(style)));
+        }
+        let why = crate::components::status::fit_line(Line::from(why), c.why, ell);
+        let pad = c.why.saturating_sub(why.width());
+        spans.extend(why.spans);
+        spans.push(Span::raw(" ".repeat(pad)));
         if c.who > 0 {
             let (who, style) = match (&row.pr.author_login, row.pr.author_kind) {
                 (None, _) => (
@@ -1130,7 +1204,7 @@ impl Component for NextView {
             frame.render_widget(Line::styled(text, t.muted), body);
             return;
         }
-        let c = Columns::new(cols, &rows, ctx.now_ms);
+        let c = Columns::new(cols, &rows, self.why_widest, ctx.now_ms);
         let [heads, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
         frame.render_widget(Self::heads(c, t), heads);

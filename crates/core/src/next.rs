@@ -140,6 +140,58 @@ impl Reason {
     }
 }
 
+/// A host fact that says more about a PR that waits on my review
+/// (NEX-261, founder 2026-11-02): shown after its reasons, never in
+/// place of one. From stored facts only; a fact not known is no gate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gate {
+    /// My review was asked again after my latest review.
+    ReReviewAsked,
+    /// Workflows on the head wait for a maintainer's approval (NEX-89).
+    /// GitHub does not say whether I can approve them.
+    WorkflowsWaiting(u64),
+    /// GitHub says approved, and every approval is a bot's (NEX-248).
+    ApprovedByBotsOnly,
+}
+
+impl Gate {
+    /// The stable code, for records and snapshots.
+    pub fn code(self) -> &'static str {
+        match self {
+            Gate::ReReviewAsked => "re_review_asked",
+            Gate::WorkflowsWaiting(_) => "workflows_waiting_approval",
+            Gate::ApprovedByBotsOnly => "approved_by_bots_only",
+        }
+    }
+
+    /// It asks for care before a review: shown in the warn tone.
+    pub fn warns(self) -> bool {
+        matches!(self, Gate::WorkflowsWaiting(_) | Gate::ApprovedByBotsOnly)
+    }
+
+    /// The gates of a PR that waits on my review, warnings first.
+    pub fn of(pr: &PrSummary) -> Vec<Gate> {
+        let Some(d) = pr.details.as_ref() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        if let Some(n) = d.waiting.filter(|n| *n > 0) {
+            out.push(Gate::WorkflowsWaiting(n));
+        }
+        if d.approved_by_bots_alone() {
+            out.push(Gate::ApprovedByBotsOnly);
+        }
+        // `asked_at_ms` is known only for the PR's last update; a review
+        // at the same millisecond is not before the request.
+        if let (Some(asked), Some(Some(mine))) = (d.asked_at_ms, &d.my_review)
+            && asked > mine.submitted_at_ms
+        {
+            out.push(Gate::ReReviewAsked);
+        }
+        out
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NextRow {
     pub pr: PrSummary,
@@ -153,6 +205,9 @@ pub struct NextRow {
     /// be gone: the oldest time such a search last returned it (NEX-140).
     /// `None`: the last syncs saw it.
     pub not_seen_since_ms: Option<i64>,
+    /// What else the host says about a PR that waits on my review
+    /// (`Gate::of`); empty for my own PRs.
+    pub gates: Vec<Gate>,
 }
 
 impl NextRow {
@@ -296,6 +351,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
                 reasons: vec![reason],
                 facts_at_ms: None,
                 not_seen_since_ms: None,
+                gates: Vec::new(),
             });
             rows.len() - 1
         }
@@ -412,6 +468,9 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
     }
     for row in &mut rows {
         row.reasons.sort_by_key(Reason::group);
+        if row.group() <= 2 {
+            row.gates = Gate::of(&row.pr);
+        }
     }
     // Others first, by group; the oldest update first within a group.
     rows.sort_by(|a, b| {
@@ -776,6 +835,7 @@ mod tests {
             rows: prs
                 .into_iter()
                 .map(|pr| NextRow {
+                    gates: Vec::new(),
                     pr,
                     reasons: vec![Reason::ReviewRequested],
                     facts_at_ms: None,
@@ -785,6 +845,81 @@ mod tests {
             unknown: Unknown::default(),
             sources: Source::ALL.iter().map(|s| (*s, sync(complete))).collect(),
         }
+    }
+
+    /// NEX-261 (founder 2026-11-02): a PR that waits on my review says
+    /// what else the host said: workflows that wait, approved by bots
+    /// alone, my review asked again. Warnings first; a fact not known is
+    /// no gate, and my own PRs get none.
+    #[test]
+    fn a_review_asked_of_me_has_its_gates() {
+        use crate::review::{Bots, Opinions, ReviewedAt};
+        let mut asked = pr(7, "abc", Some(CiState::Expected));
+        let d = asked.details.as_mut().unwrap();
+        d.waiting = Some(2);
+        d.review_decision = Some(ReviewDecision::Approved);
+        d.opinions = Some(Opinions {
+            approved: 1,
+            changes_requested: 0,
+            bots: Some(Bots {
+                approved: 1,
+                changes_requested: 0,
+            }),
+        });
+        d.my_review = Some(Some(ReviewedAt {
+            commit_oid: "old".into(),
+            submitted_at_ms: 100,
+        }));
+        d.asked_at_ms = Some(200);
+        // Mine: the same facts, but it does not wait on my review.
+        let mut mine = asked.clone();
+        mine.id.number = 8;
+        mine.pr_ref.number = 8;
+        let inputs = Inputs {
+            review_requested: vec![asked.clone(), mine.clone()],
+            mine: vec![mine],
+            ..Inputs::default()
+        };
+        let q = derive(inputs, 1_000);
+        let gates = |n: u64| {
+            q.rows
+                .iter()
+                .find(|r| r.pr.id.number == n)
+                .map(|r| r.gates.clone())
+        };
+        assert_eq!(
+            gates(7),
+            Some(vec![
+                Gate::WorkflowsWaiting(2),
+                Gate::ApprovedByBotsOnly,
+                Gate::ReReviewAsked,
+            ])
+        );
+        assert!(
+            gates(8).is_none_or(|g| g.is_empty()),
+            "mine: {:?}",
+            gates(8)
+        );
+
+        // Asked before my review, no workflow waits, a person approved.
+        let d = asked.details.as_mut().unwrap();
+        d.asked_at_ms = Some(100);
+        d.waiting = Some(0);
+        d.opinions = Some(Opinions {
+            approved: 2,
+            changes_requested: 0,
+            bots: Some(Bots {
+                approved: 1,
+                changes_requested: 0,
+            }),
+        });
+        assert_eq!(Gate::of(&asked), []);
+        // Not known: no request time, no review of mine read.
+        let d = asked.details.as_mut().unwrap();
+        d.asked_at_ms = None;
+        d.my_review = None;
+        d.waiting = None;
+        assert_eq!(Gate::of(&asked), []);
     }
 
     /// NEX-220 review: a row a sync page stored shows CI "checking" until

@@ -315,3 +315,8 @@ actionable.
   blocking thread, never in `set_diff` (NEX-275). Hashing each hunk for
   its seen mark on the UI loop took 9 ms of an 11 ms arrival for a
   4 MiB line, and the speed gate failed on CI runners.
+- A column that sizes to its rows must measure them when the rows
+  change (`refilter`), not in `render`. `:next`'s reasons, measured at
+  each frame over 6,000 rows, took key to frame to 21.8 ms at p99;
+  measured in `refilter`, it is 2.6 ms (NEX-261). A frame-budget
+  fixture must hold the new path, or the gate times nothing.

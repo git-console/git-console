@@ -3944,6 +3944,7 @@ mod tests {
                         shown: std::sync::Arc::new(ngt_core::next::Shown {
                             queue: ngt_core::next::NextQueue {
                                 rows: vec![ngt_core::next::NextRow {
+                                    gates: Vec::new(),
                                     pr: fixture_pr(),
                                     reasons: vec![ngt_core::next::Reason::ReviewRequested],
                                     facts_at_ms: None,

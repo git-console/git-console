@@ -2162,6 +2162,7 @@ mod tests {
                 p.details = Some(d);
             }
             NextRow {
+                gates: Vec::new(),
                 pr: p,
                 reasons,
                 facts_at_ms: None,

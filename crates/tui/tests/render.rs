@@ -10915,10 +10915,11 @@ mod search_view {
 mod next_view {
     use super::*;
     use ngt_core::merge::{Blocker, QueueEntry};
-    use ngt_core::next::{NextQueue, NextRow, Reason, Shown, Source, Unknown};
+    use ngt_core::next::{Gate, NextQueue, NextRow, Reason, Shown, Source, Unknown};
 
     fn row(pr: PrSummary, reasons: Vec<Reason>) -> NextRow {
         NextRow {
+            gates: Vec::new(),
             pr,
             reasons,
             facts_at_ms: None,
@@ -10933,13 +10934,16 @@ mod next_view {
         let mut q = queue();
         q[0].details.as_mut().expect("details").read_by_viewer = Some(false);
         q[1].details.as_mut().expect("details").read_by_viewer = Some(true);
+        // NEX-261: the first waits on two workflows and was asked again.
+        let mut first = row(
+            q[0].clone(),
+            vec![Reason::ReviewRequested, Reason::ReReview],
+        );
+        first.gates = vec![Gate::WorkflowsWaiting(2), Gate::ReReviewAsked];
         Shown {
             queue: NextQueue {
                 rows: vec![
-                    row(
-                        q[0].clone(),
-                        vec![Reason::ReviewRequested, Reason::ReReview],
-                    ),
+                    first,
                     row(q[4].clone(), vec![Reason::ReReview]),
                     row(
                         q[1].clone(),
@@ -11013,6 +11017,43 @@ mod next_view {
         h.press(KeyCode::Enter);
         answered(&mut h, shown(), false, None);
         insta::assert_snapshot!(super::diff_view::painted(&h, 120, 24));
+    }
+
+    /// NEX-261 (founder 2026-11-02): a PR that waits on my review says
+    /// its gates in place of "review requested", warnings in the warn
+    /// tone. Asked again says re-review once; a gate never hides another
+    /// reason.
+    #[test]
+    fn gates_say_what_else_the_host_said() {
+        let mut s = shown();
+        s.queue.rows[1].gates = vec![Gate::ApprovedByBotsOnly];
+        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "next");
+        h.press(KeyCode::Enter);
+        answered(&mut h, s, false, None);
+        let screen = h.screen(200, 50);
+        let line = |n: &str| {
+            screen
+                .lines()
+                .find(|l| l.contains(n))
+                .unwrap_or_else(|| panic!("no {n}\n{screen}"))
+        };
+        let first = line("#4812");
+        assert!(
+            first.contains("2 workflows wait for approval · re-review asked  "),
+            "{screen}"
+        );
+        assert!(!first.contains("review requested"), "{screen}");
+        assert!(!first.contains("re-review ·"), "{screen}");
+        assert!(
+            line("#1204").contains("approved by bots only · re-review  "),
+            "{screen}"
+        );
+        // The warnings take the warn tone; the rest the lane's.
+        let warn = |text: &str| super::colour_of(&h, text);
+        assert_eq!(warn("2 workflows wait"), warn("approved by bots only"));
+        assert_ne!(warn("2 workflows wait"), warn("re-review asked"));
     }
 
     /// NEX-257 audit: when the chosen PR leaves the queue (snoozed, or a

@@ -216,6 +216,9 @@ nearest one.
   30 s watchdog.
 - `INSTA_UPDATE=always` can leave `.snap.new` files from an earlier failing
   run. Delete them before you commit; read every changed `.snap`.
+- `cargo test` stops at the first test binary that fails: a golden
+  failure in `ngt` hid two failing `render` snapshots, and CI found them
+  (NEX-261). Run the gate with `--no-fail-fast`.
 - A test that passes on the first run proves nothing. Break the code on
   purpose and watch the test fail before you trust it.
 - A probe must change behaviour, not break the build: a probe that does
