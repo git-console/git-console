@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "h.screen(80, 24)"
 ---
-" ngt · next                                                  ✗ failed · no data "
+" ngt · next                                                            ✗ failed "
 " [1 Waiting on me ?]  2 Snoozed 0 · 1 of 3 searches not read yet · 2 not known  "
 " ✗ rate limited by github.com; retry in 60 s                                    "
 "                                                                                "
@@ -25,4 +25,4 @@ expression: "h.screen(80, 24)"
 "                                                                                "
 "                                                                                "
 "                                                                                "
-" : command · r sync · A activity · L landed · esc back · q quit · ? all keys    "
+" : command · r sync · / filter · A activity · esc back · q quit · ? all keys    "

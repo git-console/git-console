@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: screen
 ---
-" ngt · v2..after v2                                          ✗ failed · no data "
+" ngt · v2..after v2                                                    ✗ failed "
 " org/api-gateway#4812 · v2..after v2  Fix token refresh race in session         "
 "middleware                                                                      "
 " ✗ comparing failed: rate limited by github.com · r tries again                 "

@@ -109,7 +109,7 @@ const KEYS: &[Entry] = &[
         keys: &[Key::char('/')],
         hint: "/",
         label: "filter",
-        priority: HELP_ONLY,
+        priority: 2,
         group: Group::View,
         short: "filter",
     },

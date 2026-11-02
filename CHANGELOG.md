@@ -1170,6 +1170,11 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Fixed
+- The header of activity, `:next` and the CI board now offers `/
+  filter`, as the list and landed do (NEX-278).
+- A narrow header with no data age no longer says "no data" above rows
+  from the cache (NEX-278). It says only "updating", "connecting" or
+  "✗ failed"; with no read running, why there is no age.
 - Moving between views keeps your place (NEX-278). `A`, `L`, `:next`,
   `:ci` and the other top-level views open as you left them: the row,
   the tab and the filter. Right after one, `-` brings back the views it

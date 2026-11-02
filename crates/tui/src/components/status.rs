@@ -192,37 +192,44 @@ impl Fresh<'_> {
     pub fn spans(&self, ctx: &Ctx<'_>) -> Vec<Span<'static>> {
         let t = ctx.theme;
         let now = ctx.now_ms;
-        // A narrow header has room for short words only.
+        // A narrow header has room for short words only. With no age it
+        // says only the state: "no data" was untrue above rows from the
+        // cache, and a reason after the state did not fit (NEX-278).
         let data = match (self.at_ms, ctx.narrow) {
-            (Some(at), false) => format!("data from {}", ago(now, at)),
-            (Some(at), true) => ago(now, at),
-            (None, false) => self.no_age.unwrap_or("no data yet").to_owned(),
-            (None, true) => "no data".to_owned(),
+            (Some(at), false) => Some(format!("data from {}", ago(now, at))),
+            (Some(at), true) => Some(ago(now, at)),
+            (None, false) => Some(self.no_age.unwrap_or("no data yet").to_owned()),
+            (None, true) => None,
+        };
+        let then = |state: &str| match &data {
+            Some(d) => format!(" {state} · {d}"),
+            None => format!(" {state}"),
         };
         if let Some(why) = self.failed {
             // Narrow: no room for why; the view says it.
-            let text = if ctx.narrow {
-                format!(" {} failed · {data}", t.icons.bad)
-            } else {
-                format!(" {} {data} · {}", t.icons.bad, clean(why))
+            let text = match &data {
+                Some(d) if !ctx.narrow => format!(" {} {d} · {}", t.icons.bad, clean(why)),
+                _ => then(&format!("{} failed", t.icons.bad)),
             };
             // Red until a read works, also while the next one runs.
             return vec![Span::styled(text, t.alert)];
         }
-        let (text, style): (String, Style) = match self.at_ms {
+        let (text, style): (String, Style) = match (self.at_ms, &data) {
             // Narrow: the age first, as the room cuts the end.
-            _ if self.connecting && ctx.narrow => (format!(" {data} · connecting"), t.muted),
-            _ if self.connecting => (format!(" connecting · {data}"), t.muted),
-            _ if self.reading => (format!(" updating · {data}"), t.muted),
-            Some(_) if self.stale(now) => (format!(" STALE · {data}"), t.warn),
-            Some(at) => (format!(" synced {}", ago(now, at)), t.muted),
+            (_, Some(d)) if self.connecting && ctx.narrow => {
+                (format!(" {d} · connecting"), t.muted)
+            }
+            _ if self.connecting => (then("connecting"), t.muted),
+            _ if self.reading => (then("updating"), t.muted),
+            (Some(_), Some(d)) if self.stale(now) => (format!(" STALE · {d}"), t.warn),
+            (Some(at), _) => (format!(" synced {}", ago(now, at)), t.muted),
             // The short form of `no_age`: the view's own, else the feeds'.
-            None if ctx.narrow && self.no_age.is_some() => (
+            (None, _) if ctx.narrow && self.no_age.is_some() => (
                 format!(" {}", self.no_age_short.unwrap_or("not all synced")),
                 t.muted,
             ),
-            None if ctx.narrow => (" not read yet".to_owned(), t.muted),
-            None => (
+            (None, _) if ctx.narrow => (" not read yet".to_owned(), t.muted),
+            (None, _) => (
                 format!(" {}", self.no_age.unwrap_or("not read yet")),
                 t.muted,
             ),
