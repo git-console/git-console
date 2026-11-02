@@ -148,6 +148,9 @@ enum Row {
 
 pub struct ActivityView {
     filter: Filter,
+    /// The filter it opened with: `m` widens `filter`, never this, so
+    /// `A` or `L` still finds the view (NEX-278).
+    opened: Filter,
     feed: Option<Feed>,
     error: Option<String>,
     /// The first read on its way (NEX-255).
@@ -335,6 +338,7 @@ fn local(ms: i64, tz: &TimeZone) -> Option<jiff::Zoned> {
 impl ActivityView {
     pub fn new(filter: Filter, tz: TimeZone) -> Self {
         Self {
+            opened: filter.clone(),
             filter,
             feed: None,
             error: None,
@@ -1011,7 +1015,7 @@ impl Component for ActivityView {
     }
 
     fn view_key(&self) -> Option<String> {
-        Some(view_key(&self.filter))
+        Some(view_key(&self.opened))
     }
 
     /// Leaving the feed is looking at it, up to what it showed last.

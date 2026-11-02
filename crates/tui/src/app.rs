@@ -366,9 +366,19 @@ pub struct App {
     /// Views that `Back` left, the next one for `]` last. Opening a new
     /// view clears it, as in a browser.
     forward: Vec<Box<dyn Component>>,
-    /// The last `-` went back: the next one goes forward again, so `-`
-    /// switches between the last two views (NEX-257).
+    /// The last move went back (`-` or Esc): the next `-` goes forward
+    /// again, so `-` switches between the last two views (NEX-257).
     last_went_back: bool,
+    /// The views above the list that the last top-level view replaced,
+    /// lowest first (NEX-278): `-` right after it brings them back.
+    left: Vec<Box<dyn Component>>,
+    /// `-` swaps the views above the list with `left`: the last move was
+    /// a top-level view or such a swap.
+    swap: bool,
+    /// Top-level views that left the stack, the newest last, at most
+    /// `KEPT_TOPS`: opened again, they come back with their place, tab
+    /// and filter (NEX-278).
+    tops: Vec<Box<dyn Component>>,
     theme: Theme,
     quit: bool,
     /// Ctrl-Z was pressed; the main loop owns the terminal and acts on it.
@@ -539,6 +549,21 @@ impl Sent {
 /// for its 5-minute idle timer, cheap for the command queue.
 const ACTIVE_EVERY_MS: i64 = 10_000;
 
+/// Top-level views kept after they leave the stack (NEX-278).
+const KEPT_TOPS: usize = 8;
+
+/// The view shows a PR, its checks, its diff or its x-ray: the session
+/// keeps that PR fresh while one is on the stack.
+fn shows_a_pr(view: &dyn Component) -> bool {
+    [
+        crate::components::pr_detail::NAME,
+        crate::components::ci::NAME,
+        crate::components::diff::NAME,
+        crate::components::xray::NAME,
+    ]
+    .contains(&view.name())
+}
+
 impl App {
     /// `sections` in the order the session got them; the first is shown.
     pub fn new(theme: Theme, sections: Vec<Section>, commands: mpsc::Sender<Command>) -> Self {
@@ -547,6 +572,9 @@ impl App {
             stack: vec![Box::new(PrListView::new(sections.clone()))],
             forward: Vec::new(),
             last_went_back: false,
+            left: Vec::new(),
+            swap: false,
+            tops: Vec::new(),
             theme,
             quit: false,
             suspend: false,
@@ -1606,22 +1634,29 @@ impl App {
     /// no PR is on screen any more.
     /// Returns whether the view that comes back was asked to read again.
     fn pop_to(&mut self, len: usize, staying: Option<&str>) -> bool {
+        self.swap = false;
         if self.stack.len() <= len.max(1) {
             return false;
         }
-        let mut showed_pr = false;
+        let popped = self.take_above(len, staying);
+        let showed_pr = popped.iter().any(|v| shows_a_pr(v.as_ref()));
+        self.forward.extend(popped);
+        self.came_back_to(showed_pr)
+    }
+
+    /// Take the views above the first `len` off the stack, the top one
+    /// first. Each saves and tells the session it leaves, except a view
+    /// named `staying`.
+    fn take_above(&mut self, len: usize, staying: Option<&str>) -> Vec<Box<dyn Component>> {
+        let mut popped = Vec::new();
+        if self.stack.len() <= len.max(1) {
+            return popped;
+        }
         // The view that asked for a PR leaves: its answer must not open
         // the PR over another view (NEX-145).
         self.finding = None;
         while self.stack.len() > len.max(1) {
             let view = self.stack.pop().expect("more than one view");
-            showed_pr |= [
-                crate::components::pr_detail::NAME,
-                crate::components::ci::NAME,
-                crate::components::diff::NAME,
-                crate::components::xray::NAME,
-            ]
-            .contains(&view.name());
             if let Some(cmd) = view.saves() {
                 self.send(cmd);
             }
@@ -1630,8 +1665,15 @@ impl App {
             {
                 self.send(cmd);
             }
-            self.forward.push(view);
+            popped.push(view);
         }
+        popped
+    }
+
+    /// The view now on top is back after views above it left
+    /// (`showed_pr`: one of them showed a PR). Returns whether it was
+    /// asked to read again.
+    fn came_back_to(&mut self, showed_pr: bool) -> bool {
         // Back on the list, or out of a PR, its checks or its diff to a
         // view that shows no PR: stop the PR's refresh. A diff shows a PR
         // too: its colours must not be dropped (NEX-149).
@@ -1662,19 +1704,117 @@ impl App {
     /// Open a top-level view (NEX-158, k9s): it replaces every view above
     /// the list, so the breadcrumb starts with it. The same view open
     /// already: back to it, and read it again; never a second one.
+    ///
+    /// The views it replaces wait in `left`, so `-` brings them back. A
+    /// top-level view opened before comes back as the user left it, its
+    /// place, tab and filter, and reads again (NEX-278).
     fn open_top(&mut self, view: Box<dyn Component>) {
         let key = view.view_key();
         if key.is_some() && self.stack.get(1).and_then(|v| v.view_key()) == key {
-            // One read: Back may already have asked for it.
+            // One read: Back may already have asked for it. The view alone
+            // is a refresh: `-` still goes to the views it replaced.
+            let swap = self.swap && self.stack.len() == 2;
             if !self.pop_to(2, None)
                 && let Some(cmd) = self.top().reopen()
             {
                 self.send(cmd);
             }
+            self.swap = swap;
             return;
         }
+        let ahead = self.forward.len();
         self.pop_to(1, Some(view.name()));
-        self.handle_action(Action::Push(view));
+        let mut trail = self.forward.split_off(ahead);
+        trail.reverse();
+        let mut old = std::mem::replace(&mut self.left, trail);
+        // A view Esc left waits in `forward`: look there too.
+        self.clear_forward();
+        let before = match &key {
+            Some(k) if old.first().and_then(|v| v.view_key()).as_ref() == Some(k) => {
+                Some(old.remove(0))
+            }
+            Some(k) => self
+                .tops
+                .iter()
+                .position(|v| v.view_key().as_ref() == Some(k))
+                .map(|i| self.tops.remove(i)),
+            None => None,
+        };
+        self.keep_tops(old);
+        match before {
+            Some(view) => self.revive(view),
+            None => self.handle_action(Action::Push(view)),
+        }
+        self.swap = true;
+    }
+
+    /// `-` after a top-level view: the views above the list and `left`
+    /// change places, so `-` `-` switches between the two (NEX-278).
+    fn swap_left(&mut self) {
+        let mut popped = self.take_above(1, None);
+        let showed_pr = popped.iter().any(|v| shows_a_pr(v.as_ref()));
+        let back = std::mem::take(&mut self.left);
+        if back.is_empty() {
+            self.came_back_to(showed_pr);
+        } else {
+            if showed_pr {
+                self.send(Command::Close);
+            }
+            for view in back {
+                self.revive(view);
+            }
+        }
+        popped.reverse();
+        self.left = popped;
+        self.swap = true;
+    }
+
+    /// A view back on the stack (`]`, or `-` after a top-level view). Its
+    /// data may be old: it asks for it again, and shows what it had, with
+    /// its age, until the answer comes.
+    fn revive(&mut self, mut view: Box<dyn Component>) {
+        if let Some(cmd) = view.reopen() {
+            self.send(cmd);
+        }
+        // What it asked while hidden may have been dropped (NEX-169): a
+        // diff's colour jobs, when it left.
+        view.came_back();
+        view.update(&Update::Values(self.values.clone()));
+        if let Some(prefs) = &self.prefs {
+            view.update(&Update::Prefs(prefs.clone()));
+        }
+        // A diff opened from the list keeps its PR fresh, as `d` did; the
+        // PR view under a diff does that itself (NEX-278).
+        let opens = (view.name() == crate::components::diff::NAME
+            && !self
+                .stack
+                .iter()
+                .any(|v| v.name() == crate::components::pr_detail::NAME))
+        .then(|| view.chosen_pr().map(|p| p.id.clone()))
+        .flatten();
+        if let Some(id) = opens {
+            self.send(Command::Open(id));
+        }
+        self.stack.push(view);
+    }
+
+    /// Views that leave for good: the top-level ones among them wait in
+    /// `tops`, so the next open finds them as the user left them.
+    fn keep_tops(&mut self, views: Vec<Box<dyn Component>>) {
+        for view in views {
+            if let Some(key) = view.view_key() {
+                self.tops.retain(|v| v.view_key().as_ref() != Some(&key));
+                self.tops.push(view);
+            }
+        }
+        let over = self.tops.len().saturating_sub(KEPT_TOPS);
+        self.tops.drain(..over);
+    }
+
+    /// A new view opens: `]` has nothing ahead any more, as in a browser.
+    fn clear_forward(&mut self) {
+        let ahead = std::mem::take(&mut self.forward);
+        self.keep_tops(ahead);
     }
 
     /// Quit. Each view on the stack leaves first: the activity feed saves
@@ -1848,7 +1988,7 @@ impl App {
         match index {
             BACK | BACK_KEY => self.stack.len() > 1,
             FORWARD => !self.forward.is_empty(),
-            LAST => self.stack.len() > 1 || !self.forward.is_empty(),
+            LAST => self.swap || self.stack.len() > 1 || !self.forward.is_empty(),
             _ => true,
         }
     }
@@ -1869,15 +2009,15 @@ impl App {
         match index {
             BACK | BACK_KEY => Action::Back,
             FORWARD => Action::Forward,
-            // Toggle between the last two views.
-            LAST if self.last_went_back && !self.forward.is_empty() => {
-                self.last_went_back = false;
-                Action::Forward
+            // After a top-level view: back to the views it replaced.
+            LAST if self.swap => {
+                self.swap_left();
+                Action::Consumed
             }
-            LAST if self.stack.len() > 1 => {
-                self.last_went_back = true;
-                Action::Back
-            }
+            // Toggle between the last two views: Back and Forward note
+            // which way the last move went.
+            LAST if self.last_went_back && !self.forward.is_empty() => Action::Forward,
+            LAST if self.stack.len() > 1 => Action::Back,
             LAST => Action::Forward,
             ACTIVITY => self.activity_view(activity_filter()),
             LANDED => self.landed_view(landed_filter()),
@@ -2042,7 +2182,8 @@ impl App {
                 None => self.say(Message::info("nothing to copy: the item has no page")),
             },
             Action::Push(mut view) => {
-                self.forward.clear();
+                self.swap = false;
+                self.clear_forward();
                 if let Some(cmd) = view.reopen() {
                     self.send(cmd);
                 }
@@ -2057,24 +2198,16 @@ impl App {
                 view.share_facet_memory(facets);
                 self.stack.push(view);
             }
+            // Esc counts too: `-` then goes to the view it left (NEX-278).
             Action::Back => {
+                self.last_went_back = true;
                 self.pop_to(self.stack.len() - 1, None);
             }
             Action::Forward => {
-                if let Some(mut view) = self.forward.pop() {
-                    // Its data may be old: ask for it again. It shows what
-                    // it had, with its age, until the answer comes.
-                    if let Some(cmd) = view.reopen() {
-                        self.send(cmd);
-                    }
-                    // What it asked while hidden may have been dropped
-                    // (NEX-169): a diff's colour jobs, when it left.
-                    view.came_back();
-                    view.update(&Update::Values(self.values.clone()));
-                    if let Some(prefs) = &self.prefs {
-                        view.update(&Update::Prefs(prefs.clone()));
-                    }
-                    self.stack.push(view);
+                self.last_went_back = false;
+                self.swap = false;
+                if let Some(view) = self.forward.pop() {
+                    self.revive(view);
                 }
             }
             // The view under this one is that PR's (its checks, opened
@@ -2090,7 +2223,8 @@ impl App {
                 self.pop_to(self.stack.len() - 1, None);
             }
             Action::Open(pr) => {
-                self.forward.clear();
+                self.swap = false;
+                self.clear_forward();
                 let id = pr.id.clone();
                 self.stack.push(Box::new(
                     PrDetailView::new(*pr).with_viewer(self.account.as_deref()),
@@ -2137,7 +2271,8 @@ impl App {
                 self.send_write(Command::Prepare { target, kind });
             }
             Action::Ci(pr) => {
-                self.forward.clear();
+                self.swap = false;
+                self.clear_forward();
                 let view = crate::components::ci::CiView::new(*pr, self.tz.clone());
                 if let Some(cmd) = view.reopen() {
                     self.send(cmd);
@@ -2147,7 +2282,8 @@ impl App {
             // The PR's detail too: it brings the thread marks, and stays
             // fresh while the diff is open (NEX-158).
             Action::Diff(pr) => {
-                self.forward.clear();
+                self.swap = false;
+                self.clear_forward();
                 self.send(Command::Open(pr.id.clone()));
                 let mut view = crate::components::diff::DiffView::new(*pr, &[]);
                 if let Some(cmd) = view.reopen() {
@@ -2390,9 +2526,13 @@ impl App {
         if let Update::Account { label, previous } = event {
             // Another account: close every view of the old one.
             if self.account.as_ref().is_some_and(|a| a != label) {
-                // Views of the old account must never come back with `]`;
-                // nor may its writes or drafts continue.
+                // Views of the old account must never come back with `]`
+                // or `-`, nor open again; nor may its writes or drafts
+                // continue.
                 self.forward.clear();
+                self.left.clear();
+                self.tops.clear();
+                self.swap = false;
                 self.flow = None;
                 self.edit = None;
                 self.drafts.clear();

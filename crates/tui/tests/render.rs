@@ -13440,6 +13440,116 @@ mod navigation {
         let head = header(&h);
         assert!(head.contains("· ci "), "{head}");
     }
+
+    /// NEX-278 (H1): `-` right after a top-level view brings back the
+    /// views it replaced, and the PR reads again; `-` `-` switches
+    /// between the two.
+    #[test]
+    fn dash_after_a_top_level_view_brings_back_the_views_it_left() {
+        let mut h = opened();
+        let pr = h.opened_id().expect("opened");
+        h.press(KeyCode::Char('d'));
+        assert_eq!(h.app.depth(), 3);
+        h.press(KeyCode::Char('A'));
+        assert_eq!(h.app.depth(), 2);
+        let head = header(&h);
+        assert!(head.contains("· activity"), "{head}");
+        // `A` again only reads again.
+        h.press(KeyCode::Char('A'));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('-'));
+        assert_eq!(h.app.depth(), 3, "the PR and its diff");
+        let asked = commands_of(&mut h);
+        assert!(asked.contains(&Command::Open(pr)), "{asked:?}");
+        assert!(!header(&h).contains("· activity"), "{}", header(&h));
+        h.press(KeyCode::Char('-'));
+        assert_eq!(h.app.depth(), 2);
+        assert!(header(&h).contains("· activity"), "{}", header(&h));
+        h.press(KeyCode::Char('-'));
+        assert_eq!(h.app.depth(), 3);
+        // A move inside the views makes `-` the last two views again.
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.depth(), 2);
+        h.press(KeyCode::Char('-'));
+        assert_eq!(h.app.depth(), 3, "forward to the diff");
+    }
+
+    /// NEX-278 (H1): a top-level view opened again comes back as the
+    /// user left it: landed's tab and row, and activity's row.
+    #[test]
+    fn a_top_level_view_opened_again_keeps_its_place() {
+        let mut h = super::landed_view::opened(IconSet::Unicode);
+        h.press(KeyCode::Char('2'));
+        h.press(KeyCode::Down);
+        let landed = h.screen(200, 50);
+        h.press(KeyCode::Char('A'));
+        h.app
+            .update(&Update::Activity(Box::new(super::activity_view::feed())));
+        h.press(KeyCode::Down);
+        h.press(KeyCode::Down);
+        let activity = h.screen(200, 50);
+        bar(&mut h, "next");
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('L'));
+        assert!(
+            commands_of(&mut h)
+                .iter()
+                .any(|c| matches!(c, Command::Landed(_))),
+            "it reads again"
+        );
+        assert_eq!(h.screen(200, 50), landed);
+        h.press(KeyCode::Char('A'));
+        assert_eq!(h.screen(200, 50), activity);
+        // Esc to the list, then `A`: the same view.
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.depth(), 1);
+        h.press(KeyCode::Char('A'));
+        assert_eq!(h.screen(200, 50), activity);
+    }
+
+    /// NEX-278 (H1): after `m` widened the feed, `A` still finds the view,
+    /// and it reads its wider window again.
+    #[test]
+    fn a_feed_widened_by_m_is_found_again() {
+        let mut h = super::activity_view::opened(IconSet::Unicode);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('m'));
+        let wider = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::Activity { filter, .. } => Some(filter),
+                _ => None,
+            })
+            .expect("m reads more");
+        assert_ne!(wider, ngt_core::events::Filter::default());
+        h.press(KeyCode::Char('L'));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('A'));
+        let asked: Vec<_> = commands_of(&mut h)
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::Activity { filter, .. } => Some(filter),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(asked, [wider]);
+    }
+
+    /// NEX-278: a diff opened from the list keeps its PR fresh when `-`
+    /// `-` brings it back, as `d` did.
+    #[test]
+    fn a_diff_back_from_the_list_reads_its_pr_again() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('d'));
+        let pr = h.opened_id().expect("d opens the PR");
+        assert_eq!(h.app.depth(), 2);
+        h.press(KeyCode::Char('-'));
+        assert_eq!(h.app.depth(), 1);
+        assert!(commands_of(&mut h).contains(&Command::Close));
+        h.press(KeyCode::Char('-'));
+        assert_eq!(h.app.depth(), 2);
+        assert_eq!(h.opened_id(), Some(pr));
+    }
 }
 
 /// NEX-246: a picker or menu opened again starts on the row it last had

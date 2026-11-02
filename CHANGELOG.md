@@ -1170,6 +1170,12 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Fixed
+- Moving between views keeps your place (NEX-278). `A`, `L`, `:next`,
+  `:ci` and the other top-level views open as you left them: the row,
+  the tab and the filter. Right after one, `-` brings back the views it
+  replaced, such as a PR and its diff. `-` after Esc goes forward
+  again, so `-` `-` always switches between the last two views. A diff
+  opened from the list keeps its PR fresh when `-` brings it back.
 - A first sync no longer marks every row as updated or shuffles the
   list (NEX-278). Its pages, and the reads of `:next` and the CI board
   before their searches synced once, are one first load: no marks, and

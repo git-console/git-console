@@ -42,7 +42,12 @@ actionable.
   return `Component::view_key` and open through `Action::Top`, never
   `Action::Push`: `App::open_top` replaces the stack above the list, or
   goes back to the same view. Their breadcrumb leaves out the list.
-  Every removal from the stack goes through `App::pop_to`, which sends
+  The views it replaces wait in `App::left` for `-`, and a top-level
+  view that leaves waits in `App::tops` (by `view_key`, at most 8), so
+  it opens again with its place (NEX-278). A view back on the stack
+  goes through `App::revive`; an account switch clears all three.
+  Every removal from the stack goes through `App::take_above` (from
+  `pop_to` or `swap_left`), which sends
   each leaving view's `Component::on_leave` (the activity feed saves the
   look there, not when it reads).
 - The `:` bar parses with `ngt_core::grammar` and completes from the same

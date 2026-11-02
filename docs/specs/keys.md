@@ -65,9 +65,9 @@ and short label in its table (`Entry::group`, `Entry::short`).
 | Ctrl-E | small or large header (NEX-253); kept per account |
 | `:` | command bar and palette (NEX-257): an empty line lists this view's actions with their keys, the views, the PRs opened last, the commands and recent lines; type to narrow them, Enter runs the chosen one; `#48` finds a PR among the 200 newest cached by number, `@bil` filters the list with `repo:`; `:theme` picks the colours (NEX-256): `j` `k` preview each theme at once, Enter keeps it and writes `[ui] theme` to `config.toml`, Esc or `q` puts the old one back |
 | `[` `]` | back, forward (the diff uses them for hunks) |
-| `-` | last view: `-` `-` switches between the last two views |
-| `A` | activity |
-| `L` | landed |
+| `-` | last view: `-` `-` switches between the last two views. Esc counts as a move, so `-` after Esc goes forward again. Right after a top-level view (`A`, `L`, `:next`, `:ci`, search, overlap, doctor, the x-ray of a path), `-` brings back the views it replaced, for example a PR and its diff (NEX-278) |
+| `A` | activity (as you left it: the row, the filter; it reads again) |
+| `L` | landed (as you left it: the tab, the row, the filter; it reads again) |
 | `y` `Y` | copy menu, copy the ref (views with `o`) |
 | `o` | open in the browser (views with a page on GitHub) |
 | `j` `k`, arrows | move or scroll |
