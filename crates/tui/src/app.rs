@@ -3749,62 +3749,88 @@ impl App {
         // A wide column holds two sub-columns of keys: twice the keys.
         let subs = if col >= 2 * GRID_SUB { 2 } else { 1 };
         let sub = col / subs;
-        // Each column: up to `GRID_ROWS` keys per sub-column, the pinned
-        // keys first to keep their place, the others by priority; a key
-        // whose labels do not fit gives its row to the next one. Then
-        // the key width of the keys shown, and each one's label.
-        let columns: Vec<Vec<(usize, Vec<GridKey>)>> = Group::ALL
+        // The key, a space, the label, and two cells before the next
+        // column.
+        let label = |e: &Entry, key_w: usize| {
+            [e.label, e.short]
+                .into_iter()
+                .find(|l| l.chars().count() + key_w + 3 <= sub)
+        };
+        let key_w = |keys: &[usize]| {
+            keys.iter()
+                .map(|&i| hints[i].0.hint.chars().count())
+                .max()
+                .unwrap_or(0)
+        };
+        let slots = GRID_ROWS * subs;
+        // Each column: up to `GRID_ROWS` keys per sub-column, as indexes
+        // into `hints`. A group's own keys first, by priority; a key whose
+        // labels do not fit is left out. Only the help key keeps its row
+        // (founder, 2026-11-01): back and quit (last in `hints`) take a
+        // row only when one is free. The small header's footer keeps all.
+        let kept = |e: &Entry, h: Hint| h == Hint::Pinned && e.hint == GLOBAL[HELP].hint;
+        let mut over = Vec::new();
+        let mut placed: Vec<Vec<usize>> = Group::ALL
             .iter()
             .map(|g| {
-                let keys: Vec<_> = hints
-                    .iter()
-                    .copied()
-                    .filter(|(e, _)| e.group == *g)
+                let keys: Vec<usize> = (0..hints.len())
+                    .filter(|&i| hints[i].0.group == *g)
                     .collect();
-                // The key, a space, the label, and two cells before the
-                // next column.
-                let label = |e: &Entry, key_w: usize| {
-                    [e.label, e.short]
-                        .into_iter()
-                        .find(|l| l.chars().count() + key_w + 3 <= sub)
-                };
-                let widest = keys
+                let widest = key_w(&keys);
+                let pinned = keys
                     .iter()
-                    .map(|(e, _)| e.hint.chars().count())
-                    .max()
-                    .unwrap_or(0);
-                let slots = GRID_ROWS * subs;
-                // Only the help key keeps its row (founder, 2026-11-01):
-                // the view's own keys come first, and back and quit (last
-                // in `hints`) take a row only when one is free, so a view
-                // with many keys shows neither. The small header's footer
-                // keeps all three.
-                let kept = |e: &Entry, h: Hint| h == Hint::Pinned && e.hint == GLOBAL[HELP].hint;
-                let pinned = keys.iter().filter(|(e, h)| kept(e, *h)).count();
+                    .filter(|&&i| kept(hints[i].0, hints[i].1))
+                    .count();
                 let mut others = slots.saturating_sub(pinned);
-                let shown: Vec<_> = keys
-                    .into_iter()
-                    .filter(|(e, _)| label(e, widest).is_some())
-                    .filter(|(e, h)| {
-                        kept(e, *h)
-                            || (others > 0 && {
-                                others -= 1;
-                                true
-                            })
-                    })
-                    .take(slots)
-                    .collect();
+                let mut shown = Vec::new();
+                for i in keys {
+                    let (e, h) = hints[i];
+                    if label(e, widest).is_none() {
+                        continue;
+                    }
+                    if kept(e, h) {
+                        shown.push(i);
+                    } else if others > 0 {
+                        others -= 1;
+                        shown.push(i);
+                    } else {
+                        over.push(i);
+                    }
+                }
+                shown
+            })
+            .collect();
+        // Keys a full group leaves out take free cells of other groups,
+        // the most used first, left to right (founder, 2026-11-02,
+        // NEX-278). A key goes only where its label fits and the keys of
+        // the sub-column it joins are as wide as it: the sub-column keeps
+        // its alignment, and no label there changes.
+        over.sort_unstable();
+        for i in over {
+            if let Some(column) = placed.iter_mut().find(|c| {
+                let part = &c[c.len() / GRID_ROWS * GRID_ROWS..];
+                let w = key_w(part);
+                c.len() < slots
+                    && (part.is_empty() || key_w(&[i]) <= w)
+                    && label(hints[i].0, w.max(key_w(&[i]))).is_some()
+            }) {
+                column.push(i);
+            }
+        }
+        // Then the key width of each sub-column, and each key's label.
+        let columns: Vec<Vec<(usize, Vec<GridKey>)>> = placed
+            .iter()
+            .map(|shown| {
                 shown
                     .chunks(GRID_ROWS)
                     .map(|part| {
-                        let key_w = part
-                            .iter()
-                            .map(|(e, _)| e.hint.chars().count())
-                            .max()
-                            .unwrap_or(0);
+                        let key_w = key_w(part);
                         let keys = part
                             .iter()
-                            .filter_map(|&(e, h)| label(e, key_w).map(|l| (e, h, l)))
+                            .filter_map(|&i| {
+                                let (e, h) = hints[i];
+                                label(e, key_w).map(|l| (e, h, l))
+                            })
                             .collect();
                         (key_w, keys)
                     })

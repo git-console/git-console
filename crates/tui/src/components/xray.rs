@@ -41,7 +41,7 @@ use crate::event::AppEvent;
 use crate::format::ago;
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
 
-pub const NAME: &str = "PR tree";
+pub const NAME: &str = "x-ray";
 
 const KEYS: &[Entry] = &[
     Entry {
@@ -1418,14 +1418,15 @@ impl Component for XrayView {
         NAME
     }
 
-    /// "tree": the PR's ref is on screen, and in the crumb before it
-    /// when the PR view opened it (NEX-231).
+    /// "x-ray" (one name everywhere, founder 2026-11-02, NEX-278): the
+    /// PR's ref is on screen, and in the crumb before it when the PR
+    /// view opened it (NEX-231).
     fn crumb(&self) -> Option<String> {
-        Some("tree".into())
+        Some("x-ray".into())
     }
 
     /// Its ref is in its header, but not where you are: a narrow header
-    /// keeps `tree` (NEX-259), as the CI view keeps `ci #4812`.
+    /// keeps `x-ray` (NEX-259), as the CI view keeps `ci #4812`.
     fn shows_its_ref(&self) -> bool {
         false
     }

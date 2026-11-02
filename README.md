@@ -40,7 +40,7 @@ never stores the token, and sends it only to the account's GitHub host. With sev
   PRs that wait on you, each with its reasons; `z` snoozes a PR until it
   changes.
 - **The PR view.** Checks, reviews, review threads, and what changed since
-  your last review (also after a force push). `T` shows the PR as a tree:
+  your last review (also after a force push). `T` shows the PR's x-ray:
   its commits, their files, and each thread under the commit it was
   written on.
 - **A diff to review in.** Word changes and syntax colour; each review

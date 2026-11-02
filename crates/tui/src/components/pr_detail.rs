@@ -226,10 +226,10 @@ const KEYS: &[Entry] = &[
     Entry {
         keys: &[Key::char('T')],
         hint: "T",
-        label: "tree: commits, files, threads",
+        label: "x-ray: commits, files, threads",
         priority: 7,
         group: Group::GoTo,
-        short: "tree",
+        short: "x-ray",
     },
     crate::keys::COPY,
 ];

@@ -16542,12 +16542,12 @@ mod xray_view {
         assert!(status.contains("threads not read"), "{screen}");
         assert!(!screen.contains("not all synced"), "{screen}");
         // NEX-231: the words do not move the breadcrumb, wide or narrow;
-        // it ends in "tree".
+        // it ends in "x-ray" (NEX-278).
         let keys = |h: &Harness, w: u16| {
             let screen = h.screen(w, 24);
             let head = screen.lines().next().unwrap_or_default().to_owned();
             if w >= 120 {
-                assert!(head.contains(" tree "), "{w}: {head}");
+                assert!(head.contains(" x-ray "), "{w}: {head}");
             }
             // Left of the freshness room (NEX-253: no keys on this line).
             let room = if w >= 120 { 41 } else { 22 };
@@ -18994,6 +18994,26 @@ fn the_list_takes_its_tones_from_the_terminal() {
         assert_eq!(buf[(open, footer)].fg, toned.muted.fg.unwrap(), "{kind:?}");
         assert!(matches!(toned.muted.fg, Some(Color::Rgb(..))));
     }
+}
+
+/// NEX-278 (M3, founder 2026-11-02): keys a full group leaves out take
+/// free cells of other groups, the most used first, where the keys are
+/// as wide; what still does not fit stays in `?`.
+#[test]
+fn a_full_group_lends_its_keys_to_free_cells() {
+    let h = Harness::new(IconSet::Unicode).with(normal());
+    let screen = h.screen(120, 35);
+    let grid: String = screen.lines().take(8).collect::<Vec<_>>().join("\n");
+    for key in [
+        "C checks",
+        "d diff",
+        "O overlap",
+        "o open in browser",
+        "? all keys",
+    ] {
+        assert!(grid.contains(key), "{key}:\n{grid}");
+    }
+    assert!(!grid.contains("s sort"), "no room left:\n{grid}");
 }
 
 /// NEX-253: the header by the terminal's size, and Ctrl-E.

@@ -174,6 +174,10 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   hint grid grouped by purpose (navigate, act, view, go to). The view's
   own keys come first; `? all keys` always shows; `esc back` and `q
   quit` take a row only when one is free (founder, 2026-11-01, NEX-262).
+  Keys a full group leaves out take free cells of other groups, the
+  most used first, left to right, where the keys there are as wide (so
+  each column keeps its alignment); what still does not fit is in `?`
+  (founder, 2026-11-02, NEX-278).
   Ctrl-E switches to the small header, saved per account.
 - Smaller terminals: one context line on top, one footer line of whole
   hints joined by `·`. A hint is never cut; `? all keys` always shows,

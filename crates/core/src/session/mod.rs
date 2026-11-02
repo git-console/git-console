@@ -4223,7 +4223,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             Ok(None) => return (true, None),
             Err(e) => {
                 return (
-                    self.send(failed(logged("cannot read the stored tree", &e)))
+                    self.send(failed(logged("cannot read the stored x-ray", &e)))
                         .await,
                     None,
                 );
@@ -4233,7 +4233,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             Ok(stored) => stored,
             Err(e) => {
                 return (
-                    self.send(failed(logged("cannot read the stored tree", &e)))
+                    self.send(failed(logged("cannot read the stored x-ray", &e)))
                         .await,
                     None,
                 );
@@ -4422,7 +4422,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 self.send(Update::XrayFailed {
                     id,
                     oid,
-                    message: logged("cannot read the stored tree", &e),
+                    message: logged("cannot read the stored x-ray", &e),
                 })
                 .await
             }

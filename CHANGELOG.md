@@ -452,6 +452,12 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- The large header shows more keys (NEX-278): a key that its full group
+  leaves out takes a free cell of another group, the most used first.
+  At 120x35 the list now shows `C checks`, `d diff` and `O overlap`.
+- The x-ray has one name everywhere (NEX-278): the PR view's `T x-ray`,
+  the crumb and the help say "x-ray", not "tree". The key `T` and
+  `:xray` stay.
 - Every picker and menu moves by the same keys (NEX-278): `g` `G` and
   Home End go to the first and last row, PgUp PgDn move ten rows, as
   `j` `k` and the arrows move one. Popups with a filter line page with

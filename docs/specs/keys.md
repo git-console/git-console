@@ -52,7 +52,8 @@ list) and `? all keys` always show (NEX-44, NEX-73, NEX-278); below
 about 30 columns back gives way first, then help, and quit stays. The
 large header's grid shows the view's own keys first and always `? all
 keys`; `esc back` and `q quit` take a row there only when one is free
-(founder, 2026-11-01). The `?` overlay lists every key. While you
+(founder, 2026-11-01). A key that its full group leaves out takes a
+free cell of another group (NEX-278). The `?` overlay lists every key. While you
 type, letter keys and Ctrl-E go to the input and are not offered. The
 bar, the help, the copy menu, the theme picker and the write dialogs
 show their own keys:
@@ -119,7 +120,7 @@ each one.
 | `p` | `:ci`, checks | the PR view of the chosen PR; from checks opened in that PR's view, back to it (NEX-271) |
 | `J` `K` | list | scroll the preview |
 | `r` | list, PR, diff, checks, activity, landed, `:next`, log | sync |
-| `r` | x-ray | reads the tree and the PR's detail from GitHub |
+| `r` | x-ray | reads the x-ray and the PR's detail from GitHub |
 | `r` | versions compared | compares again from GitHub |
 | `r` | line diff of two versions | reads it again |
 | `r` | `:ci`, overlap | read again |
@@ -133,7 +134,7 @@ each one.
 | `t` | PR | thread outline |
 | `t` | diff | files pane: from 140 columns it shows beside the diff and `t` hides or shows it (kept per account); narrower, `t` opens it (NEX-258) |
 | `t` | log | times |
-| `T` | PR | tree: commits, files, threads |
+| `T` | PR | x-ray: commits, files, threads |
 | `T` | diff, x-ray | path: the file on top (diff), or the file or thread's file under the cursor (x-ray): open PRs, merges, owners, files that change with it |
 | `{` `}` | diff | previous, next file |
 | `{` `}` | path | previous, next section |

@@ -188,7 +188,7 @@ Controls:
   that `text::clean` leaves as it is, so no control, bidi or invisible
   character reaches the input through it; the popup and the ghost text
   are cleaned when drawn. Test `a_token_completes_its_values`.
-- `:xray pr` (NEX-33): the tree cleans commit headlines, author names
+- `:xray pr` (NEX-33): the x-ray cleans commit headlines, author names
   and logins, paths and each thread's first words when it draws them
   (`crates/tui/src/components/xray.rs`); `ngt xray pr` cleans them in
   its records, which its human output prints (`agent::xray_records`).
@@ -196,7 +196,7 @@ Controls:
   Test `every_record_shape_is_golden` (a bidi character in a headline).
   Versions (NEX-233) add more host text: who pushed (a force push's
   actor or an activity event's actor), a replaced head's message, and
-  each review's author. The tree cleans them when it draws them; the
+  each review's author. The x-ray cleans them when it draws them; the
   records clean them and name them in `untrusted_fields` (`pusher`,
   `headline`, `reviews.author`). The branch name used to match stored
   push events (`head_ref`) is only compared in SQL as a bound value,

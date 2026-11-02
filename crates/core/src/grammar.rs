@@ -803,7 +803,7 @@ const BAR_ABOUT: &[(&str, &str, &str, bool)] = &[
     (
         "xray",
         "pr",
-        "Show a pull request as a tree: commits, files and threads",
+        "Show a pull request's x-ray: commits, files and threads",
         false,
     ),
     (
