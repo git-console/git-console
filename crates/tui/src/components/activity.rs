@@ -532,16 +532,19 @@ impl ActivityView {
         let mut spans = vec![Span::styled(" Activity ", t.title)];
         // First, so a narrow terminal cuts the counts, not this.
         if let Some(look) = &f.last_looked {
-            let style = if f.new_count > 0 { t.new } else { t.muted };
-            spans.push(Span::styled(
-                format!(
-                    "· {} {} new since you looked {} ",
-                    t.icons.pending,
-                    f.new_count,
-                    ago(ctx.now_ms, look.at_ms)
-                ),
-                style,
-            ));
+            let when = ago(ctx.now_ms, look.at_ms);
+            // No "new" mark beside 0 (NEX-278).
+            spans.push(if f.new_count > 0 {
+                Span::styled(
+                    format!(
+                        "· {} {} new since you looked {when} ",
+                        t.icons.pending, f.new_count
+                    ),
+                    t.new,
+                )
+            } else {
+                Span::styled(format!("· nothing new since you looked {when} "), t.muted)
+            });
         }
         // What the feed covers (NEX-158): my world, or one repo.
         spans.push(Span::raw(format!(

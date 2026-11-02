@@ -3598,7 +3598,20 @@ impl App {
         };
         let last_crumb = crumbs.last().cloned().filter(|c| !c.is_empty());
         let crumb = if wide {
-            Some(crumbs.join(&format!(" {} ", self.theme.icons.crumb))).filter(|c| !c.is_empty())
+            // A part that ends with the part before it says it once:
+            // `v1..after v5 › diff`, not `… › diff v1..after v5` (NEX-278).
+            // Narrow, the last part alone keeps its whole name.
+            let parts: Vec<&str> = crumbs
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    i.checked_sub(1)
+                        .and_then(|p| c.strip_suffix(crumbs[p].as_str()))
+                        .and_then(|head| head.strip_suffix(' '))
+                        .unwrap_or(c)
+                })
+                .collect();
+            Some(parts.join(&format!(" {} ", self.theme.icons.crumb))).filter(|c| !c.is_empty())
         } else {
             last_crumb.clone()
         };

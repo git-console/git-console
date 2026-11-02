@@ -901,7 +901,8 @@ impl Component for CompareView {
             .map(|i| {
                 let line = self.line(self.rows[i], cols, ctx);
                 if i == sel {
-                    line.style(t.selected)
+                    // The `›` cursor, as every list has (NEX-278).
+                    super::popup::with_cursor(line, t).style(t.selected)
                 } else {
                     line
                 }

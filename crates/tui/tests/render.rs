@@ -3136,6 +3136,26 @@ fn the_help_says_q_goes_back_above_the_list() {
     assert!(!screen.contains("quit at the list"), "{screen}");
 }
 
+/// NEX-278 (L1): typing in the help keeps its box where it opened: the
+/// line typed into never jumps as the list narrows.
+#[test]
+fn the_help_keeps_its_top_while_typing() {
+    let top = |h: &Harness| {
+        h.screen(120, 40)
+            .lines()
+            .position(|l| l.contains('┌'))
+            .expect("a box")
+    };
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.press(KeyCode::Char('?'));
+    let opened = top(&h);
+    type_text(&mut h, "land");
+    assert_eq!(top(&h), opened, "{}", h.screen(120, 40));
+    // Esc clears the text: the whole list again, from the same top.
+    h.press(KeyCode::Esc);
+    assert_eq!(top(&h), opened);
+}
+
 /// Review of #330: Enter takes the best match over every section, not
 /// the first row: `qu` is quit, never "request changes" (its letters in
 /// order) above it; `draft` finds Ctrl-D. In the PR view `q` goes back,
@@ -7575,6 +7595,22 @@ mod activity_view {
             notes.starts_with("\" ✗ [changes] repos not found or not visible: org/gone"),
             "{screen}"
         );
+    }
+
+    /// NEX-278 (L8): with nothing new since the look, no "new" mark
+    /// beside a 0.
+    #[test]
+    fn nothing_new_has_no_new_mark() {
+        let mut h = opened(IconSet::Unicode);
+        let mut f = feed();
+        f.new_count = 0;
+        h.app.update(&Update::Activity(Box::new(f)));
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("· nothing new since you looked"),
+            "{screen}"
+        );
+        assert!(!screen.contains("0 new"), "{screen}");
     }
 
     /// NEX-66: a look from a rebuilt cache is said, not silently dropped.
@@ -17496,7 +17532,7 @@ mod xray_view {
         }
 
         /// The versions diff is not the PR's: no writes (`v`, `c`, `a`),
-        /// no Viewed marks, its crumb names the two versions, `r` reads it
+        /// no Viewed marks, its crumb follows the two versions, `r` reads it
         /// again and `o` opens the compare. Answers for another file
         /// change nothing; a failure says why. A binary file has no
         /// counts. After a rebase Enter says why there is no line diff.
@@ -17507,7 +17543,9 @@ mod xray_view {
             // diff would offer writes now.
             h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
             let screen = h.screen(160, 24);
-            assert!(screen.contains("diff v2..after v2"), "{screen}");
+            // Once: the compare's part names them (NEX-278).
+            assert!(screen.contains("v2..after v2 › diff "), "{screen}");
+            assert!(!screen.contains("diff v2..after v2"), "{screen}");
             assert!(screen.contains("+3 −2"), "{screen}");
             assert!(screen.contains("same base"), "{screen}");
             assert!(!screen.contains("approve"), "{screen}");

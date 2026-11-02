@@ -452,6 +452,10 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- Small navigation fixes (NEX-278): the help box keeps its place while
+  you type, the versions-compared list shows the `›` cursor, activity
+  says "nothing new since you looked" with no "new" mark beside a 0,
+  and the breadcrumb says a range once (`v1..after v5 › diff`).
 - `r` syncs from GitHub in the CI board and the overlap map (NEX-278).
   On `:ci` it reads your PRs with `:next`'s searches and the default
   branches of your world; in the overlap map it syncs every section,

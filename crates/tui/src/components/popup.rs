@@ -262,15 +262,29 @@ pub struct Look<'a> {
 pub struct Filter {
     input: LineInput,
     choice: Choice,
+    /// Where its box first drew in an area: typing that narrows the list
+    /// keeps the top there, so the line typed into never jumps (NEX-278).
+    top: std::cell::Cell<Option<(Rect, u16)>>,
 }
 
 impl Filter {
     /// Open on `choice`, with no text typed (NEX-246).
     pub fn at(choice: Choice) -> Self {
         Self {
-            input: LineInput::default(),
             choice,
+            ..Self::default()
         }
+    }
+
+    /// The box of `width` by `height` in `area`: centred when it first
+    /// draws there, then at the same top while it fits below it.
+    fn placed(&self, area: Rect, width: u16, height: u16) -> Rect {
+        let mut rect = centred(area, width, height);
+        match self.top.get() {
+            Some((was, y)) if was == area && y + height <= area.bottom() => rect.y = y,
+            _ => self.top.set(Some((area, rect.y))),
+        }
+        rect
     }
 
     pub fn query(&self) -> &str {
@@ -352,7 +366,7 @@ impl Filter {
             // As wide as the columns it fills: one row needs one.
             let width = u16::try_from(columns.len()).unwrap_or(1) * look.column + 2;
             let height = u16::try_from(tall + 4).unwrap_or(u16::MAX);
-            let rect = centred(area, width, height);
+            let rect = self.placed(area, width, height);
             backdrop(frame);
             frame.render_widget(Clear, rect);
             let block = t.popup(look.title, look.keys);
@@ -396,7 +410,7 @@ impl Filter {
         let height = u16::try_from(lines.len().min(look.max_rows) + 4)
             .unwrap_or(u16::MAX)
             .min(area.height.saturating_sub(2));
-        let rect = centred(area, width, height);
+        let rect = self.placed(area, width, height);
         backdrop(frame);
         frame.render_widget(Clear, rect);
         let block = t.popup(look.title, look.keys);

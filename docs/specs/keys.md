@@ -176,8 +176,5 @@ In the diff, `v` and `c` work as in the PR view. The `a` menu takes
 the popup keys to move, Enter to choose and `esc` or `q` to close. It offers
 resolve or unresolve only when GitHub lets you (NEX-231).
 
-The x-ray's `r` reads from GitHub, but its label still says "read
-again". NEX-233 changes it to "sync".
-
 Merged and closed PRs offer no review keys (`v`, `X`, `W`, `R`, `m`); a
 comment and thread writes stay.
