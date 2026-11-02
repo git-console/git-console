@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: shot
 ---
 " ngt                                                              synced 2m ago "
-" org/api-gateway#4812 · 5 files · +40006 −40001 · on 3f7d57f · 0/7 lines seen · "
+" org/api-gateway#4812 · 5 files · +40006 −40001 · on 3f7d57f · unified (auto) · "
 "─ M src/session.rs  +2 −1 · 1 thread · not seen · file 1/5 ────────────────────⋅"
 " 84    -         let _guard = lock.lock();                                     ⋅"
 "◉   84 +         let guard = lock.lock();                                      ⋅"

@@ -13,8 +13,9 @@ prints the path.
   error, so an older ngt accepts a newer file.
 - A bad value is a config error: every command but `ngt doctor` stops, with
   the file and line.
-- Choices made in the TUI are not config: the draft switch (Ctrl-D) and
-  each section's order (`s`, NEX-159) live per account in
+- Choices made in the TUI are not config: the draft switch (Ctrl-D),
+  each section's order (`s`, NEX-159), and the diff's files pane hidden
+  with `t` on a wide screen (NEX-258) live per account in
   `<state dir>/prefs/<host>-<user id>.json`, which ngt writes
   (`docs/specs/cli.md`). There is no config key for a default order.
   The diff's seen hunks (NEX-258) live in

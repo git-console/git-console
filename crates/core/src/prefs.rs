@@ -41,6 +41,10 @@ pub struct Prefs {
     /// NEX-254). Default: the preview shows from 120x30.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hide_preview: bool,
+    /// The diff hides its files pane on wide terminals (`t`, NEX-258).
+    /// Default: the pane shows from 140 columns.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hide_diff_files: bool,
     /// The order of the diff's files (`O`, NEX-258), by its name
     /// (`diff::order::Order::name`). Empty: path, the host's order.
     #[serde(skip_serializing_if = "String::is_empty")]

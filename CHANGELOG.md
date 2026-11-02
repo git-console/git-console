@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The diff shows its files pane beside the lines from 140 columns
+  (NEX-258). Each file shows its status letter, one seen mark (✓ seen,
+  ◒ partly, ◦ not yet), its counts and threads, and `V` when GitHub says
+  it was viewed. Lock and generated files fold into one group at the
+  end. `t` hides the pane, and ngt keeps that choice for the account.
+  The header line says how many files and lines you have seen.
 - `:next` says what else GitHub said about a PR that waits on your
   review (NEX-261): workflows that wait for approval, approved by bots
   only, and a re-review asked after your last review. Warnings show in
@@ -1155,6 +1161,8 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Fixed
+- The diff's wrap choice (`w`) now holds for the next diff you open,
+  not only after a restart (review of #368, NEX-258).
 - A diff with a very long line opens about 9 ms sooner: its hunks'
   seen hashes are made with the rows, off the UI loop (NEX-275).
 - Activity shows only the repos in your world now (NEX-272). A repo

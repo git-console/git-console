@@ -915,7 +915,8 @@ fn the_file_tree_at_its_limit_repaints_within_budget() {
     let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
     check.draw(|f| app.render(f)).unwrap();
     let screen = check.backend().to_string();
-    assert!(screen.contains("2571/3000 viewed"), "{screen}");
+    // NEX-258: from 140 columns the files pane holds the Viewed count.
+    assert!(screen.contains("FILES 3000 · 2571 viewed"), "{screen}");
     assert!(screen.contains("Cargo.lock"), "{screen}");
     times.sort();
     let (median, max) = (times[times.len() / 2], times[times.len() - 1]);

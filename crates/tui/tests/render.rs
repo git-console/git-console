@@ -4871,6 +4871,7 @@ mod diff_view {
     /// `diff_open` with diff `d`.
     fn diff_open_with(icons: IconSet, d: PrDiff) -> Harness {
         let mut h = Harness::new(icons).with(normal());
+        no_pane(&mut h);
         h.press(KeyCode::Enter);
         h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
         let _ = commands_of(&mut h);
@@ -5142,9 +5143,28 @@ mod diff_view {
         open_themed(Theme::new(icons, color), diff)
     }
 
-    /// The diff, drawn with `theme`.
+    /// The account's choice to hide the diff's files pane (NEX-258): the
+    /// tests of the diff's own rows draw it on its own. The pane's tests
+    /// (`files_pane`) start without it.
+    pub(super) fn no_pane(h: &mut Harness) {
+        h.app.update(&Update::Prefs(ngt_core::prefs::Prefs {
+            hide_diff_files: true,
+            ..Default::default()
+        }));
+    }
+
+    /// The diff, drawn with `theme`, its files pane hidden.
     fn open_themed(theme: Theme, diff: PrDiff) -> Harness {
+        open_pane(theme, diff, false)
+    }
+
+    /// The diff, drawn with `theme`; the files pane shows from 140
+    /// columns when `pane` (the default for an account).
+    fn open_pane(theme: Theme, diff: PrDiff, pane: bool) -> Harness {
         let mut h = Harness::themed(theme).with(normal());
+        if !pane {
+            no_pane(&mut h);
+        }
         h.press(KeyCode::Enter);
         h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
         let _ = commands_of(&mut h);
@@ -6106,8 +6126,12 @@ mod diff_view {
     }
 
     fn with_generated(icons: IconSet) -> Harness {
+        generated_viewed(open_with(icons, false, generated_sample()))
+    }
+
+    /// The generated sample's Viewed marks, as GitHub sends them.
+    fn generated_viewed(mut h: Harness) -> Harness {
         let d = generated_sample();
-        let mut h = open_with(icons, false, d.clone());
         let id = queue()[0].id.clone();
         use ngt_core::diff::{Viewed, ViewedFiles};
         h.app.update(&Update::Viewed {
@@ -6189,8 +6213,22 @@ mod diff_view {
         );
     }
 
+    /// `with_tree` in theme `t`, for the shots (NEX-258).
+    pub(super) fn with_tree_themed(t: Theme) -> Harness {
+        let mut h = generated_viewed(open_pane(t, generated_sample(), true));
+        h.press(KeyCode::Char('t'));
+        h.press(KeyCode::Char('}'));
+        h
+    }
+
+    /// The tree: `t` before the first frame opens it on a narrow screen;
+    /// from 140 columns the files pane shows anyway (NEX-258).
     pub(super) fn with_tree(icons: IconSet) -> Harness {
-        let mut h = with_generated(icons);
+        let mut h = generated_viewed(open_pane(
+            Theme::new(icons, false),
+            generated_sample(),
+            true,
+        ));
         h.press(KeyCode::Char('t'));
         h.press(KeyCode::Char('}'));
         h
@@ -6211,6 +6249,185 @@ mod diff_view {
         insta::assert_snapshot!(with_tree(IconSet::Ascii).screen(80, 24));
     }
 
+    /// NEX-258 (founder 2026-11-02): the diff with the files pane at its
+    /// default, in theme `t`.
+    fn with_pane(t: Theme) -> Harness {
+        generated_viewed(open_pane(t, generated_sample(), true))
+    }
+
+    /// The pane's part of each screen row: what is left of its bar.
+    fn pane_of(screen: &str) -> Vec<String> {
+        screen
+            .lines()
+            .filter_map(|l| {
+                l.trim_matches('"')
+                    .split_once('│')
+                    .map(|(p, _)| p.trim_end().to_owned())
+            })
+            .collect()
+    }
+
+    /// From 140 columns the files pane shows beside the diff; narrower,
+    /// it waits for `t`. On a wide screen `t` hides it, says so and saves
+    /// the choice; the header then holds the files and their counts.
+    #[test]
+    fn the_files_pane_shows_from_140_columns() {
+        let mut h = with_pane(Theme::new(IconSet::Unicode, false));
+        assert!(h.screen(140, 35).contains("FILES 7"));
+        assert!(!h.screen(139, 35).contains("FILES 7"));
+        let wide = h.screen(140, 35);
+        assert!(
+            wide.contains(" org/api-gateway#4812 · on 3f7d57f · "),
+            "{wide}"
+        );
+        assert!(!wide.contains("7 files ·"), "the pane holds them\n{wide}");
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('t'));
+        assert!(commands_of(&mut h).contains(&Command::HideDiffFiles(true)));
+        let hidden = h.screen(140, 35);
+        assert!(!hidden.contains("FILES 7"), "{hidden}");
+        assert!(hidden.contains("files hidden · t shows them"), "{hidden}");
+        assert!(
+            hidden.contains("7 files · +40910 −40017 · 2/7 viewed, 1 not known · on 3f7d57f"),
+            "{hidden}"
+        );
+        h.press(KeyCode::Char('t'));
+        assert!(commands_of(&mut h).contains(&Command::HideDiffFiles(false)));
+        assert!(h.screen(140, 35).contains("FILES 7"));
+        // The account's saved choice hides it at once.
+        let mut h = with_pane(Theme::new(IconSet::Unicode, false));
+        no_pane(&mut h);
+        assert!(!h.screen(200, 50).contains("FILES 7"));
+    }
+
+    /// The pane's rows (B1): the status letter, one seen mark, the name,
+    /// its counts and threads, then `V` when GitHub says Viewed. Folders
+    /// are quiet, with no sums. Generated files fold into one group at
+    /// the end until `z` opens them, each by its whole path. A legend
+    /// says what the marks mean; the header says what was seen.
+    #[test]
+    fn the_files_pane_rows() {
+        let mut h = with_pane(Theme::new(IconSet::Unicode, false));
+        let screen = h.screen(140, 35);
+        let pane = pane_of(&screen);
+        let row = |name: &str| {
+            pane.iter()
+                .find(|l| l.contains(name))
+                .unwrap_or_else(|| panic!("no {name}\n{screen}"))
+                .clone()
+        };
+        assert!(row("session.rs").contains("M ◦ session.rs"), "{screen}");
+        assert!(row("session.rs").ends_with("+2 −1 ◉1 V"), "{screen}");
+        assert!(row("lock.rs").ends_with("+3 −0 V"), "{screen}");
+        assert!(
+            row("SESSION.md").ends_with("+1 −0"),
+            "not viewed: no V\n{screen}"
+        );
+        assert_eq!(row("src/").trim(), "src/", "a folder has no sums");
+        assert!(
+            row("generated").contains("▸ generated · 2 files"),
+            "{screen}"
+        );
+        assert!(row("generated").ends_with("+904 −16"), "{screen}");
+        assert!(
+            !pane.iter().any(|l| l.contains("Cargo.lock")),
+            "folded\n{screen}"
+        );
+        assert!(
+            screen.contains("✓ seen  ◒ partly  ◦ not yet  V viewed"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("0 of 3 files seen · 0 of 7 lines "),
+            "{screen}"
+        );
+        h.press(KeyCode::Char('z'));
+        let screen = h.screen(140, 35);
+        let pane = pane_of(&screen);
+        assert!(
+            pane.iter().any(|l| l.contains("▾ generated · 2 files")),
+            "{screen}"
+        );
+        assert!(
+            pane.iter().any(|l| l.contains("M   web/package-lock.json")),
+            "{screen}"
+        );
+    }
+
+    /// Review of #368: GitHub's Viewed not known for this head (not read
+    /// yet, or read for another head) is `?`, never a blank, which reads
+    /// as not viewed.
+    #[test]
+    fn unknown_viewed_marks_show_as_unknown() {
+        let h = open_pane(
+            Theme::new(IconSet::Unicode, false),
+            generated_sample(),
+            true,
+        );
+        let screen = h.screen(140, 35);
+        let pane = pane_of(&screen);
+        let row = pane
+            .iter()
+            .find(|l| l.contains("session.rs"))
+            .expect("a row");
+        assert!(row.ends_with("◉1 ?"), "{screen}");
+    }
+
+    /// Review of #368: `t` on a wide screen holds for the next diff too,
+    /// as the account's choice, not only for the diff it was pressed in.
+    #[test]
+    fn a_hidden_pane_stays_hidden_in_the_next_diff() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        // The session sends the account's choices when it loads.
+        h.app
+            .update(&Update::Prefs(ngt_core::prefs::Prefs::default()));
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
+        let open_diff = |h: &mut Harness| {
+            h.press(KeyCode::Char('d'));
+            let id = commands_of(h)
+                .into_iter()
+                .find_map(|c| match c {
+                    Command::OpenDiff(id) => Some(id),
+                    _ => None,
+                })
+                .expect("d asks for the diff");
+            h.app.update(&Update::Diff {
+                id,
+                diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(generated_sample())),
+                current: true,
+            });
+        };
+        let _ = commands_of(&mut h);
+        open_diff(&mut h);
+        assert!(h.screen(140, 35).contains("FILES 7"));
+        h.press(KeyCode::Char('t'));
+        assert!(!h.screen(140, 35).contains("FILES 7"));
+        h.press(KeyCode::Esc);
+        let _ = commands_of(&mut h);
+        open_diff(&mut h);
+        let screen = h.screen(140, 35);
+        assert!(!screen.contains("FILES 7"), "{screen}");
+    }
+
+    #[test]
+    fn files_pane_140x35() {
+        insta::assert_snapshot!(with_pane(Theme::new(IconSet::Unicode, false)).screen(140, 35));
+    }
+
+    #[test]
+    fn files_pane_ascii_140x35() {
+        insta::assert_snapshot!(with_pane(Theme::new(IconSet::Ascii, false)).screen(140, 35));
+    }
+
+    /// The pane in colour: status letters in their tones, seen marks,
+    /// `V` faint and in warn when the file changed since it was viewed.
+    #[test]
+    fn files_pane_painted() {
+        let h = with_pane(Theme::new(IconSet::Unicode, true));
+        insta::assert_snapshot!(painted(&h, 140, 35));
+    }
+
     /// NEX-258: `O` asks the session for the next order. In it, the tree
     /// is a flat list by whole path, largest first and the generated
     /// files last; its head names the order. The file on top stays.
@@ -6218,7 +6435,7 @@ mod diff_view {
     fn the_order_key_lists_the_largest_files_first() {
         use ngt_core::diff::order::Order;
         let mut h = with_tree(IconSet::Unicode);
-        let before = h.screen(120, 30);
+        let before = h.screen(140, 35);
         assert!(before.contains("order path"), "{before}");
         h.press(KeyCode::Char('O'));
         let asked: Vec<Order> = commands_of(&mut h)
@@ -6237,8 +6454,8 @@ mod diff_view {
             )),
             current: true,
         });
-        let _ = h.screen(120, 30);
-        insta::assert_snapshot!(h.screen(120, 30));
+        let _ = h.screen(140, 35);
+        insta::assert_snapshot!(h.screen(140, 35));
     }
 
     #[test]
@@ -6264,6 +6481,7 @@ mod diff_view {
     #[test]
     fn d_in_the_list_opens_the_diff_and_marks_threads_that_come_later() {
         let mut h = Harness::new(IconSet::Unicode).with(normal());
+        no_pane(&mut h);
         let _ = commands_of(&mut h);
         h.press(KeyCode::Char('d'));
         let id = queue()[0].id.clone();
@@ -16481,6 +16699,17 @@ mod xray_view {
             );
         }
 
+        /// Review of #368: a versions diff has no files pane, and `t`
+        /// opens its tree as before, also on a wide screen.
+        #[test]
+        fn t_opens_a_versions_diffs_tree() {
+            let mut h = lines_shown(IconSet::Unicode, lines_of(old_session()));
+            assert!(!h.screen(200, 50).contains("FILES 1"));
+            h.press(KeyCode::Char('t'));
+            let screen = h.screen(200, 50);
+            assert!(screen.contains("FILES 1"), "{screen}");
+        }
+
         #[test]
         fn versions_diff_200x50() {
             insta::assert_snapshot!(
@@ -18418,6 +18647,18 @@ mod shots {
                     35,
                 ),
                 ("list", Harness::themed(themed(p)).with(normal()), 96, 24),
+                // NEX-258: the diff with its files tree, as round 2
+                // mockup 5.
+                (
+                    "diff",
+                    {
+                        let h = diff_view::with_tree_themed(themed(p));
+                        h.screen(140, 35);
+                        h
+                    },
+                    140,
+                    35,
+                ),
                 // NEX-262: landed with a red branch, CI times and tags.
                 (
                     "landed",

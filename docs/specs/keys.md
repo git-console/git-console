@@ -125,7 +125,7 @@ each one.
 | `s` | PR | resolve or unresolve the chosen thread |
 | `s` | diff | split, unified, or by width |
 | `t` | PR | thread outline |
-| `t` | diff | file tree |
+| `t` | diff | files pane: from 140 columns it shows beside the diff and `t` hides or shows it (kept per account); narrower, `t` opens it (NEX-258) |
 | `t` | log | times |
 | `T` | PR | tree: commits, files, threads |
 | `T` | diff, x-ray | path: the file on top (diff), or the file or thread's file under the cursor (x-ray): open PRs, merges, owners, files that change with it |

@@ -3671,6 +3671,8 @@ async fn the_draft_switch_survives_a_restart() {
     run.send(Command::SmallHeader(true)).await;
     // NEX-254: and whether the list hides its preview.
     run.send(Command::HidePreview(true)).await;
+    // NEX-258: and whether the diff hides its files pane.
+    run.send(Command::HideDiffFiles(true)).await;
     // NEX-159: each section's order is saved too.
     let size = crate::sort::Order {
         by: crate::sort::By::Size,
@@ -3690,6 +3692,7 @@ async fn the_draft_switch_survives_a_restart() {
         hide_drafts: true,
         small_header: true,
         hide_preview: true,
+        hide_diff_files: true,
         ..Prefs::default()
     };
     want.set_sort("is:pr is:open", size);

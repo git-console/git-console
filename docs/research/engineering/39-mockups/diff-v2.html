@@ -1,0 +1,220 @@
+<!doctype html><html><head><meta charset="utf-8"><title>NEX-258 diff v2</title><style>
+body{margin:0}
+.wrap{display:flex;flex-direction:column;gap:26px}
+.bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;font-family:var(--font-sans,system-ui,sans-serif);font-size:12.5px}
+.bar .lbl{color:var(--muted-foreground,#888);min-width:112px}
+.bar button,.ctl button{font:inherit;padding:3px 9px;border-radius:var(--radius,6px);border:1px solid var(--border,#555);background:var(--secondary,#2a2a2a);color:var(--secondary-foreground,#eee);cursor:pointer}
+.bar button.on{background:var(--primary,#4a9eff);color:var(--primary-foreground,#000);border-color:var(--primary,#4a9eff)}
+.ctl{display:flex;gap:10px;align-items:center;font-family:var(--font-sans,system-ui,sans-serif);font-size:12.5px;margin:0 0 8px}
+.ctl label{color:var(--muted-foreground,#888);display:flex;gap:5px;align-items:center}
+h3{font-family:var(--font-sans,system-ui,sans-serif);font-size:13.5px;margin:0 0 6px;font-weight:600}
+p.cap{font-family:var(--font-sans,system-ui,sans-serif);font-size:12.5px;color:var(--muted-foreground,#888);margin:6px 0 0;line-height:1.45}
+.term{padding:14px 16px;border-radius:var(--radius,6px);background:var(--t-bg);color:var(--t-fg);font-family:"JetBrains Mono","SF Mono",Menlo,var(--font-mono,monospace),monospace;font-size:11px;line-height:1.42;overflow-x:auto}
+.l{white-space:pre}
+.fg{color:var(--t-fg)}.muted{color:var(--t-muted)}.faint{color:var(--t-faint)}.rule{color:var(--t-rule)}.accent{color:var(--t-accent)}
+.ok{color:var(--t-ok)}.bad{color:var(--t-bad)}.run{color:var(--t-run)}.warn{color:var(--t-warn)}.new{color:var(--t-new)}
+.strong{font-weight:600}.i{font-style:italic}
+.u{text-decoration:underline;text-decoration-color:var(--t-accent);text-underline-offset:3px}
+.match{text-decoration:underline;text-decoration-color:var(--t-warn);text-underline-offset:3px}
+.chip{background:var(--t-surface);color:var(--t-fg)}
+.chipa{background:color-mix(in srgb,var(--t-accent) 22%,var(--t-bg));color:var(--t-fg)}
+.l.sel,.bsel{background:var(--t-sel)}
+.l.surf,.bsurf{background:var(--t-surface)}
+.l.add,.badd{background:color-mix(in srgb,var(--t-ok) 16%,var(--t-bg))}
+.l.del,.bdel{background:color-mix(in srgb,var(--t-bad) 16%,var(--t-bg))}
+.eadd{background:color-mix(in srgb,var(--t-ok) 40%,var(--t-bg))}
+.edel{background:color-mix(in srgb,var(--t-bad) 40%,var(--t-bg))}
+</style><style>i{font-style:normal}h3{font:13px sans-serif}.c0{color:#00c5c7;background:#15191f;}.c1{color:#dcdcdc;background:#15191f;}.c2{color:#a2a3a5;background:#15191f;}.c3{color:#828487;background:#15191f;}.c4{color:#dcdcdc;background:#15191f;text-decoration:underline;}.c5{color:#414449;background:#15191f;}.c6{color:#dcdcdc;background:#15191f;font-weight:bold;}.c7{color:#00c5c7;background:#35383d;}.c8{color:#dd7975;background:#35383d;}.c9{color:#dcdcdc;background:#35383d;}.c10{color:#a2a3a5;background:#35383d;}.c11{color:#00c200;background:#15191f;}.c12{color:#828487;background:#15191f;font-style:italic;}.c13{color:#dd7975;background:#15191f;}.c14{color:#c7c400;background:#15191f;}.c15{color:#dd7975;background:#25181c;}.c16{color:#dd7975;background:#6b2b2b;}.c17{color:#dcdcdc;background:#25181c;}.c18{color:#00c200;background:#12261e;}.c19{color:#00c200;background:#1a4a29;}.c20{color:#dcdcdc;background:#12261e;}.c21{color:#00c200;background:#35383d;}.c22{color:#e17ee1;background:#15191f;}.c23{color:#e17ee1;background:#35383d;}.c24{color:#00c5c7;background:#15191f;opacity:.55;}.c25{color:#dcdcdc;background:#15191f;opacity:.55;}.c26{color:#a2a3a5;background:#15191f;opacity:.55;}.c27{color:#828487;background:#15191f;opacity:.55;}.c28{color:#dcdcdc;background:#15191f;opacity:.55;text-decoration:underline;}.c29{color:#414449;background:#15191f;opacity:.55;}.c30{color:#dcdcdc;background:#15191f;font-weight:bold;opacity:.55;}.c31{color:#00c5c7;background:#35383d;opacity:.55;}.c32{color:#dd7975;background:#35383d;opacity:.55;}.c33{color:#dcdcdc;background:#35383d;opacity:.55;}.c34{color:#a2a3a5;background:#35383d;opacity:.55;}.c35{color:#00c200;background:#15191f;opacity:.55;}.c36{color:#dd7975;background:#15191f;opacity:.55;}.c37{color:#dcdcdc;background:#23272c;}.c38{color:#c7c400;background:#35383d;text-decoration:underline;}.c39{color:#15191f;background:#00c5c7;}.c40{color:#15191f;background:#b43c2a;}.c41{color:#15191f;background:#dcdcdc;}.c42{color:#15191f;background:#dcdcdc;opacity:.55;}.c43{color:#dcdcdc;background:#15191f;opacity:.55;font-style:italic;}.c44{color:#b43c2a;background:#15191f;}.c45{color:#c7c400;background:#23272c;}
+.today{overflow-x:auto}.today pre{font-size:6.5px !important;line-height:1.4 !important;border-radius:var(--radius,6px)}
+</style></head><body><div class="wrap">
+<div><div class="bar" id="pv1"><span class="lbl">Default look on:</span></div><div class="bar" id="pv2" style="margin-top:6px"><span class="lbl">Built-in themes:</span></div>
+<p class="cap" id="pinfo"></p></div>
+
+<div><h3>0 · Today (a real frame, iTerm2 dark, 140×35)</h3><div class="today"><pre style="background:#15191f;color:#dcdcdc;padding:12px;margin:0 0 18px;font:12px/1.35 Menlo,monospace"><i class=c0> ngt </i><i class=c1>· Needs my review › org/api-gateway#4812 › diff                                                                         </i><i class=c2> synced 2m ago</i><i class=c1> </i>
+<i class=c1>                                                                                                                                            </i>
+<i class=c1>  </i><i class=c3>CONTEXT                       NAVIGATE                   ACT                        VIEW                       GO TO                      </i>
+<i class=c1>  </i><i class=c2>account  </i><i class=c1>torben@github.com    j/k </i><i class=c2>scroll                 </i><i class=c1>a </i><i class=c2>thread                   </i><i class=c1>f </i><i class=c2>files                    </i><i class=c1>: </i><i class=c2>command                  </i>
+<i class=c1>                                ]/[ </i><i class=c2>next/previous hunk     </i><i class=c1>o </i><i class=c2>open in browser          </i><i class=c1>t </i><i class=c2>file tree                </i><i class=c1>A </i><i class=c2>activity                 </i>
+<i class=c1>                                }/{ </i><i class=c2>next/previous file     </i><i class=c1>v </i><i class=c2>approve                  </i><i class=c1>z </i><i class=c2>generated                </i><i class=c1>L </i><i class=c2>landed                   </i>
+<i class=c1>                                n/N </i><i class=c2>threads                </i><i class=c1>c </i><i class=c2>comment                  </i><i class=c1>r </i><i class=c2>sync                     </i><i class=c1>? </i><i class=c2>all keys                 </i>
+<i class=c1>                                                                                                                                            </i>
+<i class=c1> org/api-gateway#4812 · 7 files · </i><i class=c11>+40910</i><i class=c1> </i><i class=c13>−40017</i><i class=c1> · 2/7 viewed, 1 not known</i><i class=c2> · on 3f7d57f · 7/7 lines seen · unified (auto)</i><i class=c1>                    </i>
+<i class=c3> FILES </i><i class=c2>7</i><i class=c1>                           </i><i class=c3>order </i><i class=c1>path </i><i class=c2>│</i><i class=c5>─ </i><i class=c14>M</i><i class=c1> src/session.rs</i><i class=c11>  +2</i><i class=c13> −1</i><i class=c2> · 1 thread · viewed · seen · file 1/7 </i><i class=c5>────────────────────────────</i><i class=c3>⋅</i>
+<i class=c1> assets/                               </i><i class=c11> +0</i><i class=c13> −0</i><i class=c1> </i><i class=c2>│</i><i class=c1>       </i><i class=c2>⋯ 81 unchanged lines</i><i class=c3> · lines 82-86 · </i><i class=c2>impl Session {</i><i class=c3> · ✓ seen</i><i class=c1>                         </i><i class=c0>┃</i>
+<i class=c1>     logo.png                          </i><i class=c11> +0</i><i class=c13> −0</i><i class=c1> </i><i class=c2>│</i><i class=c1> </i><i class=c2>82 82 </i><i class=c1>      fn refresh(&amp;mut self) {                                                        </i><i class=c0>┃</i>
+<i class=c1> docs/                                 </i><i class=c11> +1</i><i class=c13> −0</i><i class=c1> </i><i class=c2>│</i><i class=c1> </i><i class=c2>83 83 </i><i class=c1>          let token = cache.get();                                                   </i><i class=c0>┃</i>
+<i class=c1>     SESSION.md                      </i><i class=c11> ✓ +1</i><i class=c13> −0</i><i class=c1> </i><i class=c2>│</i><i class=c1> </i><i class=c13>84    - </i><i class=c15>        let </i><i class=c16>_guard</i><i class=c15> = lock.lock();</i><i class=c17>                                                  </i><i class=c0>┃</i>
+<i class=c1> fixtures/                     </i><i class=c11> +40000</i><i class=c13> −40000</i><i class=c1> </i><i class=c2>│</i><i class=c0>◉</i><i class=c11>   84 + </i><i class=c18>        let </i><i class=c19>guard</i><i class=c18> = lock.lock();</i><i class=c20>                                                   </i><i class=c0>┃</i>
+<i class=c1>   ✓ big.json                  </i><i class=c11> +40000</i><i class=c13> −40000</i><i class=c1> </i><i class=c2>│</i><i class=c1>        ▸ </i><i class=c0>◉ </i><i class=c6>lena-s · 1h ago: </i><i class=c1>This lock is held across the await.</i><i class=c2> · 1 reply</i><i class=c1>                  </i><i class=c0>┃</i>
+<i class=c1> src/                               </i><i class=c11> +5</i><i class=c13> −1</i><i class=c0> ◉1</i><i class=c1> </i><i class=c2>│</i><i class=c1> </i><i class=c11>   85 + </i><i class=c18>        drop(guard);</i><i class=c20>                                                               </i><i class=c0>┃</i>
+<i class=c1>   ↻ lock.rs                         </i><i class=c11> ✓ +3</i><i class=c13> −0</i><i class=c1> </i><i class=c2>│</i><i class=c1> </i><i class=c2>85 86 </i><i class=c1>          if token.expired() {                                                       </i><i class=c0>┃</i>
+<i class=c9>   ✓ session.rs                   </i><i class=c21> ✓ +2</i><i class=c8> −1</i><i class=c7> ◉1</i><i class=c9> </i><i class=c2>│</i><i class=c1> </i><i class=c2>        \ No newline at end of file</i><i class=c1>                                                        </i><i class=c0>┃</i>
+<i class=c1> web/                               </i><i class=c11> +900</i><i class=c13> −12</i><i class=c1> </i><i class=c2>│</i><i class=c5>─ </i><i class=c14>M</i><i class=c1> Cargo.lock</i><i class=c11>  +4</i><i class=c13> −4</i><i class=c2> · generated · file 2/7 </i><i class=c5>───────────────────────────────────────────────</i><i class=c0>┃</i>
+<i class=c2>   ? package-lock.json              </i><i class=c11> +900</i><i class=c13> −12</i><i class=c1> </i><i class=c2>│   generated file, folded</i><i class=c1>                                                                   </i><i class=c0>┃</i>
+<i class=c2>   Cargo.lock                          </i><i class=c11> +4</i><i class=c13> −4</i><i class=c1> </i><i class=c2>│</i><i class=c5>─ </i><i class=c22>R</i><i class=c1> docs/session.md › docs/SESSION.md</i><i class=c11>  +1</i><i class=c13> −0</i><i class=c2> · seen · file 3/7 </i><i class=c5>─────────────────────────────</i><i class=c0>┃</i>
+<i class=c1>                                              </i><i class=c2>│</i><i class=c1>       </i><i class=c3>lines 1-3 · ✓ seen</i><i class=c1>                                                                   </i><i class=c0>┃</i>
+<i class=c1>                                              </i><i class=c2>│</i><i class=c1> </i><i class=c2> 1  1 </i><i class=c1>  # Sessions                                                                         </i><i class=c0>┃</i>
+<i class=c1>                                              </i><i class=c2>│</i><i class=c1> </i><i class=c2> 2  2 </i><i class=c1>  One per account.                                                                   </i><i class=c0>┃</i>
+<i class=c1>                                              </i><i class=c2>│</i><i class=c1> </i><i class=c11>    3 + </i><i class=c18>Locks are held briefly.</i><i class=c20>                                                            </i><i class=c0>┃</i>
+<i class=c1>                                              </i><i class=c2>│</i><i class=c5>─ </i><i class=c14>M</i><i class=c1> fixtures/big.json</i><i class=c11>  +40000</i><i class=c13> −40000</i><i class=c2> · viewed · file 4/7 </i><i class=c5>───────────────────────────────────</i><i class=c0>┃</i>
+<i class=c1>                                              </i><i class=c2>│   too large to show here (80000 changed lines)</i><i class=c1>                                             </i><i class=c0>┃</i>
+<i class=c1>                                              </i><i class=c2>│</i><i class=c5>─ </i><i class=c13>D</i><i class=c1> assets/logo.png</i><i class=c11>  +0</i><i class=c13> −0</i><i class=c2> · file 5/7 </i><i class=c5>──────────────────────────────────────────────────────</i><i class=c0>┃</i>
+<i class=c1>                                              </i><i class=c2>│   binary file</i><i class=c1>                                                                              </i><i class=c0>┃</i>
+<i class=c1>                                              </i><i class=c2>│</i><i class=c5>─ </i><i class=c11>A</i><i class=c1> src/lock.rs</i><i class=c11>  +3</i><i class=c13> −0</i><i class=c2> · changed since viewed · seen · file 6/7 </i><i class=c5>────────────────────────────</i><i class=c0>┃</i>
+<i class=c1>                                              </i><i class=c2>│</i><i class=c1>       </i><i class=c3>new file · 3 lines · ✓ seen</i><i class=c1>                                                          </i><i class=c0>┃</i>
+<i class=c1>                                              </i><i class=c2>│</i><i class=c1> </i><i class=c11>    1 + </i><i class=c18>pub struct Lock {</i><i class=c20>                                                                  </i><i class=c0>┃</i>
+<i class=c1>                                              </i><i class=c2>│</i><i class=c1> </i><i class=c11>    2 + </i><i class=c18>    inner: Mutex&lt;()&gt;,</i><i class=c20>                                                              </i><i class=c0>┃</i>
+<i class=c1>                                              </i><i class=c2>│</i><i class=c1> </i><i class=c11>    3 + </i><i class=c18>}</i><i class=c20>                                                                                  </i><i class=c14>~</i>
+</pre></div>
+<p class="cap">Seven facts in one line under the hints. In the tree ✓ means two things: GitHub's Viewed (before the name) and ngt's seen (before the counts). Folders carry bold names and their own +/− sums, so they compete with the files. Lock files sit inside their folders. No status letters; the tree shows only after t.</p></div>
+
+<div><h3>1 · Proposed: diff v2 (140×35) — recommended</h3><div class="term" id="v2"></div>
+<p class="cap">From 140 columns the files pane stays open on the left (as the list's preview does from 120): t hides it, and the choice is kept. Top right: what you have seen, then freshness. The PR line keeps only the head and the layout. Each file: its status letter in its tone, one seen mark, the name, +/− and threads; folders are quiet. Lock and generated files fold into one group at the end. A legend row says what the marks mean. The chosen file in the pane follows the diff as you scroll; Enter in the pane jumps.</p></div>
+
+<div><h3>2 · Narrow (100×30): the pane gives way</h3><div class="term" id="nar"></div>
+<p class="cap">Below 140 columns the diff takes the whole width, as today; t opens the files as a pane over the left side, and the hint says so. Nothing else moves.</p></div>
+
+<div><h3>3 · Decision B: how the tree shows GitHub's Viewed next to ngt's seen</h3><div class="ctl"><button id="bb1">B1 · seen, then a faint V</button><button id="bb2">B2 · seen only</button><button id="bb3">B3 · today</button></div><div class="term" id="mk"></div>
+<p class="cap" id="mkcap"></p></div>
+
+<div><h3>4 · What could make the diff stellar next (pick the order)</h3><div class="term" id="ft"></div>
+<p class="cap">F1 moved code: a block removed in one place and added in another shows as moved (git's --color-moved=blocks rule), not as two changes. F2 whitespace: W hides changes that only touch spaces, kept per account. F3 commit steps: walk the PR one commit at a time. F4 resume: the diff opens at the first hunk you have not seen.</p></div>
+</div>
+<script>
+const S=(t,c="")=>[t,c];
+const len=s=>s.reduce((n,x)=>n+[...x[0]].length,0);
+const pad=(s,n)=>{const a=[...s];return a.length>n?a.slice(0,Math.max(0,n-1)).join("")+"…":s+" ".repeat(n-a.length)};
+const lpad=(s,n)=>{const a=[...s];return a.length>=n?s:" ".repeat(n-a.length)+s};
+const fitTo=(segs,W)=>{const n=len(segs);return n<W?[...segs,S(" ".repeat(W-n))]:segs};
+const bg=(segs,b)=>segs.map(([t,c])=>[t,c+" "+b]);
+function K(W){const line=(segs,cls="",style="")=>({segs:fitTo(segs,W),cls,style});
+ return {W,line,spread:(l,r,cls="",fill=" ",fc="rule")=>line([...l,S(fill.repeat(Math.max(1,W-len(l)-len(r))),fc),...r],cls),blank:()=>line([]),rule:()=>line([S("─".repeat(W),"rule")])}}
+const esc=t=>t.replace(/&/g,"&amp;").replace(/</g,"&lt;");
+function draw(id,W,lines){const el=document.getElementById(id);el.dataset.w=W;el.innerHTML=lines.map(l=>`<div class="l ${l.cls||""}" style="${l.style||""}">`+l.segs.map(([t,c])=>`<span class="${c}">${esc(t)}</span>`).join("")+"</div>").join("");fit(el)}
+function fit(el){const W=+el.dataset.w;if(!W)return;el.style.fontSize=Math.min(11.2,(el.clientWidth-32)/(W*0.606))+"px"}
+window.addEventListener("resize",()=>document.querySelectorAll(".term").forEach(fit));
+// colour maths
+const hx=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
+const toh=c=>"#"+c.map(v=>Math.round(Math.max(0,Math.min(255,v))).toString(16).padStart(2,"0")).join("");
+const mix=(a,b,t)=>toh(hx(a).map((v,i)=>v*t+hx(b)[i]*(1-t)));
+const lum=h=>{const [r,g,b]=hx(h).map(v=>{v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4)});return .2126*r+.7152*g+.0722*b};
+const cr=(a,b)=>{const x=lum(a),y=lum(b);return (Math.max(x,y)+.05)/(Math.min(x,y)+.05)};
+function derive(T){const dark=lum(T.bg)<.184;const floor=(c,t)=>{for(let a=0;a<=1.0001;a+=.04){const x=mix(T.fg,c,a);if(cr(x,T.bg)>=t)return x}return T.fg};
+ const tone=(a0,t)=>{for(let a=a0;a<=.92;a+=.02){const x=mix(T.fg,T.bg,a);if(cr(x,T.bg)>=t)return x}return mix(T.fg,T.bg,.92)};
+ const acc=floor(dark?T.cyan:T.blue,4.5);
+ return {bg:T.bg,fg:T.fg,muted:tone(.62,4.5),faint:tone(.45,3),rule:mix(T.fg,T.bg,.22),surface:mix(T.fg,T.bg,dark?.07:.05),sel:mix(T.fg,T.bg,dark?.16:.11),accent:acc,run:acc,ok:floor(T.green,4.5),bad:floor(T.red,4.5),warn:floor(T.yellow,4.5),new:floor(T.magenta,4.5),dark}}
+const V={
+"iTerm2 (dark)":{fg:"#dcdcdc",bg:"#15191f",red:"#b43c2a",green:"#00c200",yellow:"#c7c400",blue:"#2744c7",magenta:"#c040be",cyan:"#00c5c7"},
+"iTerm2 (light)":{fg:"#101010",bg:"#fafafa",red:"#b43c2a",green:"#00c200",yellow:"#c7c400",blue:"#2744c7",magenta:"#c040be",cyan:"#00c5c7"},
+"Terminal.app (light)":{fg:"#000000",bg:"#ffffff",red:"#990000",green:"#00a600",yellow:"#999900",blue:"#0000b2",magenta:"#b200b2",cyan:"#00a6b2"},
+"Terminal.app (dark)":{fg:"#ffffff",bg:"#1e1e1e",red:"#c65339",green:"#6ac44b",yellow:"#b8b74a",blue:"#6444ed",magenta:"#d357db",cyan:"#69c1cf"},
+"Ghostty":{fg:"#ffffff",bg:"#282c34",red:"#cc6666",green:"#b5bd68",yellow:"#f0c674",blue:"#81a2be",magenta:"#b294bb",cyan:"#8abeb7"},
+"Windows Terminal":{fg:"#cccccc",bg:"#0c0c0c",red:"#c50f1f",green:"#13a10e",yellow:"#c19c00",blue:"#0037da",magenta:"#881798",cyan:"#3a96dd"},
+"VS Code (dark)":{fg:"#cccccc",bg:"#191a1b",red:"#cd3131",green:"#0dbc79",yellow:"#e5e510",blue:"#2472c8",magenta:"#bc3fbc",cyan:"#11a8cd"}};
+const B={
+"GitHub dimmed":{bg:"#22272e",fg:"#adbac7",muted:"#768390",faint:"#636e7b",rule:"#444c56",surface:"#2d333b",sel:"#373e47",accent:"#539bf5",ok:"#57ab5a",bad:"#e5534b",run:"#6bc3cf",warn:"#c69026",new:"#b083f0",dark:1},
+"Kanagawa dragon":{bg:"#181616",fg:"#c5c9c5",muted:"#9e9b93",faint:"#737c73",rule:"#393836",surface:"#282727",sel:"#393836",accent:"#8ba4b0",ok:"#87a987",bad:"#c4746e",run:"#8ea4a2",warn:"#c4b28a",new:"#a292a3",dark:1},
+"Everforest":{bg:"#2d353b",fg:"#d3c6aa",muted:"#9da9a0",faint:"#859289",rule:"#475258",surface:"#343f44",sel:"#3d484d",accent:"#7fbbb3",ok:"#a7c080",bad:"#e67e80",run:"#83c092",warn:"#dbbc7f",new:"#d699b6",dark:1},
+"Catppuccin mocha":{bg:"#1e1e2e",fg:"#cdd6f4",muted:"#a6adc8",faint:"#7f849c",rule:"#45475a",surface:"#313244",sel:"#45475a",accent:"#89b4fa",ok:"#a6e3a1",bad:"#f38ba8",run:"#94e2d5",warn:"#f9e2af",new:"#cba6f7",dark:1},
+"GitHub light":{bg:"#ffffff",fg:"#1f2328",muted:"#59636e",faint:"#818b98",rule:"#d1d9e0",surface:"#f6f8fa",sel:"#ddf4ff",accent:"#0969da",ok:"#1a7f37",bad:"#cf222e",run:"#0550ae",warn:"#9a6700",new:"#8250df",dark:0}};
+let cur=null;
+const hints=(hs)=>{const o=[S(" ")];hs.forEach((h,i)=>{if(i)o.push(S(" · ","faint"));o.push(S(h[0],"fg"),S(" "+h[1],"muted"))});return o};
+const kw=t=>S(t,"new"),fn=t=>S(t,"accent");
+// One file row of the pane.
+function fr(TW,st,sc,mark,name,a,d,extra,o={}){
+ const nm=o.indent===0?name:"  "+name;
+ let s=[o.sel?S("▌","accent"):S(" "),S(" "+st+" ",sc),S(mark[0]+" ",mark[1]),S(pad(nm,TW-23),o.dim?"muted":"fg"),S(lpad(a,6),"ok"),S(lpad(d,6),"bad"),...(extra||[S("   ")])];
+ s=fitTo(s,TW);return o.sel?bg(s,"bsel"):s}
+function pane(TW,variant){
+ const V1=variant||"b1";
+ const vmark=(v)=>V1=="b1"?(v=="v"?[S(" V","faint")]:v=="c"?[S(" V","warn")]:[S("  ")]):[S("  ")];
+ const th=(n)=>n?[S(" ●"+n,"run")]:[S("   ")];
+ const row=(st,sc,mark,name,a,d,v,t,o={})=>{
+  if(V1=="b3"){const g=v=="v"?["✓","ok"]:v=="c"?["↻","warn"]:[" ",""];let s=[o.sel?S("▌","accent"):S(" "),S(" "),S(g[0]+" ",g[1]),S(pad("  "+name,TW-20),"fg"),S(mark[0],mark[1]),S(lpad(a,6),"ok"),S(lpad(d,6),"bad"),...th(t)];s=fitTo(s,TW);return o.sel?bg(s,"bsel"):s}
+  return fr(TW,st,sc,mark,name,a,d,[...th(t),...vmark(v)],o)};
+ const dir=n=>V1=="b3"?fitTo([S(" "),S(n,"fg strong")],TW):fitTo([S("   "),S(n,"muted")],TW);
+ const T=[fitTo([S(" FILES ","faint"),S("7","muted"),S(" ".repeat(TW-24)),S("order ","faint"),S("path ▾","fg")],TW),fitTo([],TW),
+ dir("src/"),row("M","warn",["◒","new"],"session.rs","+2","−1","v",1,{sel:1}),row("A","ok",["◦","accent"],"lock.rs","+3","−0","c",0),
+ dir("docs/"),row("R","new",["◦","accent"],"SESSION.md","+1","−0","",0),
+ dir("fixtures/"),row("M","warn",["✓","ok"],"big.json","+40000","−40000","v",0),
+ dir("assets/"),row("D","bad",["·","faint"],"logo.png","+0","−0","",0),fitTo([],TW)];
+ if(V1=="b3"){T.push(dir("web/"),row("M","warn",[" ",""],"package-lock.json","+900","−12","",0),row("M","warn",[" ",""],"Cargo.lock","+4","−4","",0))}
+ else{T.push(fitTo([S(" ▸ ","faint"),S("generated · 2 files","faint"),S(" ".repeat(Math.max(1,TW-33))),S("+904 −16","faint")],TW))}
+ T.push(fitTo([],TW));
+ if(V1=="b1")T.push(fitTo([S(" ✓ seen  ◒ partly  ◦ not yet  V viewed","faint")],TW));
+ else if(V1=="b2")T.push(fitTo([S(" ✓ seen  ◒ partly  ◦ not yet","faint")],TW));
+ return T}
+function diffRows(CW){const D=[];
+ const dl=(kd,o,n,code,th)=>{const oc=kd=="del"?"bad":"faint",nc=kd=="add"?"ok":"faint",sg=kd=="del"?S("−","bad"):kd=="add"?S("+","ok"):S(" ");let s=fitTo([th?S("◉","run"):S(" "),S(lpad(o,4),oc),S(lpad(n,5),nc),S(" ","rule"),sg,S(" "),...code],CW);D.push(kd=="ctx"?s:bg(s,kd=="add"?"badd":"bdel"))};
+ const fh=(st,sc,name,a,d,rest,i)=>D.push(fitTo([S("─ ","rule"),S(st,sc),S(" "),S(name,"fg strong"),S("  "),S(a,"ok"),S(" "),S(d,"bad"),S(rest,"muted"),S(" "+"─".repeat(Math.max(2,CW-name.length-a.length-d.length-rest.length-18)),"rule"),S(" file "+i+"/7 ","muted"),S("─","rule")],CW));
+ fh("M","warn","src/session.rs","+2","−1"," · 1 thread · 1 of 2 hunks seen",1);
+ D.push([S("      ⋯ 81 unchanged lines · lines 82-86 · hunk 1/2 · ","faint"),S("impl Session › fn refresh","muted"),S(" · ","faint"),S("✓ seen","faint")]);
+ dl("ctx","82","82",[S("    "),kw("fn"),S(" "),fn("refresh"),S("(&"),kw("mut"),S(" self) {")]);
+ dl("ctx","83","83",[S("        "),kw("let"),S(" token = cache."),fn("get"),S("();")]);
+ dl("del","84","",[S("        "),kw("let"),S(" "),S("_guard","edel"),S(" = lock."),fn("lock"),S("();")]);
+ dl("add","","84",[S("        "),kw("let"),S(" "),S("guard","eadd"),S(" = lock."),fn("lock"),S("();")],1);
+ D.push([S("         ▸ ","faint"),S("◉ ","run"),S("lena-s","fg strong"),S(" · 1h ago: ","muted"),S("This lock is held across the await.","fg"),S(" · 1 reply","muted")]);
+ dl("add","","85",[S("        "),fn("drop"),S("(guard);")]);
+ dl("ctx","85","86",[S("        "),kw("if"),S(" token."),fn("expired"),S("() {")]);
+ D.push([S("      ⋯ 54 unchanged lines · lines 140-146 · hunk 2/2 · ","faint"),S("impl Drop for Session › fn drop","muted"),S(" · ","faint"),S("◦ not seen","accent")]);
+ dl("ctx","140","141",[S("    "),kw("fn"),S(" "),fn("drop"),S("(&"),kw("mut"),S(" self) {")]);
+ dl("del","141","",[S("        log::"),fn("debug"),S("!(\"dropped\");")]);
+ dl("ctx","142","142",[S("        "),kw("self"),S(".lock."),fn("release"),S("();")]);
+ fh("A","ok","src/lock.rs","+3","−0"," · changed since viewed · not seen",2);
+ D.push([S("      new file · 3 lines · ","faint"),S("◦ not seen","accent")]);
+ dl("add","","1",[kw("pub struct"),S(" Lock {")]);dl("add","","2",[S("    inner: "),fn("Mutex"),S("<()>,")]);dl("add","","3",[S("}")]);
+ fh("R","new","docs/session.md › docs/SESSION.md","+1","−0"," · not seen",3);
+ D.push([S("      lines 1-3 · ","faint"),S("◦ not seen","accent")]);
+ dl("ctx","1","1",[S("# Sessions")]);dl("ctx","2","2",[S("One per account.")]);dl("add","","3",[S("Locks are held briefly.")]);
+ return D}
+const railS="┃┃┃┃┃┃┃·−·+··●+··++···−+··";const rc={"┃":"accent","·":"rule","+":"ok","−":"bad","●":"run","~":"warn"};
+function mV2(){const W=140,k=K(W),L=[],TW=40,CW=W-TW-3;
+ L.push(k.spread([S(" "),S("ngt","accent strong"),S("  "),S("torben","fg"),S(" · github.com","muted"),S("  ›  ","faint"),S("#4812","muted"),S(" › ","faint"),S("diff","fg")],[S("1 of 7 files seen","muted"),S(" · ","faint"),S("18 of 52 lines","muted"),S("   ● ","ok"),S("synced 2m ago ","muted")]));
+ L.push(k.blank());
+ L.push(k.spread([S(" "),S("Fix token refresh race in session middleware","fg strong"),S("  org/api-gateway#4812","muted")],[S("on 3f7d57f · unified ","faint")]));
+ L.push(k.line([S("─".repeat(TW),"rule"),S("┬","rule"),S("─".repeat(W-TW-1),"rule")]));
+ const T=pane(TW,"b1"),D=diffRows(CW);
+ for(let i=0;i<27;i++){L.push(k.line([...fitTo(T[i]||[],TW),S("│","rule"),S(" "),...fitTo(D[i]||[],CW),S(railS[i]||" ",rc[railS[i]]||"rule")]))}
+ L.push(k.spread(hints([["]/[","hunks"],["}/{","files"],["U","next unseen"],["n/N","threads"],["t","hide files"],["O","order"],["?","all keys"]]),[S("esc back ","muted")]));
+ draw("v2",W,L)}
+function mNar(){const W=100,k=K(W),L=[],CW=W-2;
+ L.push(k.spread([S(" "),S("ngt","accent strong"),S("  ›  ","faint"),S("#4812","muted"),S(" › ","faint"),S("diff","fg")],[S("1 of 7 seen","muted"),S(" · ","faint"),S("synced 2m ago ","muted")]));
+ L.push(k.blank());
+ const D=diffRows(CW);for(let i=0;i<24;i++)L.push(k.line([S(" "),...fitTo(D[i]||[],CW),S(railS[i]||" ",rc[railS[i]]||"rule")]));
+ L.push(k.spread(hints([["]/[","hunks"],["}/{","files"],["U","unseen"],["t","files"],["?","all keys"]]),[S("esc back ","muted")]));
+ draw("nar",W,L)}
+const capB={b1:"B1 (recommended): one column for ngt's seen (✓ ◒ ◦), which follows what you read here; a faint V after the counts when the file is Viewed on GitHub, in the warn tone when it changed since. The legend says both. GitHub's mark stays visible but quiet: it is someone's click, not what you read.",
+ b2:"B2: the tree shows only ngt's seen. GitHub's Viewed stays in the file header in the diff (viewed, changed since viewed) and in u (next unviewed).",
+ b3:"B3: today. GitHub's Viewed before the name (✓ ↻ ?) and ngt's seen before the counts: two ✓ that mean different things, bold folders with sums, lock files in their folders."};
+function mMk(v){const W=60,k=K(W),L=[];const T=pane(W-2,v);for(const r of T)L.push(k.line([S(" "),...fitTo(r,W-2)]));draw("mk",W,L);document.getElementById("mkcap").textContent=capB[v];
+ ["bb1","bb2","bb3"].forEach(id=>document.getElementById(id).classList.toggle("on",id=="bb"+v.slice(1)))}
+function mFt(){const W=120,k=K(W),L=[];const CW=W-2;
+ const dl=(kd,o,n,code,mv)=>{const oc=kd=="del"?"bad":"faint",nc=kd=="add"?"ok":"faint";const sg=mv?S("⇄",mv):kd=="del"?S("−","bad"):kd=="add"?S("+","ok"):S(" ");let s=fitTo([S(" "),S(lpad(o,4),mv?"faint":oc),S(lpad(n,5),mv?"faint":nc),S(" "),sg,S(" "),...code.map(([t,c])=>mv?[t,"muted"]:[t,c])],CW);return k.line(kd=="ctx"||mv?s:bg(s,kd=="add"?"badd":"bdel"))};
+ L.push(k.line([S(" F1 · moved code","fg strong")]));
+ L.push(k.line([S("      lines 12-15 · ","faint"),S("⇄ moved from src/session.rs 140-143","new"),S(" · 1 line changed in it","muted")]));
+ L.push(dl("add","","12",[kw("fn"),S(" "),fn("release"),S("(&"),kw("mut"),S(" self) {")],"new"));
+ L.push(dl("add","","13",[S("    self.held = "),kw("false"),S(";")],"new"));
+ L.push(dl("add","","14",[S("    log::"),fn("trace"),S("!(\"released\");")]));
+ L.push(dl("add","","15",[S("}")],"new"));
+ L.push(k.blank());
+ L.push(k.line([S(" F2 · whitespace","fg strong"),S("   (W hides; kept per account)","muted")]));
+ L.push(k.line([S("─ ","rule"),S("M","warn"),S(" "),S("src/app.rs","fg strong"),S("  "),S("+120","ok"),S(" "),S("−118","bad"),S(" · 2 of 3 hunks change only whitespace, hidden (W shows)","muted"),S(" ──────────","rule")]));
+ L.push(k.line([S("      ⋯ hunk 1/3 and 2/3: whitespace only","faint")]));
+ L.push(k.blank());
+ L.push(k.line([S(" F3 · commit steps","fg strong"),S("   (keys to decide: [ ] and { } are taken)","muted")]));
+ L.push(k.line([S(" commit 2/5 ","accent"),S("a1b2c3d","muted"),S(" Hold the lock only for the swap","fg"),S(" · mkoenig · 3h ago · 2 files +4 −2","muted")]));
+ L.push(k.blank());
+ L.push(k.line([S(" F4 · resume where you stopped","fg strong")]));
+ L.push(k.line([S(" ✓ ","ok"),S("opened at hunk 4/9, the first you have not seen","muted"),S(" · g goes to the top","faint")]));
+ draw("ft",W,L)}
+function render(){mV2();mNar();mMk(curB);mFt()}
+let curB="b1";["bb1","bb2","bb3"].forEach(id=>document.getElementById(id).onclick=()=>{curB="b"+id.slice(2);mMk(curB)});
+function setVars(p){document.querySelectorAll(".term").forEach(e=>{for(const k in p)if(k!="dark")e.style.setProperty("--t-"+k,p[k])})}
+function choose(name,src){cur=src===V?derive(V[name]):B[name];setVars(cur);
+ document.querySelectorAll(".bar button").forEach(b=>b.classList.toggle("on",b.textContent==name));
+ document.getElementById("pinfo").textContent=src===V?"Computed from "+name+"'s own colours: every tone raised to at least 4.5:1 against the background.":"A built-in theme: a fixed palette.";render()}
+const b1=document.getElementById("pv1"),b2=document.getElementById("pv2");
+Object.keys(V).forEach(n=>{const b=document.createElement("button");b.textContent=n;b.onclick=()=>choose(n,V);b1.appendChild(b)});
+Object.keys(B).forEach(n=>{const b=document.createElement("button");b.textContent=n;b.onclick=()=>choose(n,B);b2.appendChild(b)});
+choose("iTerm2 (dark)",V);
+</script></body></html>

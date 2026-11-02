@@ -675,6 +675,9 @@ pub enum Command {
     /// The PR list hides its preview pane (`true`) or shows it where it
     /// fits: save it for the account on screen (NEX-254).
     HidePreview(bool),
+    /// The diff hides its files pane (`true`) or shows it where it fits:
+    /// save it for the account on screen (NEX-258).
+    HideDiffFiles(bool),
     /// Read one PR from the cache for the list's preview pane (NEX-254).
     /// Nothing is read from the host. Answered with `Preview` or
     /// `PreviewFailed`; a prefetch of that PR that ends later sends it
@@ -5980,6 +5983,10 @@ pub async fn run<P, C, F>(
                 }
                 Some(Command::HidePreview(hide)) => {
                     s.save_prefs(move |p| p.hide_preview = hide).await;
+                    true
+                }
+                Some(Command::HideDiffFiles(hide)) => {
+                    s.save_prefs(move |p| p.hide_diff_files = hide).await;
                     true
                 }
                 Some(Command::Preview(id)) => {

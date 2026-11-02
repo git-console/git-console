@@ -112,10 +112,10 @@ const KEYS: &[Entry] = &[
     Entry {
         keys: &[Key::char('t')],
         hint: "t",
-        label: "file tree",
+        label: "show/hide files pane",
         priority: 3,
         group: Group::View,
-        short: "file tree",
+        short: "files pane",
     },
     Entry {
         keys: &[Key::char('u')],
@@ -343,6 +343,9 @@ const AHEAD: usize = 2;
 /// From this width the file tree shows beside the diff; narrower, it
 /// takes the whole body.
 const TREE_BESIDE: u16 = 100;
+/// From this width the files pane shows beside a PR's diff unless the
+/// account hid it (NEX-258, founder 2026-11-02).
+const FILES_PANE: u16 = 140;
 
 /// No diff yet: no rows.
 static NO_ROWS: Rows = Rows {
@@ -483,6 +486,18 @@ fn thread_writes(th: &ThreadRecord) -> Vec<WriteKind> {
     items
 }
 
+/// A file status letter's tone (NEX-258): the letter says it without
+/// colour (A added, D removed, M changed, R renamed).
+fn status_style(status: &FileStatus, t: &crate::theme::Theme) -> Style {
+    match status {
+        FileStatus::Added => t.good,
+        FileStatus::Removed => t.alert,
+        FileStatus::Renamed | FileStatus::Copied => t.notable,
+        FileStatus::Modified | FileStatus::Changed => t.warn,
+        _ => t.muted,
+    }
+}
+
 /// One line of an unfolded thread, cut to the screen's width.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum TextLine {
@@ -615,9 +630,15 @@ pub struct DiffView {
     picker: Option<Filter>,
     /// The file the picker last had chosen, per PR (NEX-246).
     picks: FilePicks,
-    /// The file tree is open (`t`, NEX-156). It has no chosen row of its
-    /// own: it marks the file in view.
+    /// The file tree is open (`t`, NEX-156) below `FILES_PANE` columns.
+    /// It has no chosen row of its own: it marks the file in view.
     tree: bool,
+    /// From `FILES_PANE` columns the files pane shows unless the account
+    /// hid it (`t`, NEX-258, founder 2026-11-02).
+    hide_files: bool,
+    /// The width of the last frame's body: `t` hides the pane on a wide
+    /// screen, and opens the tree on a narrow one.
+    body_w: Cell<u16>,
     /// GitHub's Viewed marks, as the session last sent them (NEX-156).
     viewed: Option<Arc<ViewedFiles>>,
     /// Each file's mark, when the marks are for this diff's head; `None`
@@ -717,6 +738,8 @@ impl DiffView {
             picker: None,
             picks: file_picks(),
             tree: false,
+            hide_files: false,
+            body_w: Cell::new(0),
             viewed: None,
             file_viewed: Vec::new(),
             viewed_error: None,
@@ -1023,6 +1046,7 @@ impl DiffView {
             }
             match &t.node {
                 TreeNode::Folder { end, .. } => open.push((k, *end)),
+                TreeNode::Generated { .. } => {}
                 TreeNode::File { index, .. } => {
                     let n = self.file_threads.get(*index).copied().unwrap_or(0);
                     self.tree_threads[k] = n;
@@ -2103,7 +2127,34 @@ impl DiffView {
         }
     }
 
-    fn header_line(&self, ctx: &Ctx<'_>) -> Line<'static> {
+    /// What has been seen (NEX-258, founder 2026-11-02): files whose
+    /// every hunk was on screen, of the files with hunks, and changed
+    /// lines. `None`: no hunk to see.
+    fn seen_summary(&self) -> Option<String> {
+        if self.hunk_ids.is_empty() {
+            return None;
+        }
+        let seen = self.seen.borrow();
+        let mut per_file: std::collections::BTreeMap<usize, (usize, usize)> =
+            std::collections::BTreeMap::new();
+        let (mut done, mut all) = (0u64, 0u64);
+        for h in &self.hunk_ids {
+            let hit = seen.contains(&h.hash);
+            let c = per_file.entry(h.file).or_default();
+            c.0 += usize::from(hit);
+            c.1 += 1;
+            let n = u64::from(h.changed);
+            done += if hit { n } else { 0 };
+            all += n;
+        }
+        let files_done = per_file.values().filter(|(d, a)| d == a).count();
+        Some(format!(
+            "{files_done} of {} seen · {done} of {all} lines",
+            super::status::count(per_file.len() as u64, "file", "files")
+        ))
+    }
+
+    fn header_line(&self, ctx: &Ctx<'_>, cols: usize, pane: bool) -> Line<'static> {
         if let Some(v) = &self.versions {
             return self.versions_header(v, ctx);
         }
@@ -2126,18 +2177,24 @@ impl DiffView {
             .iter()
             .fold((0, 0), |(a, r), f| (a + f.additions, r + f.deletions));
         let head: String = d.head_oid.chars().take(7).collect();
-        let mut spans = vec![
-            Span::styled(format!(" {} ", self.pr.pr_ref), t.title),
-            Span::raw(format!(
-                "· {} {} · ",
-                d.files_total,
-                if d.files_total == 1 { "file" } else { "files" }
-            )),
-            Span::styled(format!("+{adds}"), t.added),
-            Span::raw(" "),
-            Span::styled(format!("{}{dels}", t.icons.minus), t.removed),
-            Span::styled(format!(" · on {head}"), t.muted),
-        ];
+        // With the files pane beside it, the pane holds the files, their
+        // counts and their Viewed marks (NEX-258).
+        let mut spans = vec![Span::styled(format!(" {} ", self.pr.pr_ref), t.title)];
+        if !pane {
+            spans.extend([
+                Span::raw(format!(
+                    "· {} {} · ",
+                    d.files_total,
+                    if d.files_total == 1 { "file" } else { "files" }
+                )),
+                Span::styled(format!("+{adds}"), t.added),
+                Span::raw(" "),
+                Span::styled(format!("{}{dels}", t.icons.minus), t.removed),
+                Span::raw(" "),
+            ]);
+        }
+        spans.push(Span::styled(format!("· on {head}"), t.muted));
+        let viewed_at = spans.len() - 1;
 
         if !d.complete() {
             spans.push(Span::styled(
@@ -2151,28 +2208,20 @@ impl DiffView {
         }
         // GitHub's Viewed marks (NEX-156): only when they are for this
         // head. A file without a mark is not known, never "unviewed".
-        if self.viewed_known() {
+        if self.viewed_known() && !pane {
             let seen = self
                 .file_viewed
                 .iter()
                 .filter(|v| **v == Some(Viewed::Viewed))
                 .count();
             let unknown = self.file_viewed.iter().filter(|v| v.is_none()).count();
-            let mut text = format!(" · {seen}/{} viewed", self.file_viewed.len());
+            let mut text = format!("· {seen}/{} viewed", self.file_viewed.len());
             if unknown > 0 {
                 text.push_str(&format!(", {unknown} not known"));
             }
-            // Before the head and the age: a narrow header keeps it.
-            spans.insert(5, Span::raw(text));
-        }
-        // NEX-258: how much of the change has been on screen.
-        if !self.hunk_ids.is_empty() {
-            let seen = self.seen.borrow();
-            let (done, all) = self.hunk_ids.iter().fold((0u64, 0u64), |(d, a), h| {
-                let n = u64::from(h.changed);
-                (d + if seen.contains(&h.hash) { n } else { 0 }, a + n)
-            });
-            spans.push(Span::styled(format!(" · {done}/{all} lines seen"), t.muted));
+            text.push(' ');
+            // Before the head: a narrow header keeps it.
+            spans.insert(viewed_at, Span::raw(text));
         }
         if let Some(e) = &self.viewed_error {
             spans.push(Span::styled(
@@ -2212,6 +2261,18 @@ impl DiffView {
         };
         let cut = if self.wrap { "" } else { ", lines cut" };
         spans.push(Span::styled(format!(" · {layout}{cut}"), t.muted));
+        // What has been seen, at the right edge when it fits; else last.
+        if let Some(seen) = self.seen_summary() {
+            let used: usize = spans.iter().map(|s| width(&s.content)).sum();
+            let right = format!("{seen} ");
+            match cols.checked_sub(used + width(&right)) {
+                Some(gap) if gap >= 2 => {
+                    spans.push(Span::raw(" ".repeat(gap)));
+                    spans.push(Span::styled(right, t.muted));
+                }
+                _ => spans.push(Span::styled(format!(" · {seen}"), t.muted)),
+            }
+        }
         Line::from(spans)
     }
 
@@ -2955,13 +3016,7 @@ impl DiffView {
         // The status letter in its tone; the letter says it without
         // colour (A added, D removed, M changed, R renamed).
         let letter = f.status.letter().to_string();
-        let status = match f.status {
-            FileStatus::Added => t.good,
-            FileStatus::Removed => t.alert,
-            FileStatus::Renamed | FileStatus::Copied => t.notable,
-            FileStatus::Modified | FileStatus::Changed => t.warn,
-            _ => t.muted,
-        };
+        let status = status_style(&f.status, t);
         let lead_w = width(t.icons.rule) + 1 + width(&letter) + 1;
         // Two rule cells stay at the end.
         let room = cols.saturating_sub(lead_w + counts_w + width(&hidden) + width(&tail) + 2);
@@ -3119,15 +3174,36 @@ impl DiffView {
                 Span::styled(" FILES ", t.faint),
                 Span::styled(d.files().len().to_string(), t.muted),
             ];
+            // GitHub's Viewed count, as the header says it without the
+            // pane (NEX-258): only when the marks are for this head.
+            let mut viewed_text = None;
+            if self.viewed_known() {
+                let viewed = self
+                    .file_viewed
+                    .iter()
+                    .filter(|v| **v == Some(Viewed::Viewed))
+                    .count();
+                let unknown = self.file_viewed.iter().filter(|v| v.is_none()).count();
+                let mut text = format!(" · {viewed} viewed");
+                if unknown > 0 {
+                    text.push_str(&format!(", {unknown} not known"));
+                }
+                viewed_text = Some(Span::styled(text, t.muted));
+            }
             let mut line = left;
             let right = [
                 Span::styled("order ", t.faint),
                 Span::raw(d.order.label()),
                 Span::raw(" "),
             ];
-            let used: usize = line.iter().chain(&right).map(|s| width(&s.content)).sum();
-            // A narrow tree keeps the count; the order is in `O`'s note.
-            if let Some(gap) = usize::from(head.width).checked_sub(used + 1) {
+            let room = usize::from(head.width);
+            let w = |spans: &[Span]| spans.iter().map(|s| width(&s.content)).sum::<usize>();
+            // The counts first, then the order when it fits: a fact before
+            // a mode, which `O`'s note also says (review of #368).
+            if let Some(v) = viewed_text {
+                line.push(v);
+            }
+            if let Some(gap) = room.checked_sub(w(&line) + w(&right) + 1) {
                 line.push(Span::raw(" ".repeat(gap + 1)));
                 line.extend(right);
             }
@@ -3136,14 +3212,45 @@ impl DiffView {
         } else {
             area
         };
-        let height = usize::from(area.height);
+        // The legend under the rows when there is room (NEX-258, founder
+        // 2026-11-02: one seen column, GitHub's Viewed as a faint `V`).
+        let i = &t.icons;
+        let legend = Line::styled(
+            format!(
+                " {} seen  {} partly  {} not yet  V viewed",
+                i.ok, i.partly, i.expected
+            ),
+            t.faint,
+        );
+        // A generated file's row shows while `z` opens them; else its
+        // group stands for it.
+        let open = self.open_generated;
+        let visible: Vec<usize> = (0..d.tree.len())
+            .filter(|k| match d.tree[*k].node {
+                TreeNode::File { index, .. } => {
+                    open || !d.generated.get(index).copied().unwrap_or(false)
+                }
+                _ => true,
+            })
+            .collect();
+        let with_legend = area.height >= 6;
+        let height = usize::from(area.height) - usize::from(with_legend);
         let cols = usize::from(area.width);
-        let here = self
-            .file_at(self.top.get())
-            .and_then(|i| self.tree_rows.get(i).copied());
+        let group = d
+            .tree
+            .iter()
+            .position(|r| matches!(r.node, TreeNode::Generated { .. }));
+        let here = self.file_at(self.top.get()).and_then(|f| {
+            let row = if !open && d.generated.get(f).copied().unwrap_or(false) {
+                group?
+            } else {
+                self.tree_rows.get(f).copied()?
+            };
+            visible.iter().position(|k| *k == row)
+        });
         let start = here
             .map_or(0, |h| h.saturating_sub(height / 2))
-            .min(d.tree.len().saturating_sub(height));
+            .min(visible.len().saturating_sub(height));
         // Per file: its hunks seen and all its hunks (NEX-258), in one
         // pass over the hunks.
         let mut per_file = vec![(0usize, 0usize); d.files().len()];
@@ -3156,95 +3263,128 @@ impl DiffView {
                 }
             }
         }
-        let lines: Vec<Line> = d
-            .tree
+        let mut lines: Vec<Line> = visible
             .iter()
             .enumerate()
             .skip(start)
             .take(height)
-            .map(|(k, row)| {
+            .map(|(at, &k)| {
+                let row = &d.tree[k];
                 let indent = "  ".repeat(row.depth);
-                let mut file = None;
-                let (left, adds, dels, style) = match &row.node {
-                    TreeNode::Folder {
-                        name,
+                let (mut spans, right) = match &row.node {
+                    // Folders are quiet: a muted name, no sums.
+                    TreeNode::Folder { name, .. } => (
+                        vec![Span::styled(format!(" {indent}{}/", clean(name)), t.muted)],
+                        Vec::new(),
+                    ),
+                    TreeNode::Generated {
+                        files,
                         additions,
                         deletions,
-                        ..
                     } => (
-                        format!(" {indent}{}/", clean(name)),
-                        *additions,
-                        *deletions,
-                        t.title,
+                        vec![Span::styled(
+                            format!(
+                                " {} generated · {}",
+                                if open { i.unfolded } else { i.folded },
+                                super::status::count(*files as u64, "file", "files")
+                            ),
+                            t.faint,
+                        )],
+                        vec![Span::styled(
+                            format!(" +{additions} {}{deletions} ", i.minus),
+                            t.faint,
+                        )],
                     ),
                     TreeNode::File { index, name } => {
-                        file = Some(*index);
-                        let mark = match self.file_viewed.get(*index).copied().flatten() {
-                            Some(Viewed::Viewed) => t.icons.viewed,
-                            Some(Viewed::Changed) => t.icons.changed,
-                            Some(Viewed::Unviewed) => " ",
-                            None => t.icons.unknown,
-                        };
-                        let style = if d.generated.get(*index).copied().unwrap_or(false) {
-                            t.muted
-                        } else {
-                            Style::new()
-                        };
                         let f = &d.files()[*index];
-                        (
-                            format!(" {indent}{mark} {}", clean(name)),
-                            f.additions,
-                            f.deletions,
-                            style,
-                        )
+                        let generated = d.generated.get(*index).copied().unwrap_or(false);
+                        // How much of the file has been seen (NEX-258); a
+                        // file with no hunk to see has no mark.
+                        let (mark, mark_style) = match per_file.get(*index).copied() {
+                            Some((_, 0)) | None => (" ", Style::new()),
+                            Some((0, _)) => (i.expected, t.accent),
+                            Some((seen, all)) if seen == all => (i.ok, t.good),
+                            Some(_) => (i.partly, t.notable),
+                        };
+                        let left = vec![
+                            Span::raw(format!(" {indent}")),
+                            Span::styled(f.status.letter().to_string(), status_style(&f.status, t)),
+                            Span::raw(" "),
+                            Span::styled(mark, mark_style),
+                            Span::raw(" "),
+                            Span::styled(
+                                clean(name),
+                                if generated { t.muted } else { Style::new() },
+                            ),
+                        ];
+                        let threads = self.tree_threads.get(k).copied().unwrap_or(0);
+                        let mut right = vec![
+                            Span::styled(format!(" +{}", f.additions), t.added),
+                            Span::styled(format!(" {}{}", i.minus, f.deletions), t.removed),
+                        ];
+                        if threads > 0 {
+                            right.push(Span::styled(format!(" {}{threads}", i.pending), t.pending));
+                        }
+                        // GitHub's Viewed: faint, warn when the file
+                        // changed since; `?` when the marks for this head
+                        // do not say.
+                        // Not known (no marks for this head yet) is `?`,
+                        // never a blank, which reads as not viewed (review
+                        // of #368).
+                        right.push(match self.file_viewed.get(*index).copied().flatten() {
+                            Some(Viewed::Viewed) => Span::styled(" V", t.faint),
+                            Some(Viewed::Changed) => Span::styled(" V", t.warn),
+                            Some(Viewed::Unviewed) => Span::raw("  "),
+                            None => Span::styled(format!(" {}", i.unknown), t.faint),
+                        });
+                        (left, right)
                     }
                 };
-                let threads = self.tree_threads.get(k).copied().unwrap_or(0);
-                // NEX-258: how much of the file has been seen.
-                let seen = file.and_then(|i| match per_file.get(i).copied() {
-                    Some((_, 0)) | None => None,
-                    Some((0, _)) => Some((t.icons.expected, t.accent)),
-                    Some((d, a)) if d == a => Some((t.icons.ok, t.good)),
-                    Some(_) => Some((t.icons.partly, t.notable)),
-                });
-                let mut right = vec![
-                    Span::styled(
-                        seen.map_or(String::new(), |(g, _)| format!(" {g}")),
-                        seen.map_or(Style::new(), |(_, s)| s),
-                    ),
-                    Span::styled(format!(" +{adds}"), t.added),
-                    Span::styled(format!(" {}{dels}", t.icons.minus), t.removed),
-                ];
-                if threads > 0 {
-                    right.push(Span::styled(
-                        format!(" {}{threads}", t.icons.pending),
-                        t.pending,
-                    ));
+                let mut right = right;
+                if !right.is_empty() {
+                    right.push(Span::raw(" "));
                 }
-                right.push(Span::raw(" "));
                 let used: usize = right.iter().map(|s| width(&s.content)).sum();
-                // A whole path (another order than path) keeps its file
-                // name: the cut is in the middle (review of #347).
                 let room = cols.saturating_sub(used);
-                let left = if file.is_some() && d.order != Order::Path {
-                    let cut = fit_middle(&left, room, t.icons.ellipsis);
-                    let pad = room.saturating_sub(width(&cut));
-                    cut + &" ".repeat(pad)
-                } else {
-                    fit(&left, room, t.icons.ellipsis)
-                };
-                let mut spans = vec![Span::styled(left, style)];
+                // Cut the left to its room. A whole path (another order
+                // than path) keeps its file name: the cut is in the middle
+                // (review of #347).
+                let whole: String = spans.iter().map(|s| s.content.as_ref()).collect();
+                if width(&whole) > room {
+                    let middle = match row.node {
+                        TreeNode::File { index, .. } => {
+                            d.order != Order::Path
+                                || d.generated.get(index).copied().unwrap_or(false)
+                        }
+                        _ => false,
+                    };
+                    let name = spans.pop().expect("a name");
+                    let lead: usize = spans.iter().map(|s| width(&s.content)).sum();
+                    let rest = room.saturating_sub(lead);
+                    let cut = if middle {
+                        fit_middle(&name.content, rest, i.ellipsis)
+                    } else {
+                        fit(&name.content, rest, i.ellipsis)
+                    };
+                    spans.push(Span::styled(cut, name.style));
+                }
+                let used_left: usize = spans.iter().map(|s| width(&s.content)).sum();
+                spans.push(Span::raw(" ".repeat(room.saturating_sub(used_left))));
                 spans.extend(right);
                 let line = Line::from(spans);
-                if Some(k) == here {
+                if Some(at) == here {
                     line.style(t.selected)
                 } else {
                     line
                 }
             })
             .collect();
+        if with_legend {
+            lines.resize(height, Line::default());
+            lines.push(legend);
+        }
         frame.render_widget(Paragraph::new(lines), area);
-        if let Some(h) = here.filter(|h| *h >= start) {
+        if let Some(h) = here.filter(|h| *h >= start && *h - start < height) {
             ctx.select_row(area, h - start);
         }
     }
@@ -3945,6 +4085,18 @@ impl Component for DiffView {
             (FILE, KeyCode::Char('{')) => self.jump_file(false),
             (FILE, _) => self.jump_file(true),
             (PICK, _) => self.open_picker(),
+            (TREE, _) if self.body_w.get() >= FILES_PANE && self.versions.is_none() => {
+                self.hide_files = !self.hide_files;
+                self.said = Some((
+                    if self.hide_files {
+                        "files hidden · t shows them".to_owned()
+                    } else {
+                        "files shown · t hides them".to_owned()
+                    },
+                    false,
+                ));
+                return Action::Send(Command::HideDiffFiles(self.hide_files));
+            }
             (TREE, _) => self.tree = !self.tree,
             (UNVIEWED, _) => self.next_unviewed(),
             (UNSEEN, _) => self.next_unseen(),
@@ -4137,11 +4289,15 @@ impl Component for DiffView {
             Update::ColoursFailed { id, message } if id == self.id() => {
                 self.colour_error = Some(message.clone());
             }
-            // The account's choice to wrap or cut long lines (NEX-177).
-            Update::Prefs(prefs) if self.wrap == prefs.diff_no_wrap => {
-                self.wrap = !prefs.diff_no_wrap;
-                self.left = 0;
-                self.reshow();
+            // The account's choices: wrap or cut long lines (NEX-177), and
+            // the files pane (NEX-258).
+            Update::Prefs(prefs) => {
+                self.hide_files = prefs.hide_diff_files;
+                if self.wrap == prefs.diff_no_wrap {
+                    self.wrap = !prefs.diff_no_wrap;
+                    self.left = 0;
+                    self.reshow();
+                }
             }
             Update::Viewed { id, viewed } if id == self.id() => {
                 self.viewed = Some(Arc::clone(viewed));
@@ -4242,7 +4398,15 @@ impl Component for DiffView {
         let height = usize::from(body.height);
         self.page.set(height.saturating_sub(1).max(1));
         // The tree beside the diff when there is room; else in its place.
-        let diff_area = match (self.tree, body.width >= TREE_BESIDE) {
+        // From `FILES_PANE` columns it shows unless hidden (NEX-258).
+        self.body_w.set(body.width);
+        // A versions diff keeps `t` as before (review of #368).
+        let pane = if self.versions.is_none() && body.width >= FILES_PANE {
+            !self.hide_files
+        } else {
+            self.tree
+        };
+        let diff_area = match (pane, body.width >= TREE_BESIDE) {
             (false, _) => Some(body),
             (true, false) => {
                 self.render_tree(frame, body, ctx);
@@ -4266,7 +4430,7 @@ impl Component for DiffView {
             self.render_rows(frame, area, ctx);
         }
         // After the rows: they set the width the header's layout is for.
-        frame.render_widget(self.header_line(ctx), head);
+        frame.render_widget(self.header_line(ctx, usize::from(head.width), pane), head);
         if let Some(p) = &self.picker {
             self.render_picker(frame, body, ctx, p);
         }
@@ -4685,8 +4849,9 @@ mod tests {
                 .unwrap_or_default()
                 .to_owned()
         };
-        assert!(row("a.rs").contains("✓ +1"), "{screen}");
-        assert!(row("b.rs").contains("◦ +1"), "{screen}");
+        // NEX-258: the seen mark comes before the name (B1).
+        assert!(row("a.rs").contains("✓ a.rs"), "{screen}");
+        assert!(row("b.rs").contains("◦ b.rs"), "{screen}");
     }
 
     /// NEX-258 review: a jump past a long hunk's middle does not see it;
@@ -5830,6 +5995,9 @@ mod tests {
                 .position(|i| *i == Item::Ctx(2, 55, 0))
                 .unwrap(),
         );
+        // The diff alone: from 140 columns the files pane would take its
+        // width (NEX-258).
+        v.hide_files = true;
         let mut term = Terminal::new(TestBackend::new(160, 6)).unwrap();
         term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
         let buf = term.backend().buffer().clone();

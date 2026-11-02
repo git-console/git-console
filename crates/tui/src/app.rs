@@ -508,6 +508,7 @@ impl Sent {
             | Command::DiffOrder { .. }
             | Command::SmallHeader(_)
             | Command::HidePreview(_)
+            | Command::HideDiffFiles(_)
             | Command::Sort { .. }
             | Command::Looked { .. }
             | Command::SyncEvents
@@ -2182,7 +2183,20 @@ impl App {
                 self.finding = Some(target.clone());
                 self.send(Command::Find(target));
             }
-            Action::Send(cmd) => self.send(cmd),
+            Action::Send(cmd) => {
+                // A view choice that the next view of its kind starts with
+                // (review of #368): the session saves it, and the app's
+                // copy hands it on. Before, a new diff forgot `t` and `w`
+                // until a restart.
+                if let Some(p) = self.prefs.as_mut() {
+                    match &cmd {
+                        Command::HideDiffFiles(hide) => p.hide_diff_files = *hide,
+                        Command::DiffWrap(wrap) => p.diff_no_wrap = !*wrap,
+                        _ => {}
+                    }
+                }
+                self.send(cmd);
+            }
             Action::Suspend => self.suspend = true,
         }
     }
@@ -2242,6 +2256,7 @@ impl App {
                         | (Command::DiffOrder { .. }, Command::DiffOrder { .. })
                         | (Command::SmallHeader(_), Command::SmallHeader(_))
                         | (Command::HidePreview(_), Command::HidePreview(_))
+                        | (Command::HideDiffFiles(_), Command::HideDiffFiles(_))
                         | (Command::Show(_), Command::Show(_))
                 )
                 && !matches!(

@@ -106,6 +106,13 @@ pub enum TreeNode {
     /// A file, by its index into the diff's files, and its name in its
     /// folder.
     File { index: usize, name: String },
+    /// The generated files (NEX-258, founder 2026-11-02): one group after
+    /// the others, each of its files under it by its whole path.
+    Generated {
+        files: usize,
+        additions: u64,
+        deletions: u64,
+    },
 }
 
 /// A diff and its rows.
@@ -168,7 +175,7 @@ impl DiffRows {
             .collect();
         let mut rows = Self::with_rows(diff, files);
         if order != Order::Path {
-            rows.tree = flat(&rows.diff.files);
+            rows.tree = flat(&rows.diff.files, &rows.generated);
             rows.order = order;
         }
         rows.hunk_hashes = hunk_hashes(&rows);
@@ -247,7 +254,7 @@ impl DiffRows {
         };
         let open = layout(In::Folded);
         let folded = layout(In::Open);
-        let tree = tree(&diff.files);
+        let tree = tree(&diff.files, &generated);
         Self {
             diff,
             rows,
@@ -355,10 +362,14 @@ struct Dir<'a> {
     files: Vec<(&'a str, usize)>,
 }
 
-/// The file tree of `files` (NEX-156).
-fn tree(files: &[FileDiff]) -> Vec<TreeRow> {
+/// The file tree of `files` (NEX-156); the generated ones in their group
+/// at the end (NEX-258).
+fn tree(files: &[FileDiff], generated: &[bool]) -> Vec<TreeRow> {
     let mut root = Dir::default();
     for (i, f) in files.iter().enumerate() {
+        if generated.get(i).copied().unwrap_or(false) {
+            continue;
+        }
         let (folders, name) = f.path.rsplit_once('/').unwrap_or(("", &f.path));
         let mut dir = &mut root;
         for part in folders.split('/').filter(|p| !p.is_empty()) {
@@ -366,16 +377,19 @@ fn tree(files: &[FileDiff]) -> Vec<TreeRow> {
         }
         dir.files.push((name, i));
     }
-    let mut out = Vec::with_capacity(files.len());
+    let mut out = Vec::with_capacity(files.len() + 1);
     put(&root, 0, files, &mut out);
+    group_generated(files, generated, &mut out);
     out
 }
 
-/// The files in their order, each by its whole path (NEX-258).
-fn flat(files: &[FileDiff]) -> Vec<TreeRow> {
-    files
+/// The files in their order, each by its whole path (NEX-258); the
+/// generated ones in their group at the end.
+fn flat(files: &[FileDiff], generated: &[bool]) -> Vec<TreeRow> {
+    let mut out: Vec<TreeRow> = files
         .iter()
         .enumerate()
+        .filter(|(i, _)| !generated.get(*i).copied().unwrap_or(false))
         .map(|(index, f)| TreeRow {
             depth: 0,
             node: TreeNode::File {
@@ -383,7 +397,35 @@ fn flat(files: &[FileDiff]) -> Vec<TreeRow> {
                 name: f.path.clone(),
             },
         })
-        .collect()
+        .collect();
+    group_generated(files, generated, &mut out);
+    out
+}
+
+/// The generated files' group, and each of them by its whole path, at
+/// the end of `out`. No generated file: no group.
+fn group_generated(files: &[FileDiff], generated: &[bool], out: &mut Vec<TreeRow>) {
+    let ours: Vec<usize> = (0..files.len())
+        .filter(|i| generated.get(*i).copied().unwrap_or(false))
+        .collect();
+    if ours.is_empty() {
+        return;
+    }
+    out.push(TreeRow {
+        depth: 0,
+        node: TreeNode::Generated {
+            files: ours.len(),
+            additions: ours.iter().map(|i| files[*i].additions).sum(),
+            deletions: ours.iter().map(|i| files[*i].deletions).sum(),
+        },
+    });
+    out.extend(ours.into_iter().map(|index| TreeRow {
+        depth: 1,
+        node: TreeNode::File {
+            index,
+            name: files[index].path.clone(),
+        },
+    }));
 }
 
 /// Put the rows of `dir` at `depth` into `out`. Returns its added and
@@ -665,10 +707,68 @@ mod tests {
             .map(|t| match &t.node {
                 TreeNode::File { index, name } => format!("{} {name} #{index}", t.depth),
                 TreeNode::Folder { name, .. } => format!("folder {name}"),
+                TreeNode::Generated { files, .. } => format!("generated {files}"),
             })
             .collect();
         assert_eq!(tree, ["0 src/big.rs #0", "0 README.md #1"]);
         assert_eq!(rows(d.diff.files.clone()).order, Order::Path);
+    }
+
+    /// NEX-258 (founder 2026-11-02): generated files leave their folders
+    /// for one group at the end of the tree, with their counts; a folder
+    /// left with no file goes. In another order too.
+    #[test]
+    fn generated_files_group_at_the_end_of_the_tree() {
+        let lock = |p: &str, n| {
+            let mut f = file(p, None);
+            f.additions = n;
+            f.deletions = 1;
+            f
+        };
+        let files = vec![
+            file("src/a.rs", Some("@@ -1 +1 @@\n-a\n+b")),
+            lock("web/package-lock.json", 900),
+            lock("Cargo.lock", 4),
+        ];
+        let show = |d: &DiffRows| -> Vec<String> {
+            d.tree
+                .iter()
+                .map(|t| match &t.node {
+                    TreeNode::File { index, name } => format!("{} {name} #{index}", t.depth),
+                    TreeNode::Folder { name, .. } => format!("folder {name}"),
+                    TreeNode::Generated {
+                        files,
+                        additions,
+                        deletions,
+                    } => format!("generated {files} +{additions} -{deletions}"),
+                })
+                .collect()
+        };
+        let d = rows(files.clone());
+        assert_eq!(
+            show(&d),
+            [
+                "folder src",
+                "1 a.rs #0",
+                "generated 2 +904 -2",
+                "1 web/package-lock.json #1",
+                "1 Cargo.lock #2",
+            ]
+        );
+        let d = DiffRows::ordered(
+            PrDiff {
+                head_oid: "a".repeat(40),
+                base_oid: "b".repeat(40),
+                base_ref: None,
+                files_total: 3,
+                files,
+                fetched_at_ms: 0,
+                blob_oids_known: true,
+            },
+            Order::Largest,
+        );
+        assert_eq!(show(&d)[0], "0 src/a.rs #0");
+        assert_eq!(show(&d)[1], "generated 2 +904 -2");
     }
 
     /// NEX-275: each hunk's seen hash is made with the rows, over its
@@ -724,6 +824,7 @@ mod tests {
                         end,
                     } => format!("{pad}{name}/ +{additions} -{deletions} {files} files, to {end}"),
                     TreeNode::File { index, name } => format!("{pad}{name} #{index}"),
+                    TreeNode::Generated { files, .. } => format!("{pad}generated {files}"),
                 }
             })
             .collect();
@@ -737,8 +838,10 @@ mod tests {
                 "    a.rs #2",
                 "  a.rs #3",
                 "  b.rs #1",
-                "Cargo.lock #5",
                 "README.md #0",
+                // NEX-258: a lock file is in the generated group.
+                "generated 1",
+                "  Cargo.lock #5",
             ]
         );
     }

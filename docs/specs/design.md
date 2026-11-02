@@ -29,7 +29,8 @@ contract where the two differ; the table says where.
 | `round2.html` | 2 Live change indication | NEX-255 | built in the PR list and landed: marks, tints and fades, the "N updated" chip, rows that keep their place |
 | `round2.html` | 3 Command palette | NEX-257 | built: the box with the line on top, this view's actions with their keys, go to, recent PRs, commands, recent lines, ranking, Enter presses the key, `#123` from the cache, `@repo` filters the list, the merge key's verdict beside it |
 | `round2.html` | 4 Preview pane | NEX-254 | built; below 120x30 `p` is not offered, so no hint says why |
-| `round2.html` | 5 Diff: files, seen marks, overview rail | NEX-258 | heads, the overview rail, seen marks (`U`) and the file order (`O`) built; the files pane planned |
+| `round2.html` | 5 Diff: files, seen marks, overview rail | NEX-258 | heads, the overview rail, seen marks (`U`), the file order (`O`) and the files pane built |
+| `diff-v2.html` | Diff v2: the files pane, its marks, next features | NEX-258 | the files pane built (from 140 columns, B1 marks); whitespace (`W`) and commit steps planned |
 | `round3.html` | 1 Built-in themes, dark and light | NEX-256 | built: the palettes, `[ui] theme`, `[ui] transparent` and the `:theme` picker. The founder chose from `themes.html` (real frames in each palette; switches for theme, variant, background, contrast and the picker's place) |
 | `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | built: lanes, column heads, CI and review glyphs, who, waits, the gates (workflows wait, approved by bots only, dismissed reviews, re-review asked, commits and force pushes since your review), duplicates (`≃`, not `≈`: East Asian Ambiguous; Enter lists the PRs, as `o` already opens the browser), "since you looked" (`i`) |
 | `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write and the wait label; the badge pulse, count marks and the OS motion setting are NEX-268 |
@@ -397,8 +398,10 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   A hunk is known by a hash of its file's path and its lines: one that
   changes is new again, one that only moves stays seen. The hunk's head
   ends `· ✓ seen` (faint) or `· ◦ not seen` (accent); a file's header
-  says `· seen`, `· 2 of 5 hunks seen` or `· not seen`; the header line
-  `· 18/52 lines seen` (changed lines). `U` goes to the next unseen
+  says `· seen`, `· 2 of 5 hunks seen` or `· not seen`; the header
+  line ends `1 of 7 files seen · 18 of 52 lines` at its right edge
+  (files whose every hunk was seen, of the files with hunks; changed
+  lines), or last when the line is too narrow. `U` goes to the next unseen
   hunk, round at the end, and says when every hunk is seen. In the files
   tree (`t`), each file shows `✓` (good) when all its hunks are seen,
   `◒` (notable) when some are, `◦` (accent) when none is (ascii `+`, `~`,
@@ -417,6 +420,28 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   The tree's head row says `FILES 7` and `order path`; in another order
   the tree is a flat list of whole paths in that order. The order is
   kept per account with the other view choices.
+- The diff's files pane (NEX-258, diff v2 mockup; founder 2026-11-02):
+  from 140 columns it shows on the left of a PR's diff, a third of the
+  width (24 to 48 cells); `t` hides it, says so, and the choice is
+  kept per account, also for the next diff. Narrower, `t` opens it as
+  before: beside the diff from 100 columns, else in its place. A
+  versions diff has no pane; `t` opens its tree as before. With
+  the pane, the header line keeps the PR, the head and the layout;
+  the pane holds the file count, the Viewed count and each file's
+  counts. Its head: `FILES 7 · 2 viewed, 1 not known`, then `order
+  path` when it fits (a fact before a mode, which `O`'s note says). Each file: its status
+  letter in the file header's tone, its seen mark (B1: `✓` good, `◒`
+  notable, `◦` accent; none for a file with no hunk), the name, `+N`
+  `−N`, `◉N` threads, then GitHub's Viewed as `V` (faint; warn when the
+  file changed since it was viewed; `?` when the marks for this head do
+  not say). Folders are quiet: a muted name, no sums. Generated files
+  leave their folders for one faint group at the end, `▸ generated · 2
+  files` with their counts; `z` opens it (`▾`) and lists them by whole
+  path. While the group is folded, a generated file in view chooses
+  the group. A faint legend closes the pane: `✓ seen  ◒ partly  ◦ not
+  yet  V viewed`. The auto split needs 160 columns for the diff
+  itself: with the pane, a 200-column screen shows unified lines until
+  `t` hides the pane or `s` splits.
 - The activity heatmap (NEX-263, part 2, founder 2026-11-01): above the
   events when the view has 24 body rows or more (a terminal of about 40
   rows, also under the large header); below that every row stays for
