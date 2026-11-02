@@ -649,33 +649,55 @@ pub fn split(mut queue: NextQueue, snoozes: &snooze::Snoozes) -> (Shown, Vec<Str
 
 /// When my review was asked (NEX-261, founder 2026-11-01: WAITING ON YOU
 /// shows how long it waited), from the PR's open requests and its newest
-/// request events. A request to me counts first; else the one team open
-/// for review I can see (the search matched me, so it is mine). `None`
-/// when that is not known: no open request names me or one team, the
-/// open list is cut, or my last request is older than the events read.
-pub fn asked_at(asks: &crate::provider::ReviewAsks, login: &str) -> Option<i64> {
+/// request events. A request to me counts first. Else, with `teams` (the
+/// teams I am in, NEX-273), the open requests to them: my review has
+/// waited since the earliest of their newest events. Without `teams`,
+/// the one open team request I can see (the search matched me, so it is
+/// mine). `None` when that is not known: no open request names me or a
+/// team of mine, the open list is cut, or my last request is older than
+/// the events read.
+pub fn asked_at(
+    asks: &crate::provider::ReviewAsks,
+    login: &str,
+    teams: Option<&[String]>,
+) -> Option<i64> {
     use crate::provider::Asked;
     let open = asks.open.as_ref()?;
+    let newest = |who: &Asked| -> Option<i64> {
+        asks.events
+            .iter()
+            .filter(|(a, _)| match (a, who) {
+                (Asked::Login(a), Asked::Login(b)) | (Asked::Team(a), Asked::Team(b)) => {
+                    a.eq_ignore_ascii_case(b)
+                }
+                _ => false,
+            })
+            .map(|(_, at)| *at)
+            .max()
+    };
     let me = |a: &Asked| matches!(a, Asked::Login(l) if l.eq_ignore_ascii_case(login));
-    let who = if open.iter().any(me) {
-        Asked::Login(login.to_owned())
-    } else {
-        let mut teams = open.iter().filter(|a| matches!(a, Asked::Team(_)));
-        match (teams.next(), teams.next()) {
-            (Some(team), None) => team.clone(),
-            _ => return None,
+    if open.iter().any(me) {
+        return newest(&Asked::Login(login.to_owned()));
+    }
+    let open_teams = open.iter().filter(|a| matches!(a, Asked::Team(_)));
+    match teams {
+        Some(mine) => {
+            let mine: Vec<&Asked> = open_teams
+                .filter(|a| matches!(a, Asked::Team(t) if mine.iter().any(|m| m.eq_ignore_ascii_case(t))))
+                .collect();
+            // Each team's newest request must be read: else the earliest
+            // is not known.
+            let times: Option<Vec<i64>> = mine.iter().map(|t| newest(t)).collect();
+            times?.into_iter().min()
         }
-    };
-    let same = |a: &Asked| match (a, &who) {
-        (Asked::Login(a), Asked::Login(b)) => a.eq_ignore_ascii_case(b),
-        (Asked::Team(a), Asked::Team(b)) => a.eq_ignore_ascii_case(b),
-        _ => false,
-    };
-    asks.events
-        .iter()
-        .filter(|(a, _)| same(a))
-        .map(|(_, at)| *at)
-        .max()
+        None => {
+            let mut teams = open_teams;
+            match (teams.next(), teams.next()) {
+                (Some(team), None) => newest(team),
+                _ => None,
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1031,15 +1053,52 @@ mod tests {
             (login("copilot-pull-request-reviewer"), 40),
         ];
         let mine = asks(Some(vec![login("ME"), team("org/web")]), events.clone());
-        assert_eq!(asked_at(&mine, "me"), Some(30), "asked again at 30");
+        assert_eq!(asked_at(&mine, "me", None), Some(30), "asked again at 30");
         let by_team = asks(Some(vec![team("org/web"), Asked::Hidden]), events.clone());
-        assert_eq!(asked_at(&by_team, "me"), Some(20));
+        assert_eq!(asked_at(&by_team, "me", None), Some(20));
         let two = asks(Some(vec![team("org/web"), team("org/api")]), events.clone());
-        assert_eq!(asked_at(&two, "me"), None, "which team is mine");
-        assert_eq!(asked_at(&asks(None, events.clone()), "me"), None, "cut");
+        assert_eq!(asked_at(&two, "me", None), None, "which team is mine");
+        assert_eq!(
+            asked_at(&asks(None, events.clone()), "me", None),
+            None,
+            "cut"
+        );
         let gone = asks(Some(vec![login("me")]), vec![(login("other"), 5)]);
-        assert_eq!(asked_at(&gone, "me"), None, "older than the events read");
-        let none = asks(Some(vec![Asked::Hidden]), events);
-        assert_eq!(asked_at(&none, "me"), None);
+        assert_eq!(
+            asked_at(&gone, "me", None),
+            None,
+            "older than the events read"
+        );
+        let none = asks(Some(vec![Asked::Hidden]), events.clone());
+        assert_eq!(asked_at(&none, "me", None), None);
+        // NEX-273: with my teams, two open teams tell; the earliest of
+        // their newest requests is when my review was first asked.
+        let mut events = events;
+        events.push((team("org/api"), 15));
+        let two = asks(Some(vec![team("org/web"), team("org/api")]), events.clone());
+        let mine = |t: &[&str]| t.iter().map(|t| (*t).to_owned()).collect::<Vec<String>>();
+        assert_eq!(asked_at(&two, "me", Some(&mine(&["org/api"]))), Some(15));
+        assert_eq!(
+            asked_at(&two, "me", Some(&mine(&["ORG/WEB", "org/api"]))),
+            Some(15)
+        );
+        assert_eq!(asked_at(&two, "me", Some(&mine(&["org/web"]))), Some(20));
+        assert_eq!(
+            asked_at(&two, "me", Some(&mine(&["org/other"]))),
+            None,
+            "none mine"
+        );
+        let one = asks(Some(vec![team("org/web")]), events.clone());
+        assert_eq!(
+            asked_at(&one, "me", Some(&mine(&["org/other"]))),
+            None,
+            "known: not mine"
+        );
+        let unread = asks(Some(vec![team("org/web"), team("org/new")]), events);
+        assert_eq!(
+            asked_at(&unread, "me", Some(&mine(&["org/web", "org/new"]))),
+            None,
+            "a team's request older than the events read"
+        );
     }
 }

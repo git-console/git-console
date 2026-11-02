@@ -1,0 +1,57 @@
+{
+ "data": {
+  "viewer": {
+   "organizations": {
+    "totalCount": 6,
+    "nodes": [
+     {
+      "teams": {
+       "totalCount": 3,
+       "nodes": [
+        {
+         "combinedSlug": "org0/team1"
+        },
+        {
+         "combinedSlug": "org0/team2"
+        },
+        {
+         "combinedSlug": "org0/team3"
+        }
+       ]
+      }
+     },
+     {
+      "teams": {
+       "totalCount": 0,
+       "nodes": []
+      }
+     },
+     {
+      "teams": {
+       "totalCount": 0,
+       "nodes": []
+      }
+     },
+     {
+      "teams": {
+       "totalCount": 0,
+       "nodes": []
+      }
+     },
+     {
+      "teams": {
+       "totalCount": 0,
+       "nodes": []
+      }
+     },
+     {
+      "teams": {
+       "totalCount": 0,
+       "nodes": []
+      }
+     }
+    ]
+   }
+  }
+ }
+}

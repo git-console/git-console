@@ -235,6 +235,11 @@ pub trait Provider {
         node_ids: &[String],
     ) -> impl Future<Output = Result<Vec<ReviewAsks>>> + Send;
 
+    /// The teams `login` is in, as `org/team` (NEX-273): a review request
+    /// through one of them is mine. `None`: the host gave only part of
+    /// them (more organizations or teams than it sends at once).
+    fn my_teams(&self, login: &str) -> impl Future<Output = Result<Option<Vec<String>>>> + Send;
+
     /// PRs by node ID, at most 100, with the same fields as a search list
     /// (NEX-92): `doctor --verify` compares them with the stored rows. A PR
     /// the host no longer returns is left out.
@@ -596,6 +601,10 @@ impl<P: Provider> Provider for Guarded<P> {
         node_ids: &[String],
     ) -> impl Future<Output = Result<Vec<ReviewAsks>>> + Send {
         self.inner.review_asks(node_ids)
+    }
+
+    fn my_teams(&self, login: &str) -> impl Future<Output = Result<Option<Vec<String>>>> + Send {
+        self.inner.my_teams(login)
     }
 
     fn prs_by_id(

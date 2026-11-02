@@ -7,6 +7,9 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `:next` knows the teams you are in, so a review asked of two teams
+  gets its wait time too (NEX-273). On the founder's account every open
+  review request has one now.
 - `:next` says how long each review asked of you has waited (NEX-261):
   `waits 17h` in WAITING ON YOU, and the oldest wait in the lane's
   head. ngt reads the time of each request after a sync of the

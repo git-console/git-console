@@ -221,6 +221,10 @@ impl Provider for GitHub {
         asks::asks_of(&self.client, node_ids).await
     }
 
+    async fn my_teams(&self, login: &str) -> Result<Option<Vec<String>>> {
+        asks::teams_of(&self.client, login).await
+    }
+
     async fn prs_by_id(&self, node_ids: &[String]) -> Result<Vec<ngt_core::cache::PrRecord>> {
         search::by_ids(&self.client, self.queries.by_ids, node_ids).await
     }

@@ -287,3 +287,8 @@ actionable.
   `pageInfo.hasPreviousPage` to know of older events. A request to a
   team the token cannot see has `requestedReviewer: null`, in
   `reviewRequests` and in the events.
+- The viewer's teams (NEX-273, live 2026-11-02): `viewer {
+  organizations(first: 20) { nodes { teams(first: 100, userLogins:
+  [$login]) … } } }` costs 1 point for 6 organizations. Its answer is
+  the account's own teams: the weekly contract cannot replay it, and
+  the fixture has its names cut.

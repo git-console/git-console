@@ -369,15 +369,19 @@ impl Cache {
 
     /// Store when my review was asked (the owner's), from `reads` taken
     /// at `started_ms`, each with the `updated_at_ms` it was due for
-    /// (NEX-261).
+    /// (NEX-261). `teams`: the teams the owner is in (NEX-273); `None`:
+    /// not known.
     pub async fn record_asks(
         &self,
         started_ms: i64,
+        teams: Option<Vec<String>>,
         reads: Vec<(crate::provider::ReviewAsks, i64)>,
     ) -> Result<()> {
         let login = self.login.clone();
-        self.call(move |conn| write::record_asks(conn, started_ms, &login, &reads))
-            .await
+        self.call(move |conn| {
+            write::record_asks(conn, started_ms, &login, teams.as_deref(), &reads)
+        })
+        .await
     }
 
     /// Node IDs of a section's members that the fetch started at

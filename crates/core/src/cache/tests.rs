@@ -4944,11 +4944,14 @@ mod asks {
             "never read"
         );
         assert_eq!(asked(&cache).await, None);
-        cache.record_asks(NOW, vec![(read(5), 10)]).await.unwrap();
+        cache
+            .record_asks(NOW, None, vec![(read(5), 10)])
+            .await
+            .unwrap();
         assert_eq!(asked(&cache).await, Some(5));
         assert!(due(&cache, NOW).await.is_empty());
         cache
-            .record_asks(NOW - 1, vec![(read(1), 10)])
+            .record_asks(NOW - 1, None, vec![(read(1), 10)])
             .await
             .unwrap();
         assert_eq!(asked(&cache).await, Some(5), "an older read");
@@ -4964,13 +4967,16 @@ mod asks {
         );
         assert_eq!(asked(&cache).await, None, "not read for this update");
         cache
-            .record_asks(NOW + 1, vec![(read(9), 20)])
+            .record_asks(NOW + 1, None, vec![(read(9), 20)])
             .await
             .unwrap();
         assert_eq!(asked(&cache).await, Some(9), "asked again");
         let mut two = read(7);
         two.open = Some(vec![Asked::Team("o/a".into()), Asked::Team("o/b".into())]);
-        cache.record_asks(NOW + 2, vec![(two, 20)]).await.unwrap();
+        cache
+            .record_asks(NOW + 2, None, vec![(two, 20)])
+            .await
+            .unwrap();
         assert_eq!(asked(&cache).await, None, "which team is mine");
         assert!(due(&cache, NOW + 2).await.is_empty());
     }

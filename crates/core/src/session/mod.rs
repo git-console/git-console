@@ -1280,6 +1280,25 @@ async fn read_asks<P: Provider>(
     let due = cache
         .asks_due(section_key.to_owned(), ASKS_MAX, clock(), ms(ASKS_STALE))
         .await?;
+    if due.is_empty() {
+        return Ok(());
+    }
+    // The teams I am in (NEX-273): a request through one of them is mine.
+    // 1 point (founder's account, 2026-11-02). A rate limit or a refused
+    // token stops the read; another failure leaves them not known, and
+    // the one-team rule stands.
+    let teams = match provider.my_teams(cache.login()).await {
+        Ok(teams) => teams,
+        Err(e) if e.stops_all() => return Err(e),
+        Err(e) => {
+            tracing::warn!(
+                code = e.code().as_str(),
+                "cannot read my teams: {}",
+                e.log_text()
+            );
+            None
+        }
+    };
     for chunk in due.chunks(ASKS_CHUNK) {
         let started = clock();
         let ids: Vec<String> = chunk.iter().map(|(node, _)| node.clone()).collect();
@@ -1291,7 +1310,7 @@ async fn read_asks<P: Provider>(
                 Some((r, updated))
             })
             .collect();
-        cache.record_asks(started, reads).await?;
+        cache.record_asks(started, teams.clone(), reads).await?;
     }
     Ok(())
 }

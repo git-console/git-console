@@ -187,6 +187,79 @@ pub fn asks_from(host: &ngt_proto::Host, data: AsksData) -> Result<Vec<ReviewAsk
     Ok(out)
 }
 
+/// The teams a login is in (NEX-273), in up to 20 organizations of the
+/// viewer, 100 teams each: 1 point (2026-11-02). A team the token cannot
+/// see is not listed.
+pub(crate) const TEAMS: &str = "query ($login: String!) {
+  viewer { organizations(first: 20) { totalCount nodes {
+    teams(first: 100, userLogins: [$login]) { totalCount nodes { combinedSlug } }
+  } } }
+}
+";
+
+#[derive(Debug, Deserialize)]
+pub struct TeamsData {
+    viewer: Viewer,
+}
+
+#[derive(Debug, Deserialize)]
+struct Viewer {
+    organizations: Orgs,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Orgs {
+    total_count: u64,
+    nodes: Vec<Option<Org>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Org {
+    teams: Teams,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Teams {
+    total_count: u64,
+    nodes: Vec<Option<Team>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Team {
+    combined_slug: String,
+}
+
+/// The teams of `login`. `None` when the answer holds only part of them:
+/// more organizations or teams than one page, or an organization GitHub
+/// left out (`null`, an organization that hides itself from the token).
+pub async fn teams_of(client: &Client, login: &str) -> Result<Option<Vec<String>>> {
+    let answer = client
+        .graphql_partial::<TeamsData>(TEAMS, serde_json::json!({ "login": login }))
+        .await?;
+    Ok(teams_from(answer.data))
+}
+
+pub fn teams_from(data: TeamsData) -> Option<Vec<String>> {
+    let orgs = data.viewer.organizations;
+    if orgs.total_count > orgs.nodes.len() as u64 {
+        return None;
+    }
+    let mut out = Vec::new();
+    for org in orgs.nodes {
+        let teams = org?.teams;
+        if teams.total_count > teams.nodes.len() as u64 {
+            return None;
+        }
+        for team in teams.nodes {
+            out.push(team?.combined_slug);
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,9 +312,36 @@ mod tests {
         );
         assert!(got.iter().all(|a| !a.older));
         assert_eq!(
-            ngt_core::next::asked_at(&got[2], "williammartin"),
+            ngt_core::next::asked_at(&got[2], "williammartin", None),
             Some(at("2026-10-28T09:14:33Z"))
         );
+    }
+
+    /// NEX-273: a real answer (founder's account, 2026-11-02; the names
+    /// replaced): every team of every organization; a cut list or an
+    /// organization left out is not known.
+    #[test]
+    fn my_teams_are_read_whole_or_not_at_all() {
+        let text = include_str!("../tests/fixtures/my_teams_cut.json");
+        let v: serde_json::Value = serde_json::from_str(text).unwrap();
+        let data: TeamsData = serde_json::from_value(v["data"].clone()).unwrap();
+        assert_eq!(
+            teams_from(data),
+            Some(vec![
+                "org0/team1".into(),
+                "org0/team2".into(),
+                "org0/team3".into()
+            ])
+        );
+        let mut cut = v["data"].clone();
+        cut["viewer"]["organizations"]["totalCount"] = 21.into();
+        assert_eq!(teams_from(serde_json::from_value(cut).unwrap()), None);
+        let mut hidden = v["data"].clone();
+        hidden["viewer"]["organizations"]["nodes"][1] = serde_json::Value::Null;
+        assert_eq!(teams_from(serde_json::from_value(hidden).unwrap()), None);
+        let mut many = v["data"].clone();
+        many["viewer"]["organizations"]["nodes"][0]["teams"]["totalCount"] = 101.into();
+        assert_eq!(teams_from(serde_json::from_value(many).unwrap()), None);
     }
 
     /// More open requests than one page is not a list; an unreadable time

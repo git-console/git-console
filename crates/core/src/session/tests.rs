@@ -177,6 +177,10 @@ struct State {
     /// with none queued, the host returns no PR.
     asks: Mutex<VecDeque<Result<Vec<crate::provider::ReviewAsks>>>>,
     asks_calls: Mutex<Vec<Vec<String>>>,
+    /// Answers for `my_teams` (NEX-273), and the logins each asked for;
+    /// with none queued, the teams are not known.
+    teams: Mutex<VecDeque<Result<Option<Vec<String>>>>>,
+    teams_calls: Mutex<Vec<String>>,
     /// Answers for `prs_by_id` (NEX-92), and the PRs each asked for.
     by_id: Mutex<VecDeque<Result<Vec<PrRecord>>>>,
     by_id_calls: Mutex<Vec<Vec<String>>>,
@@ -744,6 +748,13 @@ impl Provider for Fake {
         self.0.asks_calls.lock().unwrap().push(node_ids.to_vec());
         let next = self.0.asks.lock().unwrap().pop_front();
         next.unwrap_or(Ok(Vec::new()))
+    }
+
+    async fn my_teams(&self, login: &str) -> Result<Option<Vec<String>>> {
+        self.0.request("my_teams").await;
+        self.0.teams_calls.lock().unwrap().push(login.to_owned());
+        let next = self.0.teams.lock().unwrap().pop_front();
+        next.unwrap_or(Ok(None))
     }
 
     async fn prs_by_id(&self, node_ids: &[String]) -> Result<Vec<PrRecord>> {
@@ -9098,13 +9109,35 @@ async fn a_sync_of_my_review_requests_reads_when_they_were_asked() {
         older: false,
     };
     state.asks.lock().unwrap().extend([
-        // The newest first; an answer for a PR not asked is dropped.
-        Ok(vec![asks(30, 111), asks(1, 99)]),
+        // The newest first; an answer for a PR not asked is dropped. #29
+        // asks two teams; I am in one of them (NEX-273).
+        Ok(vec![
+            asks(30, 111),
+            asks(1, 99),
+            ReviewAsks {
+                node_id: "PR_29".into(),
+                open: Some(vec![
+                    Asked::Team("org/a".into()),
+                    Asked::Team("org/b".into()),
+                ]),
+                events: vec![
+                    (Asked::Team("org/a".into()), 50),
+                    (Asked::Team("org/b".into()), 70),
+                ],
+                older: false,
+            },
+        ]),
         Err(Error::Internal("the read failed".into())),
     ]);
+    state
+        .teams
+        .lock()
+        .unwrap()
+        .push_back(Ok(Some(vec!["org/b".into()])));
     sync_section(&fake, &cache, &queue, &keys, clock, 0)
         .await
         .unwrap();
+    assert_eq!(*state.teams_calls.lock().unwrap(), ["me"], "once per read");
     let calls = state.asks_calls.lock().unwrap().clone();
     assert_eq!(calls.iter().map(Vec::len).collect::<Vec<_>>(), [25, 5]);
     assert_eq!(calls[0][0], "PR_30", "most recently updated first");
@@ -9114,7 +9147,8 @@ async fn a_sync_of_my_review_requests_reads_when_they_were_asked() {
         p.details.as_ref().and_then(|d| d.asked_at_ms)
     };
     assert_eq!(asked(30), Some(111));
-    assert_eq!(asked(29), None, "not in the answer");
+    assert_eq!(asked(29), Some(70), "through my team");
+    assert_eq!(asked(28), None, "not in the answer");
     assert_eq!(asked(1), None, "its read failed");
     let error = |cache: &Cache| {
         let (cache, key) = (cache.clone(), queue.key.clone());

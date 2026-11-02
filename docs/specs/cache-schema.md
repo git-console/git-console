@@ -1357,10 +1357,15 @@ only when the stored field of its own direction is 0.
       they made a page of 25 PRs about 1.5 s slower (cli/cli,
       2026-11-01), so they come apart.
     - `asked_at_ms` (`next::asked_at`, for the cache's owner): my newest
-      request event when a request to me is open; else the newest event
-      of the one team request open that the token can see (the search
-      matched me, so I am in it). NULL: several teams, a cut open list,
-      or no event for me among those read. A read older than the stored
+      request event when a request to me is open. Else, with the teams I
+      am in (NEX-273: read once per read of the requests, 1 point; up to
+      20 organizations of 100 teams each), the earliest of the newest
+      events of the open requests to my teams. Without them (a cut list,
+      a hidden organization, a failed read), the newest event of the one
+      team request open that the token can see (the search matched me,
+      so I am in it). NULL: no open request names me or a team of mine,
+      several teams and mine not known, a cut open list, or no event for
+      me among those read. A read older than the stored
       one changes nothing; each chunk is one transaction.
     - A row shows `asked_at_ms` only while `asked_updated_ms` is its
       `updated_at_ms`. A failed read keeps what is stored and logs;

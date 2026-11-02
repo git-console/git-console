@@ -1576,6 +1576,7 @@ pub(super) fn record_asks(
     conn: &mut Connection,
     started: i64,
     login: &str,
+    teams: Option<&[String]>,
     reads: &[(crate::provider::ReviewAsks, i64)],
 ) -> Result<()> {
     let tx = conn
@@ -1589,7 +1590,7 @@ pub(super) fn record_asks(
                AND (coalesce(asked_read_ms, ?4) <= ?4 OR asked_read_ms > ?4 + ?5)",
             params![
                 asks.node_id,
-                crate::next::asked_at(asks, login),
+                crate::next::asked_at(asks, login, teams),
                 updated_ms,
                 started,
                 CLOCK_STEP_MS
