@@ -22,7 +22,7 @@ use super::filter_line::{self, FilterLine};
 use super::status::{
     Fresh, Message, READ_FAILED, SYNC_FAILED, count, feeds_stale_after_ms, partial_empty,
 };
-use super::text::{clean, fit, width, wrap_line};
+use super::text::{clean, fit, right, width, wrap_indented};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -682,12 +682,80 @@ impl ActivityView {
         ]
     }
 
+    /// The widths of an event row's columns for `cols` cells (0: not
+    /// shown); the ref takes what is left.
+    fn widths(cols: usize, repo_w: usize) -> Widths {
+        let repo = if cols >= 60 { repo_w.min(cols / 5) } else { 0 };
+        let time = if cols >= 35 { 10 } else { 0 };
+        let kind = if cols >= 60 {
+            15
+        } else if cols >= 35 {
+            11
+        } else {
+            0
+        };
+        let who = if cols >= 100 { 17 } else { 0 };
+        let shas = if cols >= 160 { 17 } else { 0 };
+        let links = if cols >= 120 {
+            25
+        } else if cols >= 60 {
+            9
+        } else {
+            0
+        };
+        let size = if cols >= 80 {
+            super::feed::SIZE_W + 4
+        } else {
+            0
+        };
+        let fixed = time + kind + who + shas + links + size + if repo > 0 { repo + 2 } else { 0 };
+        Widths {
+            time,
+            repo,
+            kind,
+            git_ref: cols.saturating_sub(fixed),
+            who,
+            shas,
+            links,
+            size,
+        }
+    }
+
+    /// The column heads, faint, over the rows' columns (NEX-259), as
+    /// landed has them.
+    fn heads(w: Widths, t: &crate::theme::Theme) -> Line<'static> {
+        let ell = t.icons.ellipsis;
+        let mut text = String::new();
+        if w.time > 0 {
+            text.push_str(&format!("   {:<7}", "TIME"));
+        }
+        if w.repo > 0 {
+            text.push_str(&format!("{}  ", fit("REPO", w.repo, ell)));
+        }
+        for (head, width) in [
+            ("KIND", w.kind),
+            ("REF", w.git_ref),
+            ("WHO", w.who),
+            ("COMMITS", w.shas),
+            ("PR", w.links),
+        ] {
+            if width > 0 {
+                text.push_str(&format!("{} ", fit(head, width - 1, ell)));
+            }
+        }
+        if w.size > 0 {
+            text.push_str(&format!("    {} ", right("SIZE", super::feed::SIZE_W, ell)));
+        }
+        Line::styled(text.trim_end().to_owned(), t.faint)
+    }
+
+    /// `chosen`: the row has the cursor in its first cell (NEX-259).
     fn event_line(
         r: &FeedRow,
         ctx: &Ctx<'_>,
         tz: &TimeZone,
-        repo_w: usize,
-        cols: usize,
+        w: Widths,
+        chosen: bool,
     ) -> Line<'static> {
         let t = ctx.theme;
         let e = &r.event;
@@ -717,8 +785,9 @@ impl ActivityView {
                 .filter(|o| !o.bytes().all(|b| b == b'0'))
                 .map(|o| o.chars().take(7).collect::<String>())
         };
+        // Git's own notation: `›` would read as the cursor (NEX-259).
         let shas = match (short(&e.before_oid), short(&e.after_oid)) {
-            (Some(b), Some(a)) => format!("{b}{}{a}", t.icons.crumb),
+            (Some(b), Some(a)) => format!("{b}..{a}"),
             (None, Some(a)) => a,
             (Some(b), None) => b,
             (None, None) => String::new(),
@@ -735,43 +804,22 @@ impl ActivityView {
         if let Some(n) = r.commits {
             links.push(count(n, "commit", "commits"));
         }
-        let repo_w = if cols >= 60 { repo_w.min(cols / 5) } else { 0 };
-        let time_w = if cols >= 35 { 10 } else { 0 };
-        let kind_w = if cols >= 60 {
-            15
-        } else if cols >= 35 {
-            11
-        } else {
-            0
-        };
-        let who_w = if cols >= 100 { 17 } else { 0 };
-        let shas_w = if cols >= 160 { 17 } else { 0 };
-        let links_w = if cols >= 120 {
-            25
-        } else if cols >= 60 {
-            9
-        } else {
-            0
-        };
-        let size_w = if cols >= 80 {
-            super::feed::SIZE_W + 4
-        } else {
-            0
-        };
-        let fixed = time_w
-            + kind_w
-            + who_w
-            + shas_w
-            + links_w
-            + size_w
-            + if repo_w > 0 { repo_w + 2 } else { 0 };
-        let ref_w = cols.saturating_sub(fixed);
+        let (repo_w, time_w, kind_w, who_w, shas_w, links_w, size_w, ref_w) = (
+            w.repo, w.time, w.kind, w.who, w.shas, w.links, w.size, w.git_ref,
+        );
         let mut spans = Vec::new();
         if time_w > 0 {
-            spans.push(if r.new {
-                Span::styled(format!(" {} ", t.icons.pending), t.new)
+            // The cursor in the first cell, as in the list; the new mark
+            // after it.
+            spans.push(if chosen {
+                Span::styled(t.icons.cursor, t.accent)
             } else {
-                Span::raw("   ")
+                Span::raw(" ")
+            });
+            spans.push(if r.new {
+                Span::styled(format!("{} ", t.icons.pending), t.new)
+            } else {
+                Span::raw("  ")
             });
             spans.push(Span::styled(format!("{time}  "), t.muted));
         }
@@ -816,13 +864,33 @@ impl ActivityView {
                 fit(&text, links_w - 1, t.icons.ellipsis)
             )));
         }
+        // The PR's size under the SIZE head; `-`: no PR, as in landed.
         if size_w > 0 {
-            spans.push(Span::styled(" PR ", t.muted));
-            spans.extend(super::feed::size(r.pr_size, t));
+            spans.push(Span::raw("    "));
+            match r.pr {
+                None => spans.push(Span::styled(
+                    right("-", super::feed::SIZE_W, t.icons.ellipsis),
+                    t.muted,
+                )),
+                Some(_) => spans.extend(super::feed::size(r.pr_size, t)),
+            }
             spans.push(Span::raw(" "));
         }
         Line::from(spans)
     }
+}
+
+/// The widths of an event row's columns (`ActivityView::widths`).
+#[derive(Debug, Clone, Copy)]
+struct Widths {
+    time: usize,
+    repo: usize,
+    kind: usize,
+    git_ref: usize,
+    who: usize,
+    shas: usize,
+    links: usize,
+    size: usize,
 }
 
 /// The key of the activity view with `filter` (NEX-158): the app hides the
@@ -1103,7 +1171,7 @@ impl Component for ActivityView {
         let foot: Vec<_> = self
             .footer(ctx)
             .iter()
-            .flat_map(|l| wrap_line(l, cols))
+            .flat_map(|l| wrap_indented(l, cols))
             .collect();
         let foot_h = if foot.is_empty() {
             0
@@ -1157,6 +1225,9 @@ impl Component for ActivityView {
                     "   No events yet. ngt reads them for the repos of your sections and of :next."
                 }
                 Some(why) => why,
+                None if self.available(OLDER) => {
+                    "   Nothing happened in this window · m reads older events"
+                }
                 None => "   Nothing happened in this window.",
             };
             frame.render_widget(Line::styled(text, ctx.theme.muted), body);
@@ -1183,6 +1254,12 @@ impl Component for ActivityView {
             .unwrap_or(0)
             .min(28);
         let t = ctx.theme;
+        let w = Self::widths(cols, repo_w);
+        let [heads, body] =
+            Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
+        frame.render_widget(Self::heads(w, t), heads);
+        let height = usize::from(body.height);
+        self.page.set(height.saturating_sub(1).max(1));
         // The page can be smaller than when the cursor last moved: keep
         // the chosen row in view.
         let top = if self.sel >= self.top + height {
@@ -1197,14 +1274,15 @@ impl Component for ActivityView {
             .skip(top)
             .take(height)
             .map(|(at, row)| match row {
+                // A group name: faint, as landed's day heads.
                 Row::Day(d) => {
-                    Line::styled(format!(" {}", Self::day_label(*d, ctx, &self.tz)), t.title)
+                    Line::styled(format!(" {}", Self::day_label(*d, ctx, &self.tz)), t.faint)
                 }
                 Row::Event(i) if at == self.sel => {
                     ctx.select_row(body, at - top);
-                    Self::event_line(&feed.rows[*i], ctx, &self.tz, repo_w, cols).style(t.selected)
+                    Self::event_line(&feed.rows[*i], ctx, &self.tz, w, true).style(t.selected)
                 }
-                Row::Event(i) => Self::event_line(&feed.rows[*i], ctx, &self.tz, repo_w, cols),
+                Row::Event(i) => Self::event_line(&feed.rows[*i], ctx, &self.tz, w, false),
             })
             .collect();
         frame.render_widget(Paragraph::new(lines), body);

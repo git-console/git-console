@@ -279,12 +279,14 @@ pub struct LandedView {
 /// A landed commit's CI, as a glyph and a word (also in the PR view).
 pub(crate) fn ci_label(ci: Ci, t: &Theme) -> (String, Style) {
     let (icon, word, style) = match ci {
-        Ci::Pass => (t.icons.ok, "pass", t.good),
-        Ci::Fail => (t.icons.bad, "fail", t.alert),
+        // One set of CI words in every view (founder, 2026-11-02); the
+        // `ci:` filter keeps its values (`ci:pass`), which are grammar.
+        Ci::Pass => (t.icons.ok, "passing", t.good),
+        Ci::Fail => (t.icons.bad, "failing", t.alert),
         Ci::Running => (t.icons.pending, "running", t.pending),
         Ci::Cancelled => (t.icons.none, "cancelled", t.muted),
         Ci::NoRuns => (t.icons.none, "no runs", t.muted),
-        Ci::Unknown => (t.icons.unknown, "unknown", t.muted),
+        Ci::Unknown => (t.icons.unknown, "not known", t.muted),
     };
     (format!("{icon} {word}"), style)
 }

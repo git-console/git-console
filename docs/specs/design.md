@@ -271,6 +271,16 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   THE MEDIAN from 110 columns, WHEN, EVENT when it fits) and Enter for
   the job log (`l` too). A header line that wraps goes on under its
   own indent.
+- Activity, search and overlap (NEX-259, part 2) take the list's look
+  too: the `›` cursor in the accent on the chosen row (activity's new
+  mark comes after it); activity's faint column heads (TIME, REPO,
+  KIND, REF, WHO, COMMITS, PR, SIZE) and faint day heads, as landed;
+  SIZE says `-` for an event with no PR and `?` for a size not known;
+  `9999999..aaaaaaa` between commits (git's notation; `›` reads as the
+  cursor). Overlap's NOT KNOWN head is faint capitals with its count;
+  a failed read while the map stays is in warn. Landed says passing,
+  failing and not known; its `ci:` filter keeps its values
+  (`ci:pass`), which are grammar.
 - `:next` (NEX-261, part 1, from round 3 mockup 2): the rows in lanes
   by what they ask of you, in this order: WAITING ON YOU (a review asked
   of you, or asked again), YOURS · FAILING (changes requested, CI

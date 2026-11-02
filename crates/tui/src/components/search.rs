@@ -328,9 +328,9 @@ impl SearchView {
         };
         let pr_ref = pr.pr_ref.to_string();
         let age = format!("read {}", ago(ctx.now_ms, pr.fetched_at_ms));
-        let fixed = 1 + width(&pr_ref) + 2 + 2 + 6 + 2 + width(&age) + 1;
+        let fixed = 2 + width(&pr_ref) + 2 + 2 + 6 + 2 + width(&age) + 1;
         Line::from(vec![
-            Span::raw(" "),
+            Span::raw("  "),
             Span::styled(pr_ref, t.title),
             Span::raw("  "),
             Span::raw(fit(&pr.title, cols.saturating_sub(fixed), t.icons.ellipsis)),
@@ -345,9 +345,9 @@ impl SearchView {
         let at = format!("{} {}", c.repo, c.oid.chars().take(7).collect::<String>());
         let age = format!("landed {}", ago(ctx.now_ms, c.landed_at_ms));
         let pr = c.pr.map_or("no PR".to_owned(), |n| format!("#{n}"));
-        let fixed = 1 + width(&at) + 2 + 2 + width(&pr) + 2 + width(&age) + 1;
+        let fixed = 2 + width(&at) + 2 + 2 + width(&pr) + 2 + width(&age) + 1;
         Line::from(vec![
-            Span::raw(" "),
+            Span::raw("  "),
             Span::styled(at, t.title),
             Span::raw("  "),
             Span::raw(fit(
@@ -597,9 +597,13 @@ impl Component for SearchView {
         let lines: Vec<Line> = (top..len.min(top + fits))
             .filter_map(|i| self.item(i).map(|item| (i, item)))
             .flat_map(|(i, item)| {
-                let [line, snippet] = Self::lines(&item, cols, ctx);
+                let [mut line, snippet] = Self::lines(&item, cols, ctx);
                 let line = if i == self.sel {
                     ctx.select_row(body, (i - top) * HIT_LINES);
+                    // The cursor in the first cell, as in the list (NEX-259).
+                    if let Some(lead) = line.spans.first_mut() {
+                        *lead = Span::styled(format!("{} ", t.icons.cursor), t.accent);
+                    }
                     line.style(t.selected)
                 } else {
                     line

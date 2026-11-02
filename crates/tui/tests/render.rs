@@ -1125,10 +1125,12 @@ mod merged_pr {
         ];
         assert_eq!(
             line(&screen(merged(three, None))),
-            "Landed into trunk 3h ago as ccccccc and 2 more · CI ✗ fail (Lint) · release unreleased"
+            "Landed into trunk 3h ago as ccccccc and 2 more · CI ✗ failing (Lint) · release unreleased"
         );
         let unknown = vec![landed('a', Ci::Unknown, Release::Unknown)];
-        assert!(line(&screen(merged(unknown, None))).ends_with("CI ? unknown · release ? release"));
+        assert!(
+            line(&screen(merged(unknown, None))).ends_with("CI ? not known · release ? release")
+        );
         assert_eq!(
             line(&screen(merged(vec![], Some(Some("d".repeat(40)))))),
             "Landed merged as ddddddd · not in :landed, which holds 30 days of your repos"
@@ -6282,10 +6284,7 @@ mod activity_view {
             let screen = h.screen(width, 24);
             let row = screen.lines().find(|line| line.contains("merged")).unwrap();
             assert!(
-                row.contains("#14437")
-                    && row.contains("PR")
-                    && row.contains("+120")
-                    && row.contains("−30"),
+                row.contains("#14437") && row.contains("+120") && row.contains("−30"),
                 "{width}: {screen}"
             );
             assert!(screen.contains("3 commits"), "{screen}");
@@ -6674,7 +6673,8 @@ mod activity_view {
         // New rows carry a mark, wherever their time: event 3 was timed
         // before my look but stored after it (NEX-60).
         // Screen lines come quoted from the test backend.
-        let marked = |needle: &str| lines[at(needle)].starts_with("\" ◉ ");
+        // The chosen row has the cursor in its first cell (NEX-259).
+        let marked = |needle: &str| lines[at(needle)].chars().nth(2) == Some('◉');
         assert!(
             marked("trunk") && marked("fix-race") && marked("night"),
             "{screen}"
@@ -7452,12 +7452,12 @@ mod landed_view {
                 .unwrap_or_else(|| panic!("no {needle:?} in\n{screen}"))
         };
         assert!(line("Fix the lock").contains("#14437"));
-        assert!(line("Fix the lock").contains("✓ pass"));
-        assert!(line("TLS crate").contains("✗ fail"));
+        assert!(line("Fix the lock").contains("✓ passing"));
+        assert!(line("TLS crate").contains("✗ failing"));
 
         assert!(line("Hotfix").contains("no PR"));
         assert!(line("Prepare the hotfix").contains("? PR"));
-        assert!(line("Prepare the hotfix").contains("? unknown"));
+        assert!(line("Prepare the hotfix").contains("? not known"));
         assert!(line("deploy script").contains("no runs"));
         assert!(line("deploy script").contains("force push"));
         // NEX-65: the first release, or why there is none.
@@ -10329,6 +10329,17 @@ mod search_view {
         assert_eq!(searches(&mut h), [(1, "token refresh".to_owned())]);
         answered(&mut h, 1, found());
         h
+    }
+
+    /// NEX-259: the results in colour: the cursor in the accent, the
+    /// typed words marked.
+    #[test]
+    fn search_painted() {
+        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        search_for(&mut h, "token refresh");
+        assert_eq!(searches(&mut h), [(1, "token refresh".to_owned())]);
+        answered(&mut h, 1, found());
+        insta::assert_snapshot!(super::diff_view::painted(&h, 100, 18));
     }
 
     /// NEX-257 audit: Enter opens the hit; back in search, `j` moves
@@ -13737,6 +13748,16 @@ mod change_areas {
         insta::assert_snapshot!(shown(IconSet::Unicode).screen(80, 24));
     }
 
+    /// NEX-259: the map in colour: the cursor in the accent, the NOT
+    /// KNOWN head faint, a failed read in warn while the rows stay.
+    #[test]
+    fn overlap_painted() {
+        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        h.press(KeyCode::Char('O'));
+        h.app.update(&Update::Overlap(std::sync::Arc::new(map())));
+        insta::assert_snapshot!(super::diff_view::painted(&h, 100, 22));
+    }
+
     #[test]
     fn overlap_200x50() {
         insta::assert_snapshot!(shown(IconSet::Unicode).screen(200, 50));
@@ -13771,7 +13792,7 @@ mod change_areas {
         })));
         let screen = h.screen(100, 12);
         assert!(screen.contains("No two open PRs whose files are known change the same file"));
-        assert!(screen.contains("Not known (2)"), "{screen}");
+        assert!(screen.contains("NOT KNOWN  2"), "{screen}");
     }
 
     /// Enter opens the chosen PR, a member or one not known; `j` moves

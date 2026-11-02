@@ -1,0 +1,32 @@
+---
+source: crates/tui/tests/render.rs
+expression: "super::diff_view::painted(&h, 100, 22)"
+---
+ ngt · overlap                                                                    ✗ failed · 2m ago
+ccccc............................................................................rrrrrrrrrrrrrrrrrr
+ Overlap in 2 repos · 2 groups · 4 of 9 open PRs overlap, 2 not known
+ ! the last file read failed: github.com is rate limited; try again in 5 minutes
+yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+
+ org/api-gateway onto main · 3 PRs change the same 4 files
+ › ↯ #11  Fix token refresh race                                          mkoenig           11m ago
+cccr
+     #12  Move the session store to redis                                 mkoenig           12m ago
+   ? #13  Log session renewals                                            mkoenig           13m ago
+     src/session/middleware.rs, src/session/refresh.rs, src/session/store.rs and 1 more
+
+ org/api-gateway onto main · 2 PRs change the same file
+     #12  Move the session store to redis                                 mkoenig           12m ago
+   ? #14  [draft] Bump the HTTP client                                    mkoenig           14m ago
+     Cargo.lock
+
+ NOT KNOWN  2 · files not read, or more than 100 · they may overlap
+..........yyy
+   ? #15  Rename the crate                      · 100 of 412 files read  mkoenig           15m ago
+...............................................yyyyyyyyyyyyyyyyyyyyyyyy
+   ? #16  Add a health check                             · not read yet  mkoenig           16m ago
+........................................................yyyyyyyyyyyyyyy
+
+
+
+ j/k move · enter open · : command · r read · A activity · esc back · q quit · ? all keys

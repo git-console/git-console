@@ -407,6 +407,10 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- Activity, search and overlap show the cursor on the chosen row (NEX-259).
+  Activity has column heads like landed, says `-` for an event
+  with no PR, and writes commit ranges as `before..after`. Landed says
+  passing, failing and not known.
 - Every view says passing, failing and running for CI, and "not
   known" when ngt cannot tell (NEX-259). The CI view and the CI board
   show the cursor, faint heads and, in the CI view, column heads; Enter

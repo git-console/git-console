@@ -19,7 +19,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::status::{Fresh, count as plural};
-use super::text::{clean, fit, fit_middle, width, wrap_line};
+use super::text::{clean, fit, fit_middle, width, wrap_indented};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -237,16 +237,18 @@ impl OverlapView {
             Span::styled(format!(" Overlap in {scope} · "), t.title),
             Span::raw(counts),
         ])];
+        // The rows stay: warn, as the list's banner (design.md); only a
+        // map that cannot be read at all is in alert.
         for p in &map.problems {
             out.push(Line::styled(
-                format!(" {} the last file read failed: {}", t.icons.bad, clean(p)),
-                t.alert,
+                format!(" {} the last file read failed: {}", t.icons.error, clean(p)),
+                t.warn,
             ));
         }
         if let Some(e) = &self.error {
             out.push(Line::styled(
-                format!(" {} {}", t.icons.bad, clean(e)),
-                t.alert,
+                format!(" {} {} · showing what was read", t.icons.error, clean(e)),
+                t.warn,
             ));
         }
         out
@@ -358,14 +360,18 @@ impl OverlapView {
                 },
                 t.muted,
             ),
-            Row::NotKnownHead => Line::styled(
-                format!(
-                    " Not known ({}): files not read, or more than {} · they may overlap",
-                    map.not_known.len(),
-                    ngt_core::files::FIRST_PAGE
+            // A group head in faint capitals, its count and why after it.
+            Row::NotKnownHead => Line::from(vec![
+                Span::styled(" NOT KNOWN", t.faint),
+                Span::styled(format!("  {}", map.not_known.len()), t.warn),
+                Span::styled(
+                    format!(
+                        " · files not read, or more than {} · they may overlap",
+                        ngt_core::files::FIRST_PAGE
+                    ),
+                    t.muted,
                 ),
-                t.warn,
-            ),
+            ]),
             Row::NotKnown(i) => {
                 let n = &map.not_known[i];
                 let note = match n.why {
@@ -488,7 +494,7 @@ impl Component for OverlapView {
         let head: Vec<Line<'static>> = self
             .header(ctx)
             .iter()
-            .flat_map(|l| wrap_line(l, cols))
+            .flat_map(|l| wrap_indented(l, cols))
             .collect();
         let head_h = u16::try_from(head.len() + 1).unwrap_or(u16::MAX);
         let [top, body] =
@@ -523,8 +529,12 @@ impl Component for OverlapView {
         let end = (top_row + height).min(self.rows.len());
         let lines: Vec<Line<'static>> = (top_row..end)
             .map(|i| {
-                let line = self.line(self.rows[i], cols, ctx);
+                let mut line = self.line(self.rows[i], cols, ctx);
                 if Some(i) == chosen {
+                    // The cursor in the accent, as in the list (NEX-259).
+                    if let Some(lead) = line.spans.first_mut().filter(|s| s.content == "   ") {
+                        *lead = Span::styled(format!(" {} ", t.icons.cursor), t.accent);
+                    }
                     line.style(t.selected)
                 } else {
                     line
