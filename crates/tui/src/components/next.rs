@@ -492,6 +492,16 @@ impl NextView {
         let Some(old) = &self.shown else {
             return;
         };
+        // Before every search had a whole sync, a read is part of the
+        // first load: it marks nothing (NEX-278, H2).
+        let synced = old
+            .queue
+            .sources
+            .iter()
+            .all(|(_, s)| s.as_ref().is_some_and(|s| s.last_synced_at_ms.is_some()));
+        if !synced {
+            return;
+        }
         let changed = ngt_core::changes::of(
             old.queue.rows.iter().map(|r| &r.pr),
             shown.queue.rows.iter().map(|r| &r.pr),

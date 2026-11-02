@@ -10823,8 +10823,6 @@ mod ci_board {
         h
     }
 
-    /// NEX-231 (colour, `painted`): running and waiting CI and the merge
-    /// queue are pending (cyan), a retry is notable (magenta), never
     /// NEX-259 (founder, 2026-11-02): a new read marks what changed, as
     /// the list does: a branch newly red, and a PR new to a merge queue;
     /// a first read marks nothing; the chosen item's mark goes.
@@ -10853,6 +10851,41 @@ mod ci_board {
         assert!(rows.iter().any(|r| r.contains(&red.tip.repo)), "{rows:?}");
     }
 
+    /// NEX-278 (H2): a read before its source had a whole sync is part
+    /// of the first load. A merge queue waits for the author search,
+    /// branches for every repo's landed sync: a repo read for the first
+    /// time is not newly red. Each source marks on its own.
+    #[test]
+    fn a_first_sync_marks_nothing() {
+        let marked = |h: &Harness| -> Vec<String> {
+            h.screen(120, 60)
+                .lines()
+                .filter(|l| l.starts_with("\"✦"))
+                .map(str::to_owned)
+                .collect()
+        };
+        let mut h = asked(IconSet::Unicode);
+        let mut first = board();
+        first.mine_sync = None;
+        first.landed_synced_at_ms = None;
+        first.red.clear();
+        first.queue.clear();
+        h.app
+            .update(&Update::CiBoard(std::sync::Arc::new(first.clone())));
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(board())));
+        assert!(marked(&h).is_empty(), "{:?}", marked(&h));
+        // Branches synced, the author search not: a newly red branch marks.
+        let mut h = asked(IconSet::Unicode);
+        first.landed_synced_at_ms = Some(NOW - 2 * MIN);
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(first)));
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(board())));
+        let rows = marked(&h);
+        assert_eq!(rows.len(), 2, "the two red branches only: {rows:?}");
+        assert!(rows.iter().all(|r| r.contains("org/")), "{rows:?}");
+    }
+
+    /// NEX-231 (colour, `painted`): running and waiting CI and the merge
+    /// queue are pending (cyan), a retry is notable (magenta), never
     /// yellow.
     #[test]
     fn ci_board_in_colour() {
@@ -11872,6 +11905,30 @@ mod next_view {
                 .trim_end()
                 .ends_with(" 23h"),
             "a re-review keeps its age"
+        );
+    }
+
+    /// NEX-278 (H2): reads before every search had a whole sync are the
+    /// first load, however many come: nothing is marked.
+    #[test]
+    fn a_first_sync_marks_nothing() {
+        let mut h = opened(IconSet::Unicode);
+        let mut empty = shown();
+        empty.queue.rows.clear();
+        for (_, s) in &mut empty.queue.sources {
+            *s = None;
+        }
+        answered(&mut h, empty, true, None);
+        let mut half = shown();
+        for (_, s) in &mut half.queue.sources {
+            *s = None;
+        }
+        answered(&mut h, half, true, None);
+        answered(&mut h, shown(), false, None);
+        let screen = h.screen(120, 24);
+        assert!(
+            !screen.lines().any(|l| l.starts_with("\" ✦")),
+            "nothing marked\n{screen}"
         );
     }
 
@@ -19655,6 +19712,45 @@ mod change_marks {
 
     fn draw(h: &Harness) -> Buffer {
         h.drawn(120, 24).buffer().clone()
+    }
+
+    /// NEX-278 (H2): the pages of a section's first sync are one first
+    /// load: no marks, no chip, and every row in the list's order, not
+    /// the order the pages came in. Later reads mark what changed.
+    #[test]
+    fn a_first_sync_in_pages_marks_nothing() {
+        let done = normal();
+        let numbers: Vec<u64> = done.prs.iter().map(|p| p.id.number).collect();
+        let order = |buf: &Buffer| -> Vec<u16> {
+            numbers.iter().map(|n| row(buf, &format!("#{n}"))).collect()
+        };
+        let own = order(&draw(&Harness::themed(toned()).with(done.clone())));
+        let mut page = done.clone();
+        // A failed first attempt: a status, but no whole sync yet.
+        page.sync = Some(SyncStatus {
+            last_synced_at_ms: None,
+            ..synced(MIN, Some("timed out"))
+        });
+        // The first page holds the newest PRs; the rest come after.
+        page.prs.retain(|p| matches!(p.id.number, 9921 | 311));
+        let mut h = Harness::themed(toned()).with(page.clone());
+        draw(&h);
+        let mut more = done.clone();
+        more.sync = None;
+        h.app.update(&Update::Section(more));
+        draw(&h);
+        h.app.update(&Update::Section(done));
+        let buf = draw(&h);
+        let title: String = (0..120).map(|x| buf[(x, 1)].symbol()).collect();
+        assert!(!title.contains("✦"), "no chip: {title}");
+        for y in 0..buf.area.height {
+            assert_ne!(buf[(0, y)].symbol(), "✦", "row {y} marked");
+        }
+        assert_eq!(order(&buf), own, "the list's own order");
+        // A read after the first whole sync marks what changed.
+        h.app.update(&Update::Section(synced_again()));
+        let buf = draw(&h);
+        assert_eq!(buf[(0, row(&buf, "#4807"))].symbol(), "✦");
     }
 
     #[test]

@@ -709,9 +709,18 @@ impl PrListView {
             _ => self.picks.get(&view.key).cloned(),
         };
         // What changed since the last read of this section (NEX-255):
-        // nothing on a first load or another section.
+        // nothing on a first load or another section. The pages of a
+        // section's first sync are one first load: a read changes rows
+        // only once the section had a whole sync (NEX-278, H2: else each
+        // page marked the next as changes and held the order).
         let changed = match &self.view {
-            Some(old) if old.key == view.key => {
+            Some(old)
+                if old.key == view.key
+                    && old
+                        .sync
+                        .as_ref()
+                        .is_some_and(|s| s.last_synced_at_ms.is_some()) =>
+            {
                 ngt_core::changes::of(&old.prs, &view.prs, self.now_ms.get())
             }
             _ => Vec::new(),

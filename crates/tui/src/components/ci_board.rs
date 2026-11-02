@@ -253,28 +253,42 @@ impl CiBoardView {
         let Some(old) = &self.board else {
             return;
         };
-        let mut changed: Vec<(Kept, Change)> = ngt_core::changes::of(
-            old.mine.iter().map(|r| &r.pr),
-            board.mine.iter().map(|r| &r.pr),
-            self.now_ms.get(),
-        )
-        .into_iter()
-        .map(|(id, c)| (Kept::Pr(id, false), c))
-        .collect();
-        changed.extend(
-            board
-                .queue
-                .iter()
-                .filter(|q| !old.queue.iter().any(|o| o.pr.id == q.pr.id))
-                .map(|q| (Kept::Pr(q.pr.id.clone(), true), Change::Update)),
-        );
-        changed.extend(
-            board
-                .red
-                .iter()
-                .filter(|r| !old.red.iter().any(|o| o.tip.repo == r.tip.repo))
-                .map(|r| (Kept::Branch(r.tip.repo.clone()), Change::Escalation)),
-        );
+        // A read before its source had a whole sync is part of the first
+        // load and marks nothing (NEX-278, H2): my PRs and the merge queue
+        // wait for the author search, branches for every repo's landed
+        // sync (until then a red repo may just be read for the first time).
+        let mut changed: Vec<(Kept, Change)> = Vec::new();
+        if old
+            .mine_sync
+            .as_ref()
+            .is_some_and(|s| s.last_synced_at_ms.is_some())
+        {
+            changed.extend(
+                ngt_core::changes::of(
+                    old.mine.iter().map(|r| &r.pr),
+                    board.mine.iter().map(|r| &r.pr),
+                    self.now_ms.get(),
+                )
+                .into_iter()
+                .map(|(id, c)| (Kept::Pr(id, false), c)),
+            );
+            changed.extend(
+                board
+                    .queue
+                    .iter()
+                    .filter(|q| !old.queue.iter().any(|o| o.pr.id == q.pr.id))
+                    .map(|q| (Kept::Pr(q.pr.id.clone(), true), Change::Update)),
+            );
+        }
+        if old.landed_synced_at_ms.is_some() {
+            changed.extend(
+                board
+                    .red
+                    .iter()
+                    .filter(|r| !old.red.iter().any(|o| o.tip.repo == r.tip.repo))
+                    .map(|r| (Kept::Branch(r.tip.repo.clone()), Change::Escalation)),
+            );
+        }
         let listed: std::collections::HashSet<Kept> = board
             .mine
             .iter()

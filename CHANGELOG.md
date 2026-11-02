@@ -1170,6 +1170,11 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Fixed
+- A first sync no longer marks every row as updated or shuffles the
+  list (NEX-278). Its pages, and the reads of `:next` and the CI board
+  before their searches synced once, are one first load: no marks, and
+  the list keeps its own order. The CI board no longer marks a repo as
+  newly red when it reads that repo for the first time.
 - The diff's wrap choice (`w`) now holds for the next diff you open,
   not only after a restart (review of #368, NEX-258).
 - A diff with a very long line opens about 9 ms sooner: its hunks'

@@ -590,6 +590,12 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   new to the list go first; the list's own order returns at a sync
   once every mark is seen, or at the user's own sort, filter, drafts
   switch or section.
+- A first load lasts until the view's first whole sync (NEX-278): the
+  pages of a section's first sync, and `:next` before each of its
+  searches synced once, mark nothing and keep the list's own order. The
+  board marks its PRs and merge queue once the author search synced,
+  and its branches once every repo had a landed sync: a repo read for
+  the first time is not newly red.
 - Effects run only with 24-bit colour and the terminal's own colours
   (OSC 10 and 11). Without them only the marks show: a tint needs both
   colours as RGB and is never guessed.
