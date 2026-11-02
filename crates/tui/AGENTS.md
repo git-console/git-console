@@ -58,7 +58,9 @@ actionable.
   first: a write dialog, the help, the bar, then the view (NEX-138).
 - Popups that filter a list (help, file picker) use `popup::Filter`;
   a list with a chosen row uses `popup::Choice` (NEX-135). A new popup
-  uses them too, so keys, paste, clamp and scroll stay the same.
+  uses them too, so keys, paste, clamp and scroll stay the same. Move
+  with `Choice::key` only (NEX-278), and put `("g/G", "ends")` after
+  `j/k` in its border keys.
 - The diff view scrolls the rows on screen (`Shown`, NEX-205): the
   layout's rows with thread rows, unfolded thread text, wrapped pieces
   and split pairs (NEX-177) between them. `top` (a `Cell`) is a place in

@@ -757,8 +757,7 @@ impl XrayView {
             self.picks.keep(scope, head, i);
         }
         match key.code {
-            KeyCode::Down | KeyCode::Char('j') if !ctrl => p.choice.down(p.choices.len()),
-            KeyCode::Up | KeyCode::Char('k') if !ctrl => p.choice.up(),
+            _ if p.choice.key(&key, p.choices.len()) => {}
             KeyCode::Enter => {
                 let Some(&other) = p.choices.get(p.choice.get()) else {
                     return Action::Consumed;
@@ -853,7 +852,12 @@ impl XrayView {
         frame.render_widget(
             Paragraph::new(lines).block(t.popup(
                 &title,
-                &[("j/k", "move"), ("enter", "compare"), ("esc/q", "close")],
+                &[
+                    ("j/k", "move"),
+                    ("g/G", "ends"),
+                    ("enter", "compare"),
+                    ("esc/q", "close"),
+                ],
             )),
             rect,
         );

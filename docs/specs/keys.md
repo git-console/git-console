@@ -25,6 +25,10 @@ same change as a key.
   A menu that writes or copies opens on its first row instead, and the
   `a` menu keeps a choice per thread. Typed filter text does not come
   back. `s` opens on the order on screen (NEX-246).
+- Every picker and menu moves by the same keys (NEX-278): `j` `k` and
+  the arrows a row, `g` `G` and Home End to the first and last row,
+  PgUp PgDn ten rows. A popup with a filter line keeps letters, Home
+  and End for its text; the arrows and PgUp PgDn move there.
 - `r` has one word per meaning (NEX-231):
   - "sync": `r` reads from GitHub.
   - "read again": `r` reads the cache only. No request goes to GitHub.
@@ -155,8 +159,8 @@ each one.
 | Enter | PR | the diff at the chosen thread's line; with no thread, the diff (NEX-271) |
 | Enter | `:next`, on a `≃` line | list the open PRs that close the same issue; Enter there opens one (NEX-261) |
 
-The x-ray's `c` picker takes `j` `k` to move, Enter to compare and
-`esc` or `q` to close (NEX-233).
+The x-ray's `c` picker takes the popup keys to move, Enter to compare
+and `esc` or `q` to close (NEX-233).
 
 In "Versions compared", Enter on a file opens its line diff between the
 two versions (NEX-233); after a rebase, the PR's own change at each
@@ -167,7 +171,7 @@ A patch of patches has no lines around its hunks to show (`e`, `E` are
 not offered).
 
 In the diff, `v` and `c` work as in the PR view. The `a` menu takes
-`j` `k` to move, Enter to choose and `esc` or `q` to close. It offers
+the popup keys to move, Enter to choose and `esc` or `q` to close. It offers
 resolve or unresolve only when GitHub lets you (NEX-231).
 
 The x-ray's `r` reads from GitHub, but its label still says "read

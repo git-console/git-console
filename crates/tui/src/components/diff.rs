@@ -358,7 +358,12 @@ const STEP: usize = 28;
 /// The `a` menu's title: its keys (NEX-231).
 const MENU_TITLE: &str = "thread";
 /// The keys on its bottom border (NEX-259).
-const MENU_KEYS: &[(&str, &str)] = &[("j/k", "move"), ("enter", "pick"), ("esc/q", "close")];
+const MENU_KEYS: &[(&str, &str)] = &[
+    ("j/k", "move"),
+    ("g/G", "ends"),
+    ("enter", "pick"),
+    ("esc/q", "close"),
+];
 
 /// Lines `e` shows around a hunk (NEX-206), as GitHub's expand arrows.
 const MORE_LINES: u32 = 20;
@@ -2037,8 +2042,7 @@ impl DiffView {
             self.menu_memory.keep(menu.thread.clone(), menu.items[i], i);
         }
         match key.code {
-            KeyCode::Down | KeyCode::Char('j') if !ctrl => menu.choice.down(n),
-            KeyCode::Up | KeyCode::Char('k') if !ctrl => menu.choice.up(),
+            _ if menu.choice.key(&key, n) => {}
             KeyCode::Enter => {
                 return match menu.choice.of(n) {
                     Some(i) => match self.prepare(menu.items[i], Some(menu.thread)) {

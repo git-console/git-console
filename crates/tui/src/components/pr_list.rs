@@ -263,7 +263,12 @@ enum Popup {
 /// The sort popup's title: its keys.
 const SORT_TITLE: &str = "sort";
 /// The keys on its bottom border (NEX-259).
-const SORT_KEYS: &[(&str, &str)] = &[("j/k", "move"), ("enter", "sort"), ("esc/q", "close")];
+const SORT_KEYS: &[(&str, &str)] = &[
+    ("j/k", "move"),
+    ("g/G", "ends"),
+    ("enter", "sort"),
+    ("esc/q", "close"),
+];
 
 /// At most this many rows changed by one sync get a tint (doc 39 §10).
 const TINTS_AT_MOST: usize = 8;
@@ -534,8 +539,7 @@ impl PrListView {
                 let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
                 let n = By::ALL.len() + 1;
                 match key.code {
-                    KeyCode::Down | KeyCode::Char('j') if !ctrl => choice.down(n),
-                    KeyCode::Up | KeyCode::Char('k') if !ctrl => choice.up(),
+                    _ if choice.key(&key, n) => {}
                     KeyCode::Enter => {
                         let order = match By::ALL.get(choice.get()) {
                             Some(by) => Order {

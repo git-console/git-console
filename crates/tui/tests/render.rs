@@ -2371,7 +2371,10 @@ fn s_sorts_the_section_and_saves_it_per_section() {
     h.press(KeyCode::Char('s'));
     let screen = h.screen(200, 20);
     assert!(screen.contains("sort"), "{screen}");
-    assert!(screen.contains("j/k move · enter sort"), "{screen}");
+    assert!(
+        screen.contains("j/k move · g/G ends · enter sort"),
+        "{screen}"
+    );
     assert!(screen.contains("failing first"), "{screen}");
     for _ in 0..3 {
         h.press(KeyCode::Char('j'));
@@ -9510,8 +9513,9 @@ fn the_header_offers_no_letter_key_while_typing() {
 
 /// NEX-73: the overlays take keys outside the key tables. Each key that
 /// changes the screen must be named in the overlay's title or last row.
-/// Exempt: text typed into a filter, the arrow keys (they move as j/k do)
-/// and ctrl-c (a key of every view, in the help).
+/// Exempt: text typed into a filter, the arrow keys (they move as j/k do),
+/// Home End PgUp PgDn (to the ends as g/G, and a page: every list moves
+/// so, NEX-278) and ctrl-c (a key of every view, in the help).
 #[test]
 fn every_key_an_overlay_takes_is_in_its_hints() {
     use ngt_core::review::Reviewer;
@@ -9768,6 +9772,15 @@ fn every_key_an_overlay_takes_is_in_its_hints() {
             .collect();
         for (code, label) in keys.clone() {
             if *takes_text && (matches!(code, KeyCode::Char(_)) || editing.contains(&code)) {
+                continue;
+            }
+            let moves = [
+                KeyCode::Home,
+                KeyCode::End,
+                KeyCode::PageUp,
+                KeyCode::PageDown,
+            ];
+            if moves.contains(&code) {
                 continue;
             }
             let mut h = open();
@@ -16916,6 +16929,31 @@ mod xray_view {
                 budget_reached: false,
             });
             h
+        }
+
+        /// NEX-278 (M2): the picker moves as every popup does: `g` and
+        /// Home to the first version, `G` and End to the last.
+        #[test]
+        fn the_picker_moves_to_its_ends() {
+            let compared = |keys: &[KeyCode]| {
+                let mut h = picker(IconSet::Unicode);
+                for k in keys {
+                    h.press(*k);
+                }
+                let _ = commands_of(&mut h);
+                h.press(KeyCode::Enter);
+                commands_of(&mut h)
+                    .into_iter()
+                    .find(|c| matches!(c, Command::Compare { .. }))
+                    .expect("a compare")
+            };
+            let last = compared(&[]);
+            let first = compared(&[KeyCode::Char('g')]);
+            assert_ne!(first, last);
+            assert_eq!(compared(&[KeyCode::Home]), first);
+            assert_eq!(compared(&[KeyCode::Char('g'), KeyCode::Char('G')]), last);
+            assert_eq!(compared(&[KeyCode::Char('g'), KeyCode::End]), last);
+            assert_eq!(compared(&[KeyCode::PageUp]), first);
         }
 
         #[test]

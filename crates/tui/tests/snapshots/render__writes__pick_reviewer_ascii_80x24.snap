@@ -15,7 +15,7 @@ expression: "{\n    let mut a = Harness::new(IconSet::Ascii).with(normal());\n  
 " CI + request a review from -----------------------------------------------+    "
 " Upd|>lena (reviewed)                                                      |    "
 " Lif| jdoe (reviewed)                                                      |    "
-"    + j/k move · enter pick · esc/q cancel --------------------------------+ 2m "
+"    + j/k move · g/G ends · enter pick · esc/q cancel ---------------------+ 2m "
 " ------------------------------------------------------------------------------ "
 " DESCRIPTION                                                                    "
 " Adds a mutex around the refresh.                                               "

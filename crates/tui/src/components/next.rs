@@ -532,8 +532,7 @@ impl NextView {
         };
         let rows = p.issue.prs.len();
         match key.code {
-            KeyCode::Down | KeyCode::Char('j') if !ctrl => p.choice.down(rows),
-            KeyCode::Up | KeyCode::Char('k') if !ctrl => p.choice.up(),
+            _ if p.choice.key(&key, rows) => {}
             KeyCode::Enter | KeyCode::Esc | KeyCode::Char('q') if !ctrl => {
                 let p = self.popup.take().expect("open");
                 let Some(i) = p.choice.of(rows) else {
@@ -1109,7 +1108,12 @@ impl NextView {
         frame.render_widget(
             Paragraph::new(lines).block(t.popup(
                 &title,
-                &[("j/k", "move"), ("enter", "open"), ("esc/q", "close")],
+                &[
+                    ("j/k", "move"),
+                    ("g/G", "ends"),
+                    ("enter", "open"),
+                    ("esc/q", "close"),
+                ],
             )),
             rect,
         );

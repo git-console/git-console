@@ -452,6 +452,10 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- Every picker and menu moves by the same keys (NEX-278): `g` `G` and
+  Home End go to the first and last row, PgUp PgDn move ten rows, as
+  `j` `k` and the arrows move one. Popups with a filter line page with
+  PgUp PgDn. Each popup's border names `g/G ends`.
 - `q` does what Esc does in every view above the list (back, or first
   clear a filter), and quits only at the list (NEX-278). Ctrl-C still quits from any view, and
   `:quit` quits.

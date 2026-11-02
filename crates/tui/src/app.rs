@@ -284,7 +284,12 @@ const VIEW_KINDS_KEPT: usize = 32;
 /// The copy menu's title: its keys (NEX-73).
 const COPY_TITLE: &str = "copy";
 /// The keys on its bottom border (NEX-259).
-const COPY_KEYS: &[(&str, &str)] = &[("j/k", "move"), ("enter", "copy"), ("esc/q", "close")];
+const COPY_KEYS: &[(&str, &str)] = &[
+    ("j/k", "move"),
+    ("g/G", "ends"),
+    ("enter", "copy"),
+    ("esc/q", "close"),
+];
 
 /// `:theme` (NEX-256): the themes, previewed while the cursor moves.
 struct ThemePicker {
@@ -296,7 +301,12 @@ struct ThemePicker {
 /// The theme picker's title: its keys.
 const THEME_TITLE: &str = "theme";
 /// The keys on its bottom border (NEX-259).
-const THEME_KEYS: &[(&str, &str)] = &[("j/k", "preview"), ("enter", "keep"), ("esc/q", "restore")];
+const THEME_KEYS: &[(&str, &str)] = &[
+    ("j/k", "preview"),
+    ("g/G", "ends"),
+    ("enter", "keep"),
+    ("esc/q", "restore"),
+];
 
 /// One row of the help: an entry of the top view's table or the global one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1078,14 +1088,7 @@ impl App {
                         .keep(w.target.pr.clone(), r.id.clone(), i);
                 }
                 match key.code {
-                    KeyCode::Down | KeyCode::Char('j') => {
-                        choice.down(n);
-                        self.flow = Some(Flow::Picking(w, choice));
-                    }
-                    KeyCode::Up | KeyCode::Char('k') => {
-                        choice.up();
-                        self.flow = Some(Flow::Picking(w, choice));
-                    }
+                    _ if choice.key(&key, n) => self.flow = Some(Flow::Picking(w, choice)),
                     KeyCode::Enter => {
                         w.reviewer = choice
                             .of(n)
@@ -1905,8 +1908,7 @@ impl App {
             self.copy_memory.keep(scope, menu.items[i].1, i);
         }
         match key.code {
-            KeyCode::Down | KeyCode::Char('j') if !ctrl => menu.choice.down(n),
-            KeyCode::Up | KeyCode::Char('k') if !ctrl => menu.choice.up(),
+            _ if menu.choice.key(&key, n) => {}
             KeyCode::Enter => {
                 if let Some(i) = menu.choice.of(n) {
                     let what = menu.items.swap_remove(i).0;
@@ -1937,8 +1939,7 @@ impl App {
         let n = ThemeName::ALL.len();
         let was = picker.choice.get();
         match key.code {
-            KeyCode::Down | KeyCode::Char('j') if !ctrl => picker.choice.down(n),
-            KeyCode::Up | KeyCode::Char('k') if !ctrl => picker.choice.up(),
+            _ if picker.choice.key(&key, n) => {}
             KeyCode::Enter => {
                 let name = ThemeName::ALL[picker.choice.get()];
                 self.theme.set_look(name);
@@ -3079,7 +3080,12 @@ impl App {
                 }
                 (
                     "request a review from",
-                    &[("j/k", "move"), ("enter", "pick"), ("esc/q", "cancel")],
+                    &[
+                        ("j/k", "move"),
+                        ("g/G", "ends"),
+                        ("enter", "pick"),
+                        ("esc/q", "cancel"),
+                    ],
                     rows,
                 )
             }

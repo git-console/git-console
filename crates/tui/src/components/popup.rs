@@ -11,7 +11,7 @@
 //! opens with [`Memory::find_key`] only: a row in the gone one's place
 //! is another action, and Enter must never run it unasked.
 
-use crossterm::event::{KeyCode, KeyEvent};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -20,6 +20,9 @@ use ratatui::widgets::{Clear, Paragraph};
 
 use super::input::{LineInput, Outcome};
 use crate::theme::Theme;
+
+/// Rows PgUp and PgDn move in a popup list.
+const PAGE: usize = 10;
 
 /// The chosen row of a list. It stays on a row that exists.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +45,29 @@ impl Choice {
 
     pub fn up(&mut self) {
         self.0 = self.0.saturating_sub(1);
+    }
+
+    /// A key that moves the choice in a list of `rows` (NEX-278): the
+    /// same in every popup. `j` `k` and the arrows a row, `g` `G` and
+    /// Home End to the ends, PgUp PgDn a page. Returns whether it is one.
+    pub fn key(&mut self, key: &KeyEvent, rows: usize) -> bool {
+        if key
+            .modifiers
+            .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
+        {
+            return false;
+        }
+        let last = rows.saturating_sub(1);
+        match key.code {
+            KeyCode::Down | KeyCode::Char('j') => self.down(rows),
+            KeyCode::Up | KeyCode::Char('k') => self.up(),
+            KeyCode::Home | KeyCode::Char('g') => self.0 = 0,
+            KeyCode::End | KeyCode::Char('G') => self.0 = last,
+            KeyCode::PageDown => self.0 = (self.0 + PAGE).min(last),
+            KeyCode::PageUp => self.0 = self.0.saturating_sub(PAGE),
+            _ => return false,
+        }
+        true
     }
 
     /// The chosen row, if the list has `rows` rows.
@@ -274,6 +300,12 @@ impl Filter {
 
     /// A key; `rows` counts the rows that match a text.
     pub fn key(&mut self, key: KeyEvent, rows: impl Fn(&str) -> usize) -> Step {
+        // Letters, Home and End belong to the text; the arrows and PgUp
+        // PgDn move (NEX-278).
+        if matches!(key.code, KeyCode::PageDown | KeyCode::PageUp) {
+            self.choice.key(&key, rows(self.query()));
+            return Step::Open;
+        }
         match self.input.handle_key(key) {
             Outcome::Changed => self.choice = Choice::default(),
             Outcome::Cancel => return Step::Closed(self.choice.of(rows(self.query()))),
@@ -446,6 +478,49 @@ fn flow(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NEX-278 (M2): the keys every popup list moves by; Ctrl and Alt
+    /// leave the choice alone, and other keys are not taken.
+    #[test]
+    fn a_choice_moves_by_the_same_keys_everywhere() {
+        use crossterm::event::KeyModifiers;
+        let at = |start: usize, code: KeyCode| {
+            let mut c = Choice::at(start);
+            let took = c.key(&KeyEvent::from(code), 25);
+            (took, c.get())
+        };
+        assert_eq!(at(3, KeyCode::Char('j')), (true, 4));
+        assert_eq!(at(3, KeyCode::Up), (true, 2));
+        assert_eq!(at(3, KeyCode::Char('G')), (true, 24));
+        assert_eq!(at(3, KeyCode::End), (true, 24));
+        assert_eq!(at(20, KeyCode::Char('g')), (true, 0));
+        assert_eq!(at(20, KeyCode::Home), (true, 0));
+        assert_eq!(at(3, KeyCode::PageDown), (true, 13));
+        assert_eq!(at(20, KeyCode::PageDown), (true, 24));
+        assert_eq!(at(13, KeyCode::PageUp), (true, 3));
+        assert_eq!(at(3, KeyCode::PageUp), (true, 0));
+        assert_eq!(at(3, KeyCode::Char('x')), (false, 3));
+        let mut c = Choice::at(3);
+        let ctrl_g = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL);
+        assert!(!c.key(&ctrl_g, 25));
+        assert_eq!(c.get(), 3);
+        let mut empty = Choice::default();
+        assert!(empty.key(&KeyEvent::from(KeyCode::End), 0));
+        assert_eq!(empty.get(), 0);
+    }
+
+    /// NEX-278 (M2): a list with a filter line moves a page with PgUp
+    /// and PgDn; letters, Home and End stay with the text.
+    #[test]
+    fn a_filter_pages_and_keeps_letters_as_text() {
+        let mut f = Filter::default();
+        let _ = f.key(KeyEvent::from(KeyCode::PageDown), |_| 25);
+        assert_eq!(f.chosen(), 10);
+        let _ = f.key(KeyEvent::from(KeyCode::PageUp), |_| 25);
+        assert_eq!(f.chosen(), 0);
+        let _ = f.key(KeyEvent::from(KeyCode::Char('G')), |_| 25);
+        assert_eq!((f.query(), f.chosen()), ("G", 0));
+    }
 
     /// NEX-246: the kept key's row wherever it is now; when it is gone,
     /// the kept place, clamped; nothing for an empty list or no memory.

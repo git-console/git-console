@@ -24,7 +24,7 @@ cr
          │ ref       org/api-gateway#4812                                       │
          │ checkout  gh pr checkout 4812 -R org/api-gateway                     │
          │ title     Fix token refresh race in session middleware               │
-         └ j/k move · enter copy · esc/q close ─────────────────────────────────┘
+         └ j/k move · g/G ends · enter copy · esc/q close ──────────────────────┘
 
 
 
