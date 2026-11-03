@@ -19,12 +19,12 @@ cr
 .r........................................................................................r
  - -  dotfiles-shar⋯    #57 Do│   g/G        first/last                                  │◦ review required
  ? ?  mobile-ios      #2210 Ca│   pgdn/pgup  page                                        │? reading the cache
-                              │   tab/1-9    section                                     │unknown · not read for this
-                              │   J/K        scroll preview                              │head yet
+                              │   tab/1-9    section                                     │not known (not read for this
+                              │   J/K        scroll preview                              │head yet)
                               │                                                          │12m ago · 3 comments · data
                               │ PR LIST · ACT                                            │ago
                               │   o          open in browser                             │
-                              │   y/Y        copy menu / copy ref                        │iption ───────────────────────
+                              │   y/Y        copy menu / copy ref                        │IPTION ───────────────────────
                               │   m          merge, when ready                           │
                               │                                                          │
                               │ PR LIST · VIEW                                           │

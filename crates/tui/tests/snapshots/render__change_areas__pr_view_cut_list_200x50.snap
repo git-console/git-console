@@ -15,7 +15,7 @@ expression: screen
 " Size   ? not known (not read for this head yet)                                                                                                                                                        "
 " Areas  src/session/ 3 · tests 2 · generated 1 · ci 1 (first 100 of 412 files)                                                                                                                          "
 "                                                                                                                                                                                                        "
-" Merge  ? not known: not read for this head yet                                                                                                                                                         "
+" Merge  ? not known (not read for this head yet)                                                                                                                                                        "
 " Base   ↯ conflicts with main (as of 2m ago)                                                                                                                                                            "
 " Shared none of its first 100 files in common with 6 other open PRs on main                                                                                                                             "
 " Review ◦ review required (as of 2m ago)                                                                                                                                                                "

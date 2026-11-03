@@ -1196,6 +1196,15 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Fixed
+- Words and marks from the design audit (NEX-285). The `?` legend
+  names the marks the diff's files pane draws: `V` for viewed on
+  GitHub, a `V` in the warning colour for changed since, and `↻` for
+  the last commit in the Life line. The path view says merged PRs' CI
+  in ngt's words (`CI failing`, not `CI fail`). The diff header keeps
+  a short seen count (`0/3 seen`) when it is narrow, and never ends in
+  a bare ` · `. A running check shows its time up to the last read in
+  TIME. The preview says `not known` and heads its text `DESCRIPTION`;
+  the Merge line puts why it is not known in brackets.
 - The header of activity, `:next` and the CI board now offers `/
   filter`, as the list and landed do (NEX-278).
 - A narrow header with no data age no longer says "no data" above rows

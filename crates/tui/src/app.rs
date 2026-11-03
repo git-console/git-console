@@ -343,9 +343,11 @@ fn symbols(t: &Theme) -> Vec<(String, &'static str)> {
         ),
         // NEX-160: never a mark for "no conflicts".
         (i.conflict.into(), "conflicts with the base branch"),
-        // NEX-156: GitHub's Viewed marks, in the diff's file tree.
-        (i.viewed.into(), "viewed on GitHub (diff file tree)"),
-        (i.changed.into(), "changed since you viewed it"),
+        // NEX-156: GitHub's Viewed marks, as the diff's files pane draws
+        // them, faint or warn (NEX-285).
+        (i.viewed.into(), "viewed on GitHub (diff files pane)"),
+        (i.viewed.into(), "in warning colour: changed since viewed"),
+        (i.changed.into(), "last commit (PR view's Life line)"),
         // NEX-258: the diff's seen marks, on this machine only.
         (
             format!("{} {} {}", i.ok, i.partly, i.expected),

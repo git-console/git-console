@@ -2383,8 +2383,9 @@ impl DiffView {
 
     /// What has been seen (NEX-258, founder 2026-11-02): files whose
     /// every hunk was on screen, of the files with hunks, and changed
-    /// lines. `None`: no hunk to see.
-    fn seen_summary(&self) -> Option<String> {
+    /// lines; then the short form for a narrow header, files only
+    /// (`0/3 seen`, NEX-285). `None`: no hunk to see.
+    fn seen_summary(&self) -> Option<(String, String)> {
         if self.hunk_ids.is_empty() {
             return None;
         }
@@ -2401,9 +2402,12 @@ impl DiffView {
             all += n;
         }
         let files_done = per_file.values().filter(|(d, a)| d == a).count();
-        Some(format!(
-            "{files_done} of {} seen · {done} of {all} lines",
-            super::status::count(per_file.len() as u64, "file", "files")
+        Some((
+            format!(
+                "{files_done} of {} seen · {done} of {all} lines",
+                super::status::count(per_file.len() as u64, "file", "files")
+            ),
+            format!("{files_done}/{} seen", per_file.len()),
         ))
     }
 
@@ -2588,6 +2592,7 @@ impl DiffView {
             (_, false) => "unified",
         };
         let cut = if self.wrap { "" } else { ", lines cut" };
+        let layout_at = spans.len();
         spans.push(Span::styled(format!(" · {layout}{cut}"), t.muted));
         // `C` asked for the commits and none shows yet (NEX-258).
         if self.commit.as_ref().is_some_and(|c| c.at.is_none()) {
@@ -2596,16 +2601,24 @@ impl DiffView {
                 t.muted,
             ));
         }
-        // What has been seen, at the right edge when it fits; else last.
-        if let Some(seen) = self.seen_summary() {
-            let used: usize = spans.iter().map(|s| width(&s.content)).sum();
+        // What has been seen, at the right edge when it fits.
+        if let Some((seen, short)) = self.seen_summary() {
+            let used = |spans: &[Span]| spans.iter().map(|s| width(&s.content)).sum::<usize>();
             let right = format!("{seen} ");
-            match cols.checked_sub(used + width(&right)) {
+            match cols.checked_sub(used(&spans) + width(&right)) {
                 Some(gap) if gap >= 2 => {
                     spans.push(Span::raw(" ".repeat(gap)));
                     spans.push(Span::styled(right, t.muted));
                 }
-                _ => spans.push(Span::styled(format!(" · {seen}"), t.muted)),
+                // Else the short form before the layout word (NEX-285).
+                // The parts from it on show whole or not at all: never a
+                // cut word or a bare ` · ` at the edge.
+                _ => {
+                    spans.insert(layout_at, Span::styled(format!(" · {short}"), t.muted));
+                    while spans.len() > layout_at && used(&spans) > cols {
+                        spans.pop();
+                    }
+                }
             }
         }
         Line::from(spans)
@@ -3605,8 +3618,8 @@ impl DiffView {
         let i = &t.icons;
         let legend = Line::styled(
             format!(
-                " {} seen  {} partly  {} not yet  V viewed",
-                i.ok, i.partly, i.expected
+                " {} seen  {} partly  {} not yet  {} viewed",
+                i.ok, i.partly, i.expected, i.viewed
             ),
             t.faint,
         );
@@ -3722,8 +3735,12 @@ impl DiffView {
                         // the PR's (NEX-258).
                         if self.shown_commit().is_none() {
                             right.push(match self.file_viewed.get(*index).copied().flatten() {
-                                Some(Viewed::Viewed) => Span::styled(" V", t.faint),
-                                Some(Viewed::Changed) => Span::styled(" V", t.warn),
+                                Some(Viewed::Viewed) => {
+                                    Span::styled(format!(" {}", i.viewed), t.faint)
+                                }
+                                Some(Viewed::Changed) => {
+                                    Span::styled(format!(" {}", i.viewed), t.warn)
+                                }
                                 Some(Viewed::Unviewed) => Span::raw("  "),
                                 None => Span::styled(format!(" {}", i.unknown), t.faint),
                             });

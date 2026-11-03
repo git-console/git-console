@@ -4,7 +4,7 @@ expression: "painted(&h, 80, 24)"
 ---
  ngt                                                              synced 2m ago
 ccccc
- org/api-gateway#4812 · 1 file · +3 −2 · on 3f7d57f · unified (auto) · 0 of 1 fi
+ org/api-gateway#4812 · 1 file · +3 −2 · on 3f7d57f · 0/1 seen · unified (auto)
 .................................gg.rr
 ─ M src/block.rs  +3 −2 · not seen · file 1/1 ──────────────────────────────────
 ..y.............ggggrrr

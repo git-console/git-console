@@ -279,19 +279,30 @@ pub struct LandedView {
     now_ms: std::cell::Cell<i64>,
 }
 
+/// A landed commit's CI as a word (also in the path view, NEX-285). One
+/// set of CI words in every view (founder, 2026-11-02); the `ci:` filter
+/// keeps its values (`ci:pass`), which are grammar.
+pub(crate) fn ci_word(ci: Ci) -> &'static str {
+    match ci {
+        Ci::Pass => "passing",
+        Ci::Fail => "failing",
+        Ci::Running => "running",
+        Ci::Cancelled => "cancelled",
+        Ci::NoRuns => "no runs",
+        Ci::Unknown => "not known",
+    }
+}
+
 /// A landed commit's CI, as a glyph and a word (also in the PR view).
 pub(crate) fn ci_label(ci: Ci, t: &Theme) -> (String, Style) {
-    let (icon, word, style) = match ci {
-        // One set of CI words in every view (founder, 2026-11-02); the
-        // `ci:` filter keeps its values (`ci:pass`), which are grammar.
-        Ci::Pass => (t.icons.ok, "passing", t.good),
-        Ci::Fail => (t.icons.bad, "failing", t.alert),
-        Ci::Running => (t.icons.pending, "running", t.pending),
-        Ci::Cancelled => (t.icons.none, "cancelled", t.muted),
-        Ci::NoRuns => (t.icons.none, "no runs", t.muted),
-        Ci::Unknown => (t.icons.unknown, "not known", t.muted),
+    let (icon, style) = match ci {
+        Ci::Pass => (t.icons.ok, t.good),
+        Ci::Fail => (t.icons.bad, t.alert),
+        Ci::Running => (t.icons.pending, t.pending),
+        Ci::Cancelled | Ci::NoRuns => (t.icons.none, t.muted),
+        Ci::Unknown => (t.icons.unknown, t.muted),
     };
-    (format!("{icon} {word}"), style)
+    (format!("{icon} {}", ci_word(ci)), style)
 }
 
 /// A revert link in words (NEX-69): `reverts #14437`, `reverted by

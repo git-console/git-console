@@ -8,7 +8,7 @@ expression: screen
 " Size   ? not known (not read for this head yet)                                "
 " Areas  ? not known (files not read for this head yet)                          "
 "                                                                                "
-" Merge  ? not known: not read for this head yet                                 "
+" Merge  ? not known (not read for this head yet)                                "
 " Base   ? not known (not read for this head yet)                                "
 " Shared ? not known (files not read for this head yet)                          "
 " Rev┌ request a review from ───────────────────────────────────────────────┐    "

@@ -436,8 +436,15 @@ impl CiView {
         let ell = t.icons.ellipsis;
         let (glyph, style) = checks::mark(o, t);
         let word = checks::word(o, c);
-        let dur = match (c.started_at_ms, c.completed_at_ms) {
-            (Some(a), Some(b)) => took(b - a),
+        // A running run: its time up to the read, as its bar (NEX-285).
+        // A commit status has no run to time: its start is its latest
+        // post, which a new "pending" resets. Blank when a start is not
+        // known or comes after the end (clock skew): never a guess.
+        let dur = match (c.kind, c.started_at_ms, c.completed_at_ms) {
+            (_, Some(a), Some(b)) if b >= a => took(b - a),
+            (CheckKind::Run, Some(_), None) if o == Outcome::Running => {
+                time.0.map_or_else(String::new, took)
+            }
             _ => String::new(),
         };
         let when = checks::when(o, c, ctx.now_ms);

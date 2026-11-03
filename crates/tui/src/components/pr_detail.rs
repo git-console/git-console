@@ -453,6 +453,17 @@ pub(crate) fn ci_word(ci: Option<CiState>) -> &'static str {
     }
 }
 
+/// Whether it can merge, in words. Core's words also feed JSON, which
+/// is additive-only; here a value ngt does not know says why in
+/// brackets, as the other facts (NEX-285).
+pub(crate) fn merge_words(verdict: &Verdict, blockers: &[ngt_core::merge::Blocker]) -> String {
+    match verdict {
+        Verdict::Unknown => "not known (GitHub is still computing it)".into(),
+        Verdict::NotRead => "not known (not read for this head yet)".into(),
+        _ => ngt_core::merge::words(verdict, blockers),
+    }
+}
+
 pub(crate) fn review_word(r: ReviewDecision) -> &'static str {
     match r {
         ReviewDecision::Approved => "approved",
@@ -1538,7 +1549,7 @@ impl PrDetailView {
             Verdict::InQueue(_) => (t.icons.pending, t.pending),
             Verdict::Unknown | Verdict::NotRead => (t.icons.unknown, t.muted),
         };
-        let words = ngt_core::merge::words(&verdict, &blockers);
+        let words = merge_words(&verdict, &blockers);
         // Wrapped rows start under the text, not under "Merge".
         const LABEL: &str = " Merge  ";
         let text = Line::from(vec![

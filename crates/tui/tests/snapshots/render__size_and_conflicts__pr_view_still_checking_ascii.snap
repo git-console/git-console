@@ -8,7 +8,7 @@ expression: screen
 " Size   +12 -3 in 1 file                                                        "
 " Areas  ? not known (files not read for this head yet)                          "
 "                                                                                "
-" Merge  ? not known: not read for this head yet                                 "
+" Merge  ? not known (not read for this head yet)                                "
 " Base   ? GitHub is still checking for conflicts (as of 2m ago)                 "
 " Shared ? not known (files not read for this head yet)                          "
 " Review o review required (as of 2m ago)                                        "

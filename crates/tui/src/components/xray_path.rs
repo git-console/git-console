@@ -505,9 +505,10 @@ impl PathView {
                 let mut facts = Vec::new();
                 match &r.landed {
                     Some(l) => {
+                        // Landed's words, never core's (NEX-285).
                         facts.push(format!(
                             "CI {}",
-                            l.ci_at(ctx.now_ms).as_str().replace('_', " ")
+                            super::landed::ci_word(l.ci_at(ctx.now_ms))
                         ));
                         match &l.release {
                             ngt_core::landed::Release::Tag { name, .. } => facts.push(clean(name)),

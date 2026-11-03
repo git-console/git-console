@@ -1414,12 +1414,12 @@ fn the_preview_reads_the_cache_beside_the_list() {
     assert!(pty.until(Duration::from_secs(5), shows_the_list));
     let read = pty.until(Duration::from_secs(5), |s| {
         let text = s.contents();
-        text.contains("── Description") && !text.contains("Reading the description")
+        text.contains("── DESCRIPTION") && !text.contains("Reading the description")
     });
     assert!(read, "{}", pty.screen.screen().contents());
     pty.master.write_all(b"p").unwrap();
     let hidden = pty.until(Duration::from_secs(2), |s| {
-        !s.contents().contains("── Description")
+        !s.contents().contains("── DESCRIPTION")
     });
     assert!(hidden, "{}", pty.screen.screen().contents());
     assert_eq!(pty.quit().0, Some(0));

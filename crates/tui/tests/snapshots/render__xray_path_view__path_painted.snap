@@ -25,8 +25,8 @@ ccccc
  ▾ Merged PRs on it  4 · last 30d · read 20m ago · cut
 .................................yyyyyyyyyyyyyyyyyyyyy
      #31  Session change 31                                        CI running · not released  mkoenig             2h ago
-     #32  Session change 32                                      CI fail · v2.4.0 · reverted  lena-s              1d ago
-...............................................................yyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+     #32  Session change 32                                   CI failing · v2.4.0 · reverted  lena-s              1d ago
+............................................................yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
      #33  Session change 33                                                     CI not known  (dependabot)        3d ago
      #34  Session change 34                                                     CI not known  lena-s              9d ago
      1 PR with more than 100 files may touch it too

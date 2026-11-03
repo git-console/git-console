@@ -1918,6 +1918,46 @@ fn the_help_explains_the_symbols() {
     }
 }
 
+/// NEX-285: the legend names the marks the diff's files pane draws (`V`
+/// in both icon sets), and the glyph the Life line draws for the last
+/// commit.
+#[test]
+fn the_help_names_the_marks_the_files_pane_draws() {
+    for (icons, viewed, last) in [(IconSet::Unicode, "✓", "↻"), (IconSet::Ascii, "v", "c")] {
+        let mut h = Harness::new(icons).with(normal());
+        h.press(KeyCode::Char('?'));
+        type_text(&mut h, "viewed");
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("V          viewed on GitHub (diff files pane)"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("V          in warning colour: changed since viewed"),
+            "{screen}"
+        );
+        assert!(
+            !screen.contains(&format!("{viewed}          viewed")),
+            "{screen}"
+        );
+        assert!(
+            !screen.contains(&format!("{last}          changed")),
+            "{screen}"
+        );
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('?'));
+        type_text(&mut h, "last commit");
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains(&format!(
+                "{last}          last commit (PR view's Life line)"
+            )),
+            "{screen}"
+        );
+    }
+}
+
 fn commands_of(h: &mut Harness) -> Vec<Command> {
     std::iter::from_fn(|| h.commands.try_recv().ok())
         .filter(|c| *c != Command::Active)
@@ -6034,6 +6074,43 @@ mod diff_view {
         insta::assert_snapshot!(diff_open(IconSet::Unicode).screen(80, 24));
     }
 
+    /// NEX-285: too narrow for the whole seen count, the header line
+    /// keeps its short form, and it ends in a whole part: never a cut
+    /// word or a bare ` · `.
+    #[test]
+    fn a_narrow_header_keeps_the_seen_count() {
+        let mut h = diff_open(IconSet::Unicode);
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("· on 3f7d57f · 0/3 seen"), "{screen}");
+        // Each frame marks the hunks on screen seen: the counts move.
+        // `w` turns wrap off: the layout part gets longer.
+        for wrap in [true, false] {
+            if !wrap {
+                h.press(KeyCode::Char('w'));
+            }
+            for w in 80..=160u16 {
+                let screen = h.screen(w, 24);
+                let line = screen
+                    .lines()
+                    .find(|l| l.contains("org/api-gateway#4812 · 5 files"))
+                    .unwrap_or_else(|| panic!("no header line at {w}\n{screen}"));
+                let text = line.trim_matches('"').trim_end();
+                assert!(
+                    text.contains(" of 3 files seen · ") || text.contains("/3 seen"),
+                    "{w}: {text}"
+                );
+                assert!(
+                    ["lines", "seen", "(auto)", "lines cut"]
+                        .iter()
+                        .any(|end| text.ends_with(end)),
+                    "{w}: {text}"
+                );
+            }
+        }
+        let wide = h.screen(160, 24);
+        assert!(wide.contains(", lines cut"), "{wide}");
+    }
+
     #[test]
     fn diff_200x50() {
         insta::assert_snapshot!(diff_open(IconSet::Unicode).screen(200, 50));
@@ -6374,6 +6451,34 @@ mod diff_view {
         let mut h = with_pane(Theme::new(IconSet::Unicode, false));
         no_pane(&mut h);
         assert!(!h.screen(200, 50).contains("FILES 7"));
+    }
+
+    /// NEX-285 (ADR 0005): the pane's rows, its legend and the `?`
+    /// legend take GitHub's Viewed mark from the theme, never a literal.
+    #[test]
+    fn the_viewed_mark_comes_from_the_theme() {
+        let mut theme = Theme::new(IconSet::Unicode, false);
+        theme.icons.viewed = "W";
+        let mut h = with_pane(theme);
+        let screen = h.screen(140, 35);
+        let pane = pane_of(&screen);
+        assert!(
+            pane.iter()
+                .any(|l| l.contains("session.rs") && l.ends_with("◉1 W")),
+            "{screen}"
+        );
+        assert!(screen.contains("◦ not yet  W viewed"), "{screen}");
+        h.press(KeyCode::Char('?'));
+        type_text(&mut h, "viewed");
+        let help = h.screen(140, 35);
+        assert!(
+            help.contains("W          viewed on GitHub (diff files pane)"),
+            "{help}"
+        );
+        assert!(
+            help.contains("W          in warning colour: changed since viewed"),
+            "{help}"
+        );
     }
 
     /// The pane's rows (B1): the status letter, one seen mark, the name,
@@ -9960,14 +10065,14 @@ mod merge_line {
         );
         assert_eq!(
             row(state("UNKNOWN")),
-            "Merge  ? not known: GitHub is still computing it · as of 1m ago"
+            "Merge  ? not known (GitHub is still computing it) · as of 1m ago"
         );
         // A detail for another head says nothing about this one.
         let mut old = view(state("CLEAN"));
         old.detail.as_mut().unwrap().head_sha = Some("0".repeat(40));
         assert_eq!(
             merge_row(&opened_with(old).screen(120, 30)),
-            "Merge  ? not known: not read for this head yet"
+            "Merge  ? not known (not read for this head yet)"
         );
     }
 
@@ -10333,6 +10438,68 @@ mod ci_view {
             !narrow.contains('█') && !narrow.contains("median"),
             "{narrow}"
         );
+    }
+
+    /// The TIME cell of check `name`: the 8 cells (`DUR`) that end under
+    /// the TIME head.
+    fn time_cell(view: PrView, name: &str) -> String {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('C'));
+        h.app.update(&Update::Pr(Box::new(view)));
+        let screen = h.screen(140, 30);
+        let heads = screen.lines().find(|l| l.contains("TIME")).unwrap();
+        let end = heads.find("TIME").unwrap() + 4;
+        let row: Vec<char> = screen
+            .lines()
+            .find(|l| l.contains(name))
+            .unwrap_or_else(|| panic!("no {name} in\n{screen}"))
+            .chars()
+            .collect();
+        row[end - 8..end]
+            .iter()
+            .collect::<String>()
+            .trim()
+            .to_owned()
+    }
+
+    /// `detail()` with check `key` changed by `f`.
+    fn with_check(key: &str, f: impl Fn(&mut CheckRecord)) -> PrView {
+        let mut view = detail();
+        for c in view.detail.as_mut().unwrap().checks.iter_mut() {
+            if c.key == key {
+                f(c);
+            }
+        }
+        view
+    }
+
+    /// NEX-285: a running run's TIME is its time up to the read, as its
+    /// bar: never to now, where a stale read would grow it for a run that
+    /// may have ended. No start known: blank.
+    #[test]
+    fn a_running_check_shows_its_time_up_to_the_read() {
+        // Started 2 minutes ago, read 1 minute ago.
+        assert_eq!(time_cell(detail(), "test (macos)"), "1m 00s");
+        let no_start = with_check("run:3", |c| c.started_at_ms = None);
+        assert_eq!(time_cell(no_start, "test (macos)"), "");
+    }
+
+    /// Review of #382: a pending commit status has no run to time. Its
+    /// start is its latest post, which each new "pending" resets.
+    #[test]
+    fn a_pending_commit_status_has_no_time() {
+        let pending = with_check("status:S_1", |c| c.conclusion = Some("PENDING".into()));
+        assert_eq!(time_cell(pending, "netlify/deploy-preview"), "");
+    }
+
+    /// Review of #382: a start after the end (clock skew) is blank, never
+    /// `0s`.
+    #[test]
+    fn a_start_after_the_end_has_no_time() {
+        let skewed = with_check("run:3", |c| c.started_at_ms = Some(NOW + MIN));
+        assert_eq!(time_cell(skewed, "test (macos)"), "");
+        let ended_first = with_check("run:1", |c| c.completed_at_ms = Some(NOW - 10 * MIN));
+        assert_eq!(time_cell(ended_first, "build"), "");
     }
 
     #[test]
@@ -18912,6 +19079,19 @@ mod xray_path_view {
         insta::assert_snapshot!(super::diff_view::painted(&h, 120, 40));
     }
 
+    /// NEX-285: a merged PR's landed CI in ngt's words, as the open PRs'
+    /// and landed's: never core's short words (`fail`, `pass`).
+    #[test]
+    fn merged_prs_say_ci_in_ngts_words() {
+        let screen = shown(IconSet::Unicode).screen(200, 50);
+        assert!(
+            screen.contains("CI failing · v2.4.0 · reverted"),
+            "{screen}"
+        );
+        assert!(screen.contains("CI running · not released"), "{screen}");
+        assert!(!screen.contains("CI fail "), "{screen}");
+    }
+
     /// Nothing read yet: each section says so and how to read it, never
     /// "none".
     #[test]
@@ -19916,13 +20096,43 @@ mod preview {
             "✗ failing · 1 failing, 1 running, 1 not known, 1 passing, 1 skipped",
             "✗ test (linux)",
             "Review  ◦ review required · asked: org/platform",
-            "Size    unknown · not read for this head yet · 1 open thread",
-            "── Description",
+            "Size    not known (not read for this head yet) · 1 open thread",
+            "── DESCRIPTION ──",
             "Adds a mutex around the refresh.",
         ] {
             assert!(screen.contains(text), "{text}\n{screen}");
         }
         insta::assert_snapshot!(screen);
+    }
+
+    /// NEX-285: a row with nothing read says "not known", why in
+    /// brackets, as the PR view; never "unknown".
+    #[test]
+    fn a_row_not_read_says_not_known() {
+        let mut section = normal();
+        section.prs[0].details = None;
+        let mut h = Harness::new(IconSet::Unicode).with(section.clone());
+        h.screen(200, 50);
+        asked(&mut h);
+        let mut nothing = with_detail(MIN);
+        nothing.summary = section.prs[0].clone();
+        nothing.detail = None;
+        h.app.update(&Update::Preview {
+            id: section.prs[0].id.clone(),
+            pr: Some(Box::new(nothing)),
+        });
+        let screen = h.screen(200, 50);
+        let pane: Vec<&str> = screen.lines().filter_map(|l| l.split('│').nth(1)).collect();
+        let pane = pane.join("\n");
+        for text in [
+            "CI      ? not known (not read yet)",
+            "Review  ? not known (not read yet)",
+            "Merge   ? not known (not read for this head yet)",
+            "Size    not known (not read for this head yet)",
+        ] {
+            assert!(pane.contains(text), "{text}\n{pane}");
+        }
+        assert!(!pane.contains("unknown"), "{pane}");
     }
 
     #[test]
@@ -20041,23 +20251,23 @@ mod preview {
         assert!(commands_of(&mut h).contains(&Command::HidePreview(true)));
         let screen = h.screen(200, 50);
         assert!(screen.contains("preview hidden · p shows it"), "{screen}");
-        assert!(!screen.contains("── Description"), "{screen}");
+        assert!(!screen.contains("── DESCRIPTION"), "{screen}");
         assert!(asked(&mut h).is_empty(), "no reads while hidden");
         h.press(KeyCode::Char('p'));
         assert!(commands_of(&mut h).contains(&Command::HidePreview(false)));
-        assert!(h.screen(200, 50).contains("── Description"));
+        assert!(h.screen(200, 50).contains("── DESCRIPTION"));
 
         let mut small = Harness::new(IconSet::Unicode).with(normal());
         let screen = small.screen(119, 40);
         assert!(!screen.contains("p preview"), "{screen}");
-        assert!(!screen.contains("── Description"), "{screen}");
+        assert!(!screen.contains("── DESCRIPTION"), "{screen}");
         small.press(KeyCode::Char('p'));
         assert!(commands_of(&mut small).is_empty(), "nothing saved");
         // Wide but too short: room in the footer, and still not offered.
         let short = Harness::new(IconSet::Unicode)
             .with(normal())
             .screen(200, 29);
-        assert!(!short.contains("── Description"), "{short}");
+        assert!(!short.contains("── DESCRIPTION"), "{short}");
         assert!(!short.contains("p preview"), "{short}");
     }
 

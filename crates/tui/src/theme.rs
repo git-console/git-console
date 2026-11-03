@@ -62,8 +62,10 @@ pub struct Icons {
     pub crumb: &'static str,
     /// After a pre-release's tag name (NEX-65). Not one cell in ascii.
     pub pre: &'static str,
-    /// A file marked viewed on GitHub, and one changed since (NEX-156).
+    /// A file marked viewed on GitHub (NEX-156): `V` in both sets, faint;
+    /// in warn when the file changed since (NEX-285).
     pub viewed: &'static str,
+    /// The last commit in the PR view's Life line.
     pub changed: &'static str,
     /// Before a fold that hides lines, and one that shows them (NEX-161).
     pub folded: &'static str,
@@ -120,7 +122,7 @@ impl Icons {
             ellipsis: "⋯",
             crumb: "›",
             pre: "ᵖ",
-            viewed: "✓",
+            viewed: "V",
             changed: "↻",
             folded: "▸",
             unfolded: "▾",
@@ -165,7 +167,7 @@ impl Icons {
                 ellipsis: "~",
                 crumb: ">",
                 pre: "+pre",
-                viewed: "v",
+                viewed: "V",
                 changed: "c",
                 folded: ">",
                 unfolded: "v",

@@ -271,7 +271,8 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   turned red tints the red line. A wider read (`m`) marks nothing.
 - Section and group heads in faint capitals everywhere (NEX-259,
   founder 2026-11-02): the PR view's DESCRIPTION, CHECKS, REVIEWS,
-  THREADS and CONVERSATION (their counts after them), and the `f`
+  THREADS and CONVERSATION (their counts after them), the preview's
+  `── DESCRIPTION ──` (NEX-285), and the `f`
   picker's field groups (AUTHOR KIND, REPO; the terms it adds stay as
   typed, `author-kind:bot`). Keys that mean one thing per view stay so
   (`m`, `p`, `l`): the hints and `?` say what they do.
@@ -291,8 +292,11 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   `DEFAULT BRANCHES`, `MERGE QUEUE`), a workflow's name faint as GitHub
   has it; in the CI view faint column heads (NAME, STATE, TIME, AGAINST
   THE MEDIAN from 110 columns, WHEN, EVENT when it fits) and Enter for
-  the job log (`l` too). A header line that wraps goes on under its
-  own indent.
+  the job log (`l` too). A running check's TIME is its time from its
+  start to the read, as its bar says; blank for a commit status (its
+  start resets at each post), and when the start is not known or comes
+  after the end (NEX-285).
+  A header line that wraps goes on under its own indent.
 - Activity, search and overlap (NEX-259, part 2) take the list's look
   too: the `›` cursor in the accent on the chosen row (activity's new
   mark comes after it); activity's faint column heads (TIME, REPO,
@@ -307,9 +311,12 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   labels (Size, Areas, Merge, Base, Shared, Review, CI, Stack) are
   faint, as the preview's; the size line has its label too. A value
   ngt does not know says "not known", with why in brackets, in every
-  fact. A bot is `(name)`, as in the list, in the PR line, the reviews
-  and the path view. The path view's CI says the PR view's words,
-  never GitHub's (`CI passing`, not `CI success`).
+  fact, also the preview's and the Merge line's (`not known (not read
+  for this head yet)`; NEX-285: the JSON keeps core's words). A bot is
+  `(name)`, as in the list, in the PR line, the reviews and the path
+  view. The path view's CI says the PR view's words, never GitHub's
+  (`CI passing`, not `CI success`), also for merged PRs (landed's
+  words: `CI failing`, not `CI fail`).
 - `:next` (NEX-261, part 1, from round 3 mockup 2): the rows in lanes
   by what they ask of you, in this order: WAITING ON YOU (a review asked
   of you, or asked again), YOURS · FAILING (changes requested, CI
@@ -407,7 +414,10 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   says `· seen`, `· 2 of 5 hunks seen` or `· not seen`; the header
   line ends `1 of 7 files seen · 18 of 52 lines` at its right edge
   (files whose every hunk was seen, of the files with hunks; changed
-  lines), or last when the line is too narrow. `U` goes to the next unseen
+  lines). When the line is too narrow for it, the short form `1/7 seen`
+  (files) goes before the layout word, and the parts after it show
+  whole or not at all: never a cut word or a bare ` · ` (NEX-285). At
+  80 columns the layout word can give way. `U` goes to the next unseen
   hunk, round at the end, and says when every hunk is seen. In the files
   tree (`t`), each file shows `✓` (good) when all its hunks are seen,
   `◒` (notable) when some are, `◦` (accent) when none is (ascii `+`, `~`,

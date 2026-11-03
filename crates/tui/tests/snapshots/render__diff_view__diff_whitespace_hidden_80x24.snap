@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: "space_hidden(IconSet::Unicode).screen(80, 24)"
 ---
 " ngt   whitespace-only changes hidden (1 hunk) · W shows t⋯       synced 2m ago "
-" org/api-gateway#4812 · 2 files · +3 −3 · on 3f7d57f · unified (auto) · 0 of 2 f"
+" org/api-gateway#4812 · 2 files · +3 −3 · on 3f7d57f · 0/2 seen · unified (auto)"
 "─ M ⋯/session.rs  +1 −1 · 1 thread · whitespace only, hidden · not seen · file 1"
 "       ⋯ 82 unchanged lines · lines 83-84 · impl Session { · whitespace only, hi"
 "        ▸ ◉ lena-s · 1h ago: This lock is held across the await. · 1 reply      "

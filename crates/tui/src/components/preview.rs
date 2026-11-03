@@ -239,13 +239,14 @@ impl Preview {
             let (g, s) = t.ci(None);
             return vec![
                 Span::styled(g, s),
-                Span::raw(" unknown"),
-                Span::styled(" · not read yet", t.muted),
+                // The PR view's words: why in brackets (NEX-285).
+                Span::raw(" not known"),
+                Span::styled(" (not read yet)", t.muted),
             ];
         };
         let (glyph, words) = match d.ci(now) {
             CiNow::Known(state) => (t.ci(Some(state)), ci_word(state).to_owned()),
-            CiNow::Unknown(why) => (t.ci(None), format!("unknown ({})", why.words())),
+            CiNow::Unknown(why) => (t.ci(None), format!("not known ({})", why.words())),
         };
         let mut spans = vec![
             Span::styled(glyph.0, glyph.1),
@@ -295,11 +296,15 @@ impl Preview {
     ) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let mut out = Vec::new();
-        let rule = |words: &str| {
-            let used = 4 + super::text::width(words);
+        // The section head in faint capitals, as the PR view's (NEX-285);
+        // `more`: what follows it, muted.
+        let head = |more: &str| {
+            const HEAD: &str = "DESCRIPTION";
+            let used = 4 + HEAD.len() + super::text::width(more);
             Line::from(vec![
                 Span::styled(format!(" {} ", t.icons.rule.repeat(2)), t.rule),
-                Span::styled(words.to_owned(), t.muted),
+                Span::styled(HEAD, t.faint),
+                Span::styled(more.to_owned(), t.muted),
                 Span::styled(
                     format!(" {}", t.icons.rule.repeat(cols.saturating_sub(used + 1))),
                     t.rule,
@@ -312,7 +317,7 @@ impl Preview {
                     self.wait.end();
                     self.waiting.replace(Some(row.id.clone()));
                 }
-                out.push(rule("Description"));
+                out.push(head(""));
                 out.push(Line::styled(
                     self.wait
                         .label("the description", t.icons.ellipsis, ctx.now_ms),
@@ -321,7 +326,7 @@ impl Preview {
                 return out;
             }
             Some(Read::Missing) => {
-                out.push(rule("Description"));
+                out.push(head(""));
                 out.extend(padded(
                     &Line::styled("Not in this account's cache. Press r to sync.", t.warn),
                     cols,
@@ -329,7 +334,7 @@ impl Preview {
                 return out;
             }
             Some(Read::Failed(why)) => {
-                out.push(rule("Description"));
+                out.push(head(""));
                 out.extend(padded(
                     &Line::styled(
                         format!("{} cannot read the cache: {}", t.icons.bad, clean(why)),
@@ -341,11 +346,11 @@ impl Preview {
             }
             Some(Read::Stored(v)) => v,
         };
-        let heading = match view.doc.tasks {
-            Some(tasks) => format!("Description · {} of {} tasks done", tasks.done, tasks.total),
-            None => "Description".to_owned(),
+        let tasks = match view.doc.tasks {
+            Some(tasks) => format!(" · {} of {} tasks done", tasks.done, tasks.total),
+            None => String::new(),
         };
-        out.push(rule(&heading));
+        out.push(head(&tasks));
         if view.doc.lines.is_empty() {
             out.push(Line::styled(" No description.", t.muted));
             return out;
@@ -473,7 +478,7 @@ fn review(row: &PrSummary, detail: Option<&Detail>, ctx: &Ctx<'_>) -> Vec<Span<'
     let words = match now_review {
         ReviewNow::Decision(d) => format!("{}{}", review_word(d), by_kind(opinions)),
         ReviewNow::NoDecision(o) => format!("{}{}", no_decision(row, detail, o), by_kind(Some(o))),
-        ReviewNow::Unknown => "unknown · not read yet".to_owned(),
+        ReviewNow::Unknown => "not known (not read yet)".to_owned(),
     };
     let mut spans = vec![Span::styled(g, s), Span::raw(format!(" {words}"))];
     if let Some(d) = detail.filter(|d| !d.requested_reviewers.is_empty()) {
@@ -509,7 +514,10 @@ fn merge(
     };
     let mut spans = vec![
         Span::styled(glyph, style),
-        Span::raw(format!(" {}", ngt_core::merge::words(&verdict, &blockers))),
+        Span::raw(format!(
+            " {}",
+            super::pr_detail::merge_words(&verdict, &blockers)
+        )),
     ];
     if let (false, Some(d)) = (matches!(verdict, Verdict::NotRead), detail) {
         spans.push(Span::styled(
@@ -525,7 +533,7 @@ fn size(row: &PrSummary, detail: Option<&Detail>, ctx: &Ctx<'_>) -> Vec<Span<'st
     let t = ctx.theme;
     let mut spans = match row.details.as_ref().and_then(|d| d.size) {
         None => vec![Span::styled(
-            "unknown · not read for this head yet",
+            "not known (not read for this head yet)",
             t.muted,
         )],
         Some(s) => vec![

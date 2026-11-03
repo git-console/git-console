@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: "menu(view(|_| {}), IconSet::Ascii).screen(80, 24)"
 ---
 " ngt                                                              synced 2m ago "
-" org/api-gateway#4812 · 5 files · +40006 -40001 · on 3f7d57f · unified (auto) · "
+" org/api-gateway#4812 · 5 files · +40006 -40001 · on 3f7d57f · 2/3 seen         "
 "- M src/session.rs  +2 -1 · 1 thread · seen · file 1/5 ------------------------#"
 "       ~ 81 unchanged lines · lines 82-86 · impl Session { · + seen            #"
 " 82 82       fn refresh(&mut self) {                                           #"
