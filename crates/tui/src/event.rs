@@ -30,6 +30,10 @@ pub enum Event {
     Paste(String),
     FocusGained,
     FocusLost,
+    /// The terminal said its colours, after the start-up probe stopped
+    /// reading (NEX-284): a late answer, or the answer to
+    /// `terminal::ask_colours`.
+    Background(crate::theme::Backdrop),
     App(Box<AppEvent>),
     /// A frame is due.
     Draw,
@@ -126,9 +130,23 @@ where
     /// The probe asked for the background, and its answer can still come
     /// (NEX-61, `Probe::may_answer_late`): for `LATE_REPLY_WINDOW`, drop a
     /// background answer that arrives as keys. `cut`: where the probe's
-    /// bytes stopped in one; its rest comes first.
-    pub fn guard_late_reply(&mut self, cut: crate::terminal::Cut) {
-        self.late = Some(LateReply::new(Instant::now(), cut));
+    /// bytes stopped in one; its rest comes first. `fg`: the text colour
+    /// the probe read, for a background answer that comes late (NEX-284).
+    pub fn guard_late_reply(&mut self, cut: crate::terminal::Cut, fg: Option<[u8; 3]>) {
+        let mut guard = LateReply::new(Instant::now(), cut);
+        guard.fg = fg;
+        self.late = Some(guard);
+    }
+
+    /// `terminal::ask_colours` asked the terminal again (NEX-284): read
+    /// its answer from the keys for `LATE_REPLY_WINDOW`, and send it on
+    /// as `Event::Background`.
+    pub fn colours_asked(&mut self) {
+        let now = Instant::now();
+        match &mut self.late {
+            Some(guard) => guard.ask(now),
+            None => self.late = Some(LateReply::new(now, crate::terminal::Cut::None)),
+        }
     }
 
     /// Keys typed while the probe read the terminal: they come next.
@@ -211,6 +229,10 @@ where
                                     return Ok(Event::Key(key));
                                 }
                                 typed.extend(guard.key(key, now));
+                                // Keys held before the answer come next.
+                                if let Some(backdrop) = guard.heard.take() {
+                                    return Ok(Event::Background(backdrop));
+                                }
                             }
                             (Some(ev), _) => return Ok(ev),
                             (None, _) => {}
@@ -261,9 +283,24 @@ const LATE_REPLY_CAP: usize = 64;
 /// `11;` or `10;`, it drops them to the answer's end, or `LATE_REPLY_CAP` keys;
 /// else it hands the held keys on, unchanged and in order. A held key
 /// goes on after `LATE_REPLY_HOLD` without a next key.
+///
+/// It reads the colours from the keys it drops (NEX-284): the text colour,
+/// then the background. A background answer read whole is `heard`. When
+/// every question has its background answer, the guard ends: Esc is not
+/// held longer than needed.
 #[derive(Debug)]
 struct LateReply {
     until: Instant,
+    /// Questions whose background answer has not come yet.
+    asked: u32,
+    /// The answer being read: `b'0'` for the text colour, `b'1'` for the
+    /// background, and its colour so far. `None`: it cannot be read (the
+    /// probe read its start, or a key came that is no character).
+    reading: Option<(u8, String)>,
+    /// The text colour of the last answer, for the background after it.
+    fg: Option<[u8; 3]>,
+    /// A background answer read whole, for the event loop.
+    heard: Option<crate::theme::Backdrop>,
     held: Vec<KeyEvent>,
     /// Inside an answer: the keys dropped so far.
     inside: Option<usize>,
@@ -306,6 +343,10 @@ impl LateReply {
         use crate::terminal::Cut;
         let mut guard = Self {
             until: now + LATE_REPLY_WINDOW,
+            asked: 1,
+            reading: None,
+            fg: None,
+            heard: None,
             held: Vec::new(),
             inside: None,
             esc: false,
@@ -328,6 +369,34 @@ impl LateReply {
         guard
     }
 
+    /// One more question: its answer can come for `LATE_REPLY_WINDOW`.
+    fn ask(&mut self, now: Instant) {
+        self.asked += 1;
+        self.until = now + LATE_REPLY_WINDOW;
+    }
+
+    /// An answer ended: keep what it said. The background answer is the
+    /// last of a question's two; when every question has one, the guard
+    /// ends.
+    fn answered(&mut self, now: Instant) {
+        match self.reading.take() {
+            Some((b'0', text)) => {
+                self.fg = crate::terminal::colour(text.as_bytes()).map(|(rgb, _)| rgb);
+            }
+            Some((_, text)) => {
+                // Unreadable: no colour, and the one ngt has stays.
+                self.heard = crate::terminal::background_colour(text.as_bytes())
+                    .map(|b| crate::theme::Backdrop { fg: self.fg, ..b });
+                self.fg = None;
+                self.asked = self.asked.saturating_sub(1);
+                if self.asked == 0 {
+                    self.until = now;
+                }
+            }
+            None => {}
+        }
+    }
+
     /// The window has passed and nothing is held.
     fn over(&self, now: Instant) -> bool {
         now >= self.until && self.held.is_empty() && self.inside.is_none()
@@ -339,9 +408,21 @@ impl LateReply {
             let end = key == KeyEvent::new(KeyCode::Char('\\'), KeyModifiers::ALT)
                 || key == KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL)
                 || (self.esc && key == KeyEvent::new(KeyCode::Char('\\'), KeyModifiers::NONE));
-            self.esc = key == KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+            let esc = key == KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
+            // Hex digits in upper case come with Shift.
+            let plain = key.modifiers.difference(KeyModifiers::SHIFT).is_empty();
+            match (&mut self.reading, key.code) {
+                _ if end || esc => {}
+                (Some((_, text)), KeyCode::Char(c)) if plain && !self.esc => text.push(c),
+                _ => self.reading = None,
+            }
+            self.esc = esc;
+            if end {
+                self.answered(now);
+            }
             if end || n + 1 >= LATE_REPLY_CAP {
                 self.inside = None;
+                self.reading = None;
                 self.esc = false;
                 self.wait = None;
             } else {
@@ -358,6 +439,16 @@ impl LateReply {
         let mut fitting = false;
         for way in fits {
             if self.held.len() == whole[way] {
+                // The digit before `;`: `0` text colour, `1` background.
+                let which = match self.held[self.held.len() - 2].code {
+                    KeyCode::Char('0') => b'0',
+                    _ => b'1',
+                };
+                self.reading = Some((which, String::new()));
+                // A new round: an older text colour is not this one's.
+                if which == b'0' {
+                    self.fg = None;
+                }
                 self.held.clear();
                 self.inside = Some(0);
                 self.wait = Some(now + LATE_REPLY_HOLD);
@@ -385,6 +476,7 @@ impl LateReply {
     /// No key came in time: the held keys go on; an answer has ended.
     fn timeout(&mut self) -> Vec<KeyEvent> {
         self.inside = None;
+        self.reading = None;
         self.esc = false;
         self.wait = None;
         std::mem::take(&mut self.held)
@@ -710,6 +802,119 @@ mod tests {
         assert_eq!(feed(&mut guard, &rest), [ch('k')]);
     }
 
+    /// NEX-284: the guard reads the colours from the answer's keys, in
+    /// either form, with either end and in either case: the text colour
+    /// goes with the background after it. An answer it cannot read gives
+    /// none, so the colours ngt has stay.
+    #[tokio::test]
+    async fn the_guard_reads_the_colours_from_the_answer() {
+        let dark = crate::theme::Backdrop {
+            kind: crate::theme::Background::Dark,
+            rgb: [0x1e, 0x1e, 0x2e],
+            fg: Some([0xcd, 0xd6, 0xf4]),
+        };
+        for esc_cut in [false, true] {
+            for bel in [false, true] {
+                let mut guard = LateReply::new(Instant::now(), Cut::None);
+                let mut keys = late_answer("10", esc_cut, "rgb:cdcd/d6d6/f4f4", bel);
+                keys.extend(late_answer("11", esc_cut, "rgb:1e1e/1e1e/2e2e", bel));
+                keys.push(ch('j'));
+                assert_eq!(feed(&mut guard, &keys), [ch('j')], "{esc_cut} {bel}");
+                assert_eq!(guard.heard, Some(dark), "{esc_cut} {bel}");
+            }
+        }
+        // Upper-case digits come with Shift; the background alone has no
+        // text colour.
+        let mut guard = LateReply::new(Instant::now(), Cut::None);
+        let mut keys = late_answer("11", false, "rgb:", true);
+        let end = keys.pop().unwrap();
+        keys.extend("FFFF/FFFF/FFFF".chars().map(|c| match c {
+            '/' => ch(c),
+            _ => press(KeyCode::Char(c), KeyModifiers::SHIFT),
+        }));
+        keys.push(end);
+        assert_eq!(feed(&mut guard, &keys), []);
+        let light = guard.heard.expect("no colour");
+        assert_eq!(
+            (light.kind, light.rgb, light.fg),
+            (crate::theme::Background::Light, [0xff; 3], None)
+        );
+        // Unreadable, or a key that is no character inside it.
+        let mut guard = LateReply::new(Instant::now(), Cut::None);
+        feed(&mut guard, &late_answer("11", false, "nope", true));
+        assert_eq!(guard.heard, None);
+        let mut guard = LateReply::new(Instant::now(), Cut::None);
+        let mut keys = late_answer("11", false, "rgb:1e1e/1e1e/2e2e", true);
+        keys.insert(8, press(KeyCode::Char('e'), KeyModifiers::ALT));
+        feed(&mut guard, &keys);
+        assert_eq!(guard.heard, None);
+        // The probe read the answer's start: the rest is not read.
+        let mut guard = LateReply::new(Instant::now(), Cut::Inside { esc: false });
+        feed(
+            &mut guard,
+            &late_answer("11", false, "rgb:0/0/0", true)[4..],
+        );
+        assert_eq!(guard.heard, None);
+        // The probe read the text colour; the background came late.
+        let mut ev = events(Vec::new());
+        ev.guard_late_reply(Cut::None, dark.fg);
+        let guard = ev.late.as_mut().unwrap();
+        feed(guard, &late_answer("11", false, "rgb:1e1e/1e1e/2e2e", true));
+        assert_eq!(guard.heard, Some(dark));
+        // A text colour never goes with a later round's background: here
+        // a key that is no character breaks the first background answer
+        // and the second text colour answer.
+        let broken = |code| {
+            let mut keys = late_answer(code, false, "rgb:1e1e/1e1e/2e2e", true);
+            keys.insert(8, press(KeyCode::Char('e'), KeyModifiers::ALT));
+            keys
+        };
+        let mut guard = LateReply::new(Instant::now(), Cut::None);
+        let mut keys = late_answer("10", false, "rgb:cdcd/d6d6/f4f4", true);
+        keys.extend(broken("11"));
+        keys.extend(broken("10"));
+        keys.extend(late_answer("11", false, "rgb:1e1e/1e1e/2e2e", true));
+        assert_eq!(feed(&mut guard, &keys), []);
+        assert_eq!(guard.heard.map(|b| b.fg), Some(None));
+    }
+
+    /// NEX-284: a question asked on focus. The loop gets the colours, and
+    /// the guard ends with the answer: an Esc after it goes on at once,
+    /// not after the hold. With two questions, it ends after both.
+    #[tokio::test]
+    async fn the_answer_to_a_question_ends_the_guard() {
+        let esc = press(KeyCode::Esc, KeyModifiers::NONE);
+        let answer = || late_answer("11", false, "rgb:1e1e/1e1e/2e2e", true);
+        let mut input: Vec<TermEvent> = answer().into_iter().map(TermEvent::Key).collect();
+        input.push(TermEvent::Key(esc));
+        let mut ev = events(input);
+        ev.colours_asked();
+        match ev.next().await.unwrap() {
+            Event::Background(b) => assert_eq!(b.rgb, [0x1e, 0x1e, 0x2e]),
+            other => panic!("expected the colours, got {other:?}"),
+        }
+        match ev.next().await.unwrap() {
+            Event::Key(k) => assert_eq!(k, esc),
+            other => panic!("expected Esc, got {other:?}"),
+        }
+        assert!(ev.late.is_none());
+        // Asked twice: the second answer is no keys either.
+        let mut input: Vec<TermEvent> = answer().into_iter().map(TermEvent::Key).collect();
+        input.extend(answer().into_iter().map(TermEvent::Key));
+        input.push(TermEvent::Key(ch('j')));
+        let mut ev = events(input);
+        ev.colours_asked();
+        ev.colours_asked();
+        for _ in 0..2 {
+            assert!(matches!(ev.next().await.unwrap(), Event::Background(_)));
+        }
+        match ev.next().await.unwrap() {
+            Event::Key(k) => assert_eq!(k, ch('j')),
+            other => panic!("expected j, got {other:?}"),
+        }
+        assert!(ev.late.is_none());
+    }
+
     /// NEX-61: keys that only start like an answer go on unchanged and in
     /// order; an answer stops at the cap.
     #[test]
@@ -749,7 +954,7 @@ mod tests {
     async fn the_guard_ends_after_its_window() {
         let alt = TermEvent::Key(press(KeyCode::Char(']'), KeyModifiers::ALT));
         let mut ev = events(vec![alt.clone(), key('1', KeyEventKind::Press)]);
-        ev.guard_late_reply(Cut::None);
+        ev.guard_late_reply(Cut::None, None);
         ev.late.as_mut().unwrap().until = Instant::now();
         for want in [press(KeyCode::Char(']'), KeyModifiers::ALT), ch('1')] {
             match ev.next().await.unwrap() {
@@ -759,16 +964,17 @@ mod tests {
         }
         assert!(ev.late.is_none());
         // Inside the window, a split answer is dropped and a lone Alt+]
-        // goes on after the hold.
+        // goes on after the hold. A text colour answer does not end the
+        // guard; a background answer would (NEX-284).
         let mut input = vec![key('k', KeyEventKind::Press)];
         input.extend(
-            late_answer("11", false, "rgb:0/0/0", false)
+            late_answer("10", false, "rgb:0/0/0", false)
                 .into_iter()
                 .map(TermEvent::Key),
         );
         input.push(alt);
         let mut ev = events(input);
-        ev.guard_late_reply(Cut::None);
+        ev.guard_late_reply(Cut::None, None);
         for want in [ch('k'), press(KeyCode::Char(']'), KeyModifiers::ALT)] {
             match ev.next().await.unwrap() {
                 Event::Key(k) => assert_eq!(k, want),

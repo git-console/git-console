@@ -104,7 +104,7 @@ pub fn use_kitty(tui: &mut Tui) -> io::Result<()> {
 /// the attributes was never coming (terminal-colorsaurus). `read_probe`
 /// reads the answers on a worker, so the first frame does not wait for
 /// them. Probe once per run: the answer holds after the editor and after
-/// `fg`.
+/// `fg`. Only the colours are asked again, on focus (`ask_colours`).
 ///
 /// Pushing the flags always fails on Windows (crossterm #1022): there, do
 /// not probe. tmux (3.6b checked) answers only the attributes query, so the
@@ -113,6 +113,17 @@ pub fn use_kitty(tui: &mut Tui) -> io::Result<()> {
 pub fn send_probe(tui: &mut Tui, kitty: bool, background: bool) -> io::Result<()> {
     let out = tui.backend_mut();
     out.write_all(&probe(kitty, background))?;
+    out.flush()
+}
+
+/// Ask the terminal for its text and background colours again (NEX-284),
+/// when the window gains focus: the OS may have switched between dark and
+/// light, and the terminal with it. The answer comes as keys
+/// (`Events::colours_asked` reads it). No attributes query: crossterm
+/// reads its answer itself, so it cannot end the wait.
+pub fn ask_colours(tui: &mut Tui) -> io::Result<()> {
+    let out = tui.backend_mut();
+    out.write_all(ASK_BACKGROUND)?;
     out.flush()
 }
 
@@ -379,7 +390,7 @@ fn osc_end(body: &[u8]) -> Option<(usize, usize)> {
 /// The background colour of an OSC 11 answer: its colour (`colour`) and
 /// its kind. Dark when its perceived lightness (CIE L*) is at most 50 of
 /// 100.
-fn background_colour(spec: &[u8]) -> Option<crate::theme::Backdrop> {
+pub(crate) fn background_colour(spec: &[u8]) -> Option<crate::theme::Backdrop> {
     let (rgb, unit) = colour(spec)?;
     // sRGB to linear light, relative luminance, then CIE L*.
     let linear = |c: f64| {
@@ -410,7 +421,7 @@ fn background_colour(spec: &[u8]) -> Option<crate::theme::Backdrop> {
 /// A colour of an OSC 10 or 11 answer, `rgb:R/G/B` or `rgba:R/G/B/A`,
 /// 1 to 4 hex digits per channel (XParseColor): as 8-bit sRGB, and as
 /// channels from 0 to 1.
-fn colour(spec: &[u8]) -> Option<([u8; 3], [f64; 3])> {
+pub(crate) fn colour(spec: &[u8]) -> Option<([u8; 3], [f64; 3])> {
     let spec = std::str::from_utf8(spec).ok()?;
     let (kind, rest) = spec.split_once(':')?;
     let parts: Vec<&str> = rest.split('/').collect();

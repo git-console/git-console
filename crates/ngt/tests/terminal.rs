@@ -1023,9 +1023,22 @@ fn a_late_background_answer_is_not_keys() {
         screen.contents()
     );
     assert!(shows_the_list(screen), "{}", screen.contents());
+    // NEX-284: the late answer sets the colours: the selection's tone.
+    let cell = screen.cell(selected_row(screen).unwrap(), 1).cloned();
+    assert!(
+        cell.as_ref()
+            .is_some_and(|c| !c.inverse() && matches!(c.bgcolor(), vt100::Color::Rgb(..))),
+        "{cell:?}"
+    );
     assert_eq!(pty.quit().0, Some(0));
     let log = sb.log();
     assert!(log.contains("no answer in time"), "{log}");
+    assert!(
+        log.lines().any(|l| l.contains("background=\"dark\"")
+            && l.contains("tones=\"terminal\"")
+            && l.contains("answered later")),
+        "{log}"
+    );
 }
 
 /// NEX-61: the probe's deadline came while the terminal was in the middle
@@ -1124,6 +1137,79 @@ fn a_background_answer_after_the_attributes_is_not_keys() {
     assert!(shows_the_list(screen), "{}", screen.contents());
     assert_eq!(pty.quit().0, Some(0));
     assert!(sb.log().contains("before the device attributes"));
+}
+
+/// NEX-284: when the window gains focus, ngt asks the terminal for its
+/// colours again (the OS may have switched between dark and light), and
+/// draws with the answer. It sends no attributes query, so the harness
+/// does not answer; the test does. The key after the answer stays a key.
+/// A terminal that never said its colours is not asked again.
+#[test]
+fn a_focus_in_asks_the_colours_again() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("focus-colours");
+    let asked = |bytes: &[u8]| {
+        bytes
+            .windows(ASK_BACKGROUND.len())
+            .filter(|w| *w == ASK_BACKGROUND)
+            .count()
+    };
+    let tone = |s: &vt100::Screen| {
+        let row = selected_row(s)?;
+        match s.cell(row, 1)?.bgcolor() {
+            vt100::Color::Rgb(r, g, b) => Some(u32::from(r) + u32::from(g) + u32::from(b)),
+            _ => None,
+        }
+    };
+    let mut pty = Pty::spawn_with(&sb, &[("COLORTERM", "truecolor")]);
+    pty.answer = Some(DARK);
+    assert!(pty.until(Duration::from_secs(5), |s| shows_the_list(s)
+        && tone(s).is_some_and(|t| t < 3 * 128)));
+    pty.until(Duration::from_millis(300), |_| false);
+    assert_eq!(asked(&pty.bytes), 1);
+    pty.master.write_all(b"\x1b[I").unwrap();
+    let end = Instant::now() + Duration::from_secs(5);
+    while asked(&pty.bytes) < 2 {
+        let left = end
+            .checked_duration_since(Instant::now())
+            .expect("not asked again within 5 s");
+        let chunk = pty.output.recv_timeout(left).unwrap();
+        pty.screen.process(&chunk);
+        pty.bytes.extend_from_slice(&chunk);
+    }
+    // Catppuccin Latte, then a key.
+    pty.master
+        .write_all(b"\x1b]10;rgb:4c4c/4f4f/6969\x1b\\\x1b]11;rgb:efef/f1f1/f5f5\x07j")
+        .unwrap();
+    assert!(
+        pty.until(Duration::from_secs(5), |s| selected(s)
+            == Some(FIRST_ROW + 1)
+            && tone(s).is_some_and(|t| t > 3 * 128)),
+        "no light tone, or the answer became keys:\n{}",
+        pty.screen.screen().contents()
+    );
+    assert!(shows_the_list(pty.screen.screen()));
+    assert_eq!(pty.quit().0, Some(0));
+    let log = sb.log();
+    assert!(
+        log.lines().any(|l| l.contains("background=\"light\"")
+            && l.contains("tones=\"terminal\"")
+            && l.contains("answered later")),
+        "{log}"
+    );
+
+    // No colour answer at the start: no question on focus.
+    sb.clear_log();
+    let mut pty = Pty::spawn_with(&sb, &[("COLORTERM", "truecolor")]);
+    pty.answer = Some(LEGACY);
+    assert!(pty.until(Duration::from_secs(5), shows_the_list));
+    pty.until(Duration::from_millis(300), |_| false);
+    pty.master.write_all(b"\x1b[Ij").unwrap();
+    assert!(pty.until(Duration::from_secs(2), |s| selected(s)
+        == Some(FIRST_ROW + 1)));
+    let (status, bytes) = pty.quit();
+    assert_eq!(status, Some(0));
+    assert_eq!(asked(&bytes), 1);
 }
 
 /// NEX-213: tmux answers the device attributes itself and never passes

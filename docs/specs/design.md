@@ -91,8 +91,10 @@ Rules:
 ## Colour tiers
 
 The default theme `terminal` follows the terminal's colours. ngt reads
-the text and background colours (OSC 10 and 11) once at start, without
-waiting on the first frame (doc 31).
+the text and background colours (OSC 10 and 11) at start, without
+waiting on the first frame (doc 31), and again when the window gains
+focus, so a switch of the OS between dark and light shows when you come
+back (NEX-284).
 
 | Tier | When | Tones |
 | --- | --- | --- |

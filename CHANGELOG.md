@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- With `[ui] background = "auto"`, ngt follows a terminal that switches
+  between dark and light with the OS (NEX-284). It asks the terminal for
+  its colours again when the window gains focus, and redraws with the
+  answer. A late answer at start now sets the colours too.
 - Commit steps in the diff (NEX-258): `C` shows one commit of the PR at
   a time, `(` and `)` go to the previous and next commit, and `C` or Esc
   goes back to the whole PR. Merge commits are skipped. A thread shows

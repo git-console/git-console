@@ -243,6 +243,9 @@ async fn main_loop(
     // fresh data (NEX-93).
     let started_ms =
         ngt_core::time::now_ms() - i64::try_from(timing::since_start_ms()).unwrap_or_default();
+    // The terminal's colours as it last said them (NEX-284): only a
+    // terminal that answered is asked again.
+    let mut backdrop: Option<theme::Backdrop> = None;
     // The first key since the last frame: key to frame ends at the next one.
     let mut key_at: Option<std::time::Instant> = None;
     // Time spent in steps (keys, updates) since that key (NEX-116).
@@ -266,7 +269,8 @@ async fn main_loop(
                 }
                 if asked.background {
                     // Before the typed keys, so a diff they open has it.
-                    let (backdrop, why) = terminal::background_of(&answer);
+                    let why;
+                    (backdrop, why) = terminal::background_of(&answer);
                     app.set_background(
                         backdrop.map(|b| b.kind),
                         backdrop.and_then(|b| b.colours()),
@@ -275,7 +279,7 @@ async fn main_loop(
                 }
                 events.start_terminal(EventStream::new());
                 if asked.background && answer.may_answer_late(asked.tmux) {
-                    events.guard_late_reply(answer.cut);
+                    events.guard_late_reply(answer.cut, answer.foreground);
                 }
                 events.replay(answer.typed);
                 continue;
@@ -342,7 +346,25 @@ async fn main_loop(
                     events.request_frame();
                 }
             }
-            Event::FocusGained => app.focus(true),
+            Event::FocusGained => {
+                app.focus(true);
+                // The OS may have switched between dark and light while
+                // the window was away (NEX-284). Never mode 2031: its
+                // reports are `CSI ? 997 ; n n`, and crossterm drops keys
+                // after an answer it does not know.
+                if asked.background && probe.is_none() && backdrop.is_some() {
+                    terminal::ask_colours(tui)?;
+                    events.colours_asked();
+                }
+            }
+            Event::Background(heard) => {
+                if backdrop != Some(heard) {
+                    backdrop = Some(heard);
+                    app.set_background(Some(heard.kind), heard.colours());
+                    log_background(app, "the terminal answered later");
+                    events.request_frame();
+                }
+            }
             Event::FocusLost => app.focus(false),
             Event::Tick => events.request_frame(),
             Event::Draw => {

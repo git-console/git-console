@@ -203,7 +203,17 @@ actionable.
   `Events::guard_late_reply`: a late attributes answer, a cut answer, or
   none at all (GNU screen answers DA1 itself). A read can stop between
   ESC and `]` or `\`: crossterm then sends Esc and a plain key.
-  `NGT_DEBUG_PROBE_EXTRA_MS` sets a debug build's read-on time. Never send `CSI ? … n` queries (`996 n`):
+  `NGT_DEBUG_PROBE_EXTRA_MS` sets a debug build's read-on time.
+  The guard also reads the colours from those keys (NEX-284) and sends
+  `Event::Background`; a focus-in asks again through
+  `terminal::ask_colours` and `Events::colours_asked`. Never stop the
+  `EventStream` to read an answer: keys typed meanwhile come as kitty
+  `CSI u` sequences, which `read_probe` drops. Live check without a
+  GUI: tmux 3.4+ answers OSC 10/11 from the pane's `window-style`, and
+  `select-pane` sends the pane focus events. That needs `set -s
+  focus-events on` (a server option), an attached client with `TERM` set
+  (a pty), and a `CSI I` from that client first.
+  Never send `CSI ? … n` queries (`996 n`):
   crossterm keeps an answer it does not know and drops every key until a
   `u` or a `c`. The pty harness answers on `CSI c` only; an e2e test
   that needs the background sets `COLORTERM=truecolor` (the sandbox has

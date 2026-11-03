@@ -92,8 +92,10 @@ light (NEX-61). The diff uses it to tint changed lines: with 24-bit
 colour, an added or removed line's code sits on a dim tint, and its
 changed words on a stronger one (GitHub's diff colours; added lines blue
 with `palette = "colorblind"`). With
-`"auto"`, the TUI asks the terminal once at start (OSC 11), only when
-`COLORTERM` says 24-bit colour and not inside GNU screen. When the
+`"auto"`, the TUI asks the terminal at start (OSC 11), only when
+`COLORTERM` says 24-bit colour and not inside GNU screen. It asks again
+when the window gains focus, so it follows a terminal that switches
+between dark and light with the OS (NEX-284). When the
 terminal does not answer, the background is unknown and the diff draws
 no tint: changed words show in reverse video, as without colour. `"dark"` or `"light"` asks nothing; set it when your terminal
 does not answer, or answers wrongly. The terminal spec

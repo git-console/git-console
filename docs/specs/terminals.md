@@ -37,7 +37,8 @@ At start, in this order:
 
 crossterm's own probe waits up to 2 s when nothing answers; Codex found the
 same and reads the answer itself with a 250 ms limit. ngt probes once per
-run. After the editor and after `fg` it uses the same answer.
+run. After the editor and after `fg` it uses the same answer. Only the
+colours are asked again, on focus (below).
 
 Keys typed before the terminal answers are kept (NEX-114): the probe
 reader returns the keys among the bytes it read, and the app handles them
@@ -91,16 +92,35 @@ attributes itself and never passes the colour query on, so none can come
 late; without this Esc waited 100 ms for the first 10 s in tmux 3.2 and
 3.3a (NEX-213). It holds
 Alt+`]` (or Esc then `]`) and drops the keys after it when they spell
-`11;`, up to Alt+`\`, Ctrl-G or Esc then `\` (a read cut between the two
+`11;` or `10;`, up to Alt+`\`, Ctrl-G or Esc then `\` (a read cut between the two
 bytes of `ESC \`), at most 64 keys. Keys that do not spell it go on,
 unchanged and in order; a held key goes on after 100 ms without a next
-key. A late answer does not set the background. Bytes of an answer read
+key. The guard reads the colours from the keys it drops (NEX-284): a
+late answer sets the background as an answer in time does. An answer it
+cannot read, or one the probe read the start of, sets nothing. Bytes of an answer read
 during the probe are never replayed as keys. When those bytes end on a
 lone ESC, that ESC is held as the guard's first key, not replayed: it is
 the start of an answer, or the Esc key.
 
 ngt does not send `CSI ? 996 n` (the theme report): crossterm 0.29 keeps
 its answer in its buffer and drops every key until a `u` or a `c`.
+
+### Dark and light while ngt runs (NEX-284)
+
+Some terminals change their colours when the OS switches between dark
+and light: Ghostty with `theme = light:…,dark:…`, iTerm2 with colours per
+mode, Terminal.app's Basic profile. ngt asks again with `OSC 10 ; ? BEL`
+and `OSC 11 ; ? BEL` each time the terminal says the window gained focus
+(`CSI I`), only when the probe asked them and the terminal has answered
+once with a colour. No attributes query goes with them: crossterm reads
+that answer itself, so ngt cannot see it. The answer comes as keys, and
+the guard above reads it, for 10 s from the last question. When every
+question has its background answer, the guard ends at once, so Esc is
+not held after it. A new colour redraws every view with it; the same
+colour changes nothing. No answer, or one ngt cannot read, keeps the
+colours ngt has. ngt does not follow a switch while its window has focus:
+the theme change reports (mode 2031) that would say so are `CSI ? 997 ; n
+n`, which crossterm 0.29 cannot read (above).
 
 Research: `docs/research/engineering/31-terminal-background.md`.
 
