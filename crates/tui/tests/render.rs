@@ -190,6 +190,8 @@ fn synced(ago: i64, error: Option<&str>) -> SyncStatus {
 thread_local! {
     /// `Harness::new` draws in colour while this is set (`in_colour`).
     static IN_COLOUR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// `Harness::new` draws with this theme while it is set (`in_theme`).
+    static IN_THEME: std::cell::Cell<Option<Theme>> = const { std::cell::Cell::new(None) };
 }
 
 /// A view as `open` builds it, but in colour: for a painted snapshot of
@@ -201,6 +203,15 @@ fn in_colour(open: impl FnOnce() -> Harness) -> Harness {
     h
 }
 
+/// A view as `open` builds it, with the terminal's tones of `theme`: for
+/// the colour frames of every view (`shots`, NEX-287).
+fn in_theme(theme: Theme, open: impl FnOnce() -> Harness) -> Harness {
+    IN_THEME.with(|c| c.set(Some(theme)));
+    let h = open();
+    IN_THEME.with(|c| c.set(None));
+    h
+}
+
 struct Harness {
     app: App,
     commands: mpsc::Receiver<Command>,
@@ -208,7 +219,11 @@ struct Harness {
 
 impl Harness {
     fn new(icons: IconSet) -> Self {
-        Self::themed(Theme::new(icons, IN_COLOUR.with(std::cell::Cell::get)))
+        Self::themed(
+            IN_THEME
+                .with(std::cell::Cell::get)
+                .unwrap_or_else(|| Theme::new(icons, IN_COLOUR.with(std::cell::Cell::get))),
+        )
     }
 
     fn themed(theme: Theme) -> Self {
@@ -8019,6 +8034,42 @@ mod landed_view {
         f
     }
 
+    /// A window with no landing: every hour and repo read, every main
+    /// green (NEX-287: landed's empty state in the shots).
+    pub(super) fn quiet() -> Feed {
+        use ngt_core::landed::{Hour, Hours, MainState, WindowFacts};
+        let hours = hours();
+        Feed {
+            rows: vec![],
+            total: 0,
+            failed: 0,
+            facts: Some(WindowFacts {
+                hours: Hours {
+                    hours: vec![
+                        Hour {
+                            landed: 0,
+                            red: false,
+                            read: true,
+                        };
+                        hours.hours.len()
+                    ],
+                    ..hours
+                },
+                main: MainState {
+                    repos: 4,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+            failing: 0,
+            releases_failing: 0,
+            pending: 0,
+            unreached: 0,
+            gone: 0,
+            ..feed()
+        }
+    }
+
     fn base_feed() -> Feed {
         Feed {
             filter: Default::default(),
@@ -11712,7 +11763,7 @@ mod next_view {
     /// One of each group, one PR with two reasons, one snoozed, and two
     /// PRs whose state is not known. The first has activity the user has
     /// not read (NEX-119); GitHub says the second was read.
-    fn shown() -> Shown {
+    pub(super) fn shown() -> Shown {
         let mut q = queue();
         q[0].details.as_mut().expect("details").read_by_viewer = Some(false);
         q[1].details.as_mut().expect("details").read_by_viewer = Some(true);
@@ -11778,7 +11829,7 @@ mod next_view {
         h
     }
 
-    fn answered(h: &mut Harness, shown: Shown, syncing: bool, problem: Option<&str>) {
+    pub(super) fn answered(h: &mut Harness, shown: Shown, syncing: bool, problem: Option<&str>) {
         h.app.update(&Update::Next {
             shown: std::sync::Arc::new(shown),
             syncing,
@@ -15594,7 +15645,7 @@ mod merge_writes {
     }
 
     /// What the session sends for a ready PR on a repo that squashes.
-    fn ready() -> WriteContext {
+    pub(super) fn ready() -> WriteContext {
         WriteContext {
             state: Some(ngt_proto::PrState::Open),
             merge: Some(MergeContext {
@@ -15613,7 +15664,7 @@ mod merge_writes {
         }
     }
 
-    fn merging(icons: IconSet) -> Harness {
+    pub(super) fn merging(icons: IconSet) -> Harness {
         let mut h = if icons == IconSet::Unicode {
             loaded()
         } else {
@@ -19364,6 +19415,102 @@ mod shots {
             .with_background(Some(p.kind), Some(Colours { fg: p.fg, bg: p.bg }))
     }
 
+    /// Every other view, popup and state (NEX-287), from the fixtures of
+    /// their own tests, built with this terminal's tones.
+    fn views(p: &Palette) -> Vec<(&'static str, Harness, u16, u16)> {
+        let t = themed(p);
+        let view = |name, open: &dyn Fn() -> Harness| (name, in_theme(t, open), 120, 35);
+        let popup = |name, open: &dyn Fn() -> Harness| (name, in_theme(t, open), 100, 24);
+        let keys = |mut h: Harness, keys: &[KeyCode]| {
+            for k in keys {
+                h.press(*k);
+            }
+            h
+        };
+        let list = || Harness::new(IconSet::Unicode).with(normal());
+        let in_tz = |mut h: Harness| {
+            h.app
+                .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
+            h
+        };
+        vec![
+            view("activity", &|| activity_view::opened(IconSet::Unicode)),
+            view(":next", &|| next_view::with_queue(IconSet::Unicode)),
+            view("ci board", &|| ci_board::shown(IconSet::Unicode)),
+            view("checks", &|| ci_view::shown(IconSet::Unicode)),
+            view("job log", &|| {
+                ci_view::with_log(IconSet::Unicode, ci_view::job_log(0))
+            }),
+            view("x-ray", &|| xray_view::unfolded(IconSet::Unicode)),
+            view("versions compare", &|| {
+                xray_view::compare::shown(IconSet::Unicode, xray_view::compare::same_base(), true)
+            }),
+            view("path", &|| xray_path_view::shown(IconSet::Unicode)),
+            view("search", &|| search_view::shown(IconSet::Unicode)),
+            view("overlap", &|| change_areas::shown(IconSet::Unicode)),
+            view("doctor", &|| doctor_view::harness(IconSet::Unicode)),
+            view("help", &|| keys(list(), &[KeyCode::Char('?')])),
+            popup("approve", &|| {
+                let mut h = writes::loaded();
+                h.press(KeyCode::Char('v'));
+                writes::prepared(&mut h, writes::context(vec![]));
+                h
+            }),
+            popup("merge", &|| merge_writes::merging(IconSet::Unicode)),
+            popup("reviewer picker", &|| {
+                let mut h = writes::loaded();
+                h.press(KeyCode::Char('R'));
+                let r = |login: &str| ngt_core::review::Reviewer {
+                    login: login.into(),
+                    id: format!("U_{login}"),
+                };
+                writes::prepared(&mut h, writes::context(vec![r("lena"), r("jdoe")]));
+                h
+            }),
+            popup("facet picker", &|| keys(list(), &[KeyCode::Char('f')])),
+            popup("sort picker", &|| keys(list(), &[KeyCode::Char('s')])),
+            popup("copy menu", &|| keys(list(), &[KeyCode::Char('y')])),
+            popup("file picker", &|| {
+                keys(
+                    diff_view::diff_open(IconSet::Unicode),
+                    &[KeyCode::Char('f')],
+                )
+            }),
+            popup("theme picker", &|| {
+                let mut h = list();
+                h.press(KeyCode::Char(':'));
+                type_text(&mut h, "theme");
+                h.press(KeyCode::Enter);
+                h
+            }),
+            view("list loading", &|| Harness::new(IconSet::Unicode)),
+            view("list empty", &|| {
+                Harness::new(IconSet::Unicode).with(SectionView {
+                    prs: vec![],
+                    ..normal()
+                })
+            }),
+            view("landed loading", &|| {
+                keys(in_tz(list()), &[KeyCode::Char('L')])
+            }),
+            view("landed empty", &|| {
+                let mut h = keys(in_tz(list()), &[KeyCode::Char('L')]);
+                h.app
+                    .update(&Update::Landed(Box::new(landed_view::quiet())));
+                h
+            }),
+            view(":next loading", &|| next_view::opened(IconSet::Unicode)),
+            view(":next empty", &|| {
+                let mut h = next_view::opened(IconSet::Unicode);
+                let mut s = next_view::shown();
+                s.queue.rows.clear();
+                s.snoozed.clear();
+                next_view::answered(&mut h, s, false, None);
+                h
+            }),
+        ]
+    }
+
     #[test]
     #[ignore = "writes HTML for design review; set NGT_SHOTS"]
     // A review tool, not the render path: it writes its pages to disk.
@@ -19473,6 +19620,8 @@ mod shots {
                     35,
                 ),
             ];
+            let mut screens = screens;
+            screens.extend(views(p));
             let mut classes = Vec::new();
             let mut body = String::new();
             for (name, h, w, rows) in &screens {

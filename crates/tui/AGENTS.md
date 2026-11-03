@@ -136,6 +136,9 @@ actionable.
   -- --ignored shots` writes HTML pages of real frames with the
   terminal's tones (iTerm2 dark, Terminal.app light). Look at them
   against the mockups before a design PR: text snapshots show no colour.
+  Every view, popup and empty or loading state has a frame there
+  (NEX-287); a new one goes into `shots::views`. `in_theme` builds any
+  fixture made with `Harness::new` in the terminal's tones.
 - The list's preview (NEX-254, `components/preview.rs`) draws its
   facts from the list's row and its description from
   `Update::Preview` (a cache read, `Command::Preview`, sent from
