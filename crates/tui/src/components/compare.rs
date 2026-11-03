@@ -350,8 +350,8 @@ impl CompareView {
             });
         }
         let mut out = vec![Line::from(vec![
-            Span::styled(first, t.title),
-            Span::styled(format!("  {}", clean(&self.pr.title)), Style::default()),
+            Span::styled(format!("{first}  "), t.body),
+            Span::styled(clean(&self.pr.title), t.title),
         ])];
         match &self.compare {
             None if self.reading => out.push(Line::styled(

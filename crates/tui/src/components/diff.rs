@@ -2431,7 +2431,7 @@ impl DiffView {
                 t.accent,
             ),
             Span::styled(format!("{short} "), t.muted),
-            Span::styled(clean(&step.headline), t.title),
+            Span::styled(clean(&step.headline), t.body),
         ];
         let files = step.files.map_or_else(
             || "files not counted".to_owned(),
@@ -2511,7 +2511,7 @@ impl DiffView {
         let head: String = d.head_oid.chars().take(7).collect();
         // With the files pane beside it, the pane holds the files, their
         // counts and their Viewed marks (NEX-258).
-        let mut spans = vec![Span::styled(format!(" {} ", self.pr.pr_ref), t.title)];
+        let mut spans = vec![Span::styled(format!(" {} ", self.pr.pr_ref), t.body)];
         if !pane {
             spans.extend([
                 Span::raw(format!(
@@ -2633,7 +2633,7 @@ impl DiffView {
         let range = self.range_label().unwrap_or_default();
         let mut spans = vec![Span::styled(
             format!(" {} · {range} ", self.pr.pr_ref),
-            t.title,
+            t.body,
         )];
         let short = |o: &str| o.chars().take(7).collect::<String>();
         match (
@@ -3428,7 +3428,7 @@ impl DiffView {
             Span::styled(format!("{} ", t.icons.rule), t.rule),
             Span::styled(letter, status),
             Span::raw(" "),
-            Span::styled(name, t.title),
+            Span::styled(name, t.body),
         ];
         spans.extend(counts);
         spans.push(Span::styled(hidden, t.notable));

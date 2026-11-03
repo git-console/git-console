@@ -289,7 +289,7 @@ impl<R: Fields + ?Sized> FilterLine<R> {
             let text = clean(&w.text);
             if colour {
                 // A chip on the surface tone (NEX-254).
-                spans.push(Span::styled(format!(" {text} "), t.surface.patch(t.title)));
+                spans.push(Span::styled(format!(" {text} "), t.surface.patch(t.body)));
             } else if w.field {
                 // Brackets mark a chip without colour (ADR 0005).
                 spans.push(Span::styled(format!("[{text}]"), t.key));

@@ -836,7 +836,7 @@ impl PrListView {
                 last_synced_at_ms: None,
                 ..
             })
-            | None => (String::new(), t.title),
+            | None => (String::new(), t.body),
             Some(SyncStatus {
                 complete: Some(false),
                 total,
@@ -847,7 +847,7 @@ impl PrListView {
                 total: Some(total), ..
             }) if cut_at_limit(n, *total) => (format!("({n} of {total})"), t.warn),
             Some(_) if t.has_colour() => (n.to_string(), t.accent),
-            Some(_) => (format!("({n})"), t.title),
+            Some(_) => (format!("({n})"), t.body),
         };
         let mut spans = self.tabs(ctx, &count, count_style, false);
         let mut filter: Vec<Span<'static>> = self.filter_spans(ctx);
@@ -934,7 +934,7 @@ impl PrListView {
     ) -> Vec<Span<'static>> {
         let t = ctx.theme;
         if self.sections.len() == 1 {
-            let mut spans = vec![Span::styled(format!(" {} ", self.title()), t.title)];
+            let mut spans = vec![Span::styled(format!(" {} ", self.title()), t.body)];
             if !count.is_empty() {
                 spans.push(Span::styled(format!("{count} "), count_style));
             }
@@ -948,18 +948,18 @@ impl PrListView {
             if i == self.active && colour {
                 spans.push(Span::styled(
                     format!("{} {}", i + 1, s.title),
-                    t.title.add_modifier(Modifier::UNDERLINED),
+                    t.body.add_modifier(Modifier::UNDERLINED),
                 ));
                 if !count.is_empty() {
                     spans.push(Span::styled(format!(" {count}"), count_style));
                 }
                 spans.push(Span::raw("   "));
             } else if i == self.active {
-                spans.push(Span::styled(format!("[{} {}", i + 1, s.title), t.title));
+                spans.push(Span::styled(format!("[{} {}", i + 1, s.title), t.body));
                 if !count.is_empty() {
                     spans.push(Span::styled(format!(" {count}"), count_style));
                 }
-                spans.push(Span::styled("]  ", t.title));
+                spans.push(Span::styled("]  ", t.body));
             } else if short {
                 spans.push(Span::styled(format!("{}  ", i + 1), t.muted));
             } else if colour {
@@ -1029,7 +1029,7 @@ impl PrListView {
         if let Some(at) = s.last_synced_at_ms {
             spans.push(Span::styled(
                 format!(" · showing data from {} ", ago(now, at)),
-                on(t.title),
+                on(t.body),
             ));
         }
         Some(Line::from(spans).style(t.surface))
@@ -2105,7 +2105,7 @@ fn row(
     }
     title.push_str(&pr.title);
     // A draft's title is quieter than a ready PR's.
-    let base = if pr.is_draft { t.muted } else { t.title };
+    let base = if pr.is_draft { t.muted } else { t.body };
     spans.extend(restyle(
         marked_as(fit(&title, c.title, ell), marks, mark, base),
         &ranges,

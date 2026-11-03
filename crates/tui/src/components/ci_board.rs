@@ -713,7 +713,7 @@ impl CiBoardView {
             Span::raw(" "),
             Span::styled(mark, style),
             Span::raw(" "),
-            Span::styled(pr_ref, t.title),
+            Span::styled(pr_ref, t.body),
             Span::raw("  "),
             Span::raw(fit(&row.pr.title, title_w, t.icons.ellipsis)),
             Span::raw("  "),
@@ -787,7 +787,7 @@ impl CiBoardView {
             Span::raw(" "),
             Span::styled(mark, mark_style),
             Span::raw(" "),
-            Span::styled(clean(&tip.repo), t.title),
+            Span::styled(clean(&tip.repo), t.body),
             Span::styled(format!("  {oid}  "), t.muted),
             Span::styled(state, style),
         ];
@@ -839,7 +839,7 @@ impl CiBoardView {
             Span::raw(" "),
             Span::styled(t.icons.pending, t.pending),
             Span::raw(" "),
-            Span::styled(pr_ref, t.title),
+            Span::styled(pr_ref, t.body),
             Span::raw("  "),
             Span::raw(fit(&q.pr.title, title_w, t.icons.ellipsis)),
             Span::raw("  "),
@@ -888,7 +888,7 @@ impl CiBoardView {
         if b.branches_unknown > 0 {
             branches.push_str(&format!(", {} not known", b.branches_unknown));
         }
-        let mut spans = vec![Span::styled(" CI · ", t.title)];
+        let mut spans = vec![Span::styled(" CI", t.title), Span::raw(" · ")];
         // Red first, so a narrow terminal cuts the rest, not this.
         if !b.red.is_empty() {
             spans.push(Span::styled(branches, t.alert));

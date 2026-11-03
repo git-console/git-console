@@ -29,6 +29,7 @@ pub mod pr_list;
 mod preview;
 pub mod search;
 pub mod status;
+mod tabs;
 pub(crate) mod text;
 pub mod xray;
 pub mod xray_path;

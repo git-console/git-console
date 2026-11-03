@@ -778,7 +778,7 @@ impl CommandBar {
                         // a note between, in its own tone with its glyph.
                         let mut spans = vec![
                             Span::styled(format!(" {mark} "), t.accent),
-                            Span::styled(fit(&a.label, name_w, t.icons.ellipsis), t.title),
+                            Span::styled(fit(&a.label, name_w, t.icons.ellipsis), t.body),
                         ];
                         let free = room.saturating_sub(3 + name_w + width(&a.hint) + 2);
                         let mut used = 0;
@@ -837,7 +837,7 @@ impl CommandBar {
                                 fit(title, room.saturating_sub(used), t.icons.ellipsis)
                                     .trim_end()
                                     .to_owned(),
-                                t.title,
+                                t.body,
                             ),
                         ])
                     }
@@ -845,7 +845,7 @@ impl CommandBar {
                         Span::styled(format!(" {mark} "), t.accent),
                         Span::styled(
                             fit(&p.repos[*j], room.saturating_sub(3), t.icons.ellipsis),
-                            t.title,
+                            t.body,
                         ),
                     ]),
                 };

@@ -823,7 +823,7 @@ impl XrayView {
                 }
                 Line::from(vec![
                     Span::styled(format!(" {:<12}", version_label(v)), t.key),
-                    Span::styled(format!("{head}  "), t.title),
+                    Span::styled(format!("{head}  "), t.body),
                     Span::styled(notes.join(" · "), t.muted),
                 ])
             })
@@ -952,8 +952,8 @@ impl XrayView {
             ));
         }
         let mut out = vec![Line::from(vec![
-            Span::styled(counts, t.title),
-            Span::styled(format!("  {}", clean(&self.pr.title)), Style::default()),
+            Span::styled(format!("{counts}  "), t.body),
+            Span::styled(clean(&self.pr.title), t.title),
         ])];
         if let Some(l) = self.list() {
             let mut said = format!(" commits read {}", ago(ctx.now_ms, l.fetched_at_ms));
@@ -1125,9 +1125,9 @@ impl XrayView {
         let mut parts: Vec<Span<'static>> = Vec::new();
         match ver.number {
             Some(n) => {
-                lead.push(Span::styled(format!("v{n} "), t.title));
+                lead.push(Span::styled(format!("v{n} "), t.body));
                 if let Some(h) = &ver.head {
-                    lead.push(Span::styled(format!("{} ", &h[..7.min(h.len())]), t.title));
+                    lead.push(Span::styled(format!("{} ", &h[..7.min(h.len())]), t.body));
                 }
                 if let Some(h) = &ver.headline {
                     lead.push(Span::raw(format!("{}  ", clean(h))));
@@ -1149,7 +1149,7 @@ impl XrayView {
             // A group: after which version, when one came before it.
             None => {
                 if let Some(a) = ver.after {
-                    lead.push(Span::styled(format!("after v{a}"), t.title));
+                    lead.push(Span::styled(format!("after v{a}"), t.body));
                     lead.push(sep());
                 }
             }
@@ -1167,7 +1167,7 @@ impl XrayView {
         // Before CI and the reviews, which can be long: the row cuts its
         // end.
         if ver.mine {
-            parts.push(Span::styled("my review".to_owned(), t.title));
+            parts.push(Span::styled("my review".to_owned(), t.body));
         }
         match ver.new {
             Some(true) => parts.push(Span::styled("new".to_owned(), t.new)),
@@ -1226,7 +1226,7 @@ impl XrayView {
                         vec![
                             Span::raw(format!(" {pad}{mark} ")),
                             Span::styled(format!("{:>3} ", i + 1), t.muted),
-                            Span::styled(format!("{} ", &c.oid[..7.min(c.oid.len())]), t.title),
+                            Span::styled(format!("{} ", &c.oid[..7.min(c.oid.len())]), t.body),
                             Span::raw(format!("{}  ", clean(&c.headline))),
                             Span::styled(
                                 format!(
@@ -1242,7 +1242,7 @@ impl XrayView {
                     }
                     Kind::Gone(oid) => vec![
                         Span::raw(format!(" {pad}{mark}     ")),
-                        Span::styled(format!("{} ", &oid[..7.min(oid.len())]), t.title),
+                        Span::styled(format!("{} ", &oid[..7.min(oid.len())]), t.body),
                         Span::styled(
                             "no longer in the PR (force push or rebase)".to_owned(),
                             t.warn,

@@ -456,6 +456,16 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- One look in every view, as landed's (NEX-286). Each view's title is
+  bold: the PR view, activity, the CI board, checks, the job log,
+  overlap, the x-ray, the versions compare, the path view and doctor.
+  The PR view's ref line is muted, as the preview's. The rules in the
+  PR view, under activity's detail and in a description use the rule
+  tone. Activity's detail names the day as landed's does (`Today
+  11:51`), in the muted tone. `:next`'s tabs look as landed's: the tab
+  on screen underlined with its count in the accent, then a rule. The
+  PR view's SINCE YOUR REVIEW head is in faint capitals, as its other
+  section heads.
 - The breadcrumb names each view with one short noun and the PR's
   number (NEX-282): `ngt · next › #4812 › diff`, `ngt · ci › #4812
   checks › log Tests`. The checks view says `checks`, not `ci #4812`;

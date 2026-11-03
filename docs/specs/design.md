@@ -63,7 +63,8 @@ Views take every style from a role in `Theme`, never a literal colour.
 
 | Role | Use | Target contrast on bg |
 | --- | --- | --- |
-| body | titles, values, code | the terminal's own |
+| body | values, row titles, code | the terminal's own |
+| title | a view's title: body in bold | the terminal's own |
 | muted | labels, repo, number, author, age | 4.5:1 |
 | faint | group names, column heads, hints' separators, bots and unknown authors | 3:1 |
 | rule | separators and borders | none (decoration) |
@@ -80,10 +81,18 @@ Rules:
 
 - Bold marks only the one element in focus (a view title or the
   selected row's title). Never bold with an ANSI colour: many terminals
-  then draw the bright variant. Without colour, alerts are bold.
+  then draw the bright variant. Without colour, alerts are bold. The
+  `title` role holds it (NEX-286): each view draws its title with it
+  (`Landed`, `Activity`, `CI`, `Overlap`, the PR's title in the PR view,
+  checks, x-ray and compare, the check in the job log, the path, the
+  doctor's command); `:next`, search, the diff and the PR list have no
+  title line. A section head inside a view is not a title.
   Exceptions until their view is redone: a suggestion with hidden
   characters (NEX-243, a security cue) and thread author heads in the
   diff (NEX-258).
+- Rules (separators) use the `rule` tone, as landed's: the
+  PR view's rule under its facts, the rule above activity's and
+  landed's detail, and a rule in a description (NEX-286).
 - Muted and faint text meet their targets on the selection too, so the
   selected row needs no other text colour. (A built-in theme whose
   muted tone fails on its selection draws muted text in body there.)
@@ -212,12 +221,16 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   undo` while an applied filter is refined; founder 2026-11-02,
   NEX-259).
 - Lists: section tabs with counts; the active tab underlined, its count
-  in the accent (brackets without colour); the title column takes the
-  free width; status columns are glyphs. The title is the strongest
-  text; repo, number, author, age and counts are muted; a bot or an
-  unknown author faint and italic; a tag on the title (`draft`,
-  `merged`, `re-review`) in its own tone, in brackets without colour; a
-  draft's title muted. Tags and chips lose their brackets only with the
+  in the accent (brackets without colour). Landed's and `:next`'s tabs
+  draw through one helper (`components/tabs.rs`, NEX-286): the others a
+  faint number, a muted name and the count; what the view adds (`· 2 not
+  known`) after them; then a rule to the end of the line when it fits.
+  The PR list's tabs do not use it yet. The title column takes the free
+  width; status columns are glyphs. The title is the strongest text;
+  repo, number, author, age and counts are muted; a bot or an unknown
+  author faint and italic; a tag on the title (`draft`, `merged`,
+  `re-review`) in its own tone, in brackets without colour; a draft's
+  title muted. Tags and chips lose their brackets only with the
   terminal's tones (in the basic tier `faint` and `muted` are both
   `DIM`), and a row the last sync did not see keeps them. The selected
   row: the cursor `›` in the accent on the selection tone (`▌` is East
@@ -293,10 +306,10 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   same window marks (`✦`) and tints a new landing (the accent) and CI
   that failed since (alert), as the PR list does; a branch that newly
   turned red tints the red line. A wider read (`m`) marks nothing.
-- Section and group heads in faint capitals everywhere (NEX-259,
-  founder 2026-11-02): the PR view's DESCRIPTION, CHECKS, REVIEWS,
-  THREADS and CONVERSATION (their counts after them), the preview's
-  `── DESCRIPTION ──` (NEX-285), and the `f`
+- Section and group heads in faint capitals everywhere (NEX-259, founder
+  2026-11-02): the PR view's DESCRIPTION, CHECKS, REVIEWS, THREADS,
+  CONVERSATION and SINCE YOUR REVIEW (NEX-286; their counts or details
+  after them), the preview's `── DESCRIPTION ──` (NEX-285), and the `f`
   picker's field groups (AUTHOR KIND, REPO; the terms it adds stay as
   typed, `author-kind:bot`). Keys that mean one thing per view stay so
   (`m`, `p`, `l`): the hints and `?` say what they do.
@@ -327,8 +340,10 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   KIND, REF, WHO, COMMITS, PR, SIZE) and faint day heads, as landed;
   SIZE says `-` for an event with no PR and `?` for a size not known;
   `9999999..aaaaaaa` between commits (git's notation; `›` reads as the
-  cursor). Overlap's NOT KNOWN head is faint capitals with its count;
-  a failed read while the map stays is in warn. Landed says passing,
+  cursor). Activity's detail is muted and names the day as landed's
+  does (`Today 11:51`, the year when it is not this year's; NEX-286).
+  Overlap's NOT KNOWN head is faint capitals with its count; a failed
+  read while the map stays is in warn. Landed says passing,
   failing and not known; its `ci:` filter keeps its values
   (`ci:pass`), which are grammar.
 - The PR view and the path view (NEX-259, part 4): the PR view's fact

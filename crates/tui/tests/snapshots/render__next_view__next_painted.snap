@@ -4,8 +4,8 @@ expression: "super::diff_view::painted(&h, 120, 24)"
 ---
  ngt · torben@github.com · next                                                                           synced 3m ago
 ccccc
- [1 Waiting on me 6]  2 Snoozed 1 · 2 not known
-.................................yyyyyyyyyyyyyy
+ 1 Waiting on me 6   2 Snoozed 1 · 2 not known   ──────────────────────────────────────────────────────────────────────
+................cc..............yyyyyyyyyyyyyy
 
         PR                      TITLE                   WHY IT IS HERE                          WHO                 AGE
   WAITING ON YOU  2

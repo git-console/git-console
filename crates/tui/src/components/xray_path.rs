@@ -291,7 +291,7 @@ impl PathView {
     fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let mut out = vec![Line::from(vec![
-            Span::styled(format!(" {} ", clean(&self.ask.repo)), t.title),
+            Span::styled(format!(" {} ", clean(&self.ask.repo)), t.body),
             Span::styled(clean(&self.ask.path), t.title),
         ])];
         if let Some(v) = &self.view {
@@ -414,7 +414,7 @@ impl PathView {
             ),
         };
         Line::from(vec![
-            Span::styled(format!(" {fold} {title}"), t.title),
+            Span::styled(format!(" {fold} {title}"), t.body),
             Span::styled(format!("  {detail}"), t.muted),
             Span::styled(words, if warn { t.warn } else { t.muted }),
         ])
@@ -463,7 +463,7 @@ impl PathView {
             Span::raw("   "),
             Span::styled(mark, style),
             Span::raw(" "),
-            Span::styled(number, t.title),
+            Span::styled(number, t.body),
             Span::raw("  "),
             Span::raw(fit(
                 &format!("{draft}{}", clean(&pr.title)),
@@ -538,7 +538,7 @@ impl PathView {
                 });
                 Line::from(vec![
                     Span::raw("     "),
-                    Span::styled(number, t.title),
+                    Span::styled(number, t.body),
                     Span::raw("  "),
                     Span::raw(fit(&clean(&r.pr.title), title_w, t.icons.ellipsis)),
                     Span::styled(
@@ -581,7 +581,7 @@ impl PathView {
                                     .join(" ")
                             }
                         ),
-                        t.title,
+                        t.body,
                     ),
                     Verdict::NoRule { place: p } => (
                         format!("no owner: no rule in {} matches", place(p)),
@@ -676,7 +676,7 @@ impl PathView {
                             AUTHOR_CELLS,
                             t.icons.ellipsis,
                         ),
-                        t.title,
+                        t.body,
                     ),
                     Span::raw("  "),
                     Span::styled(
@@ -694,7 +694,7 @@ impl PathView {
                 let count = format!("{:>3} of {:<3}", r.prs.len(), v.co_change.base);
                 Line::from(vec![
                     Span::raw("     "),
-                    Span::styled(count.clone(), t.title),
+                    Span::styled(count.clone(), t.body),
                     Span::raw("  "),
                     Span::raw(fit_middle(
                         &clean(&r.path),

@@ -690,7 +690,8 @@ fn every_frame_is_inside_synchronized_output_markers() {
     let frames = frames(&out);
     assert_eq!(frames.len(), 2);
     assert!(find(frames[0], b"api-gateway").is_some());
-    assert!(find(frames[1], "#4812 · open · by mkoenig".as_bytes()).is_some());
+    // The PR view's title (ratatui writes only the cells that changed).
+    assert!(find(frames[1], b"Fix token refresh race in session middleware").is_some());
 }
 
 /// Review finding 6: a host total below the rows shown never reads "3 of 2".
@@ -4864,11 +4865,48 @@ mod since_review {
     fn a_review_of_the_head_says_no_new_commits() {
         let screen = opened_with(reviewed(REVIEWED, None)).screen(200, 50);
         assert!(
-            screen.contains("Since your review (3h ago, on e1e28e4)"),
+            screen.contains("SINCE YOUR REVIEW (3h ago, on e1e28e4)"),
             "{screen}"
         );
         assert!(screen.contains("no new commits"), "{screen}");
         assert!(!screen.contains("loading what changed"), "{screen}");
+    }
+
+    /// NEX-286: the head is a section head as the others, in faint
+    /// capitals, with its detail muted after it.
+    #[test]
+    fn the_head_is_faint_with_a_muted_detail() {
+        use ngt_tui::theme::{Background, Colours};
+        let t = Theme::new(IconSet::Unicode, true)
+            .truecolor(true)
+            .with_background(
+                Some(Background::Dark),
+                Some(Colours {
+                    fg: [0xdc; 3],
+                    bg: [0x15, 0x19, 0x1f],
+                }),
+            );
+        let h = in_theme(t, || opened_with(reviewed(REVIEWED, None)));
+        let buf = h.drawn(200, 50).buffer().clone();
+        let head = "SINCE YOUR REVIEW";
+        let (x, y) = (0..buf.area.height)
+            .find_map(|y| {
+                let line: String = (0..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol().to_owned())
+                    .collect();
+                line.find(head)
+                    .map(|byte| (line[..byte].chars().count() as u16, y))
+            })
+            .expect("the head");
+        let fg = |x: u16| buf[(x, y)].fg;
+        for i in 0..head.len() as u16 {
+            assert_eq!(fg(x + i), t.faint.fg.unwrap(), "the head");
+        }
+        let detail = x + head.len() as u16 + 1;
+        assert_eq!(buf[(detail, y)].symbol(), "(");
+        for i in 0..20 {
+            assert_eq!(fg(detail + i), t.muted.fg.unwrap(), "the detail");
+        }
     }
 
     /// The list marks PRs whose head moved since your review; never your own.
@@ -7356,7 +7394,7 @@ mod activity_view {
         h.press(KeyCode::Char('G'));
         let screen = h.screen(200, 24);
         assert!(screen.contains("last 14 days"), "{screen}");
-        assert!(screen.contains("2026-09-14"), "{screen}");
+        assert!(screen.contains("Mon 14 Sep 12:11"), "{screen}");
     }
 
     /// A late opening read must not replace a larger read of the same window.
@@ -12731,7 +12769,7 @@ mod next_view {
                     1
                 }
                 (false, true) => {
-                    assert!(head.contains("1 Waiting on me 6  [2 Snoozed 1]"), "{head}");
+                    assert!(head.contains("1 Waiting on me 6   [2 Snoozed 1]"), "{head}");
                     2
                 }
                 _ => panic!("{screen}"),
@@ -19895,6 +19933,210 @@ mod shots {
                 "<!doctype html><meta charset=utf-8><style>i{{font-style:normal}}h3{{font:13px sans-serif}}{css}</style><body style=\"margin:16px\">{body}"
             );
             std::fs::write(format!("{dir}/{}.html", p.name), html).unwrap();
+        }
+    }
+}
+
+/// NEX-286: one look in every view, as landed's: the view's title in
+/// bold, details muted, rules in the rule tone, one kind of tabs.
+mod one_look {
+    use super::*;
+    use ngt_tui::theme::{Background, Colours};
+    use ratatui::buffer::{Buffer, Cell};
+    use ratatui::style::{Color, Modifier};
+
+    fn toned() -> Theme {
+        Theme::new(IconSet::Unicode, true)
+            .truecolor(true)
+            .with_background(
+                Some(Background::Dark),
+                Some(Colours {
+                    fg: [0xdc; 3],
+                    bg: [0x15, 0x19, 0x1f],
+                }),
+            )
+    }
+
+    fn draw(h: &Harness, w: u16, rows: u16) -> Buffer {
+        h.drawn(w, rows).buffer().clone()
+    }
+
+    fn line(buf: &Buffer, y: u16) -> String {
+        (0..buf.area.width)
+            .map(|x| buf[(x, y)].symbol().to_owned())
+            .collect()
+    }
+
+    /// The cells of the first `text` below the header's top line.
+    fn cells<'a>(buf: &'a Buffer, text: &str) -> Vec<&'a Cell> {
+        for y in 1..buf.area.height {
+            let l = line(buf, y);
+            if let Some(byte) = l.find(text) {
+                let x = l[..byte].chars().count() as u16;
+                let n = text.chars().count() as u16;
+                return (x..x + n).map(|x| &buf[(x, y)]).collect();
+            }
+        }
+        panic!("no {text:?} below the top line");
+    }
+
+    /// The first row at or below `from` that is a rule of `min` cells
+    /// or more, and its cells.
+    fn rule_after(buf: &Buffer, from: u16, min: usize) -> Vec<&Cell> {
+        (from..buf.area.height)
+            .find(|&y| {
+                let l = line(buf, y);
+                let t = l.trim();
+                t.chars().count() >= min && t.chars().all(|c| c == '─')
+            })
+            .map(|y| {
+                (0..buf.area.width)
+                    .map(|x| &buf[(x, y)])
+                    .filter(|c| c.symbol() == "─")
+                    .collect()
+            })
+            .unwrap_or_else(|| panic!("no rule of {min} cells"))
+    }
+
+    fn row_of(buf: &Buffer, text: &str) -> u16 {
+        (1..buf.area.height)
+            .find(|&y| line(buf, y).contains(text))
+            .unwrap_or_else(|| panic!("no row with {text:?}"))
+    }
+
+    /// Each view's title is bold, on no colour of its own (never bold
+    /// on an ANSI colour), with the terminal's tones and in the basic
+    /// tier. `at` finds the title's line; the title starts it.
+    #[test]
+    fn every_views_title_is_bold() {
+        let pr = "Fix token refresh race in session middleware";
+        type Open = fn() -> Harness;
+        let views: [(&str, &str, &str, Open); 11] = [
+            ("pr view", pr, pr, || opened_with(with_detail(MIN))),
+            ("activity", "Activity · ◉", "Activity", || {
+                activity_view::opened(IconSet::Unicode)
+            }),
+            ("ci board", "CI · 2 of 5", "CI", || {
+                ci_board::shown(IconSet::Unicode)
+            }),
+            ("checks", pr, pr, || ci_view::shown(IconSet::Unicode)),
+            ("job log", "test (linux) org", "test (linux)", || {
+                ci_view::with_log(IconSet::Unicode, ci_view::job_log(0))
+            }),
+            ("overlap", "Overlap in", "Overlap", || {
+                change_areas::shown(IconSet::Unicode)
+            }),
+            ("x-ray", pr, pr, || xray_view::unfolded(IconSet::Unicode)),
+            ("compare", pr, pr, || {
+                xray_view::compare::shown(IconSet::Unicode, xray_view::compare::same_base(), true)
+            }),
+            (
+                "path",
+                "src/session/refresh.rs",
+                "src/session/refresh.rs",
+                || xray_path_view::shown(IconSet::Unicode),
+            ),
+            ("doctor", ":doctor", ":doctor", || {
+                doctor_view::harness(IconSet::Unicode)
+            }),
+            ("landed", "Landed ·", "Landed", || {
+                landed_view::opened(IconSet::Unicode)
+            }),
+        ];
+        for theme in [toned(), Theme::new(IconSet::Unicode, true)] {
+            for (name, at, title, open) in views {
+                let h = in_theme(theme, open);
+                let buf = draw(&h, 120, 30);
+                let all = cells(&buf, at);
+                for cell in &all[..title.chars().count()] {
+                    assert!(
+                        cell.modifier.contains(Modifier::BOLD),
+                        "{name}: {:?} of {title:?}",
+                        cell.symbol()
+                    );
+                    assert_eq!(cell.fg, Color::Reset, "{name}: bold on a colour");
+                }
+            }
+        }
+    }
+
+    /// The PR view's ref line is muted, as the preview's; its rules,
+    /// activity's detail rule and a rule in a description are in the
+    /// rule tone, as landed's (NEX-286).
+    #[test]
+    fn details_are_muted_and_rules_in_the_rule_tone() {
+        let t = toned();
+        let muted = t.muted.fg.expect("a muted tone");
+        let rule = t.rule.fg.expect("a rule tone");
+        assert_ne!(muted, rule);
+
+        let mut view = with_detail(MIN);
+        view.body = "Before the rule.\n\n---\n\nAfter the rule.".into();
+        view.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&view.body));
+        let h = in_theme(t, || opened_with(view));
+        let buf = draw(&h, 120, 30);
+        for cell in cells(&buf, "#4812 · open · by mkoenig") {
+            assert_eq!(cell.fg, muted, "the ref line: {:?}", cell.symbol());
+        }
+        for cell in rule_after(&buf, 1, 100) {
+            assert_eq!(cell.fg, rule, "the rule under the facts");
+        }
+        let body = row_of(&buf, "Before the rule.");
+        for cell in rule_after(&buf, body, 20) {
+            assert_eq!(cell.fg, rule, "the rule in the description");
+        }
+
+        let h = in_theme(t, || activity_view::opened(IconSet::Unicode));
+        let buf = draw(&h, 120, 30);
+        let detail = row_of(&buf, "Today 11:51 · cli/cli · refs/heads/trunk");
+        for cell in rule_after(&buf, detail - 1, 100) {
+            assert_eq!(cell.fg, rule, "activity's detail rule");
+        }
+        for cell in cells(&buf, "Today 11:51 · cli/cli") {
+            assert_eq!(cell.fg, muted, "activity's detail: {:?}", cell.symbol());
+        }
+    }
+
+    /// `:next`'s tabs look as landed's: the one on screen underlined
+    /// with its count in the accent and no brackets, the others a faint
+    /// number and a muted name, then a rule to the end (NEX-286).
+    #[test]
+    fn next_and_landed_draw_the_same_tabs() {
+        let t = toned();
+        for (name, open, on, count, other) in [
+            (
+                ":next",
+                (|| next_view::with_queue(IconSet::Unicode)) as fn() -> Harness,
+                "1 Waiting on me",
+                " 6",
+                "Snoozed",
+            ),
+            (
+                "landed",
+                || landed_view::opened(IconSet::Unicode),
+                "1 All",
+                " 5",
+                "Reverts",
+            ),
+        ] {
+            let h = in_theme(t, open);
+            let buf = draw(&h, 120, 30);
+            let y = row_of(&buf, on);
+            let row = line(&buf, y);
+            assert!(!row.contains('['), "{name}: {row}");
+            let tab = cells(&buf, &format!("{on}{count}"));
+            let (label, n) = tab.split_at(on.chars().count());
+            for cell in label {
+                assert!(cell.modifier.contains(Modifier::UNDERLINED), "{name}");
+                assert_eq!(cell.fg, Color::Reset, "{name}");
+            }
+            assert_eq!(n[1].fg, t.accent.fg.unwrap(), "{name}: the count");
+            for cell in cells(&buf, other) {
+                assert_eq!(cell.fg, t.muted.fg.unwrap(), "{name}: {other}");
+            }
+            let x = row.chars().position(|c| c == '─').expect("a rule");
+            assert_eq!(buf[(x as u16, y)].fg, t.rule.fg.unwrap(), "{name}");
+            assert!(row.trim_end().ends_with('─'), "{name}: {row}");
         }
     }
 }

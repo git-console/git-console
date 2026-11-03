@@ -3100,7 +3100,7 @@ impl App {
                     room,
                 )
                 .into_iter()
-                .map(|part| Line::styled(format!(" {part}"), t.title))
+                .map(|part| Line::styled(format!(" {part}"), t.body))
                 .collect();
                 if let Some(account) = &self.account {
                     lines.push(Line::styled(format!(" as {}", clean(account)), t.muted));
@@ -3131,7 +3131,7 @@ impl App {
                     .enumerate()
                     .flat_map(|(i, l)| {
                         let style = if i == 0 {
-                            t.title
+                            t.body
                         } else if l.starts_with("This run is for commit") {
                             t.warn
                         } else {
@@ -3165,7 +3165,7 @@ impl App {
                     .enumerate()
                     .flat_map(|(i, l)| {
                         let style = if i == 0 {
-                            t.title
+                            t.body
                         } else {
                             ratatui::style::Style::new()
                         };
@@ -3276,11 +3276,7 @@ impl App {
                     ThemeName::Catppuccin => "mocha · latte",
                 };
                 let cursor = format!("{} ", if chosen { t.icons.cursor } else { " " });
-                let title = if chosen {
-                    t.title.add_modifier(ratatui::style::Modifier::BOLD)
-                } else {
-                    t.title
-                };
+                let title = if chosen { t.title } else { t.body };
                 let mut spans = vec![
                     Span::styled(cursor, t.accent),
                     Span::styled(format!("{:<11}", name.name()), title),
@@ -3444,7 +3440,7 @@ impl App {
         let mut lines: Vec<Line<'static>> =
             wrap(&clean(&format!("{verb} {}", target.pr_ref)), room)
                 .into_iter()
-                .map(|part| Line::styled(format!(" {part}"), self.theme.title))
+                .map(|part| Line::styled(format!(" {part}"), self.theme.body))
                 .collect();
         if let Some(account) = &self.account {
             lines.push(Line::styled(
@@ -3502,7 +3498,7 @@ impl App {
                     "Symbols".to_owned(),
                     legend[*i].0.clone(),
                     legend[*i].1,
-                    t.title,
+                    t.body,
                 ),
             };
             // Heads as the palette's: faint capitals (NEX-257).
@@ -3628,7 +3624,7 @@ impl App {
                 .count()
                 .saturating_sub(if text == c { 0 } else { 1 });
             (text == c || (wide && kept >= 3))
-                .then(|| Span::styled(format!("· {text} "), self.theme.title))
+                .then(|| Span::styled(format!("· {text} "), self.theme.body))
         };
         match self.message() {
             Some(m) => {
@@ -3884,7 +3880,7 @@ impl App {
                     let value_w = ctx_w.saturating_sub(10);
                     let value = fit_middle(value, value_w, t.icons.ellipsis);
                     spans.push(Span::styled(pad(label, 9), t.muted));
-                    spans.push(Span::styled(pad(&value, ctx_w.saturating_sub(9)), t.title));
+                    spans.push(Span::styled(pad(&value, ctx_w.saturating_sub(9)), t.body));
                 }
                 None => spans.push(Span::raw(pad("", ctx_w))),
             }

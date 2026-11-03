@@ -664,10 +664,7 @@ impl LandedView {
         let count =
             |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
         let mut spans = vec![
-            Span::styled(
-                " Landed",
-                t.title.add_modifier(ratatui::style::Modifier::BOLD),
-            ),
+            Span::styled(" Landed", t.title),
             Span::styled(" · ", t.faint),
             // What the feed covers (NEX-158): my world, or one repo.
             Span::raw(format!(
@@ -957,16 +954,7 @@ impl LandedView {
             .map_or(row.headline.as_str(), |facts| facts.title.as_str());
         // When, where and who (the landed mockup): the day as the list's
         // day heads name it.
-        let when = local(row.landed_at_ms, &self.tz).map_or_else(
-            || super::feed::date(row.landed_at_ms, &self.tz),
-            |z| {
-                format!(
-                    "{} {}",
-                    Self::day_label(z.date(), ctx, &self.tz),
-                    z.strftime("%H:%M")
-                )
-            },
-        );
+        let when = super::feed::when(row.landed_at_ms, ctx.now_ms, &self.tz);
         let mut details = vec![when, clean(&row.repo), short(&row.oid)];
         let who = row
             .pr_facts
@@ -1155,56 +1143,21 @@ impl LandedView {
         out
     }
 
-    /// The quick filters with their counts (NEX-262), as the PR list's
-    /// sections: the one on screen underlined with its count in the
-    /// accent (in brackets without colour); the others faint number,
-    /// muted name. Red's count is in alert. Narrow: names give way.
+    /// The quick filters with their counts (NEX-262), drawn by
+    /// `tabs::line`. Red's count is in alert.
     fn tab_line(&self, ctx: &Ctx<'_>, cols: usize) -> Line<'static> {
         let t = ctx.theme;
-        let colour = t.has_colour();
-        let full: usize = TABS
+        let tabs: Vec<_> = TABS
             .iter()
             .zip(self.tab_counts)
-            .map(|((name, _), n)| 2 + name.len() + 1 + n.to_string().len() + 3)
-            .sum::<usize>()
-            + 2;
-        let short = full > cols;
-        let mut spans = vec![Span::raw(" ")];
-        for (i, ((name, _), n)) in TABS.iter().zip(self.tab_counts).enumerate() {
-            let count_style = if i == 1 && n > 0 { t.alert } else { t.muted };
-            if i == self.tab && colour {
-                spans.push(Span::styled(
-                    format!("{} {name}", i + 1),
-                    t.title.add_modifier(ratatui::style::Modifier::UNDERLINED),
-                ));
-                spans.push(Span::styled(format!(" {n}"), t.accent));
-                spans.push(Span::raw("   "));
-            } else if i == self.tab {
-                spans.push(Span::styled(format!("[{} {name} {n}]", i + 1), t.title));
-                spans.push(Span::raw("  "));
-            } else {
-                spans.push(Span::styled(format!("{} ", i + 1), t.faint));
-                if !short {
-                    spans.push(Span::styled(format!("{name} "), t.muted));
-                }
-                spans.push(Span::styled(n.to_string(), count_style));
-                spans.push(Span::raw("   "));
-            }
-        }
-        let used: usize = spans.iter().map(|s| width(&s.content)).sum();
-        if used + 1 < cols {
-            spans.push(Span::styled(t.icons.rule.repeat(cols - used - 1), t.rule));
-        }
-        Line::from(spans)
-    }
-
-    fn day_label(d: Date, ctx: &Ctx<'_>, tz: &TimeZone) -> String {
-        let today = local(ctx.now_ms, tz).map(|z| z.date());
-        match today {
-            Some(t) if t == d => "Today".into(),
-            Some(t) if t.yesterday().ok() == Some(d) => "Yesterday".into(),
-            _ => d.strftime("%a %-d %b").to_string(),
-        }
+            .enumerate()
+            .map(|(i, ((name, _), n))| super::tabs::Tab {
+                name,
+                count: n.to_string(),
+                tone: if i == 1 && n > 0 { t.alert } else { t.muted },
+            })
+            .collect();
+        super::tabs::line(t, &tabs, self.tab, Vec::new(), cols)
     }
 
     /// The cells of each column at `cols` (NEX-262): one layout for the
@@ -1994,7 +1947,11 @@ impl Component for LandedView {
             .map(|(at, row)| match row {
                 // Group names are faint (NEX-262, design.md).
                 Row::Day(d) => Line::styled(
-                    format!("{}{}", " ".repeat(LEAD), Self::day_label(*d, ctx, &self.tz)),
+                    format!(
+                        "{}{}",
+                        " ".repeat(LEAD),
+                        super::feed::day(*d, ctx.now_ms, &self.tz)
+                    ),
                     t.faint,
                 ),
                 Row::Commit(i) if at == self.sel => {

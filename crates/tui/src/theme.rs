@@ -303,8 +303,11 @@ impl Backdrop {
 #[derive(Debug, Clone, Copy)]
 pub struct Theme {
     pub icons: Icons,
-    /// Titles and values: the terminal's own text colour. Not bold: bold
-    /// marks only the one element in focus (NEX-252).
+    /// Values, row titles, code: the terminal's own text colour.
+    pub body: Style,
+    /// A view's title: body text in bold, the one element in focus
+    /// (NEX-252, NEX-286). Never with a colour: terminals draw an ANSI
+    /// colour in bold as its bright variant.
     pub title: Style,
     /// A key in a hint; its label is `muted`.
     pub key: Style,
@@ -397,7 +400,8 @@ impl Theme {
     pub fn new(set: IconSet, color: bool) -> Self {
         let mut theme = Self {
             icons: Icons::for_set(set),
-            title: Style::new(),
+            body: Style::new(),
+            title: Style::new().add_modifier(Modifier::BOLD),
             key: Style::new(),
             selected: Style::new(),
             muted: Style::new(),
@@ -609,7 +613,8 @@ impl Theme {
             (false, false) => Color::Blue,
         };
         let good = if self.colorblind { blue } else { green };
-        self.title = Style::new();
+        self.body = Style::new();
+        self.title = self.body.add_modifier(Modifier::BOLD);
         self.key = Style::new();
         self.good = fg(good);
         self.added = fg(good);
@@ -660,7 +665,8 @@ impl Theme {
         let c = |v: [u8; 3]| Color::Rgb(v[0], v[1], v[2]);
         let fg = |v: [u8; 3]| Style::new().fg(c(v));
         let good = if self.colorblind { s.accent } else { s.good };
-        self.title = Style::new();
+        self.body = Style::new();
+        self.title = self.body.add_modifier(Modifier::BOLD);
         self.key = Style::new();
         self.good = fg(good);
         self.added = fg(good);
@@ -858,7 +864,7 @@ impl Theme {
         Block::bordered()
             .border_set(self.icons.border)
             .border_style(self.faint)
-            .title(Line::styled(format!(" {title} "), self.title))
+            .title(Line::styled(format!(" {title} "), self.body))
     }
 
     /// A popup's frame (NEX-259, founder 2026-11-02): the title names the
@@ -999,7 +1005,7 @@ mod tests {
             }
             assert!(contrast(rgb_of(t.faint, false), bg) < contrast(rgb_of(t.muted, false), bg));
             assert_ne!(rgb_of(t.surface, true), bg, "{name}");
-            for style in [t.title, t.key, t.alert, t.matched, t.muted] {
+            for style in [t.body, t.key, t.alert, t.matched, t.muted] {
                 assert!(!style.add_modifier.contains(Modifier::BOLD), "{name}");
             }
             // An alert differs from plain text: the header reads a failed
@@ -1467,6 +1473,28 @@ mod tests {
         };
         t.set_background(Some(Background::Light), Some(colours));
         assert!(t.tint(t.accent, None, 0.3).is_some());
+    }
+
+    /// NEX-286: a view's title is bold in every tier and theme, and has
+    /// no colour of its own: bold on an ANSI colour draws its bright
+    /// variant.
+    #[test]
+    fn the_title_is_bold_without_a_colour_in_every_tier() {
+        let mut themes = vec![
+            Theme::new(IconSet::Unicode, false),
+            Theme::new(IconSet::Unicode, true),
+            toned(Background::Dark, [0xdc; 3], [0x15, 0x19, 0x1f]),
+            toned(Background::Light, [0; 3], [0xff; 3]),
+        ];
+        for name in ThemeName::ALL {
+            for kind in [Background::Dark, Background::Light] {
+                themes.push(themed(name, Some(kind), false));
+            }
+        }
+        for t in themes {
+            assert_eq!(t.title, Style::new().add_modifier(Modifier::BOLD));
+            assert_eq!(t.body, Style::new());
+        }
     }
 
     /// NEX-256: code in a theme never takes the colour of passing,

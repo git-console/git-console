@@ -333,7 +333,7 @@ impl SearchView {
         let fixed = 2 + width(&pr_ref) + 2 + 2 + 6 + 2 + width(&age) + 1;
         Line::from(vec![
             Span::raw("  "),
-            Span::styled(pr_ref, t.title),
+            Span::styled(pr_ref, t.body),
             Span::raw("  "),
             Span::raw(fit(&pr.title, cols.saturating_sub(fixed), t.icons.ellipsis)),
             Span::raw("  "),
@@ -350,7 +350,7 @@ impl SearchView {
         let fixed = 2 + width(&at) + 2 + 2 + width(&pr) + 2 + width(&age) + 1;
         Line::from(vec![
             Span::raw("  "),
-            Span::styled(at, t.title),
+            Span::styled(at, t.body),
             Span::raw("  "),
             Span::raw(fit(
                 &c.headline,

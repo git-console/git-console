@@ -238,7 +238,7 @@ pub fn draw_panel(
     let block = Block::new()
         .borders(Borders::TOP)
         .border_set(theme.icons.border)
-        .title(Line::styled(format!(" {title} "), theme.title));
+        .title(Line::styled(format!(" {title} "), theme.body));
     frame.render_widget(Paragraph::new(rows).block(block), panel);
 }
 

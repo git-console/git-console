@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: "with_queue(IconSet::Ascii).screen(80, 24)"
 ---
 " ngt · next                                                       synced 3m ago "
-" [1 Waiting on me 6]  2 Snoozed 1 · 2 not known                                 "
+" [1 Waiting on me 6]  2 Snoozed 1 · 2 not known   ----------------------------- "
 "                                                                                "
 "        PR                TITLE                     WHY IT IS HERE          AGE "
 "  WAITING ON YOU  2                                                             "

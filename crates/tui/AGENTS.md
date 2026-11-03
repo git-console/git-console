@@ -7,12 +7,17 @@ actionable.
 
 ## Learned so far
 - Styles come from roles in `Theme` (`docs/specs/design.md`, ADR 0030):
-  `muted` for labels and metadata (it was `dim`), `faint`, `rule`,
-  `surface`, `accent`, `selected`. Never a literal colour, never bold
-  on an ANSI colour. Every role is computed in `Theme::apply` from four
-  facts (colour, 24-bit colour, palette, background kind, the
-  terminal's text and background colours); those fields are private, so
-  change them through `truecolor`, `palette` and
+  `body` for values and row titles, `title` (bold) only for a view's own
+  title (NEX-286; `title` was body text before), `muted` for labels and
+  metadata (it was `dim`), `faint`, `rule`, `surface`, `accent`,
+  `selected`. The one other use of `title` is the theme picker's chosen
+  row (`App::render_theme_picker`), the selected row's title the design
+  allows. Bold and tones do not show in `painted` snapshots in the full
+  tier: assert cell styles, as `one_look` in `render.rs` does. Never a
+  literal colour, never bold on an ANSI colour. Every role is computed
+  in `Theme::apply` from four facts (colour, 24-bit colour, palette,
+  background kind, the terminal's text and background colours); those
+  fields are private, so change them through `truecolor`, `palette` and
   `set_background`/`with_background`. Snapshots draw without 24-bit
   colour (the basic tier: `DIM`, reverse video); test the full tier with
   `with_background(kind, Some(Colours { fg, bg }))`. A low-contrast pair

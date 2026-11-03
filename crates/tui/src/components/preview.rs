@@ -17,7 +17,6 @@ use ngt_core::session::Update;
 use ngt_proto::{PrId, PrState};
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use std::cell::{Cell, RefCell};
@@ -158,8 +157,8 @@ impl Preview {
         let detail = view.and_then(|v| v.detail.as_ref());
         let mut out = Vec::new();
 
-        // The title is the one element in focus: bold (NEX-252).
-        let title = Line::styled(clean(&row.title), t.title.add_modifier(Modifier::BOLD));
+        // The title is the one element in focus (NEX-252).
+        let title = Line::styled(clean(&row.title), t.title);
         out.extend(padded(&title, cols));
         let state = match (row.state, row.is_draft) {
             (PrState::Open, true) => "draft",

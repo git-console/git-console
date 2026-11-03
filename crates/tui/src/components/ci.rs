@@ -331,8 +331,8 @@ impl CiView {
     fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let mut out = vec![Line::from(vec![
-            Span::styled(format!(" {} ", self.pr.pr_ref), t.title),
-            Span::raw(clean(&self.pr.title)),
+            Span::styled(format!(" {} ", self.pr.pr_ref), t.body),
+            Span::styled(clean(&self.pr.title), t.title),
         ])];
         // The header says it failed; here is why.
         if let Some(e) = &self.error {

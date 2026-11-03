@@ -876,7 +876,7 @@ impl NextView {
             }
         };
         let why_style = match Lane::of(row) {
-            Lane::Waiting => t.title,
+            Lane::Waiting => t.body,
             Lane::Failing if row.group() == 3 => t.alert,
             Lane::Failing => t.notable,
             Lane::Working => t.muted,
@@ -928,7 +928,7 @@ impl NextView {
             Span::raw(" "),
             Span::styled(short_ref(row, c.pr, ell), dim(t.muted)),
             Span::raw("  "),
-            Span::styled(tag, dim(t.title)),
+            Span::styled(tag, dim(t.body)),
             Span::styled(title, dim(Style::default())),
             Span::raw("  "),
         ];
@@ -1165,7 +1165,7 @@ impl NextView {
         Line::from(spans)
     }
 
-    fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+    fn header(&self, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let Some(s) = &self.shown else {
             // Nothing read yet: no count, which would claim 0 PRs.
@@ -1182,17 +1182,6 @@ impl NextView {
             return out;
         };
         let q = &s.queue;
-        // The tabs, as in the PR list: brackets mark the one on screen
-        // without colour (ADR 0005).
-        let tab = |gap: &str, n: usize, name: &str, count: String, on: bool| {
-            if on {
-                // As landed's tabs: the count after the name, no brackets
-                // (founder, 2026-11-02).
-                Span::styled(format!("{gap}[{n} {name} {count}]"), t.title)
-            } else {
-                Span::styled(format!("{gap}{n} {name} {count}"), t.muted)
-            }
-        };
         // A search that never synced may hold PRs that wait on me: the
         // count is not known, never 0 (NEX-231).
         let (unread, searches) = self.unread_searches();
@@ -1201,16 +1190,20 @@ impl NextView {
         } else {
             q.rows.len().to_string()
         };
-        let mut spans = vec![
-            tab(" ", 1, "Waiting on me", waiting, !self.snoozed),
-            tab(
-                "  ",
-                2,
-                "Snoozed",
-                s.snoozed.len().to_string(),
-                self.snoozed,
-            ),
+        // The tabs, as landed's (founder, 2026-11-02): one helper.
+        let tabs = [
+            super::tabs::Tab {
+                name: "Waiting on me",
+                count: waiting,
+                tone: t.muted,
+            },
+            super::tabs::Tab {
+                name: "Snoozed",
+                count: s.snoozed.len().to_string(),
+                tone: t.muted,
+            },
         ];
+        let mut spans = Vec::new();
         if self.snoozed {
             spans.push(Span::raw(" · each comes back when it changes"));
         }
@@ -1243,7 +1236,8 @@ impl NextView {
                 t.warn,
             ));
         }
-        let mut out = vec![Line::from(spans)];
+        let on = usize::from(self.snoozed);
+        let mut out = vec![super::tabs::line(t, &tabs, on, spans, cols)];
         // The header says it failed; here is why.
         if let Some(p) = &self.problem {
             out.push(Line::styled(
@@ -1568,7 +1562,7 @@ impl Component for NextView {
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
         let t = ctx.theme;
         let cols = usize::from(area.width.max(1));
-        let mut lines = self.header(ctx);
+        let mut lines = self.header(ctx, cols);
         let first = lines.remove(0);
         let head: Vec<Line<'static>> = pack(first.spans, cols)
             .iter()

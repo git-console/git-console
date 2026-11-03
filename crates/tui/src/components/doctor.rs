@@ -215,7 +215,7 @@ fn styled_rows(line: &str, room: usize, t: &Theme) -> Vec<Line<'static>> {
     let (lead, style): (Option<(usize, Style)>, Style) = if head {
         (None, t.faint)
     } else if !line.starts_with(' ') {
-        (None, t.title)
+        (None, t.body)
     } else if line.starts_with("        hint: ") {
         (None, t.muted)
     } else {

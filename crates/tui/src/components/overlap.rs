@@ -243,7 +243,8 @@ impl OverlapView {
             counts.push_str(&format!(", {} not known", map.not_known.len()));
         }
         let mut out = vec![Line::from(vec![
-            Span::styled(format!(" Overlap in {scope} · "), t.title),
+            Span::styled(" Overlap", t.title),
+            Span::raw(format!(" in {scope} · ")),
             Span::raw(counts),
         ])];
         // The rows stay: warn, as the list's banner (design.md); only a
@@ -286,7 +287,7 @@ impl OverlapView {
             Span::raw("   "),
             Span::styled(mark, style),
             Span::raw(" "),
-            Span::styled(number, t.title),
+            Span::styled(number, t.body),
             Span::raw("  "),
             Span::raw(fit(
                 &format!("{draft}{}", clean(&pr.title)),
@@ -309,7 +310,7 @@ impl OverlapView {
             Row::Group(g) => {
                 let group = &map.groups[g];
                 Line::from(vec![
-                    Span::styled(format!(" {}", clean(&group.repo)), t.title),
+                    Span::styled(format!(" {}", clean(&group.repo)), t.body),
                     Span::raw(format!(
                         " onto {} · {} change the same {}",
                         clean(&group.base),

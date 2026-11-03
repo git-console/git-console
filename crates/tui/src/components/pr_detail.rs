@@ -667,8 +667,9 @@ impl PrDetailView {
             return Vec::new();
         };
         let short: String = mine.commit_oid.chars().take(7).collect();
+        // A section head in faint capitals, as the others (NEX-259).
         let mut out = vec![Line::from(vec![
-            Span::styled(" Since your review ", t.title),
+            Span::styled(" SINCE YOUR REVIEW ", t.faint),
             Span::styled(
                 format!("({}, on {short})", ago(ctx.now_ms, mine.submitted_at_ms)),
                 t.muted,
@@ -971,19 +972,22 @@ impl PrDetailView {
         let mut lines = vec![Line::styled(format!(" {}", clean(&p.title)), t.title)];
         lines.extend([
             // The head the user sees, as the write confirmation names it
-            // (NEX-55, ADR 0019).
-            Line::raw(format!(
-                " {} · {state} · by {}{}",
-                p.pr_ref,
-                clean(&author),
-                p.details
-                    .as_ref()
-                    .and_then(|d| d.head_sha.as_deref())
-                    .map_or(String::new(), |h| format!(
-                        " · head {}",
-                        h.chars().take(12).collect::<String>()
-                    ))
-            )),
+            // (NEX-55, ADR 0019). Muted, as the preview's (NEX-286).
+            Line::styled(
+                format!(
+                    " {} · {state} · by {}{}",
+                    p.pr_ref,
+                    clean(&author),
+                    p.details
+                        .as_ref()
+                        .and_then(|d| d.head_sha.as_deref())
+                        .map_or(String::new(), |h| format!(
+                            " · head {}",
+                            h.chars().take(12).collect::<String>()
+                        ))
+                ),
+                t.muted,
+            ),
             self.size_line(ctx),
             self.areas_line(ctx),
             Line::raw(""),
@@ -1090,7 +1094,7 @@ impl PrDetailView {
         lines.extend(self.life_lines(ctx, cols));
         let rule = Line::styled(
             format!(" {}", t.icons.rule.repeat(cols.saturating_sub(2))),
-            t.muted,
+            t.rule,
         );
         lines.push(rule.clone());
         // The description's rows (`body_rows`) go after `lines`.
@@ -2036,7 +2040,7 @@ fn review_text(
 const REVIEW_LINES: usize = 5;
 const REVIEW_LINE_CHARS: usize = 160;
 
-/// Newest commits and files listed under "Since your review".
+/// Newest commits and files listed under SINCE YOUR REVIEW.
 const COMMIT_LINES: usize = 5;
 const FILE_LINES: usize = 10;
 

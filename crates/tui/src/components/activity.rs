@@ -640,22 +640,13 @@ impl ActivityView {
         (Line::from(spans), notes)
     }
 
-    fn day_label(d: Date, ctx: &Ctx<'_>, tz: &TimeZone) -> String {
-        let today = local(ctx.now_ms, tz).map(|z| z.date());
-        match today {
-            Some(t) if t == d => "Today".into(),
-            Some(t) if t.yesterday().ok() == Some(d) => "Yesterday".into(),
-            _ => d.strftime("%a %-d %b").to_string(),
-        }
-    }
-
     fn footer(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
         let Some(row) = self.chosen() else {
             return Vec::new();
         };
         let e = &row.event;
         let mut parts = vec![
-            super::feed::date(e.occurred_at_ms, &self.tz),
+            super::feed::when(e.occurred_at_ms, ctx.now_ms, &self.tz),
             clean(&row.repo),
             clean(&e.git_ref),
         ];
@@ -668,7 +659,8 @@ impl ActivityView {
         if let Some(n) = row.commits {
             parts.push(count(n, "commit", "commits"));
         }
-        let first = Line::raw(format!(" {}", parts.join(" · ")));
+        // As landed's detail: muted, the day in its head's words.
+        let first = Line::styled(format!(" {}", parts.join(" · ")), ctx.theme.muted);
         let mut parts = Vec::new();
         for (name, oid) in [("before", &e.before_oid), ("after", &e.after_oid)] {
             if let Some(oid) = oid.as_deref().filter(|o| !o.bytes().all(|b| b == b'0')) {
@@ -1197,7 +1189,7 @@ impl Component for ActivityView {
         if foot_h > 0 {
             let mut lines = vec![Line::styled(
                 format!(" {}", ctx.theme.icons.rule.repeat(cols.saturating_sub(2))),
-                ctx.theme.muted,
+                ctx.theme.rule,
             )];
             lines.extend(foot.into_iter().take(foot_h - 1));
             frame.render_widget(Paragraph::new(lines), foot_area);
@@ -1289,9 +1281,10 @@ impl Component for ActivityView {
             .take(height)
             .map(|(at, row)| match row {
                 // A group name: faint, as landed's day heads.
-                Row::Day(d) => {
-                    Line::styled(format!(" {}", Self::day_label(*d, ctx, &self.tz)), t.faint)
-                }
+                Row::Day(d) => Line::styled(
+                    format!(" {}", super::feed::day(*d, ctx.now_ms, &self.tz)),
+                    t.faint,
+                ),
                 Row::Event(i) if at == self.sel => {
                     ctx.select_row(body, at - top);
                     Self::event_line(&feed.rows[*i], ctx, &self.tz, w, true).style(t.selected)

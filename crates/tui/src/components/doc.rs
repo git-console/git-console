@@ -25,7 +25,7 @@ pub struct Shown {
 fn style(mark: Mark, t: &Theme) -> Style {
     match mark {
         Mark::Plain => Style::new(),
-        Mark::Strong | Mark::Heading => t.title,
+        Mark::Strong | Mark::Heading => t.body,
         Mark::Emphasis => Style::new().add_modifier(Modifier::ITALIC),
         Mark::Struck => Style::new().add_modifier(Modifier::CROSSED_OUT),
         Mark::Link => Style::new().add_modifier(Modifier::UNDERLINED),
@@ -122,7 +122,7 @@ pub fn rows(doc: &Doc, cols: usize, full: bool, max: Option<usize>, t: &Theme) -
                 let rule = t.icons.rule.repeat(room.min(40));
                 out.push(Line::from(vec![
                     Span::raw(lead),
-                    Span::styled(rule, t.muted),
+                    Span::styled(rule, t.rule),
                 ]));
                 continue;
             }
@@ -135,8 +135,8 @@ pub fn rows(doc: &Doc, cols: usize, full: bool, max: Option<usize>, t: &Theme) -
                     t.icons.folded
                 };
                 let (name, look) = match f.kind {
-                    FoldKind::Details if f.summary.is_empty() => ("Details".to_owned(), t.title),
-                    FoldKind::Details => (f.summary.clone(), t.title),
+                    FoldKind::Details if f.summary.is_empty() => ("Details".to_owned(), t.body),
+                    FoldKind::Details => (f.summary.clone(), t.body),
                     FoldKind::Comment => ("hidden comment".to_owned(), t.muted),
                 };
                 let mut spans = vec![
