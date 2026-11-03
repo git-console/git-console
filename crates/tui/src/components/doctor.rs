@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crossterm::event::KeyCode;
-use ngt_core::doctor::Shown;
+use ngt_core::doctor::{Shown, Status};
 use ngt_core::grammar::{self, DoctorArgs};
 use ngt_core::session::{Command, Update};
 use ratatui::Frame;
@@ -18,8 +18,9 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::status::{NOT_KNOWN, count};
 use super::text::{clean, width, wrap_line};
-use super::{Component, Ctx};
+use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::ago;
@@ -254,6 +255,36 @@ impl Component for DoctorView {
     /// (NEX-282); it has no view key, as each `:doctor` is a new run.
     fn top_level(&self) -> bool {
         true
+    }
+
+    /// NEX-291: the overall result, the checks run and the flags.
+    fn facts(&self, _ctx: &Ctx<'_>) -> Vec<Fact> {
+        let flags = self.flags();
+        let flags = if flags.is_empty() {
+            "none".to_owned()
+        } else {
+            flags
+        };
+        let Some(s) = &self.shown else {
+            return vec![
+                Fact::new("result", NOT_KNOWN.to_owned()),
+                Fact::new("checks", NOT_KNOWN.to_owned()),
+                Fact::new("flags", flags),
+            ];
+        };
+        let checks = &s.report.checks;
+        let n = |want: Status| checks.iter().filter(|c| c.status == want).count() as u64;
+        let result = match (n(Status::Fail), n(Status::Warn)) {
+            (0, 0) => "all ok".to_owned(),
+            (0, w) => count(w, "warning", "warnings"),
+            (f, 0) => format!("{f} failed"),
+            (f, w) => format!("{f} failed, {}", count(w, "warning", "warnings")),
+        };
+        vec![
+            Fact::new("result", result),
+            Fact::new("checks", checks.len().to_string()),
+            Fact::new("flags", flags),
+        ]
     }
 
     /// Only until the first answer: going forward to a report shows it

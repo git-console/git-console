@@ -24,8 +24,8 @@ use crate::components::popup::{Choice, Filter, Look, Memories, PRS_KEPT, Step, c
 use crate::components::pr_detail::PrDetailView;
 use crate::components::pr_list::PrListView;
 use crate::components::status::{MESSAGE_MS, Message, Tone};
-use crate::components::text::{clean, fit, fit_middle, wrap};
-use crate::components::{Component, Crumb, Ctx};
+use crate::components::text::{clean, fit, fit_fact, fit_middle, wrap};
+use crate::components::{Component, Crumb, Ctx, Fact};
 use crate::event::AppEvent;
 use crate::keys::{self, Entry, Group, HELP_ONLY, Hint, Key};
 use crate::theme::Theme;
@@ -2921,7 +2921,7 @@ impl App {
         self.render_header(frame, top_line, &ctx, large);
         match below {
             Some(footer) => self.render_footer(frame, footer, &hints),
-            None => self.render_grid(frame, grid, &hints),
+            None => self.render_grid(frame, grid, &hints, &ctx),
         }
         self.top().render(frame, body, &ctx);
         self.top().render_over(frame, body, &ctx);
@@ -3780,16 +3780,22 @@ impl App {
     /// up to `GRID_ROWS` keys by priority. The help key always shows.
     /// A key whose label does not fit its column takes its short label,
     /// or is left out: never cut.
-    fn render_grid(&self, frame: &mut Frame, area: Rect, hints: &[(&'static Entry, Hint)]) {
+    fn render_grid(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        hints: &[(&'static Entry, Hint)],
+        ctx: &Ctx<'_>,
+    ) {
         let t = &self.theme;
         let width = usize::from(area.width);
         let ctx_w = CONTEXT_W.min(width / 4);
         let col = width.saturating_sub(2 + ctx_w) / Group::ALL.len();
-        let mut context: Vec<(&str, String)> = Vec::new();
+        let mut context: Vec<Fact> = Vec::new();
         if let Some(account) = &self.account {
-            context.push(("account", account.clone()));
+            context.push(Fact::new("account", account.clone()));
         }
-        context.extend(self.top().facts());
+        context.extend(self.top().facts(ctx));
         context.truncate(GRID_ROWS);
         // A wide column holds two sub-columns of keys: twice the keys.
         let subs = if col >= 2 * GRID_SUB { 2 } else { 1 };
@@ -3899,11 +3905,14 @@ impl App {
         for row in 0..GRID_ROWS {
             let mut spans = vec![Span::raw("  ")];
             match context.get(row) {
-                Some((label, value)) => {
+                Some(fact) => {
                     let value_w = ctx_w.saturating_sub(10);
-                    let value = fit_middle(value, value_w, t.icons.ellipsis);
-                    spans.push(Span::styled(pad(label, 9), t.muted));
-                    spans.push(Span::styled(pad(&value, ctx_w.saturating_sub(9)), t.body));
+                    let value = fit_fact(&fact.value, value_w, t.icons.ellipsis);
+                    spans.push(Span::styled(pad(fact.label, 9), t.muted));
+                    spans.push(Span::styled(
+                        pad(&value, ctx_w.saturating_sub(9)),
+                        if fact.warn { t.warn } else { t.body },
+                    ));
                 }
                 None => spans.push(Span::raw(pad("", ctx_w))),
             }
@@ -4555,9 +4564,20 @@ mod tests {
             assert!(short <= 14, "{}: {:?}", e.hint, e.short);
         }
         // A fact's label fits the context block's label room.
+        let theme = Theme::new(IconSet::Unicode, false);
+        let links = crate::components::Links::default();
+        let selection = std::cell::Cell::new(None);
+        let ctx = Ctx {
+            theme: &theme,
+            now_ms: 0,
+            account: None,
+            narrow: false,
+            links: &links,
+            selection: &selection,
+        };
         for (name, make) in views() {
-            for (label, _) in make().facts() {
-                assert!(label.chars().count() <= 8, "{name}: {label}");
+            for f in make().facts(&ctx) {
+                assert!(f.label.chars().count() <= 8, "{name}: {}", f.label);
             }
         }
     }

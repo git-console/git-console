@@ -33,9 +33,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::popup::{Choice, Memories, centred, skip_to};
-use super::status::{Fresh, Message, count as plural};
+use super::status::{Fresh, Message, NOT_KNOWN, count as plural};
 use super::text::{clean, fit, fit_middle, visible, width, wrap_line};
-use super::{Component, Ctx};
+use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::ago;
@@ -1416,6 +1416,49 @@ impl XrayView {
 impl Component for XrayView {
     fn name(&self) -> &'static str {
         NAME
+    }
+
+    /// NEX-291: the commits and versions stored, and the threads with
+    /// how many are open. No detail yet: threads not known, never 0.
+    fn facts(&self, _ctx: &Ctx<'_>) -> Vec<Fact> {
+        let commits = match self.list() {
+            Some(l) if l.complete() => l.total.to_string(),
+            Some(l) => format!("{} of {}", l.commits.len(), l.total),
+            None => NOT_KNOWN.to_owned(),
+        };
+        // A group of commits whose pushes are not known has no number
+        // (a cut event list, commits out of order): versions are counted
+        // only by number, and an unnumbered group adds a `?`.
+        let versions = match self.stored.as_ref().and_then(|s| s.versions.as_ref()) {
+            Some(v) if self.list().is_some() => {
+                let numbered = v.versions.iter().filter(|v| v.number.is_some()).count();
+                match (numbered, numbered < v.versions.len()) {
+                    (0, _) => NOT_KNOWN.to_owned(),
+                    (n, false) => n.to_string(),
+                    (n, true) => format!("{n} + ?"),
+                }
+            }
+            _ => NOT_KNOWN.to_owned(),
+        };
+        let threads = match self.detail_at_ms {
+            None => NOT_KNOWN.to_owned(),
+            Some(_) if (self.threads.len() as u64) < self.threads_total => format!(
+                "{} of {}, {} open",
+                self.threads.len(),
+                self.threads_total,
+                self.tree.open
+            ),
+            Some(_) => format!("{}, {} open", self.tree.threads, self.tree.open),
+        };
+        vec![
+            // As the header's warning: the list is for an older head.
+            Fact::new("commits", commits).old_head(
+                self.list()
+                    .is_some_and(|l| self.head.as_deref().is_some_and(|h| h != l.head_oid)),
+            ),
+            Fact::new("versions", versions),
+            Fact::new("threads", threads),
+        ]
     }
 
     /// "x-ray" (one name everywhere, founder 2026-11-02, NEX-278), with

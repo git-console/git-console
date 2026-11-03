@@ -63,9 +63,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
 use super::popup::{Choice, Filter, Look, Memories, PRS_KEPT, Step, centred};
-use super::status::{Fresh, Message};
+use super::status::{Fresh, Message, NOT_KNOWN};
 use super::text::{clean, fit, fit_middle, visible, width, wrap};
-use super::{Component, Ctx};
+use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::ago;
@@ -2386,6 +2386,19 @@ impl DiffView {
     /// lines; then the short form for a narrow header, files only
     /// (`0/3 seen`, NEX-285). `None`: no hunk to see.
     fn seen_summary(&self) -> Option<(String, String)> {
+        let (files_done, files, done, all) = self.seen_counts()?;
+        Some((
+            format!(
+                "{files_done} of {} seen · {done} of {all} lines",
+                super::status::count(files as u64, "file", "files")
+            ),
+            format!("{files_done}/{files} seen"),
+        ))
+    }
+
+    /// Files seen whole, files with hunks, and changed lines seen of all
+    /// (NEX-258). `None`: no hunk to see.
+    fn seen_counts(&self) -> Option<(usize, usize, u64, u64)> {
         if self.hunk_ids.is_empty() {
             return None;
         }
@@ -2402,13 +2415,7 @@ impl DiffView {
             all += n;
         }
         let files_done = per_file.values().filter(|(d, a)| d == a).count();
-        Some((
-            format!(
-                "{files_done} of {} seen · {done} of {all} lines",
-                super::status::count(per_file.len() as u64, "file", "files")
-            ),
-            format!("{files_done}/{} seen", per_file.len()),
-        ))
+        Some((files_done, per_file.len(), done, all))
     }
 
     /// The header in commit steps (NEX-258): the commit's place, its
@@ -4392,6 +4399,54 @@ impl Component for DiffView {
 
     fn typing(&self) -> bool {
         self.picker.is_some() || self.menu.is_some()
+    }
+
+    /// NEX-291: the files and their lines, and in the PR's diff how much
+    /// was seen here and viewed on GitHub. GitHub's marks for another
+    /// head are not known, never "unviewed".
+    fn facts(&self, ctx: &Ctx<'_>) -> Vec<Fact> {
+        let Some(d) = &self.diff else {
+            return ["files", "seen", "viewed"]
+                .map(|l| Fact::new(l, NOT_KNOWN))
+                .to_vec();
+        };
+        let files = self.files();
+        let shown = if d.diff.complete() {
+            let (adds, dels) = files
+                .iter()
+                .fold((0, 0), |(a, r), f| (a + f.additions, r + f.deletions));
+            format!("{}, +{adds} {}{dels}", files.len(), ctx.theme.icons.minus)
+        } else {
+            // Lines of the files GitHub listed are not the PR's.
+            format!("{} of {}", files.len(), d.diff.files_total)
+        };
+        // A commit or a versions diff: the PR's progress is not its.
+        if self.versions.is_some() || self.shown_commit().is_some() {
+            return vec![Fact::new("files", shown)];
+        }
+        // As the header: a moved PR's diff is of an older head.
+        let mut facts = vec![Fact::new("files", shown).old_head(!self.current)];
+        facts.push(Fact::new(
+            "seen",
+            self.seen_counts().map_or_else(
+                || "no lines to see".to_owned(),
+                |(done, all, ..)| format!("{done} of {all} files"),
+            ),
+        ));
+        let viewed = if self.viewed_known() {
+            let marks = &self.file_viewed;
+            let viewed = marks.iter().filter(|v| **v == Some(Viewed::Viewed)).count();
+            let unknown = marks.iter().filter(|v| v.is_none()).count();
+            let mut text = format!("{viewed} of {}", marks.len());
+            if unknown > 0 {
+                text.push_str(&format!(", {unknown} ?"));
+            }
+            text
+        } else {
+            NOT_KNOWN.to_owned()
+        };
+        facts.push(Fact::new("viewed", viewed));
+        facts
     }
 
     fn crumb(&self) -> Option<super::Crumb> {

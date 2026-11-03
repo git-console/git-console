@@ -21,9 +21,9 @@ use ratatui::widgets::Paragraph;
 use super::checks;
 use super::landed::{ci_label, release_label};
 use super::popup::{Choice, Filter, Look, Memory, Step};
-use super::status::Fresh;
+use super::status::{Fresh, NOT_KNOWN};
 use super::text::{clean, wrap_line};
-use super::{Component, Ctx};
+use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::ago;
@@ -438,6 +438,16 @@ impl PrDetailView {
             overlap: None,
             files_error: None,
         }
+    }
+}
+
+/// The PR's state in words: `open, draft`.
+fn state_words(p: &PrSummary) -> &'static str {
+    match (p.state, p.is_draft) {
+        (PrState::Open, true) => "open, draft",
+        (PrState::Open, false) => "open",
+        (PrState::Closed, _) => "closed",
+        (PrState::Merged, _) => "merged",
     }
 }
 
@@ -955,12 +965,7 @@ impl PrDetailView {
         let t = ctx.theme;
         let now = ctx.now_ms;
         let p = &self.pr;
-        let state = match (p.state, p.is_draft) {
-            (PrState::Open, true) => "open, draft",
-            (PrState::Open, false) => "open",
-            (PrState::Closed, _) => "closed",
-            (PrState::Merged, _) => "merged",
-        };
+        let state = state_words(p);
         let author = match (&p.author_login, p.author_kind) {
             (None, _) => "unknown author".to_owned(),
             // A bot as the list shows it (NEX-259).
@@ -2320,6 +2325,21 @@ impl Component for PrDetailView {
             no_age_short: None,
         }
         .line(ctx)
+    }
+
+    /// NEX-291: the PR's state, its CI as the facts below say it, and
+    /// when it last changed.
+    fn facts(&self, ctx: &Ctx<'_>) -> Vec<Fact> {
+        let p = &self.pr;
+        let ci = match p.details.as_ref().map(|d| d.ci(ctx.now_ms)) {
+            Some(ngt_core::ci::CiNow::Known(state)) => ci_word(state).to_owned(),
+            _ => NOT_KNOWN.to_owned(),
+        };
+        vec![
+            Fact::new("state", state_words(p).to_owned()),
+            Fact::new("CI", ci),
+            Fact::new("updated", ago(ctx.now_ms, p.updated_at_ms)),
+        ]
     }
 
     /// The PR's number alone (NEX-282): its header names the repo.

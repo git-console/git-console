@@ -25,9 +25,9 @@ use ratatui::widgets::Paragraph;
 
 use super::facets;
 use super::filter_line::{self, FilterLine};
-use super::status::Fresh;
+use super::status::{Fresh, NOT_KNOWN, filter_fact};
 use super::text::{clean, fit, width, wrap_line};
-use super::{Component, Ctx};
+use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
@@ -451,6 +451,10 @@ pub struct NextView {
     /// The first read on its way (NEX-259): nothing for 300 ms, then the
     /// label with the seconds so far.
     wait: super::status::Wait,
+    /// The queue's review requests that wait on me, how many of them
+    /// have a known time, and when the oldest known one was asked
+    /// (NEX-291): measured when a queue comes, not at each frame.
+    asks: (usize, usize, Option<i64>),
 }
 
 /// More changed rows than this at once: no tints, a count (doc 39 §10),
@@ -663,6 +667,7 @@ impl NextView {
             tints: Default::default(),
             burst: false,
             wait: super::status::Wait::default(),
+            asks: (0, 0, None),
         }
     }
 
@@ -1313,6 +1318,51 @@ impl Component for NextView {
         Some(super::Crumb::new("next"))
     }
 
+    /// NEX-291 (founder's mockup): what waits and what is snoozed, how
+    /// long the oldest review request waits, and the filter. A search
+    /// never synced may hold more: its count is `?`, its wait not known.
+    fn facts(&self, ctx: &Ctx<'_>) -> Vec<Fact> {
+        let filter = filter_fact(self.query.as_ref().map(FilterLine::text));
+        let Some(s) = &self.shown else {
+            return vec![
+                Fact::new("showing", NOT_KNOWN.to_owned()),
+                Fact::new("oldest", NOT_KNOWN.to_owned()),
+                Fact::new("filter", filter),
+            ];
+        };
+        let unread = self.unread_searches().0 > 0;
+        let waiting = if unread {
+            "?".to_owned()
+        } else {
+            s.queue.rows.len().to_string()
+        };
+        let snoozed = s.snoozed.len();
+        let showing = match (self.passing.len(), self.snoozed) {
+            (n, _) if n == self.tab_rows().len() => format!("{waiting} waiting, {snoozed} snoozed"),
+            (n, false) => format!("{n} of {waiting} waiting"),
+            (n, true) => format!("{n} of {snoozed} snoozed"),
+        };
+        // A request without a time may wait longer: `?` says so.
+        let oldest = match self.asks {
+            (0, ..) if unread => NOT_KNOWN.to_owned(),
+            (0, ..) => "none".to_owned(),
+            (_, _, None) => NOT_KNOWN.to_owned(),
+            (all, known, Some(at)) => {
+                let wait = format!("waits {}", crate::format::age(ctx.now_ms, at));
+                if known < all {
+                    format!("{wait}, {} ?", all - known)
+                } else {
+                    wait
+                }
+            }
+        };
+        vec![
+            Fact::new("showing", showing),
+            Fact::new("oldest", oldest),
+            Fact::new("filter", filter),
+        ]
+    }
+
     fn view_key(&self) -> Option<String> {
         Some("next".into())
     }
@@ -1525,6 +1575,11 @@ impl Component for NextView {
         {
             let before = self.chosen().map(|r| r.pr.id.clone());
             self.note_changes(shown);
+            let asks = shown.queue.rows.iter().filter(|r| {
+                Lane::of(r) == Lane::Waiting && r.reasons.contains(&Reason::ReviewRequested)
+            });
+            let known: Vec<i64> = asks.clone().filter_map(asked_at).collect();
+            self.asks = (asks.count(), known.len(), known.into_iter().min());
             self.shown = Some(Arc::clone(shown));
             self.syncing = *syncing;
             self.problem = problem.clone();

@@ -29,9 +29,9 @@ use ratatui::widgets::Paragraph;
 use super::checks;
 use super::facets;
 use super::filter_line::{self, FilterLine};
-use super::status::{Fresh, count as plural};
+use super::status::{Fresh, NOT_KNOWN, count as plural, filter_fact, mains};
 use super::text::{clean, fit, wrap_indented};
-use super::{Component, Ctx};
+use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::ago;
@@ -925,6 +925,43 @@ impl Component for CiBoardView {
 
     fn crumb(&self) -> Option<super::Crumb> {
         Some(super::Crumb::new("ci"))
+    }
+
+    /// NEX-291: the default branches as landed says them, how many of my
+    /// PRs fail, and the filter.
+    fn facts(&self, _ctx: &Ctx<'_>) -> Vec<Fact> {
+        let filter = filter_fact(self.query.as_ref().map(FilterLine::text));
+        let Some(b) = &self.board else {
+            return vec![
+                Fact::new("main", NOT_KNOWN.to_owned()),
+                Fact::new("my PRs", NOT_KNOWN.to_owned()),
+                Fact::new("filter", filter),
+            ];
+        };
+        let main = mains(
+            b.red.len() as u64,
+            b.branches as u64,
+            b.branches_unknown as u64,
+        );
+        let mine = if b.mine_sync.is_none() {
+            NOT_KNOWN.to_owned()
+        } else {
+            let failing = b
+                .mine
+                .iter()
+                .filter(|r| matches!(r.ci, CiState::Failure | CiState::Error))
+                .count();
+            let mut mine = format!("{failing} of {} failing", b.mine_total);
+            if b.mine_unknown > 0 {
+                mine.push_str(&format!(", {} ?", b.mine_unknown));
+            }
+            mine
+        };
+        vec![
+            Fact::new("main", main),
+            Fact::new("my PRs", mine),
+            Fact::new("filter", filter),
+        ]
     }
 
     fn view_key(&self) -> Option<String> {

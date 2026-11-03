@@ -18,9 +18,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::checks;
-use super::status::{Fresh, Message};
+use super::status::{Fresh, Message, NOT_KNOWN};
 use super::text::{clean, fit, right, width, wrap_indented};
-use super::{Component, Ctx};
+use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
@@ -584,6 +584,41 @@ impl Component for CiView {
 
     fn crumb(&self) -> Option<super::Crumb> {
         Some(super::Crumb::of_pr("checks", &self.pr.id))
+    }
+
+    /// NEX-291: how many checks, and how many fail and run now: the
+    /// newest run of each, as the counts line says them.
+    fn facts(&self, ctx: &Ctx<'_>) -> Vec<Fact> {
+        let row = self.pr.details.as_ref();
+        let Some(d) = self
+            .detail
+            .as_ref()
+            .filter(|_| checks::counts_known(self.checks.len(), row, ctx.now_ms))
+        else {
+            return ["checks", "failing", "running"]
+                .map(|l| Fact::new(l, NOT_KNOWN))
+                .to_vec();
+        };
+        let n = self.checks.len();
+        let count = |o: Outcome| self.checks.iter().filter(|(x, _)| *x == o).count();
+        // The host cut the list: more checks than these.
+        let all = if d.checks_total > d.checks.len() as u64 {
+            format!("{n}, more not read")
+        } else {
+            n.to_string()
+        };
+        // As `checks::head_note`: the checks are for an older commit than
+        // the PR's head now. Every count is that commit's.
+        let old = checks::head_note(d, row, ctx.theme).is_some();
+        let mut facts = vec![
+            Fact::new("checks", all).old_head(old),
+            Fact::new("failing", count(Outcome::Failed).to_string()),
+            Fact::new("running", count(Outcome::Running).to_string()),
+        ];
+        for f in &mut facts {
+            f.warn = old;
+        }
+        facts
     }
 
     /// Opening the view asks for the PR's detail and keeps it fresh.

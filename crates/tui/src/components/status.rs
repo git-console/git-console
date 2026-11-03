@@ -278,3 +278,35 @@ pub fn count(n: impl Into<u64>, one: &str, many: &str) -> String {
     let n = n.into();
     format!("{n} {}", if n == 1 { one } else { many })
 }
+
+/// A fact the view does not know, in the header's context block
+/// (NEX-291): never a plausible default, never 0 for an unknown count.
+pub const NOT_KNOWN: &str = "not known";
+
+/// The default branches for the context block (NEX-262, NEX-291): `1
+/// red, 2 green, 1 ?`, of `read` branches, `unknown` of them without
+/// settled CI. Before one is read: not known. `?` as for unknown CI:
+/// the block's values have 20 cells.
+pub fn mains(red: u64, read: u64, unknown: u64) -> String {
+    if read == 0 {
+        return NOT_KNOWN.to_owned();
+    }
+    let mut parts = Vec::new();
+    if red > 0 {
+        parts.push(format!("{red} red"));
+    }
+    let green = read.saturating_sub(red).saturating_sub(unknown);
+    parts.push(format!("{green} green"));
+    if unknown > 0 {
+        parts.push(format!("{unknown} ?"));
+    }
+    parts.join(", ")
+}
+
+/// The `/` filter for the context block: its text, or `none`.
+pub fn filter_fact(text: Option<&str>) -> String {
+    text.map(str::trim)
+        .filter(|t| !t.is_empty())
+        .unwrap_or("none")
+        .to_owned()
+}

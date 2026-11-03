@@ -114,6 +114,27 @@ pub fn fit_middle(s: &str, max: usize, ellipsis: &str) -> String {
     )
 }
 
+/// A context fact's value in `max` cells (NEX-291): cut only between
+/// parts (`, `), else between words, so a count stays whole or goes;
+/// the ellipsis says more was there. One word too long for `max` (a
+/// name, a path) is cut in the middle.
+pub fn fit_fact(s: &str, max: usize, ellipsis: &str) -> String {
+    let s = clean(s);
+    if width(&s) <= max {
+        return s;
+    }
+    for sep in [", ", " "] {
+        let parts: Vec<&str> = s.split(sep).collect();
+        for k in (1..parts.len()).rev() {
+            let head = format!("{}{ellipsis}", parts[..k].join(sep));
+            if width(&head) <= max {
+                return head;
+            }
+        }
+    }
+    fit_middle(&s, max, ellipsis)
+}
+
 /// `text` in lines of at most `room` cells, broken at spaces where it can.
 /// Leading spaces stay (help text is indented).
 pub fn wrap(text: &str, room: usize) -> Vec<String> {

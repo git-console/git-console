@@ -23,10 +23,10 @@ use ratatui::widgets::Paragraph;
 use super::facets;
 use super::filter_line::{self, FilterLine};
 use super::status::{
-    Fresh, Message, READ_FAILED, SYNC_FAILED, feeds_stale_after_ms, partial_empty,
+    Fresh, Message, NOT_KNOWN, READ_FAILED, SYNC_FAILED, feeds_stale_after_ms, mains, partial_empty,
 };
 use super::text::{clean, fit, width, wrap_indented};
-use super::{Component, Ctx};
+use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::{age, ago, duration};
@@ -1634,32 +1634,23 @@ impl Component for LandedView {
     }
 
     /// NEX-262: what the list shows, the default branches now, and the
-    /// filter, for the large header's context block.
-    fn facts(&self) -> Vec<(&'static str, String)> {
-        let Some(f) = &self.feed else {
-            return Vec::new();
-        };
+    /// filter, for the large header's context block. Before the first
+    /// read the counts are not known (NEX-291).
+    fn facts(&self, _ctx: &Ctx<'_>) -> Vec<Fact> {
         let commits = |n: u64| if n == 1 { "commit" } else { "commits" };
-        let showing = if self.passing as u64 == f.total {
-            format!("{} {}", f.total, commits(f.total))
-        } else {
-            format!("{} of {} {}", self.passing, f.total, commits(f.total))
-        };
-        let main = match f.facts.as_ref().map(|w| &w.main) {
-            None => "not read".to_owned(),
-            Some(m) if m.repos == 0 => "not read".to_owned(),
-            Some(m) => {
-                let mut parts = Vec::new();
-                if !m.red.is_empty() {
-                    parts.push(format!("{} red", m.red.len()));
-                }
-                parts.push(format!("{} green", m.green()));
-                // `?` as for unknown CI: the block's values have 20 cells.
-                if m.unknown > 0 {
-                    parts.push(format!("{} ?", m.unknown));
-                }
-                parts.join(", ")
-            }
+        let (showing, main) = match &self.feed {
+            None => (NOT_KNOWN.to_owned(), NOT_KNOWN.to_owned()),
+            Some(f) => (
+                if self.passing as u64 == f.total {
+                    format!("{} {}", f.total, commits(f.total))
+                } else {
+                    format!("{} of {} {}", self.passing, f.total, commits(f.total))
+                },
+                f.facts.as_ref().map_or_else(
+                    || NOT_KNOWN.to_owned(),
+                    |w| mains(w.main.red.len() as u64, w.main.repos, w.main.unknown),
+                ),
+            ),
         };
         let query = self
             .query
@@ -1672,7 +1663,11 @@ impl Component for LandedView {
             (t, None) => TABS[t].0.to_owned(),
             (t, Some(q)) => format!("{}, {q}", TABS[t].0),
         };
-        vec![("showing", showing), ("main", main), ("filter", filter)]
+        vec![
+            Fact::new("showing", showing),
+            Fact::new("main", main),
+            Fact::new("filter", filter),
+        ]
     }
 
     fn reopen(&self) -> Option<Command> {

@@ -361,3 +361,13 @@ actionable.
   each frame over 6,000 rows, took key to frame to 21.8 ms at p99;
   measured in `refilter`, it is 2.6 ms (NEX-261). A frame-budget
   fixture must hold the new path, or the gate times nothing.
+
+- `Component::facts` (the large header's context block, NEX-291) is
+  drawn before the view's `render`: a `Cell` that `render` sets (the
+  diff's width and split layout, a page size) still holds the last
+  frame's value there. Build facts from stored data only; the diff
+  leaves its layout out for that reason. Count large lists when the
+  data comes (`:next`'s oldest request, overlap's counts), not in
+  `facts`; the diff's seen count changes as you scroll, so it counts
+  each frame, as its header line does. A fact the view does not know
+  is `status::NOT_KNOWN`.

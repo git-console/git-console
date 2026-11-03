@@ -22,8 +22,9 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::status::NOT_KNOWN;
 use super::text::{clean, fit, visible, wrap_line};
-use super::{Component, Ctx};
+use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
@@ -333,6 +334,31 @@ impl Component for LogView {
 
     fn crumb(&self) -> Option<super::Crumb> {
         Some(super::Crumb::new("log").with(clean(&self.check.name)))
+    }
+
+    /// NEX-291: the job, and the log's lines and marked errors once it is
+    /// read.
+    fn facts(&self, _ctx: &Ctx<'_>) -> Vec<Fact> {
+        let (lines, errors) = match &self.log {
+            None => (NOT_KNOWN.to_owned(), NOT_KNOWN.to_owned()),
+            Some(log) => (
+                // A big log is read from its end.
+                if log.skipped > 0 {
+                    format!("{}, start cut", log.rows.len())
+                } else {
+                    log.rows.len().to_string()
+                },
+                match log.errors.len() {
+                    0 => "none marked".to_owned(),
+                    n => format!("{n} marked"),
+                },
+            ),
+        };
+        vec![
+            Fact::new("job", clean(&self.check.name)),
+            Fact::new("lines", lines),
+            Fact::new("errors", errors),
+        ]
     }
 
     fn reopen(&self) -> Option<Command> {

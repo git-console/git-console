@@ -20,8 +20,9 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::input::{LineInput, Outcome};
+use super::status::{NOT_KNOWN, filter_fact};
 use super::text::{clean, fit, width};
-use super::{Component, Ctx};
+use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::ago;
@@ -449,6 +450,23 @@ impl Component for SearchView {
 
     fn crumb(&self) -> Option<super::Crumb> {
         Some(super::Crumb::new("search"))
+    }
+
+    /// NEX-291: the query of the results on screen, and how many cached
+    /// PRs and landed commits match it. No answer yet: not known.
+    fn facts(&self, _ctx: &Ctx<'_>) -> Vec<Fact> {
+        let Some(found) = &self.found else {
+            return vec![
+                Fact::new("query", filter_fact(Some(self.input.value()))),
+                Fact::new("PRs", NOT_KNOWN.to_owned()),
+                Fact::new("commits", NOT_KNOWN.to_owned()),
+            ];
+        };
+        vec![
+            Fact::new("query", filter_fact(Some(&self.shown))),
+            Fact::new("PRs", found.total.to_string()),
+            Fact::new("commits", found.commits_total.to_string()),
+        ]
     }
 
     fn view_key(&self) -> Option<String> {

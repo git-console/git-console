@@ -20,10 +20,11 @@ use ratatui::widgets::Paragraph;
 use super::facets;
 use super::filter_line::{self, FilterLine};
 use super::status::{
-    Fresh, Message, READ_FAILED, SYNC_FAILED, count, feeds_stale_after_ms, partial_empty,
+    Fresh, Message, NOT_KNOWN, READ_FAILED, SYNC_FAILED, count, feeds_stale_after_ms, filter_fact,
+    partial_empty,
 };
 use super::text::{clean, fit, right, width, wrap_indented};
-use super::{Component, Ctx};
+use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::ago;
@@ -540,17 +541,7 @@ impl ActivityView {
             };
             return (line, None);
         };
-        let window = match f.filter.since {
-            Since::LastLooked => "since you last looked".to_owned(),
-            Since::Ago(d) => {
-                let s = d.as_secs();
-                match (s % 86_400, s % 3_600) {
-                    (0, _) => format!("last {} days", s / 86_400),
-                    (_, 0) => format!("last {} hours", s / 3_600),
-                    _ => format!("last {} minutes", s / 60),
-                }
-            }
-        };
+        let window = window(&f.filter.since, "since you last looked");
         let mut spans = vec![Span::styled(" Activity ", t.title)];
         // First, so a narrow terminal cuts the counts, not this.
         if let Some(look) = &f.last_looked {
@@ -915,6 +906,22 @@ pub(crate) fn view_key(filter: &Filter) -> String {
     format!("activity {filter:?}")
 }
 
+/// The feed's window in words: `last 24 hours`; `looked` for "since I
+/// last looked".
+fn window(since: &Since, looked: &str) -> String {
+    match since {
+        Since::LastLooked => looked.to_owned(),
+        Since::Ago(d) => {
+            let s = d.as_secs();
+            match (s % 86_400, s % 3_600) {
+                (0, _) => format!("last {} days", s / 86_400),
+                (_, 0) => format!("last {} hours", s / 3_600),
+                _ => format!("last {} minutes", s / 60),
+            }
+        }
+    }
+}
+
 impl Component for ActivityView {
     fn name(&self) -> &'static str {
         "Activity"
@@ -1040,6 +1047,28 @@ impl Component for ActivityView {
 
     fn crumb(&self) -> Option<super::Crumb> {
         Some(super::Crumb::new("activity"))
+    }
+
+    /// NEX-291, as landed: the events shown, the window and the filter.
+    /// The window is the feed's: a wider read on its way keeps the old
+    /// one until it comes.
+    fn facts(&self, _ctx: &Ctx<'_>) -> Vec<Fact> {
+        let events = |n: u64| if n == 1 { "event" } else { "events" };
+        let showing = match &self.feed {
+            None => NOT_KNOWN.to_owned(),
+            Some(f) if self.passing as u64 == f.total => format!("{} {}", f.total, events(f.total)),
+            Some(f) => format!("{} of {} {}", self.passing, f.total, events(f.total)),
+        };
+        let since = self
+            .feed
+            .as_ref()
+            .map_or(&self.filter.since, |f| &f.filter.since);
+        let query = self.query.as_ref().map(|q| q.text());
+        vec![
+            Fact::new("showing", showing),
+            Fact::new("window", window(since, "since you looked")),
+            Fact::new("filter", filter_fact(query)),
+        ]
     }
 
     fn reopen(&self) -> Option<Command> {

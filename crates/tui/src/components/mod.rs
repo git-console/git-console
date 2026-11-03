@@ -147,6 +147,41 @@ pub fn merge_note(
     })
 }
 
+/// A fact for the large header's context block (NEX-253, NEX-291): a
+/// label of at most 8 cells and its value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Fact {
+    pub label: &'static str,
+    pub value: String,
+    /// The view warns that this data is for an older head: the value
+    /// is drawn in warn, as the view's own warning.
+    pub warn: bool,
+}
+
+impl Fact {
+    pub fn new(label: &'static str, value: impl Into<String>) -> Self {
+        Self {
+            label,
+            value: value.into(),
+            warn: false,
+        }
+    }
+
+    /// The value for an older head (NEX-291): `old head` after its first
+    /// part, in warn. A cut drops the parts after it first, so the mark
+    /// stays: `5, old head, +40 −12`.
+    pub fn old_head(mut self, old: bool) -> Self {
+        if old {
+            self.value = match self.value.split_once(", ") {
+                Some((first, rest)) => format!("{first}, old head, {rest}"),
+                None => format!("{}, old head", self.value),
+            };
+            self.warn = true;
+        }
+        self
+    }
+}
+
 /// What every view needs to draw: the theme and the time the frame shows.
 /// Views never read the clock themselves, so frames are reproducible.
 #[derive(Debug, Clone, Copy)]
@@ -327,8 +362,10 @@ pub trait Component {
 
     /// Facts about what the view shows, for the context block of the
     /// large header (NEX-253): a short label and its value, at most three,
-    /// from the data the view holds. None by default.
-    fn facts(&self) -> Vec<(&'static str, String)> {
+    /// from the data the view holds. A fact the view does not know says
+    /// `not known` (NEX-291). Drawn before the view, each frame: keep it
+    /// cheap. None by default.
+    fn facts(&self, _ctx: &Ctx<'_>) -> Vec<Fact> {
         Vec::new()
     }
 

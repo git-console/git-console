@@ -7,9 +7,9 @@ ccccc
 
   CONTEXT                       NAVIGATE                   ACT                        VIEW                       GO TO
   account  torben@github.com    j/k scroll                 a thread                   f files                    : command
-                                ]/[ next/previous hunk     o open in browser          t show/hide files pane     A activity
-                                }/{ next/previous file     v approve                  z generated                L landed
-                                n/N threads                c comment                  r sync                     ? all keys
+  files    7, +40910 −40017     ]/[ next/previous hunk     o open in browser          t show/hide files pane     A activity
+  seen     0 of 3 files         }/{ next/previous file     v approve                  z generated                L landed
+  viewed   2 of 7, 1 ?          n/N threads                c comment                  r sync                     ? all keys
 
  org/api-gateway#4812 · on 3f7d57f · unified (auto)                                                        0 of 3 files seen · 0 of 7 lines
  FILES 7 · 2 viewed, 1 not known   order path │   2 generated files folded · z shows them                                                  ┃

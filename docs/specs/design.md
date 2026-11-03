@@ -218,6 +218,50 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   keeps its number (`#4812 checks › #4812` after `p` in the checks). A
   thread has no step: it opens inline in the diff, so the founder's
   example `diff › thread` does not occur.
+- The context block (NEX-291, founder 2026-11-03: "fill it per view",
+  as landed does): the account, then up to three facts of the view on
+  top, a muted label of at most 8 cells and a value of at most 20
+  cells. A longer value is cut between its parts (`, `), else between
+  words, so a count stays whole or goes (`15 waiting⋯`); only one word
+  too long (a name) is cut in the middle. Facts come from what the view holds; a fact
+  the view does not know says `not known`, never 0 or a likely value.
+  Inside a count, a part ngt does not know is `?` (`1 red, 2 green,
+  1 ?`). Data for an older head, which the view warns about, says
+  `old head` after its first part, in warn (`3, old head`). The block
+  never repeats the top line's freshness. Per view:
+  - PR list: `showing` (`5 of 7 PRs`), `sort`, `filter`.
+  - Landed: `showing` (`41 commits`), `main` (`1 red, 2 green, 1 ?`),
+    `filter` (the tab and the `/` filter).
+  - Activity: `showing` (`7 events`), `window` (the feed's: `last 7
+    days`, `since you looked`), `filter`.
+  - `:next`: `showing` (`6 waiting, 1 snoozed`; filtered `3 of 6
+    waiting`; `?` while a search never synced), `oldest` (`waits 17h`,
+    the oldest known review request of the whole queue, `waits 17h, 1
+    ?` when some requests have no time; `none`), `filter`.
+  - CI board: `main` (as landed), `my PRs` (`2 of 7 failing, 1 ?`),
+    `filter`.
+  - PR view: `state` (`open, draft`), `CI` (the PR view's CI word),
+    `updated` (`12m ago`).
+  - Diff: `files` (`5, +40 −12`; `300 of 3000` when GitHub lists only
+    some), `seen` (files seen whole, as the header), `viewed` (GitHub's
+    marks for this head: `2 of 7, 1 ?`). A commit step or a versions
+    diff shows only `files`.
+  - Checks: `checks` (the newest run of each; `, more not read` when
+    the host cut the list), `failing`, `running`.
+  - Job log: `job`, `lines` (`, start cut` when only the end was read),
+    `errors` (`3 marked`).
+  - x-ray: `commits` (`3`, or `250 of 300`), `versions` (numbered
+    pushes; `2 + ?` with a group whose pushes are not known; `not
+    known` when none has a number), `threads` (`3, 2 open`, or `3 of
+    5, 2 open`).
+  - Path: `path` (`file`, `folder`, `not on main`), `open` (`2 PRs, 1
+    ?`), `merged` (`4 in 30d`, with `not whole` or `cut` as the section
+    says).
+  - Search: `query` (of the results shown), `PRs`, `commits`.
+  - Overlap: `overlap` (`4 of 9 PRs, 2 ?`), `groups`, `files` (`5
+    shared`).
+  - Doctor: `result` (`all ok`, `1 warning`, `1 failed`), `checks`,
+    `flags`.
 - Smaller terminals: one context line on top, one footer line of whole
   hints joined by `·`. A hint is never cut; `? all keys` always shows,
   except while the user types: then the hints are the input's keys, as

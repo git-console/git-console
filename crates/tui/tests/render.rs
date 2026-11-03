@@ -5061,7 +5061,7 @@ mod diff_view {
     }
 
     /// `diff_open` with diff `d`.
-    fn diff_open_with(icons: IconSet, d: PrDiff) -> Harness {
+    pub(super) fn diff_open_with(icons: IconSet, d: PrDiff) -> Harness {
         let mut h = Harness::new(icons).with(normal());
         no_pane(&mut h);
         h.press(KeyCode::Enter);
@@ -6914,7 +6914,7 @@ mod diff_view {
     }
 
     /// The diff with the PR's detail, its thread written on commit `a`.
-    fn with_commits() -> Harness {
+    pub(super) fn with_commits() -> Harness {
         let mut h = open_pane(Theme::new(IconSet::Unicode, false), sample(), false);
         let mut view = with_detail(MIN);
         let detail = view.detail.as_mut().expect("detail");
@@ -6926,7 +6926,7 @@ mod diff_view {
         h
     }
 
-    fn commit_arrives(h: &mut Harness, at: usize) {
+    pub(super) fn commit_arrives(h: &mut Harness, at: usize) {
         h.app.update(&Update::CommitDiff {
             id: queue()[0].id.clone(),
             steps: std::sync::Arc::new(steps()),
@@ -10434,7 +10434,7 @@ mod ci_view {
 
     /// Two workflows, a check from another app and a commit status. `test
     /// (linux)` ran twice: only its newest run counts.
-    fn detail() -> PrView {
+    pub(super) fn detail() -> PrView {
         let mut view = with_detail(MIN);
         let d = view.detail.as_mut().unwrap();
         d.checks = vec![
@@ -11247,7 +11247,7 @@ mod ci_board {
     }
 
     /// The list, then `:ci`: the app asks the session for the board.
-    fn asked(icons: IconSet) -> Harness {
+    pub(super) fn asked(icons: IconSet) -> Harness {
         let mut h = Harness::new(icons).with(normal());
         let _ = commands_of(&mut h);
         h.press(KeyCode::Char(':'));
@@ -16597,7 +16597,7 @@ mod xray_view {
 
     /// The queue's first PR with three threads: one on commit b, one on a
     /// commit a force push removed, one stored before thread commits.
-    fn pr() -> PrView {
+    pub(super) fn pr() -> PrView {
         let mut v = with_detail(MIN);
         let d = v.detail.as_mut().unwrap();
         let mut old = d.threads[0].clone();
@@ -17107,6 +17107,12 @@ mod xray_view {
     /// which ann approved and I reviewed; b and c came from pushes ngt
     /// cannot see: a group after v2, with CI, new since my review.
     pub(super) fn versioned() -> Stored {
+        versioned_events(1)
+    }
+
+    /// `versioned` with `total` events GitHub counts: more than the one
+    /// listed cuts the timeline (NEX-291).
+    pub(super) fn versioned_events(total: u64) -> Stored {
         use ngt_core::xray::versions::{
             CiState, CommitFacts, EventKind, Facts, MyReview, Review, ReviewState, TimelineEvent,
         };
@@ -17135,7 +17141,7 @@ mod xray_view {
                 after_ci: None,
             }],
             events_listed: 1,
-            events_total: 1,
+            events_total: total,
             reviews: vec![Review {
                 id: "PRR_1".into(),
                 author: Some("ann".into()),
@@ -19810,6 +19816,451 @@ mod header_size {
     fn diff_120x35() {
         let h = diff_view::diff_open(IconSet::Unicode);
         insta::assert_snapshot!(h.screen(120, 35));
+    }
+}
+
+/// NEX-291 (founder 2026-11-03): every view fills the large header's
+/// context block with its own facts, as landed does. A fact the view
+/// does not know says so.
+mod context_facts {
+    use super::*;
+
+    /// The context block's rows under the account, as drawn at 120x35.
+    fn facts(h: &Harness) -> Vec<String> {
+        let screen = h.screen(120, 35);
+        let lines: Vec<&str> = screen.lines().collect();
+        let head = lines
+            .iter()
+            .position(|l| l.contains("CONTEXT"))
+            .unwrap_or_else(|| panic!("no context block:\n{screen}"));
+        assert!(lines[head + 1].contains("account  torben@github.com"));
+        lines[head + 2..head + 5]
+            .iter()
+            .map(|l| {
+                let row: String = l.trim_matches('"').chars().skip(2).take(30).collect();
+                row.trim_end().to_owned()
+            })
+            .collect()
+    }
+
+    /// The bar runs `command` from the list.
+    fn ran(command: &str) -> Harness {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, command);
+        h.press(KeyCode::Enter);
+        h
+    }
+
+    fn pressed(key: char) -> Harness {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char(key));
+        h
+    }
+
+    #[test]
+    fn the_pr_view_says_its_state_ci_and_age() {
+        assert_eq!(
+            facts(&opened_with(with_detail(MIN))),
+            ["state    open", "CI       failing", "updated  12m ago"]
+        );
+    }
+
+    #[test]
+    fn the_pr_views_unread_ci_is_not_known() {
+        // mobile-ios: details never read.
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::End);
+        h.press(KeyCode::Enter);
+        assert_eq!(facts(&h)[1], "CI       not known");
+    }
+
+    #[test]
+    fn the_diff_says_its_files_and_progress() {
+        assert_eq!(
+            facts(&diff_view::with_tree(IconSet::Unicode)),
+            [
+                "files    7, +40910 −40017",
+                "seen     0 of 3 files",
+                "viewed   2 of 7, 1 ?"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_diffs_unread_facts_are_not_known() {
+        // GitHub's Viewed marks not read.
+        assert_eq!(
+            facts(&diff_view::diff_open(IconSet::Unicode))[2],
+            "viewed   not known"
+        );
+        assert_eq!(
+            facts(&pressed('d')),
+            [
+                "files    not known",
+                "seen     not known",
+                "viewed   not known"
+            ]
+        );
+    }
+
+    #[test]
+    fn activity_says_what_it_shows_its_window_and_filter() {
+        assert_eq!(
+            facts(&activity_view::opened(IconSet::Unicode)),
+            ["showing  7 events", "window   last 7 days", "filter   none"]
+        );
+    }
+
+    #[test]
+    fn activity_before_its_read_is_not_known() {
+        let before = facts(&pressed('A'));
+        assert_eq!(before[0], "showing  not known");
+        assert!(before[1].starts_with("window   last "), "{before:?}");
+    }
+
+    #[test]
+    fn next_says_what_waits_how_long_and_the_filter() {
+        let mut s = next_view::shown();
+        let d = s.queue.rows[0].pr.details.as_mut().expect("details");
+        d.asked_at_ms = Some(NOW - 17 * HOUR);
+        let mut h = next_view::opened(IconSet::Unicode);
+        next_view::answered(&mut h, s, false, None);
+        assert_eq!(
+            facts(&h),
+            [
+                "showing  6 waiting, 1 snoozed",
+                "oldest   waits 17h",
+                "filter   none"
+            ]
+        );
+    }
+
+    #[test]
+    fn next_without_a_request_time_is_not_known() {
+        assert_eq!(
+            facts(&next_view::with_queue(IconSet::Unicode))[1],
+            "oldest   not known"
+        );
+        assert_eq!(
+            facts(&next_view::opened(IconSet::Unicode)),
+            ["showing  not known", "oldest   not known", "filter   none"]
+        );
+    }
+
+    #[test]
+    fn the_board_says_mains_and_my_prs() {
+        assert_eq!(
+            facts(&ci_board::shown(IconSet::Unicode)),
+            [
+                "main     2 red, 2 green, 1 ?",
+                "my PRs   2 of 7 failing, 2 ?",
+                "filter   none"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_board_before_its_read_is_not_known() {
+        assert_eq!(
+            facts(&ci_board::asked(IconSet::Unicode)),
+            ["main     not known", "my PRs   not known", "filter   none"]
+        );
+    }
+
+    #[test]
+    fn the_checks_view_counts_its_checks() {
+        assert_eq!(
+            facts(&ci_view::shown(IconSet::Unicode)),
+            ["checks   6", "failing  1", "running  1"]
+        );
+    }
+
+    #[test]
+    fn checks_not_read_are_not_known() {
+        assert_eq!(
+            facts(&pressed('C')),
+            [
+                "checks   not known",
+                "failing  not known",
+                "running  not known"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_job_log_says_its_lines_and_errors() {
+        assert_eq!(
+            facts(&ci_view::with_log(IconSet::Unicode, ci_view::job_log(0))),
+            ["job      test (linux)", "lines    29", "errors   3 marked"]
+        );
+    }
+
+    #[test]
+    fn a_log_not_read_is_not_known() {
+        let mut h = ci_view::shown(IconSet::Unicode);
+        h.press(KeyCode::Char('l'));
+        assert_eq!(
+            facts(&h),
+            [
+                "job      test (linux)",
+                "lines    not known",
+                "errors   not known"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_xray_counts_commits_versions_and_threads() {
+        assert_eq!(
+            facts(&xray_view::versioned_tree(IconSet::Unicode)),
+            // Two pushes, then commits whose pushes are not known.
+            ["commits  3", "versions 2 + ?", "threads  3, 2 open"]
+        );
+    }
+
+    #[test]
+    fn the_xrays_unread_facts_are_not_known() {
+        // A list stored before ngt read versions.
+        assert_eq!(
+            facts(&xray_view::tree(IconSet::Unicode))[1],
+            "versions not known"
+        );
+        let mut h = opened();
+        h.press(KeyCode::Char('T'));
+        assert_eq!(
+            facts(&h),
+            [
+                "commits  not known",
+                "versions not known",
+                "threads  not known"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_path_view_says_what_it_is_and_its_prs() {
+        assert_eq!(
+            facts(&xray_path_view::shown(IconSet::Unicode)),
+            [
+                "path     file",
+                "open     2 PRs, 1 ?",
+                "merged   4 in 30d, cut"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_path_not_read_is_not_known() {
+        assert_eq!(
+            facts(&ran("xray path org/api-gateway src/a.rs")),
+            [
+                "path     not known",
+                "open     not known",
+                "merged   not known"
+            ]
+        );
+    }
+
+    #[test]
+    fn search_says_its_query_and_matches() {
+        assert_eq!(
+            facts(&search_view::shown(IconSet::Unicode)),
+            ["query    token refresh", "PRs      42", "commits  2"]
+        );
+    }
+
+    #[test]
+    fn a_search_not_answered_is_not_known() {
+        assert_eq!(
+            facts(&ran("search token refresh")),
+            [
+                "query    token refresh",
+                "PRs      not known",
+                "commits  not known"
+            ]
+        );
+    }
+
+    #[test]
+    fn overlap_counts_prs_groups_and_files() {
+        assert_eq!(
+            facts(&change_areas::shown(IconSet::Unicode)),
+            [
+                "overlap  4 of 9 PRs, 2 ?",
+                "groups   2",
+                "files    5 shared"
+            ]
+        );
+    }
+
+    #[test]
+    fn overlap_before_its_read_is_not_known() {
+        assert_eq!(
+            facts(&change_areas::asked(IconSet::Unicode)),
+            [
+                "overlap  not known",
+                "groups   not known",
+                "files    not known"
+            ]
+        );
+    }
+
+    #[test]
+    fn doctor_says_its_result() {
+        assert_eq!(
+            facts(&doctor_view::harness(IconSet::Unicode)),
+            ["result   1 warning", "checks   8", "flags    --online"]
+        );
+    }
+
+    #[test]
+    fn doctor_before_its_run_is_not_known() {
+        assert_eq!(
+            facts(&ran("doctor")),
+            ["result   not known", "checks   not known", "flags    none"]
+        );
+    }
+
+    /// Review of #389: a value too long for its 20 cells is cut between
+    /// parts, never inside a number.
+    #[test]
+    fn a_long_value_is_cut_between_parts() {
+        let mut s = next_view::shown();
+        let row = s.queue.rows[0].clone();
+        let copy = |n: u64| {
+            let mut r = row.clone();
+            r.pr.id.number = 10_000 + n;
+            r.pr.pr_ref.number = 10_000 + n;
+            r
+        };
+        s.queue.rows = (0..15).map(copy).collect();
+        s.snoozed = (15..27).map(copy).collect();
+        let mut h = next_view::opened(IconSet::Unicode);
+        next_view::answered(&mut h, s, false, None);
+        assert_eq!(facts(&h)[0], "showing  15 waiting⋯");
+    }
+
+    /// Review of #389: a waiting request without a time may wait longer
+    /// than the oldest one known.
+    #[test]
+    fn oldest_counts_requests_without_a_time() {
+        let mut s = next_view::shown();
+        let d = s.queue.rows[0].pr.details.as_mut().expect("details");
+        d.asked_at_ms = Some(NOW - 17 * HOUR);
+        s.queue.rows[1]
+            .reasons
+            .push(ngt_core::next::Reason::ReviewRequested);
+        let mut h = next_view::opened(IconSet::Unicode);
+        next_view::answered(&mut h, s, false, None);
+        assert_eq!(facts(&h)[1], "oldest   waits 17h, 1 ?");
+    }
+
+    /// A search that never synced may hold more PRs that wait.
+    #[test]
+    fn next_waiting_is_unknown_while_a_search_never_synced() {
+        let mut s = next_view::shown();
+        s.queue.sources[0].1 = None;
+        let mut h = next_view::opened(IconSet::Unicode);
+        next_view::answered(&mut h, s, false, None);
+        assert_eq!(facts(&h)[0], "showing  ? waiting, 1 snoozed");
+    }
+
+    /// Review of #389: a cut event list leaves the pushes not known; core
+    /// then shows one group without a number.
+    #[test]
+    fn xray_versions_of_a_cut_timeline_are_not_known() {
+        let mut h = xray_view::tree(IconSet::Unicode);
+        h.app.update(&Update::Xray {
+            id: with_detail(MIN).summary.id,
+            stored: std::sync::Arc::new(xray_view::versioned_events(2)),
+            reading: false,
+            files_of: None,
+        });
+        assert_eq!(facts(&h)[1], "versions not known");
+    }
+
+    #[test]
+    fn xray_says_cut_threads_and_an_older_head() {
+        let mut h = xray_view::tree(IconSet::Unicode);
+        let mut v = xray_view::pr();
+        v.detail.as_mut().expect("detail").threads_total = 5;
+        v.summary.details.as_mut().expect("details").head_sha = Some("d".repeat(40));
+        h.app.update(&Update::Pr(Box::new(v)));
+        assert_eq!(
+            facts(&h),
+            [
+                "commits  3, old head",
+                "versions not known",
+                "threads  3 of 5, 2 open"
+            ]
+        );
+    }
+
+    #[test]
+    fn checks_say_a_cut_list_and_an_older_head() {
+        let mut v = ci_view::detail();
+        v.summary.details.as_mut().expect("details").head_sha = Some("b".repeat(40));
+        let d = v.detail.as_mut().expect("detail");
+        d.head_sha = Some("a".repeat(40));
+        d.checks_total = 140;
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('C'));
+        h.app.update(&Update::Pr(Box::new(v)));
+        assert_eq!(facts(&h)[0], "checks   6, old head⋯");
+        // Without an older head, the cut shows whole.
+        let mut v = ci_view::detail();
+        v.detail.as_mut().expect("detail").checks_total = 140;
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('C'));
+        h.app.update(&Update::Pr(Box::new(v)));
+        assert_eq!(facts(&h)[0], "checks   6, more not read");
+    }
+
+    #[test]
+    fn a_log_read_from_its_end_says_so() {
+        let h = ci_view::with_log(IconSet::Unicode, ci_view::job_log(6_000_000));
+        assert!(facts(&h)[1].ends_with(", start cut"), "{:?}", facts(&h));
+    }
+
+    #[test]
+    fn a_diff_says_a_cut_list_an_older_head_and_a_commit() {
+        let mut d = diff_view::sample();
+        d.files_total = 3000;
+        let h = diff_view::diff_open_with(IconSet::Unicode, d);
+        assert_eq!(facts(&h)[0], "files    5 of 3000");
+        let mut h = diff_view::diff_open(IconSet::Unicode);
+        h.app.update(&Update::Diff {
+            id: queue()[0].id.clone(),
+            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(diff_view::sample())),
+            current: false,
+        });
+        assert_eq!(facts(&h)[0], "files    5, old head⋯");
+        // A commit step: the PR's progress is not its.
+        let mut h = diff_view::with_commits();
+        h.press(KeyCode::Char('C'));
+        diff_view::commit_arrives(&mut h, 0);
+        let f = facts(&h);
+        assert!(f[0].starts_with("files    "), "{f:?}");
+        assert_eq!(f[1..], ["", ""]);
+    }
+
+    /// The list before its first read: no count yet, never 0.
+    #[test]
+    fn the_list_before_its_read_is_not_known() {
+        assert_eq!(
+            facts(&Harness::new(IconSet::Unicode))[0],
+            "showing  not known"
+        );
+    }
+
+    /// Landed before its first read: no count yet, never 0.
+    #[test]
+    fn landed_before_its_read_is_not_known() {
+        assert_eq!(
+            facts(&pressed('L')),
+            ["showing  not known", "main     not known", "filter   none"]
+        );
     }
 }
 

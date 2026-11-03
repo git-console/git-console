@@ -7,6 +7,11 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Every view fills the large header's context block with its own facts,
+  as landed does (NEX-291): the PR view its state, CI and age; the diff
+  its files and how much was seen and viewed; activity, `:next`, the CI
+  board, checks, the job log, x-ray, path, search, overlap and doctor
+  what they show. A fact ngt does not know says "not known".
 - With `[ui] background = "auto"`, ngt follows a terminal that switches
   between dark and light with the OS (NEX-284). It asks the terminal for
   its colours again when the window gains focus, and redraws with the

@@ -28,7 +28,7 @@ use super::list_view::{ListCursor, Viewport};
 use super::popup::{Choice, centred, skip_to};
 use super::status::{Fresh, Message};
 use super::text::{clean, fit, fit_middle, right, width};
-use super::{Component, Ctx};
+use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::{age, ago};
@@ -1418,28 +1418,32 @@ impl Component for PrListView {
 
     /// NEX-253: how many PRs show of how many, the order, and the filter,
     /// from what the list holds. Before the first read the count is not
-    /// known: no count.
-    fn facts(&self) -> Vec<(&'static str, String)> {
+    /// known (NEX-291).
+    fn facts(&self, _ctx: &Ctx<'_>) -> Vec<Fact> {
         let mut facts = Vec::new();
-        if self.view.is_some() {
-            let total = self.prs().len();
-            let shown = self.shown.len();
-            facts.push((
-                "showing",
-                if shown == total {
-                    format!("{total} PRs")
-                } else {
-                    format!("{shown} of {total} PRs")
-                },
-            ));
-        }
-        facts.push(("sort", self.order.by.first(self.order.reverse).to_owned()));
+        let total = self.prs().len();
+        let shown = self.shown.len();
+        facts.push(Fact::new(
+            "showing",
+            match &self.view {
+                None => super::status::NOT_KNOWN.to_owned(),
+                Some(_) if shown == total => format!("{total} PRs"),
+                Some(_) => format!("{shown} of {total} PRs"),
+            },
+        ));
+        facts.push(Fact::new(
+            "sort",
+            self.order.by.first(self.order.reverse).to_owned(),
+        ));
         let filter = self
             .filter
             .as_ref()
             .map(|f| f.text().trim().to_owned())
             .filter(|t| !t.is_empty());
-        facts.push(("filter", filter.unwrap_or_else(|| "none".to_owned())));
+        facts.push(Fact::new(
+            "filter",
+            filter.unwrap_or_else(|| "none".to_owned()),
+        ));
         facts
     }
 

@@ -18,9 +18,9 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use super::status::{Fresh, count as plural};
+use super::status::{Fresh, NOT_KNOWN, count as plural};
 use super::text::{clean, fit, fit_middle, width, wrap_indented};
-use super::{Component, Ctx};
+use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::ago;
@@ -144,6 +144,9 @@ pub struct OverlapView {
     page: Cell<usize>,
     /// The first read on its way (NEX-259).
     wait: super::status::Wait,
+    /// The map's PRs in some group, and the files its groups share
+    /// (NEX-291): counted once per map, not at each frame.
+    counts: (usize, usize),
 }
 
 impl OverlapView {
@@ -159,6 +162,7 @@ impl OverlapView {
             top: Cell::new(0),
             page: Cell::new(20),
             wait: super::status::Wait::default(),
+            counts: (0, 0),
         }
     }
 
@@ -187,6 +191,12 @@ impl OverlapView {
         let Some(map) = self.map.clone() else {
             return;
         };
+        let files: std::collections::HashSet<(&str, &str)> = map
+            .groups
+            .iter()
+            .flat_map(|g| g.paths.iter().map(|p| (g.repo.as_str(), p.as_str())))
+            .collect();
+        self.counts = (map.overlapping(), files.len());
         if map.groups.is_empty() {
             self.rows.extend([Row::NoGroup, Row::Blank]);
         }
@@ -236,7 +246,7 @@ impl OverlapView {
         let mut counts = format!(
             "{} · {} of {} overlap",
             plural(map.groups.len() as u64, "group", "groups"),
-            map.overlapping(),
+            self.counts.0,
             plural(map.prs as u64, "open PR", "open PRs"),
         );
         if !map.not_known.is_empty() {
@@ -408,6 +418,26 @@ impl Component for OverlapView {
 
     fn name(&self) -> &'static str {
         NAME
+    }
+
+    /// NEX-291: how many open PRs overlap, in how many groups, on how
+    /// many files. PRs whose files are not known may overlap: `?`.
+    fn facts(&self, _ctx: &Ctx<'_>) -> Vec<Fact> {
+        let Some(map) = &self.map else {
+            return ["overlap", "groups", "files"]
+                .map(|l| Fact::new(l, NOT_KNOWN))
+                .to_vec();
+        };
+        let (overlapping, files) = self.counts;
+        let mut overlap = format!("{overlapping} of {}", plural(map.prs as u64, "PR", "PRs"));
+        if !map.not_known.is_empty() {
+            overlap.push_str(&format!(", {} ?", map.not_known.len()));
+        }
+        vec![
+            Fact::new("overlap", overlap),
+            Fact::new("groups", map.groups.len().to_string()),
+            Fact::new("files", format!("{files} shared")),
+        ]
     }
 
     fn crumb(&self) -> Option<super::Crumb> {

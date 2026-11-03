@@ -90,6 +90,15 @@ pub(crate) fn summary_line(
     ])
 }
 
+/// Whether the counts of `n` checks are known (NEX-291), as
+/// `summary_line` says it: no check on a head whose CI history may have
+/// expired, and no workflow waiting, is not known.
+pub(crate) fn counts_known(n: usize, row: Option<&PrDetailsView>, now: i64) -> bool {
+    n > 0
+        || waiting(row) > 0
+        || row.is_some_and(|x| !x.retention.may_have_expired(x.head_at_ms, now))
+}
+
 /// The PR row can be newer than the checks (NEX-53): say whose they are.
 pub(crate) fn head_note(
     d: &Detail,

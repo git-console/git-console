@@ -20,9 +20,9 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use super::status::{Fresh, count as plural};
+use super::status::{Fresh, NOT_KNOWN, count as plural};
 use super::text::{clean, fit, fit_middle, width, wrap_line};
-use super::{Component, Ctx};
+use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
 use crate::format::ago;
@@ -750,6 +750,57 @@ impl Component for PathView {
 
     fn crumb(&self) -> Option<super::Crumb> {
         Some(super::Crumb::new("path").with(clean(&self.ask.path)))
+    }
+
+    /// NEX-291: what the path is on the default branch, the open PRs
+    /// that touch it and the PRs merged on it in the window. A section
+    /// not read is not known; open PRs whose files are not known are `?`.
+    fn facts(&self, _ctx: &Ctx<'_>) -> Vec<Fact> {
+        let Some(v) = &self.view else {
+            return ["path", "open", "merged"]
+                .map(|l| Fact::new(l, NOT_KNOWN))
+                .to_vec();
+        };
+        let path = match v.kind.map(|(k, _)| k) {
+            Some(PathKind::File) => "file".to_owned(),
+            Some(PathKind::Folder) => "folder".to_owned(),
+            Some(PathKind::Missing) => v
+                .merged
+                .branch
+                .as_deref()
+                .map_or_else(|| "not found".to_owned(), |b| format!("not on {b}")),
+            Some(PathKind::Other) => "submodule or link".to_owned(),
+            None => NOT_KNOWN.to_owned(),
+        };
+        let open = match v.open.state {
+            State::NotRead => NOT_KNOWN.to_owned(),
+            _ if v.open.not_known.is_empty() => plural(v.open.prs.len() as u64, "PR", "PRs"),
+            _ => format!(
+                "{}, {} ?",
+                plural(v.open.prs.len() as u64, "PR", "PRs"),
+                v.open.not_known.len()
+            ),
+        };
+        // As the section's head says how whole it is.
+        let whole = match v.merged.state {
+            State::Partial => ", not whole",
+            State::Cut => ", cut",
+            State::Unknown => ", ?",
+            State::Complete | State::NotRead => "",
+        };
+        let merged = match v.merged.state {
+            State::NotRead => NOT_KNOWN.to_owned(),
+            _ => format!(
+                "{} in {}{whole}",
+                v.merged.rows.len(),
+                ngt_core::xray::path::since_text(v.ask.since_ms)
+            ),
+        };
+        vec![
+            Fact::new("path", clean(&path)),
+            Fact::new("open", open),
+            Fact::new("merged", merged),
+        ]
     }
 
     fn view_key(&self) -> Option<String> {
