@@ -40,6 +40,8 @@ the founder are tracked in Linear, not here.
 | `38-feed-history.md` | Feed windows, row and history bounds, cache evidence, on-demand older reads and speed gates | Founder request; no issue |
 | `39-design-ui-ux.md` | Design refresh: k9s and peers, PR and agent TUIs, text tones, colour, motion, key hints, filters, live data, diffs, ratatui ecosystem (tachyonfx, ratcn, ratzilla) | NEX-251 |
 | `39-mockups/` | The interactive design mockups the founder chose from (rounds 2 and 3, landed); their state per section is in `docs/specs/design.md` | NEX-251 |
+| `40-design-navigation-audit.md` | Every view against landed and the mockups: tones, columns, headers, empty states, navigation flows, the backlog; founder decisions | NEX-251, NEX-280 to NEX-294 |
+| `41-diff-stellar.md` | The diff against the NEX-258 scope; 17 diff and review tools; a current hunk, search, Viewed writes, resume, the files pane, since my review, moved code; a key model | NEX-258 |
 
 ## Corrections to the handoff brief found by this research
 - Synchronized output is not automatic in ratatui 0.30. We wrap every draw in
