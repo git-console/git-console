@@ -25,4 +25,4 @@ expression: "lines_shown(IconSet::Ascii, lines_of(old_session())).screen(80, 24)
 "    15 +         Self { id, name, started_ms: 0, retries: 0 }                   "
 " 15 16       }                                                                  "
 " 16 17   }                                                                      "
-" j/k scroll · : command · ]/[ hunks · }/{ files · esc back · ? all keys         "
+" j/k scroll · : command · ]/[ hunks · A activity · esc back · ? all keys        "

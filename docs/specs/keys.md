@@ -19,6 +19,19 @@ same change as a key.
   release, and its old use prints a deprecation hint.
 - Every write asks first: the dialog shows what goes to GitHub, and only
   `y` sends it (ADR 0019).
+- A key that cannot act now is not offered: the header, the palette and
+  `?` leave it out. Examples: Enter and `j` `k` with no row, `c` with
+  no other version, `R` when every job of the workflow passed, `}` `{` and
+  `f` in a diff of one file, Enter on a commit or event whose PR is not
+  known, `o` on a deleted branch. A key that says why it cannot act
+  still says it when you press it (NEX-280).
+- A key that cannot act on the row under the cursor, but can on other
+  rows, keeps its place in the header's grid and footer, blank, so no
+  key moves as the cursor moves: Enter on a commit or event whose PR is
+  not known, `o` on a deleted branch, `enter log` on a check with no
+  log, `R` on a job whose workflow passed. A key that cannot act
+  anywhere in the view drops out. The palette and `?` leave out both
+  (founder, 2026-11-03, NEX-280).
 - A picker or menu opened again starts on the row you last chose: the
   same file, value, thread, version or action, not the same place. In a
   list you move through, a row that is gone gives the row in its place.

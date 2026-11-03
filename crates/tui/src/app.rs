@@ -3703,13 +3703,24 @@ impl App {
         let mut mode = Vec::new();
         let mut main = Vec::new();
         for (i, e) in top.keymap().iter().enumerate() {
-            if e.priority == HELP_ONLY || !keys::available(top, i) || (typing && has_letter(e)) {
+            if e.priority == HELP_ONLY || (typing && has_letter(e)) {
                 continue;
             }
-            if e.priority == 0 {
-                mode.push((e, Hint::Mode));
+            // A key the row under the cursor cannot use keeps its cell,
+            // blank (NEX-280); one the view cannot use drops out.
+            let hint = if keys::available(top, i) {
+                Hint::Plain
+            } else if keys::reserved(top, i) {
+                Hint::Blank
             } else {
-                main.push((e, Hint::Plain));
+                continue;
+            };
+            if e.priority == 0 && hint == Hint::Plain {
+                mode.push((e, Hint::Mode));
+            } else if e.priority == 0 {
+                mode.push((e, hint));
+            } else {
+                main.push((e, hint));
             }
         }
         let mut pinned = Vec::new();
@@ -3739,14 +3750,26 @@ impl App {
         let t = &self.theme;
         let room = usize::from(area.width).saturating_sub(2);
         let mut spans = vec![Span::raw(" ")];
+        // A blank hint keeps its cells and the separators beside it, all
+        // spaces: the `·` goes between two hints next to each other that
+        // both show (NEX-280).
+        let mut blank_before = false;
         for (n, (i, short)) in keys::fit(hints, room).into_iter().enumerate() {
             let (e, hint) = hints[i];
+            let label = if short { e.short } else { e.label };
+            let blank = hint == Hint::Blank;
             if n > 0 {
-                spans.push(Span::styled(" · ", t.faint));
+                let sep = if blank || blank_before { "   " } else { " · " };
+                spans.push(Span::styled(sep, t.faint));
+            }
+            blank_before = blank;
+            if blank {
+                let cells = e.hint.chars().count() + 1 + label.chars().count();
+                spans.push(Span::raw(" ".repeat(cells)));
+                continue;
             }
             let key = if hint == Hint::Mode { t.accent } else { t.key };
             spans.push(Span::styled(e.hint, key));
-            let label = if short { e.short } else { e.label };
             spans.push(Span::styled(format!(" {label}"), t.muted));
         }
         frame.render_widget(Line::from(spans), area);
@@ -3890,6 +3913,8 @@ impl App {
                         .get(n)
                         .and_then(|(w, keys)| keys.get(row).map(|k| (*w, k)))
                     {
+                        // Its cells stay, empty (NEX-280).
+                        Some((_, &(_, Hint::Blank, _))) => spans.push(Span::raw(pad("", sub))),
                         Some((key_w, &(e, hint, label))) => {
                             spans.push(Span::styled(
                                 pad(e.hint, key_w + 1),
@@ -4499,15 +4524,16 @@ mod tests {
 
     /// NEX-44: no key does anything that is not in the view's table, and
     /// every entry that is available does something. So the help and the
-    /// hints, built from the tables, list exactly the keys that work.
+    /// hints, built from the tables, list exactly the keys that work; a
+    /// key that only says why it cannot act is in the table too, but not
+    /// offered (NEX-280).
     #[test]
     fn keys_work_only_through_the_registry() {
         for (name, make) in views() {
             for key in candidates() {
                 let mut view = make();
                 // What the table says before the key changes the view.
-                let listed =
-                    keys::find(view.keymap(), &key).filter(|i| keys::available(&*view, *i));
+                let listed = keys::find(view.keymap(), &key).filter(|i| keys::runs(&*view, *i));
                 let did = !matches!(view.handle_key(key), Action::None);
                 assert_eq!(did, listed.is_some(), "{name}: {key:?}");
             }

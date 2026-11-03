@@ -316,6 +316,16 @@ actionable.
   filter; a late answer for a replaced view with another filter is
   dropped (one with the same filter is the same data, a moment older).
   A new request/answer pair names its request too.
+- A key that cannot act now returns `false` from `Component::available`,
+  so the header, the palette and `?` leave it out (NEX-280). If its key
+  says why when pressed (a message), also return `true` from
+  `Component::answers`: `keys::runs` (dispatch, `shadowed`) still runs
+  it. The registry test checks `runs`, not `available`. A key hidden
+  only by the row under the cursor also returns `true` from
+  `Component::reserved`: `App::hints` gives it `Hint::Blank`, which
+  takes its cell in the grid and the footer, drawn empty, so no key
+  moves (founder, 2026-11-03). The xray's `c` on rows that are not
+  versions, and `T`, still drop out per row (they did before NEX-280).
 - The header leaves out a global key that the top view runs itself
   (`keys::shadowed` in `global_available`): Esc says "clear filter",
   not "back", while a feed has a filter (NEX-159).

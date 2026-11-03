@@ -190,6 +190,10 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   most used first, left to right, where the keys there are as wide (so
   each column keeps its alignment); what still does not fit is in `?`
   (founder, 2026-11-02, NEX-278).
+  A key that cannot act on the row under the cursor but can on other
+  rows keeps its cell, blank, in the grid and the footer: moving the
+  cursor moves no key. A key that cannot act in the view drops out
+  (founder, 2026-11-03, NEX-280).
   Ctrl-E switches to the small header, saved per account.
 - The breadcrumb (NEX-282, founder 2026-11-03) is on the top line,
   after `ngt`: one step per view, joined by `›`. Each step names its
@@ -338,7 +342,8 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   too: the `›` cursor in the accent on the chosen row (activity's new
   mark comes after it); activity's faint column heads (TIME, REPO,
   KIND, REF, WHO, COMMITS, PR, SIZE) and faint day heads, as landed;
-  SIZE says `-` for an event with no PR and `?` for a size not known;
+  SIZE says `?` for a size not known, also when the event's PR is not
+  known (NEX-280: activity cannot tell "no PR" from "not known");
   `9999999..aaaaaaa` between commits (git's notation; `›` reads as the
   cursor). Activity's detail is muted and names the day as landed's
   does (`Today 11:51`, the year when it is not this year's; NEX-286).

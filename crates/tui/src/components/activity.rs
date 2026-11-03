@@ -178,6 +178,11 @@ pub struct ActivityView {
     /// The values the session sent, for the filter's popup (NEX-179).
     values: std::sync::Arc<ngt_core::complete::Values>,
     passing: usize,
+    /// A row shown has a known PR, or a page `o` opens: Enter and `o`
+    /// keep their cells on the others (NEX-280). Set where the rows are
+    /// built, never in a frame.
+    any_pr: bool,
+    any_page: bool,
     /// The feed's heat by weekday and local hour (NEX-263), built when
     /// a feed arrives, never in a frame.
     heat: Option<HeatGrid>,
@@ -356,6 +361,8 @@ impl ActivityView {
             facets: facets::Picker::default(),
             values: std::sync::Arc::default(),
             passing: 0,
+            any_pr: false,
+            any_page: false,
             heat: None,
         }
     }
@@ -459,6 +466,16 @@ impl ActivityView {
         }
     }
 
+    /// `page_of` gives a page, without building it: an event that names
+    /// a commit and did not delete its branch.
+    fn has_page(r: &FeedRow) -> bool {
+        let e = &r.event;
+        e.kind != "branch_deletion"
+            && e.after_oid
+                .as_deref()
+                .is_some_and(|s| s.bytes().any(|b| b != b'0'))
+    }
+
     /// Day headers between the events that pass the filter. The cursor
     /// stays on its event.
     fn build(&mut self) {
@@ -475,6 +492,7 @@ impl ActivityView {
         let mut rows = Vec::new();
         let mut day = None;
         let mut passing = 0;
+        let (mut any_pr, mut any_page) = (false, false);
         // No time on events: `now` does not change the answer.
         for (i, r) in feed
             .rows
@@ -483,6 +501,8 @@ impl ActivityView {
             .filter(|(_, r)| filter.is_none_or(|f| f.matches(r, 0)))
         {
             passing += 1;
+            any_pr |= r.pr.is_some();
+            any_page |= Self::has_page(r);
             if let Some(d) = local(r.event.occurred_at_ms, tz).map(|z| z.date())
                 && Some(d) != day
             {
@@ -492,6 +512,8 @@ impl ActivityView {
             rows.push(Row::Event(i));
         }
         self.passing = passing;
+        self.any_pr = any_pr;
+        self.any_page = any_page;
         self.rows = rows;
         self.top = self.top.min(self.rows.len().saturating_sub(1));
         let at = keep.and_then(|k| {
@@ -863,16 +885,11 @@ impl ActivityView {
                 fit(&text, links_w - 1, t.icons.ellipsis)
             )));
         }
-        // The PR's size under the SIZE head; `-`: no PR, as in landed.
+        // The PR's size under the SIZE head; `?` also when the PR is not
+        // known, as Enter says (NEX-280): `None` is not "no PR".
         if size_w > 0 {
             spans.push(Span::raw("    "));
-            match r.pr {
-                None => spans.push(Span::styled(
-                    right("-", super::feed::SIZE_W, t.icons.ellipsis),
-                    t.muted,
-                )),
-                Some(_) => spans.extend(super::feed::size(r.pr_size, t)),
-            }
+            spans.extend(super::feed::size(r.pr.and(r.pr_size), t));
             spans.push(Span::raw(" "));
         }
         Line::from(spans)
@@ -915,8 +932,12 @@ impl Component for ActivityView {
         match index {
             // While the `/` input has the keys, Enter applies the filter:
             // the header must not offer "open PR" (NEX-231).
-            OPEN => self.chosen().is_some() && !self.typing(),
-            BROWSE => self.chosen().is_some(),
+            // Nor on an event whose PR is not known (NEX-280).
+            OPEN => self.chosen().is_some_and(|r| r.pr.is_some()) && !self.typing(),
+            // No row: nothing to move to (NEX-280).
+            MOVE | PAGE | ENDS => self.chosen().is_some(),
+            // An event with nothing to open on GitHub (NEX-280).
+            BROWSE => self.chosen().is_some_and(Self::has_page),
             CLEAR => self.query.is_some(),
             OLDER => self.feed.as_ref().is_some_and(|f| {
                 if f.filter == self.filter {
@@ -927,6 +948,22 @@ impl Component for ActivityView {
             }),
             _ => true,
         }
+    }
+
+    /// Enter on an event whose PR is not known, and `o` on one with
+    /// nothing to open, say why.
+    fn answers(&self, index: usize) -> bool {
+        matches!(index, OPEN | BROWSE) && !self.typing() && self.chosen().is_some()
+    }
+
+    /// They keep their cells there while another event shown has a PR
+    /// or a page; with none, they drop out.
+    fn reserved(&self, index: usize) -> bool {
+        self.answers(index)
+            && match index {
+                OPEN => self.any_pr,
+                _ => self.any_page,
+            }
     }
 
     fn typing_hints(&self) -> Option<&'static [crate::keys::Entry]> {

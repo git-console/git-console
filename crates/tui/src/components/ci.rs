@@ -203,6 +203,12 @@ fn check_run(c: &CheckRecord) -> Option<u64> {
     c.key.strip_prefix("run:")?.parse().ok()
 }
 
+/// A GitHub Actions job: a check run with a workflow. Only it has a log
+/// here, and a run to re-run.
+fn has_log(c: &CheckRecord) -> bool {
+    c.workflow.is_some() && check_run(c).is_some()
+}
+
 impl CiView {
     pub fn new(pr: PrSummary, tz: TimeZone) -> Self {
         Self {
@@ -291,6 +297,17 @@ impl CiView {
             })
             .unwrap_or(0);
         self.select(at, true);
+    }
+
+    /// A job of `c`'s workflow did not pass, as stored: one may be there
+    /// to re-run. A job still running or not known counts; only passed
+    /// and skipped jobs do not (NEX-280).
+    fn failed_in(&self, c: &CheckRecord) -> bool {
+        self.checks.iter().any(|(o, other)| {
+            other.kind == CheckKind::Run
+                && other.workflow == c.workflow
+                && !matches!(o, Outcome::Passed | Outcome::Skipped)
+        })
     }
 
     /// The check the cursor is on.
@@ -527,12 +544,42 @@ impl Component for CiView {
     fn available(&self, index: usize) -> bool {
         match index {
             BROWSE => self.pr.id.number > 0,
-            // A GitHub Actions job names the run to re-run.
+            // No check yet (they load, or the PR has none): nothing to
+            // move to (NEX-280).
+            MOVE | PAGE | ENDS => !self.checks.is_empty(),
+            LOG => self.chosen().is_some_and(has_log),
+            // A GitHub Actions job names the run to re-run; a run whose
+            // jobs all passed has nothing to re-run (NEX-280).
             RERUN => self
                 .chosen()
-                .is_some_and(|c| c.workflow.is_some() && check_run(c).is_some()),
+                .is_some_and(|c| has_log(c) && self.failed_in(c)),
             _ => true,
         }
+    }
+
+    /// `enter` on another check says it has no log here; `R` on a run
+    /// whose jobs all passed asks GitHub, which says nothing failed.
+    fn answers(&self, index: usize) -> bool {
+        match index {
+            LOG => self.chosen().is_some(),
+            RERUN => self.chosen().is_some_and(has_log),
+            _ => false,
+        }
+    }
+
+    /// Enter and `R` keep their cells on a check they cannot use while
+    /// another check can: a job with a log, a job that did not pass.
+    /// With none, they drop out.
+    fn reserved(&self, index: usize) -> bool {
+        let any = |f: &dyn Fn(&(Outcome, CheckRecord)) -> bool| self.checks.iter().any(f);
+        self.chosen().is_some()
+            && match index {
+                LOG => any(&|(_, c)| has_log(c)),
+                RERUN => {
+                    any(&|(o, c)| has_log(c) && !matches!(o, Outcome::Passed | Outcome::Skipped))
+                }
+                _ => false,
+            }
     }
 
     fn crumb(&self) -> Option<super::Crumb> {

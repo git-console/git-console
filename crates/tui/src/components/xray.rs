@@ -1460,10 +1460,30 @@ impl Component for XrayView {
         }
         match index {
             MOVE | ENTER | FOLD | ENDS => !self.rows.is_empty(),
-            COMPARE => self.version_here().is_some(),
+            // A version with a known head and another to compare it
+            // with (NEX-280).
+            COMPARE => self.version_here().is_some_and(|v| {
+                self.versions()[v].head.is_some()
+                    && self
+                        .versions()
+                        .iter()
+                        .enumerate()
+                        .any(|(i, o)| i != v && o.head.is_some())
+            }),
             PATH => self.path_here().is_some(),
             _ => true,
         }
+    }
+
+    /// `c` on a version it cannot compare says why.
+    fn answers(&self, index: usize) -> bool {
+        index == COMPARE && self.picker.is_none() && self.version_here().is_some()
+    }
+
+    /// `c` keeps its cell on a version whose head is gone while two
+    /// other versions can be compared; with one version it drops out.
+    fn reserved(&self, index: usize) -> bool {
+        self.answers(index) && self.versions().iter().filter(|v| v.head.is_some()).count() > 1
     }
 
     fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {

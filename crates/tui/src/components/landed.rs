@@ -262,6 +262,9 @@ pub struct LandedView {
     /// The values the session sent, for the filter's popup (NEX-179).
     values: std::sync::Arc<ngt_core::complete::Values>,
     passing: usize,
+    /// A row shown has a known PR: Enter keeps its cell on the others
+    /// (NEX-280). Set where the rows are built, never in a frame.
+    any_pr: bool,
     /// The quick filter on screen, its query per tab, and how many rows
     /// each would show with the `/` filter (NEX-262).
     tab: usize,
@@ -363,6 +366,7 @@ impl LandedView {
             facets: facets::Picker::default(),
             values: std::sync::Arc::default(),
             passing: 0,
+            any_pr: false,
             tab: 0,
             tab_queries: TABS
                 .iter()
@@ -595,6 +599,7 @@ impl LandedView {
         let mut rows = Vec::new();
         let mut day = None;
         let mut passing = 0;
+        let mut any_pr = false;
         let mut counts = [0; TABS.len()];
         for (i, r) in feed
             .rows
@@ -612,6 +617,7 @@ impl LandedView {
                 continue;
             }
             passing += 1;
+            any_pr |= matches!(r.pr, PrLink::Pr(_));
             if let Some(d) = local(r.landed_at_ms, &self.tz).map(|z| z.date())
                 && Some(d) != day
             {
@@ -621,6 +627,7 @@ impl LandedView {
             rows.push(Row::Commit(i));
         }
         self.passing = passing;
+        self.any_pr = any_pr;
         self.tab_counts = counts;
         self.rows = rows;
         self.top = self.top.min(self.rows.len().saturating_sub(1));
@@ -1533,11 +1540,13 @@ impl Component for LandedView {
 
     fn available(&self, index: usize) -> bool {
         match index {
-            BROWSE => self.chosen().is_some(),
+            // No row: nothing to move to (NEX-280).
+            MOVE | PAGE | ENDS | BROWSE => self.chosen().is_some(),
             NEXT_RED | TAB => self.feed.is_some(),
             // While the `/` input has the keys, Enter applies the filter
-            // (NEX-231): the header must not offer "open PR".
-            OPEN => !self.typing(),
+            // (NEX-231): the header must not offer "open PR". Nor on a
+            // commit with no PR, or whose PR is not known (NEX-280).
+            OPEN => !self.typing() && self.chosen().is_some_and(|r| matches!(r.pr, PrLink::Pr(_))),
             CLEAR => self.query.is_some(),
             OLDER => self.feed.as_ref().is_some_and(|f| {
                 if f.filter == self.filter {
@@ -1548,6 +1557,17 @@ impl Component for LandedView {
             }),
             _ => true,
         }
+    }
+
+    /// Enter on a commit without a known PR says why it opens none.
+    fn answers(&self, index: usize) -> bool {
+        index == OPEN && !self.typing() && self.chosen().is_some()
+    }
+
+    /// Enter keeps its cell on such a commit while another row shown
+    /// has a PR; with none (the Direct tab), it drops out.
+    fn reserved(&self, index: usize) -> bool {
+        self.answers(index) && self.any_pr
     }
 
     fn typing_hints(&self) -> Option<&'static [crate::keys::Entry]> {

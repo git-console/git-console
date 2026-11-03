@@ -1213,6 +1213,16 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Fixed
+- The header, the palette and `?` no longer offer keys that cannot act
+  now (NEX-280): Enter and `j` `k` on a list with no row or before the
+  checks load, `c` with no other version, `R` when every job of the
+  workflow passed, `}` `{` and `f` in a diff of one file, `enter log` on a
+  commit status, Enter on a commit or event whose PR is not known, and
+  `o` on a deleted branch. Pressed anyway, a key still says why. A key
+  that only the row under the cursor cannot use keeps its place in the
+  header, blank, so no key moves as the cursor moves. The
+  activity SIZE column says `?` for an event whose PR is not known; it
+  said `-` ("no PR"), which ngt cannot know there.
 - Words and marks from the design audit (NEX-285). The `?` legend
   names the marks the diff's files pane draws: `V` for viewed on
   GitHub, a `V` in the warning colour for changed since, and `↻` for

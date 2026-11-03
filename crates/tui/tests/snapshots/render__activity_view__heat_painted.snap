@@ -7,7 +7,7 @@ ccccc...........................................................................
 
   CONTEXT                       NAVIGATE              ACT                   VIEW                  GO TO
   account  torben@github.com    j/k   move            o open in browser     r sync                : command
-                                enter open PR                               / filter              L landed
+                                                                            / filter              L landed
                                 esc   back                                  m older               ? all keys
                                                                             f filter by value
 
@@ -34,7 +34,7 @@ ccccc...........................................................................
 
    TIME   REPO             KIND           REF                 WHO              PR                                   SIZE
  Today
-›◉ 11:51  cli/cli          push           trunk               BagToad                                                  -
+›◉ 11:51  cli/cli          push           trunk               BagToad                                                  ?
 ccc
  ◉ 11:50  cli/cli          merged         trunk               BagToad          #14437 · 3 commits             +120   −30
 .cc........................ggggggggggggggg..................................................................gggggg.rrrrr
@@ -43,11 +43,11 @@ ccc
  ◉ 01:30  org/api-gateway  push           night               lena-s           #4790                                   ?
 .cc
  Yesterday
-   19:11  org/web-app      push           main                mkoenig                                                  -
-   18:11  org/web-app      merged (queue) main                mkoenig                                                  -
+   19:11  org/web-app      push           main                mkoenig                                                  ?
+   18:11  org/web-app      merged (queue) main                mkoenig                                                  ?
 ...........................ggggggggggggggg
  Tue 22 Sep
-   20:11  org/infra        push           tag v1.4.0          jdoe                                                     -
+   20:11  org/infra        push           tag v1.4.0          jdoe                                                     ?
 
 
 

@@ -239,6 +239,21 @@ pub trait Component {
         true
     }
 
+    /// Entry `index` is not `available`, but its key still runs: it says
+    /// why it cannot act now (NEX-280). The header, the palette and `?`
+    /// leave it out; a user who presses it anyway gets the message.
+    fn answers(&self, _index: usize) -> bool {
+        false
+    }
+
+    /// Entry `index` is not `available` on the row under the cursor, but
+    /// is on other rows: the header keeps its cell, blank, so no key
+    /// moves as the cursor moves (founder, 2026-11-03, NEX-280). A key
+    /// that cannot act for the whole view drops out instead.
+    fn reserved(&self, _index: usize) -> bool {
+        false
+    }
+
     /// Run entry `index`; `key` is the key that chose it.
     fn run(&mut self, _index: usize, _key: KeyEvent) -> Action {
         Action::None

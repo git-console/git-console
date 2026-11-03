@@ -1465,7 +1465,9 @@ impl Component for PrListView {
             DRAFTS => !self.typing(),
             // Facets come from rows on screen.
             FACETS => !self.shown.is_empty(),
-            BROWSE | CI | DIFF | MERGE => self.selected().is_some(),
+            // No row (first run, empty, or filtered out): nothing to open
+            // or move to (NEX-280).
+            OPEN | MOVE | ENDS | PAGE | BROWSE | CI | DIFF | MERGE => self.selected().is_some(),
             // Only where the preview fits: a key works where it is
             // offered (NEX-44).
             PREVIEW => self.preview_room(),

@@ -102,6 +102,10 @@ pub enum Hint {
     Plain,
     /// Back, quit and help: always shown, last (NEX-44, NEX-73).
     Pinned,
+    /// A key that cannot act on the row under the cursor but can on other
+    /// rows: it keeps its place as a `Plain` hint does, drawn blank, so
+    /// no key moves as the cursor moves (founder, 2026-11-03, NEX-280).
+    Blank,
 }
 
 /// The hints that fit `room` cells on one line (NEX-253), as Codex and
@@ -125,7 +129,7 @@ pub fn fit(hints: &[(&Entry, Hint)], room: usize) -> Vec<(usize, bool)> {
     if total(&all, false) <= room {
         return all.into_iter().map(|i| (i, false)).collect();
     }
-    let must = |i: &usize| hints[*i].1 != Hint::Plain;
+    let must = |i: &usize| matches!(hints[*i].1, Hint::Mode | Hint::Pinned);
     let mut kept: Vec<usize> = all.iter().copied().filter(must).collect();
     for i in all.into_iter().filter(|i| !must(i)) {
         let mut more = kept.clone();
@@ -299,19 +303,37 @@ pub fn available<C: Component + ?Sized>(view: &C, i: usize) -> bool {
     }
 }
 
+/// Whether a key of entry `i` runs now: it acts, or it says why it
+/// cannot (NEX-280). Only `available` entries are offered. `COPY`
+/// follows the view's `o`.
+pub fn runs<C: Component + ?Sized>(view: &C, i: usize) -> bool {
+    let runs = |i: usize| view.available(i) || view.answers(i);
+    match copies(view.keymap(), i) {
+        Some(open) => open.is_some_and(runs),
+        None => runs(i),
+    }
+}
+
+/// Entry `i` cannot act on the row under the cursor, but can on other
+/// rows: the header keeps its cell blank (NEX-280). The palette and `?`
+/// leave it out, as any key that is not `available`.
+pub fn reserved<C: Component + ?Sized>(view: &C, i: usize) -> bool {
+    !available(view, i) && copies(view.keymap(), i).is_none() && view.reserved(i)
+}
+
 /// A key of global entry `e` runs one of the view's own entries now, so
 /// the global action does not run there (the diff's `[`/`]` are hunks,
 /// NEX-156). The help leaves such an entry out.
 pub fn shadowed<C: Component + ?Sized>(view: &C, e: &Entry) -> bool {
-    e.keys.iter().any(|k| {
-        find(view.keymap(), &KeyEvent::new(k.code, k.mods)).is_some_and(|i| available(view, i))
-    })
+    e.keys
+        .iter()
+        .any(|k| find(view.keymap(), &KeyEvent::new(k.code, k.mods)).is_some_and(|i| runs(view, i)))
 }
 
 /// Run a key through a view's table: the only way a view key does anything.
 pub fn dispatch<C: Component + ?Sized>(view: &mut C, key: KeyEvent) -> Action {
     let entries = view.keymap();
-    let Some(i) = find(entries, &key).filter(|i| available(view, *i)) else {
+    let Some(i) = find(entries, &key).filter(|i| runs(view, *i)) else {
         return Action::None;
     };
     let Some(Some(o)) = copies(entries, i) else {

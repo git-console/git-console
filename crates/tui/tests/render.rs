@@ -408,6 +408,28 @@ fn list_empty_after_a_successful_sync() {
     insta::assert_snapshot!(Harness::new(IconSet::Unicode).with(view).screen(80, 12));
 }
 
+/// NEX-280: a list with no row (first run, or a filter that keeps none)
+/// offers no key that needs a row: not Enter, not `j/k`.
+#[test]
+fn a_list_without_rows_offers_no_row_keys() {
+    let mut first = Harness::new(IconSet::Unicode);
+    assert!(!offers(&mut first, "enter", "open"));
+    assert!(!offers(&mut first, "j/k", "move"));
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    assert!(offers(&mut h, "enter", "open"));
+    assert!(offers(&mut h, "j/k", "move"));
+    h.press(KeyCode::Char('/'));
+    type_text(&mut h, "no-such-title");
+    h.press(KeyCode::Enter);
+    assert!(
+        h.screen(80, 24).contains("No PRs match"),
+        "{}",
+        h.screen(80, 24)
+    );
+    assert!(!offers(&mut h, "enter", "open"));
+    assert!(!offers(&mut h, "j/k", "move"));
+}
+
 #[test]
 fn list_failed_sync_keeps_stale_data_with_its_age() {
     let view = SectionView {
@@ -2141,6 +2163,22 @@ fn type_text(h: &mut Harness, text: &str) {
     for c in text.chars() {
         h.press(KeyCode::Char(c));
     }
+}
+
+/// The `?` help lists `hint` with `label` (NEX-280). The header and the
+/// palette offer the same keys: all three ask `keys::available`.
+fn offers(h: &mut Harness, hint: &str, label: &str) -> bool {
+    h.press(KeyCode::Char('?'));
+    type_text(h, label);
+    let screen = h.screen(200, 50);
+    // Esc clears the typed text, then closes the help.
+    h.press(KeyCode::Esc);
+    h.press(KeyCode::Esc);
+    let want = format!(" {hint} {label} ");
+    screen.lines().any(|l| {
+        let words: Vec<&str> = l.split_whitespace().collect();
+        format!(" {} ", words.join(" ")).contains(&want)
+    })
 }
 
 /// The colour letter (`diff_view::painted`) of the first cell of `text`
@@ -7508,6 +7546,19 @@ mod activity_view {
         );
         h.app.update(&Update::Activity(Box::new(gone)));
         h.press(KeyCode::Char('g'));
+        // NEX-280: not offered there, `y` neither; pressed, it says why.
+        assert!(!offers(&mut h, "o", "open in browser"));
+        assert!(!offers(&mut h, "y/Y", "copy menu / copy ref"));
+        h.press(KeyCode::Char('j'));
+        assert!(offers(&mut h, "o", "open in browser"));
+        h.press(KeyCode::Char('k'));
+        h.press(KeyCode::Char('y'));
+        assert!(
+            h.screen(120, 12)
+                .contains("nothing to open: the branch was deleted")
+        );
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('k'));
         h.press(KeyCode::Char('o'));
         assert!(browsed(&mut h).is_empty());
         let screen = h.screen(120, 12);
@@ -8713,8 +8764,11 @@ mod landed_view {
                 .unwrap_or_default()
                 .to_owned()
         };
+        // NEX-280: Enter is offered only on a commit with a known PR.
+        assert!(offers(&mut h, "enter", "open PR"));
         h.press(KeyCode::Char('j'));
         h.press(KeyCode::Char('j'));
+        assert!(!offers(&mut h, "enter", "open PR"));
         h.press(KeyCode::Enter);
         assert!(
             notes(&h).contains("no PR: this commit was pushed to the branch directly"),
@@ -8722,6 +8776,7 @@ mod landed_view {
             notes(&h)
         );
         h.press(KeyCode::Char('j'));
+        assert!(!offers(&mut h, "enter", "open PR"));
         h.press(KeyCode::Enter);
         assert!(notes(&h).contains("this commit's PR is not known"));
         // Past the day header to the force push, then back up to #4812.
@@ -10785,6 +10840,44 @@ mod ci_view {
         assert!(
             screen.contains("only GitHub Actions jobs have a log here"),
             "{screen}"
+        );
+    }
+
+    /// NEX-280: keys that cannot act are not offered. Before the checks
+    /// load there is no check to move to or open. A commit status has no
+    /// log, and a run whose jobs all passed or were skipped has nothing
+    /// to re-run. Pressed anyway, they still say why.
+    #[test]
+    fn keys_that_cannot_act_are_not_offered() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('C'));
+        assert!(!offers(&mut h, "j/k", "move"));
+        assert!(!offers(&mut h, "enter", "log"));
+
+        let mut h = shown(IconSet::Unicode);
+        // On `test (linux)`, which failed.
+        assert!(offers(&mut h, "j/k", "move"));
+        assert!(offers(&mut h, "enter", "log"));
+        assert!(offers(&mut h, "R", "re-run failed jobs"));
+        // `netlify/deploy-preview`, a commit status: no log, no run.
+        for _ in 0..3 {
+            h.press(KeyCode::Char('j'));
+        }
+        assert!(!offers(&mut h, "enter", "log"));
+        assert!(!offers(&mut h, "R", "re-run failed jobs"));
+        // `lint`, the only job of its workflow, skipped.
+        h.press(KeyCode::Char('j'));
+        assert!(offers(&mut h, "enter", "log"));
+        assert!(!offers(&mut h, "R", "re-run failed jobs"));
+        // Pressed anyway, R asks GitHub, which says why.
+        while h.commands.try_recv().is_ok() {}
+        h.press(KeyCode::Char('R'));
+        assert_eq!(
+            commands_of(&mut h),
+            [Command::PrepareRerun {
+                pr: queue()[0].id.clone(),
+                job_id: 4
+            }]
         );
     }
 
@@ -17191,6 +17284,42 @@ mod xray_view {
             h
         }
 
+        /// NEX-280: `c` is offered only where another version's head is
+        /// known. With no other head, pressed anyway, it says why.
+        #[test]
+        fn c_is_offered_only_with_another_version() {
+            let mut h = on_group(IconSet::Unicode);
+            assert!(offers(&mut h, "c", "compare with another version"));
+            let mut s = versioned();
+            for v in &mut s.versions.as_mut().unwrap().versions {
+                if v.head.as_deref() != Some(oid('c').as_str()) {
+                    v.head = None;
+                }
+            }
+            let mut h = tree(IconSet::Unicode);
+            h.app.update(&Update::Xray {
+                id: with_detail(MIN).summary.id,
+                stored: std::sync::Arc::new(s),
+                reading: false,
+                files_of: None,
+            });
+            // v1 has no head row now: the group is one row up.
+            h.press(KeyCode::Char('g'));
+            for _ in 0..4 {
+                h.press(KeyCode::Char('j'));
+            }
+            let screen = h.screen(120, 24);
+            let chosen = screen.lines().find(|l| l.starts_with("\"›")).unwrap();
+            assert!(chosen.contains("after v2"), "{screen}");
+            assert!(!offers(&mut h, "c", "compare with another version"));
+            h.press(KeyCode::Char('c'));
+            let screen = h.screen(120, 24);
+            assert!(
+                screen.contains("no other version to compare with"),
+                "{screen}"
+            );
+        }
+
         /// `c` on the group: the picker of the other versions.
         pub(in super::super) fn picker(icons: IconSet) -> Harness {
             let mut h = on_group(icons);
@@ -17758,6 +17887,20 @@ mod xray_view {
             h.press(KeyCode::Char('t'));
             let screen = h.screen(200, 50);
             assert!(screen.contains("FILES 1"), "{screen}");
+        }
+
+        /// NEX-280: a versions diff holds one file: no other file to go
+        /// to or pick, so `}`/`{` and `f` are not offered. Pressed
+        /// anyway, `}` says it is the last file.
+        #[test]
+        fn a_versions_diff_offers_no_file_keys() {
+            let mut h = lines_shown(IconSet::Unicode, lines_of(old_session()));
+            assert!(!offers(&mut h, "}/{", "next/previous file"));
+            assert!(!offers(&mut h, "f", "files"));
+            assert!(offers(&mut h, "]/[", "next/previous hunk"));
+            h.press(KeyCode::Char('}'));
+            let screen = h.screen(120, 24);
+            assert!(screen.contains("this is the last file"), "{screen}");
         }
 
         #[test]
@@ -18508,6 +18651,12 @@ mod review_fixes {
         h.app
             .update(&Update::Activity(Box::new(activity_view::feed())));
         let _ = commands_of(&mut h);
+        // NEX-280: Enter is not offered there; its SIZE says `?`, not
+        // `-` ("no PR"): the PR is not known.
+        assert!(!offers(&mut h, "enter", "open PR"));
+        let screen = h.screen(80, 24);
+        let row = screen.lines().find(|l| l.starts_with("\"›")).unwrap();
+        assert!(row.trim_end_matches([' ', '"']).ends_with('?'), "{row}");
         h.press(KeyCode::Enter);
         assert!(commands_of(&mut h).is_empty());
         assert!(
@@ -18516,6 +18665,7 @@ mod review_fixes {
             top(&h, 200)
         );
         h.press(KeyCode::Char('j'));
+        assert!(offers(&mut h, "enter", "open PR"));
         h.press(KeyCode::Enter);
         let target = PrTarget::Ref {
             host: None,
@@ -19408,6 +19558,100 @@ fn a_full_group_lends_its_keys_to_free_cells() {
         assert!(grid.contains(key), "{key}:\n{grid}");
     }
     assert!(!grid.contains("s sort"), "no room left:\n{grid}");
+}
+
+/// NEX-280 (founder, 2026-11-03): a key that cannot act on the row under
+/// the cursor, but can on other rows, keeps its cell, blank. Moving the
+/// cursor between such rows moves no other key, in the grid or in the
+/// footer.
+#[test]
+fn a_key_the_row_cannot_use_keeps_its_cell_blank() {
+    // The grid's rows (large) or the footer line (small).
+    let keys = |h: &Harness, w: u16, rows: u16| -> Vec<String> {
+        let screen = h.screen(w, rows);
+        let lines: Vec<&str> = screen.lines().collect();
+        let keys = if rows >= 35 {
+            &lines[2..8]
+        } else {
+            &lines[lines.len() - 1..]
+        };
+        keys.iter().map(|l| (*l).to_owned()).collect()
+    };
+    // Every cell is the same, or blank where the key was.
+    let blanked = |with: &[String], without: &[String], gone: &[&str]| {
+        let both = format!("{}\n--\n{}", with.join("\n"), without.join("\n"));
+        for (a, b) in with.iter().zip(without) {
+            assert_eq!(a.chars().count(), b.chars().count(), "{both}");
+            assert!(
+                a.chars().zip(b.chars()).all(|(x, y)| x == y || y == ' '),
+                "a key moved:\n{both}"
+            );
+            // No `·` beside the blank: both separators are spaces.
+            assert!(!b.contains("  ·") && !b.contains("·  "), "{both}");
+        }
+        for g in gone {
+            assert!(with.iter().any(|l| l.contains(g)), "{g}:\n{both}");
+            assert!(!without.iter().any(|l| l.contains(g)), "{g}:\n{both}");
+        }
+    };
+    for (w, rows) in [(200, 50), (80, 24)] {
+        // Landed: the first commit has a PR, the third is a direct push.
+        let mut h = landed_view::opened(IconSet::Unicode);
+        let with = keys(&h, w, rows);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        blanked(&with, &keys(&h, w, rows), &["open PR"]);
+        // Activity: the first event's PR is not known, the second's is.
+        let mut h = activity_view::opened(IconSet::Unicode);
+        let without = keys(&h, w, rows);
+        h.press(KeyCode::Char('j'));
+        blanked(&keys(&h, w, rows), &without, &["open PR"]);
+        // Checks: `test (linux)` failed; a commit status has no log and
+        // no run.
+        let mut h = ci_view::shown(IconSet::Unicode);
+        let with = keys(&h, w, rows);
+        for _ in 0..3 {
+            h.press(KeyCode::Char('j'));
+        }
+        blanked(&with, &keys(&h, w, rows), &["enter log", "R re-run"]);
+    }
+}
+
+/// NEX-280 (review of #384): a key no row shown can use drops out, it
+/// keeps no blank cell. Landed's Direct tab holds only direct pushes;
+/// an activity feed whose PRs are all not known has no PR to open.
+#[test]
+fn a_key_no_row_can_use_drops_out() {
+    // The footer's hints, with no gap a blank cell would leave.
+    let footer = |h: &Harness| {
+        let screen = h.screen(80, 24);
+        let line = screen
+            .lines()
+            .last()
+            .unwrap()
+            .trim_matches('"')
+            .trim()
+            .to_owned();
+        assert!(!line.contains("    "), "a blank cell: {line}");
+        line
+    };
+    let mut h = landed_view::opened(IconSet::Unicode);
+    assert!(footer(&h).contains("enter open PR"));
+    h.press(KeyCode::Char('4'));
+    assert!(
+        h.screen(80, 24).contains("[4 Direct 2]"),
+        "{}",
+        h.screen(80, 24)
+    );
+    assert!(!footer(&h).contains("open PR"));
+    let mut h = activity_view::opened(IconSet::Unicode);
+    let mut feed = activity_view::feed();
+    for r in &mut feed.rows {
+        r.pr = None;
+    }
+    h.app.update(&Update::Activity(Box::new(feed)));
+    h.press(KeyCode::Char('j'));
+    assert!(!footer(&h).contains("open PR"));
 }
 
 /// NEX-253: the header by the terminal's size, and Ctrl-E.

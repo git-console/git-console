@@ -4468,7 +4468,10 @@ impl Component for DiffView {
             HUNK => !self.shown().hunks.is_empty(),
             MORE => self.shown().gaps > 0,
             WHOLE => !self.gaps.is_empty(),
-            FILE | PICK | TREE | PATH => !self.files().is_empty(),
+            // One file (a versions diff has one): no other file to go
+            // to or pick (NEX-280).
+            FILE | PICK => self.files().len() > 1,
+            TREE | PATH => !self.files().is_empty(),
             UNVIEWED => self.viewed_known(),
             UNSEEN => !self.hunk_ids.is_empty(),
             // A PR's diff, in the session's order; a versions diff is built
@@ -4489,6 +4492,12 @@ impl Component for DiffView {
             ACT => self.node_id.is_some() && self.shown().threads > 0,
             _ => true,
         }
+    }
+
+    /// `{` and `}` in a diff of one file say it is the first or the
+    /// last file.
+    fn answers(&self, index: usize) -> bool {
+        index == FILE && self.menu.is_none() && !self.files().is_empty()
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> Action {

@@ -48,4 +48,4 @@ ccccc
 .rrrrrrrr.............bbbbb.............r..y
     18 +         area.inner(Margin::new(2, 1))                                 ⋅
 .gggggggg.............bbbbb.............g..y
- j/k scroll · : command · ]/[ hunks · }/{ files · esc back · ? all keys
+ j/k scroll · : command · ]/[ hunks · A activity · esc back · ? all keys
