@@ -35,13 +35,18 @@ actionable.
   `app.rs` (NEX-44). Dispatch, the `?` help and the header hints all read
   these tables; a key outside them is a test failure
   (`keys_work_only_through_the_registry`). Add a key by adding an entry.
-- A view gives its breadcrumb part in `Component::crumb` and the command
-  that refreshes it after `]` in `Component::reopen` (NEX-43). `Back` keeps
+- A view gives its breadcrumb step in `Component::crumb` and the command
+  that refreshes it after `]` in `Component::reopen` (NEX-43). A step
+  is a `Crumb` (NEX-282): one short noun, the PR (`Crumb::of_pr`) and
+  what it shows (`with`). `Crumb::words` drops a number or a `what` the
+  step before says; never put the PR's number in the noun. The PR
+  view's step (empty noun) always keeps its number. `Back` keeps
   the popped view for `]`; opening a view or switching account clears it.
 - Top-level views (activity, landed, `:next`, `:ci`, search; NEX-158)
   return `Component::view_key` and open through `Action::Top`, never
   `Action::Push`: `App::open_top` replaces the stack above the list, or
-  goes back to the same view. Their breadcrumb leaves out the list.
+  goes back to the same view. Their breadcrumb leaves out the list
+  (`Component::top_level`: a `view_key`, or doctor, which has none).
   The views it replaces wait in `App::left` for `-`, and a top-level
   view that leaves waits in `App::tops` (by `view_key`, at most 8), so
   it opens again with its place (NEX-278). A view back on the stack
@@ -128,10 +133,10 @@ actionable.
   a group and a short label of at most 14 cells
   (`every_hint_has_a_short_label`). The top line has no keys: where the
   user is, a message, the freshness (`WIDE_HEADER` = 120 still adds the
-  account and the whole breadcrumb). Views that show their own ref return
-  `shows_its_ref() == true`; a narrow header passes the account to views
-  through `Ctx::account`. The keys leave out `A`/`L` inside the view
-  they open (`App::opens_the_top`); the keys still work.
+  account and the whole breadcrumb; narrower, its last two steps). A
+  narrow header passes the account to views through `Ctx::account`.
+  The keys leave out `A`/`L` inside the view they open
+  (`App::opens_the_top`); the keys still work.
 - Colour review: `NGT_SHOTS=<dir> cargo test -p ngt-tui --test render
   -- --ignored shots` writes HTML pages of real frames with the
   terminal's tones (iTerm2 dark, Terminal.app light). Look at them

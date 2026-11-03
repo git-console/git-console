@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "shot(&h, 120, 30)"
 ---
- ngt · torben@github.com · Needs my review › doctor                                                   checks ran 2m ago
+ ngt · torben@github.com · doctor                                                                     checks ran 2m ago
 ccccc
  :doctor --online
  y copies the report. It holds your login and local paths, never a token.

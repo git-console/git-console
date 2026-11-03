@@ -456,6 +456,13 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- The breadcrumb names each view with one short noun and the PR's
+  number (NEX-282): `ngt · next › #4812 › diff`, `ngt · ci › #4812
+  checks › log Tests`. The checks view says `checks`, not `ci #4812`;
+  `:doctor` starts its breadcrumb, as other top-level views do; the
+  versions compare says `compare v1..v5`. Below 120 columns the header
+  keeps the last two steps (`#4812 › diff`), also in the PR view and
+  the diff, which showed only `ngt` before.
 - Small navigation fixes (NEX-278): the help box keeps its place while
   you type, the versions-compared list shows the `›` cursor, activity
   says "nothing new since you looked" with no "new" mark beside a 0,

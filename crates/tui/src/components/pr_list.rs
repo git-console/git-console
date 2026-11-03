@@ -1412,8 +1412,8 @@ impl Component for PrListView {
         Some(Command::Preview(want.0))
     }
 
-    fn crumb(&self) -> Option<String> {
-        Some(self.sections[self.active].title.clone())
+    fn crumb(&self) -> Option<super::Crumb> {
+        Some(super::Crumb::new(self.sections[self.active].title.clone()))
     }
 
     /// NEX-253: how many PRs show of how many, the order, and the filter,

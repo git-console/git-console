@@ -1315,8 +1315,8 @@ impl Component for NextView {
         NAME
     }
 
-    fn crumb(&self) -> Option<String> {
-        Some("next".into())
+    fn crumb(&self) -> Option<super::Crumb> {
+        Some(super::Crumb::new("next"))
     }
 
     fn view_key(&self) -> Option<String> {

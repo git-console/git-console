@@ -923,8 +923,8 @@ impl Component for CiBoardView {
         NAME
     }
 
-    fn crumb(&self) -> Option<String> {
-        Some("ci".into())
+    fn crumb(&self) -> Option<super::Crumb> {
+        Some(super::Crumb::new("ci"))
     }
 
     fn view_key(&self) -> Option<String> {

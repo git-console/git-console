@@ -25,7 +25,7 @@ use crate::components::pr_detail::PrDetailView;
 use crate::components::pr_list::PrListView;
 use crate::components::status::{MESSAGE_MS, Message, Tone};
 use crate::components::text::{clean, fit, fit_middle, wrap};
-use crate::components::{Component, Ctx};
+use crate::components::{Component, Crumb, Ctx};
 use crate::event::AppEvent;
 use crate::keys::{self, Entry, Group, HELP_ONLY, Hint, Key};
 use crate::theme::Theme;
@@ -3589,8 +3589,8 @@ impl App {
         // Where the user is, once a view is open on top of the list. A
         // top-level view starts the breadcrumb: it does not depend on the
         // list's section (NEX-158).
-        let first = usize::from(self.stack.get(1).is_some_and(|v| v.view_key().is_some()));
-        let crumbs: Vec<String> = if self.stack.len() > 1 && (wide || !top.shows_its_ref()) {
+        let first = usize::from(self.stack.get(1).is_some_and(|v| v.top_level()));
+        let steps: Vec<Crumb> = if self.stack.len() > 1 {
             self.stack[first..]
                 .iter()
                 .filter_map(|v| v.crumb())
@@ -3598,28 +3598,29 @@ impl App {
         } else {
             Vec::new()
         };
-        let last_crumb = crumbs.last().cloned().filter(|c| !c.is_empty());
-        let crumb = if wide {
-            // A part that ends with the part before it says it once:
-            // `v1..after v5 › diff`, not `… › diff v1..after v5` (NEX-278).
-            // Narrow, the last part alone keeps its whole name.
-            let parts: Vec<&str> = crumbs
-                .iter()
-                .enumerate()
-                .map(|(i, c)| {
-                    i.checked_sub(1)
-                        .and_then(|p| c.strip_suffix(crumbs[p].as_str()))
-                        .and_then(|head| head.strip_suffix(' '))
-                        .unwrap_or(c)
-                })
-                .collect();
-            Some(parts.join(&format!(" {} ", self.theme.icons.crumb))).filter(|c| !c.is_empty())
-        } else {
-            last_crumb.clone()
+        // The breadcrumb's forms, longest first (NEX-282, founder
+        // 2026-11-03): wide every step, narrow the last two; then the last
+        // step alone. Each form says the PR's number at its first step that
+        // shows the PR, so dropping steps never loses it. The wide form's
+        // middle cut can still cut the number out.
+        let joined = |from: usize| {
+            Some(
+                Crumb::words(&steps[from.min(steps.len())..])
+                    .join(&format!(" {} ", self.theme.icons.crumb)),
+            )
+            .filter(|c| !c.is_empty())
         };
-        // The breadcrumb, cut in the middle to `free`; one cut to a letter
-        // or two tells nothing and is left out. Narrow, the crumb is one
-        // short part: whole, or not at all.
+        let forms = [
+            joined(if wide {
+                0
+            } else {
+                steps.len().saturating_sub(2)
+            }),
+            joined(steps.len().saturating_sub(1)),
+        ];
+        // The breadcrumb, cut in the middle to `free` when wide; one cut
+        // to a letter or two tells nothing and is left out. Narrow, a form
+        // shows whole, or not at all.
         let crumb_in = |c: &str, free: usize| {
             let text = fit_middle(c, free.saturating_sub(3), self.theme.icons.ellipsis);
             let kept = text
@@ -3633,9 +3634,9 @@ impl App {
             Some(m) => {
                 let need = m.span(ctx, width).width();
                 // The whole breadcrumb, its last part, or none: the first
-                // that leaves the message its room (NEX-231; wide only).
-                let crumb = [crumb.as_deref(), last_crumb.as_deref().filter(|_| wide)]
-                    .into_iter()
+                // that leaves the message its room (NEX-231).
+                let crumb = forms
+                    .iter()
                     .flatten()
                     .filter_map(|c| crumb_in(c, room))
                     .find(|c| c.width() + need < room);
@@ -3654,7 +3655,15 @@ impl App {
                 }
                 spans.push(span);
             }
-            None => spans.extend(crumb.as_deref().and_then(|c| crumb_in(c, room))),
+            // Wide, the whole breadcrumb cut in the middle; narrow, the
+            // first form that fits.
+            None => spans.extend(
+                forms
+                    .iter()
+                    .take(if wide { 1 } else { 2 })
+                    .flatten()
+                    .find_map(|c| crumb_in(c, room)),
+            ),
         }
         frame.render_widget(Line::from(spans), area);
         // Right-aligned, one cell from the edge.

@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "shown(IconSet::Ascii, new_base(), false).screen(80, 24)"
 ---
-" ngt · v2..after v2                                               synced 1m ago "
+" ngt · #4812 x-ray > compare v2..after v2                         synced 1m ago "
 " org/api-gateway#4812 · v2..after v2 · new base  Fix token refresh race in      "
 "session middleware                                                              "
 " 2 files · +5 -2 (was +2 -1) the PR's own change to 1 of 2 files · 1 not counted"

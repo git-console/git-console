@@ -1639,8 +1639,8 @@ impl Component for LandedView {
         }
     }
 
-    fn crumb(&self) -> Option<String> {
-        Some("landed".into())
+    fn crumb(&self) -> Option<super::Crumb> {
+        Some(super::Crumb::new("landed"))
     }
 
     /// The next step of a tint that runs, or of the first read's wait

@@ -182,6 +182,29 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   each column keeps its alignment); what still does not fit is in `?`
   (founder, 2026-11-02, NEX-278).
   Ctrl-E switches to the small header, saved per account.
+- The breadcrumb (NEX-282, founder 2026-11-03) is on the top line,
+  after `ngt`: one step per view, joined by `›`. Each step names its
+  view with one short noun (`next`, `ci`, `x-ray`, `diff`, `doctor`);
+  the list's step is its section's title. A step that shows a PR adds
+  the PR's number before its noun (`#4812 checks`), unless the step
+  before it shows the same PR; the PR view's step is the number alone.
+  A step names what it shows when the noun does not (`log Tests`,
+  `path src/a.rs`, `compare v1..v5`), once: after `compare v1..v5` the
+  diff is `diff`. A top-level view starts the breadcrumb, without the
+  list's section.
+  ```
+  wide:   ngt · next › #4812 › diff
+          ngt · ci › #4812 checks › log Tests
+          ngt · doctor
+  narrow: ngt · #4812 › diff
+  ```
+  From 120 columns it shows every step, cut in the middle when the room
+  is short. Narrower, it shows the last two steps, else the last one,
+  each whole; the first step shown keeps its PR's number. A message
+  takes the breadcrumb's room the same way. The PR view's step always
+  keeps its number (`#4812 checks › #4812` after `p` in the checks). A
+  thread has no step: it opens inline in the diff, so the founder's
+  example `diff › thread` does not occur.
 - Smaller terminals: one context line on top, one footer line of whole
   hints joined by `·`. A hint is never cut; `? all keys` always shows,
   except while the user types: then the hints are the input's keys, as

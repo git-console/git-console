@@ -748,8 +748,8 @@ impl Component for PathView {
             .flatten()
     }
 
-    fn crumb(&self) -> Option<String> {
-        Some(format!("path {}", clean(&self.ask.path)))
+    fn crumb(&self) -> Option<super::Crumb> {
+        Some(super::Crumb::new("path").with(clean(&self.ask.path)))
     }
 
     fn view_key(&self) -> Option<String> {

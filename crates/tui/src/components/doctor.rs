@@ -246,8 +246,14 @@ impl Component for DoctorView {
         NAME
     }
 
-    fn crumb(&self) -> Option<String> {
-        Some("doctor".into())
+    fn crumb(&self) -> Option<super::Crumb> {
+        Some(super::Crumb::new("doctor"))
+    }
+
+    /// `:doctor` opens through `Action::Top`, so its crumb starts with it
+    /// (NEX-282); it has no view key, as each `:doctor` is a new run.
+    fn top_level(&self) -> bool {
+        true
     }
 
     /// Only until the first answer: going forward to a report shows it

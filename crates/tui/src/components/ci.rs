@@ -535,8 +535,8 @@ impl Component for CiView {
         }
     }
 
-    fn crumb(&self) -> Option<String> {
-        Some(format!("ci #{}", self.pr.id.number))
+    fn crumb(&self) -> Option<super::Crumb> {
+        Some(super::Crumb::of_pr("checks", &self.pr.id))
     }
 
     /// Opening the view asks for the PR's detail and keeps it fresh.

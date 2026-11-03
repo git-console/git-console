@@ -447,8 +447,8 @@ impl Component for SearchView {
         NAME
     }
 
-    fn crumb(&self) -> Option<String> {
-        Some("search".into())
+    fn crumb(&self) -> Option<super::Crumb> {
+        Some(super::Crumb::new("search"))
     }
 
     fn view_key(&self) -> Option<String> {

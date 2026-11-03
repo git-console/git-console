@@ -1832,8 +1832,8 @@ fn the_end_of_a_body_of_long_words_is_reachable() {
 /// NEX-55, NEX-253: below 120x35 the header is one line and the keys go
 /// to the footer, whole: no `+N`, and back (`q quit` at the list) and
 /// help always show. The PR
-/// view drops the crumb (it shows its ref), and the list shows the
-/// account on its status line. From 120x35 the large header has the
+/// view keeps the last two steps of the crumb (NEX-282), and the list
+/// shows the account on its status line. From 120x35 the large header has the
 /// account in its context block.
 #[test]
 fn a_narrow_header_keeps_keys_and_counts_the_rest() {
@@ -1841,7 +1841,7 @@ fn a_narrow_header_keeps_keys_and_counts_the_rest() {
     let screen = h.screen(80, 24);
     let header = screen.lines().next().unwrap_or_default();
     assert!(header.contains("STALE · 1m ago"), "{header}");
-    assert!(!header.contains("Needs my review"), "{header}");
+    assert!(header.contains("· Needs my review › #4812 "), "{header}");
     assert!(!header.contains("torben@github.com"), "{header}");
     let footer = screen.lines().last().unwrap_or_default();
     for want in ["j/k scroll", "esc back", "? all keys"] {
@@ -15105,9 +15105,12 @@ mod status_row {
         }
     }
 
-    /// NEX-231, NEX-253: every view on top of the list says where the
-    /// user is: at 200 and 140 columns with the account, at 80 columns
-    /// the crumb's last part, unless the view shows its own ref.
+    /// NEX-231, NEX-253, NEX-282: every view on top of the list says
+    /// where the user is, in short nouns with the PR's number (founder
+    /// 2026-11-03): at 200 and 140 columns every step, with the account;
+    /// at 80 columns the last two steps, also in the PR view and the
+    /// diff. Checks says `checks` once, after the PR's number; doctor
+    /// starts its crumb, as every top-level view.
     #[test]
     fn every_view_shows_its_breadcrumb() {
         let header = |h: &Harness, w: u16| {
@@ -15119,50 +15122,120 @@ mod status_row {
         };
         let mut overlap = change_areas::shown(IconSet::Unicode);
         overlap.press(KeyCode::F(12));
-        let mut wide: Vec<(&str, Harness, &str)> = views()
+        let compare =
+            || xray_view::compare::shown(IconSet::Unicode, xray_view::compare::same_base(), false);
+        let path = format!("· path {} ", xray_path_view::PATH);
+        let mut views: Vec<(&str, Harness, &str, &str)> = views()
             .into_iter()
             .filter(|(name, ..)| *name != "list")
             .map(|(name, h, _)| {
-                let crumb = match name {
-                    "PR view" => "· Needs my review › org/api-gateway#4812 ",
-                    "checks" => "· Needs my review › ci #4812 ",
-                    "log" => "› ci #4812 › log test (linux) ",
-                    "diff" => "› org/api-gateway#4812 › diff ",
-                    "activity" => "· activity ",
-                    "landed" => "· landed ",
-                    ":next" => "· next ",
-                    ":ci" => "· ci ",
-                    "search" => "· search ",
-                    _ => "› doctor ",
+                let (wide, narrow) = match name {
+                    "PR view" => ("· Needs my review › #4812 ", "· Needs my review › #4812 "),
+                    "checks" => (
+                        "· Needs my review › #4812 checks ",
+                        "· Needs my review › #4812 checks ",
+                    ),
+                    "log" => (
+                        "· Needs my review › #4812 checks › log test (linux) ",
+                        "· #4812 checks › log test (linux) ",
+                    ),
+                    "diff" => ("· Needs my review › #4812 › diff ", "· #4812 › diff "),
+                    "activity" => ("· activity ", "· activity "),
+                    "landed" => ("· landed ", "· landed "),
+                    ":next" => ("· next ", "· next "),
+                    ":ci" => ("· ci ", "· ci "),
+                    "search" => ("· search ", "· search "),
+                    _ => ("· doctor ", "· doctor "),
                 };
-                (name, h, crumb)
+                (name, h, wide, narrow)
             })
             .collect();
-        wide.push(("overlap", overlap, "· overlap "));
-        for (name, h, crumb) in &wide {
+        views.extend([
+            ("overlap", overlap, "· overlap ", "· overlap "),
+            (
+                "x-ray",
+                xray_view::tree(IconSet::Unicode),
+                "· Needs my review › #4812 › x-ray ",
+                "· #4812 › x-ray ",
+            ),
+            (
+                "compare",
+                compare(),
+                "· Needs my review › #4812 › x-ray › compare v2..after v2 ",
+                "· #4812 x-ray › compare v2..after v2 ",
+            ),
+            (
+                "versions diff",
+                xray_view::compare::lines_shown_session(IconSet::Unicode),
+                "› x-ray › compare v2..after v2 › diff ",
+                "· #4812 compare v2..after v2 › diff ",
+            ),
+            (
+                "path",
+                xray_path_view::shown(IconSet::Unicode),
+                &path,
+                &path,
+            ),
+        ]);
+        // `p` in checks opens the PR view on top of them: its step is the
+        // number, never an empty step (review of #385).
+        let mut checks_pr = ci_view::shown(IconSet::Unicode);
+        checks_pr.press(KeyCode::Char('p'));
+        let mut board_pr = ci_board::shown(IconSet::Unicode);
+        board_pr.press(KeyCode::Char('j'));
+        board_pr.press(KeyCode::Enter);
+        board_pr.press(KeyCode::Char('p'));
+        views.extend([
+            (
+                "checks, then p",
+                checks_pr,
+                "· Needs my review › #4812 checks › #4812 ",
+                "· #4812 checks › #4812 ",
+            ),
+            (
+                ":ci, checks, then p",
+                board_pr,
+                "· ci › #1204 checks › #1204 ",
+                "· #1204 checks › #1204 ",
+            ),
+        ]);
+        for (name, h, wide, narrow) in &views {
             let head = header(h, 200);
-            assert!(head.contains(crumb), "{name} at 200: {head}");
+            assert!(head.contains(wide), "{name} at 200: {head}");
             // At 140 the crumb shows, cut in the middle when long.
             let head = header(h, 140);
             assert!(
                 head.contains("torben@github.com · "),
                 "{name} at 140: {head}"
             );
-            let last = crumb
+            let last = wide
                 .trim()
                 .rsplit(['›', '·'])
                 .next()
                 .unwrap_or_default()
                 .trim();
             assert!(head.contains(last), "{name} at 140: {head}");
-        }
-        for (name, h, crumb) in wide
-            .iter()
-            .filter(|(name, ..)| [":next", ":ci"].contains(name))
-        {
             let head = header(h, 80);
-            assert!(head.contains(crumb), "{name} at 80: {head}");
+            assert!(head.contains(narrow), "{name} at 80: {head}");
         }
+        // No step says `ci #`: the board is `ci`, the checks `checks`;
+        // no step is empty.
+        for (name, h, ..) in &views {
+            for w in [80, 200] {
+                let head = header(h, w);
+                assert!(!head.contains("ci #"), "{name} at {w}: {head}");
+                assert!(!head.contains("›  "), "{name} at {w}: {head}");
+            }
+        }
+        // Narrower still, the last step alone, whole (the last two do
+        // not fit).
+        let (_, log, ..) = views
+            .iter()
+            .find(|(name, ..)| *name == "log")
+            .expect("the log");
+        let head = header(log, 50);
+        assert!(head.contains("· log test (linux) "), "{head}");
+        assert!(!head.contains("checks"), "{head}");
     }
 
     /// NEX-157's rule, now for the breadcrumb (NEX-253): the usual
@@ -17595,6 +17668,11 @@ mod xray_view {
         }
 
         /// Enter on session.rs (the fourth row), and its answer.
+        /// The versions diff of `src/session.rs`, opened from the compare.
+        pub(in super::super) fn lines_shown_session(icons: IconSet) -> Harness {
+            lines_shown(icons, lines_of(old_session()))
+        }
+
         fn lines_shown(
             icons: IconSet,
             (diff, job): (

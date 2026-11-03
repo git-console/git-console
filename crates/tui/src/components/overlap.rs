@@ -409,10 +409,11 @@ impl Component for OverlapView {
         NAME
     }
 
-    fn crumb(&self) -> Option<String> {
+    fn crumb(&self) -> Option<super::Crumb> {
+        let crumb = super::Crumb::new("overlap");
         Some(match &self.repo {
-            Some(r) => format!("overlap {}", clean(r)),
-            None => "overlap".into(),
+            Some(r) => crumb.with(clean(r)),
+            None => crumb,
         })
     }
 

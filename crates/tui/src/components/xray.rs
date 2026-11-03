@@ -1418,17 +1418,10 @@ impl Component for XrayView {
         NAME
     }
 
-    /// "x-ray" (one name everywhere, founder 2026-11-02, NEX-278): the
-    /// PR's ref is on screen, and in the crumb before it when the PR
-    /// view opened it (NEX-231).
-    fn crumb(&self) -> Option<String> {
-        Some("x-ray".into())
-    }
-
-    /// Its ref is in its header, but not where you are: a narrow header
-    /// keeps `x-ray` (NEX-259), as the CI view keeps `ci #4812`.
-    fn shows_its_ref(&self) -> bool {
-        false
+    /// "x-ray" (one name everywhere, founder 2026-11-02, NEX-278), with
+    /// the PR's number unless the step before names it (NEX-282).
+    fn crumb(&self) -> Option<super::Crumb> {
+        Some(super::Crumb::of_pr("x-ray", &self.pr.id))
     }
 
     fn chosen_pr(&self) -> Option<&PrSummary> {

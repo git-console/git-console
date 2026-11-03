@@ -58,6 +58,73 @@ pub enum NoteTone {
     Pending,
 }
 
+/// A view's step in the breadcrumb (NEX-282, founder 2026-11-03): one
+/// short noun, what it shows when the noun alone does not say it (`log
+/// Tests`, `diff v2..v3`), and the PR it shows. The header puts the PR's
+/// number before the noun (`#4812 checks`), unless the step before it
+/// shows the same PR (`#4812 › diff`). The PR view's noun is empty: its
+/// step is the number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Crumb {
+    noun: String,
+    what: Option<String>,
+    pr: Option<ngt_proto::PrId>,
+}
+
+impl Crumb {
+    pub fn new(noun: impl Into<String>) -> Self {
+        Self {
+            noun: noun.into(),
+            what: None,
+            pr: None,
+        }
+    }
+
+    /// The step of a view that shows a PR.
+    pub fn of_pr(noun: impl Into<String>, pr: &ngt_proto::PrId) -> Self {
+        Self {
+            pr: Some(pr.clone()),
+            ..Self::new(noun)
+        }
+    }
+
+    /// What the view shows, after the noun. Host text: clean it first.
+    pub fn with(mut self, what: impl Into<String>) -> Self {
+        self.what = Some(what.into());
+        self
+    }
+
+    /// The steps' words, each after the one before it: a number or a
+    /// `what` that the step before shows already is said once. The PR
+    /// view's step keeps its number, so no step is empty: `#4812 checks
+    /// › #4812` when `p` in the checks opens the PR (review of #385).
+    pub fn words(steps: &[Crumb]) -> Vec<String> {
+        steps
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let before = i.checked_sub(1).map(|p| &steps[p]);
+                let pr =
+                    c.pr.as_ref()
+                        .filter(|pr| {
+                            c.noun.is_empty() || before.is_none_or(|b| b.pr.as_ref() != Some(*pr))
+                        })
+                        .map(|pr| format!("#{}", pr.number));
+                let what = c
+                    .what
+                    .clone()
+                    .filter(|w| before.is_none_or(|b| b.what.as_ref() != Some(w)));
+                [pr, Some(c.noun.clone()), what]
+                    .into_iter()
+                    .flatten()
+                    .filter(|w| !w.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect()
+    }
+}
+
 /// The palette's note for a merge key: the Merge line's verdict, from
 /// the same `merge::of`. Nothing when it is not read or not known: the
 /// palette never says more than the host did.
@@ -249,15 +316,17 @@ pub trait Component {
         Vec::new()
     }
 
-    /// This view's part of the breadcrumb: the section, or the PR.
-    fn crumb(&self) -> Option<String> {
+    /// This view's step in the breadcrumb (NEX-282): the section, the
+    /// PR, or the view's noun.
+    fn crumb(&self) -> Option<Crumb> {
         None
     }
 
-    /// The view shows its own PR ref on screen, so a narrow header can
-    /// leave the breadcrumb out (NEX-55).
-    fn shows_its_ref(&self) -> bool {
-        false
+    /// The view opens through `Action::Top` (NEX-158): it starts the
+    /// breadcrumb, without the list's section. Views with a `view_key`,
+    /// and doctor, which has none (each `:doctor` is a new run).
+    fn top_level(&self) -> bool {
+        self.view_key().is_some()
     }
 
     /// What the session must hear when this view comes back with `]`:

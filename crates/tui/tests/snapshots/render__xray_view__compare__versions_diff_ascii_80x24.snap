@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "lines_shown(IconSet::Ascii, lines_of(old_session())).screen(80, 24)"
 ---
-" ngt                                                              synced 1m ago "
+" ngt · #4812 compare v2..after v2 > diff                          synced 1m ago "
 " org/api-gateway#4812 · v2..after v2 · +3 -2 · aaaaaaa..ccccccc · same base · un"
 "- M src/session.rs  +3 -2 · file 1/1 -------------------------------------------"
 "       lines 1-17                                                               "

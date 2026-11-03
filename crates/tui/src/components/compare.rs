@@ -716,13 +716,9 @@ impl Component for CompareView {
         NAME
     }
 
-    fn crumb(&self) -> Option<String> {
-        Some(self.range_label())
-    }
-
-    /// A narrow header keeps the range compared (NEX-259).
-    fn shows_its_ref(&self) -> bool {
-        false
+    /// The range compared; a diff from here says it once (NEX-278).
+    fn crumb(&self) -> Option<super::Crumb> {
+        Some(super::Crumb::of_pr("compare", &self.pr.id).with(self.range_label()))
     }
 
     fn chosen_pr(&self) -> Option<&PrSummary> {

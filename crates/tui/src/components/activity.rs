@@ -1009,8 +1009,8 @@ impl Component for ActivityView {
         .line(ctx)
     }
 
-    fn crumb(&self) -> Option<String> {
-        Some("activity".into())
+    fn crumb(&self) -> Option<super::Crumb> {
+        Some(super::Crumb::new("activity"))
     }
 
     fn reopen(&self) -> Option<Command> {

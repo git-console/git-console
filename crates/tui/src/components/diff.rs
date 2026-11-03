@@ -4394,10 +4394,11 @@ impl Component for DiffView {
         self.picker.is_some() || self.menu.is_some()
     }
 
-    fn crumb(&self) -> Option<String> {
+    fn crumb(&self) -> Option<super::Crumb> {
+        let crumb = super::Crumb::of_pr("diff", self.id());
         Some(match self.range_label() {
-            Some(range) => format!("diff {range}"),
-            None => "diff".into(),
+            Some(range) => crumb.with(range),
+            None => crumb,
         })
     }
 
@@ -4413,10 +4414,6 @@ impl Component for DiffView {
 
     fn chosen_pr(&self) -> Option<&PrSummary> {
         Some(&self.pr)
-    }
-
-    fn shows_its_ref(&self) -> bool {
-        true
     }
 
     fn reopen(&self) -> Option<Command> {

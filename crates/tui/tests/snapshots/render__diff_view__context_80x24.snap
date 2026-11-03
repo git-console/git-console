@@ -2,7 +2,7 @@
 source: crates/tui/tests/render.rs
 expression: "painted(&h, 80, 24)"
 ---
- ngt                                                              synced 2m ago
+ ngt · #4812 › diff                                               synced 2m ago
 ccccc
  org/api-gateway#4812 · 1 file · +3 −2 · on 3f7d57f · 1/1 seen · unified (auto)
 .................................gg.rr

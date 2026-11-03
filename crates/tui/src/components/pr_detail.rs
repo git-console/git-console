@@ -2318,12 +2318,9 @@ impl Component for PrDetailView {
         .line(ctx)
     }
 
-    fn crumb(&self) -> Option<String> {
-        Some(self.pr.pr_ref.to_string())
-    }
-
-    fn shows_its_ref(&self) -> bool {
-        true
+    /// The PR's number alone (NEX-282): its header names the repo.
+    fn crumb(&self) -> Option<super::Crumb> {
+        Some(super::Crumb::of_pr("", &self.pr.id))
     }
 
     fn chosen_pr(&self) -> Option<&PrSummary> {

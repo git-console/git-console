@@ -331,8 +331,8 @@ impl Component for LogView {
         NAME
     }
 
-    fn crumb(&self) -> Option<String> {
-        Some(format!("log {}", clean(&self.check.name)))
+    fn crumb(&self) -> Option<super::Crumb> {
+        Some(super::Crumb::new("log").with(clean(&self.check.name)))
     }
 
     fn reopen(&self) -> Option<Command> {
