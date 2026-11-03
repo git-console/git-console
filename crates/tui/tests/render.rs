@@ -18853,6 +18853,14 @@ mod xray_path_view {
         insta::assert_snapshot!(shown(IconSet::Ascii).screen(80, 24));
     }
 
+    /// NEX-259: the path view in colour: its section heads, the cursor
+    /// and each state in its tone.
+    #[test]
+    fn path_painted() {
+        let h = in_colour(|| shown(IconSet::Unicode));
+        insta::assert_snapshot!(super::diff_view::painted(&h, 120, 40));
+    }
+
     /// Nothing read yet: each section says so and how to read it, never
     /// "none".
     #[test]
@@ -19772,6 +19780,14 @@ mod preview {
     fn preview_ascii_120x35() {
         let h = answered(120, 35, IconSet::Ascii);
         insta::assert_snapshot!(h.screen(120, 35));
+    }
+
+    /// NEX-259: the preview pane in colour beside the list: its labels,
+    /// the CI and review states in their tones, the description's rule.
+    #[test]
+    fn preview_painted() {
+        let h = in_colour(|| answered(160, 40, IconSet::Unicode));
+        insta::assert_snapshot!(super::diff_view::painted(&h, 160, 40));
     }
 
     /// Before the answer, the row's facts show and the description is
