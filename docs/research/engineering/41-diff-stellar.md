@@ -285,6 +285,19 @@ anything is built.
 
 ## 6. Decisions
 
-The choices D1 to D8 go to the founder with an interactive mockup of real
-frames (`39-mockups/diff-v3.html`). The answers are recorded on NEX-258 and
-on the issue of each item.
+The founder chose from an interactive mockup of real frames
+(`39-mockups/diff-v3.html`) on 2026-11-03. Each choice is the recommended
+option:
+
+| Choice | Decision | Issue |
+| --- | --- | --- |
+| D1 current hunk | `▌` in the line tone on the current hunk, `╎` faint on the others (ascii: a bar and a colon); sticky hunk head | NEX-295 |
+| D2 search | `/` filters to the hunks with a hit; `n`/`N` stay on threads | NEX-296 |
+| D3 Viewed | `V` marks locally and goes on; one dialog sends the marks when you leave | NEX-297 |
+| D4 resume | Only when part of the diff is read | NEX-295 |
+| D5 files pane | `Tab` gives it focus; `f` stays one release as an alias | NEX-298 |
+| D6 since my review | `i`, as in `:next` | NEX-299 |
+| D7 moved code | `⇄` sign (ascii `>`) and a head note, plus a faint zebra on 24-bit colour; spike first | NEX-300 |
+| D8 seen | A hunk counts as seen after about 300 ms on screen | NEX-295 |
+
+Links, gap steps and fold-all-threads (P2.4, P3) are NEX-301.
