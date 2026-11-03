@@ -98,6 +98,11 @@ pub struct Icons {
     /// Open PRs that close the same issue (NEX-261). `≃`, not the
     /// mockup's `≈`, which is East Asian Ambiguous.
     pub same_issue: &'static str,
+    /// The diff's hunk rail (NEX-295, founder 2026-11-03: D1 a): beside
+    /// each line of the current hunk, and of the other hunks. `▌` is East
+    /// Asian Ambiguous, as `bars`: the founder chose it; ascii `|` `:`.
+    pub hunk_here: &'static str,
+    pub hunk_track: &'static str,
 }
 
 impl Icons {
@@ -138,6 +143,8 @@ impl Icons {
             // `⋅`, not `·`, which is East Asian Ambiguous (ADR 0005).
             rail_track: "⋅",
             rail_both: "~",
+            hunk_here: "▌",
+            hunk_track: "╎",
         };
         match set {
             IconSet::Unicode => unicode,
@@ -182,6 +189,8 @@ impl Icons {
                 partly: "~",
                 rail_track: ".",
                 rail_both: "~",
+                hunk_here: "|",
+                hunk_track: ":",
             },
         }
     }
@@ -1434,19 +1443,24 @@ mod tests {
                 i.rail_both,
                 i.partly,
                 i.same_issue,
+                i.hunk_track,
             ] {
                 assert!(!g.chars().any(ambiguous), "{set:?} {g:?}");
             }
-            // The bars and the heatmap's shades are the exceptions (NEX-262,
-            // NEX-263, ADR 0005): the ascii set has none.
+            // The bars, the heatmap's shades and the hunk rail are the
+            // exceptions (NEX-262, NEX-263, NEX-295, ADR 0005): the ascii
+            // set has none.
             if set == IconSet::Ascii {
                 assert!(i.bars.iter().all(|b| !b.chars().any(ambiguous)));
                 assert!(i.shades.iter().all(|b| !b.chars().any(ambiguous)));
+                assert!(!i.hunk_here.chars().any(ambiguous));
             }
             assert!(i.bars.len() >= 8 && i.bars[0] == " ", "{set:?}");
             assert!(i.shades.len() >= 3 && i.shades[0] == " ", "{set:?}");
         }
         assert!(ambiguous('●') && ambiguous('–') && !ambiguous('◉'));
+        // NEX-295: `▌` is ambiguous; `╎` is not, unlike `│`.
+        assert!(ambiguous('▌') && !ambiguous('╎'));
     }
 
     fn themed(name: ThemeName, kind: Option<Background>, transparent: bool) -> Theme {

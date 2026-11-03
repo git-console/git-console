@@ -101,7 +101,7 @@ each one.
 
 | Key | View | Meaning |
 | --- | --- | --- |
-| `a` | diff | menu on the thread here: reply, resolve or unresolve |
+| `a` | diff | menu on the thread here (the chosen one, else the first below the sticky rows, in the current hunk first): reply, resolve or unresolve |
 | `b` | PR | all text, or folded |
 | `c` | PR, diff | comment on the PR |
 | `c` | x-ray | on a version: compare it with another one |
@@ -112,7 +112,7 @@ each one.
 | Ctrl-D Ctrl-U | PR | page down, up |
 | Ctrl-D Ctrl-U | diff | half page down, up |
 | `e` | PR | reply to the chosen thread |
-| `e` | diff | 20 more lines around a hunk |
+| `e` | diff | 20 more lines around a hunk: the first gap below the sticky rows, in the current hunk first (NEX-295) |
 | `E` | diff | whole file, or hunks only |
 | `f` | list, activity, landed, `:next`, `:ci` | filter by a value of the rows shown; Enter adds or removes its term in `/` |
 | `f` | diff | files |
@@ -149,7 +149,7 @@ each one.
 | `t` | diff | files pane: from 140 columns it shows beside the diff and `t` hides or shows it (kept per account); narrower, `t` opens it (NEX-258) |
 | `t` | log | times |
 | `T` | PR | x-ray: commits, files, threads |
-| `T` | diff, x-ray | path: the file on top (diff), or the file or thread's file under the cursor (x-ray): open PRs, merges, owners, files that change with it |
+| `T` | diff, x-ray | path: the file on top, which holds the current hunk (diff), or the file or thread's file under the cursor (x-ray): open PRs, merges, owners, files that change with it |
 | `{` `}` | diff | previous, next file |
 | `{` `}` | path | previous, next section |
 | `u` | diff | next unviewed file |
@@ -184,6 +184,12 @@ keys, but offers no writes (`v`, `c`, `a`) and no Viewed marks (`u`);
 `r` reads it again and `o` opens GitHub's compare of the two versions.
 A patch of patches has no lines around its hunks to show (`e`, `E` are
 not offered).
+
+In the diff, the current hunk is the one under the first row below the
+sticky file header (NEX-295): its lines have the rail `▌`. Enter, `a`
+and `e` act on what is below the sticky rows, so on the current hunk's
+thread or gap first. A diff that opens at the first hunk not seen says
+so; `g` goes to the top.
 
 In the diff, `v` and `c` work as in the PR view. The `a` menu takes
 the popup keys to move, Enter to choose and `esc` or `q` to close. It offers

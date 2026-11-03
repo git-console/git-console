@@ -9,11 +9,11 @@ cccccccccccc....................................................................
 ─ M src/session.rs  +1 −1 · file 1/1 ───────────────────────────────────────────────────────────────────────────────────
 ..y...............ggggrrr
        ⋯ 82 unchanged lines · lines 83-84 · impl Session {
- 83 83       let token = cache.get();
- 84    -         let _guard = lock.lock();
-.rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
-    84 +         let guard = lock.lock();
-.gggggggggggggggggggggggggggggggggggggggg
+▌ 83 83       let token = cache.get();
+▌ 84    -         let _guard = lock.lock();
+r.rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+▌    84 +         let guard = lock.lock();
+g.gggggggggggggggggggggggggggggggggggggggg
 
 
 

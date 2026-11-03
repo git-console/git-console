@@ -8,44 +8,44 @@ ccccc
 .................................gg.rr
 ─ M src/block.rs  +3 −2 · seen · file 1/1 ─────────────────────────────────────┃
 ..y.............ggggrrr........................................................c
-  1  1   use ratatui::buffer::Buffer;                                          ┃
-.........mmm...................................................................c
-  2  2   use ratatui::layout::{Margin, Rect};                                  ┃
-.........mmm...................................................................c
-  3  3                                                                         ┃
+▌  1  1   use ratatui::buffer::Buffer;                                         ┃
+..........mmm..................................................................c
+▌  2  2   use ratatui::layout::{Margin, Rect};                                 ┃
+..........mmm..................................................................c
+▌  3  3                                                                        ┃
 ...............................................................................c
-  4  4   /* Blocks draw a border                                               ┃
-.........KKKKKKKKKKKKKKKKKKKKKKK...............................................c
-  5  5      and a title. */                                                    ┃
-.........KKKKKKKKKKKKKKKKKK....................................................c
-  6  6   impl Widget for Block<'_> {                                           ┃
-.........mmmm........mmm.yyyyy..m..............................................c
-  7  7       fn render(self, area: Rect, buf: &mut Buffer) {                   ┃
-.............mm.bbbbbb........................mmmm.............................c
-     8 +         // Draw the border first.                                     ┃
-.gggggggg........KKKKKKKKKKKKKKKKKKKKKKKKK.....................................c
-  8  9           let inner = self.inner(area);                                 ┃
-.................mmm.......m......bbbbb........................................c
-  9    -         buf.set_string(inner.x, inner.y, "name", Style::default());   ┃
-.rrrrrrrr............bbbbbbbbbb...................yrrrry.........rrrrrrr.......c
-    10 +         buf.set_string(inner.x, inner.y, "title", Style::new());      ┃
-.gggggggg............bbbbbbbbbb...................ygggggy.........ggg..........c
-    11 +         self.render_title(area, buf);                                 ┃
-.gggggggg.............bbbbbbbbbbbb.............................................c
- 10 12       }                                                                 ┃
+▌  4  4   /* Blocks draw a border                                              ┃
+..........KKKKKKKKKKKKKKKKKKKKKKK..............................................c
+▌  5  5      and a title. */                                                   ┃
+..........KKKKKKKKKKKKKKKKKK...................................................c
+▌  6  6   impl Widget for Block<'_> {                                          ┃
+..........mmmm........mmm.yyyyy..m.............................................c
+▌  7  7       fn render(self, area: Rect, buf: &mut Buffer) {                  ┃
+..............mm.bbbbbb........................mmmm............................c
+▌     8 +         // Draw the border first.                                    ┃
+g.gggggggg........KKKKKKKKKKKKKKKKKKKKKKKKK....................................c
+▌  8  9           let inner = self.inner(area);                                ┃
+..................mmm.......m......bbbbb.......................................c
+▌  9    -         buf.set_string(inner.x, inner.y, "name", Style::default());  ┃
+r.rrrrrrrr............bbbbbbbbbb...................yrrrry.........rrrrrrr......c
+▌    10 +         buf.set_string(inner.x, inner.y, "title", Style::new());     ┃
+g.gggggggg............bbbbbbbbbb...................ygggggy.........ggg.........c
+▌    11 +         self.render_title(area, buf);                                ┃
+g.gggggggg.............bbbbbbbbbbbb............................................c
+▌ 10 12       }                                                                ┃
 ...............................................................................c
- 11 13   }                                                                     ┃
+▌ 11 13   }                                                                    ┃
 ...............................................................................c
- 12 14                                                                         ┃
+▌ 12 14                                                                        ┃
 ...............................................................................c
- 13 15   impl Block<'_> {                                                      ┃
-.........mmmm.yyyyy..m.........................................................c
- 14 16       /// The area inside the border.                                   ┃
-.............KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK...................................c
- 15 17       pub fn inner(&self, area: Rect) -> Rect {                         ┃
-.............mmm.mm.bbbbb.m....................................................c
- 16    -         area.inner(Margin::new(1, 1))                                 ⋅
-.rrrrrrrr.............bbbbb.............r..y
-    18 +         area.inner(Margin::new(2, 1))                                 ⋅
-.gggggggg.............bbbbb.............g..y
+▌ 13 15   impl Block<'_> {                                                     ┃
+..........mmmm.yyyyy..m........................................................c
+▌ 14 16       /// The area inside the border.                                  ┃
+..............KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK..................................c
+▌ 15 17       pub fn inner(&self, area: Rect) -> Rect {                        ┃
+..............mmm.mm.bbbbb.m...................................................c
+▌ 16    -         area.inner(Margin::new(1, 1))                                ⋅
+r.rrrrrrrr.............bbbbb.............r..y
+▌    18 +         area.inner(Margin::new(2, 1))                                ⋅
+g.gggggggg.............bbbbb.............g..y
  j/k scroll · : command · ]/[ hunks · A activity · esc back · ? all keys

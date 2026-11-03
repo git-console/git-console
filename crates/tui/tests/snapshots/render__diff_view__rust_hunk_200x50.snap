@@ -17,30 +17,30 @@ ccccc
 ..y.............ggggrrr
        ⋯ 4 unchanged lines · lines 5-20 · ◦ not seen
 .......................................ccccccccccccc
-  5      and a title. */                                                                           │  5      and a title. */
-......KKKKKKKKKKKKKKKKKK..................................................................................KKKKKKKKKKKKKKKKKK
-  6   impl Widget for Block<'_> {                                                                  │  6   impl Widget for Block<'_> {
-......mmmm........mmm.yyyyy..m............................................................................mmmm........mmm.yyyyy..m
-  7       fn render(self, area: Rect, buf: &mut Buffer) {                                          │  7       fn render(self, area: Rect, buf: &mut Buffer) {
-..........mm.bbbbbb........................mmmm...............................................................mm.bbbbbb........................mmmm
-                                                                                                   │  8 +         // Draw the border first.
-.....................................................................................................ggggg........KKKKKKKKKKKKKKKKKKKKKKKKK
-  8           let inner = self.inner(area);                                                        │  9           let inner = self.inner(area);
-..............mmm.......m......bbbbb..............................................................................mmm.......m......bbbbb
-  9 -         buf.set_string(inner.x, inner.y, "name", Style::default());                          │ 10 +         buf.set_string(inner.x, inner.y, "title", Style::new());
-.rrrrr............bbbbbbbbbb...................yrrrry.........rrrrrrr................................ggggg............bbbbbbbbbb...................ygggggy.........ggg
-                                                                                                   │ 11 +         self.render_title(area, buf);
-.....................................................................................................ggggg.............bbbbbbbbbbbb
- 10       }                                                                                        │ 12       }
- 11   }                                                                                            │ 13   }
- 12                                                                                                │ 14
- 13   impl Block<'_> {                                                                             │ 15   impl Block<'_> {
-......mmmm.yyyyy..m.......................................................................................mmmm.yyyyy..m
- 14       /// The area inside the border.                                                          │ 16       /// The area inside the border.
-..........KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK.....................................................................KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK
- 15       pub fn inner(&self, area: Rect) -> Rect {                                                │ 17       pub fn inner(&self, area: Rect) -> Rect {
-..........mmm.mm.bbbbb.m......................................................................................mmm.mm.bbbbb.m
- 16 -         area.inner(Margin::new(1, 1))                                                        │ 18 +         area.inner(Margin::new(2, 1))
-.rrrrr.............bbbbb.............r..y............................................................ggggg.............bbbbb.............g..y
- 17       }                                                                                        │ 19       }
- 18   }                                                                                            │ 20   }
+▌  5      and a title. */                                                                           │  5      and a title. */
+.......KKKKKKKKKKKKKKKKKK..................................................................................KKKKKKKKKKKKKKKKKK
+▌  6   impl Widget for Block<'_> {                                                                  │  6   impl Widget for Block<'_> {
+.......mmmm........mmm.yyyyy..m............................................................................mmmm........mmm.yyyyy..m
+▌  7       fn render(self, area: Rect, buf: &mut Buffer) {                                          │  7       fn render(self, area: Rect, buf: &mut Buffer) {
+...........mm.bbbbbb........................mmmm...............................................................mm.bbbbbb........................mmmm
+▌                                                                                                   │  8 +         // Draw the border first.
+g.....................................................................................................ggggg........KKKKKKKKKKKKKKKKKKKKKKKKK
+▌  8           let inner = self.inner(area);                                                        │  9           let inner = self.inner(area);
+...............mmm.......m......bbbbb..............................................................................mmm.......m......bbbbb
+▌  9 -         buf.set_string(inner.x, inner.y, "name", Style::default());                          │ 10 +         buf.set_string(inner.x, inner.y, "title", Style::new());
+..rrrrr............bbbbbbbbbb...................yrrrry.........rrrrrrr................................ggggg............bbbbbbbbbb...................ygggggy.........ggg
+▌                                                                                                   │ 11 +         self.render_title(area, buf);
+g.....................................................................................................ggggg.............bbbbbbbbbbbb
+▌ 10       }                                                                                        │ 12       }
+▌ 11   }                                                                                            │ 13   }
+▌ 12                                                                                                │ 14
+▌ 13   impl Block<'_> {                                                                             │ 15   impl Block<'_> {
+.......mmmm.yyyyy..m.......................................................................................mmmm.yyyyy..m
+▌ 14       /// The area inside the border.                                                          │ 16       /// The area inside the border.
+...........KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK.....................................................................KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK
+▌ 15       pub fn inner(&self, area: Rect) -> Rect {                                                │ 17       pub fn inner(&self, area: Rect) -> Rect {
+...........mmm.mm.bbbbb.m......................................................................................mmm.mm.bbbbb.m
+▌ 16 -         area.inner(Margin::new(1, 1))                                                        │ 18 +         area.inner(Margin::new(2, 1))
+..rrrrr.............bbbbb.............r..y............................................................ggggg.............bbbbb.............g..y
+▌ 17       }                                                                                        │ 19       }
+▌ 18   }                                                                                            │ 20   }

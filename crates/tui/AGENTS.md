@@ -362,6 +362,15 @@ actionable.
   measured in `refilter`, it is 2.6 ms (NEX-261). A frame-budget
   fixture must hold the new path, or the gate times nothing.
 
+- The diff's first column is the hunk rail (NEX-295, `HUNK_RAIL`):
+  `render_rows` draws line rows `cols` wide and puts the rail cell in
+  front; heads, file headers and notes draw over it, `cols + 1` wide.
+  A test that reads diff rows by column counts it. A row counts toward
+  a seen mark only after `SEEN_AFTER_MS` (300 ms) on screen: a test of
+  seen marks draws twice, the second frame 300 ms later
+  (`Harness::dwelt` in `render.rs`, or `now_ms` in `Ctx`). The current hunk's head
+  sticks over the second row: a test that reads that row, or puts a
+  line there (`n`, a goal), checks the sticky head first.
 - `Component::facts` (the large header's context block, NEX-291) is
   drawn before the view's `render`: a `Cell` that `render` sets (the
   diff's width and split layout, a page size) still holds the last

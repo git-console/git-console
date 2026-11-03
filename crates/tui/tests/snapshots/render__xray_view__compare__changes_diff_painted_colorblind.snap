@@ -10,35 +10,35 @@ ccccc
 ..y
  @@ 0 lines kept in both changes @@
 ccccccccccccccccccccccccccccccccccc
-  7  8        id: u64,
-..................mmm
-  8  9        name: String,
-  9 10        started_ms: i64,
-..........................mmm
- 10    - +    retries: u32,
-.rrrrrrrrb.............bbb
-    11 + +    retries: u8,
-.bbbbbbbbb.............bb
- 11 12    }
- 12 13
- 13 14    impl Session {
-..........mmmm.yyyyyyy
- 14 15        pub fn new(id: u64, name: String) -> Self {
-..............mmm.mm.........mmm...................mmmm
- 14 15   -        Self { id, name, started_ms: 0 }
-.........r........mmmm.........................y
- 15 16   +        Self { id, name, started_ms: 0, retries: 0 }
-.........b........mmmm.........................y...........y
-    17 + +    }
-.bbbbbbbbb
-    18 + +
-.bbbbbbbbb
-    19 + +    pub fn retry(&mut self) {
-.bbbbbbbbb....mmm.mm.......mmmm
-    20 + +        self.retries += 1;
-.bbbbbbbbb.....................mm.y
- 16 21        }
- 17 22    }
+▌  7  8        id: u64,
+...................mmm
+▌  8  9        name: String,
+▌  9 10        started_ms: i64,
+...........................mmm
+▌ 10    - +    retries: u32,
+r.rrrrrrrrb.............bbb
+▌    11 + +    retries: u8,
+b.bbbbbbbbb.............bb
+▌ 11 12    }
+▌ 12 13
+▌ 13 14    impl Session {
+...........mmmm.yyyyyyy
+▌ 14 15        pub fn new(id: u64, name: String) -> Self {
+...............mmm.mm.........mmm...................mmmm
+▌ 14 15   -        Self { id, name, started_ms: 0 }
+..........r........mmmm.........................y
+▌ 15 16   +        Self { id, name, started_ms: 0, retries: 0 }
+..........b........mmmm.........................y...........y
+▌    17 + +    }
+b.bbbbbbbbb
+▌    18 + +
+b.bbbbbbbbb
+▌    19 + +    pub fn retry(&mut self) {
+b.bbbbbbbbb....mmm.mm.......mmmm
+▌    20 + +        self.retries += 1;
+b.bbbbbbbbb.....................mm.y
+▌ 16 21        }
+▌ 17 22    }
 
 
  j/k scroll · : command · ]/[ hunks · A activity · L landed · t files pane · esc back · ? all keys

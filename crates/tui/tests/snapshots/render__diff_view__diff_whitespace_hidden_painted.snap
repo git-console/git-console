@@ -10,19 +10,19 @@ ccccc
 ..y...............ggggrrr
        ⋯ 82 unchanged lines · lines 83-84 · impl Session { · whitespace only, hidden (W shows) · ◦ not seen
 ..............................................................................................ccccccccccccc
-        ▸ ◉ lena-s · 1h ago: This lock is held across the await. · 1 reply
-..........cc
+▌        ▸ ◉ lena-s · 1h ago: This lock is held across the await. · 1 reply
+...........cc
 ─ M src/app.rs  +2 −2 · not seen · file 2/2 ────────────────────────────────────────────────────────────────────────────
 ..y...........ggggrrr
        ⋯ 9 unchanged lines · lines 10-12 · fn b() { · ◦ not seen
 ...................................................ccccccccccccc
- 10 10   let a = 1;
- 11    - let  y = 1;
- 12    - let z = 2;
-.rrrrrrrrrrrrrrrrrr
-    11 + let y = 1;
-    12 + let z = 3;
-.gggggggggggggggggg
+╎ 10 10   let a = 1;
+╎ 11    - let  y = 1;
+╎ 12    - let z = 2;
+..rrrrrrrrrrrrrrrrrr
+╎    11 + let y = 1;
+╎    12 + let z = 3;
+..gggggggggggggggggg
 
 
 

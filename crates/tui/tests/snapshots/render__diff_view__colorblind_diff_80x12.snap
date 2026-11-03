@@ -10,12 +10,12 @@ ccccc
 ..y..............bbbbrrr
        ⋯ 9 unchanged lines · lines 10-12 · fn load() { · ◦ not seen
 ......................................................ccccccccccccc
- 10 10       let path = dir.join("config.toml");
- 11    -     let text = read(&path, 4096)?;
-.rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
-    11 +     let text = read_to_string(&path)?;
-.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
- 12 12       parse(&text)
+▌ 10 10       let path = dir.join("config.toml");
+▌ 11    -     let text = read(&path, 4096)?;
+r.rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+▌    11 +     let text = read_to_string(&path)?;
+b.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+▌ 12 12       parse(&text)
 
 
 

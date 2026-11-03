@@ -10,14 +10,14 @@ ccccc
 ..y.............ggggrrrmmmmmmmmmmmmmmmmmmmmmm
        ⋯ 9 unchanged lines · lines 10-13 · fn load() { · ◦ not seen
 ......................................................ccccccccccccc
- 10 10       let path = dir.join("config.toml");
- 11    -     let text = read(&path)?;
-.rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
-◌   11 +     let text = read(&path)?;
-mgggggggggggggggggggggggggggggggggggg
-◌   12 +     let ok = " eurt";
-mggggggggggggggggggggggggggggg
- 12 13       parse(&text)
+▌ 10 10       let path = dir.join("config.toml");
+▌ 11    -     let text = read(&path)?;
+r.rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+▌◌   11 +     let text = read(&path)?;
+gmgggggggggggggggggggggggggggggggggggg
+▌◌   12 +     let ok = " eurt";
+gmggggggggggggggggggggggggggggg
+▌ 12 13       parse(&text)
 
 
  j/k scroll · : command · ]/[ hunks · A activity · esc back · ? all keys

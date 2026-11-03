@@ -9,14 +9,14 @@ ccccc
 ─ M src/config.rs  +1 −1 · seen · file 1/1 ─────────────────────────────────────
 ..y..............ggggrrr
        ⋯ 9 unchanged lines · lines 10-12 · fn load() { · ✓ seen
- 10 10       let path = dir.join("config.toml");
-.............mmm......m.....bbbb.yyyyyyyyyyyyy
- 11    -     let text = read(&path, 4096)?;
-.rrrrrrrr....mmm......m.rrrr.m....rrrrrr.m
-    11 +     let text = read_to_string(&path)?;
-.gggggggg....mmm......m.gggggggggggggg.m.....m
- 12 12       parse(&text)
-.............bbbbb.m
+▌ 10 10       let path = dir.join("config.toml");
+..............mmm......m.....bbbb.yyyyyyyyyyyyy
+▌ 11    -     let text = read(&path, 4096)?;
+r.rrrrrrrr....mmm......m.rrrr.m....rrrrrr.m
+▌    11 +     let text = read_to_string(&path)?;
+g.gggggggg....mmm......m.gggggggggggggg.m.....m
+▌ 12 12       parse(&text)
+..............bbbbb.m
 
 
 

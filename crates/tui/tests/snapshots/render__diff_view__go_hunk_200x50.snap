@@ -17,18 +17,18 @@ ccccc
 ..y..............ggggrrr
        ⋯ 6 unchanged lines · lines 7-15 · import ( · ◦ not seen
 ..................................................ccccccccccccc
-  7                                                                                                │  7
-  8   // NewCmdBrowse shows the extension browser.                                                 │  8   // NewCmdBrowse shows the extension browser.
-......KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK........................................................KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK
-  9   func NewCmdBrowse(width int) string {                                                        │  9   func NewCmdBrowse(width int) string {
-......mmmm.bbbbbbbbbbbb.......mmm..mmmmmm.................................................................mmmm.bbbbbbbbbbbb.......mmm..mmmmmm
- 10 -     if width < 80 {                                                                          │ 10 +     // Narrow terminals use one column.
-.rrrrr....mm.......m.rr..............................................................................ggggg....KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK
- 11 -         return fmt.Sprintf("narrow: %d", width)                                              │ 11 +     if width < 100 {
-.rrrrr........mmmmmm.............yyyyyyyyyyyy........................................................ggggg....mm.......m.ggg
-                                                                                                   │ 12 +         return fmt.Sprintf("narrow: %d columns", width)
-.....................................................................................................ggggg........mmmmmm.............yyyyyyyyyyyggggggggy
- 12       }                                                                                        │ 13       }
- 13       return strings.Repeat("-", width)                                                        │ 14       return strings.Repeat("-", width)
-..........mmmmmm................yyy...........................................................................mmmmmm................yyy
- 14   }                                                                                            │ 15   }
+▌  7                                                                                                │  7
+▌  8   // NewCmdBrowse shows the extension browser.                                                 │  8   // NewCmdBrowse shows the extension browser.
+.......KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK........................................................KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK
+▌  9   func NewCmdBrowse(width int) string {                                                        │  9   func NewCmdBrowse(width int) string {
+.......mmmm.bbbbbbbbbbbb.......mmm..mmmmmm.................................................................mmmm.bbbbbbbbbbbb.......mmm..mmmmmm
+▌ 10 -     if width < 80 {                                                                          │ 10 +     // Narrow terminals use one column.
+..rrrrr....mm.......m.rr..............................................................................ggggg....KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK
+▌ 11 -         return fmt.Sprintf("narrow: %d", width)                                              │ 11 +     if width < 100 {
+..rrrrr........mmmmmm.............yyyyyyyyyyyy........................................................ggggg....mm.......m.ggg
+▌                                                                                                   │ 12 +         return fmt.Sprintf("narrow: %d columns", width)
+g.....................................................................................................ggggg........mmmmmm.............yyyyyyyyyyyggggggggy
+▌ 12       }                                                                                        │ 13       }
+▌ 13       return strings.Repeat("-", width)                                                        │ 14       return strings.Repeat("-", width)
+...........mmmmmm................yyy...........................................................................mmmmmm................yyy
+▌ 14   }                                                                                            │ 15   }

@@ -280,6 +280,15 @@ impl Harness {
         screen
     }
 
+    /// Two frames 400 ms apart, then the clock back at `NOW`: the
+    /// diff's hunks on screen stay long enough to be seen (NEX-295, D8).
+    fn dwelt(&mut self, width: u16, height: u16) {
+        self.drawn(width, height);
+        self.app.set_now(NOW + 400);
+        self.drawn(width, height);
+        self.app.set_now(NOW);
+    }
+
     /// The drawn cells with their styles: a moved cursor changes only a style.
     fn drawn(&self, width: u16, height: u16) -> TestBackend {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
@@ -5492,8 +5501,9 @@ mod diff_view {
         assert_eq!(asked.len(), 1);
         let (id, paths) = &asked[0];
         assert_eq!(paths, &["src/config.rs"]);
-        // A first frame marks the hunks it shows seen (NEX-258).
-        let _ = painted(&h, 80, 12);
+        // The hunks on screen stay long enough to be seen (NEX-258,
+        // NEX-295).
+        h.dwelt(80, 12);
         let before = painted(&h, 80, 12);
         h.app.update(&config_colours(id, &"9".repeat(40)));
         assert_eq!(painted(&h, 80, 12), before, "colours of another head");
@@ -5535,16 +5545,18 @@ mod diff_view {
         for (icons, color) in [(IconSet::Unicode, false), (IconSet::Ascii, true)] {
             let mut h = open_with(icons, color, changed_in_place());
             assert!(colour_requests(&mut h).is_empty(), "{icons:?} {color}");
-            // A first frame marks the hunks it shows seen (NEX-258).
-            let _ = painted(&h, 80, 12);
+            // The hunks on screen stay long enough to be seen (NEX-258,
+            // NEX-295).
+            h.dwelt(80, 12);
             let before = painted(&h, 80, 12);
             h.app
                 .update(&config_colours(&id, &changed_in_place().head_oid));
             assert_eq!(painted(&h, 80, 12), before, "{icons:?} {color}");
         }
         let mut h = open_with(IconSet::Unicode, true, changed_in_place());
-        // A first frame marks the hunks it shows seen (NEX-258).
-        let _ = painted(&h, 80, 12);
+        // The hunks on screen stay long enough to be seen (NEX-258,
+        // NEX-295).
+        h.dwelt(80, 12);
         let before = painted(&h, 80, 12);
         h.app.update(&Update::ColoursFailed {
             id,
@@ -5640,30 +5652,31 @@ mod diff_view {
             ("src/block.rs", BLOCK_RS_PATCH, BLOCK_RS, 6),
         ] {
             let screen = cells(&coloured(path, patch, text), 120, 30);
-            // Line numbers are two digits wide: the sign sits in column 7
-            // and the code starts in column 9.
+            // Line numbers are two digits wide: after the hunk rail
+            // (NEX-295) and the mark, the sign sits in column 8 and the
+            // code starts in column 10.
             // The hunk's colour (`Theme::hunk`), on its section or `@@`.
             let hunk = Color::Cyan;
             let mut changed = 0;
             for row in &screen {
-                let sign = row[7].0.as_str();
+                let sign = row[8].0.as_str();
                 let line = match sign {
                     "-" => Color::Red,
                     "+" => Color::Green,
                     _ => continue,
                 };
                 let digit = |x: usize| row[x].0.chars().all(|c| c.is_ascii_digit());
-                if !(digit(2) || digit(5)) {
+                if !(digit(3) || digit(6)) {
                     continue;
                 }
                 changed += 1;
                 let text: String = row.iter().map(|c| c.0.as_str()).collect();
-                for (x, (s, fg, _)) in row[1..8].iter().enumerate() {
+                for (x, (s, fg, _)) in row[2..9].iter().enumerate() {
                     if s != " " {
                         assert_eq!(*fg, line, "{path}: number or sign at {x}: {text}");
                     }
                 }
-                for (s, fg, rev) in &row[9..] {
+                for (s, fg, rev) in &row[10..] {
                     if *rev {
                         assert_eq!(*fg, line, "{path}: changed word {s:?}: {text}");
                     } else {
@@ -5869,8 +5882,9 @@ mod diff_view {
             .replace("@@ -7,8 +7,9 @@", "@@ -7,9 +7,10 @@")
             .replace("browser.\n", &format!("browser.\n {long}\n"));
         let mut h = one_file("pkg/browse.go", &patch);
-        // A first frame marks the hunks it shows seen (NEX-258).
-        let _ = painted(&h, 120, 24);
+        // The hunks on screen stay long enough to be seen (NEX-258,
+        // NEX-295).
+        h.dwelt(120, 24);
         let before = painted(&h, 120, 24);
         colour_arrives(&mut h, "pkg/browse.go", &patch, &text);
         assert_eq!(painted(&h, 120, 24), before);
@@ -5967,8 +5981,9 @@ mod diff_view {
         if colour {
             colour_arrives(&mut h, path, BLOCK_RS_PATCH, BLOCK_RS);
         }
-        // A frame comes before each key: it tells the view the theme.
-        let _ = h.screen(80, 24);
+        // A frame comes before each key: it tells the view the theme. The
+        // hunks stay long enough to be seen (NEX-295).
+        h.dwelt(80, 24);
         let more = "\nimpl Default for Block<'_> {\n    fn default() -> Self {\n        Self::new()\n    }\n}\n";
         h.press(KeyCode::Char('e'));
         let (id, asked) = commands_of(&mut h)
@@ -6226,7 +6241,9 @@ mod diff_view {
         let marked: Vec<&str> = shot
             .lines()
             .filter(|l| {
-                l.contains(&format!("{mark}1")) || l.trim_start_matches('"').starts_with(mark)
+                // After the hunk rail's cell (NEX-295).
+                l.contains(&format!("{mark}1"))
+                    || l.trim_start_matches('"').chars().nth(1) == Some(mark)
             })
             .collect();
         assert_eq!(marked.len(), 2, "{shot}");
@@ -6286,8 +6303,9 @@ mod diff_view {
         });
         let shot = h.screen(80, 24);
         assert!(shot.contains(" · 4 hidden characters · "), "{shot}");
-        assert!(shot.contains("\"◌ 8  8   // a note"), "{shot}");
-        assert!(shot.contains("\"  1  1    use std::path::Path;"), "{shot}");
+        // After the hunk rail's cell (NEX-295).
+        assert!(shot.contains("\"▌◌ 8  8   // a note"), "{shot}");
+        assert!(shot.contains("\"▌  1  1    use std::path::Path;"), "{shot}");
     }
 
     /// NEX-242: one hidden character is said in the singular; a file
@@ -6355,7 +6373,10 @@ mod diff_view {
     }
 
     fn with_generated(icons: IconSet) -> Harness {
-        generated_viewed(open_with(icons, false, generated_sample()))
+        let mut h = generated_viewed(open_with(icons, false, generated_sample()));
+        // Long enough on screen to be seen (NEX-295).
+        h.dwelt(80, 24);
+        h
     }
 
     /// The generated sample's Viewed marks, as GitHub sends them.
@@ -6460,6 +6481,8 @@ mod diff_view {
         ));
         h.press(KeyCode::Char('t'));
         h.press(KeyCode::Char('}'));
+        // Long enough on screen to be seen (NEX-295).
+        h.dwelt(140, 35);
         h
     }
 
@@ -6481,7 +6504,10 @@ mod diff_view {
     /// NEX-258 (founder 2026-11-02): the diff with the files pane at its
     /// default, in theme `t`.
     fn with_pane(t: Theme) -> Harness {
-        generated_viewed(open_pane(t, generated_sample(), true))
+        let mut h = generated_viewed(open_pane(t, generated_sample(), true));
+        // Long enough on screen to be seen (NEX-295).
+        h.dwelt(140, 35);
+        h
     }
 
     /// The pane's part of each screen row: what is left of its bar.
@@ -6573,7 +6599,9 @@ mod diff_view {
                 .unwrap_or_else(|| panic!("no {name}\n{screen}"))
                 .clone()
         };
-        assert!(row("session.rs").contains("M ◦ session.rs"), "{screen}");
+        // On screen 400 ms: seen (NEX-295); lock.rs never showed.
+        assert!(row("session.rs").contains("M ✓ session.rs"), "{screen}");
+        assert!(row("lock.rs").contains("A ◦ lock.rs"), "{screen}");
         assert!(row("session.rs").ends_with("+2 −1 ◉1 V"), "{screen}");
         assert!(row("lock.rs").ends_with("+3 −0 V"), "{screen}");
         assert!(
@@ -6595,7 +6623,7 @@ mod diff_view {
             "{screen}"
         );
         assert!(
-            screen.contains("0 of 3 files seen · 0 of 7 lines "),
+            screen.contains("2 of 3 files seen · 4 of 7 lines "),
             "{screen}"
         );
         h.press(KeyCode::Char('z'));
@@ -6859,10 +6887,12 @@ mod diff_view {
             h.press(KeyCode::Char('j'));
         }
         let before = h.screen(120, 12);
-        // Under the app's two lines and the diff's sticky file header.
+        // Under the app's two lines and the diff's sticky file header:
+        // the hunk's sticky head, over a line `W` folds (NEX-295).
         let first = |s: &str| s.lines().nth(3).unwrap_or_default().to_owned();
         assert!(
-            first(&before).contains("let guard = lock.lock();"),
+            first(&before)
+                .contains("lines 83-84 · impl Session { · whitespace only · 3 lines above"),
             "a folded line\n{before}"
         );
         h.press(KeyCode::Char('W'));
@@ -7028,6 +7058,9 @@ mod diff_view {
         for arrives in [true, false] {
             let mut h = with_commits();
             let _ = h.screen(120, 60);
+            // The hunks stay on screen long enough to be seen (NEX-295).
+            h.app.set_now(NOW + 300);
+            let _ = h.screen(120, 60);
             let _ = commands_of(&mut h);
             h.press(KeyCode::Char('C'));
             if arrives {
@@ -7185,7 +7218,7 @@ mod diff_view {
         let after = h.screen(150, 50);
         assert!(after.contains("+2 −1 · 1 thread"), "{after}");
         assert!(
-            after.lines().any(|l| l.starts_with("\"◉   84 +")),
+            after.lines().any(|l| l.starts_with("\"▌◉   84 +")),
             "{after}"
         );
         h.press(KeyCode::Esc);
@@ -15204,8 +15237,9 @@ mod status_row {
     fn a_copy_is_said_in_the_header_and_no_row_moves() {
         for w in [80, 200] {
             for (name, mut h, menu) in views() {
-                // A first frame marks the diff's hunks seen (NEX-258).
-                let _ = h.screen(w, 24);
+                // The diff's hunks stay long enough to be seen (NEX-258,
+                // NEX-295).
+                h.dwelt(w, 24);
                 let before = h.screen(w, 24);
                 copy(&mut h, menu);
                 let after = h.screen(w, 24);
@@ -15482,8 +15516,12 @@ mod status_row {
     #[test]
     fn the_message_goes_at_the_next_key_or_after_five_seconds() {
         for (name, mut h, menu) in views() {
-            // A first frame marks the diff's hunks seen (NEX-258).
+            // Frames 300 ms apart mark the diff's hunks seen (NEX-258,
+            // NEX-295).
             let _ = h.screen(80, 24);
+            h.app.set_now(NOW + 300);
+            let _ = h.screen(80, 24);
+            h.app.set_now(NOW);
             let before = h.screen(80, 24);
             copy(&mut h, menu);
             // A key that does nothing else.
@@ -18835,6 +18873,8 @@ mod diff_writes {
         h.app.update(&Update::Pr(Box::new(pr)));
         let _ = commands_of(&mut h);
         let mut h = diff(h);
+        // Long enough on screen to be seen (NEX-295).
+        h.dwelt(80, 24);
         h.press(KeyCode::Char('a'));
         h
     }
@@ -19881,7 +19921,7 @@ mod context_facts {
             facts(&diff_view::with_tree(IconSet::Unicode)),
             [
                 "files    7, +40910 −40017",
-                "seen     0 of 3 files",
+                "seen     3 of 3 files",
                 "viewed   2 of 7, 1 ?"
             ]
         );

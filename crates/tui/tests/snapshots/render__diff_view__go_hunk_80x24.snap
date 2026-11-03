@@ -10,25 +10,25 @@ ccccc
 ..y..............ggggrrr
        ⋯ 6 unchanged lines · lines 7-15 · import ( · ◦ not seen
 ..................................................ccccccccccccc
-  7  7
-  8  8   // NewCmdBrowse shows the extension browser.
-.........KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK
-  9  9   func NewCmdBrowse(width int) string {
-.........mmmm.bbbbbbbbbbbb.......mmm..mmmmmm
- 10    -     if width < 80 {
-.rrrrrrrr....mm.......m.rr
- 11    -         return fmt.Sprintf("narrow: %d", width)
-.rrrrrrrr........mmmmmm.............yyyyyyyyyyyy
-    10 +     // Narrow terminals use one column.
-.gggggggg....KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK
-    11 +     if width < 100 {
-.gggggggg....mm.......m.ggg
-    12 +         return fmt.Sprintf("narrow: %d columns", width)
-.gggggggg........mmmmmm.............yyyyyyyyyyyggggggggy
- 12 13       }
- 13 14       return strings.Repeat("-", width)
-.............mmmmmm................yyy
- 14 15   }
+▌  7  7
+▌  8  8   // NewCmdBrowse shows the extension browser.
+..........KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK
+▌  9  9   func NewCmdBrowse(width int) string {
+..........mmmm.bbbbbbbbbbbb.......mmm..mmmmmm
+▌ 10    -     if width < 80 {
+r.rrrrrrrr....mm.......m.rr
+▌ 11    -         return fmt.Sprintf("narrow: %d", width)
+r.rrrrrrrr........mmmmmm.............yyyyyyyyyyyy
+▌    10 +     // Narrow terminals use one column.
+g.gggggggg....KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK
+▌    11 +     if width < 100 {
+g.gggggggg....mm.......m.ggg
+▌    12 +         return fmt.Sprintf("narrow: %d columns", width)
+g.gggggggg........mmmmmm.............yyyyyyyyyyyggggggggy
+▌ 12 13       }
+▌ 13 14       return strings.Repeat("-", width)
+..............mmmmmm................yyy
+▌ 14 15   }
 
 
 

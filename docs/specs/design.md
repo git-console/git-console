@@ -491,11 +491,24 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   2026-11-01: `U`): local only, never sent to GitHub. A hunk is seen once
   its lines have been on screen from its first to its last without a gap,
   in one frame or over a scroll; a jump past its middle (`]`, `U`, a
-  search) does not see it, and neither does the row under the sticky
-  file header or a row under the diff's own popups. A frame shows what
-  was seen before it, so the hunk on screen turns seen at the next
-  repaint. Generated files have no marks: they are folded and not
-  reviewed.
+  search) does not see it, and neither do the rows under the sticky
+  file header and hunk head or a row under the diff's own popups. A
+  line counts only after it stayed on screen for 300 ms without a break
+  (NEX-295, founder 2026-11-03: D8): paging fast (Space held) sees
+  nothing, and the page you stop at turns seen 300 ms later. The view
+  asks for a frame then, and asks for none when no hunk on screen waits.
+  A frame shows what was seen before it, so the hunk on screen turns
+  seen at the next repaint. Generated files have no marks: they are
+  folded and not reviewed.
+  A diff that opens with stored marks, some hunks seen and some not,
+  opens with the first hunk not seen on the second row and says
+  `resumed at hunk 4/9 · g top` (NEX-295, D4; hunks of the whole diff
+  in its order). A first open, a diff with every hunk seen, a thread's
+  line to show, or a key pressed before the marks came keeps the top;
+  a resume that does not move says nothing. Until a key, each new head
+  (the fresh diff after a stored one a push replaced) is decided again;
+  when the new head does not resume, a view the old one moved goes back
+  to the top.
   A hunk is known by a hash of its file's path and its lines: one that
   changes is new again, one that only moves stays seen. The hunk's head
   ends `· ✓ seen` (faint) or `· ◦ not seen` (accent); a file's header
@@ -646,6 +659,26 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   more than one, then the section (`impl Session {`) muted.
   The lines it skips come first, muted: `⋯ 81 unchanged lines`. A head
   that does not parse shows as is.
+  The current hunk (NEX-295, founder 2026-11-03: D1 a, diff v3 mockup)
+  is the one under the first row below the sticky file header; when
+  that row is in no hunk (a file header, the generated files' fold), the
+  first hunk whose head is on screen. Each of its lines, wrapped pieces,
+  split rows, lines around it and thread rows has `▌` in the first
+  column, in the line's tone (`added`, `removed`, muted for context; a
+  split row of a removal beside an addition is muted, a side alone takes
+  its tone); the lines of other hunks have `╎` in faint (ascii `|`,
+  `:`). Heads and file headers keep the column; the rail costs one
+  column of code. When the current hunk's head is above the screen, it
+  sticks under the file header with its words, without the seen mark,
+  then `· 31 lines above` faint (code lines of the hunk above the first
+  row shown; no arrow, founder 2026-11-03). It does not stick when it
+  would cover the hunk's last row, or for a hunk `W` folds. The sticky
+  head covers its row: Enter, `a` and `e` act on the rows below it, so
+  they act in the current hunk first. `n`, `N`, Ctrl-N and Ctrl-P put
+  the thread a row lower under a sticky head, so its line shows; a page
+  (PgDn, Space, PgUp) moves a row less when the sticky head covers the
+  second row, so no row is skipped between two pages. `▌` is East Asian
+  Ambiguous: the founder chose it (ADR 0005 exception, as `bars`).
   The overview rail (part 2) maps the whole diff in the last column
   while the rows do not fit on one screen: one cell per screen row, each
   for an equal stretch of all rows. `┃` (accent) where the screen is,

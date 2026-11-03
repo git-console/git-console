@@ -7,6 +7,16 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The diff shows the hunk you read (NEX-295). The lines of the current
+  hunk have `▌` beside them in the line's colour; other hunks have a
+  faint `╎` (ascii `|` and `:`). When its head scrolls off, the head
+  stays under the file header and says how many of its lines are above.
+  `n` and `N` keep a thread's line in view below it, and a page skips
+  no row under it.
+- A diff with some hunks seen opens at the first hunk not seen and says
+  `resumed at hunk 2/9 · g top` (NEX-295). A thread's line wins.
+- A hunk counts as seen only when its lines stayed on screen for about
+  300 ms (NEX-295). Paging fast through a diff no longer marks it seen.
 - Every view fills the large header's context block with its own facts,
   as landed does (NEX-291): the PR view its state, CI and age; the diff
   its files and how much was seen and viewed; activity, `:next`, the CI

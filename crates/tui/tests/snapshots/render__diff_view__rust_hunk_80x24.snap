@@ -10,36 +10,36 @@ ccccc
 ..y.............ggggrrr
        ⋯ 4 unchanged lines · lines 5-20 · ◦ not seen
 .......................................ccccccccccccc
-  5  5      and a title. */
-.........KKKKKKKKKKKKKKKKKK
-  6  6   impl Widget for Block<'_> {
-.........mmmm........mmm.yyyyy..m
-  7  7       fn render(self, area: Rect, buf: &mut Buffer) {
-.............mm.bbbbbb........................mmmm
-     8 +         // Draw the border first.
-.gggggggg........KKKKKKKKKKKKKKKKKKKKKKKKK
-  8  9           let inner = self.inner(area);
-.................mmm.......m......bbbbb
-  9    -         buf.set_string(inner.x, inner.y, "name", Style::default());
-.rrrrrrrr............bbbbbbbbbb...................yrrrry.........rrrrrrr
-    10 +         buf.set_string(inner.x, inner.y, "title", Style::new());
-.gggggggg............bbbbbbbbbb...................ygggggy.........ggg
-    11 +         self.render_title(area, buf);
-.gggggggg.............bbbbbbbbbbbb
- 10 12       }
- 11 13   }
- 12 14
- 13 15   impl Block<'_> {
-.........mmmm.yyyyy..m
- 14 16       /// The area inside the border.
-.............KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK
- 15 17       pub fn inner(&self, area: Rect) -> Rect {
-.............mmm.mm.bbbbb.m
- 16    -         area.inner(Margin::new(1, 1))
-.rrrrrrrr.............bbbbb.............r..y
-    18 +         area.inner(Margin::new(2, 1))
-.gggggggg.............bbbbb.............g..y
- 17 19       }
- 18 20   }
+▌  5  5      and a title. */
+..........KKKKKKKKKKKKKKKKKK
+▌  6  6   impl Widget for Block<'_> {
+..........mmmm........mmm.yyyyy..m
+▌  7  7       fn render(self, area: Rect, buf: &mut Buffer) {
+..............mm.bbbbbb........................mmmm
+▌     8 +         // Draw the border first.
+g.gggggggg........KKKKKKKKKKKKKKKKKKKKKKKKK
+▌  8  9           let inner = self.inner(area);
+..................mmm.......m......bbbbb
+▌  9    -         buf.set_string(inner.x, inner.y, "name", Style::default());
+r.rrrrrrrr............bbbbbbbbbb...................yrrrry.........rrrrrrr
+▌    10 +         buf.set_string(inner.x, inner.y, "title", Style::new());
+g.gggggggg............bbbbbbbbbb...................ygggggy.........ggg
+▌    11 +         self.render_title(area, buf);
+g.gggggggg.............bbbbbbbbbbbb
+▌ 10 12       }
+▌ 11 13   }
+▌ 12 14
+▌ 13 15   impl Block<'_> {
+..........mmmm.yyyyy..m
+▌ 14 16       /// The area inside the border.
+..............KKKKKKKKKKKKKKKKKKKKKKKKKKKKKKK
+▌ 15 17       pub fn inner(&self, area: Rect) -> Rect {
+..............mmm.mm.bbbbb.m
+▌ 16    -         area.inner(Margin::new(1, 1))
+r.rrrrrrrr.............bbbbb.............r..y
+▌    18 +         area.inner(Margin::new(2, 1))
+g.gggggggg.............bbbbb.............g..y
+▌ 17 19       }
+▌ 18 20   }
 
  j/k scroll · : command · ]/[ hunks · A activity · esc back · ? all keys
