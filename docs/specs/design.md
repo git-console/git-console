@@ -183,13 +183,31 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
 ## Layout
 
 - Large terminals (120x35 and up): a header with a context block and a
-  hint grid grouped by purpose (navigate, act, view, go to). The view's
-  own keys come first; `? all keys` always shows; `esc back` and `q
-  quit` take a row only when one is free (founder, 2026-11-01, NEX-262).
-  Keys a full group leaves out take free cells of other groups, the
-  most used first, left to right, where the keys there are as wide (so
-  each column keeps its alignment); what still does not fit is in `?`
-  (founder, 2026-11-02, NEX-278).
+  hint grid grouped by purpose (navigate, act, view, go to), then a
+  last column, MORE (founder, 2026-11-03, NEX-293). Each heading names
+  only its own keys. A key its group has no room for goes to MORE, the
+  most used first; what still does not fit is in `?`. The headings are
+  faint, MORE too. MORE shows only when it holds keys; a blank cell
+  (below) counts, so the heading does not blink as the cursor moves.
+  The view's own keys come first; `esc back`, `q quit` (at the list)
+  and `? all keys` always show, on the bottom rows of their column's
+  last sub-column, so they are in one place at every width.
+  ```
+  NAVIGATE              ACT             VIEW             GO TO           MORE
+  j/k scroll            v approve       r      sync      : command       L landed
+                        c comment       t      outline   d diff          C checks
+                        o browser       b      fold      A activity      T x-ray
+  esc back                              ctrl-e header    ? all keys
+  ```
+  The columns have fixed widths for each terminal width, so a heading
+  never moves while the terminal keeps its size. At 120 columns
+  NAVIGATE is 22 cells (it holds the mode keys and long keys such as
+  `tab/1-9`), the others 16 or 17; a wider terminal shares its extra
+  cells equally. A column of 32 cells or more holds two sub-columns of
+  keys (8 keys), but only when that shows every key one column shows,
+  and more. A label that does not fit takes its short form; a key
+  whose short label does not fit goes to MORE. Every short label fits
+  its group's column at 120 cells (`every_hint_has_a_short_label`).
   A key that cannot act on the row under the cursor but can on other
   rows keeps its cell, blank, in the grid and the footer: moving the
   cursor moves no key. A key that cannot act in the view drops out

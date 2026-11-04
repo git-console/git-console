@@ -54,9 +54,9 @@ const fn typing_key(hint: &'static str, label: &'static str) -> crate::keys::Ent
 const ENTER: crate::keys::Entry = typing_key("enter", "apply");
 const TAB: crate::keys::Entry = typing_key("tab", "complete");
 /// A new filter: Esc clears it.
-const TYPING_NEW: [crate::keys::Entry; 3] = [ENTER, typing_key("esc", "clear"), TAB];
+pub(crate) const TYPING_NEW: [crate::keys::Entry; 3] = [ENTER, typing_key("esc", "clear"), TAB];
 /// A filter being refined: Esc puts it back (NEX-271).
-const TYPING_REFINE: [crate::keys::Entry; 3] = [ENTER, typing_key("esc", "undo"), TAB];
+pub(crate) const TYPING_REFINE: [crate::keys::Entry; 3] = [ENTER, typing_key("esc", "undo"), TAB];
 
 pub struct FilterLine<R: ?Sized> {
     input: LineInput,

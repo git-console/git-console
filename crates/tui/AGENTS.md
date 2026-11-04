@@ -134,7 +134,15 @@ actionable.
   line and a footer of whole hints (`keys::fit`). `App::hints` is the one
   list both draw from: mode keys (view priority 0), others by priority,
   then the pinned `esc back`, `q quit` (at the list only: above it `q`
-  does what Esc does, NEX-278), `? all keys`. A new `Entry` needs
+  does what Esc does, NEX-278), `? all keys`. The grid (NEX-293) puts
+  each key under its own group or under MORE, never under another
+  group; pinned keys always keep the bottom rows of their column's last
+  sub-column. A key's short label must fit its group's column at 120
+  cells (`grid_fits`, checked by `every_hint_has_a_short_label`), or
+  the key drops out of the grid. Column widths come from
+  `GRID_COLUMNS` and the terminal's width only, never from the keys.
+  `header_size::every_key_sits_under_its_group_or_more` checks the
+  headings; add a view there when its keys overflow. A new `Entry` needs
   a group and a short label of at most 14 cells
   (`every_hint_has_a_short_label`). The top line has no keys: where the
   user is, a message, the freshness (`WIDE_HEADER` = 120 still adds the

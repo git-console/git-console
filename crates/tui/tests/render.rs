@@ -9360,8 +9360,9 @@ mod landed_view {
     }
 
     /// NEX-262 part 4: at 120x35 the large header shows landed's own
-    /// keys (`n/N`, the tabs, `/`), not `esc back` and `q quit` (founder,
-    /// 2026-11-01); help always shows.
+    /// keys (`n/N`, the tabs, `/`); help always shows. Since NEX-293
+    /// the tabs are under MORE, and `esc back` shows too
+    /// (`header_size::every_key_sits_under_its_group_or_more`).
     #[test]
     fn the_large_header_shows_landeds_own_keys() {
         let screen = opened(IconSet::Unicode).screen(120, 35);
@@ -9369,7 +9370,6 @@ mod landed_view {
         for key in ["n/N", "tab/1-5", "/ filter", "? all keys"] {
             assert!(grid.contains(key), "{key}:\n{screen}");
         }
-        assert!(!grid.contains("esc back"), "{screen}");
     }
 
     /// NEX-262 part 4: the row under the bar names where the window
@@ -19586,26 +19586,6 @@ fn the_list_takes_its_tones_from_the_terminal() {
     }
 }
 
-/// NEX-278 (M3, founder 2026-11-02): keys a full group leaves out take
-/// free cells of other groups, the most used first, where the keys are
-/// as wide; what still does not fit stays in `?`.
-#[test]
-fn a_full_group_lends_its_keys_to_free_cells() {
-    let h = Harness::new(IconSet::Unicode).with(normal());
-    let screen = h.screen(120, 35);
-    let grid: String = screen.lines().take(8).collect::<Vec<_>>().join("\n");
-    for key in [
-        "C checks",
-        "d diff",
-        "O overlap",
-        "o open in browser",
-        "? all keys",
-    ] {
-        assert!(grid.contains(key), "{key}:\n{grid}");
-    }
-    assert!(!grid.contains("s sort"), "no room left:\n{grid}");
-}
-
 /// NEX-280 (founder, 2026-11-03): a key that cannot act on the row under
 /// the cursor, but can on other rows, keeps its cell, blank. Moving the
 /// cursor between such rows moves no other key, in the grid or in the
@@ -19732,6 +19712,7 @@ fn a_key_no_row_can_use_drops_out() {
 mod header_size {
     use super::*;
     use crossterm::event::KeyModifiers;
+    use ngt_tui::keys::{Entry, Hint};
 
     fn ctrl_e(h: &mut Harness) {
         h.app
@@ -19862,6 +19843,169 @@ mod header_size {
         assert!(!grid(&h.screen(200, 50)));
     }
 
+    /// A key the grid shows: where it is and the heading above it.
+    struct Shown {
+        entry: &'static Entry,
+        hint: Hint,
+        head: &'static str,
+        x: usize,
+        row: usize,
+    }
+
+    /// The keys the grid shows, each with the heading above it: the
+    /// heading that starts last at or before the key.
+    fn under(h: &Harness, screen: &str) -> Vec<Shown> {
+        let lines: Vec<Vec<char>> = screen
+            .lines()
+            .map(|l| l.trim_matches('"').chars().collect())
+            .collect();
+        // `text` at `x` in `line`, as a whole word.
+        let at = |line: &[char], x: usize, text: &str| {
+            let n = text.chars().count();
+            x > 0
+                && line[x - 1] == ' '
+                && line.len() >= x + n
+                && line[x..x + n].iter().copied().eq(text.chars())
+                && line.get(x + n).is_none_or(|c| *c == ' ')
+        };
+        let heads: Vec<(usize, &'static str)> = ["NAVIGATE", "ACT", "VIEW", "GO TO", "MORE"]
+            .into_iter()
+            .filter_map(|name| {
+                (0..lines[2].len())
+                    .find(|&x| at(&lines[2], x, name))
+                    .map(|x| (x, name))
+            })
+            .collect();
+        let mut shown = Vec::new();
+        for (entry, hint) in h.app.hints() {
+            if hint == Hint::Blank {
+                continue;
+            }
+            let found = (0..4).find_map(|row| {
+                let line = &lines[3 + row];
+                (32..line.len())
+                    .find(|&x| {
+                        if !at(line, x, entry.hint) {
+                            return false;
+                        }
+                        let from = x + entry.hint.chars().count();
+                        let to = (from..line.len()).find(|&y| line[y] != ' ').unwrap_or(from);
+                        to > from && [entry.label, entry.short].iter().any(|l| at(line, to, l))
+                    })
+                    .map(|x| (x, row))
+            });
+            if let Some((x, row)) = found {
+                let head = heads
+                    .iter()
+                    .rev()
+                    .find(|(start, _)| *start <= x)
+                    .map_or("", |(_, name)| name);
+                shown.push(Shown {
+                    entry,
+                    hint,
+                    head,
+                    x,
+                    row,
+                });
+            }
+        }
+        shown
+    }
+
+    /// NEX-293 (founder, 2026-11-03): each key in the grid sits under
+    /// its own group's heading or under MORE: no heading names a key of
+    /// another group. Back, quit, help and a mode key always show, from
+    /// 120 columns on; MORE shows only when it holds keys. Back, quit and
+    /// help end their column at every width: the bottom rows of its last
+    /// sub-column (review of #393).
+    #[test]
+    fn every_key_sits_under_its_group_or_more() {
+        let filtered = |mut h: Harness, line: &str| {
+            h.press(KeyCode::Char('/'));
+            h.app.handle_paste(line);
+            h.press(KeyCode::Enter);
+            h
+        };
+        let mut typing = Harness::new(IconSet::Unicode).with(normal());
+        typing.press(KeyCode::Char('/'));
+        type_text(&mut typing, "api");
+        let views = [
+            ("list", Harness::new(IconSet::Unicode).with(normal())),
+            (
+                "list filtered",
+                filtered(Harness::new(IconSet::Unicode).with(normal()), "api"),
+            ),
+            ("list typing", typing),
+            ("pr view", opened_with(with_detail(MIN))),
+            ("landed", landed_view::opened(IconSet::Unicode)),
+            (
+                "landed filtered",
+                filtered(landed_view::opened(IconSet::Unicode), "ci:fail"),
+            ),
+            ("diff", diff_view::diff_open(IconSet::Unicode)),
+            ("checks", ci_view::shown(IconSet::Unicode)),
+            ("activity", activity_view::opened(IconSet::Unicode)),
+            ("x-ray", xray_view::tree(IconSet::Unicode)),
+            ("next", next_view::with_queue(IconSet::Unicode)),
+        ];
+        for (name, h) in &views {
+            for (w, rows) in [(120, 35), (160, 40), (200, 50)] {
+                let screen = h.screen(w, rows);
+                let shown = under(h, &screen);
+                assert!(!shown.is_empty(), "{name} at {w}:\n{screen}");
+                for s in &shown {
+                    assert!(
+                        s.head == s.entry.group.name() || s.head == "MORE",
+                        "{name} at {w}: `{} {}` under {}:\n{screen}",
+                        s.entry.hint,
+                        s.entry.label,
+                        s.head
+                    );
+                }
+                for (e, hint) in h.app.hints() {
+                    if matches!(hint, Hint::Pinned | Hint::Mode) {
+                        assert!(
+                            shown.iter().any(|s| s.entry.hint == e.hint),
+                            "{name} at {w}: no `{} {}`:\n{screen}",
+                            e.hint,
+                            e.label
+                        );
+                    }
+                }
+                // Back, quit and help: the bottom rows of their column's
+                // last sub-column.
+                for pin in shown.iter().filter(|s| s.hint == Hint::Pinned) {
+                    let same: Vec<&Shown> = shown.iter().filter(|s| s.head == pin.head).collect();
+                    let pins = same.iter().filter(|s| s.hint == Hint::Pinned).count();
+                    assert!(
+                        pin.row + pins >= 4 && same.iter().all(|s| s.x <= pin.x),
+                        "{name} at {w}: `{}` does not end {}:\n{screen}",
+                        pin.entry.hint,
+                        pin.head
+                    );
+                }
+                let back = if h.app.depth() == 1 { "quit" } else { "back" };
+                assert!(
+                    shown
+                        .iter()
+                        .any(|s| s.entry.label == back && s.hint == Hint::Pinned)
+                        || name.ends_with("filtered")
+                        || name.ends_with("typing"),
+                    "{name} at {w}: no {back}:\n{screen}"
+                );
+                // MORE over a key, or over a blank cell that keeps a
+                // key's place (NEX-280).
+                let more = screen.lines().nth(2).unwrap().contains(" MORE");
+                let in_more = shown.iter().any(|s| s.head == "MORE");
+                let blank = h.app.hints().iter().any(|(_, hint)| *hint == Hint::Blank);
+                assert!(
+                    (!in_more || more) && (!more || in_more || blank),
+                    "{name} at {w}:\n{screen}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn list_120x35() {
         let h = Harness::new(IconSet::Unicode).with(normal());
@@ -19884,6 +20028,14 @@ mod header_size {
     fn diff_120x35() {
         let h = diff_view::diff_open(IconSet::Unicode);
         insta::assert_snapshot!(h.screen(120, 35));
+    }
+
+    /// NEX-293: between 120 and about 190 columns each group has one
+    /// column of keys; MORE holds what does not fit.
+    #[test]
+    fn diff_160x40() {
+        let h = diff_view::diff_open(IconSet::Unicode);
+        insta::assert_snapshot!(h.screen(160, 40));
     }
 }
 

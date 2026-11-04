@@ -207,13 +207,31 @@ const GRID_ROWS: usize = 4;
 const LARGE_ROWS: u16 = 4 + GRID_ROWS as u16;
 /// The context block's width in the large header.
 const CONTEXT_W: usize = 30;
-/// A key and its label in the grid need this many cells; a column twice
-/// as wide holds two of them side by side.
-const GRID_SUB: usize = 20;
+/// The grid's columns at 120 cells (NEX-293): NAVIGATE, ACT, VIEW, GO
+/// TO, then MORE for keys their own group has no room for. They fill
+/// what the context block leaves (120 - 2 - `CONTEXT_W`). NAVIGATE is the
+/// widest: it holds the mode keys (`esc clear filter`) and the long keys
+/// (`tab/1-9`, `enter`). A wider terminal shares its extra cells equally,
+/// so a heading moves only when the terminal's width changes.
+const GRID_COLUMNS: [usize; 5] = [22, 16, 17, 16, 17];
+/// The grid's last column: keys their own group has no room for.
+const MORE: &str = "MORE";
+/// A column at least twice this wide can hold two sub-columns of keys.
+const GRID_SUB: usize = 16;
 
 /// A key in the large header's grid: its entry, how it is offered, and
 /// the label that fits its column (NEX-253).
 type GridKey = (&'static Entry, Hint, &'static str);
+
+/// A sub-column of the grid: its width, its key width, and its rows (an
+/// empty row keeps back, quit and help on the bottom rows).
+type GridSub = (usize, usize, Vec<Option<GridKey>>);
+
+/// A grid cell `sub` cells wide holds a key column `key_w` wide, a space,
+/// `label`, and two cells before the next column (NEX-253).
+fn grid_fits(key_w: usize, label: &str, sub: usize) -> bool {
+    key_w + 1 + label.chars().count() + 2 <= sub
+}
 
 /// A write on its way (NEX-37). One at a time; each step waits for the
 /// one before, so nothing is sent that the user did not confirm.
@@ -3685,13 +3703,13 @@ impl App {
     /// The keys the header offers now (NEX-253), in order: the view's
     /// mode keys (priority 0: clear a filter, leave an input), then the
     /// other keys by priority, then back, quit and help: the footer
-    /// always shows those (NEX-44, NEX-73), help last; the large header's
-    /// grid always shows help, and back and quit where a row is free.
+    /// always shows those (NEX-44, NEX-73), help last; so does the large
+    /// header's grid (NEX-293).
     /// Above the list `q` goes back, so only `esc back` shows (NEX-278).
     /// The bar, a write dialog, the copy menu and the help show their own
     /// keys: then none. While the user types, letter keys go to the input: not
-    /// offered.
-    fn hints(&self) -> Vec<(&'static Entry, Hint)> {
+    /// offered. Public for the grid's tests.
+    pub fn hints(&self) -> Vec<(&'static Entry, Hint)> {
         if self.bar.is_some()
             || self.dialog_open()
             || self.copy.is_some()
@@ -3783,10 +3801,13 @@ impl App {
     }
 
     /// The large header's grid (NEX-253, k9s): a context block, then one
-    /// column per group of keys (navigate, act, view, go to), each with
-    /// up to `GRID_ROWS` keys by priority. The help key always shows.
-    /// A key whose label does not fit its column takes its short label,
-    /// or is left out: never cut.
+    /// column per group of keys (navigate, act, view, go to) and a last
+    /// column, MORE, for the keys their group has no room for (founder,
+    /// 2026-11-03, NEX-293): each heading names only its own keys. A
+    /// column holds up to `GRID_ROWS` keys by priority, or twice that in
+    /// two sub-columns when it is wide enough. Back, quit and help always
+    /// show. A key whose label does not fit takes its short label, or
+    /// goes to MORE, or is left out: never cut. `?` lists every key.
     fn render_grid(
         &self,
         frame: &mut Frame,
@@ -3797,22 +3818,27 @@ impl App {
         let t = &self.theme;
         let width = usize::from(area.width);
         let ctx_w = CONTEXT_W.min(width / 4);
-        let col = width.saturating_sub(2 + ctx_w) / Group::ALL.len();
         let mut context: Vec<Fact> = Vec::new();
         if let Some(account) = &self.account {
             context.push(Fact::new("account", account.clone()));
         }
         context.extend(self.top().facts(ctx));
         context.truncate(GRID_ROWS);
-        // A wide column holds two sub-columns of keys: twice the keys.
-        let subs = if col >= 2 * GRID_SUB { 2 } else { 1 };
-        let sub = col / subs;
-        // The key, a space, the label, and two cells before the next
-        // column.
-        let label = |e: &Entry, key_w: usize| {
+        // Each column's width: its share at 120 cells, and an equal part
+        // of the cells a wider terminal adds.
+        let extra = width
+            .saturating_sub(2 + ctx_w)
+            .saturating_sub(GRID_COLUMNS.iter().sum());
+        let n = GRID_COLUMNS.len();
+        let cols: Vec<usize> = GRID_COLUMNS
+            .iter()
+            .enumerate()
+            .map(|(i, w)| w + extra / n + usize::from(i < extra % n))
+            .collect();
+        let label = |e: &Entry, key_w: usize, sub: usize| {
             [e.label, e.short]
                 .into_iter()
-                .find(|l| l.chars().count() + key_w + 3 <= sub)
+                .find(|l| grid_fits(key_w, l, sub))
         };
         let key_w = |keys: &[usize]| {
             keys.iter()
@@ -3820,77 +3846,109 @@ impl App {
                 .max()
                 .unwrap_or(0)
         };
-        let slots = GRID_ROWS * subs;
-        // Each column: up to `GRID_ROWS` keys per sub-column, as indexes
-        // into `hints`. A group's own keys first, by priority; a key whose
-        // labels do not fit is left out. Only the help key keeps its row
-        // (founder, 2026-11-01): back and quit (last in `hints`) take a
-        // row only when one is free. The small header's footer keeps all.
-        let kept = |e: &Entry, h: Hint| h == Hint::Pinned && e.hint == GLOBAL[HELP].hint;
-        let mut over = Vec::new();
-        let mut placed: Vec<Vec<usize>> = Group::ALL
-            .iter()
-            .map(|g| {
-                let keys: Vec<usize> = (0..hints.len())
-                    .filter(|&i| hints[i].0.group == *g)
-                    .collect();
-                let widest = key_w(&keys);
-                let pinned = keys
-                    .iter()
-                    .filter(|&&i| kept(hints[i].0, hints[i].1))
-                    .count();
-                let mut others = slots.saturating_sub(pinned);
-                let mut shown = Vec::new();
-                for i in keys {
-                    let (e, h) = hints[i];
-                    if label(e, widest).is_none() {
-                        continue;
-                    }
-                    if kept(e, h) {
-                        shown.push(i);
-                    } else if others > 0 {
-                        others -= 1;
-                        shown.push(i);
+        // A sub-column of width `sub` can take key `i`: every key there,
+        // with the new one, keeps a label at their common key width.
+        let fits = |part: &[usize], i: usize, sub: usize| {
+            let w = key_w(part).max(key_w(&[i]));
+            part.iter()
+                .chain([&i])
+                .all(|&k| label(hints[k].0, w, sub).is_some())
+        };
+        // Puts `keys` (indexes into `hints`, by priority) into
+        // sub-columns of the given widths: each key in the first one
+        // with a free row where it fits. Back, quit and help keep the
+        // bottom rows of the last sub-column (they come last in `hints`),
+        // so they sit in one place at every width. Returns the
+        // sub-columns and the keys left over.
+        let place = |subs: &[usize], keys: &[usize]| {
+            let mut parts: Vec<Vec<usize>> = vec![Vec::new(); subs.len()];
+            let pinned = keys.iter().filter(|&&i| hints[i].1 == Hint::Pinned).count();
+            let last = subs.len() - 1;
+            let mut over = Vec::new();
+            for &i in keys {
+                let pin = hints[i].1 == Hint::Pinned;
+                let rows = |n: usize| {
+                    if pin || n != last {
+                        GRID_ROWS
                     } else {
-                        over.push(i);
+                        GRID_ROWS.saturating_sub(pinned)
                     }
+                };
+                let free = |&n: &usize| parts[n].len() < rows(n) && fits(&parts[n], i, subs[n]);
+                let at = if pin {
+                    (0..subs.len()).rev().find(free)
+                } else {
+                    (0..subs.len()).find(free)
+                };
+                match at {
+                    Some(n) => parts[n].push(i),
+                    None => over.push(i),
                 }
-                shown
-            })
-            .collect();
-        // Keys a full group leaves out take free cells of other groups,
-        // the most used first, left to right (founder, 2026-11-02,
-        // NEX-278). A key goes only where its label fits and the keys of
-        // the sub-column it joins are as wide as it: the sub-column keeps
-        // its alignment, and no label there changes.
-        over.sort_unstable();
-        for i in over {
-            if let Some(column) = placed.iter_mut().find(|c| {
-                let part = &c[c.len() / GRID_ROWS * GRID_ROWS..];
-                let w = key_w(part);
-                c.len() < slots
-                    && (part.is_empty() || key_w(&[i]) <= w)
-                    && label(hints[i].0, w.max(key_w(&[i]))).is_some()
-            }) {
-                column.push(i);
             }
+            (parts, over)
+        };
+        // One column, or two sub-columns when the column is wide enough
+        // and they show every key one column shows, and more. A key's
+        // place depends only on `hints`, never on a blank: moving the
+        // cursor moves no key (NEX-280).
+        let arrange = |col: usize, keys: &[usize]| {
+            let one = place(&[col], keys);
+            if col < 2 * GRID_SUB {
+                return (vec![col], one);
+            }
+            let subs = [col / 2, col - col / 2];
+            let two = place(&subs, keys);
+            let shown = |p: &(Vec<Vec<usize>>, Vec<usize>)| p.0.concat();
+            let (a, b) = (shown(&one), shown(&two));
+            if b.len() > a.len() && a.iter().all(|i| b.contains(i)) {
+                (subs.to_vec(), two)
+            } else {
+                (vec![col], one)
+            }
+        };
+        let mut placed = Vec::new();
+        let mut over = Vec::new();
+        for (g, col) in Group::ALL.iter().zip(&cols) {
+            let keys: Vec<usize> = (0..hints.len())
+                .filter(|&i| hints[i].0.group == *g)
+                .collect();
+            let (subs, (parts, left)) = arrange(*col, &keys);
+            over.extend(left);
+            placed.push((subs, parts));
         }
-        // Then the key width of each sub-column, and each key's label.
-        let columns: Vec<Vec<(usize, Vec<GridKey>)>> = placed
+        // MORE takes the keys left over by priority, as `hints` orders
+        // them; what does not fit there is only in `?`.
+        over.sort_unstable();
+        let (subs, (parts, _)) = arrange(cols[n - 1], &over);
+        let more = parts.iter().any(|p| !p.is_empty());
+        placed.push((subs, parts));
+        // Then the key width of each sub-column, and each key's label, one
+        // per row: back, quit and help on the bottom rows.
+        let columns: Vec<Vec<GridSub>> = placed
             .iter()
-            .map(|shown| {
-                shown
-                    .chunks(GRID_ROWS)
-                    .map(|part| {
+            .map(|(subs, parts)| {
+                subs.iter()
+                    .zip(parts)
+                    .map(|(&sub, part)| {
                         let key_w = key_w(part);
-                        let keys = part
+                        let keys: Vec<GridKey> = part
                             .iter()
                             .filter_map(|&i| {
                                 let (e, h) = hints[i];
-                                label(e, key_w).map(|l| (e, h, l))
+                                label(e, key_w, sub).map(|l| (e, h, l))
                             })
                             .collect();
-                        (key_w, keys)
+                        let pins = keys.iter().filter(|k| k.1 == Hint::Pinned).count();
+                        let mut rows: Vec<Option<GridKey>> = keys[..keys.len() - pins]
+                            .iter()
+                            .copied()
+                            .map(Some)
+                            .collect();
+                        if pins > 0 {
+                            rows.resize(GRID_ROWS.saturating_sub(pins).max(rows.len()), None);
+                        }
+                        rows.extend(keys[keys.len() - pins..].iter().copied().map(Some));
+                        (sub, key_w, rows)
                     })
                     .collect()
             })
@@ -3902,10 +3960,14 @@ impl App {
             pad(if context.is_empty() { "" } else { "CONTEXT" }, ctx_w),
             t.faint,
         ));
-        // No group names over empty columns (an overlay shows its keys).
+        // No group names over empty columns (an overlay shows its keys);
+        // MORE only over keys.
         if !hints.is_empty() {
-            for g in Group::ALL {
-                heading.push(Span::styled(pad(g.name(), col), t.faint));
+            for (g, col) in Group::ALL.iter().zip(&cols) {
+                heading.push(Span::styled(pad(g.name(), *col), t.faint));
+            }
+            if more {
+                heading.push(Span::styled(MORE, t.faint));
             }
         }
         lines.push(Line::from(heading));
@@ -3924,14 +3986,11 @@ impl App {
                 None => spans.push(Span::raw(pad("", ctx_w))),
             }
             for parts in &columns {
-                for n in 0..subs {
-                    match parts
-                        .get(n)
-                        .and_then(|(w, keys)| keys.get(row).map(|k| (*w, k)))
-                    {
+                for (sub, key_w, keys) in parts {
+                    match keys.get(row).copied().flatten() {
                         // Its cells stay, empty (NEX-280).
-                        Some((_, &(_, Hint::Blank, _))) => spans.push(Span::raw(pad("", sub))),
-                        Some((key_w, &(e, hint, label))) => {
+                        Some((_, Hint::Blank, _)) | None => spans.push(Span::raw(pad("", *sub))),
+                        Some((e, hint, label)) => {
                             spans.push(Span::styled(
                                 pad(e.hint, key_w + 1),
                                 if hint == Hint::Mode { t.accent } else { t.key },
@@ -3941,11 +4000,8 @@ impl App {
                                 t.muted,
                             ));
                         }
-                        None => spans.push(Span::raw(pad("", sub))),
                     }
                 }
-                // The cells a split column leaves.
-                spans.push(Span::raw(pad("", col - sub * subs)));
             }
             lines.push(Line::from(spans));
         }
@@ -4560,15 +4616,30 @@ mod tests {
     /// no longer than its label and fits a narrow grid column.
     #[test]
     fn every_hint_has_a_short_label() {
+        let filter_line = crate::components::filter_line::TYPING_NEW
+            .iter()
+            .chain(&crate::components::filter_line::TYPING_REFINE)
+            .copied();
         let entries = views()
             .into_iter()
             .flat_map(|(_, make)| make().keymap().to_vec())
             .chain(GLOBAL.iter().copied())
-            .chain([keys::COPY]);
+            .chain([keys::COPY])
+            .chain(filter_line);
         for e in entries {
             let (label, short) = (e.label.chars().count(), e.short.chars().count());
             assert!(short > 0 && short <= label, "{}: {:?}", e.hint, e.short);
             assert!(short <= 14, "{}: {:?}", e.hint, e.short);
+            // NEX-293: alone in its group's column at 120 cells, the
+            // key keeps its short label; else it drops out of the grid.
+            let group = keys::Group::ALL.iter().position(|g| *g == e.group);
+            let col = GRID_COLUMNS[group.expect("a group")];
+            assert!(
+                e.priority == HELP_ONLY || grid_fits(e.hint.chars().count(), e.short, col),
+                "{} {:?} does not fit {col} cells",
+                e.hint,
+                e.short
+            );
         }
         // A fact's label fits the context block's label room.
         let theme = Theme::new(IconSet::Unicode, false);

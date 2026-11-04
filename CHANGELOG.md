@@ -475,6 +475,11 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- The large header's key grid has a last column, MORE, for keys their
+  own group has no room for (NEX-293). Each heading now names only its
+  own keys: before, `L landed` and `C checks` could show under
+  NAVIGATE. `esc back` now always shows in the grid, also in landed and
+  the diff below 192 columns.
 - One look in every view, as landed's (NEX-286). Each view's title is
   bold: the PR view, activity, the CI board, checks, the job log,
   overlap, the x-ray, the versions compare, the path view and doctor.
