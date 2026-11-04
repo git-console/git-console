@@ -633,6 +633,10 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   tree (`t`), each file shows `✓` (good) when all its hunks are seen,
   `◒` (notable) when some are, `◦` (accent) when none is (ascii `+`, `~`,
   `o`). A versions diff has no marks.
+- Version-diff rows arrive before syntax colours. A newer version-diff
+  request drops the old colour future; its running worker checks this
+  between syntax lines and stops. Cancelled colour output is not shown.
+  This does not interrupt a syntax parser while it processes one line.
 - The diff's file order (NEX-258, round 2 mockup 5; founder 2026-11-01:
   `O`, since `o` opens the browser and `s` splits): path (GitHub's
   order), largest first (most changed lines), tests last. Generated

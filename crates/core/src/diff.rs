@@ -661,6 +661,16 @@ impl FileText {
     /// Split, clean and colour `text`: never on the UI loop (a file can
     /// have thousands of lines). `colour`: the screen shows syntax colour.
     pub fn new(path: &str, text: &str, colour: bool) -> Self {
+        Self::new_while(path, text, colour, &|| true)
+    }
+
+    /// Stop optional syntax work when the caller no longer needs it.
+    pub(crate) fn new_while(
+        path: &str,
+        text: &str,
+        colour: bool,
+        wanted: &dyn Fn() -> bool,
+    ) -> Self {
         let body = text.strip_suffix('\n').unwrap_or(text);
         let raw: Vec<&str> = if text.is_empty() {
             Vec::new()
@@ -672,7 +682,7 @@ impl FileText {
             .map(|i| crate::text::hidden_chars(raw[i], i == 0))
             .collect();
         let paint = colour
-            .then(|| crate::syntax::colour_text(path, &raw))
+            .then(|| crate::syntax::colour_text_upto_while(path, &raw, raw.len(), wanted))
             .flatten()
             .and_then(|colours| {
                 raw.iter()

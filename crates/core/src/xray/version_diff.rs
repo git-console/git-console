@@ -758,26 +758,57 @@ impl ColourJob {
     /// Colour the hunk lines and the newer text, and paint them onto the
     /// rows. Slow (syntect): never on the UI loop.
     pub fn run(self) -> Colours {
+        self.run_while(&|| true)
+    }
+
+    /// Run off the async loop. Dropping this future stops syntax work
+    /// between lines; a blocking task cannot otherwise be aborted.
+    pub(crate) async fn run_async(self) -> Result<Colours> {
+        colour_in_background(move |wanted| self.run_while(wanted)).await
+    }
+
+    /// Colour while `wanted` is true. Once false, it must stay false.
+    /// Cancelled output is incomplete and must not be displayed.
+    pub fn run_while(self, wanted: &dyn Fn() -> bool) -> Colours {
+        if !wanted() {
+            return Colours {
+                painted: None,
+                text: None,
+            };
+        }
         let (patch, new) = match self.what {
             Colour::Hunks { patch, new } => (patch, new),
             Colour::Changes { texts, from } => {
                 return Colours {
-                    painted: paint_changes(&self.rows, &self.path, &texts, &from),
+                    painted: paint_changes(&self.rows, &self.path, &texts, &from, wanted),
                     text: None,
                 };
             }
         };
         let hunks = crate::diff::parse_patch(&patch).unwrap_or_default();
-        let painted = crate::syntax::colour_file(&self.path, &hunks, new.as_deref())
+        let painted = crate::syntax::colour_file_while(&self.path, &hunks, new.as_deref(), wanted)
             .ok()
             .flatten()
             .and_then(|colours| paint_rows(&self.rows, &colours));
-        let text = new.as_deref().and_then(|new| {
-            let t = FileText::new(&self.path, new, true);
+        let text = new.as_deref().filter(|_| wanted()).and_then(|new| {
+            let t = FileText::new_while(&self.path, new, true, wanted);
             t.paint.is_some().then(|| std::sync::Arc::new(t))
         });
         Colours { painted, text }
     }
+}
+
+/// The receiver belongs to the awaiting future, not to the worker.
+/// Dropping that future closes it even if the blocking task has started.
+async fn colour_in_background(
+    work: impl FnOnce(&dyn Fn() -> bool) -> Colours + Send + 'static,
+) -> Result<Colours> {
+    let (needed, interest) = tokio::sync::oneshot::channel::<()>();
+    let result = tokio::task::spawn_blocking(move || work(&|| !needed.is_closed()))
+        .await
+        .map_err(|e| Error::stopped("the colour worker", &e));
+    drop(interest);
+    result
 }
 
 /// The colours of a patch of patches (NEX-247): each line row takes the
@@ -790,6 +821,7 @@ fn paint_changes(
     path: &str,
     texts: &[Option<String>; 4],
     from: &[(usize, usize, u32)],
+    wanted: &dyn Fn() -> bool,
 ) -> Option<Vec<(usize, crate::diff::Paint)>> {
     let mut coloured: [Option<Vec<LineColours>>; 4] = Default::default();
     let mut lines_of: [Vec<&str>; 4] = Default::default();
@@ -807,7 +839,9 @@ fn paint_changes(
             .split_inclusive('\n')
             .map(|l| l.strip_suffix('\n').unwrap_or(l))
             .collect();
-        coloured[k] = Some(crate::syntax::colour_text_upto(path, &lines, upto)?);
+        coloured[k] = Some(crate::syntax::colour_text_upto_while(
+            path, &lines, upto, wanted,
+        )?);
         lines_of[k] = lines;
     }
     let mut out = Vec::with_capacity(from.len());
@@ -1250,6 +1284,71 @@ mod tests {
             1,
             deadline,
         )
+    }
+
+    /// A dropped session future closes the worker's interest signal,
+    /// including after that worker has started. No wall-clock race.
+    #[tokio::test]
+    async fn dropping_the_colour_future_stops_running_work() {
+        let (started, running) = tokio::sync::oneshot::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let (stopped, result) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(colour_in_background(move |wanted| {
+            assert!(wanted());
+            started.send(()).unwrap();
+            wait.recv_timeout(Duration::from_secs(10)).unwrap();
+            stopped.send(!wanted()).unwrap();
+            Colours {
+                painted: None,
+                text: None,
+            }
+        }));
+        running.await.unwrap();
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        release.send(()).unwrap();
+        assert!(
+            result.await.unwrap(),
+            "the running worker sees cancellation"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_awaited_colour_job_keeps_its_interest() {
+        let result = colour_in_background(|wanted| {
+            assert!(wanted());
+            Colours {
+                painted: Some(Vec::new()),
+                text: None,
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(result.painted, Some(Vec::new()));
+    }
+
+    #[test]
+    fn cancelled_version_colour_does_not_start_the_next_side_or_whole_text() {
+        let old = "fn item() {}\n".repeat(100);
+        let new = format!("{old}fn end() {{}}\n");
+        let job = built(
+            &compared(How::Rewritten),
+            &text(&old),
+            &text(&new),
+            None,
+            Duration::from_secs(3),
+        )
+        .1
+        .unwrap();
+        let complete = job.clone().run();
+        assert!(complete.painted.is_some() && complete.text.is_some());
+        let calls = std::cell::Cell::new(0);
+        let cancelled = job.run_while(&|| {
+            calls.set(calls.get() + 1);
+            calls.get() < 10
+        });
+        assert!(cancelled.painted.is_none() && cancelled.text.is_none());
+        assert!(calls.get() <= 12, "no walk over the remaining syntax lines");
     }
 
     fn text(s: &str) -> Text {

@@ -1272,6 +1272,8 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Fixed
+- Replacing a version diff stops its obsolete syntax-colour work between
+  lines. Plain diff rows still arrive before colours.
 - Preview navigation no longer waits for an earlier preview or a routine
   refresh-schedule read. New selections replace pending preview work.
 - Bound MCP to eight active tool calls and reject excess work without a

@@ -4874,9 +4874,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 colour = job.map(|job| {
                     let (id, a, b, path) = (id.clone(), a.clone(), b.clone(), path.clone());
                     Box::pin(async move {
-                        let result = tokio::task::spawn_blocking(move || job.run())
-                            .await
-                            .map_err(|e| Error::stopped("the colour worker", &e));
+                        let result = job.run_async().await;
                         Done::VersionColoured(id, a, b, path, result)
                     }) as Pending<'a, P>
                 });

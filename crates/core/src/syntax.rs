@@ -114,6 +114,19 @@ pub fn colour_file(
     hunks: &[Hunk],
     new: Option<&str>,
 ) -> Result<Option<Vec<LineColours>>, String> {
+    colour_file_while(path, hunks, new, &|| true)
+}
+
+/// As `colour_file`, but stop between lines when the caller has left.
+pub(crate) fn colour_file_while(
+    path: &str,
+    hunks: &[Hunk],
+    new: Option<&str>,
+    wanted: &dyn Fn() -> bool,
+) -> Result<Option<Vec<LineColours>>, String> {
+    if !wanted() {
+        return Ok(None);
+    }
     let sides = sides(hunks, new)?;
     let first = sides.new.first().or(sides.old.first()).copied();
     let Some(syntax) = language(path, first) else {
@@ -124,8 +137,11 @@ pub fn colour_file(
     let reach = |pick: fn(&crate::diff::DiffLine) -> Option<u32>| {
         lines().filter_map(pick).max().map_or(0, |n| n as usize)
     };
-    let old = colour_lines(syntax, &sides.old, reach(|l| l.old));
-    let new = colour_lines(syntax, &sides.new, reach(|l| l.new));
+    let old = colour_lines(syntax, &sides.old, reach(|l| l.old), wanted);
+    if !wanted() {
+        return Ok(None);
+    }
+    let new = colour_lines(syntax, &sides.new, reach(|l| l.new), wanted);
     let at = |side: &[LineColours], n: Option<u32>| {
         n.and_then(|n| side.get((n as usize).checked_sub(1)?).cloned())
             .flatten()
@@ -156,11 +172,24 @@ pub fn colour_text(path: &str, lines: &[&str]) -> Option<Vec<LineColours>> {
 /// patch of patches needs a text only as far as its lines reach). `None`
 /// as for `colour_text`, or when the file has fewer lines.
 pub fn colour_text_upto(path: &str, lines: &[&str], upto: usize) -> Option<Vec<LineColours>> {
+    colour_text_upto_while(path, lines, upto, &|| true)
+}
+
+/// As `colour_text_upto`, with a check before each syntax line.
+pub(crate) fn colour_text_upto_while(
+    path: &str,
+    lines: &[&str],
+    upto: usize,
+    wanted: &dyn Fn() -> bool,
+) -> Option<Vec<LineColours>> {
+    if !wanted() {
+        return None;
+    }
     let syntax = language(path, lines.first().copied())?;
     if upto > lines.len() {
         return None;
     }
-    let colours = colour_lines(syntax, lines, upto);
+    let colours = colour_lines(syntax, lines, upto, wanted);
     (colours.len() == upto && colours.iter().all(Option::is_some)).then_some(colours)
 }
 
@@ -195,11 +224,16 @@ pub fn paint(raw: &str, text: &str, runs: &[Run]) -> Option<Vec<(usize, usize, u
 }
 
 /// The colours of `lines[..upto]`, from the first line on.
-fn colour_lines(syntax: &SyntaxReference, lines: &[&str], upto: usize) -> Vec<LineColours> {
+fn colour_lines(
+    syntax: &SyntaxReference,
+    lines: &[&str],
+    upto: usize,
+    wanted: &dyn Fn() -> bool,
+) -> Vec<LineColours> {
     let mut h = HighlightLines::new(syntax, &THEME);
     let mut out = Vec::with_capacity(upto.min(lines.len()));
     for line in lines.iter().take(upto) {
-        if line.chars().count() > LINE_MAX {
+        if !wanted() || line.chars().count() > LINE_MAX {
             break;
         }
         // The syntaxes expect each line with its end.
@@ -238,11 +272,27 @@ mod tests {
     use super::*;
     use crate::diff::parse_patch;
 
+    #[test]
+    fn cancelled_syntax_stops_between_lines_and_never_returns_partial_colour() {
+        let lines = vec!["fn item() {}"; 100];
+        let syntax = language("a.rs", lines.first().copied()).unwrap();
+        let calls = std::cell::Cell::new(0);
+        let wanted = || {
+            calls.set(calls.get() + 1);
+            calls.get() <= 2
+        };
+        assert_eq!(colour_lines(syntax, &lines, lines.len(), &wanted).len(), 2);
+        assert_eq!(calls.get(), 3, "stop before parsing the third line");
+        calls.set(0);
+        assert!(colour_text_upto_while("a.rs", &lines, lines.len(), &wanted).is_none());
+        assert_eq!(calls.get(), 3);
+    }
+
     /// The colours of `lines` coloured alone, as a hunk-only highlighter
     /// would.
     fn alone(path: &str, lines: &[&str]) -> Vec<LineColours> {
         let syntax = language(path, None).unwrap();
-        colour_lines(syntax, lines, lines.len())
+        colour_lines(syntax, lines, lines.len(), &|| true)
     }
 
     /// NEX-72, done-when: a hunk that starts inside a block comment, or

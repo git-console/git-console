@@ -14,6 +14,8 @@ The doctor correction landed in PR #390. MCP admission and read
 cancellation landed in PR #394; see [report 43](43-mcp-work-limits.md).
 The preview and routine schedule waits are addressed in
 [report 44](44-preview-dispatch.md), with a held-reader regression.
+Version-diff syntax cancellation is measured and addressed in
+[report 45](45-colour-cancellation.md).
 The measurements and findings below describe the original review state.
 
 ## Assessment

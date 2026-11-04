@@ -6,6 +6,9 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- Version-diff colour work must use `ColourJob::run_async`: dropping a
+  `spawn_blocking` handle alone does not stop its syntax loop. Keep the
+  interest receiver in the awaiting future, outside the blocking closure.
 - A pending preview alone does not free session dispatch: the routine
   `due_ms` read uses the same cache reader. Keep both reads pending,
   replace schedule reads when local state changes, and keep an earlier
