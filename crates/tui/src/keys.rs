@@ -178,6 +178,29 @@ pub const COPY: Entry = Entry {
     short: "copy",
 };
 
+/// `d`: the diff of the chosen row's PR (NEX-158 in the list). Every
+/// view whose rows hold a PR takes it, through `Action::Diff`, or
+/// `Action::Find` with `Goal::Diff` when the row names the PR only by
+/// number (NEX-289).
+pub const DIFF: Entry = Entry {
+    keys: &[Key::char('d')],
+    hint: "d",
+    label: "diff",
+    priority: 4,
+    group: Group::GoTo,
+    short: "diff",
+};
+
+/// `C`: the checks of the chosen row's PR, as `DIFF` (NEX-289).
+pub const CHECKS: Entry = Entry {
+    keys: &[Key::char('C')],
+    hint: "C",
+    label: "checks",
+    priority: 4,
+    group: Group::GoTo,
+    short: "checks",
+};
+
 /// The `o` entry that `COPY` at `i` stands for; `None` for other entries.
 fn copies(entries: &[Entry], i: usize) -> Option<Option<usize>> {
     (entries[i].hint == COPY.hint).then(|| find(entries, &KeyEvent::from(KeyCode::Char('o'))))

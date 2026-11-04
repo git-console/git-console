@@ -27,7 +27,7 @@ use super::status::{
 };
 use super::text::{clean, fit, width, wrap_indented};
 use super::{Component, Ctx, Fact};
-use crate::action::Action;
+use crate::action::{Action, Goal};
 use crate::event::AppEvent;
 use crate::format::{age, ago, duration};
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
@@ -156,6 +156,9 @@ const KEYS: &[Entry] = &[
         group: Group::Navigate,
         short: "tabs",
     },
+    // NEX-289: the landing's PR's diff and checks, as in the list.
+    crate::keys::DIFF,
+    crate::keys::CHECKS,
 ];
 
 /// A landing's change, and when its tint started (NEX-255).
@@ -199,6 +202,8 @@ const FACETS: usize = 8;
 const OLDER: usize = 9;
 const NEXT_RED: usize = 11;
 const TAB: usize = 12;
+const DIFF: usize = 13;
+const CHECKS: usize = 14;
 
 /// From this width on, rows show the commit's short ID (NEX-262).
 const OID_FROM: usize = 160;
@@ -1503,6 +1508,47 @@ pub(crate) fn view_key(filter: &Filter) -> String {
     format!("landed {filter:?}")
 }
 
+impl LandedView {
+    /// Open the chosen landing's PR, its diff or its checks (Enter, `d`,
+    /// `C`); the PR is found by number. A commit with no known PR says
+    /// why it opens nothing.
+    fn find(&mut self, goal: Goal) -> Action {
+        let Some(row) = self.chosen() else {
+            return Action::Consumed;
+        };
+        match row.pr {
+            PrLink::Pr(number) => {
+                let target = PrTarget::Ref {
+                    host: None,
+                    full_name: row.repo.clone(),
+                    number,
+                };
+                self.finding = Some(target.clone());
+                self.note = Some(Message::info(opening(goal, number)));
+                return Action::Find(target, goal);
+            }
+            PrLink::None => {
+                self.note = Some(Message::info(
+                    "no PR: this commit was pushed to the branch directly",
+                ));
+            }
+            PrLink::Unknown => {
+                self.note = Some(Message::info("this commit's PR is not known"));
+            }
+        }
+        Action::Consumed
+    }
+}
+
+/// What a row says while the PR `goal` opens is found (NEX-289).
+pub(super) fn opening(goal: Goal, number: u64) -> String {
+    match goal {
+        Goal::Pr => format!("opening #{number}"),
+        Goal::Diff => format!("opening the diff of #{number}"),
+        Goal::Checks => format!("opening the checks of #{number}"),
+    }
+}
+
 impl Component for LandedView {
     fn name(&self) -> &'static str {
         "Landed"
@@ -1545,8 +1591,11 @@ impl Component for LandedView {
             NEXT_RED | TAB => self.feed.is_some(),
             // While the `/` input has the keys, Enter applies the filter
             // (NEX-231): the header must not offer "open PR". Nor on a
-            // commit with no PR, or whose PR is not known (NEX-280).
-            OPEN => !self.typing() && self.chosen().is_some_and(|r| matches!(r.pr, PrLink::Pr(_))),
+            // commit with no PR, or whose PR is not known (NEX-280); nor
+            // `d` and `C` (NEX-289).
+            OPEN | DIFF | CHECKS => {
+                !self.typing() && self.chosen().is_some_and(|r| matches!(r.pr, PrLink::Pr(_)))
+            }
             CLEAR => self.query.is_some(),
             OLDER => self.feed.as_ref().is_some_and(|f| {
                 if f.filter == self.filter {
@@ -1559,13 +1608,14 @@ impl Component for LandedView {
         }
     }
 
-    /// Enter on a commit without a known PR says why it opens none.
+    /// Enter, `d` and `C` on a commit without a known PR say why they
+    /// open nothing.
     fn answers(&self, index: usize) -> bool {
-        index == OPEN && !self.typing() && self.chosen().is_some()
+        matches!(index, OPEN | DIFF | CHECKS) && !self.typing() && self.chosen().is_some()
     }
 
-    /// Enter keeps its cell on such a commit while another row shown
-    /// has a PR; with none (the Direct tab), it drops out.
+    /// They keep their cells on such a commit while another row shown
+    /// has a PR; with none (the Direct tab), they drop out.
     fn reserved(&self, index: usize) -> bool {
         self.answers(index) && self.any_pr
     }
@@ -1706,31 +1756,9 @@ impl Component for LandedView {
             (PAGE, _) => self.select(self.sel + page, true),
             (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.select(0, true),
             (ENDS, _) => self.select(usize::MAX, false),
-            (OPEN, _) => {
-                let Some(row) = self.chosen() else {
-                    return Action::Consumed;
-                };
-                match row.pr {
-                    PrLink::Pr(number) => {
-                        let target = PrTarget::Ref {
-                            host: None,
-                            full_name: row.repo.clone(),
-                            number,
-                        };
-                        self.finding = Some(target.clone());
-                        self.note = Some(Message::info(format!("opening #{number}")));
-                        return Action::Find(target);
-                    }
-                    PrLink::None => {
-                        self.note = Some(Message::info(
-                            "no PR: this commit was pushed to the branch directly",
-                        ));
-                    }
-                    PrLink::Unknown => {
-                        self.note = Some(Message::info("this commit's PR is not known"));
-                    }
-                }
-            }
+            (OPEN, _) => return self.find(Goal::Pr),
+            (DIFF, _) => return self.find(Goal::Diff),
+            (CHECKS, _) => return self.find(Goal::Checks),
             // New data comes back through `on_events_changed`.
             (SYNC, _) => return Action::Send(Command::SyncEvents),
             // The PR, or the commit when it has none (NEX-70).

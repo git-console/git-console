@@ -19640,18 +19640,46 @@ fn a_key_the_row_cannot_use_keeps_its_cell_blank() {
             assert!(!without.iter().any(|l| l.contains(g)), "{g}:\n{both}");
         }
     };
-    for (w, rows) in [(200, 50), (80, 24)] {
+    // 200x30: the small header with a wide footer (review of #392).
+    for (w, rows) in [(200, 50), (200, 30), (80, 24)] {
+        // `d` and `C` (NEX-289) have no room in the 80x24 footer.
+        let large = |keys: &'static [&'static str]| if w >= 200 { keys } else { &[] };
         // Landed: the first commit has a PR, the third is a direct push.
         let mut h = landed_view::opened(IconSet::Unicode);
         let with = keys(&h, w, rows);
         h.press(KeyCode::Char('j'));
         h.press(KeyCode::Char('j'));
-        blanked(&with, &keys(&h, w, rows), &["open PR"]);
+        let go = [&["open PR"][..], large(&["d diff", "C checks"])].concat();
+        blanked(&with, &keys(&h, w, rows), &go);
         // Activity: the first event's PR is not known, the second's is.
         let mut h = activity_view::opened(IconSet::Unicode);
         let without = keys(&h, w, rows);
         h.press(KeyCode::Char('j'));
-        blanked(&keys(&h, w, rows), &without, &["open PR"]);
+        blanked(&keys(&h, w, rows), &without, &go);
+        // The CI board: a PR, then a red branch (NEX-289).
+        let mut h = ci_board::shown(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        let with = keys(&h, w, rows);
+        for _ in 0..4 {
+            h.press(KeyCode::Char('j'));
+        }
+        // `p`'s label is short in the footer: its blank cell is checked
+        // by the place of the keys after it.
+        blanked(&with, &keys(&h, w, rows), large(&["d diff"]));
+        // Search: a PR hit, then a landed commit.
+        let mut h = search_view::shown(IconSet::Unicode);
+        h.press(KeyCode::Esc);
+        let with = keys(&h, w, rows);
+        for _ in 0..4 {
+            h.press(KeyCode::Char('j'));
+        }
+        blanked(&with, &keys(&h, w, rows), large(&["d diff", "C checks"]));
+        // The path view: a section's heading, then an open PR.
+        let mut h = xray_path_view::shown(IconSet::Unicode);
+        let _ = h.screen(w, rows);
+        let without = keys(&h, w, rows);
+        h.press(KeyCode::Char('j'));
+        blanked(&keys(&h, w, rows), &without, large(&["d diff", "C checks"]));
         // Checks: `test (linux)` failed; a commit status has no log and
         // no run.
         let mut h = ci_view::shown(IconSet::Unicode);
@@ -22044,5 +22072,202 @@ mod theme_picker {
         only_colours_of(&h, 140, 35, ThemeName::Primer);
         h.app.set_look(ThemeName::Kanagawa);
         only_colours_of(&h, 140, 35, ThemeName::Kanagawa);
+    }
+}
+
+/// NEX-289: `d` and `C` on every PR row open the diff and the checks of
+/// the row's PR in one step, through the list's own path
+/// (`Action::Diff`, `Action::Ci`). Esc comes back to the same row.
+mod go_to_keys {
+    use super::*;
+    use ngt_core::grammar::PrTarget;
+
+    /// How a view reaches its row's PR.
+    enum Via {
+        /// The row holds the PR: Enter opens it, so it names the PR.
+        Row,
+        /// The row names the PR by number: the view finds it first.
+        Find(PrTarget),
+    }
+
+    /// `d`, Esc, `C`, Esc, `d`, Esc on the chosen row (never the first
+    /// row, so a cursor that went back to the top fails): each key opens
+    /// its view of the row's PR on top, and Esc comes back to the view.
+    /// The keys after an Esc open the same PR: the row stayed.
+    fn opens_the_rows_pr(h: &mut Harness, via: Via) {
+        let (depth, name) = (h.app.depth(), h.app.view_name());
+        let _ = h.screen(200, 50);
+        let found = queue()[3].clone();
+        let id = match &via {
+            Via::Row => {
+                let _ = commands_of(h);
+                h.press(KeyCode::Enter);
+                let id = h.opened_id().expect("Enter opens the row's PR");
+                h.press(KeyCode::Esc);
+                id
+            }
+            Via::Find(_) => found.id.clone(),
+        };
+        assert_eq!((h.app.depth(), h.app.view_name()), (depth, name));
+        for (key, view, asked) in [
+            ('d', "Diff", Command::OpenDiff(id.clone())),
+            ('C', "CI", Command::Open(id.clone())),
+            ('d', "Diff", Command::OpenDiff(id.clone())),
+        ] {
+            let _ = commands_of(h);
+            h.press(KeyCode::Char(key));
+            if let Via::Find(target) = &via {
+                let cmds = commands_of(h);
+                assert!(
+                    cmds.contains(&Command::Find(target.clone())),
+                    "{key}: {cmds:?}"
+                );
+                assert_eq!(h.app.depth(), depth, "{key}: waits for the PR");
+                h.app.update(&Update::Found {
+                    target: target.clone(),
+                    pr: Box::new(found.clone()),
+                });
+            }
+            assert_eq!(h.app.view_name(), view, "{key}");
+            assert_eq!(h.app.depth(), depth + 1, "{key}: on top of {name}");
+            let cmds = commands_of(h);
+            assert!(cmds.contains(&asked), "{key}: {cmds:?}");
+            h.press(KeyCode::Esc);
+            assert_eq!((h.app.depth(), h.app.view_name()), (depth, name), "{key}");
+        }
+    }
+
+    fn target(repo: &str, number: u64) -> PrTarget {
+        PrTarget::Ref {
+            host: None,
+            full_name: repo.into(),
+            number,
+        }
+    }
+
+    #[test]
+    fn next() {
+        let mut h = next_view::with_queue(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        assert!(offers(&mut h, "d", "diff"));
+        assert!(offers(&mut h, "C", "checks"));
+        opens_the_rows_pr(&mut h, Via::Row);
+    }
+
+    /// A landing's PR is found by number. A commit without a known PR
+    /// offers neither key; pressed anyway, each says why.
+    #[test]
+    fn landed() {
+        let mut h = landed_view::opened(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        opens_the_rows_pr(&mut h, Via::Find(target("org/api-gateway", 4812)));
+        h.press(KeyCode::Char('C'));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("opening the checks of #4812"), "{screen}");
+        // The direct push.
+        h.press(KeyCode::Char('j'));
+        assert!(!offers(&mut h, "d", "diff"));
+        assert!(!offers(&mut h, "C", "checks"));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('d'));
+        let top = h.screen(200, 50);
+        assert!(
+            top.contains("no PR: this commit was pushed to the branch directly"),
+            "{top}"
+        );
+        assert!(commands_of(&mut h).is_empty());
+    }
+
+    /// An event's PR is found by number; one whose PR is not known
+    /// offers neither key.
+    #[test]
+    fn activity() {
+        let mut h = activity_view::opened(IconSet::Unicode);
+        assert!(!offers(&mut h, "d", "diff"));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('C'));
+        assert!(commands_of(&mut h).is_empty());
+        assert!(h.screen(200, 50).contains("this event's PR is not known"));
+        h.press(KeyCode::Char('j'));
+        assert!(offers(&mut h, "d", "diff"));
+        opens_the_rows_pr(&mut h, Via::Find(target("cli/cli", 14437)));
+    }
+
+    /// `d` on a PR's row; a red branch has no PR. `C` stays Enter's
+    /// other key there: it opens a branch's red commit too.
+    #[test]
+    fn ci_board() {
+        let mut h = ci_board::shown(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        assert!(offers(&mut h, "d", "diff"));
+        opens_the_rows_pr(&mut h, Via::Row);
+        for _ in 0..4 {
+            h.press(KeyCode::Char('j'));
+        }
+        assert!(!offers(&mut h, "d", "diff"));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('d'));
+        assert_eq!(h.app.view_name(), "CI board");
+        assert!(commands_of(&mut h).is_empty());
+    }
+
+    /// A PR hit; a landed commit hit opens its PR through `:landed`.
+    #[test]
+    fn search() {
+        let mut h = search_view::shown(IconSet::Unicode);
+        // Out of the input: there `d` is a letter of the query.
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('j'));
+        assert!(offers(&mut h, "d", "diff"));
+        opens_the_rows_pr(&mut h, Via::Row);
+        // Past the PR hits, to the first landed commit.
+        for _ in 0..3 {
+            h.press(KeyCode::Char('j'));
+        }
+        assert!(!offers(&mut h, "d", "diff"));
+        assert!(!offers(&mut h, "C", "checks"));
+    }
+
+    #[test]
+    fn overlap() {
+        let mut h = change_areas::shown(IconSet::Unicode);
+        let _ = h.screen(80, 24);
+        h.press(KeyCode::Char('j'));
+        assert!(offers(&mut h, "C", "checks"));
+        opens_the_rows_pr(&mut h, Via::Row);
+    }
+
+    /// An open PR from its row, a merged one found by number; a section
+    /// heading offers neither key.
+    #[test]
+    fn path() {
+        let mut h = xray_path_view::shown(IconSet::Unicode);
+        let _ = h.screen(120, 40);
+        assert!(!offers(&mut h, "d", "diff"));
+        h.press(KeyCode::Char('j'));
+        assert!(offers(&mut h, "d", "diff"));
+        opens_the_rows_pr(&mut h, Via::Row);
+        h.press(KeyCode::Char('}'));
+        h.press(KeyCode::Char('j'));
+        opens_the_rows_pr(&mut h, Via::Find(target("org/api-gateway", 31)));
+        // Review of #392: the find says what it does, and a failed find
+        // says why.
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('d'));
+        let top = |h: &Harness| {
+            h.screen(200, 50)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert!(top(&h).contains("opening the diff of #31"), "{}", top(&h));
+        h.app.update(&Update::FindFailed {
+            target: target("org/api-gateway", 31),
+            code: "not_found",
+            message: "org/api-gateway#31 was not found".into(),
+        });
+        assert!(top(&h).contains("#31 was not found"), "{}", top(&h));
+        assert_eq!(h.app.view_name(), "path");
     }
 }

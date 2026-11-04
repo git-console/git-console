@@ -25,7 +25,7 @@ use super::status::{
 };
 use super::text::{clean, fit, right, width, wrap_indented};
 use super::{Component, Ctx, Fact};
-use crate::action::Action;
+use crate::action::{Action, Goal};
 use crate::event::AppEvent;
 use crate::format::ago;
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
@@ -128,6 +128,9 @@ const KEYS: &[Entry] = &[
         short: "older",
     },
     crate::keys::COPY,
+    // NEX-289: the event's PR's diff and checks, as in the list.
+    crate::keys::DIFF,
+    crate::keys::CHECKS,
 ];
 
 const MOVE: usize = 0;
@@ -140,6 +143,8 @@ const FILTER: usize = 6;
 const CLEAR: usize = 7;
 const FACETS: usize = 8;
 const OLDER: usize = 9;
+const DIFF: usize = 11;
+const CHECKS: usize = 12;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Row {
@@ -906,6 +911,29 @@ pub(crate) fn view_key(filter: &Filter) -> String {
     format!("activity {filter:?}")
 }
 
+impl ActivityView {
+    /// Open the chosen event's PR, its diff or its checks (Enter, `d`,
+    /// `C`); the PR is found by number.
+    fn find(&mut self, goal: Goal) -> Action {
+        let Some(row) = self.chosen() else {
+            return Action::Consumed;
+        };
+        // `None`: the PR is not known, not "no PR" (NEX-162).
+        let Some(number) = row.pr else {
+            self.note = Some(Message::info("this event's PR is not known"));
+            return Action::Consumed;
+        };
+        let target = PrTarget::Ref {
+            host: None,
+            full_name: row.repo.clone(),
+            number,
+        };
+        self.finding = Some(target.clone());
+        self.note = Some(Message::info(super::landed::opening(goal, number)));
+        Action::Find(target, goal)
+    }
+}
+
 /// The feed's window in words: `last 24 hours`; `looked` for "since I
 /// last looked".
 fn window(since: &Since, looked: &str) -> String {
@@ -939,8 +967,9 @@ impl Component for ActivityView {
         match index {
             // While the `/` input has the keys, Enter applies the filter:
             // the header must not offer "open PR" (NEX-231).
-            // Nor on an event whose PR is not known (NEX-280).
-            OPEN => self.chosen().is_some_and(|r| r.pr.is_some()) && !self.typing(),
+            // Nor on an event whose PR is not known (NEX-280); nor `d`
+            // and `C` (NEX-289).
+            OPEN | DIFF | CHECKS => self.chosen().is_some_and(|r| r.pr.is_some()) && !self.typing(),
             // No row: nothing to move to (NEX-280).
             MOVE | PAGE | ENDS => self.chosen().is_some(),
             // An event with nothing to open on GitHub (NEX-280).
@@ -957,10 +986,10 @@ impl Component for ActivityView {
         }
     }
 
-    /// Enter on an event whose PR is not known, and `o` on one with
-    /// nothing to open, say why.
+    /// Enter, `d` and `C` on an event whose PR is not known, and `o` on
+    /// one with nothing to open, say why.
     fn answers(&self, index: usize) -> bool {
-        matches!(index, OPEN | BROWSE) && !self.typing() && self.chosen().is_some()
+        matches!(index, OPEN | DIFF | CHECKS | BROWSE) && !self.typing() && self.chosen().is_some()
     }
 
     /// They keep their cells there while another event shown has a PR
@@ -968,7 +997,7 @@ impl Component for ActivityView {
     fn reserved(&self, index: usize) -> bool {
         self.answers(index)
             && match index {
-                OPEN => self.any_pr,
+                OPEN | DIFF | CHECKS => self.any_pr,
                 _ => self.any_page,
             }
     }
@@ -1117,24 +1146,9 @@ impl Component for ActivityView {
             (PAGE, _) => self.select(self.sel + page, true),
             (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.select(0, true),
             (ENDS, _) => self.select(usize::MAX, false),
-            (OPEN, _) => {
-                let Some(row) = self.chosen() else {
-                    return Action::Consumed;
-                };
-                // `None`: the PR is not known, not "no PR" (NEX-162).
-                let Some(number) = row.pr else {
-                    self.note = Some(Message::info("this event's PR is not known"));
-                    return Action::Consumed;
-                };
-                let target = PrTarget::Ref {
-                    host: None,
-                    full_name: row.repo.clone(),
-                    number,
-                };
-                self.finding = Some(target.clone());
-                self.note = Some(Message::info(format!("opening #{number}")));
-                return Action::Find(target);
-            }
+            (OPEN, _) => return self.find(Goal::Pr),
+            (DIFF, _) => return self.find(Goal::Diff),
+            (CHECKS, _) => return self.find(Goal::Checks),
             // New events come back through `on_events_changed`.
             (SYNC, _) => return Action::Send(Command::SyncEvents),
             (BROWSE, _) => match self.chosen().map(Self::page_of) {

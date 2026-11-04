@@ -138,22 +138,8 @@ const KEYS: &[Entry] = &[
         group: Group::Act,
         short: "browser",
     },
-    Entry {
-        keys: &[Key::char('C')],
-        hint: "C",
-        label: "checks",
-        priority: 4,
-        group: Group::GoTo,
-        short: "checks",
-    },
-    Entry {
-        keys: &[Key::char('d')],
-        hint: "d",
-        label: "diff",
-        priority: 4,
-        group: Group::GoTo,
-        short: "diff",
-    },
+    crate::keys::CHECKS,
+    crate::keys::DIFF,
     // Shift opens a view (NEX-158): the open PRs that change the same
     // files (NEX-173).
     Entry {

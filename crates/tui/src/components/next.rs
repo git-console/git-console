@@ -162,6 +162,9 @@ const KEYS: &[Entry] = &[
         group: Group::Act,
         short: "since looked",
     },
+    // NEX-289: the row's diff and checks in one step, as in the list.
+    crate::keys::DIFF,
+    crate::keys::CHECKS,
 ];
 
 const MOVE: usize = 0;
@@ -177,6 +180,8 @@ const FILTER: usize = 9;
 const CLEAR: usize = 10;
 const FACETS: usize = 11;
 const LOOKED: usize = 13;
+const DIFF: usize = 14;
+const CHECKS: usize = 15;
 
 /// Older than two missed alert rounds, `:next`'s data is stale.
 const STALE_AFTER_MS: i64 = 2 * ngt_core::alert::EVERY.as_millis() as i64;
@@ -549,11 +554,14 @@ impl NextView {
                     i,
                 );
                 if key.code == KeyCode::Enter {
-                    return Action::Find(ngt_core::grammar::PrTarget::Ref {
-                        host: None,
-                        full_name: pr.repo.clone(),
-                        number: pr.number,
-                    });
+                    return Action::Find(
+                        ngt_core::grammar::PrTarget::Ref {
+                            host: None,
+                            full_name: pr.repo.clone(),
+                            number: pr.number,
+                        },
+                        crate::action::Goal::Pr,
+                    );
                 }
             }
             _ => {}
@@ -1495,6 +1503,16 @@ impl Component for NextView {
                 return self
                     .chosen()
                     .map_or(Action::Consumed, |r| Action::Open(Box::new(r.pr.clone())));
+            }
+            (DIFF, _) => {
+                return self
+                    .chosen()
+                    .map_or(Action::Consumed, |r| Action::Diff(Box::new(r.pr.clone())));
+            }
+            (CHECKS, _) => {
+                return self
+                    .chosen()
+                    .map_or(Action::Consumed, |r| Action::Ci(Box::new(r.pr.clone())));
             }
             (SNOOZE, _) => {
                 return self.chosen().map_or(Action::Consumed, |r| {

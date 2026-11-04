@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `d` and `C` open the diff and the checks of the chosen row's PR in
+  `:next`, landed, activity, search, overlap and the path view, as in
+  the list (NEX-289). `:ci` gets `d`; its `C` stays as it was. Esc comes
+  back to the same row. A row with no known PR does not offer the keys.
 - The diff shows the hunk you read (NEX-295). The lines of the current
   hunk have `▌` beside them in the line's colour; other hunks have a
   faint `╎` (ascii `|` and `:`). When its head scrolls off, the head

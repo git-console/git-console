@@ -18,7 +18,7 @@ use ngt_core::session::{Command, CopyWhat, Section, Update};
 use ngt_proto::PrId;
 use tokio::sync::mpsc;
 
-use crate::action::Action;
+use crate::action::{Action, Goal};
 use crate::components::command_bar::{self, BarEvent, CommandBar, Palette};
 use crate::components::popup::{Choice, Filter, Look, Memories, PRS_KEPT, Step, centred, skip_to};
 use crate::components::pr_detail::PrDetailView;
@@ -444,9 +444,10 @@ pub struct App {
     /// opened later gets them too (NEX-177).
     prefs: Option<ngt_core::prefs::Prefs>,
     flow: Option<Flow>,
-    /// The PR a view asked to open (Enter in `:landed`), until it is found
-    /// or fails. A newer ask replaces it.
-    finding: Option<PrTarget>,
+    /// The PR a view asked to open (Enter in `:landed`), and which of
+    /// its views (`d` opens the diff, NEX-289), until it is found or
+    /// fails. A newer ask replaces it.
+    finding: Option<(PrTarget, Goal)>,
     /// The PR that `:ci` looks up: when found, its CI view opens instead
     /// of the PR view (NEX-31).
     ci_target: Option<PrTarget>,
@@ -2216,6 +2217,15 @@ impl App {
     }
 
     pub fn handle_action(&mut self, action: Action) {
+        // A view opened since a view asked for a PR: the answer must not
+        // open over it (NEX-289). `Update::Found` takes `finding` before
+        // it opens the PR.
+        if matches!(
+            action,
+            Action::Open(_) | Action::Diff(_) | Action::Ci(_) | Action::Push(_)
+        ) {
+            self.finding = None;
+        }
         match action {
             Action::None | Action::Consumed => {}
             Action::Quit => self.leave(),
@@ -2359,8 +2369,8 @@ impl App {
                 };
                 self.send_write(cmd);
             }
-            Action::Find(target) => {
-                self.finding = Some(target.clone());
+            Action::Find(target, goal) => {
+                self.finding = Some((target.clone(), goal));
                 self.send(Command::Find(target));
             }
             Action::Send(cmd) => {
@@ -2512,7 +2522,7 @@ impl App {
             .bar
             .as_ref()
             .and_then(CommandBar::waits_for)
-            .or(self.finding.as_ref())
+            .or(self.finding.as_ref().map(|(t, _)| t))
         {
             reads.push(Command::Find(target.clone()));
         }
@@ -2841,11 +2851,10 @@ impl App {
                         }
                         self.handle_action(Action::Open(pr.clone()));
                     }
-                } else if self.finding.as_ref() == Some(target) {
-                    // A view asked (Enter in `:landed`): open it on top, so
-                    // Esc goes back there.
-                    self.finding = None;
-                    self.handle_action(Action::Open(pr.clone()));
+                } else if let Some((_, goal)) = self.finding.take_if(|(t, _)| t == target) {
+                    // A view asked (Enter or `d` in `:landed`): open it
+                    // on top, so Esc goes back there.
+                    self.handle_action(goal.open(pr.clone()));
                 }
             }
             Update::FindFailed {
@@ -2864,9 +2873,7 @@ impl App {
                     self.bar_write = None;
                 }
                 // The view that asked shows the message.
-                if self.finding.as_ref() == Some(target) {
-                    self.finding = None;
-                }
+                self.finding.take_if(|(t, _)| t == target);
             }
             _ => {}
         }
@@ -5265,13 +5272,49 @@ mod tests {
             ),
         )));
         let target = PrTarget::parse("o/r#7").unwrap();
-        app.handle_action(Action::Find(target.clone()));
+        app.handle_action(Action::Find(target.clone(), Goal::Pr));
         app.handle_action(Action::Back);
         app.update(&Update::Found {
             target,
             pr: Box::new(fixture_pr()),
         });
         assert_eq!(app.depth(), 1);
+    }
+
+    /// Review of NEX-289: a view asked for a PR, then the user opened
+    /// another view (another PR's checks, its diff, a PR, a pushed
+    /// view). The late answer does not open over it.
+    #[test]
+    fn a_found_pr_does_not_open_over_a_view_opened_since() {
+        let landed = |app: &App| -> Box<dyn crate::components::Component> {
+            Box::new(crate::components::landed::LandedView::new(
+                ngt_core::landed::Filter {
+                    limit: ngt_core::landed::FEED_LIMIT,
+                    repo: None,
+                    since: ngt_core::landed::DEFAULT_SINCE,
+                },
+                app.tz.clone(),
+            ))
+        };
+        for i in 0..4 {
+            let (mut app, _rx) = app_with_rx();
+            app.handle_action(Action::Push(landed(&app)));
+            let target = PrTarget::parse("o/r#7").unwrap();
+            app.handle_action(Action::Find(target.clone(), Goal::Diff));
+            let pr = Box::new(fixture_pr());
+            app.handle_action(match i {
+                0 => Action::Open(pr),
+                1 => Action::Diff(pr),
+                2 => Action::Ci(pr),
+                _ => Action::Push(landed(&app)),
+            });
+            let (depth, name) = (app.depth(), app.view_name());
+            app.update(&Update::Found {
+                target,
+                pr: Box::new(fixture_pr()),
+            });
+            assert_eq!((app.depth(), app.view_name()), (depth, name), "action {i}");
+        }
     }
 
     /// Review of NEX-145: at quit, what the user did goes to the session.

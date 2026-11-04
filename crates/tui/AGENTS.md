@@ -326,6 +326,12 @@ actionable.
   takes its cell in the grid and the footer, drawn empty, so no key
   moves (founder, 2026-11-03). The xray's `c` on rows that are not
   versions, and `T`, still drop out per row (they did before NEX-280).
+- `d` and `C` on a row with a PR are `keys::DIFF` and `keys::CHECKS`
+  (NEX-289). They return `Action::Diff` or `Action::Ci`; a row that
+  knows its PR only by number returns `Action::Find(target, Goal)`, and
+  the app opens that view when the PR is found. Never a second way to
+  open a diff or checks. A view where `d` or `C` means something else
+  (the diff's commit steps, `:ci`'s `C`) keeps its own meaning.
 - The header leaves out a global key that the top view runs itself
   (`keys::shadowed` in `global_available`): Esc says "clear filter",
   not "back", while a feed has a filter (NEX-159).

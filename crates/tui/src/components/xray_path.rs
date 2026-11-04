@@ -20,10 +20,10 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use super::status::{Fresh, NOT_KNOWN, count as plural};
+use super::status::{Fresh, Message, NOT_KNOWN, count as plural};
 use super::text::{clean, fit, fit_middle, width, wrap_line};
 use super::{Component, Ctx, Fact};
-use crate::action::Action;
+use crate::action::{Action, Goal};
 use crate::event::AppEvent;
 use crate::format::ago;
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
@@ -102,6 +102,9 @@ const KEYS: &[Entry] = &[
         short: "browser",
     },
     crate::keys::COPY,
+    // NEX-289: an open or merged PR's diff and checks, as in the list.
+    crate::keys::DIFF,
+    crate::keys::CHECKS,
 ];
 
 const MOVE: usize = 0;
@@ -111,6 +114,8 @@ const ENDS: usize = 3;
 const PAGE: usize = 4;
 const READ: usize = 5;
 const BROWSE: usize = 6;
+const DIFF: usize = 8;
+const CHECKS: usize = 9;
 
 /// The author's cells in a PR row.
 const AUTHOR_CELLS: usize = 18;
@@ -159,6 +164,11 @@ impl Row {
             Self::Head(_) | Self::Open(_) | Self::NotKnown(_) | Self::Merged(_) | Self::Co(_)
         )
     }
+
+    /// The row is a PR: open, or merged on the path.
+    fn pr(self) -> bool {
+        matches!(self, Self::Open(_) | Self::NotKnown(_) | Self::Merged(_))
+    }
 }
 
 pub struct PathView {
@@ -175,6 +185,10 @@ pub struct PathView {
     sel: usize,
     top: Cell<usize>,
     page: Cell<usize>,
+    /// The merged PR Enter, `d` or `C` asked for, until it is found or
+    /// fails: a failure says why (NEX-289).
+    finding: Option<PrTarget>,
+    note: Option<Message>,
 }
 
 impl PathView {
@@ -191,6 +205,8 @@ impl PathView {
             sel: 0,
             top: Cell::new(0),
             page: Cell::new(20),
+            finding: None,
+            note: None,
         }
     }
 
@@ -216,6 +232,34 @@ impl PathView {
             Row::NotKnown(i) => Some(&v.open.not_known[i].pr),
             _ => None,
         }
+    }
+
+    /// Open the chosen row's PR, its diff or its checks (Enter, `d`,
+    /// `C`): an open PR from its row, a merged one found by number, as
+    /// landed finds it.
+    fn open_pr(&mut self, goal: Goal) -> Action {
+        if let Some(pr) = self.chosen() {
+            return goal.open(Box::new(pr.clone()));
+        }
+        let Some(Row::Merged(i)) = self.chosen_row() else {
+            return Action::Consumed;
+        };
+        let Some(number) = self
+            .view
+            .as_ref()
+            .and_then(|v| v.merged.rows.get(i))
+            .map(|r| r.pr.number)
+        else {
+            return Action::Consumed;
+        };
+        let target = PrTarget::Ref {
+            host: None,
+            full_name: self.ask.repo.clone(),
+            number,
+        };
+        self.finding = Some(target.clone());
+        self.note = Some(Message::info(super::landed::opening(goal, number)));
+        Action::Find(target, goal)
     }
 
     /// Lay out the rows; keep the cursor on the same row kind and place.
@@ -825,12 +869,19 @@ impl Component for PathView {
     fn available(&self, index: usize) -> bool {
         match index {
             READ => true,
-            BROWSE => matches!(
-                self.chosen_row(),
-                Some(Row::Open(_) | Row::NotKnown(_) | Row::Merged(_))
-            ),
+            BROWSE | DIFF | CHECKS => self.chosen_row().is_some_and(Row::pr),
             _ => !self.items.is_empty(),
         }
+    }
+
+    /// `o`, `d` and `C` keep their cells on a heading or a file while a
+    /// PR's row is shown (NEX-289): else the keys after `o` move.
+    fn reserved(&self, index: usize) -> bool {
+        matches!(index, BROWSE | DIFF | CHECKS) && self.items.iter().any(|i| self.rows[*i].pr())
+    }
+
+    fn take_message(&mut self) -> Option<Message> {
+        self.note.take()
     }
 
     fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {
@@ -892,19 +943,12 @@ impl Component for PathView {
                         .chosen()
                         .map_or(Action::Consumed, |p| Action::Open(Box::new(p.clone())));
                 }
-                Some(Row::Merged(i)) => {
-                    let Some(r) = self.view.as_ref().and_then(|v| v.merged.rows.get(i)) else {
-                        return Action::Consumed;
-                    };
-                    return Action::Find(PrTarget::Ref {
-                        host: None,
-                        full_name: self.ask.repo.clone(),
-                        number: r.pr.number,
-                    });
-                }
+                Some(Row::Merged(_)) => return self.open_pr(Goal::Pr),
                 Some(Row::Co(i)) => return self.co_view(i).unwrap_or(Action::Consumed),
                 _ => {}
             },
+            (DIFF, _) => return self.open_pr(Goal::Diff),
+            (CHECKS, _) => return self.open_pr(Goal::Checks),
             (READ, _) => return Action::Send(self.read(true)),
             (BROWSE, _) => {
                 let number = match self.chosen_row() {
@@ -938,6 +982,15 @@ impl Component for PathView {
             Update::XrayPathFailed { ask, message } if *ask == self.ask => {
                 self.error = Some(message.clone());
                 self.reading = false;
+            }
+            Update::Found { target, .. } if self.finding.as_ref() == Some(target) => {
+                self.finding = None;
+            }
+            Update::FindFailed {
+                target, message, ..
+            } if self.finding.as_ref() == Some(target) => {
+                self.finding = None;
+                self.note = Some(Message::failure(message.clone()));
             }
             _ => {}
         }

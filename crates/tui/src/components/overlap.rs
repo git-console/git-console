@@ -94,6 +94,9 @@ const KEYS: &[Entry] = &[
         short: "browser",
     },
     crate::keys::COPY,
+    // NEX-289: a PR's diff and checks, as in the list.
+    crate::keys::DIFF,
+    crate::keys::CHECKS,
 ];
 
 const MOVE: usize = 0;
@@ -102,6 +105,8 @@ const ENDS: usize = 2;
 const PAGE: usize = 3;
 const SYNC: usize = 4;
 const BROWSE: usize = 5;
+const DIFF: usize = 7;
+const CHECKS: usize = 8;
 
 /// The author's cells in a PR row.
 const AUTHOR_CELLS: usize = 16;
@@ -511,6 +516,16 @@ impl Component for OverlapView {
                 return self
                     .chosen()
                     .map_or(Action::Consumed, |p| Action::Open(Box::new(p.clone())));
+            }
+            (DIFF, _) => {
+                return self
+                    .chosen()
+                    .map_or(Action::Consumed, |p| Action::Diff(Box::new(p.clone())));
+            }
+            (CHECKS, _) => {
+                return self
+                    .chosen()
+                    .map_or(Action::Consumed, |p| Action::Ci(Box::new(p.clone())));
             }
             (SYNC, _) => return Action::Send(Command::SyncSections),
             (BROWSE, _) => {

@@ -139,6 +139,9 @@ const KEYS: &[Entry] = &[
         group: Group::GoTo,
         short: "PR",
     },
+    // NEX-289: a PR's diff, as in the list. `C` stays what it was here:
+    // Enter's other key, which also opens a branch's red commit.
+    crate::keys::DIFF,
 ];
 
 const MOVE: usize = 0;
@@ -151,6 +154,7 @@ const FILTER: usize = 6;
 const CLEAR: usize = 7;
 const FACETS: usize = 8;
 const PR: usize = 10;
+const DIFF: usize = 11;
 
 /// Checks shown under one PR; the rest are counted.
 const CHECKS_SHOWN: usize = 5;
@@ -1003,9 +1007,15 @@ impl Component for CiBoardView {
         match index {
             SYNC | FILTER | FACETS => true,
             CLEAR => self.query.is_some(),
-            PR => self.chosen_pr().is_some(),
+            PR | DIFF => self.chosen_pr().is_some(),
             _ => self.chosen().is_some(),
         }
+    }
+
+    /// `p` and `d` keep their cells on a branch's row while a PR's row
+    /// is on the board (NEX-289): else `d` moved to `p`'s cell.
+    fn reserved(&self, index: usize) -> bool {
+        matches!(index, PR | DIFF) && self.rows.iter().any(|r| self.pr_of(*r).is_some())
     }
 
     fn typing_hints(&self) -> Option<&'static [crate::keys::Entry]> {
@@ -1099,6 +1109,11 @@ impl Component for CiBoardView {
                 return self
                     .chosen_pr()
                     .map_or(Action::Consumed, |pr| Action::Open(Box::new(pr.clone())));
+            }
+            (DIFF, _) => {
+                return self
+                    .chosen_pr()
+                    .map_or(Action::Consumed, |pr| Action::Diff(Box::new(pr.clone())));
             }
             (OPEN, _) => {
                 let Some(row) = self.chosen() else {

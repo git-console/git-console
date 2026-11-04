@@ -29,7 +29,9 @@ same change as a key.
   rows, keeps its place in the header's grid and footer, blank, so no
   key moves as the cursor moves: Enter on a commit or event whose PR is
   not known, `o` on a deleted branch, `enter log` on a check with no
-  log, `R` on a job whose workflow passed. A key that cannot act
+  log, `R` on a job whose workflow passed, `d` and `C` on a row with
+  no known PR, `p` on a branch in `:ci`, `o` on a heading or a file
+  in the path view. A key that cannot act
   anywhere in the view drops out. The palette and `?` leave out both
   (founder, 2026-11-03, NEX-280).
 - A picker or menu opened again starts on the row you last chose: the
@@ -106,8 +108,10 @@ each one.
 | `c` | PR, diff | comment on the PR |
 | `c` | x-ray | on a version: compare it with another one |
 | `C` | list, PR | checks |
+| `C` | `:next`, landed, activity, search, overlap, path | the checks of the PR on the row (NEX-289) |
 | `C` | `:ci` | a PR's checks, or a branch's red commit in landed (as Enter) |
 | `d` | list, PR | diff |
+| `d` | `:next`, landed, activity, `:ci`, search, overlap, path | the diff of the PR on the row (NEX-289) |
 | Ctrl-D | list | hide or show drafts |
 | Ctrl-D Ctrl-U | PR | page down, up |
 | Ctrl-D Ctrl-U | diff | half page down, up |
@@ -194,6 +198,18 @@ so; `g` goes to the top.
 In the diff, `v` and `c` work as in the PR view. The `a` menu takes
 the popup keys to move, Enter to choose and `esc` or `q` to close. It offers
 resolve or unresolve only when GitHub lets you (NEX-231).
+
+`d` and `C` act on the PR of the chosen row (NEX-289). They open the
+same diff and checks as in the list, on top of the view; Esc comes back
+to the same row. Landed, activity and the path view's merged PRs know
+the PR by its number: ngt finds it first, as Enter does. A row with no
+known PR (a direct push, an event whose PR is not known, a red branch,
+a landed commit in search, a heading) does not offer them. A landed
+commit in search opens `:landed` with Enter, and `d` and `C` work there.
+In `:next`, on a `≃` line under a row, `d` and `C` act on the row's own
+PR, as `z` and `o` do.
+`:ci` keeps its own `C` (as Enter: a PR's checks, or a branch's red
+commit in landed).
 
 Merged and closed PRs offer no review keys (`v`, `X`, `W`, `R`, `m`); a
 comment and thread writes stay.

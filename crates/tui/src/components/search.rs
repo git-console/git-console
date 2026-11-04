@@ -104,6 +104,9 @@ const KEYS: &[Entry] = &[
         short: "leave",
     },
     crate::keys::COPY,
+    // NEX-289: a PR hit's diff and checks, as in the list.
+    crate::keys::DIFF,
+    crate::keys::CHECKS,
 ];
 
 const MOVE: usize = 0;
@@ -113,6 +116,8 @@ const ENDS: usize = 3;
 const PAGE: usize = 4;
 const BROWSE: usize = 5;
 const LEAVE: usize = 6;
+const DIFF: usize = 8;
+const CHECKS: usize = 9;
 
 /// Lines each hit takes: the PR, then where the terms show.
 const HIT_LINES: usize = 2;
@@ -502,8 +507,15 @@ impl Component for SearchView {
         match index {
             EDIT => true,
             LEAVE => self.editing,
+            DIFF | CHECKS => self.chosen_pr().is_some(),
             _ => self.chosen().is_some(),
         }
+    }
+
+    /// `d` and `C` keep their cells on a landed commit while a PR is
+    /// among the hits (NEX-289).
+    fn reserved(&self, index: usize) -> bool {
+        matches!(index, DIFF | CHECKS) && self.found.as_ref().is_some_and(|f| !f.hits.is_empty())
     }
 
     fn typing(&self) -> bool {
@@ -537,6 +549,16 @@ impl Component for SearchView {
             (PAGE, _) => self.sel = (self.sel + self.page.get()).min(self.len().saturating_sub(1)),
             (LEAVE, _) => self.editing = false,
             (OPEN, _) => return self.open(),
+            (DIFF, _) => {
+                return self
+                    .chosen_pr()
+                    .map_or(Action::Consumed, |p| Action::Diff(Box::new(p.clone())));
+            }
+            (CHECKS, _) => {
+                return self
+                    .chosen_pr()
+                    .map_or(Action::Consumed, |p| Action::Ci(Box::new(p.clone())));
+            }
             (EDIT, _) => self.editing = true,
             (BROWSE, _) => {
                 return match self.chosen() {

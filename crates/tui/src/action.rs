@@ -40,9 +40,9 @@ pub enum Action {
     /// Open one PR and start a write on it, as its key in the PR view
     /// would (NEX-167: `m` in the list).
     Write(Box<PrSummary>, ngt_core::review::WriteKind),
-    /// Find a PR in the cache or on the host, then open it on top of the
-    /// current view (NEX-51).
-    Find(PrTarget),
+    /// Find a PR in the cache or on the host, then open its view, its
+    /// diff or its checks on top of the current view (NEX-51, NEX-289).
+    Find(PrTarget, Goal),
     /// Ask the session to do something, for example sync now.
     Send(Command),
     /// Ctrl-Z: give the terminal back to the shell until `fg`.
@@ -64,10 +64,33 @@ impl std::fmt::Debug for Action {
             Self::Diff(_) => "Diff",
             Self::CopyMenu(..) => "CopyMenu",
             Self::Write(..) => "Write",
-            Self::Find(_) => "Find",
+            Self::Find(..) => "Find",
             Self::Send(_) => "Send",
             Self::Suspend => "Suspend",
         })
+    }
+}
+
+/// Which view of a found PR `Action::Find` opens (NEX-289): the same
+/// views Enter, `d` and `C` open from a row that holds the PR.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Goal {
+    /// The PR view (`Action::Open`).
+    Pr,
+    /// The diff (`Action::Diff`).
+    Diff,
+    /// The checks (`Action::Ci`).
+    Checks,
+}
+
+impl Goal {
+    /// The action that opens this view of `pr`.
+    pub fn open(self, pr: Box<PrSummary>) -> Action {
+        match self {
+            Self::Pr => Action::Open(pr),
+            Self::Diff => Action::Diff(pr),
+            Self::Checks => Action::Ci(pr),
+        }
     }
 }
 
