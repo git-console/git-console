@@ -3,6 +3,11 @@
 
 pub use ngt_core::time::{age, ago};
 
+/// The cells `ago` takes at most: `just now`, `11mo ago` (NEX-288). A
+/// column of ages has this width, so a minute that adds a digit never
+/// cuts it.
+pub const AGO_W: usize = 8;
+
 /// How long something took, cut, never rounded up: `40s`, `9m`,
 /// `1h 5m` (NEX-262). An age's "now" is wrong for a duration.
 pub fn duration(ms: i64) -> String {

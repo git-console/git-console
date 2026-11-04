@@ -2221,6 +2221,23 @@ fn numbers_on(screen: &str) -> Vec<u64> {
         .collect()
 }
 
+/// The column, in cells, where `word` starts on the first line of
+/// `screen` that holds `row` (NEX-288): columns line up when their values
+/// start in one column.
+fn col(screen: &str, row: &str, word: &str) -> usize {
+    let line = screen
+        .lines()
+        .find(|l| l.contains(row))
+        .unwrap_or_else(|| panic!("no row {row:?} in\n{screen}"));
+    let at = line[line.find(row).unwrap_or(0)..]
+        .find(word)
+        .map(|i| i + line.find(row).unwrap_or(0))
+        .or_else(|| line.find(word))
+        .unwrap_or_else(|| panic!("no {word:?} in {line}"));
+    // Without the quote the snapshot puts before each row.
+    line[..at].chars().count() - 1
+}
+
 /// NEX-41: `/` filters as you type; the list order stays; the header says
 /// how many of how many; typed letters never trigger keys (`q` types).
 #[test]
@@ -9654,6 +9671,38 @@ fn the_cursor_sits_on_the_selection() {
     }
 }
 
+/// NEX-288: every list puts its `›` cursor in the first cell of the
+/// chosen row, as the list and landed do.
+#[test]
+fn the_cursor_glyph_is_in_the_first_cell() {
+    use ngt_core::config::Cursor;
+    let views = [
+        ("list", Harness::new(IconSet::Unicode).with(normal())),
+        ("landed", landed_view::opened(IconSet::Unicode)),
+        ("activity", activity_view::opened(IconSet::Unicode)),
+        ("next", next_view::with_queue(IconSet::Unicode)),
+        ("checks", ci_view::shown(IconSet::Unicode)),
+        ("ci board", ci_board::shown(IconSet::Unicode)),
+        ("search", {
+            let mut h = search_view::shown(IconSet::Unicode);
+            h.press(KeyCode::Esc);
+            h.press(KeyCode::Char('j'));
+            h
+        }),
+        ("overlap", change_areas::shown(IconSet::Unicode)),
+        ("x-ray", xray_view::unfolded(IconSet::Unicode)),
+    ];
+    for (name, mut h) in views {
+        h.app.set_cursor(Cursor::Selection);
+        let mut terminal = Terminal::new(TestBackend::new(120, 30)).unwrap();
+        terminal.draw(|f| h.app.render(f)).unwrap();
+        let b = terminal.backend();
+        let at = b.cursor_position();
+        let row: String = (0..120).map(|x| b.buffer()[(x, at.y)].symbol()).collect();
+        assert!(row.starts_with('›'), "{name}: {row:?}");
+    }
+}
+
 /// NEX-73: every view and overlay draws on a tiny terminal without a panic;
 /// at 40 columns the footer still shows `q` (NEX-253).
 #[test]
@@ -11379,6 +11428,11 @@ mod ci_board {
     }
 
     #[test]
+    fn ci_board_120x35() {
+        insta::assert_snapshot!(shown(IconSet::Unicode).screen(120, 35));
+    }
+
+    #[test]
     fn ci_board_200x50() {
         insta::assert_snapshot!(shown(IconSet::Unicode).screen(200, 50));
     }
@@ -11445,17 +11499,138 @@ mod ci_board {
             " MY PRS",
             " DEFAULT BRANCHES",
             " MERGE QUEUE",
-            "org/api-gateway  bbbbbbb  red since 3h ago at 7777777  Bump the TLS crate",
+            "red since 3h ago at 7777777",
             "1 landing after it, CI not settled yet",
             "failing: Lint, Tests",
-            "org/infra  eeeeeee  no green run stored since 4w ago",
-            "cli/cli  aaaaaaa  passed on retry: Tests",
+            "no green run stored since 4w ago",
+            "passed on retry: Tests",
             "#2 in queue · awaiting checks · about 10m",
         ] {
             assert!(screen.contains(want), "{want:?} not in\n{screen}");
         }
         assert!(!screen.contains("Review queue"), "{screen}");
         assert!(!screen.contains("flaky"), "{screen}");
+    }
+
+    /// Review of #391: every item says how old it is, and the board says
+    /// what the time is, at 80x24 too: a queue row's place can be hours
+    /// old. Below 120 columns the value is a bare age and the part's head
+    /// names it (founder, 2026-11-04); from 120 the value names it.
+    #[test]
+    fn every_item_says_when_at_80_columns() {
+        let mut h = shown(IconSet::Unicode);
+        let screen = h.screen(80, 24);
+        let heads = screen.lines().find(|l| l.contains("REF")).unwrap();
+        assert!(heads.contains("WHEN"), "{screen}");
+        for head in ["  MY PRS · updated", "  DEFAULT BRANCHES · landed"] {
+            assert!(screen.contains(head), "{head}\n{screen}");
+        }
+        for (row, when) in [
+            ("#4812", "12m ago"),
+            ("#1204", "23h ago"),
+            ("eeeeeee", "16h ago"),
+        ] {
+            let at = col(&screen, row, when);
+            assert_eq!(at, col(&screen, "REF", "WHEN"), "{row}\n{screen}");
+        }
+        assert!(!screen.contains("updated 12m"), "{screen}");
+        assert!(!screen.contains("landed 16h"), "{screen}");
+        h.press(KeyCode::Char('G'));
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("  MERGE QUEUE · read"), "{screen}");
+        assert_eq!(
+            col(&screen, "#4807", "3m ago"),
+            col(&screen, "REF", "WHEN"),
+            "{screen}"
+        );
+        let wide = shown(IconSet::Unicode).screen(120, 50);
+        for value in ["updated 12m ago", "landed 16h ago", "read 3m ago"] {
+            assert!(wide.contains(value), "{value}\n{wide}");
+        }
+        assert!(!wide.contains("MY PRS ·"), "{wide}");
+    }
+
+    /// Founder, 2026-11-04: below 120 columns the repo is cut to 12
+    /// cells and the title gets the room, and the number stays.
+    #[test]
+    fn the_title_gets_the_room_at_80_columns() {
+        let screen = shown(IconSet::Unicode).screen(80, 24);
+        let title = col(&screen, "REF", "STATE") - col(&screen, "REF", "TITLE");
+        assert!(title >= 28, "the title has {title} cells\n{screen}");
+        assert_eq!(col(&screen, "REF", "REF") - col(&screen, "REF", "REPO"), 12);
+        assert!(screen.contains("#4812"), "{screen}");
+    }
+
+    /// Review of #391: one long state does not take the titles' room. A
+    /// retry's names go on a note line, as the failing ones; STATE takes
+    /// at most a quarter of the width, so a long queue state is cut.
+    #[test]
+    fn a_long_state_keeps_the_titles() {
+        let title = |b: CiBoard, w: u16| {
+            let mut h = asked(IconSet::Unicode);
+            h.app.update(&Update::CiBoard(std::sync::Arc::new(b)));
+            let screen = h.screen(w, 60);
+            col(&screen, "REF", "STATE") - col(&screen, "REF", "TITLE")
+        };
+        let mut long = board();
+        long.retried[0].tip.passed_on_retry =
+            (1..=12).map(|n| format!("integration tests {n}")).collect();
+        for w in [80, 120, 200] {
+            assert_eq!(title(long.clone(), w), title(board(), w), "{w}");
+        }
+        let mut queued = board();
+        queued.queue[0].entry.state = "AWAITING_CHECKS_".repeat(8);
+        assert_eq!(title(queued.clone(), 80), title(board(), 80));
+        let mut h = asked(IconSet::Unicode);
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(queued)));
+        let screen = h.screen(200, 60);
+        let state = col(&screen, "REF", "WHEN") - col(&screen, "REF", "STATE");
+        assert!(state <= 200 / 4, "STATE takes {state} cells\n{screen}");
+        let mut h = asked(IconSet::Unicode);
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(long)));
+        let screen = h.screen(200, 60);
+        assert!(
+            screen.contains("passed on retry: integration tests 1, integration tests 2"),
+            "{screen}"
+        );
+    }
+
+    /// Review of #391: narrow, the repo gives way first; the PR's
+    /// number and the commit stay. The part heads start in column 2.
+    #[test]
+    fn the_number_stays_when_narrow() {
+        let h = shown(IconSet::Unicode);
+        let screen = h.screen(40, 30);
+        for want in ["#4812", "#1204", "eeeeeee"] {
+            assert!(screen.contains(want), "{want}\n{screen}");
+        }
+        assert!(!screen.contains("org/billing"), "{screen}");
+        assert!(screen.contains("\"  MY PRS"), "{screen}");
+    }
+
+    /// NEX-288: one grid for the three parts, as landed's: titles and
+    /// states start in one column at every width, under their heads.
+    #[test]
+    fn titles_and_states_line_up() {
+        let h = shown(IconSet::Unicode);
+        for (w, rows) in [(80, 40), (120, 50), (200, 50)] {
+            let screen = h.screen(w, rows);
+            let at = |row: &str, word: &str| col(&screen, row, word);
+            let rows = [
+                ("#4812", "Fix token", "failing"),
+                ("#1204", "Handle Stripe", "failing"),
+                ("#311", "Bump aws", "waiting"),
+                ("eeeeeee", "Rewrite", "no green run"),
+                ("bbbbbbb", "Bump the TLS", "red since"),
+                ("aaaaaaa", "Fix the lock", "passed on retry"),
+                ("#4807", "Add rate-limit", "#2 in queue"),
+            ];
+            for (row, title, state) in rows {
+                assert_eq!(at(row, title), at("REF", "TITLE"), "{w}: {row}\n{screen}");
+                assert_eq!(at(row, state), at("REF", "STATE"), "{w}: {row}\n{screen}");
+                assert_eq!(at(row, row), at("REF", "REF"), "{w}: {row}\n{screen}");
+            }
+        }
     }
 
     /// A failed read says so; the board it had stays.
@@ -11466,7 +11641,7 @@ mod ci_board {
             .update(&Update::CiBoardFailed("cache is locked".into()));
         let screen = h.screen(80, 24);
         assert!(screen.contains("cache is locked"), "{screen}");
-        assert!(screen.contains("org/api-gateway#4812"), "{screen}");
+        assert!(screen.contains("#4812"), "{screen}");
     }
 
     /// Enter opens the chosen PR's checks; `r` syncs what the board
@@ -11571,19 +11746,19 @@ mod ci_board_scroll {
             mine: rows,
             ..CiBoard::default()
         })));
-        // 24 rows: the header, its gap, the part's heading, then PRs of 2
-        // lines each.
-        assert_eq!(numbers_on(&h.screen(80, 25)).first(), Some(&1));
+        // 26 rows: the header, its gap, the column heads (NEX-288), the
+        // part's heading, then PRs of 2 lines each.
+        assert_eq!(numbers_on(&h.screen(80, 26)).first(), Some(&1));
         for _ in 0..10 {
             h.press(KeyCode::Char('j'));
         }
-        let screen = h.screen(80, 25);
+        let screen = h.screen(80, 26);
         let shown = numbers_on(&screen);
         // #11 and its line fit only one PR lower; #12 starts below.
         assert_eq!(shown.first(), Some(&2), "{screen}");
         assert_eq!(shown.last(), Some(&12), "{screen}");
         h.press(KeyCode::Char('G'));
-        let screen = h.screen(80, 25);
+        let screen = h.screen(80, 26);
         assert!(
             screen.contains("none known to be in a merge queue"),
             "{screen}"
@@ -11791,8 +11966,35 @@ mod search_view {
     }
 
     #[test]
+    fn search_120x35() {
+        insta::assert_snapshot!(shown(IconSet::Unicode).screen(120, 35));
+    }
+
+    #[test]
     fn search_200x50() {
         insta::assert_snapshot!(shown(IconSet::Unicode).screen(200, 50));
+    }
+
+    /// NEX-288: PR and commit hits share one grid, as landed's: each
+    /// title, state and age starts under its head at every width.
+    #[test]
+    fn hits_line_up_in_columns() {
+        let h = shown(IconSet::Unicode);
+        for (w, rows) in [(80, 24), (120, 35), (200, 50)] {
+            let screen = h.screen(w, rows);
+            let at = |row: &str, word: &str| col(&screen, row, word);
+            for (row, title, state, when) in [
+                ("#4812", "Fix token", "open", "read"),
+                ("#9921", "Migrate", "draft", "read"),
+                ("#311", "Bump aws", "open", "read"),
+                ("c0ffeec", "Retry the", "#4790  landed", "landed"),
+                ("beef01b", "Refresh tokens", "no PR", "landed"),
+            ] {
+                assert_eq!(at(row, title), at("REF", "TITLE"), "{w}: {row}\n{screen}");
+                assert_eq!(at(row, state), at("REF", "STATE"), "{w}: {row}\n{screen}");
+                assert_eq!(at(row, when), at("REF", "WHEN"), "{w}: {row}\n{screen}");
+            }
+        }
     }
 
     #[test]
@@ -11842,6 +12044,68 @@ mod search_view {
             let row = &rows[usize::from(area.y)];
             assert!(row.contains(label.as_str()), "{label} not on {row}");
         }
+    }
+
+    /// Review of #391: at 80 columns each hit's ref is still a link. A
+    /// ref cut to fit is no label the terminal link can find, so REF is
+    /// never cut; the title gives way.
+    #[test]
+    fn search_refs_are_links_at_80_columns() {
+        let h = shown(IconSet::Unicode);
+        let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+        terminal.draw(|f| h.app.render_linked(f)).unwrap();
+        let cells: Vec<String> = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .map(|c| c.symbol().to_owned())
+            .collect();
+        let found = found();
+        let urls = found
+            .hits
+            .iter()
+            .map(|hit| {
+                let r = &hit.pr.pr_ref;
+                format!("https://github.com/{}/pull/{}", r.full_name, r.number)
+            })
+            .chain(
+                found
+                    .commits
+                    .iter()
+                    .map(|c| format!("https://github.com/{}/commit/{}", c.repo, c.oid)),
+            );
+        for url in urls {
+            let osc = format!("\x1b]8;;{url}\x1b\\");
+            assert!(
+                cells.iter().any(|c| c.starts_with(&osc)),
+                "no link to {url}"
+            );
+        }
+    }
+
+    /// Review of #391: the title keeps 16 cells as in the board and the
+    /// x-ray; STATE, then WHEN give way, and REF never does.
+    #[test]
+    fn narrow_search_keeps_the_title_and_the_ref() {
+        let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Esc);
+        let screen = h.screen(70, 24);
+        let heads = screen.lines().find(|l| l.contains("REF")).unwrap();
+        assert!(!heads.contains("STATE"), "{screen}");
+        assert!(heads.contains("WHEN"), "{screen}");
+        let screen = h.screen(52, 24);
+        assert!(
+            screen.contains("org/infra-terraform-modules#311  Bump aws"),
+            "{screen}"
+        );
+        let heads = screen.lines().find(|l| l.contains("REF")).unwrap();
+        assert!(!heads.contains("WHEN"), "{screen}");
+        assert_eq!(
+            col(&screen, "#4812", "Fix token"),
+            col(&screen, "REF", "TITLE"),
+            "{screen}"
+        );
     }
 
     #[test]
@@ -11963,7 +12227,8 @@ mod search_view {
         use ratatui::style::Modifier;
         let h = shown(IconSet::Unicode);
         let buf = h.drawn(80, 24);
-        let row = 5;
+        // Under the column heads (NEX-288) and the first hit.
+        let row = 6;
         let line: String = (0..80)
             .map(|x| buf.buffer()[(x, row)].symbol().to_owned())
             .collect();
@@ -12404,7 +12669,7 @@ mod next_view {
         answered(&mut h, shown(), false, None);
         let screen = h.screen(120, 24);
         assert!(
-            !screen.lines().any(|l| l.starts_with("\" ✦")),
+            !screen.lines().any(|l| l.starts_with("\"✦")),
             "nothing marked\n{screen}"
         );
     }
@@ -12419,7 +12684,7 @@ mod next_view {
         let marked = |h: &Harness| -> Vec<String> {
             h.screen(120, 24)
                 .lines()
-                .filter(|l| l.starts_with("\" ✦"))
+                .filter(|l| l.starts_with("\"✦"))
                 .map(str::to_owned)
                 .collect()
         };
@@ -12707,7 +12972,7 @@ mod next_view {
         let screen = h.screen(120, 24);
         let chosen = screen
             .lines()
-            .find(|l| l.starts_with("\" ›"))
+            .find(|l| l.starts_with("\"›"))
             .unwrap_or_else(|| panic!("no cursor\n{screen}"));
         assert!(chosen.contains("#1204"), "{screen}");
     }
@@ -12729,6 +12994,11 @@ mod next_view {
     #[test]
     fn next_80x24() {
         insta::assert_snapshot!(with_queue(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn next_120x35() {
+        insta::assert_snapshot!(with_queue(IconSet::Unicode).screen(120, 35));
     }
 
     #[test]
@@ -15816,6 +16086,34 @@ mod change_areas {
         insta::assert_snapshot!(shown(IconSet::Unicode).screen(80, 24));
     }
 
+    /// NEX-288: a row whose files are not known keeps the author and the
+    /// age in the columns of the other rows: its note is measured in
+    /// cells, not bytes (`·` is two).
+    #[test]
+    fn not_known_rows_keep_the_columns() {
+        let screen = shown(IconSet::Unicode).screen(80, 24);
+        let author = col(&screen, "#11", "mkoenig");
+        for row in ["#15", "#16"] {
+            assert_eq!(col(&screen, row, "mkoenig"), author, "{row}\n{screen}");
+        }
+    }
+
+    /// Review of #391: an age of another width (`2h ago`, `11m ago`)
+    /// keeps the author column: ages take `AGO_W` cells.
+    #[test]
+    fn ages_keep_the_author_column() {
+        let mut m = map();
+        m.groups[0].prs[2].pr.updated_at_ms = NOW - 2 * HOUR;
+        m.not_known[1].pr.updated_at_ms = NOW - 30_000;
+        let mut h = asked(IconSet::Unicode);
+        h.app.update(&Update::Overlap(std::sync::Arc::new(m)));
+        let screen = h.screen(80, 24);
+        let author = col(&screen, "#11", "mkoenig");
+        for row in ["#13", "#16"] {
+            assert_eq!(col(&screen, row, "mkoenig"), author, "{row}\n{screen}");
+        }
+    }
+
     /// NEX-259: the map in colour: the cursor in the accent, the NOT
     /// KNOWN head faint, a failed read in warn while the rows stay.
     #[test]
@@ -16765,8 +17063,44 @@ mod xray_view {
     }
 
     #[test]
+    fn tree_120x35() {
+        insta::assert_snapshot!(unfolded(IconSet::Unicode).screen(120, 35));
+    }
+
+    #[test]
     fn tree_200x50() {
         insta::assert_snapshot!(unfolded(IconSet::Unicode).screen(200, 50));
+    }
+
+    /// NEX-288: the commit rows line up in columns, as landed's: each
+    /// commit's author, age, size and files start in one column, also
+    /// under a version, whose rows start two cells further in.
+    #[test]
+    fn commit_rows_line_up_in_columns() {
+        for h in [
+            unfolded(IconSet::Unicode),
+            versions_unfolded(IconSet::Unicode),
+        ] {
+            for (w, rows) in [(80, 30), (120, 45), (200, 50)] {
+                let screen = h.screen(w, rows);
+                let at = |row: &str, word: &str| col(&screen, row, word);
+                let (age, size) = (at("aaaaaaa Add", "3d ago"), at("aaaaaaa Add", "+12"));
+                for row in ["bbbbbbb Hold", "ccccccc Say"] {
+                    assert_eq!(at(row, "3d ago"), age, "{w}: {row}\n{screen}");
+                    assert_eq!(at(row, "+12"), size, "{w}: {row}\n{screen}");
+                    assert_eq!(
+                        at(row, " files"),
+                        at("aaaaaaa Add", " files"),
+                        "{w}\n{screen}"
+                    );
+                }
+                assert_eq!(
+                    at("ccccccc Say", "Lena S"),
+                    at("aaaaaaa Add", "lena-s"),
+                    "{w}\n{screen}"
+                );
+            }
+        }
     }
 
     #[test]

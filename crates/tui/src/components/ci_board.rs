@@ -23,18 +23,20 @@ use ngt_core::web::Page;
 use ngt_proto::CiState;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::checks;
 use super::facets;
 use super::filter_line::{self, FilterLine};
+use super::landed::{TITLE_MIN, WIDE};
 use super::status::{Fresh, NOT_KNOWN, count as plural, filter_fact, mains};
-use super::text::{clean, fit, wrap_indented};
+use super::text::{cell, clean, wrap_indented};
 use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
-use crate::format::ago;
+use crate::format::{AGO_W, ago};
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
 
 pub const NAME: &str = "CI board";
@@ -159,6 +161,142 @@ const DIFF: usize = 11;
 /// Checks shown under one PR; the rest are counted.
 const CHECKS_SHOWN: usize = 5;
 
+/// The cursor's cell, the item's glyph and a space before the first
+/// column (NEX-288).
+const LEAD: usize = 3;
+
+/// STATE keeps at least this many cells (`failing` and a space) before
+/// the repo and then the time give way.
+const STATE_MIN: usize = 8;
+
+/// What each kind of item's time is, in WHEN or in its part's head.
+const UPDATED: &str = "updated";
+const LANDED: &str = "landed";
+const READ: &str = "read";
+
+/// Below `WIDE`, the cells of the REPO column and its space (founder,
+/// 2026-11-04): the title gets the room.
+const REPO_NARROW: usize = 12;
+
+/// The widest value of each column, measured from the board's items when
+/// a board arrives (NEX-288): never in `render`.
+#[derive(Debug, Clone, Copy, Default)]
+struct Widths {
+    repo: usize,
+    refs: usize,
+    state: usize,
+    when: usize,
+}
+
+/// Cells of each column of an item's line; 0: not shown. One grid for
+/// the three parts, so titles line up (NEX-288).
+#[derive(Debug, Clone, Copy)]
+struct Columns {
+    repo: usize,
+    refs: usize,
+    title: usize,
+    state: usize,
+    when: usize,
+    /// WHEN holds bare ages; the part heads say what the time is.
+    bare: bool,
+}
+
+impl Columns {
+    /// As landed's (NEX-262): REPO up to a fifth of the width, STATE up to
+    /// a quarter, the title takes the rest and keeps `TITLE_MIN`. To keep
+    /// it, STATE gives way first (down to `STATE_MIN`), then the repo,
+    /// then the time. The PR's number or the commit never gives way.
+    /// Below `WIDE` (founder, 2026-11-04): REPO takes `REPO_NARROW` and
+    /// WHEN bare ages, so the title gets the room.
+    fn new(cols: usize, w: Widths) -> Self {
+        let refs = w.refs + 1;
+        let bare = cols < WIDE;
+        let mut repo = match w.repo {
+            0 => 0,
+            r if bare => (r + 1).min(REPO_NARROW),
+            r => r.min(cols / 5) + 1,
+        };
+        let mut when = match w.when {
+            0 => 0,
+            _ if bare => AGO_W + 1,
+            n => n + 1,
+        };
+        let want = (w.state + 1).min(cols / 4);
+        let room =
+            |repo: usize, when: usize| cols.saturating_sub(LEAD + refs + repo + when + TITLE_MIN);
+        if room(repo, when) < want.min(STATE_MIN) {
+            repo = 0;
+        }
+        if room(repo, when) < want.min(STATE_MIN) {
+            when = 0;
+        }
+        let state = want.min(room(repo, when));
+        Self {
+            repo,
+            refs,
+            title: cols.saturating_sub(LEAD + refs + repo + when + state),
+            state,
+            when,
+            bare,
+        }
+    }
+
+    /// The column heads, faint, as landed's.
+    fn heads(&self, t: &crate::theme::Theme) -> Line<'static> {
+        let ell = t.icons.ellipsis;
+        let mut text = " ".repeat(LEAD);
+        for (w, name) in [
+            (self.repo, "REPO"),
+            (self.refs, "REF"),
+            (self.title, "TITLE"),
+            (self.state, "STATE"),
+            (self.when, "WHEN"),
+        ] {
+            if w > 0 {
+                text.push_str(&cell(name, w, ell));
+            }
+        }
+        Line::styled(text, t.faint)
+    }
+
+    /// An item's line: the glyph, then its values in the columns. The
+    /// first span is the cursor's cell.
+    fn line(
+        &self,
+        mark: (&'static str, Style),
+        values: [&str; 3],
+        state: (String, Style),
+        when: (&str, String),
+        t: &crate::theme::Theme,
+    ) -> Line<'static> {
+        let ell = t.icons.ellipsis;
+        let [repo, refs, title] = values;
+        let (verb, age) = when;
+        let mut spans = vec![Span::raw(" "), Span::styled(mark.0, mark.1), Span::raw(" ")];
+        if self.repo > 0 {
+            spans.push(Span::styled(cell(&clean(repo), self.repo, ell), t.muted));
+        }
+        if self.refs > 0 {
+            spans.push(Span::styled(cell(refs, self.refs, ell), t.muted));
+        }
+        if self.title > 0 {
+            spans.push(Span::raw(cell(title, self.title, ell)));
+        }
+        if self.state > 0 {
+            spans.push(Span::styled(cell(&state.0, self.state, ell), state.1));
+        }
+        if self.when > 0 {
+            let text = if self.bare {
+                age
+            } else {
+                format!("{verb} {age}")
+            };
+            spans.push(Span::styled(cell(&text, self.when, ell), t.muted));
+        }
+        Line::from(spans)
+    }
+}
+
 /// One row of the board: a part's heading, what a part says when it has
 /// nothing, or an item the cursor can be on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -226,6 +364,8 @@ pub struct CiBoardView {
     burst: bool,
     /// The first read on its way (NEX-259).
     wait: super::status::Wait,
+    /// The columns' widest values, from the last board (NEX-288).
+    widths: Widths,
 }
 
 /// More changed items than this at once: no tints, a count (doc 39 §10).
@@ -364,6 +504,7 @@ impl CiBoardView {
             tints: Default::default(),
             burst: false,
             wait: super::status::Wait::default(),
+            widths: Widths::default(),
         }
     }
 
@@ -580,22 +721,79 @@ impl CiBoardView {
         self.sel = near.unwrap_or(0);
     }
 
+    /// The widest value of each column over every item of `b`, the
+    /// filter's hidden ones too, so the grid stays while the filter
+    /// changes (as landed's REPO). Ages count as `AGO_W` cells.
+    fn measure(b: &CiBoard) -> Widths {
+        let numbers = b.mine.iter().map(|r| r.pr.pr_ref.number);
+        let numbers = numbers.chain(b.queue.iter().map(|q| q.pr.pr_ref.number));
+        let refs = numbers.map(|n| format!("#{n}").len()).max().unwrap_or(0);
+        // A short commit ID.
+        let refs = if b.red.is_empty() && b.retried.is_empty() {
+            refs
+        } else {
+            refs.max(7)
+        };
+        let branches = b.red.iter().map(|r| (r, true));
+        let branches = branches.chain(b.retried.iter().map(|r| (r, false)));
+        let repos = b.mine.iter().map(|r| r.pr.pr_ref.full_name.as_str());
+        let repos = repos.chain(b.queue.iter().map(|q| q.pr.pr_ref.full_name.as_str()));
+        let repos = repos.chain(b.red.iter().chain(&b.retried).map(|r| r.tip.repo.as_str()));
+        let states = b.mine.iter().map(|r| Self::pr_state(r.ci).1.len());
+        let states = states.chain(branches.map(|(r, red)| {
+            super::text::width(&Self::branch_state(r, red, &|_| "m".repeat(AGO_W)))
+        }));
+        let states = states.chain(
+            b.queue
+                .iter()
+                .map(|q| super::text::width(&Self::queue_state(q))),
+        );
+        // Each kind of item says what its time is (`WHEN`).
+        let when = [
+            (!b.mine.is_empty(), UPDATED),
+            (!b.red.is_empty() || !b.retried.is_empty(), LANDED),
+            (!b.queue.is_empty(), READ),
+        ]
+        .into_iter()
+        .filter_map(|(any, verb)| any.then_some(verb.len() + 1 + AGO_W))
+        .max()
+        .unwrap_or(0);
+        Widths {
+            repo: repos.map(|r| r.chars().count()).max().unwrap_or(0).min(28),
+            refs,
+            state: states.max().unwrap_or(0),
+            when,
+        }
+    }
+
     /// The lines of one row: an item's own line and its notes.
     fn lines(&self, row: Row, cols: usize, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let Some(b) = &self.board else {
             return Vec::new();
         };
+        let c = Columns::new(cols, self.widths);
         match row {
-            Row::Heading(part) => vec![Line::styled(
-                // Faint capitals, as the other views' heads (NEX-259).
-                match part {
-                    Part::Mine => " MY PRS",
-                    Part::Branches => " DEFAULT BRANCHES",
-                    Part::Queue => " MERGE QUEUE",
-                },
-                t.faint,
-            )],
+            Row::Heading(part) => {
+                // Faint capitals, as the other views' heads (NEX-259), over
+                // the first column after the cursor (NEX-288).
+                let (name, verb, any) = match part {
+                    Part::Mine => ("  MY PRS", UPDATED, !b.mine.is_empty()),
+                    Part::Branches => (
+                        "  DEFAULT BRANCHES",
+                        LANDED,
+                        !b.red.is_empty() || !b.retried.is_empty(),
+                    ),
+                    Part::Queue => ("  MERGE QUEUE", READ, !b.queue.is_empty()),
+                };
+                let mut spans = vec![Span::styled(name, t.faint)];
+                // Bare ages: the head says what the time is (founder,
+                // 2026-11-04), muted, as `:next`'s lane heads.
+                if c.bare && c.when > 0 && any {
+                    spans.push(Span::styled(format!(" · {verb}"), t.muted));
+                }
+                vec![Line::from(spans)]
+            }
             Row::Empty(part) => vec![Line::styled(
                 format!(
                     "   {}",
@@ -620,13 +818,13 @@ impl CiBoardView {
             )],
             Row::Mine(i) => {
                 let r = &b.mine[i];
-                let mut out = vec![Self::pr_line(r, cols, ctx)];
+                let mut out = vec![Self::pr_line(r, &c, ctx)];
                 out.extend(Self::notes(r, ctx));
                 out
             }
-            Row::Red(i) => Self::branch_lines(&b.red[i], true, cols, ctx),
-            Row::Retried(i) => Self::branch_lines(&b.retried[i], false, cols, ctx),
-            Row::Queue(i) => vec![Self::queue_line(&b.queue[i], cols, ctx)],
+            Row::Red(i) => Self::branch_lines(&b.red[i], true, &c, ctx),
+            Row::Retried(i) => Self::branch_lines(&b.retried[i], false, &c, ctx),
+            Row::Queue(i) => vec![Self::queue_line(&b.queue[i], &c, ctx)],
         }
     }
 
@@ -703,31 +901,34 @@ impl CiBoardView {
         }
     }
 
-    fn pr_line(row: &BoardRow, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
-        let t = ctx.theme;
-        let (mark, style, word) = match row.ci {
-            CiState::Failure | CiState::Error => (t.icons.bad, t.alert, "failing"),
-            CiState::Expected => (t.icons.expected, t.pending, "waiting"),
-            _ => (t.icons.pending, t.pending, "running"),
-        };
-        let pr_ref = row.pr.pr_ref.to_string();
-        let age = ago(ctx.now_ms, row.pr.updated_at_ms);
-        let title_w = cols.saturating_sub(4 + pr_ref.len() + 2 + 9 + 2 + age.len() + 1);
-        Line::from(vec![
-            Span::raw(" "),
-            Span::styled(mark, style),
-            Span::raw(" "),
-            Span::styled(pr_ref, t.body),
-            Span::raw("  "),
-            Span::raw(fit(&row.pr.title, title_w, t.icons.ellipsis)),
-            Span::raw("  "),
-            Span::styled(fit(word, 9, t.icons.ellipsis), style),
-            Span::styled(format!("  {age}"), t.muted),
-        ])
+    /// A PR's CI: whether it fails, and the word for it.
+    fn pr_state(ci: CiState) -> (bool, &'static str) {
+        match ci {
+            CiState::Failure | CiState::Error => (true, "failing"),
+            CiState::Expected => (false, "waiting"),
+            _ => (false, "running"),
+        }
     }
 
-    /// Since when a branch is red, in words.
-    fn red_since(b: &BranchRow, now_ms: i64) -> String {
+    fn pr_line(row: &BoardRow, c: &Columns, ctx: &Ctx<'_>) -> Line<'static> {
+        let t = ctx.theme;
+        let (mark, style) = match (Self::pr_state(row.ci), row.ci) {
+            ((true, _), _) => (t.icons.bad, t.alert),
+            (_, CiState::Expected) => (t.icons.expected, t.pending),
+            _ => (t.icons.pending, t.pending),
+        };
+        let number = format!("#{}", row.pr.pr_ref.number);
+        c.line(
+            (mark, style),
+            [&row.pr.pr_ref.full_name, &number, &row.pr.title],
+            (Self::pr_state(row.ci).1.to_owned(), style),
+            (UPDATED, ago(ctx.now_ms, row.pr.updated_at_ms)),
+            t,
+        )
+    }
+
+    /// Since when a branch is red, in words; `ago` words a time.
+    fn red_since(b: &BranchRow, ago: &dyn Fn(i64) -> String) -> String {
         let short = |s: &str| s.chars().take(7).collect::<String>();
         match &b.red_since {
             RedSince::Commit { oid, at_ms } => {
@@ -737,12 +938,12 @@ impl CiBoardView {
                     format!(" at {}", short(oid))
                 };
                 match at_ms {
-                    Some(at) => format!("red since {}{first}", ago(now_ms, *at)),
+                    Some(at) => format!("red since {}{first}", ago(*at)),
                     None => format!("red since {}", short(oid)),
                 }
             }
             RedSince::NoGreenSince(Some(at)) => {
-                format!("no green run stored since {}", ago(now_ms, *at))
+                format!("no green run stored since {}", ago(*at))
             }
             RedSince::NoGreenSince(None) => "no green run stored".into(),
             RedSince::Unknown => "red since: not known".into(),
@@ -753,59 +954,52 @@ impl CiBoardView {
     /// since when it is red (or that it passed on a retry), its PR title
     /// or headline; under it, what fails and newer landings that are not
     /// settled yet.
-    fn branch_lines(b: &BranchRow, red: bool, cols: usize, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+    /// Since when a branch is red, or which checks passed on a retry.
+    /// The names of the checks go on a note line, as the failing ones do:
+    /// a long list would widen STATE for every row (NEX-288).
+    fn branch_state(b: &BranchRow, red: bool, ago: &dyn Fn(i64) -> String) -> String {
+        if red {
+            clean(&Self::red_since(b, ago))
+        } else {
+            "passed on retry".to_owned()
+        }
+    }
+
+    fn branch_lines(b: &BranchRow, red: bool, c: &Columns, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let tip = &b.tip;
         // A retry that passed: the mark says pass, the words are worth a
         // look (NEX-231).
-        let (mark, mark_style, style, state) = if red {
-            (
-                t.icons.bad,
-                t.alert,
-                t.alert,
-                Self::red_since(b, ctx.now_ms),
-            )
+        let (mark, mark_style, style) = if red {
+            (t.icons.bad, t.alert, t.alert)
         } else {
-            (
-                t.icons.ok,
-                t.good,
-                t.notable,
-                format!(
-                    "passed on retry: {}",
-                    tip.passed_on_retry
-                        .iter()
-                        .map(|n| clean(n))
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ),
-            )
+            (t.icons.ok, t.good, t.notable)
         };
+        let state = Self::branch_state(b, red, &|at| ago(ctx.now_ms, at));
         let oid: String = tip.oid.chars().take(7).collect();
         let what = tip
             .pr_facts
             .as_ref()
             .map_or_else(|| tip.headline.clone(), |f| f.title.clone());
-        let state = clean(&state);
-        let used = 3 + tip.repo.chars().count() + 2 + 7 + 2 + super::text::width(&state) + 2;
-        let mut line = vec![
-            Span::raw(" "),
-            Span::styled(mark, mark_style),
-            Span::raw(" "),
-            Span::styled(clean(&tip.repo), t.body),
-            Span::styled(format!("  {oid}  "), t.muted),
-            Span::styled(state, style),
-        ];
-        let room = cols.saturating_sub(used);
-        if room > 8 {
-            line.push(Span::raw("  "));
-            line.push(Span::raw(fit(&clean(&what), room, t.icons.ellipsis)));
-        }
-        let mut out = vec![Line::from(line)];
+        let mut out = vec![c.line(
+            (mark, mark_style),
+            [&tip.repo, &oid, &what],
+            (state, style),
+            (LANDED, ago(ctx.now_ms, tip.landed_at_ms)),
+            t,
+        )];
         if red && !tip.failed.is_empty() {
             let names: Vec<String> = tip.failed.iter().map(|n| clean(n)).collect();
             out.push(Line::styled(
                 format!("      failing: {}", names.join(", ")),
                 t.alert,
+            ));
+        }
+        if !red && !tip.passed_on_retry.is_empty() {
+            let names: Vec<String> = tip.passed_on_retry.iter().map(|n| clean(n)).collect();
+            out.push(Line::styled(
+                format!("      passed on retry: {}", names.join(", ")),
+                t.notable,
             ));
         }
         if b.newer > 0 {
@@ -822,9 +1016,7 @@ impl CiBoardView {
 
     /// A PR in a merge queue: its place, the queue's state for it, and
     /// GitHub's estimate.
-    fn queue_line(q: &QueueRow, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
-        let t = ctx.theme;
-        let pr_ref = q.pr.pr_ref.to_string();
+    fn queue_state(q: &QueueRow) -> String {
         let mut state = format!(
             "#{} in queue · {}",
             q.entry.position,
@@ -836,20 +1028,19 @@ impl CiBoardView {
                 ngt_core::time::age(eta.saturating_mul(1000) as i64, 0)
             ));
         }
-        let age = format!("read {}", ago(ctx.now_ms, q.read_at_ms));
-        let title_w = cols
-            .saturating_sub(4 + pr_ref.len() + 2 + super::text::width(&state) + 2 + age.len() + 1);
-        Line::from(vec![
-            Span::raw(" "),
-            Span::styled(t.icons.pending, t.pending),
-            Span::raw(" "),
-            Span::styled(pr_ref, t.body),
-            Span::raw("  "),
-            Span::raw(fit(&q.pr.title, title_w, t.icons.ellipsis)),
-            Span::raw("  "),
-            Span::styled(state, t.pending),
-            Span::styled(format!("  {age}"), t.muted),
-        ])
+        state
+    }
+
+    fn queue_line(q: &QueueRow, c: &Columns, ctx: &Ctx<'_>) -> Line<'static> {
+        let t = ctx.theme;
+        let number = format!("#{}", q.pr.pr_ref.number);
+        c.line(
+            (t.icons.pending, t.pending),
+            [&q.pr.pr_ref.full_name, &number, &q.pr.title],
+            (Self::queue_state(q), t.pending),
+            (READ, ago(ctx.now_ms, q.read_at_ms)),
+            t,
+        )
     }
 
     fn header(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
@@ -1173,6 +1364,7 @@ impl Component for CiBoardView {
             Update::CiBoard(board) => {
                 let before = self.chosen().and_then(|r| self.key_of(r));
                 self.note_changes(board);
+                self.widths = Self::measure(board);
                 self.board = Some(Arc::clone(board));
                 self.error = None;
                 self.build(before);
@@ -1225,6 +1417,15 @@ impl Component for CiBoardView {
                 body
             }
             _ => body,
+        };
+        // The column heads over the parts, as landed's (NEX-288).
+        let body = if self.board.is_some() && self.rows.iter().any(|r| r.item()) {
+            let [heads, body] =
+                Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
+            frame.render_widget(Columns::new(cols, self.widths).heads(ctx.theme), heads);
+            body
+        } else {
+            body
         };
         let height = usize::from(body.height);
         self.page.set(height.saturating_sub(1).max(1));

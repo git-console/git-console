@@ -355,9 +355,9 @@ impl Columns {
             (REASONS_W, 0)
         };
         let fixed = |pr: usize, why: usize| {
-            // ` ›` gutter, ` C Rᵇ ` glyphs, a gap before each column, and
-            // one free cell at the end.
-            2 + 6 + pr + 2 + 2 + why + if who > 0 { 2 + who } else { 0 } + 2 + age + 1
+            // The cursor in the first cell (NEX-288), ` C Rᵇ ` glyphs, a
+            // gap before each column, and one free cell at the end.
+            1 + 6 + pr + 2 + 2 + why + if who > 0 { 2 + who } else { 0 } + 2 + age + 1
         };
         let mut c = Self {
             pr,
@@ -930,9 +930,10 @@ impl NextView {
         let (age, old) = age_of(row, ctx.now_ms);
         // Old facts keep their warning on a dim row.
         let age_style = if old { t.warn } else { dim(t.muted) };
+        // The cursor in the first cell, as in the list (NEX-288).
         let cursor = if chosen { t.icons.cursor } else { " " };
         let mut spans = vec![
-            Span::styled(format!(" {cursor}"), t.accent),
+            Span::styled(cursor, t.accent),
             Span::raw(" "),
             Span::styled(ci, dim(ci_style)),
             Span::raw(" "),
@@ -1003,9 +1004,9 @@ impl NextView {
         if let Some(bots) = issue.bots().filter(|b| *b > 0) {
             text.push_str(&format!(" · {bots} by bots"));
         }
-        let room = cols.saturating_sub(8 + width(t.icons.same_issue) + 1);
+        let room = cols.saturating_sub(7 + width(t.icons.same_issue) + 1);
         Line::from(vec![
-            Span::styled(format!(" {cursor}"), t.accent),
+            Span::styled(cursor, t.accent),
             Span::raw("      "),
             Span::styled(t.icons.same_issue, t.accent),
             Span::raw(" "),
@@ -1138,7 +1139,7 @@ impl NextView {
         // columns on a narrow screen.
         let ell = t.icons.ellipsis;
         let mut text = format!(
-            "{:8}{}  {}  {}",
+            "{:7}{}  {}  {}",
             "",
             fit("PR", c.pr, ell),
             fit("TITLE", c.title, ell),
@@ -1750,7 +1751,7 @@ impl Component for NextView {
                     let id = &rows[k].pr.id;
                     // Changed by a read, not chosen yet (NEX-255).
                     if !chosen && self.marks.contains(id) {
-                        line.spans[0] = Span::styled(format!(" {}", t.icons.mark), t.new);
+                        line.spans[0] = Span::styled(t.icons.mark, t.new);
                     }
                     let line = if chosen { line.style(t.selected) } else { line };
                     let under = if chosen { t.selected.bg } else { None };

@@ -23,7 +23,7 @@ use super::text::{clean, fit, fit_middle, width, wrap_indented};
 use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
-use crate::format::ago;
+use crate::format::{AGO_W, ago};
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
 
 pub const NAME: &str = "overlap";
@@ -295,11 +295,12 @@ impl OverlapView {
             .map_or_else(|| "ghost".to_owned(), clean);
         let age = ago(ctx.now_ms, pr.updated_at_ms);
         let note = note.unwrap_or_default();
-        // Lead, mark, number and gaps, author (16 cells) and age.
-        let fixed = 3 + 1 + 1 + number.len() + 2 + 2 + AUTHOR_CELLS + 2 + age.len() + 1;
-        let title_w = cols.saturating_sub(fixed + note.len());
+        // Lead, mark, number and gaps, author (16 cells) and age (the
+        // widest age, so the author column stays; NEX-288).
+        let fixed = 2 + 1 + 1 + number.len() + 2 + 2 + AUTHOR_CELLS + 2 + AGO_W + 1;
+        let title_w = cols.saturating_sub(fixed + width(&note));
         Line::from(vec![
-            Span::raw("   "),
+            Span::raw("  "),
             Span::styled(mark, style),
             Span::raw(" "),
             Span::styled(number, t.body),
@@ -324,8 +325,9 @@ impl OverlapView {
         match row {
             Row::Group(g) => {
                 let group = &map.groups[g];
+                // Over the glyphs, as landed's day heads (NEX-288).
                 Line::from(vec![
-                    Span::styled(format!(" {}", clean(&group.repo)), t.body),
+                    Span::styled(format!("  {}", clean(&group.repo)), t.body),
                     Span::raw(format!(
                         " onto {} · {} change the same {}",
                         clean(&group.base),
@@ -342,7 +344,7 @@ impl OverlapView {
                 let group = &map.groups[g];
                 // As many whole paths as fit, then how many more; the
                 // first is cut in the middle when it alone is too long.
-                let lead = 5;
+                let lead = 4;
                 let room = cols.saturating_sub(lead);
                 let mut shown: Vec<String> = Vec::new();
                 let mut used = 0;
@@ -390,7 +392,7 @@ impl OverlapView {
             ),
             // A group head in faint capitals, its count and why after it.
             Row::NotKnownHead => Line::from(vec![
-                Span::styled(" NOT KNOWN", t.faint),
+                Span::styled("  NOT KNOWN", t.faint),
                 Span::styled(format!("  {}", map.not_known.len()), t.warn),
                 Span::styled(
                     format!(
@@ -597,9 +599,10 @@ impl Component for OverlapView {
             .map(|i| {
                 let mut line = self.line(self.rows[i], cols, ctx);
                 if Some(i) == chosen {
-                    // The cursor in the accent, as in the list (NEX-259).
-                    if let Some(lead) = line.spans.first_mut().filter(|s| s.content == "   ") {
-                        *lead = Span::styled(format!(" {} ", t.icons.cursor), t.accent);
+                    // The cursor in the accent in the first cell, as in the
+                    // list (NEX-259, NEX-288).
+                    if let Some(lead) = line.spans.first_mut().filter(|s| s.content == "  ") {
+                        *lead = Span::styled(format!("{} ", t.icons.cursor), t.accent);
                     }
                     line.style(t.selected)
                 } else {

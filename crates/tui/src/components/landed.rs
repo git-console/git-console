@@ -25,7 +25,7 @@ use super::filter_line::{self, FilterLine};
 use super::status::{
     Fresh, Message, NOT_KNOWN, READ_FAILED, SYNC_FAILED, feeds_stale_after_ms, mains, partial_empty,
 };
-use super::text::{clean, fit, width, wrap_indented};
+use super::text::{cell, clean, fit, width, wrap_indented};
 use super::{Component, Ctx, Fact};
 use crate::action::{Action, Goal};
 use crate::event::AppEvent;
@@ -181,11 +181,15 @@ const TABS: [(&str, &str); 5] = [
 const RELEASE_W: usize = 12;
 
 /// From this width on, rows show the author, the PR's size and how long
-/// CI took (NEX-162).
-const WIDE: usize = 120;
+/// CI took (NEX-162). The other column grids follow it (NEX-288).
+pub(crate) const WIDE: usize = 120;
 
 /// Cells of the author column.
-const AUTHOR_W: usize = 14;
+pub(crate) const AUTHOR_W: usize = 14;
+
+/// The title keeps this many cells; extra columns give way first
+/// (NEX-262). The other column grids follow it (NEX-288).
+pub(crate) const TITLE_MIN: usize = 16;
 
 /// Red workflows the footer explains at most (NEX-68).
 const RED_SHOWN: usize = 3;
@@ -210,13 +214,6 @@ const OID_FROM: usize = 160;
 
 /// The cursor's cell and a space before the first column (NEX-262).
 const LEAD: usize = 2;
-
-/// `text` in a column of `w` cells, cut to leave a space before the
-/// next column (review of #316: a value that filled its column ran into
-/// the next one).
-fn cell(text: &str, w: usize, ell: &str) -> String {
-    format!("{} ", fit(text, w.saturating_sub(1), ell))
-}
 
 /// Cells of each column of a row; 0: not shown.
 struct Columns {
@@ -1199,13 +1196,13 @@ impl LandedView {
         let mut author = if cols >= WIDE { AUTHOR_W + 1 } else { 0 };
         let mut oid = if cols >= OID_FROM { 8 } else { 0 };
         let fixed = LEAD + ci + time + repo + pr + size;
-        if cols.saturating_sub(fixed + release + oid + author) < 16 {
+        if cols.saturating_sub(fixed + release + oid + author) < TITLE_MIN {
             author = 0;
         }
-        if cols.saturating_sub(fixed + release + oid + author) < 16 {
+        if cols.saturating_sub(fixed + release + oid + author) < TITLE_MIN {
             release = 0;
         }
-        if cols.saturating_sub(fixed + release + oid + author) < 16 {
+        if cols.saturating_sub(fixed + release + oid + author) < TITLE_MIN {
             oid = 0;
         }
         Columns {

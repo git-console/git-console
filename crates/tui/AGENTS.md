@@ -394,3 +394,10 @@ actionable.
   `facts`; the diff's seen count changes as you scroll, so it counts
   each frame, as its header line does. A fact the view does not know
   is `status::NOT_KNOWN`.
+- Column grids (NEX-288) use `text::cell` and landed's `WIDE`,
+  `AUTHOR_W` and `TITLE_MIN`. Measure a column's widest value when the
+  rows change (`build`, `update`); size an age column with
+  `format::AGO_W`, so a minute that adds a digit never cuts it. A ref
+  that has a terminal link is never cut and stays one piece: the link
+  finds its whole label in the row's cells (`terminal::link`), so a cut
+  ref has no link. The title gives way instead.

@@ -79,6 +79,13 @@ pub fn fit(s: &str, max: usize, ellipsis: &str) -> String {
     out
 }
 
+/// `text` in a column of `w` cells, cut to leave a space before the
+/// next column (review of #316: a value that filled its column ran into
+/// the next one). Every view's column grid uses it (NEX-288).
+pub fn cell(text: &str, w: usize, ell: &str) -> String {
+    format!("{} ", fit(text, w.saturating_sub(1), ell))
+}
+
 /// `s` in at most `max` cells, cut in the middle with `ellipsis`, so the
 /// start and the end stay (a breadcrumb keeps its section and its PR).
 /// Not padded.

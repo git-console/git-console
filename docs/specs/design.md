@@ -413,6 +413,30 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   read while the map stays is in warn. Landed says passing,
   failing and not known; its `ci:` filter keeps its values
   (`ci:pass`), which are grammar.
+- Column grids (NEX-288): the CI board, search and the x-ray line up
+  their rows as landed does. The `›` cursor is in the first column of
+  every list (`:next`, the checks view and overlap too); a group head
+  starts in column 2. A column is as wide as its widest value, measured
+  when the rows change, never at each frame; an age column is as wide
+  as the widest age (`just now`, `11mo ago`). The title takes the rest
+  and keeps 16 cells; other columns give way first.
+  The board has one grid for its three parts, under faint heads: REPO,
+  REF (the PR's number or the commit), TITLE, STATE (at most a quarter
+  of the width; a long value is cut) and WHEN. WHEN names what its time
+  is: `updated 12m ago` for a PR, `landed 2h ago` for a branch's
+  commit, `read 3m ago` for a PR in a merge queue (its place is as old
+  as that read). WHEN shows at every width from 80 columns. Below 120
+  columns (founder 2026-11-04) it holds the bare age and each part's
+  head says what the time is, muted (`MY PRS · updated`, `DEFAULT
+  BRANCHES · landed`, `MERGE QUEUE · read`); REPO takes 12 cells, so
+  the title has about 28 at 80 columns. To keep the title, STATE gives
+  way first (down to 8 cells), then the repo, then WHEN; REF never does. The names of the checks that passed on a retry
+  are on a note line, as the failing names are.
+  Search has REF (`org/repo#12` or `org/repo c0ffeec`), TITLE, STATE (a
+  commit's PR there) and WHEN. REF is never cut, so its terminal link
+  stays; STATE, then WHEN give way to keep the title. The x-ray's commit
+  rows have no heads (the tree mixes kinds of rows): title, author,
+  age, size and files, then the thread counts at the right end.
 - The PR view and the path view (NEX-259, part 4): the PR view's fact
   labels (Size, Areas, Merge, Base, Shared, Review, CI, Stack) are
   faint, as the preview's; the size line has its label too. A value

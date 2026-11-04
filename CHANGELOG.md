@@ -475,6 +475,17 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- The CI board, search and the x-ray line up their rows in columns, as
+  landed does (NEX-288). The board and search have faint column heads
+  (REPO, REF, TITLE, STATE, WHEN on the board; REF, TITLE, STATE, WHEN
+  in search). Each column is as wide as its widest value, and the title
+  takes the rest. The board's WHEN says what each time is (`updated`,
+  `landed`, `read`); below 120 columns it shows the bare age, the part's
+  head says what it is, and REPO takes 12 cells, so the title has more
+  room. The checks that passed on a retry are on a line of their own. The x-ray's commits show the author, age, size and
+  files in columns. `:next`, the checks view and overlap put the `›`
+  cursor in the first column, as the other lists do. Overlap keeps the
+  author and age in one column on every row.
 - The large header's key grid has a last column, MORE, for keys their
   own group has no room for (NEX-293). Each heading now names only its
   own keys: before, `L landed` and `C checks` could show under

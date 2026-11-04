@@ -20,12 +20,13 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::input::{LineInput, Outcome};
+use super::landed::TITLE_MIN;
 use super::status::{NOT_KNOWN, filter_fact};
-use super::text::{clean, fit, width};
+use super::text::{cell, clean, width};
 use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
-use crate::format::ago;
+use crate::format::{AGO_W, ago};
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
 
 pub const NAME: &str = "Search";
@@ -122,6 +123,108 @@ const CHECKS: usize = 9;
 /// Lines each hit takes: the PR, then where the terms show.
 const HIT_LINES: usize = 2;
 
+/// The cursor's cell and a space before the first column (NEX-288).
+const LEAD: usize = 2;
+
+/// The widest value of each column, measured from the hits when an
+/// answer arrives (NEX-288): never in `render`. Ages count as `AGO_W`.
+#[derive(Debug, Clone, Copy, Default)]
+struct Widths {
+    refs: usize,
+    state: usize,
+    when: usize,
+}
+
+impl Widths {
+    fn of(f: &Found) -> Self {
+        let refs = f.hits.iter().map(|h| width(&h.pr.pr_ref.to_string()));
+        let refs = refs.chain(f.commits.iter().map(|c| width(&SearchView::commit_ref(c))));
+        let states = f.hits.iter().map(|h| SearchView::pr_state(h).len());
+        let states = states.chain(f.commits.iter().map(|c| SearchView::commit_pr(c).len()));
+        let when = [
+            (!f.hits.is_empty(), "read "),
+            (!f.commits.is_empty(), "landed "),
+        ]
+        .into_iter()
+        .filter_map(|(any, word)| any.then_some(word.len() + AGO_W))
+        .max();
+        Self {
+            refs: refs.max().unwrap_or(0),
+            state: states.max().unwrap_or(0),
+            when: when.unwrap_or(0),
+        }
+    }
+}
+
+/// Cells of each column of a hit's first line, as landed's: the title
+/// takes the rest and keeps `TITLE_MIN`; STATE, then WHEN give way to
+/// keep it. REF never gives way and is never cut: its terminal link
+/// finds the whole ref in the row (`terminal::link`).
+#[derive(Debug, Clone, Copy)]
+struct Columns {
+    refs: usize,
+    title: usize,
+    state: usize,
+    when: usize,
+}
+
+impl Columns {
+    fn new(cols: usize, w: Widths) -> Self {
+        let refs = w.refs + 2;
+        let (mut state, mut when) = (w.state + 2, w.when + 1);
+        let rest = |state: usize, when: usize| cols.saturating_sub(LEAD + refs + state + when);
+        if rest(state, when) < TITLE_MIN {
+            state = 0;
+        }
+        if rest(state, when) < TITLE_MIN {
+            when = 0;
+        }
+        Self {
+            refs,
+            title: rest(state, when),
+            state,
+            when,
+        }
+    }
+
+    /// The column heads, faint, as landed's.
+    fn heads(&self, t: &crate::theme::Theme) -> Line<'static> {
+        let ell = t.icons.ellipsis;
+        let mut text = " ".repeat(LEAD);
+        for (w, name) in [
+            (self.refs, "REF"),
+            (self.title, "TITLE"),
+            (self.state, "STATE"),
+            (self.when, "WHEN"),
+        ] {
+            if w > 0 {
+                text.push_str(&cell(name, w, ell));
+            }
+        }
+        Line::styled(text, t.faint)
+    }
+
+    /// A hit's first line. The ref is whole and one piece, for its link.
+    fn line(&self, values: [&str; 4], t: &crate::theme::Theme) -> Line<'static> {
+        let ell = t.icons.ellipsis;
+        let [refs, title, state, when] = values;
+        let mut spans = vec![Span::raw(" ".repeat(LEAD))];
+        // Whole, padded to the column: `cell` would cut it.
+        let refs = clean(refs);
+        let pad = " ".repeat(self.refs.saturating_sub(width(&refs)));
+        spans.push(Span::styled(format!("{refs}{pad}"), t.body));
+        if self.title > 0 {
+            spans.push(Span::raw(cell(title, self.title, ell)));
+        }
+        for (w, text) in [(self.state, state), (self.when, when)] {
+            if w > 0 {
+                spans.push(Span::styled(cell(text, w, ell), t.muted));
+            }
+        }
+        Line::from(spans)
+    }
+}
+
 pub struct SearchView {
     input: LineInput,
     /// The input has the keys.
@@ -141,6 +244,8 @@ pub struct SearchView {
     /// The time of the last frame: a landed view opens far enough back.
     now_ms: Cell<i64>,
     tz: TimeZone,
+    /// The columns' widest values, from the last answer (NEX-288).
+    widths: Widths,
 }
 
 /// One row of the list: PRs first, then landed commits.
@@ -174,6 +279,7 @@ impl SearchView {
             page: Cell::new(10),
             now_ms: Cell::new(0),
             tz,
+            widths: Widths::default(),
         }
     }
 
@@ -326,47 +432,42 @@ impl SearchView {
         Line::from(spans)
     }
 
-    fn pr_line(hit: &Hit, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
-        let t = ctx.theme;
+    fn pr_state(hit: &Hit) -> &'static str {
         let pr = &hit.pr;
-        let state = if pr.is_draft && pr.state == ngt_proto::PrState::Open {
+        if pr.is_draft && pr.state == ngt_proto::PrState::Open {
             "draft"
         } else {
             pr.state.as_str()
-        };
-        let pr_ref = pr.pr_ref.to_string();
-        let age = format!("read {}", ago(ctx.now_ms, pr.fetched_at_ms));
-        let fixed = 2 + width(&pr_ref) + 2 + 2 + 6 + 2 + width(&age) + 1;
-        Line::from(vec![
-            Span::raw("  "),
-            Span::styled(pr_ref, t.body),
-            Span::raw("  "),
-            Span::raw(fit(&pr.title, cols.saturating_sub(fixed), t.icons.ellipsis)),
-            Span::raw("  "),
-            Span::styled(format!("{state:<6}"), t.muted),
-            Span::styled(format!("  {age}"), t.muted),
-        ])
+        }
     }
 
-    fn commit_line(c: &CommitHit, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
-        let t = ctx.theme;
-        let at = format!("{} {}", c.repo, c.oid.chars().take(7).collect::<String>());
+    fn pr_line(hit: &Hit, c: &Columns, ctx: &Ctx<'_>) -> Line<'static> {
+        let pr = &hit.pr;
+        let age = format!("read {}", ago(ctx.now_ms, pr.fetched_at_ms));
+        let pr_ref = pr.pr_ref.to_string();
+        c.line([&pr_ref, &pr.title, Self::pr_state(hit), &age], ctx.theme)
+    }
+
+    /// `org/repo c0ffeec`.
+    fn commit_ref(c: &CommitHit) -> String {
+        format!(
+            "{} {}",
+            clean(&c.repo),
+            c.oid.chars().take(7).collect::<String>()
+        )
+    }
+
+    /// The commit's PR, or that it had none.
+    fn commit_pr(c: &CommitHit) -> String {
+        c.pr.map_or("no PR".to_owned(), |n| format!("#{n}"))
+    }
+
+    fn commit_line(c: &CommitHit, cols: &Columns, ctx: &Ctx<'_>) -> Line<'static> {
         let age = format!("landed {}", ago(ctx.now_ms, c.landed_at_ms));
-        let pr = c.pr.map_or("no PR".to_owned(), |n| format!("#{n}"));
-        let fixed = 2 + width(&at) + 2 + 2 + width(&pr) + 2 + width(&age) + 1;
-        Line::from(vec![
-            Span::raw("  "),
-            Span::styled(at, t.body),
-            Span::raw("  "),
-            Span::raw(fit(
-                &c.headline,
-                cols.saturating_sub(fixed),
-                t.icons.ellipsis,
-            )),
-            Span::raw("  "),
-            Span::styled(pr, t.muted),
-            Span::styled(format!("  {age}"), t.muted),
-        ])
+        cols.line(
+            [&Self::commit_ref(c), &c.headline, &Self::commit_pr(c), &age],
+            ctx.theme,
+        )
     }
 
     /// Where the terms show in a PR, marked; empty when no term shows as
@@ -437,12 +538,12 @@ impl SearchView {
         Line::from(spans)
     }
 
-    fn lines(item: &Item<'_>, cols: usize, ctx: &Ctx<'_>) -> [Line<'static>; 2] {
+    fn lines(item: &Item<'_>, c: &Columns, cols: usize, ctx: &Ctx<'_>) -> [Line<'static>; 2] {
         match item {
-            Item::Pr(h) => [Self::pr_line(h, cols, ctx), Self::hit_snippet(h, cols, ctx)],
-            Item::Commit(c) => [
-                Self::commit_line(c, cols, ctx),
-                Self::snippet_line("commit", None, &c.snippet, cols, ctx),
+            Item::Pr(h) => [Self::pr_line(h, c, ctx), Self::hit_snippet(h, cols, ctx)],
+            Item::Commit(commit) => [
+                Self::commit_line(commit, c, ctx),
+                Self::snippet_line("commit", None, &commit.snippet, cols, ctx),
             ],
         }
     }
@@ -584,6 +685,7 @@ impl Component for SearchView {
             // Only the newest query's answer shows; an older one is late.
             Update::Searched { seq, found } if *seq == self.sent.get() => {
                 let before = self.chosen().map(|i| Self::key_of(&i));
+                self.widths = Widths::of(found);
                 self.found = Some(Arc::clone(found));
                 self.shown = self.input.value().trim().to_owned();
                 self.error = None;
@@ -623,6 +725,16 @@ impl Component for SearchView {
         }
         frame.render_widget(self.status(ctx), status);
         let len = self.len();
+        let c = Columns::new(cols, self.widths);
+        // The column heads over the hits, as landed's (NEX-288).
+        let body = if len > 0 {
+            let [heads, body] =
+                Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
+            frame.render_widget(c.heads(t), heads);
+            body
+        } else {
+            body
+        };
         let height = usize::from(body.height);
         let fits = (height / HIT_LINES).max(1);
         self.page.set(fits.saturating_sub(1).max(1));
@@ -639,7 +751,7 @@ impl Component for SearchView {
         let lines: Vec<Line> = (top..len.min(top + fits))
             .filter_map(|i| self.item(i).map(|item| (i, item)))
             .flat_map(|(i, item)| {
-                let [mut line, snippet] = Self::lines(&item, cols, ctx);
+                let [mut line, snippet] = Self::lines(&item, &c, cols, ctx);
                 let line = if i == self.sel {
                     ctx.select_row(body, (i - top) * HIT_LINES);
                     // The cursor in the first cell, as in the list (NEX-259).

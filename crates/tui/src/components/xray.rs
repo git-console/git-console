@@ -32,13 +32,14 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::landed::{AUTHOR_W, TITLE_MIN};
 use super::popup::{Choice, Memories, centred, skip_to};
 use super::status::{Fresh, Message, NOT_KNOWN, count as plural};
-use super::text::{clean, fit, fit_middle, visible, width, wrap_line};
+use super::text::{cell, clean, fit, fit_middle, visible, width, wrap_line};
 use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
-use crate::format::ago;
+use crate::format::{AGO_W, ago};
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
 
 pub const NAME: &str = "x-ray";
@@ -227,10 +228,68 @@ pub struct XrayView {
     /// pressed on (NEX-246).
     picks: Memories<String, String>,
     message: Option<Message>,
+    /// The commit rows' widest values (NEX-288).
+    widths: Widths,
 }
 
 /// Versions whose `c` choice the view keeps: more than PRs have.
 const PICKS_KEPT: usize = 100;
+
+/// A commit row's cells before its title: the cursor's cell, the fold
+/// mark and a space, the number and the short ID.
+const COMMIT_LEAD: usize = 3 + 4 + 8;
+
+/// The widest value of each column of the commit rows, measured when the
+/// tree is built (NEX-288): never in `render`.
+#[derive(Debug, Clone, Copy, Default)]
+struct Widths {
+    author: usize,
+    size: usize,
+    files: usize,
+    /// The thread counts at the right end.
+    tail: usize,
+}
+
+/// Cells of each column of a commit row, as landed's: the title takes
+/// the rest; 0: not shown.
+#[derive(Debug, Clone, Copy)]
+struct Columns {
+    title: usize,
+    author: usize,
+    age: usize,
+    size: usize,
+    files: usize,
+}
+
+impl Columns {
+    /// `pad`: the cells a version adds before the row. The author, the
+    /// files, then the size give way to keep the title `TITLE_MIN`, as
+    /// landed's extra columns.
+    fn new(cols: usize, pad: usize, w: Widths) -> Self {
+        let mut c = Self {
+            title: 0,
+            author: w.author.min(AUTHOR_W) + 1,
+            age: AGO_W + 1,
+            size: w.size + 1,
+            files: w.files + 1,
+        };
+        let tail = if w.tail > 0 { w.tail + 2 } else { 0 };
+        let rest = |c: &Self| {
+            cols.saturating_sub(COMMIT_LEAD + pad + c.author + c.age + c.size + c.files + tail)
+        };
+        if rest(&c) < TITLE_MIN {
+            c.author = 0;
+        }
+        if rest(&c) < TITLE_MIN {
+            c.files = 0;
+        }
+        if rest(&c) < TITLE_MIN {
+            c.size = 0;
+        }
+        c.title = rest(&c);
+        c
+    }
+}
 
 /// A version's name: `v3`, `after v3`, or the commits it holds.
 pub fn version_label(v: &Version) -> String {
@@ -275,6 +334,7 @@ impl XrayView {
             picker: None,
             picks: Memories::new(PICKS_KEPT),
             message: None,
+            widths: Widths::default(),
         };
         if let Some(d) = detail {
             v.take_detail(d);
@@ -450,6 +510,7 @@ impl XrayView {
             self.head.as_deref(),
         );
         self.place_versions();
+        self.widths = self.measure();
         self.lay_out();
         if let Some(key) = before
             && let Some(i) = (0..self.rows.len()).find(|&i| self.row_is(self.rows[i], &key))
@@ -457,6 +518,46 @@ impl XrayView {
             self.sel = i;
         }
         self.sel = self.sel.min(self.rows.len().saturating_sub(1));
+    }
+
+    /// The widest author, size, file count and thread count of the
+    /// commit rows (NEX-288).
+    fn measure(&self) -> Widths {
+        let mut w = Widths::default();
+        for g in &self.tree.groups {
+            // Glyphs are one cell in every set (ADR 0005).
+            let (tail, _) = Self::count_text(g.threads, g.open, "?", "?");
+            w.tail = w.tail.max(width(&tail));
+            let Kind::Commit(i) = g.kind else { continue };
+            let Some(c) = self.list().map(|l| &l.commits[i]) else {
+                continue;
+            };
+            w.author = w.author.max(width(&Self::author(c)));
+            w.size = w.size.max(width(&Self::size(c, "-")));
+            w.files = w.files.max(width(&Self::files(c, "?")));
+        }
+        w
+    }
+
+    /// Who wrote a commit.
+    fn author(c: &ngt_core::xray::Commit) -> String {
+        c.author_login
+            .as_deref()
+            .or(c.author_name.as_deref())
+            .map_or_else(|| "unknown author".to_owned(), clean)
+    }
+
+    /// `+12 −3`; `minus`: the theme's minus sign.
+    fn size(c: &ngt_core::xray::Commit, minus: &str) -> String {
+        format!("+{} {minus}{}", c.additions, c.deletions)
+    }
+
+    /// `2 files`; `unknown`: the theme's glyph for a count not known.
+    fn files(c: &ngt_core::xray::Commit, unknown: &str) -> String {
+        match c.changed_files {
+            Some(n) => plural(n, "file", "files"),
+            None => format!("{unknown} files"),
+        }
     }
 
     /// What a row stands for, apart from its place.
@@ -996,11 +1097,17 @@ impl XrayView {
     /// `◉ 2 open` or `✓ 3`, for a node with threads.
     fn counts(threads: usize, open: usize, ctx: &Ctx<'_>) -> (String, Style) {
         let t = ctx.theme;
+        let (text, open) = Self::count_text(threads, open, t.icons.ok, t.icons.pending);
+        // Open threads are a fact, not a doubt (NEX-231).
+        (text, if open { t.pending } else { t.muted })
+    }
+
+    /// `✓ 2` or `◉ 1 open`, and whether threads are open.
+    fn count_text(threads: usize, open: usize, ok: &str, pending: &str) -> (String, bool) {
         match (threads, open) {
-            (0, _) => (String::new(), t.muted),
-            (n, 0) => (format!("{} {n}", t.icons.ok), t.muted),
-            // Open threads are a fact, not a doubt (NEX-231).
-            (_, o) => (format!("{} {o} open", t.icons.pending), t.pending),
+            (0, _) => (String::new(), false),
+            (n, 0) => (format!("{ok} {n}"), false),
+            (_, o) => (format!("{pending} {o} open"), true),
         }
     }
 
@@ -1213,32 +1320,30 @@ impl XrayView {
                         let Some(c) = self.list().map(|l| &l.commits[*i]) else {
                             return Line::default();
                         };
-                        let who = c
-                            .author_login
-                            .as_deref()
-                            .or(c.author_name.as_deref())
-                            .map_or_else(|| "unknown author".to_owned(), clean);
                         let at = c.authored_at_ms.unwrap_or(c.committed_at_ms);
-                        let files = match c.changed_files {
-                            Some(n) => plural(n, "file", "files"),
-                            None => format!("{} files", t.icons.unknown),
-                        };
-                        vec![
+                        // Columns, as landed's (NEX-288): the title takes
+                        // the rest, so its end and the values line up.
+                        let w = Columns::new(cols, pad.len(), self.widths);
+                        let ell = t.icons.ellipsis;
+                        let mut lead = vec![
                             Span::raw(format!(" {pad}{mark} ")),
                             Span::styled(format!("{:>3} ", i + 1), t.muted),
                             Span::styled(format!("{} ", &c.oid[..7.min(c.oid.len())]), t.body),
-                            Span::raw(format!("{}  ", clean(&c.headline))),
-                            Span::styled(
-                                format!(
-                                    "{who} · {} · +{} {}{} · {files}",
-                                    ago(ctx.now_ms, at),
-                                    c.additions,
-                                    t.icons.minus,
-                                    c.deletions
-                                ),
-                                t.muted,
-                            ),
-                        ]
+                        ];
+                        if w.title > 0 {
+                            lead.push(Span::raw(cell(&c.headline, w.title, ell)));
+                        }
+                        for (cells, text) in [
+                            (w.author, Self::author(c)),
+                            (w.age, ago(ctx.now_ms, at)),
+                            (w.size, Self::size(c, t.icons.minus)),
+                            (w.files, Self::files(c, t.icons.unknown)),
+                        ] {
+                            if cells > 0 {
+                                lead.push(Span::styled(cell(&text, cells, ell), t.muted));
+                            }
+                        }
+                        lead
                     }
                     Kind::Gone(oid) => vec![
                         Span::raw(format!(" {pad}{mark}     ")),

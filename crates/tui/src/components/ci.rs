@@ -399,7 +399,7 @@ impl CiView {
     fn columns(cols: usize, names: usize) -> Columns {
         let bars = cols >= BARS_FROM;
         let fixed =
-            5 + 1 + WORD + 1 + DUR + 2 + WHEN + if bars { 2 + BAR_W + 2 + MEDIAN_W } else { 0 };
+            4 + 1 + WORD + 1 + DUR + 2 + WHEN + if bars { 2 + BAR_W + 2 + MEDIAN_W } else { 0 };
         let event = if cols >= fixed + 30 + 2 + EVENT {
             EVENT
         } else {
@@ -417,7 +417,7 @@ impl CiView {
     fn heads(c: Columns, t: &crate::theme::Theme) -> Line<'static> {
         let ell = t.icons.ellipsis;
         let mut text = format!(
-            "     {} {} {}",
+            "    {} {} {}",
             fit("NAME", c.name, ell),
             fit("STATE", WORD, ell),
             right("TIME", DUR, ell)
@@ -466,11 +466,12 @@ impl CiView {
         };
         let when = checks::when(o, c, ctx.now_ms);
         let event = c.event.as_deref().map(clean).unwrap_or_default();
-        // " › ✗ " then name, state, duration, when, and the event if room.
+        // "› ✗ " then name, state, duration, when, and the event if room:
+        // the cursor in the first cell, as in the list (NEX-288).
         let (bars, event_w, name_w) = (cols.bars, cols.event, cols.name);
         let cursor = if chosen { t.icons.cursor } else { " " };
         let mut spans = vec![
-            Span::styled(format!(" {cursor} "), t.accent),
+            Span::styled(format!("{cursor} "), t.accent),
             Span::styled(glyph, style),
             Span::raw(" "),
             Span::raw(fit(&clean(&c.name), name_w, ell)),
@@ -762,7 +763,8 @@ impl Component for CiView {
             .skip(top_row)
             .take(height)
             .map(|(at, row)| match row {
-                Row::Group(name) => Line::styled(format!(" {name}"), t.faint),
+                // Over the glyphs, as landed's day heads (NEX-288).
+                Row::Group(name) => Line::styled(format!("  {name}"), t.faint),
                 Row::Check(i) => {
                     let (o, check) = &self.checks[*i];
                     let time = self.times.get(*i).copied().unwrap_or((None, None));
