@@ -482,6 +482,8 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- The local soak script clears all supported agent markers before it starts
+  the TUI, including markers inherited from a tmux server.
 - From 160 columns the PR view has two columns (NEX-294): the facts,
   the checks and the reviews at the left; the description, the threads
   and the conversation at the right, wrapped at 100 cells. The left

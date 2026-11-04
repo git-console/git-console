@@ -244,6 +244,21 @@ repos. This review did not run it. Reuse it where suitable, with a controlled
 fixture for failure injection and checks of selected IDs and stored facts.
 The missing evidence is a recorded combined run, not a missing soak tool.
 
+Follow-up, 2026-11-04: the launch script cleared only four agent markers.
+It left 13 markers that `cli::output::agent` also checks, including
+`CODEX_THREAD_ID` and `CODEX_SANDBOX`. These select agent mode and prevent
+TUI startup. The script now clears all 17 markers inside the tmux pane,
+where it also covers values retained by an existing tmux server. This
+changes only the local test launcher; normal CLI agent detection stays on.
+
+A launch probe ran the complete old and new scripts in a separate tmux
+server with all 17 markers set. It used zero cycles and a small executable
+that recorded whether stdout was a terminal and which markers remained.
+Both launches had a terminal. The old launch retained 13 markers; the new
+launch retained none. This checks the shell and tmux launch boundary. It
+does not test the real TUI, navigation, long-session resource use or failure
+recovery. The combined 30-minute run below remains open.
+
 Existing tests cover many local invariants. They do not replace a combined
 run of repeated sync, navigation, search, prune, CLI reads and failed host
 pages over a long session. Record process RSS, database and WAL sizes,

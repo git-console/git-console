@@ -41,9 +41,14 @@ printf '#!/bin/sh\necho "$@" >> "%s/browser.log"\n' "$dir" >"$dir/bin/browser"
 chmod +x "$dir/bin/browser"
 
 session=ngt-soak-$$
-# An agent's variables make ngt refuse the TUI (NEX-82).
+# Clear every marker checked by cli::output::agent (NEX-82).
+# Do this in the pane: an existing tmux server can retain these variables.
 tmux new-session -d -s "$session" -x 160 -y 45 \
-  "env -u CLAUDECODE -u CLAUDE_CODE -u AI_AGENT -u CLAUDE_CODE_CHILD_SESSION \
+  "env -u AI_AGENT -u AGENT -u CURSOR_EXTENSION_HOST_ROLE \
+   -u CLAUDE_CODE_CHILD_SESSION -u CODEX_SANDBOX -u CODEX_CI -u CODEX_THREAD_ID \
+   -u GEMINI_CLI -u COPILOT_CLI -u COPILOT_AGENT_SESSION_ID -u OPENCODE \
+   -u ANTIGRAVITY_AGENT -u AUGMENT_AGENT -u CLAUDE_CODE_IS_COWORK \
+   -u CLAUDECODE -u CLAUDE_CODE -u CURSOR_AGENT \
    NGT_CONFIG_DIR='$dir/config' NGT_CACHE_DIR='$dir/cache' NGT_STATE_DIR='$dir/state' \
    GH_TELEMETRY=0 GH_BROWSER='$dir/bin/browser' NGT_NO_UPDATE_NOTIFIER=1 '$ngt'"
 trap 'tmux kill-session -t "$session" 2>/dev/null || true' EXIT

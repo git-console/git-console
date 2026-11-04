@@ -6,6 +6,9 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- When agent detection changes in `cli::output::agent`, update the marker
+  list in `scripts/soak` too. Clear markers inside the pane command: an
+  existing tmux server can retain them.
 - The local mbx Cargo wrapper can move the `target` symlink between
   commands. Use Cargo's JSON `executable` path and copy that binary before
   another Cargo command. A retained target can hold an older binary; check
