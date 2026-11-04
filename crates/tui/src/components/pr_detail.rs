@@ -22,7 +22,7 @@ use super::checks;
 use super::landed::{ci_label, release_label};
 use super::popup::{Choice, Filter, Look, Memory, Step};
 use super::status::{Fresh, NOT_KNOWN};
-use super::text::{clean, wrap_line};
+use super::text::{clean, fit, fit_middle, width, wrap_line};
 use super::{Component, Ctx, Fact};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -257,6 +257,70 @@ const MERGE: usize = 19;
 const CLOSE: usize = 20;
 const TREE: usize = 21;
 
+/// Cells of a fact's label with its spaces (` Updated `, the longest):
+/// every value starts in one column (NEX-294), as in the preview.
+const LABEL_W: usize = 9;
+
+/// A fact's label, faint, `LABEL_W` cells wide.
+fn label(name: &str, t: &crate::Theme) -> Span<'static> {
+    Span::styled(format!(" {name:<w$} ", w = LABEL_W - 2), t.faint)
+}
+
+/// From this width the PR view has two columns (NEX-294, founder
+/// 2026-11-03): facts, checks and reviews at the left; the description
+/// and the threads at the right, at a reading width.
+pub const TWO_COLUMNS_FROM: u16 = 160;
+/// The text column's cells: 100 for the text and its lead space.
+const TEXT_W: usize = 101;
+/// The facts column's cells at most: on a wider screen the rest is a
+/// right margin, so the text stays near the facts.
+const FACTS_MAX: usize = 72;
+/// Checks listed in two columns (founder, 2026-11-04); the rest are
+/// counted.
+const CHECK_ROWS: usize = 12;
+
+/// The view's columns at a width: `facts` is 0 in one column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Columns {
+    facts: usize,
+    text: usize,
+}
+
+impl Columns {
+    fn of(cols: usize) -> Self {
+        if cols < usize::from(TWO_COLUMNS_FROM) {
+            return Self {
+                facts: 0,
+                text: cols,
+            };
+        }
+        // One cell for the rule between them.
+        Self {
+            facts: FACTS_MAX.min(cols - 1 - TEXT_W),
+            text: TEXT_W,
+        }
+    }
+
+    /// The cells both columns take with the rule: what the title spans.
+    fn both(self) -> usize {
+        self.facts + 1 + self.text
+    }
+
+    fn two(self) -> bool {
+        self.facts > 0
+    }
+
+    /// Where facts wrap: the facts column less a cell before the rule;
+    /// in one column, the whole width.
+    fn fact_cols(self) -> usize {
+        if self.two() {
+            self.facts - 1
+        } else {
+            self.text
+        }
+    }
+}
+
 /// Areas the Areas line names; the rest are counted (NEX-173).
 const AREAS_SHOWN: usize = 6;
 /// Overlapping PRs the Shared line names (NEX-173).
@@ -288,6 +352,8 @@ pub struct PrDetailView {
     /// The session found no such PR in the account's cache.
     missing: bool,
     scroll: std::cell::Cell<u16>,
+    /// The width of the last draw: a change of layout keeps the place.
+    drawn_cols: std::cell::Cell<Option<usize>>,
     /// Scroll to the chosen thread at the next draw.
     follow: std::cell::Cell<bool>,
     /// The chosen thread, in the order the view lists them.
@@ -354,9 +420,27 @@ struct HeadKey {
     wait: i64,
 }
 
-/// The rows above the description, between it and the threads, and
-/// below the threads.
-type HeadCache = (HeadKey, Rows, Rows, Rows);
+/// The cached rows (`build_head`), wrapped at their column's width.
+#[derive(Clone)]
+struct Built {
+    /// The title and the PR's line; in two columns, a blank row too.
+    title: Rows,
+    facts: Rows,
+    /// After the facts: the rule in one column, a blank row in two.
+    gap: Rows,
+    /// The description's head.
+    head: Rows,
+    /// SINCE YOUR REVIEW.
+    since: Rows,
+    /// Checks, the landing and reviews.
+    detail: Rows,
+    /// The threads' head.
+    threads: Rows,
+    /// Below the threads.
+    tail: Rows,
+}
+
+type HeadCache = (HeadKey, Built);
 
 /// One thread's wrapped rows, and what they were built for.
 struct ThreadRows {
@@ -372,21 +456,98 @@ struct ThreadRows {
     rows: Rows,
 }
 
-/// The rows above the description, in parts: cached parts are shared,
-/// never copied.
-struct Head {
-    parts: Vec<Rows>,
-    /// The chosen thread's first row.
+/// Where a part of the view is drawn (NEX-294).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Col {
+    /// Over both columns, not scrolled.
+    Over,
+    Facts,
+    /// The text column; in one column, everything.
+    Text,
+}
+
+/// What the view draws, in parts: cached parts are shared, never copied.
+/// Both layouts hold the same parts in the same order, so a part's index
+/// names one place in either (`same_place`).
+struct Shown {
+    parts: Vec<(Col, Rows)>,
+    /// The chosen thread's first row in the text column.
     thread_row: Option<usize>,
 }
 
-impl Head {
-    fn len(&self) -> usize {
-        self.parts.iter().map(|p| p.len()).sum()
+impl Shown {
+    fn in_col(&self, col: Col) -> impl Iterator<Item = &Rows> {
+        self.parts
+            .iter()
+            .filter(move |(c, _)| *c == col)
+            .map(|(_, rows)| rows)
     }
 
-    fn rows(&self) -> impl Iterator<Item = &Line<'static>> {
-        self.parts.iter().flat_map(|p| p.iter())
+    fn len(&self, col: Col) -> usize {
+        self.in_col(col).map(|p| p.len()).sum()
+    }
+
+    fn rows(&self, col: Col) -> impl Iterator<Item = &Line<'static>> {
+        self.in_col(col).flat_map(|p| p.iter())
+    }
+
+    /// The part that holds row `row` of `col`, and the row in that part.
+    fn place(&self, col: Col, row: usize) -> Option<(usize, usize)> {
+        let mut at = 0;
+        for (i, (c, rows)) in self.parts.iter().enumerate() {
+            if *c != col {
+                continue;
+            }
+            if row < at + rows.len() {
+                return Some((i, row - at));
+            }
+            at += rows.len();
+        }
+        None
+    }
+
+    /// The first row of part `part` in its column.
+    fn start(&self, part: usize) -> usize {
+        let col = self.parts[part].0;
+        self.parts[..part]
+            .iter()
+            .filter(|(c, _)| *c == col)
+            .map(|(_, rows)| rows.len())
+            .sum()
+    }
+}
+
+/// Row `scroll` of `from` as a row of `to`, the same view in the other
+/// layout (NEX-294), on `height` rows. The two have different rows above
+/// the text, so the row's part and its place in that part carry over.
+/// `to` can wrap the part to another row count: the place scales with it.
+/// In two columns the text column leads, until it stops at its end.
+fn same_place(from: &Shown, to: &Shown, scroll: usize, height: usize) -> usize {
+    // The top stays the top: it shows the facts in both layouts.
+    if scroll == 0 {
+        return 0;
+    }
+    let body = |s: &Shown| height.saturating_sub(s.len(Col::Over));
+    let ended = scroll > from.len(Col::Text).saturating_sub(body(from));
+    let col = if ended && from.len(Col::Facts) > 0 {
+        Col::Facts
+    } else {
+        Col::Text
+    };
+    let Some((part, offset)) = from.place(col, scroll) else {
+        return 0;
+    };
+    let (was, now) = (from.parts[part].1.len(), to.parts[part].1.len());
+    let offset = offset * now / was.max(1);
+    match to.parts[part].0 {
+        Col::Over => 0,
+        // The facts column is all on screen: only the text can move, to
+        // what comes after this part.
+        Col::Facts if to.len(Col::Facts) <= body(to) => to.parts[part..]
+            .iter()
+            .position(|(c, _)| *c == Col::Text)
+            .map_or(0, |next| to.start(part + next)),
+        _ => to.start(part) + offset,
     }
 }
 
@@ -418,6 +579,7 @@ impl PrDetailView {
             detail_error: None,
             missing: false,
             scroll: std::cell::Cell::new(0),
+            drawn_cols: std::cell::Cell::new(None),
             follow: std::cell::Cell::new(false),
             thread: 0,
             picked: false,
@@ -531,8 +693,8 @@ fn split_line(o: Option<Opinions>, t: &crate::Theme) -> Option<Line<'static>> {
         o.approved.saturating_sub(b.approved),
         o.changes_requested.saturating_sub(b.changes_requested),
     );
-    // Under the decision's words: " Review " and the glyph.
-    let mut spans = vec![Span::raw("      ")];
+    // Under the decision's glyph, after the Review label.
+    let mut spans = vec![Span::raw(" ".repeat(LABEL_W - 2))];
     if people.0 + people.1 > 0 {
         group(&mut spans, "people", people.0, people.1);
     }
@@ -831,7 +993,7 @@ impl PrDetailView {
     fn landed_line(&self, l: &PrLanding, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
         let short = |s: &str| s.chars().take(7).collect::<String>();
-        let mut spans = vec![Span::styled(" Landed ", t.faint)];
+        let mut spans = vec![label("Landed", t)];
         let Some(tip) = l.commits.first() else {
             let merge = self.detail.as_ref().and_then(|d| d.merge_oid.clone());
             let base = self.pr.details.as_ref().and_then(|d| d.base_ref.clone());
@@ -891,7 +1053,8 @@ impl PrDetailView {
     /// threads: the width, an update, or the second (for "2m ago"). Each
     /// thread: the width, new threads, whether it is the chosen one, or
     /// one of its ages (NEX-88).
-    fn head_rows(&self, ctx: &Ctx<'_>, cols: usize) -> Head {
+    fn head_rows(&self, ctx: &Ctx<'_>, cols: usize) -> Shown {
+        let c = Columns::of(cols);
         let key = HeadKey {
             cols,
             stamp: ctx.theme.stamp(),
@@ -903,22 +1066,42 @@ impl PrDetailView {
             .head_cache
             .borrow()
             .as_ref()
-            .filter(|(k, ..)| *k == key)
-            .map(|(_, top, middle, tail)| (top.clone(), middle.clone(), tail.clone()));
-        let (top, middle, tail) = cached.unwrap_or_else(|| {
-            let (top, middle, tail) = self.build_head(ctx, cols);
-            self.head_cache
-                .replace(Some((key, top.clone(), middle.clone(), tail.clone())));
-            (top, middle, tail)
+            .filter(|(k, _)| *k == key)
+            .map(|(_, built)| built.clone());
+        let built = cached.unwrap_or_else(|| {
+            let built = self.build_head(ctx, cols);
+            self.head_cache.replace(Some((key, built.clone())));
+            built
         });
+        // The text column's width; in one column, the whole width.
+        let cols = c.text;
+        // In two columns, the facts and the detail have their own column.
+        let (over, side) = if c.two() {
+            (Col::Over, Col::Facts)
+        } else {
+            (Col::Text, Col::Text)
+        };
         // The description goes above the threads (founder, NEX-161).
         let body = self.body_rows(ctx, cols);
+        let mut parts = vec![
+            (over, built.title),
+            (side, built.facts),
+            (side, built.gap),
+            (Col::Text, built.head),
+            (Col::Text, body),
+            (Col::Text, built.since),
+            (side, built.detail),
+            (Col::Text, built.threads),
+        ];
         let threads = self.threads();
         let mut cache = self.thread_rows.borrow_mut();
         cache.resize_with(threads.len(), || [None, None]);
         let full = usize::from(self.full);
-        let mut at = top.len() + body.len() + middle.len();
-        let mut parts = vec![top, body, middle];
+        let mut at: usize = parts
+            .iter()
+            .filter(|(col, _)| *col == Col::Text)
+            .map(|(_, rows)| rows.len())
+            .sum();
         let mut thread_row = None;
         let now = ctx.now_ms;
         for (n, (th, slots)) in threads.iter().zip(cache.iter_mut()).enumerate() {
@@ -953,15 +1136,18 @@ impl PrDetailView {
                 thread_row = Some(at);
             }
             at += rows.len();
-            parts.push(rows);
+            parts.push((Col::Text, rows));
         }
-        parts.push(tail);
-        Head { parts, thread_row }
+        parts.push((Col::Text, built.tail));
+        Shown { parts, thread_row }
     }
 
-    /// The rows above the description, those between it and the
-    /// threads, and those below the threads, wrapped.
-    fn build_head(&self, ctx: &Ctx<'_>, cols: usize) -> (Rows, Rows, Rows) {
+    /// The rows that do not change while the user reads, by part, each
+    /// wrapped at its column's width (NEX-294).
+    fn build_head(&self, ctx: &Ctx<'_>, width: usize) -> Built {
+        let c = Columns::of(width);
+        // Facts wrap in their column; in one column, at the whole width.
+        let cols = c.fact_cols();
         let t = ctx.theme;
         let now = ctx.now_ms;
         let p = &self.pr;
@@ -974,8 +1160,8 @@ impl PrDetailView {
         };
         // Messages and how fresh the detail is are in the app's header
         // (NEX-157): nothing above the title comes and goes.
-        let mut lines = vec![Line::styled(format!(" {}", clean(&p.title)), t.title)];
-        lines.extend([
+        let title = vec![
+            Line::styled(format!(" {}", clean(&p.title)), t.title),
             // The head the user sees, as the write confirmation names it
             // (NEX-55, ADR 0019). Muted, as the preview's (NEX-286).
             Line::styled(
@@ -993,10 +1179,8 @@ impl PrDetailView {
                 ),
                 t.muted,
             ),
-            self.size_line(ctx),
-            self.areas_line(ctx),
-            Line::raw(""),
-        ]);
+        ];
+        let mut lines = vec![self.size_line(ctx), self.areas_line(ctx), Line::raw("")];
         // Why it waits (NEX-79): open PRs only.
         if p.state == PrState::Open {
             lines.extend(self.merge_line(ctx, cols));
@@ -1007,13 +1191,13 @@ impl PrDetailView {
             None => {
                 let (g, s) = t.review(ReviewNow::Unknown);
                 lines.push(Line::from(vec![
-                    Span::styled(" Review ", t.faint),
+                    label("Review", t),
                     Span::styled(g, s),
                     Span::raw(" not known"),
                 ]));
                 let (g, s) = t.ci(None);
                 lines.push(Line::from(vec![
-                    Span::styled(" CI     ", t.faint),
+                    label("CI", t),
                     Span::styled(g, s),
                     Span::raw(" not known"),
                 ]));
@@ -1040,7 +1224,7 @@ impl PrDetailView {
                     ),
                 };
                 lines.push(Line::from(vec![
-                    Span::styled(" Review ", t.faint),
+                    label("Review", t),
                     Span::styled(g, s),
                     Span::raw(words),
                 ]));
@@ -1074,7 +1258,7 @@ impl PrDetailView {
                     }
                 };
                 lines.push(Line::from(vec![
-                    Span::styled(" CI     ", t.faint),
+                    label("CI", t),
                     Span::styled(glyph.0, glyph.1),
                     Span::raw(words),
                 ]));
@@ -1083,40 +1267,48 @@ impl PrDetailView {
         }
         if !p.labels.is_empty() {
             let names: Vec<String> = p.labels.iter().map(|l| clean(&l.name)).collect();
-            lines.push(Line::raw(format!(" Labels {}", names.join(", "))));
+            lines.push(Line::from(vec![
+                label("Labels", t),
+                Span::raw(names.join(", ")),
+            ]));
         }
-        lines.push(Line::styled(
-            format!(
-                " Updated {} · opened {} · {} · data from {}",
-                ago(now, p.updated_at_ms),
-                ago(now, p.created_at_ms),
-                super::status::count(p.comments_count, "comment", "comments"),
-                ago(now, p.fetched_at_ms)
+        lines.push(Line::from(vec![
+            label("Updated", t),
+            Span::styled(
+                format!(
+                    "{} · opened {} · {} · data from {}",
+                    ago(now, p.updated_at_ms),
+                    ago(now, p.created_at_ms),
+                    super::status::count(p.comments_count, "comment", "comments"),
+                    ago(now, p.fetched_at_ms)
+                ),
+                t.muted,
             ),
-            t.muted,
-        ));
+        ]));
         // NEX-263 (founder 2026-11-02): the PR's life, under its facts.
         lines.extend(self.life_lines(ctx, cols));
+        // Each fact wraps under its text, not under its label.
+        let lines: Vec<Line<'static>> = lines.into_iter().flat_map(|l| hang(l, cols)).collect();
         let rule = Line::styled(
-            format!(" {}", t.icons.rule.repeat(cols.saturating_sub(2))),
+            format!(" {}", t.icons.rule.repeat(c.text.saturating_sub(2))),
             t.rule,
         );
-        lines.push(rule.clone());
-        // The description's rows (`body_rows`) go after `lines`.
+        // The description's rows (`body_rows`) go after `head`.
+        let mut head = Vec::new();
         let empty = self.doc.as_ref().is_some_and(|d| d.lines.is_empty());
         match &self.body {
-            None if self.missing => lines.push(Line::styled(
+            None if self.missing => head.push(Line::styled(
                 " This PR is not in this account's cache. Go back and press r to sync.",
                 t.alert,
             )),
-            None => lines.push(Line::styled(
+            None => head.push(Line::styled(
                 self.wait
                     .label("the description", t.icons.ellipsis, ctx.now_ms),
                 t.muted,
             )),
             Some(_) if empty => {
-                lines.push(Line::styled(" No description.", t.muted));
-                lines.push(Line::raw(""));
+                head.push(Line::styled(" No description.", t.muted));
+                head.push(Line::raw(""));
             }
             Some(_) => {
                 // Section heads in faint capitals (NEX-259, founder 2026-11-02).
@@ -1127,7 +1319,7 @@ impl PrDetailView {
                         tasks.done, tasks.total
                     )));
                 }
-                lines.push(Line::from(title));
+                head.push(Line::from(title));
             }
         }
         let mut middle = Vec::new();
@@ -1136,7 +1328,7 @@ impl PrDetailView {
             middle.extend(since);
             middle.push(Line::raw(""));
         }
-        middle.extend(self.detail_lines(ctx));
+        let (detail, threads) = self.detail_lines(ctx, c);
         // The threads go between `middle` and `tail`.
         let mut tail: Vec<Line<'static>> = self
             .detail
@@ -1144,17 +1336,33 @@ impl PrDetailView {
             .and_then(|d| cut(d.threads.len(), d.threads_total, "threads", t))
             .into_iter()
             .collect();
+        let gap = if c.two() { Line::raw("") } else { rule.clone() };
         if let Some(d) = &self.detail {
             tail.push(rule);
             tail.extend(self.conversation_lines(d, ctx));
         }
         // Wrap once, here: the rows drawn are the rows counted, so `j`
-        // stops where the content ends (NEX-55).
-        (
-            std::rc::Rc::new(wrap_all(&lines, cols)),
-            std::rc::Rc::new(wrap_all(&middle, cols)),
-            std::rc::Rc::new(wrap_all(&tail, cols)),
-        )
+        // stops where the content ends (NEX-55). The facts and the detail
+        // are wrapped already (`hang`): they are moved, not wrapped again.
+        let wrapped = |lines: &[Line<'_>], cols| std::rc::Rc::new(wrap_all(lines, cols));
+        let mut title = title;
+        let mut head_of_threads = Vec::new();
+        if c.two() {
+            title.push(Line::raw(""));
+        } else if threads.is_some() {
+            head_of_threads.push(Line::raw(""));
+        }
+        head_of_threads.extend(threads);
+        Built {
+            title: wrapped(&title, if c.two() { c.both() } else { width }),
+            facts: std::rc::Rc::new(lines),
+            gap: wrapped(&[gap], c.text),
+            head: wrapped(&head, c.text),
+            since: wrapped(&middle, c.text),
+            detail: std::rc::Rc::new(detail),
+            threads: wrapped(&head_of_threads, c.text),
+            tail: wrapped(&tail, c.text),
+        }
     }
 
     /// The conversation (NEX-161): each comment's first line, or all of
@@ -1243,7 +1451,7 @@ impl PrDetailView {
             None => Span::styled(words, t.muted),
             Some(_) => Span::raw(words),
         };
-        Some(Line::from(vec![Span::styled(" Stack  ", t.faint), words]))
+        Some(Line::from(vec![label("Stack", t), words]))
     }
 
     /// The PR's life on a time scale (NEX-263, round 3 mockup): a track
@@ -1252,7 +1460,7 @@ impl PrDetailView {
     fn life_lines(&self, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
         use ngt_core::life::Mark;
         let t = ctx.theme;
-        let label = Span::styled(" Life   ", t.faint);
+        let label = label("Life", t);
         let Some(life) = self.detail.as_ref().and_then(|d| d.life.as_ref()) else {
             return vec![Line::from(vec![
                 label,
@@ -1338,10 +1546,10 @@ impl PrDetailView {
         }
         let mut out = vec![Line::from(track)];
         out.extend(
-            wrap_line(&Line::from(words), cols.saturating_sub(9).max(10))
+            wrap_line(&Line::from(words), cols.saturating_sub(LABEL_W).max(10))
                 .into_iter()
                 .map(|mut l| {
-                    l.spans.insert(0, Span::raw("        "));
+                    l.spans.insert(0, Span::raw(" ".repeat(LABEL_W)));
                     l
                 }),
         );
@@ -1354,12 +1562,12 @@ impl PrDetailView {
         match self.pr.details.as_ref().and_then(|d| d.size) {
             // A fact with its faint label, as the others (NEX-259).
             None => Line::from(vec![
-                Span::styled(" Size   ", t.faint),
+                label("Size", t),
                 Span::styled(t.icons.unknown, t.muted),
                 Span::styled(" not known (not read for this head yet)", t.muted),
             ]),
             Some(s) => Line::from(vec![
-                Span::styled(" Size   ", t.faint),
+                label("Size", t),
                 Span::styled(format!("+{}", s.additions), t.added),
                 Span::raw(" "),
                 Span::styled(format!("{}{}", t.icons.minus, s.deletions), t.removed),
@@ -1376,7 +1584,7 @@ impl PrDetailView {
     /// list for the head. A cut list says how much it counts.
     fn areas_line(&self, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
-        let label = Span::styled(" Areas  ", t.faint);
+        let label = label("Areas", t);
         if let Some(e) = &self.files_error {
             return Line::from(vec![
                 label,
@@ -1415,17 +1623,12 @@ impl PrDetailView {
     /// "No file in common" only when every list, its own too, is whole.
     fn shared_line(&self, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
         // Wrapped rows start under the text, not under "Shared".
-        const LABEL: &str = " Shared ";
-        let text = Line::from(self.shared_spans(ctx));
-        wrap_line(&text, cols.saturating_sub(LABEL.len()))
-            .into_iter()
-            .enumerate()
-            .map(|(i, mut row)| {
-                let lead = if i == 0 { LABEL } else { "        " };
-                row.spans.insert(0, Span::styled(lead, ctx.theme.faint));
-                row
-            })
-            .collect()
+        under_label(
+            "Shared",
+            Line::from(self.shared_spans(ctx)),
+            cols,
+            ctx.theme,
+        )
     }
 
     fn shared_spans(&self, ctx: &Ctx<'_>) -> Vec<Span<'static>> {
@@ -1529,7 +1732,7 @@ impl PrDetailView {
             }
         };
         let mut spans = vec![
-            Span::styled(" Base   ", t.faint),
+            label("Base", t),
             Span::styled(glyph, style),
             Span::raw(format!(" {words}")),
         ];
@@ -1560,27 +1763,24 @@ impl PrDetailView {
         };
         let words = merge_words(&verdict, &blockers);
         // Wrapped rows start under the text, not under "Merge".
-        const LABEL: &str = " Merge  ";
         let text = Line::from(vec![
             Span::styled(glyph, style),
             Span::raw(format!(" {words}")),
             Span::styled(when, t.muted),
         ]);
-        wrap_line(&text, cols.saturating_sub(LABEL.len()))
-            .into_iter()
-            .enumerate()
-            .map(|(i, mut row)| {
-                let lead = if i == 0 { LABEL } else { "        " };
-                row.spans.insert(0, Span::styled(lead, ctx.theme.faint));
-                row
-            })
-            .collect()
+        under_label("Merge", text, cols, t)
     }
 
-    /// Checks, the landing, reviews, and the threads' heading. Every part
-    /// says how old it is; a list the host cut says so; unknown states
-    /// stay unknown.
-    fn detail_lines(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+    /// Checks, the landing and reviews, as rows `cols` wide; and the
+    /// threads' heading, once the detail is read. Every part says how
+    /// old it is; a list the host cut says so; unknown states stay
+    /// unknown.
+    fn detail_lines(
+        &self,
+        ctx: &Ctx<'_>,
+        c: Columns,
+    ) -> (Vec<Line<'static>>, Option<Line<'static>>) {
+        let cols = c.fact_cols();
         let t = ctx.theme;
         let now = ctx.now_ms;
         let mut out = Vec::new();
@@ -1591,7 +1791,10 @@ impl PrDetailView {
                 t.alert,
             ));
         }
-        let landed = self.landing.as_ref().map(|l| self.landed_line(l, ctx));
+        let landed: Vec<Line<'static>> = self
+            .landing
+            .as_ref()
+            .map_or_else(Vec::new, |l| hang(self.landed_line(l, ctx), cols));
         let Some(d) = &self.detail else {
             // Before the checks load, the landing still shows.
             out.extend(landed);
@@ -1602,95 +1805,141 @@ impl PrDetailView {
                     t.muted,
                 ));
             }
-            return out;
+            return (out, None);
         };
         let cut = |shown: usize, total: u64, what: &str| cut(shown, total, what, t);
 
-        // Checks: the ones that need attention one per line, the rest
-        // counted. Only the newest run of each check counts (NEX-89).
+        // Checks in rows of columns, as the checks view has them
+        // (NEX-294), worst first. In one column the ones that need
+        // attention, the rest counted. In two columns every check, up to
+        // `CHECK_ROWS` (founder, 2026-11-04): a cancelled one can be why
+        // CI fails. Only the newest run of each check counts (NEX-89).
         let row = self.pr.details.as_ref();
         let (checks, replaced) = checks::newest_sorted(d);
         out.push(checks::summary_line(&checks, replaced, d, row, now, t));
         out.extend(checks::head_note(d, row, t));
         out.extend(checks::waiting_note(row, t));
-        for (o, c) in checks
-            .iter()
-            .filter(|(o, _)| matches!(o, Outcome::Failed | Outcome::Running | Outcome::Unknown))
-        {
-            let (glyph, style) = checks::mark(*o, t);
-            let workflow = c
-                .workflow
-                .as_deref()
-                .map_or(String::new(), |w| format!(" ({})", clean(w)));
-            let when = checks::when(*o, c, now);
-            let when = match (*o, when.is_empty()) {
-                (_, true) => String::new(),
-                (Outcome::Running, _) if c.started_at_ms.is_some() => format!(", {when}"),
-                _ => format!(" {when}"),
-            };
-            out.push(Line::from(vec![
-                Span::raw("   "),
-                Span::styled(glyph, style),
-                Span::raw(format!(
-                    " {}{workflow} {}{when}",
-                    clean(&c.name),
-                    checks::word(*o, c)
-                )),
-            ]));
+        let mut listed: Vec<(Outcome, &ngt_core::cache::CheckRecord)> = checks;
+        if !c.two() {
+            listed.retain(|(o, _)| {
+                matches!(o, Outcome::Failed | Outcome::Running | Outcome::Unknown)
+            });
+        }
+        let more = match c.two() {
+            true => listed.len().saturating_sub(CHECK_ROWS),
+            false => 0,
+        };
+        listed.truncate(listed.len() - more);
+        out.extend(checks::rows(&listed, now, cols, t));
+        if more > 0 {
+            out.push(Line::styled(
+                format!("   +{more} more · C lists all"),
+                t.muted,
+            ));
         }
         out.extend(cut(d.checks.len(), d.checks_total, "checks"));
         out.extend(landed);
+        out.push(Line::raw(""));
+        out.extend(self.review_lines(d, ctx, cols));
+        // A long line goes on under its head, not at the edge.
+        let out = out.into_iter().flat_map(|l| hang(l, cols)).collect();
+        (out, Some(self.threads_head(d, t)))
+    }
 
-        // Reviews: each reviewer's opinion (their latest approval or change
-        // request, NEX-151), else their latest review; then who is still
-        // asked. A comment after an approval does not replace it.
+    /// Reviews (NEX-294): one row per reviewer, with the glyph of their
+    /// opinion (their latest approval or change request, NEX-151), else
+    /// of their latest review, and what they wrote under it; then one row
+    /// per reviewer still asked. A comment after an approval does not
+    /// replace it.
+    fn review_lines(&self, d: &Detail, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
+        let t = ctx.theme;
+        let now = ctx.now_ms;
+        let ell = t.icons.ellipsis;
         let shown = reviews_shown(d);
-        let mut review: Vec<String> = shown
-            .iter()
-            .map(|r| {
-                let who = reviewer(r);
-                let state = clean(&r.state).to_lowercase().replace('_', " ");
-                match r.submitted_at_ms {
-                    Some(at) => format!("{who} {state} {}", ago(now, at)),
-                    None => format!("{who} {state}"),
-                }
-            })
-            .collect();
-        if !d.requested_reviewers.is_empty() {
-            let names: Vec<String> = d.requested_reviewers.iter().map(|n| clean(n)).collect();
-            review.push(format!("requested: {}", names.join(", ")));
-        }
-        out.push(Line::from(vec![
-            Span::styled(" REVIEWS ", t.faint),
-            Span::raw(if review.is_empty() {
-                "none".to_owned()
-            } else {
-                review.join(" · ")
-            }),
-        ]));
-        out.extend(cut(
+        // A list the host cut says so, also when it shows no row: GitHub
+        // can count a reviewer it sends no node for.
+        let opinions_cut = d
+            .opinions
+            .as_ref()
+            .and_then(|o| cut(o.reviews.len(), o.total, "approvals and change requests", t));
+        let requested_cut = cut(
             d.requested_reviewers.len(),
             d.requested_total,
             "requested reviewers",
-        ));
-        if let Some(o) = &d.opinions {
-            out.extend(cut(
-                o.reviews.len(),
-                o.total,
-                "approvals and change requests",
-            ));
+            t,
+        );
+        if shown.is_empty() && d.requested_reviewers.is_empty() {
+            let mut out = vec![Line::from(vec![
+                Span::styled(" REVIEWS ", t.faint),
+                Span::raw("none"),
+            ])];
+            out.extend(requested_cut);
+            out.extend(opinions_cut);
+            return out;
         }
-        // What each reviewer wrote with their opinion (NEX-151).
-        for r in &shown {
+        let mut out = vec![Line::styled(" REVIEWS", t.faint)];
+        // Each row: who, what, when; as wide as the widest of each.
+        let rows: Vec<ReviewRow> = shown
+            .iter()
+            .map(|r| ReviewRow {
+                who: reviewer(r),
+                state: clean(&r.state).to_lowercase().replace('_', " "),
+                mark: review_mark(&r.state, t),
+                when: r.submitted_at_ms.map_or(String::new(), |at| ago(now, at)),
+            })
+            .chain(d.requested_reviewers.iter().map(|n| ReviewRow {
+                who: clean(n),
+                state: "requested".to_owned(),
+                mark: t.review(ReviewNow::Decision(ReviewDecision::ReviewRequired)),
+                when: String::new(),
+            }))
+            .collect();
+        let widest =
+            |f: fn(&ReviewRow) -> &str| rows.iter().map(|r| width(f(r))).max().unwrap_or(0);
+        let (state_w, when_w) = (widest(|r| &r.state), widest(|r| &r.when));
+        // "   ✓ " before the name, two cells between columns, one at the end.
+        let room = cols.saturating_sub(5 + 2 + state_w + 2 + when_w + 1);
+        let who_w = widest(|r| &r.who).min(room).max(4);
+        let line = |r: &ReviewRow| {
+            let (glyph, style) = r.mark;
+            // The state in its glyph's tone; a glyph with none, body text.
+            let tone = if style == ratatui::style::Style::new() {
+                t.body
+            } else {
+                style
+            };
+            let mut spans = vec![
+                Span::raw("   "),
+                Span::styled(glyph, style),
+                Span::raw(" "),
+                Span::styled(fit(&fit_middle(&r.who, who_w, ell), who_w, ell), t.body),
+                Span::raw("  "),
+                Span::styled(fit(&r.state, state_w, ell), tone),
+            ];
+            if !r.when.is_empty() {
+                spans.push(Span::raw("  "));
+                spans.push(Span::styled(r.when.clone(), t.muted));
+            }
+            Line::from(spans)
+        };
+        for (r, row) in shown.iter().zip(&rows) {
+            out.push(line(row));
+            // What they wrote with their opinion (NEX-151).
             let code = self
                 .code
                 .reviews
                 .get(&(r.author_login.clone(), r.submitted_at_ms));
             out.extend(review_text(r, code.map_or(&[], Vec::as_slice), t));
         }
+        out.extend(opinions_cut);
+        out.extend(rows[shown.len()..].iter().map(line));
+        out.extend(requested_cut);
+        out
+    }
 
-        // Threads: open ones in full with their code, resolved ones in a
-        // line. The counts say where to look first (NEX-161).
+    /// Threads: open ones in full with their code, resolved ones in a
+    /// line. The counts say where to look first (NEX-161).
+    fn threads_head(&self, d: &Detail, t: &crate::Theme) -> Line<'static> {
         let open = d.threads.iter().filter(|t| !t.is_resolved).count();
         let resolved = d.threads.len() - open;
         let outdated = d.threads.iter().filter(|t| t.is_outdated).count();
@@ -1720,8 +1969,7 @@ impl PrDetailView {
         spans.push(Span::raw(format!(
             " · {resolved} resolved · {outdated} outdated"
         )));
-        out.push(Line::from(spans));
-        out
+        Line::from(spans)
     }
 
     /// Whether `th` waits on the viewer's reply (NEX-161).
@@ -1951,6 +2199,47 @@ impl PrDetailView {
     }
 }
 
+/// A fact that can wrap: its label, then `text` in rows that start
+/// under the text, not under the label.
+fn under_label(
+    name: &str,
+    text: Line<'static>,
+    cols: usize,
+    t: &crate::Theme,
+) -> Vec<Line<'static>> {
+    let mut line = text;
+    line.spans.insert(0, label(name, t));
+    hang(line, cols)
+}
+
+/// A line too wide for `cols` in rows that start under its text: its
+/// first span (a fact's label, a section's head) leads the first row,
+/// spaces as wide the others; a line of one span hangs under its own
+/// indent. The facts column wraps lines that one column did not
+/// (NEX-294).
+fn hang(mut line: Line<'static>, cols: usize) -> Vec<Line<'static>> {
+    if line.width() <= cols {
+        return vec![line];
+    }
+    let lead_w = line.spans.first().map_or(0, |s| s.width());
+    if line.spans.len() < 2 || lead_w * 2 >= cols {
+        return super::text::wrap_indented(&line, cols);
+    }
+    let lead = line.spans.remove(0);
+    wrap_line(&line, cols - lead_w)
+        .into_iter()
+        .enumerate()
+        .map(|(i, mut row)| {
+            let lead = match i {
+                0 => lead.clone(),
+                _ => Span::raw(" ".repeat(lead_w)),
+            };
+            row.spans.insert(0, lead);
+            row
+        })
+        .collect()
+}
+
 /// "showing 50 of 80 comments", when not all are shown.
 fn cut(shown: usize, total: u64, what: &str, t: &crate::theme::Theme) -> Option<Line<'static>> {
     (total > shown as u64)
@@ -1986,6 +2275,27 @@ fn reviews_shown(d: &Detail) -> Vec<&ReviewRecord> {
     shown
 }
 
+/// One row under REVIEWS (NEX-294).
+struct ReviewRow {
+    who: String,
+    state: String,
+    mark: (&'static str, ratatui::style::Style),
+    when: String,
+}
+
+/// A review's glyph and tone by its state as GitHub gives it: an
+/// approval and a change request in their tones; a comment, a dismissed
+/// or a pending review muted; a state ngt does not know `?`.
+fn review_mark(state: &str, t: &crate::Theme) -> (&'static str, ratatui::style::Style) {
+    match state {
+        "APPROVED" => (t.icons.ok, t.good),
+        "CHANGES_REQUESTED" => (t.icons.bad, t.alert),
+        "COMMENTED" | "DISMISSED" => (t.icons.none, t.muted),
+        "PENDING" => (t.icons.expected, t.muted),
+        _ => (t.icons.unknown, t.muted),
+    }
+}
+
 /// The text of a review, cleaned: its first lines, each cut to a length,
 /// so a long review costs the frame little. Nothing for an empty text.
 /// `code`: its code blocks with hidden characters (NEX-243), counted and
@@ -2013,20 +2323,14 @@ fn review_text(
         };
         format!("{}{more}", clean(&head))
     };
+    // Under the reviewer's name in its row (NEX-294).
     let mut next = 0;
-    let mut out = count_rows(code, &mut next, lines[0].0, 5, t);
-    out.push(Line::raw(format!(
-        "   {}: {}",
-        reviewer(r),
-        short(lines[0].1)
-    )));
-    let rest: Vec<(usize, String)> = lines
+    let shown: Vec<(usize, String)> = lines
         .iter()
-        .skip(1)
-        .take(REVIEW_LINES - 1)
+        .take(REVIEW_LINES)
         .map(|&(i, l)| (i, short(l)))
         .collect();
-    out.extend(comment_rows(&rest, code, &mut next, 5, t));
+    let mut out = comment_rows(&shown, code, &mut next, 5, t);
     let rest = lines.len().saturating_sub(REVIEW_LINES);
     if rest > 0 {
         out.push(Line::styled(
@@ -2591,34 +2895,107 @@ impl Component for PrDetailView {
         }
     }
 
+    /// One column below `TWO_COLUMNS_FROM`; from it, the title over two
+    /// columns (NEX-294). One scroll moves both columns: `j`/`k`, pages
+    /// and `g`/`G` reach the end of the longer one, and each column
+    /// stops once its last row is on screen. The thread keys and Enter
+    /// act on the text column's threads, as in one column.
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
         let cols = usize::from(area.width.max(1));
-        let head = self.head_rows(ctx, cols);
-        let total = head.len();
-        let max = u16::try_from(total.saturating_sub(usize::from(area.height))).unwrap_or(u16::MAX);
+        let c = Columns::of(cols);
+        // A resize across the threshold keeps the place: `scroll` alone
+        // means another row in the other layout. Rare, so the old layout
+        // is built again only then, and first: the caches hold the new.
+        let from = self
+            .drawn_cols
+            .replace(Some(cols))
+            .filter(|was| Columns::of(*was).two() != c.two())
+            .map(|was| self.head_rows(ctx, was));
+        let page = self.head_rows(ctx, cols);
+        if let Some(from) = from {
+            let row = same_place(
+                &from,
+                &page,
+                usize::from(self.scroll.get()),
+                usize::from(area.height),
+            );
+            self.scroll.set(u16::try_from(row).unwrap_or(u16::MAX));
+        }
+        let pinned = u16::try_from(page.len(Col::Over))
+            .unwrap_or(u16::MAX)
+            .min(area.height);
+        let over: Vec<Line<'static>> = page.rows(Col::Over).cloned().collect();
+        frame.render_widget(
+            Paragraph::new(over),
+            Rect {
+                height: pinned,
+                ..area
+            },
+        );
+        let body = Rect {
+            y: area.y + pinned,
+            height: area.height - pinned,
+            ..area
+        };
+        let height = usize::from(body.height);
+        let text_max = page.len(Col::Text).saturating_sub(height);
+        let facts_max = page.len(Col::Facts).saturating_sub(height);
+        let max = u16::try_from(text_max.max(facts_max)).unwrap_or(u16::MAX);
         self.max_scroll.set(max);
-        self.height.set(area.height);
+        self.height.set(body.height);
         if self.follow.take()
-            && let Some(row) = head.thread_row
+            && let Some(row) = page.thread_row
         {
             // The chosen thread near the top, one row of context above.
             self.scroll
                 .set(u16::try_from(row.saturating_sub(1)).unwrap_or(u16::MAX));
         }
+        // Less content or a taller screen: keys move from what is shown.
+        self.scroll.set(self.scroll.get().min(max));
+        let scroll = usize::from(self.scroll.get());
+        let text_top = scroll.min(text_max);
+        let text_area = if c.two() {
+            let cells = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
+            let shown: Vec<Line<'static>> = page
+                .rows(Col::Facts)
+                .skip(scroll.min(facts_max))
+                .take(height)
+                .cloned()
+                .collect();
+            frame.render_widget(
+                Paragraph::new(shown),
+                Rect {
+                    width: cells(c.facts),
+                    ..body
+                },
+            );
+            // The rule between the columns, as the list's preview has.
+            let rule = Rect {
+                x: body.x + cells(c.facts),
+                width: 1,
+                ..body
+            };
+            let line = Line::styled(ctx.theme.icons.border.vertical_left, ctx.theme.rule);
+            frame.render_widget(Paragraph::new(vec![line; height]), rule);
+            Rect {
+                x: rule.x + 1,
+                width: cells(c.text),
+                ..body
+            }
+        } else {
+            body
+        };
         // Only the rows on screen are built into the frame.
-        let visible: Vec<Line<'static>> = head
-            .rows()
-            .skip(usize::from(self.scroll.get().min(max)))
-            .take(usize::from(area.height))
+        let visible: Vec<Line<'static>> = page
+            .rows(Col::Text)
+            .skip(text_top)
+            .take(height)
             .cloned()
             .collect();
-        frame.render_widget(Paragraph::new(visible), area);
+        frame.render_widget(Paragraph::new(visible), text_area);
         // The chosen thread's first row, when it is on screen (NEX-85).
-        if let Some(row) = head
-            .thread_row
-            .and_then(|r| r.checked_sub(usize::from(self.scroll.get().min(max))))
-        {
-            ctx.select_row(area, row);
+        if let Some(row) = page.thread_row.and_then(|r| r.checked_sub(text_top)) {
+            ctx.select_row(text_area, row);
         }
         if let Some(o) = &self.outline {
             self.render_outline(frame, area, ctx, o);

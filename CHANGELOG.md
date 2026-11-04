@@ -475,6 +475,23 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- From 160 columns the PR view has two columns (NEX-294): the facts,
+  the checks and the reviews at the left; the description, the threads
+  and the conversation at the right, wrapped at 100 cells. The left
+  column is at most 72 cells; a wider screen has a right margin. The
+  title stays over both. One scroll moves both columns, and each stops
+  at its last row. A resize across 160 columns keeps your place.
+  Narrower, the view keeps one column.
+- The PR view lists checks and reviews as rows (NEX-294). A check row
+  has its name, its state in its tone, its workflow and when, in
+  columns as the checks view has them. In two columns every check has
+  a row, the worst first, at most 12; the rest say `+6 more · C lists
+  all`. A name too long for its column is cut in the middle, so matrix
+  jobs stay apart. A review row has the reviewer's
+  glyph (approved, changes requested, commented), name, state and age,
+  with their text under it; a reviewer still asked has a row too.
+- Every fact label in the PR view has the same width, so each value
+  starts in one column (NEX-294). A long fact wraps under its value.
 - The CI board, search and the x-ray line up their rows in columns, as
   landed does (NEX-288). The board and search have faint column heads
   (REPO, REF, TITLE, STATE, WHEN on the board; REF, TITLE, STATE, WHEN

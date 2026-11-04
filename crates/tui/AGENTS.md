@@ -394,6 +394,18 @@ actionable.
   `facts`; the diff's seen count changes as you scroll, so it counts
   each frame, as its header line does. A fact the view does not know
   is `status::NOT_KNOWN`.
+
+- The PR view has two columns from `pr_detail::TWO_COLUMNS_FROM` (160,
+  NEX-294): a test that reads PR view rows from the left edge at 200
+  columns reads the facts column only. Split rows at the rule with
+  `columns_apart` or `facts_column` in `render.rs`, or draw below 160.
+  The view's own rows wrap per column in `build_head` (`Built`); a new
+  part goes in the column the design spec names, wrapped at its width.
+  Both layouts hold the same parts in the same order (`Shown::parts`):
+  `same_place` carries a scroll across 160 columns by part index, so a
+  new part goes into both, empty where it does not show. Each harness
+  draw is a resize: a test at 159, then 160, crosses the threshold.
+
 - Column grids (NEX-288) use `text::cell` and landed's `WIDE`,
   `AUTHOR_W` and `TITLE_MIN`. Measure a column's widest value when the
   rows change (`build`, `update`); size an age column with

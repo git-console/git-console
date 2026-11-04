@@ -1842,33 +1842,45 @@ fn a_keystroke_in_a_pr_view_with_every_thread_repaints_within_budget() {
 /// NEX-151: the PR view with every review at its limit (100 approvals,
 /// each with GitHub's longest text). The rows above the threads are built
 /// again when a second passes (their ages); here every frame is in a new
-/// second, so every frame builds them.
+/// second, so every frame builds them. At 200 columns in two columns,
+/// and at 150 in one (NEX-294): the narrower facts column wraps more.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_pr_view_with_every_review_repaints_within_budget() {
     let _serial = serial();
-    let (mut app, mut term) = queue::app_with_every_review();
+    let (mut app, wide) = queue::app_with_every_review();
+    let narrow = ratatui::Terminal::with_options(
+        ratatui::backend::CrosstermBackend::new(std::io::sink()),
+        ratatui::TerminalOptions {
+            viewport: ratatui::Viewport::Fixed(ratatui::layout::Rect::new(0, 0, 150, 50)),
+        },
+    )
+    .unwrap();
     let keys = [
         KeyCode::Char('j'),
         KeyCode::PageDown,
         KeyCode::Char('G'),
         KeyCode::Char('g'),
     ];
-    let mut times: Vec<Duration> = (0..200)
-        .map(|i| {
-            app.set_now(queue::NOW + (i as i64 + 1) * 1_000);
-            let start = Instant::now();
-            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
-            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-            start.elapsed()
-        })
-        .collect();
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    eprintln!("pr view with every review: key to frame: median {median:?}, p99 {p99:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    for (columns, mut term) in [("two columns", wide), ("one column", narrow)] {
+        let mut times: Vec<Duration> = (0..200)
+            .map(|i| {
+                app.set_now(queue::NOW + (i as i64 + 1) * 1_000);
+                let start = Instant::now();
+                app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+                draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+                start.elapsed()
+            })
+            .collect();
+        times.sort();
+        let median = times[times.len() / 2];
+        let p99 = times[times.len() * 99 / 100];
+        eprintln!(
+            "pr view with every review, {columns}: key to frame: median {median:?}, p99 {p99:?}"
+        );
+        assert!(median < BUDGET, "{columns}: median {median:?} ≥ {BUDGET:?}");
+        assert!(p99 < BUDGET, "{columns}: p99 {p99:?} ≥ {BUDGET:?}");
+    }
 }
 
 /// NEX-31: the CI view at its limit: 2,000 checks (20 pages of 100, the

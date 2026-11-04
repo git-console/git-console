@@ -297,6 +297,40 @@ impl Harness {
     }
 }
 
+/// The PR view's two columns (NEX-294) as rows of their own: each row
+/// with the rule between the columns becomes its left part, then its
+/// right part, each quoted as a screen row is. A test that reads a row
+/// from its first cell reads either column so. The ascii rule is `|`
+/// between spaces.
+fn columns_apart(screen: &str) -> String {
+    screen
+        .lines()
+        .map(|l| {
+            let at = l.find('│').map(|at| (at, '│'.len_utf8()));
+            match at.or_else(|| l.find(" | ").map(|at| (at + 1, 1))) {
+                Some((at, rule)) => format!("{}\"\n\"{}", &l[..at], &l[at + rule..]),
+                None => l.to_owned(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The PR view's facts column (NEX-294): each row up to the rule
+/// between the columns; a row without the rule whole.
+fn facts_column(screen: &str) -> Vec<String> {
+    screen
+        .lines()
+        .map(|l| {
+            let at = l.find('│').or_else(|| l.find(" | ").map(|at| at + 1));
+            at.map_or(l, |at| &l[..at])
+                .trim_matches('"')
+                .trim_end()
+                .to_owned()
+        })
+        .collect()
+}
+
 fn normal() -> SectionView {
     SectionView {
         key: ngt_core::session::Section::review_queue().key,
@@ -644,7 +678,7 @@ fn detail_200x50_unknown_details() {
     h.press(KeyCode::Enter);
     let screen = h.waited(200, 50);
     assert!(
-        screen.contains("Review ? not known") && screen.contains("CI     ? not known"),
+        screen.contains("Review  ? not known") && screen.contains("CI      ? not known"),
         "{screen}"
     );
     insta::assert_snapshot!(screen);
@@ -1149,7 +1183,7 @@ mod merged_pr {
     }
 
     fn line(screen: &str) -> String {
-        screen
+        columns_apart(screen)
             .lines()
             .find(|l| l.contains(" Landed "))
             .unwrap_or_else(|| panic!("no Landed line in\n{screen}"))
@@ -1209,7 +1243,8 @@ mod merged_pr {
     /// missing landing says why.
     #[test]
     fn a_merged_pr_says_where_it_landed() {
-        let screen = |v: PrView| opened_with(v).screen(200, 50);
+        // One column: the facts column would wrap the line (NEX-294).
+        let screen = |v: PrView| opened_with(v).screen(159, 50);
         let three = vec![
             landed('c', Ci::Fail, Release::NotYet),
             landed('b', Ci::Pass, Release::NotYet),
@@ -1217,7 +1252,7 @@ mod merged_pr {
         ];
         assert_eq!(
             line(&screen(merged(three, None))),
-            "Landed into trunk 3h ago as ccccccc and 2 more · CI ✗ failing (Lint) · release unreleased"
+            "Landed  into trunk 3h ago as ccccccc and 2 more · CI ✗ failing (Lint) · release unreleased"
         );
         let unknown = vec![landed('a', Ci::Unknown, Release::Unknown)];
         assert!(
@@ -1225,7 +1260,7 @@ mod merged_pr {
         );
         assert_eq!(
             line(&screen(merged(vec![], Some(Some("d".repeat(40)))))),
-            "Landed merged as ddddddd · not in :landed, which holds 30 days of your repos"
+            "Landed  merged as ddddddd · not in :landed, which holds 30 days of your repos"
         );
         assert!(
             line(&screen(merged(vec![], Some(None))))
@@ -1355,7 +1390,7 @@ mod life_line {
         let screen = opened_with(with_detail(MIN)).screen(80, 24);
         let life = row(&screen, " Life");
         assert_eq!(marks(life), "◦◉✗↻", "{screen}");
-        let words = row(&screen, "        ◉");
+        let words = row(&screen, "         ◉");
         assert!(
             words.contains(
                 "◉ first review after 9h (bot)  ✗ changes requested 1h  ↻ last commit 2m"
@@ -1379,7 +1414,7 @@ mod life_line {
             .reviews_total = 51;
         let screen = opened_with(v).screen(80, 24);
         assert_eq!(marks(row(&screen, " Life")), "◦◉↻✓", "{screen}");
-        let words = row(&screen, "        ◉");
+        let words = row(&screen, "         ◉");
         assert!(!words.contains("changes requested"), "{screen}");
         // An ended PR's ages would all be about the same: its words say
         // how long after it opened.
@@ -1443,14 +1478,24 @@ fn detail_with_checks_and_threads_200x50() {
         screen.contains("1 failing, 1 running, 1 not known, 1 passing, 1 skipped"),
         "{screen}"
     );
-    assert!(screen.contains("test (linux) (CI) failing"), "{screen}");
+    // NEX-294: rows in columns; a state ngt does not know says what
+    // the host sent after the row.
     assert!(
-        screen.contains("not known (COMPLETED/SOMETHING_NEW)"),
+        screen.contains("✗ test (linux)    failing    CI  2m ago"),
         "{screen}"
     );
     assert!(
-        !screen.contains(" build (CI)"),
-        "passed checks are counted, not listed: {screen}"
+        screen.contains("? deploy-preview  not known  CI  1m ago"),
+        "{screen}"
+    );
+    assert!(screen.contains("(COMPLETED/SOMETHING_NEW)"), "{screen}");
+    // Two columns list every check (founder, 2026-11-04); one column
+    // counts the ones that passed.
+    assert!(screen.contains("✓ build "), "{screen}");
+    let narrow = opened_with(with_detail(20_000)).screen(159, 50);
+    assert!(
+        !narrow.contains(" build "),
+        "passed checks are counted, not listed: {narrow}"
     );
     assert!(
         screen.contains("THREADS 1 open · 0 waiting on you · 1 resolved · 1 outdated"),
@@ -1464,7 +1509,7 @@ fn detail_with_checks_and_threads_200x50() {
         screen.contains("src/client.rs:12 (outdated) resolved"),
         "{screen}"
     );
-    assert!(screen.contains("requested: org/platform"), "{screen}");
+    assert!(screen.contains("◦ org/platform  requested"), "{screen}");
     insta::assert_snapshot!(screen);
 }
 
@@ -1479,7 +1524,8 @@ fn a_threads_hidden_characters_are_marked() {
         let mut h = Harness::new(icons).with(normal());
         h.press(KeyCode::Enter);
         h.app.update(&Update::Pr(Box::new(view)));
-        let screen = h.screen(200, 50);
+        // One column (NEX-294): the rows start at the left edge.
+        let screen = h.screen(150, 50);
         assert!(
             screen.contains(&format!("\"   {mark} +    let _guard = lock.lock(); ")),
             "{screen}"
@@ -1524,7 +1570,9 @@ fn suggestion_open(theme: Theme) -> Harness {
 /// suggestion louder, and each line that held some has the diff's mark;
 /// the other lines and the emoji line have none.
 fn suggestion_shot(icons: IconSet, w: u16, rows: u16) -> String {
-    let shot = suggestion_open(Theme::new(icons, false)).screen(w, rows);
+    let screen = suggestion_open(Theme::new(icons, false)).screen(w, rows);
+    // From 160 columns, the text is in the right column (NEX-294).
+    let shot = columns_apart(&screen);
     let mark = if icons == IconSet::Ascii { "%" } else { "◌" };
     assert!(
         shot.contains(&format!("\" {mark} 1 hidden character ")),
@@ -1550,7 +1598,7 @@ fn suggestion_shot(icons: IconSet, w: u16, rows: u16) -> String {
         assert!(shot.contains("\"           if token.expired() {"), "{shot}");
         assert_eq!(shot.matches(mark).count(), 5, "{shot}");
     }
-    shot
+    screen
 }
 
 #[test]
@@ -1597,7 +1645,8 @@ fn a_conversation_comments_hidden_code_is_marked() {
     h.press(KeyCode::Enter);
     h.app.update(&Update::Pr(Box::new(coded(view))));
     h.press(KeyCode::Char('b'));
-    let shot = h.screen(200, 80);
+    // One column (NEX-294): the rows start at the left edge.
+    let shot = h.screen(150, 80);
     assert!(shot.contains("\"   ◌ 2 hidden characters"), "{shot}");
     assert!(shot.contains("\"   ◌ run --fast"), "{shot}");
     assert!(shot.contains("\"     ```"), "{shot}");
@@ -1710,7 +1759,8 @@ fn a_cut_list_and_a_failed_fetch_are_said() {
         code: "network",
         message: "cannot reach github.com: timed out".into(),
     });
-    let screen = h.screen(200, 50);
+    // One column: the facts column would wrap these lines (NEX-294).
+    let screen = h.screen(159, 50);
     assert!(screen.contains("showing 5 of 130 checks"), "{screen}");
     assert!(screen.contains("showing 2 of 150 threads"), "{screen}");
     assert!(
@@ -2899,7 +2949,7 @@ fn old_ci_history_reads_unknown_and_kept_states_their_age() {
     v.detail.as_mut().unwrap().checks_total = 0;
     let screen = opened_with(v).screen(120, 30);
     assert!(
-        screen.contains("CI     ? not known (CI history may have expired)"),
+        screen.contains("CI      ? not known (CI history may have expired)"),
         "{screen}"
     );
     assert!(
@@ -2943,7 +2993,7 @@ fn a_review_ngt_could_not_read_is_unknown() {
     v.summary.details.as_mut().unwrap().review_known = false;
     let screen = opened_with(v).screen(120, 30);
     assert!(
-        screen.contains("Review ? not known (the host's answer did not say)"),
+        screen.contains("Review  ? not known (the host's answer did not say)"),
         "{screen}"
     );
 }
@@ -10202,11 +10252,29 @@ mod merge_line {
             .to_owned()
     }
 
+    /// The Merge line's words, its wrapped rows joined: from 160
+    /// columns it wraps in the facts column (NEX-294).
+    fn merge_words(screen: &str) -> String {
+        let rows = facts_column(screen);
+        let at = rows
+            .iter()
+            .position(|l| l.starts_with(" Merge "))
+            .unwrap_or_else(|| panic!("no Merge line in\n{screen}"));
+        let more = rows[at + 1..]
+            .iter()
+            .take_while(|l| l.starts_with("         ") && !l.trim().is_empty());
+        std::iter::once(&rows[at])
+            .chain(more)
+            .map(|l| l.trim())
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     #[test]
     fn a_blocked_pr_lists_what_blocks_it() {
         let screen = opened_with(view(state("BLOCKED"))).screen(200, 50);
         assert!(
-            screen.contains(
+            merge_words(&screen).contains(
                 "blocked: 1 required check failing (test (linux)), 1 required check not \
                  reported yet (e2e), 1 required check running (test (macos)), \
                  review required (2 approvals), 1 unresolved thread · as of"
@@ -10226,7 +10294,7 @@ mod merge_line {
         let row = |f: MergeFacts| merge_row(&opened_with(view(f)).screen(120, 30));
         assert_eq!(
             row(state("CLEAN")),
-            "Merge  ✓ ready to merge · as of 1m ago"
+            "Merge   ✓ ready to merge · as of 1m ago"
         );
         let mut queued = state("UNKNOWN");
         queued.queue = Some(QueueEntry {
@@ -10236,18 +10304,18 @@ mod merge_line {
         });
         assert_eq!(
             row(queued),
-            "Merge  ◉ in merge queue: 3rd, awaiting checks, about 43 min · as of 1m ago"
+            "Merge   ◉ in merge queue: 3rd, awaiting checks, about 43 min · as of 1m ago"
         );
         assert_eq!(
             row(state("UNKNOWN")),
-            "Merge  ? not known (GitHub is still computing it) · as of 1m ago"
+            "Merge   ? not known (GitHub is still computing it) · as of 1m ago"
         );
         // A detail for another head says nothing about this one.
         let mut old = view(state("CLEAN"));
         old.detail.as_mut().unwrap().head_sha = Some("0".repeat(40));
         assert_eq!(
             merge_row(&opened_with(old).screen(120, 30)),
-            "Merge  ? not known (not read for this head yet)"
+            "Merge   ? not known (not read for this head yet)"
         );
     }
 
@@ -13363,7 +13431,7 @@ mod stacked {
         let screen = opened(IconSet::Unicode, None).screen(120, 30);
         assert!(
             screen.contains(
-                "Stack  layer 3 of 7 in stack #14457 onto trunk · layers below not known"
+                "Stack   layer 3 of 7 in stack #14457 onto trunk · layers below not known"
             ),
             "{screen}"
         );
@@ -13385,7 +13453,7 @@ mod stacked {
         let screen = h.screen(120, 30);
         // Never "not in a stack", and never "not read yet": on GitHub
         // Enterprise Server it is never read (NEX-193).
-        assert!(screen.contains("Stack  not known"), "{screen}");
+        assert!(screen.contains("Stack   not known"), "{screen}");
         assert!(!screen.contains("not read yet"), "{screen}");
         assert!(
             !harness(IconSet::Unicode)
@@ -13625,7 +13693,8 @@ mod opinions {
     /// The Review line, and the line under it with people and bots
     /// apart when there is one (NEX-263), after ` | `.
     fn review_line(v: PrView) -> String {
-        let screen = opened_with(v).screen(200, 50);
+        // One column: the facts column would wrap the longer lines.
+        let screen = opened_with(v).screen(150, 50);
         let lines: Vec<&str> = screen.lines().map(|l| l.trim_matches([' ', '"'])).collect();
         let at = lines
             .iter()
@@ -13649,14 +13718,23 @@ mod opinions {
         let screen = opened_with(approved_then_commented(None)).screen(200, 50);
         // Bug B: a reply after an approval does not replace it.
         assert!(
-            screen.contains(
-                "REVIEWS williammartin approved 5h ago · copilot-reviewer commented 2d ago"
-            ),
+            screen.contains("✓ williammartin     approved   5h ago"),
             "{screen}"
         );
-        // The approval's text, cleaned, cut after five lines.
         assert!(
-            screen.contains("williammartin: Lots of thoughts and potential changes."),
+            screen.contains("- copilot-reviewer  commented  2d ago"),
+            "{screen}"
+        );
+        // The approval's text, cleaned, cut after five lines, under its
+        // reviewer's row (NEX-294).
+        let rows = facts_column(&screen);
+        let at = rows
+            .iter()
+            .position(|l| l.contains("✓ williammartin"))
+            .unwrap();
+        assert_eq!(
+            rows[at + 1],
+            "     Lots of thoughts and potential changes.",
             "{screen}"
         );
         assert!(screen.contains("     red"), "{screen}");
@@ -13681,11 +13759,11 @@ mod opinions {
         let line = |r| review_line(approved_then_commented(r));
         assert_eq!(
             line(None),
-            "Review ☑ approved by williammartin; GitHub gives no decision (as of 2m ago)"
+            "Review  ☑ approved by williammartin; GitHub gives no decision (as of 2m ago)"
         );
         assert_eq!(
             line(Some(rules(None, true))),
-            "Review ☑ approved by williammartin (not required) (as of 2m ago)"
+            "Review  ☑ approved by williammartin (not required) (as of 2m ago)"
         );
         // hashgraph-online/hol-guard#3537: a ruleset asks for 1.
         assert!(line(Some(rules(Some(1), true))).contains("; GitHub gives no decision"));
@@ -13700,9 +13778,11 @@ mod opinions {
             });
             review_line(v)
         };
-        assert!(nobody(None).starts_with("Review - no decision from GitHub"));
-        assert!(nobody(Some(rules(Some(1), true))).starts_with("Review - no decision from GitHub"));
-        assert!(nobody(Some(rules(None, true))).starts_with("Review - no review required"));
+        assert!(nobody(None).starts_with("Review  - no decision from GitHub"));
+        assert!(
+            nobody(Some(rules(Some(1), true))).starts_with("Review  - no decision from GitHub")
+        );
+        assert!(nobody(Some(rules(None, true))).starts_with("Review  - no review required"));
 
         // A merged PR's base may have changed since: no claim.
         let mut v = approved_then_commented(Some(rules(None, true)));
@@ -13722,7 +13802,7 @@ mod opinions {
         });
         assert_eq!(
             review_line(v),
-            "Review ✗ changes requested by lena-s, approved by 2 reviewers; GitHub gives no decision (as of 2m ago)"
+            "Review  ✗ changes requested by lena-s, approved by 2 reviewers; GitHub gives no decision (as of 2m ago)"
         );
 
         // Not read yet: unknown, never "no review required".
@@ -13730,7 +13810,7 @@ mod opinions {
         v.summary.details.as_mut().unwrap().opinions = None;
         assert_eq!(
             review_line(v),
-            "Review ? not known (the host's answer did not say)"
+            "Review  ? not known (the host's answer did not say)"
         );
     }
     /// kyverno/kyverno#18298's shape (NEX-237): Copilot code review
@@ -13770,7 +13850,7 @@ mod opinions {
     fn detail_approved_by_a_bot_only_200x50() {
         let screen = opened_with(copilot_approved()).screen(200, 50);
         assert!(
-            screen.contains("REVIEWS (copilot-pull-request-reviewer) approved 1h ago"),
+            screen.contains("✓ (copilot-pull-request-reviewer)  approved  1h ago"),
             "{screen}"
         );
         insta::assert_snapshot!(screen);
@@ -13791,7 +13871,7 @@ mod opinions {
     fn the_review_line_counts_bots_apart() {
         assert_eq!(
             review_line(copilot_approved()),
-            "Review ✓ approved (as of 2m ago) | bots ✓ · approvals: 0 people, 1 bot"
+            "Review  ✓ approved (as of 2m ago) | bots ✓ · approvals: 0 people, 1 bot"
         );
         let mut v = copilot_approved();
         let row = v.summary.details.as_mut().unwrap();
@@ -13810,12 +13890,13 @@ mod opinions {
         d.reviews.push(review("lena-s", "APPROVED", HOUR, None));
         d.reviews.push(rabbit);
         d.total = 3;
-        let wide = opened_with(v).screen(300, 50);
+        // One column: the facts column would wrap the line (NEX-294).
+        let wide = opened_with(v).screen(159, 50);
         let lines: Vec<&str> = wide.lines().map(|l| l.trim_matches([' ', '"'])).collect();
         let at = lines.iter().position(|l| l.starts_with("Review ")).unwrap();
         assert_eq!(
             lines[at],
-            "Review ✗ changes requested by (coderabbitai), approved by \
+            "Review  ✗ changes requested by (coderabbitai), approved by \
              (copilot-pull-request-reviewer), lena-s; GitHub gives no decision \
              (as of 2m ago)"
         );
@@ -13831,13 +13912,13 @@ mod opinions {
         v.summary.details.as_mut().unwrap().review_decision = None;
         assert_eq!(
             review_line(v),
-            "Review - approved by (copilot-pull-request-reviewer); GitHub gives no decision \
+            "Review  - approved by (copilot-pull-request-reviewer); GitHub gives no decision \
              (as of 2m ago) | bots ✓ · approvals: 0 people, 1 bot"
         );
         // Kinds not known: no split, never "0 bots".
         let mut v = copilot_approved();
         v.summary.details.as_mut().unwrap().opinions = said(1, 0);
-        assert_eq!(review_line(v), "Review ✓ approved (as of 2m ago)");
+        assert_eq!(review_line(v), "Review  ✓ approved (as of 2m ago)");
     }
 }
 
@@ -14011,7 +14092,7 @@ mod size_and_conflicts {
     }
 
     fn line(screen: &str, start: &str) -> String {
-        screen
+        columns_apart(screen)
             .lines()
             .map(|l| l.trim_matches('"').trim_end())
             .find(|l| l.starts_with(start))
@@ -14023,10 +14104,10 @@ mod size_and_conflicts {
     fn pr_view_conflicting_80x24() {
         let screen =
             opened_with(view(Some((1_299, 340, 8)), Some(Mergeable::Conflicting))).screen(80, 24);
-        assert_eq!(line(&screen, " Size"), " Size   +1299 −340 in 8 files");
+        assert_eq!(line(&screen, " Size"), " Size    +1299 −340 in 8 files");
         assert_eq!(
             line(&screen, " Base"),
-            " Base   ↯ conflicts with main (as of 2m ago)"
+            " Base    ↯ conflicts with main (as of 2m ago)"
         );
         insta::assert_snapshot!(screen);
     }
@@ -14035,10 +14116,10 @@ mod size_and_conflicts {
     fn pr_view_mergeable_200x50() {
         let screen =
             opened_with(view(Some((12, 3, 1)), Some(Mergeable::Mergeable))).screen(200, 50);
-        assert_eq!(line(&screen, " Size"), " Size   +12 −3 in 1 file");
+        assert_eq!(line(&screen, " Size"), " Size    +12 −3 in 1 file");
         assert_eq!(
             line(&screen, " Base"),
-            " Base   ✓ no conflicts with main (as of 2m ago)"
+            " Base    ✓ no conflicts with main (as of 2m ago)"
         );
         insta::assert_snapshot!(screen);
     }
@@ -14052,10 +14133,10 @@ mod size_and_conflicts {
             Some(Mergeable::Unknown),
         ))));
         let screen = h.screen(80, 24);
-        assert_eq!(line(&screen, " Size"), " Size   +12 -3 in 1 file");
+        assert_eq!(line(&screen, " Size"), " Size    +12 -3 in 1 file");
         assert_eq!(
             line(&screen, " Base"),
-            " Base   ? GitHub is still checking for conflicts (as of 2m ago)"
+            " Base    ? GitHub is still checking for conflicts (as of 2m ago)"
         );
         insta::assert_snapshot!(screen);
     }
@@ -14075,11 +14156,11 @@ mod size_and_conflicts {
         let screen = opened_with(v).screen(80, 24);
         assert_eq!(
             line(&screen, " Base"),
-            " Base   ? not known (not read for this head yet)"
+            " Base    ? not known (not read for this head yet)"
         );
         assert_eq!(
             line(&screen, " Size"),
-            " Size   ? not known (not read for this head yet)"
+            " Size    ? not known (not read for this head yet)"
         );
     }
 
@@ -15446,6 +15527,656 @@ mod readable_pr {
     }
 }
 
+/// NEX-294 (founder 2026-11-03): from 160 columns the PR view has two
+/// columns, facts with the checks and reviews at the left and the
+/// description and threads at the right; checks and reviews are rows.
+mod two_columns {
+    use super::*;
+    use ngt_tui::theme::{Background, Colours};
+    use ratatui::buffer::Buffer;
+    use ratatui::style::Style;
+
+    fn toned() -> Theme {
+        Theme::new(IconSet::Unicode, true)
+            .truecolor(true)
+            .with_background(
+                Some(Background::Dark),
+                Some(Colours {
+                    fg: [0xdc; 3],
+                    bg: [0x15, 0x19, 0x1f],
+                }),
+            )
+    }
+
+    /// The body's rows that hold the rule, as their left and right parts.
+    fn split(screen: &str) -> Vec<(String, String)> {
+        screen
+            .lines()
+            .filter_map(|l| {
+                let (left, right) = l.trim_matches('"').split_once('│')?;
+                Some((left.trim_end().to_owned(), right.trim_end().to_owned()))
+            })
+            .collect()
+    }
+
+    /// The cell where `text` starts in row `y`, or the first row with it.
+    fn find(buf: &Buffer, text: &str) -> (u16, u16) {
+        (0..buf.area.height)
+            .find_map(|y| {
+                let line: String = (0..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol().to_owned())
+                    .collect();
+                line.find(text)
+                    .map(|byte| (line[..byte].chars().count() as u16, y))
+            })
+            .unwrap_or_else(|| panic!("no {text:?}"))
+    }
+
+    /// One long paragraph: the text column wraps it at its reading width.
+    fn long() -> PrView {
+        let mut v = readable_pr::rich();
+        v.body = format!("{}\n\nEnd.", "word ".repeat(80).trim_end());
+        v.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&v.body));
+        v
+    }
+
+    #[test]
+    fn the_view_splits_from_160_columns() {
+        let h = opened_with(long());
+        let narrow = h.screen(159, 40);
+        assert!(split(&narrow).is_empty(), "one column: {narrow}");
+        assert!(
+            narrow.find(" Size ").unwrap() < narrow.find(" DESCRIPTION").unwrap(),
+            "{narrow}"
+        );
+        for w in [160u16, 200] {
+            let wide = h.screen(w, 40);
+            let rows = split(&wide);
+            assert!(
+                rows.iter()
+                    .any(|(l, r)| l.starts_with(" Size ") && r.starts_with(" DESCRIPTION")),
+                "{w}: {wide}"
+            );
+            // The title is over both columns, not in one.
+            assert!(
+                wide.contains("\" Fix token refresh race in session middleware      "),
+                "{wide}"
+            );
+            // The text column wraps at its reading width.
+            let text = rows.iter().map(|(_, r)| r.chars().count()).max();
+            assert_eq!(text, Some(100), "{w}: {wide}");
+        }
+        // The rule: the facts take what the text leaves, 72 cells at
+        // most. The rest is a right margin, so the text stays near them.
+        for (w, facts) in [
+            (160u16, 58usize),
+            (173, 71),
+            (174, 72),
+            (200, 72),
+            (300, 72),
+        ] {
+            let wide = h.screen(w, 40);
+            let at = wide
+                .lines()
+                .find_map(|l| l.trim_matches('"').split_once('│'))
+                .map(|(left, _)| left.chars().count());
+            assert_eq!(at, Some(facts), "{w}: {wide}");
+        }
+    }
+
+    #[test]
+    fn checks_are_rows_in_columns() {
+        let t = toned();
+        for (w, rows) in [(80u16, 40u16), (160, 40), (200, 50)] {
+            let h = in_theme(t, || opened_with(with_detail(MIN)));
+            let buf = h.drawn(w, rows).buffer().clone();
+            let checks = [
+                ("test (linux)", "failing", t.alert),
+                ("test (macos)", "running", t.pending),
+                ("deploy-preview", "not known", t.muted),
+            ];
+            let (name_x, _) = find(&buf, "test (linux)");
+            let mut state_x = None;
+            for (name, state, tone) in checks {
+                let (x, y) = find(&buf, name);
+                assert_eq!(x, name_x, "{w}: {name} in the name column");
+                let row: String = (0..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol().to_owned())
+                    .collect();
+                let at = row.find(&format!("  {state}  ")).expect(state);
+                let sx = row[..at].chars().count() as u16 + 2;
+                assert_eq!(*state_x.get_or_insert(sx), sx, "{w}: {state} lines up");
+                assert_eq!(
+                    buf[(sx, y)].fg,
+                    tone.fg.unwrap(),
+                    "{w}: {state} in its tone"
+                );
+                // The workflow, faint, after the state column.
+                let wx = row.find("  CI  ").expect("the workflow");
+                let wx = row[..wx].chars().count() as u16 + 2;
+                assert_eq!(buf[(wx, y)].fg, t.faint.fg.unwrap(), "{w}: the workflow");
+            }
+            // A state ngt does not know says what the host sent: after
+            // the row, or under the name when the row has no room.
+            let (x, y) = find(&buf, "deploy-preview");
+            let row = |y: u16| -> String {
+                (0..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol().to_owned())
+                    .collect()
+            };
+            let (after, under) = (row(y), row(y + 1));
+            let sent = "(COMPLETED/SOMETHING_NEW)";
+            assert!(
+                after.contains(sent) || under[..].trim_start().starts_with(sent),
+                "{w}: {after}\n{under}"
+            );
+            if !after.contains(sent) {
+                assert_eq!(find(&buf, sent).0, x, "{w}: under the name");
+            }
+        }
+    }
+
+    pub(super) fn reviewers() -> PrView {
+        let mut v = with_detail(MIN);
+        let d = v.detail.as_mut().unwrap();
+        let review = |who: &str, state: &str| ReviewRecord {
+            author_login: Some(who.into()),
+            author_kind: ngt_proto::AuthorKind::User,
+            state: state.into(),
+            submitted_at_ms: Some(NOW - HOUR),
+            body: None,
+        };
+        let mut bot = review("coderabbitai", "COMMENTED");
+        bot.author_kind = ngt_proto::AuthorKind::Bot;
+        d.reviews = vec![
+            review("jdoe", "APPROVED"),
+            review("lena-s", "CHANGES_REQUESTED"),
+            bot,
+            review("akira", "DISMISSED"),
+        ];
+        v
+    }
+
+    /// Sixty reviews: the facts column is the longer one.
+    fn many_reviewers() -> PrView {
+        let mut v = with_detail(MIN);
+        let d = v.detail.as_mut().unwrap();
+        d.reviews = (0..60)
+            .map(|i| ReviewRecord {
+                author_login: Some(format!("reviewer-{i}")),
+                author_kind: ngt_proto::AuthorKind::User,
+                state: "APPROVED".into(),
+                submitted_at_ms: Some(NOW - HOUR),
+                body: None,
+            })
+            .collect();
+        v
+    }
+
+    #[test]
+    fn reviews_are_rows_with_their_glyph() {
+        let t = toned();
+        let rows = [
+            ("jdoe", "✓", "approved", t.good),
+            ("lena-s", "✗", "changes requested", t.alert),
+            ("(coderabbitai)", "-", "commented", t.muted),
+            ("akira", "-", "dismissed", t.muted),
+            ("org/platform", "◦", "requested", Style::default()),
+        ];
+        for (w, h_rows) in [(80u16, 50u16), (200, 50)] {
+            let h = in_theme(t, || opened_with(reviewers()));
+            let buf = h.drawn(w, h_rows).buffer().clone();
+            let (name_x, _) = find(&buf, "✓ jdoe ");
+            for (who, glyph, state, tone) in rows {
+                // The row starts with the glyph: only REVIEWS has it so.
+                let (x, y) = find(&buf, &format!("{glyph} {who} "));
+                assert_eq!(x, name_x, "{w}: {who}'s glyph in the glyph column");
+                let x = x + 2;
+                if tone != Style::default() {
+                    assert_eq!(buf[(x - 2, y)].fg, tone.fg.unwrap(), "{w}: {who}");
+                }
+                let row: String = (x..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol().to_owned())
+                    .collect();
+                assert!(row.contains(&format!("  {state}")), "{w}: {row}");
+                // The state in its glyph's tone.
+                let sx = x + row.find(&format!("  {state}")).unwrap() as u16 + 2;
+                assert_eq!(buf[(sx, y)].fg, buf[(x - 2, y)].fg, "{w}: {who}'s state");
+            }
+        }
+        // ascii glyphs from the theme.
+        let mut h = Harness::new(IconSet::Ascii).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(reviewers())));
+        let screen = h.screen(80, 50);
+        for row in [
+            "+ jdoe            approved",
+            "x lena-s          changes requested",
+            "o org/platform    requested",
+        ] {
+            assert!(screen.contains(row), "{row}: {screen}");
+        }
+    }
+
+    /// Every fact's value starts in one column, after its label.
+    #[test]
+    fn fact_labels_share_one_width() {
+        let mut v = readable_pr::rich();
+        v.summary.labels = vec![Label {
+            name: "bug".into(),
+            color: "d73a4a".into(),
+        }];
+        v.summary.details.as_mut().unwrap().stack = None;
+        for w in [80u16, 200] {
+            let screen = columns_apart(&opened_with(v.clone()).screen(w, 50));
+            let mut seen = Vec::new();
+            for row in screen.lines().map(|l| l.trim_matches('"')) {
+                let label = [
+                    "Size", "Areas", "Merge", "Base", "Shared", "Review", "CI", "Stack", "Labels",
+                    "Updated", "Life",
+                ]
+                .into_iter()
+                .find(|l| row.starts_with(&format!(" {l} ")));
+                if let Some(label) = label {
+                    let cells: Vec<char> = row.chars().collect();
+                    assert!(
+                        cells[label.len() + 1..9].iter().all(|c| *c == ' '),
+                        "{w}: {label}: {row}"
+                    );
+                    assert_ne!(cells[9], ' ', "{w}: {label}'s value at cell 9: {row}");
+                    seen.push(label);
+                }
+            }
+            assert_eq!(seen.len(), 11, "{w}: {seen:?}\n{screen}");
+        }
+    }
+
+    /// One scroll for both columns (NEX-294): `j` reaches the end of the
+    /// longer column, and each column shows every one of its rows on
+    /// the way, also when the facts column is the longer one.
+    #[test]
+    fn every_row_is_reachable_by_keys() {
+        for (what, view) in [
+            ("text longer", readable_pr::rich()),
+            ("facts longer", many_reviewers()),
+        ] {
+            let all = |h: &Harness| split(&h.screen(200, 300));
+            let mut h = opened_with(view);
+            h.press(KeyCode::Char('b'));
+            let whole = all(&h);
+            let want = |left: bool| -> std::collections::BTreeSet<String> {
+                whole
+                    .iter()
+                    .map(|(l, r)| if left { l.clone() } else { r.clone() })
+                    .filter(|r| !r.trim().is_empty())
+                    .collect()
+            };
+            let (mut left, mut right) = (
+                std::collections::BTreeSet::new(),
+                std::collections::BTreeSet::new(),
+            );
+            let mut last = String::new();
+            for _ in 0..400 {
+                let screen = h.screen(200, 30);
+                for (l, r) in split(&screen) {
+                    left.insert(l);
+                    right.insert(r);
+                }
+                if screen == last {
+                    break;
+                }
+                last = screen;
+                h.press(KeyCode::Char('j'));
+            }
+            for (side, got, want) in [("left", &left, want(true)), ("right", &right, want(false))] {
+                let missing: Vec<&String> = want.difference(got).collect();
+                assert!(
+                    missing.is_empty(),
+                    "{what}: {side} rows never shown: {missing:#?}"
+                );
+            }
+            // `G` ends where `j` ended; `g` goes back to the top.
+            h.press(KeyCode::Char('g'));
+            h.press(KeyCode::Char('G'));
+            assert_eq!(h.screen(200, 30), last, "{what}: G");
+        }
+    }
+
+    /// `n` takes the view to the chosen thread in the text column; the
+    /// cursor (NEX-85) sits on it there.
+    #[test]
+    fn the_thread_keys_and_the_cursor_work_in_the_text_column() {
+        let mut h = opened_with(readable_pr::rich());
+        h.press(KeyCode::Char('b'));
+        // session, then old, then lock.
+        for _ in 0..2 {
+            h.press(KeyCode::Char('n'));
+        }
+        let screen = h.screen(200, 30);
+        assert!(
+            split(&screen)
+                .iter()
+                .any(|(_, r)| r.starts_with(" › ◉ src/lock.rs:2")),
+            "{screen}"
+        );
+        h.app.set_cursor(ngt_core::config::Cursor::Selection);
+        let mut terminal = Terminal::new(TestBackend::new(200, 30)).unwrap();
+        terminal.draw(|f| h.app.render(f)).unwrap();
+        let at = terminal.backend().cursor_position();
+        let buf = terminal.backend().buffer();
+        let (x, y) = find(buf, "› ◉ src/lock.rs:2");
+        assert_eq!((at.x, at.y), (x - 1, y), "{screen}");
+        assert_eq!(buf[(at.x - 1, at.y)].symbol(), "│", "{screen}");
+        assert!(
+            buf[(at.x, at.y)]
+                .modifier
+                .contains(ratatui::style::Modifier::REVERSED)
+        );
+        // Enter opens the diff at that thread's line, as in one column.
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        assert!(
+            commands_of(&mut h)
+                .iter()
+                .any(|c| matches!(c, Command::OpenDiff(_))),
+            "Enter opens the diff"
+        );
+    }
+
+    /// `n` checks with these names, each failing.
+    fn failing(names: &[&str]) -> Vec<CheckRecord> {
+        names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| check(&format!("run:{i}"), n, "COMPLETED", Some("FAILURE"), MIN))
+            .collect()
+    }
+
+    fn with_checks(checks: Vec<CheckRecord>) -> PrView {
+        let mut v = with_detail(MIN);
+        let d = v.detail.as_mut().unwrap();
+        d.checks_total = checks.len() as u64;
+        d.checks = checks;
+        v
+    }
+
+    /// Founder, 2026-11-04: in two columns every check has a row, those
+    /// that need a look first, at most 12, the rest counted. A cancelled
+    /// check sorts with those: GitHub's rollup can count it as failing,
+    /// and its row says why CI fails. One column stays as it was.
+    #[test]
+    fn two_columns_list_every_check_worst_first_up_to_twelve() {
+        let mut checks = failing(&["a failed"]);
+        checks.push(check(
+            "run:c",
+            "z cancelled",
+            "COMPLETED",
+            Some("CANCELLED"),
+            MIN,
+        ));
+        checks.push(check(
+            "run:s",
+            "b skipped",
+            "COMPLETED",
+            Some("SKIPPED"),
+            MIN,
+        ));
+        for i in 0..15 {
+            let name = format!("pass {i:02}");
+            checks.push(check(
+                &format!("run:p{i}"),
+                &name,
+                "COMPLETED",
+                Some("SUCCESS"),
+                MIN,
+            ));
+        }
+        let h = opened_with(with_checks(checks.clone()));
+        let screen = h.screen(200, 50);
+        let rows = facts_column(&screen);
+        let listed: Vec<&str> = rows
+            .iter()
+            .filter(|r| {
+                ["✗ a failed", "- z cancelled", "✓ pass", "- b skipped"]
+                    .iter()
+                    .any(|s| r.trim_start().starts_with(s))
+            })
+            .map(|r| r.trim_start().split("  ").next().unwrap())
+            .collect();
+        assert_eq!(listed.len(), 12, "{screen}");
+        assert_eq!(
+            listed[..3],
+            ["✗ a failed", "- z cancelled", "✓ pass 00"],
+            "{screen}"
+        );
+        assert!(screen.contains("   +6 more · C lists all"), "{screen}");
+        // Exactly twelve: nothing to count.
+        checks.truncate(12);
+        let screen = opened_with(with_checks(checks)).screen(200, 50);
+        assert!(!screen.contains("C lists all"), "{screen}");
+        // One column: the ones that need attention, the rest counted.
+        let narrow = h.screen(159, 50);
+        assert!(narrow.contains("✗ a failed"), "{narrow}");
+        for not in ["z cancelled", "pass 00", "C lists all"] {
+            assert!(!narrow.contains(not), "{not}: {narrow}");
+        }
+    }
+
+    /// Two checks never read as one: a name too long for its column is
+    /// cut in the middle, and names that still read the same show whole.
+    #[test]
+    fn two_cut_names_stay_different() {
+        let start = "integration test suite with all features";
+        let at_end = [
+            format!("{start} (ubuntu-latest, 3.11)"),
+            format!("{start} (ubuntu-latest, 3.12)"),
+        ];
+        let tail = "and the whole matrix of databases with extensions";
+        let in_middle = [
+            format!("{start} 3.11 {tail}"),
+            format!("{start} 3.12 {tail}"),
+        ];
+        for w in [80u16, 160] {
+            let names: Vec<&str> = at_end.iter().map(String::as_str).collect();
+            let screen = opened_with(with_checks(failing(&names))).screen(w, 50);
+            let rows = facts_column(&screen);
+            for end in ["3.11)", "3.12)"] {
+                assert!(
+                    rows.iter().any(|r| r.contains(&format!("⋯{end}"))
+                        || r.contains(&format!("{end}  failing"))),
+                    "{w}: {end} in its row: {screen}"
+                );
+            }
+            let names: Vec<&str> = in_middle.iter().map(String::as_str).collect();
+            let screen = opened_with(with_checks(failing(&names))).screen(160.min(w), 50);
+            // Wrapped under the row at 160: compare without the breaks.
+            let joined = facts_column(&screen)
+                .iter()
+                .map(|r| r.trim())
+                .collect::<Vec<_>>()
+                .join(" ");
+            for name in &in_middle {
+                assert!(joined.contains(name.as_str()), "{w}: {name}: {screen}");
+            }
+        }
+        // A name that fits keeps one row, also beside a like one.
+        let screen =
+            opened_with(with_checks(failing(&["test (3.11)", "test (3.12)"]))).screen(160, 50);
+        assert_eq!(screen.matches("test (3.11)").count(), 1, "{screen}");
+        // The same for a reviewer: a bot's name keeps its end.
+        let mut v = reviewers();
+        let d = v.detail.as_mut().unwrap();
+        d.reviews[2].author_login = Some("copilot-pull-request-reviewer-for-org".into());
+        let screen = opened_with(v).screen(160, 50);
+        assert!(screen.contains("-for-org)  commented"), "{screen}");
+    }
+
+    /// GitHub can count a reviewer and send no node for it (the read
+    /// drops the null): the view says so beside `none`, as it always did.
+    #[test]
+    fn a_cut_list_with_no_row_is_said() {
+        let mut v = with_detail(MIN);
+        let d = v.detail.as_mut().unwrap();
+        d.reviews.clear();
+        d.requested_reviewers.clear();
+        d.requested_total = 1;
+        d.opinions = Some(ngt_core::cache::Opinionated {
+            reviews: vec![],
+            total: 2,
+        });
+        for w in [120u16, 200] {
+            let screen = opened_with(v.clone()).screen(w, 50);
+            for words in [
+                "REVIEWS none",
+                "showing 0 of 1 requested reviewers",
+                "showing 0 of 2 approvals and change requests",
+            ] {
+                assert!(screen.contains(words), "{w}: {words}: {screen}");
+            }
+        }
+    }
+
+    /// The first row of the view's body in one column at this height.
+    fn top_of_one_column(h: &Harness, rows: u16) -> String {
+        h.screen(159, rows)
+            .lines()
+            .nth(1)
+            .unwrap()
+            .trim_matches('"')
+            .trim_end()
+            .to_owned()
+    }
+
+    /// Press `j` until the view's first row starts with `text`.
+    fn scroll_to(h: &mut Harness, rows: u16, text: &str) {
+        for _ in 0..200 {
+            if top_of_one_column(h, rows).starts_with(text) {
+                return;
+            }
+            h.press(KeyCode::Char('j'));
+        }
+        panic!("no row {text:?}\n{}", h.screen(159, rows));
+    }
+
+    /// Row 1 of each column at `rows` high, at 160 columns.
+    fn top_of_two_columns(h: &Harness, rows: u16) -> (String, String) {
+        split(&h.screen(160, rows)).remove(0)
+    }
+
+    /// `rich` with rows after the conversation: any row can reach the top.
+    fn long_conversation() -> PrView {
+        let mut v = readable_pr::rich();
+        let c = v.detail.as_mut().unwrap().conversation.as_mut().unwrap();
+        c.comments = std::iter::repeat_n(c.comments[0].clone(), 40).collect();
+        c.total = 40;
+        v
+    }
+
+    /// NEX-294: a resize across 160 columns keeps the place, though the
+    /// two layouts have different rows above the text.
+    #[test]
+    fn the_place_holds_across_160_columns() {
+        for text in [" Notes", "   ◉ src/lock.rs:2", " CONVERSATION"] {
+            let mut h = opened_with(long_conversation());
+            h.press(KeyCode::Char('b'));
+            scroll_to(&mut h, 30, text);
+            let (_, right) = top_of_two_columns(&h, 30);
+            assert!(right.starts_with(text), "{text}: wider: {right}");
+            assert!(
+                top_of_one_column(&h, 30).starts_with(text),
+                "{text}: back: {}",
+                h.screen(159, 30)
+            );
+        }
+    }
+
+    /// A row of the facts column has no place in the text: with the
+    /// whole column on screen, the text goes to what follows the row.
+    /// The top stays the top, both ways.
+    #[test]
+    fn the_facts_and_the_top_hold_across_160_columns() {
+        let mut h = opened_with(long_conversation());
+        h.press(KeyCode::Char('b'));
+        let (left, _) = top_of_two_columns(&h, 34);
+        assert!(left.starts_with(" Size "), "{left}");
+        assert!(
+            top_of_one_column(&h, 34).starts_with(" Fix token refresh"),
+            "the top stays: {}",
+            h.screen(159, 34)
+        );
+        scroll_to(&mut h, 34, " CHECKS");
+        let (left, right) = top_of_two_columns(&h, 34);
+        assert!(left.starts_with(" Size "), "all on screen: {left}");
+        assert!(right.starts_with(" THREADS"), "{right}");
+    }
+
+    /// Past the text's end, the facts column leads: narrower, the view
+    /// stays among the rows it showed, not at the text's end.
+    #[test]
+    fn a_long_facts_column_keeps_its_place_when_narrower() {
+        let mut h = opened_with(many_reviewers());
+        let _ = h.screen(160, 30);
+        h.press(KeyCode::Char('G'));
+        let (left, _) = top_of_two_columns(&h, 30);
+        assert!(left.contains("reviewer-"), "{left}");
+        let top = top_of_one_column(&h, 30);
+        assert!(top.contains("reviewer-"), "{}", h.screen(159, 30));
+    }
+
+    /// `scroll` never stays above the end: after a change that ends the
+    /// view sooner, the next key moves what is on screen.
+    #[test]
+    fn a_key_moves_at_once_after_the_end_came_closer() {
+        // A taller screen, in one layout.
+        for w in [120u16, 200] {
+            let mut h = opened_with(readable_pr::rich());
+            h.press(KeyCode::Char('b'));
+            let _ = h.screen(w, 16);
+            h.press(KeyCode::Char('G'));
+            let at_end = h.screen(w, 34);
+            h.press(KeyCode::Char('k'));
+            assert_ne!(h.screen(w, 34), at_end, "{w}: k moves");
+        }
+        // Across 160 columns, at the end of the view.
+        let mut h = opened_with(readable_pr::rich());
+        h.press(KeyCode::Char('b'));
+        let _ = h.screen(159, 30);
+        h.press(KeyCode::Char('G'));
+        let at_end = h.screen(160, 30);
+        h.press(KeyCode::Char('k'));
+        let up = h.screen(160, 30);
+        assert_ne!(up, at_end, "k moves");
+        h.press(KeyCode::PageUp);
+        assert_ne!(h.screen(160, 30), up, "PgUp moves");
+    }
+
+    #[test]
+    fn folded_body_160x40() {
+        insta::assert_snapshot!(opened_with(readable_pr::rich()).screen(160, 40));
+    }
+
+    #[test]
+    fn checks_and_reviews_200x50() {
+        insta::assert_snapshot!(opened_with(reviewers()).screen(200, 50));
+    }
+
+    #[test]
+    fn folded_body_ascii_200x50() {
+        let mut h = Harness::new(IconSet::Ascii).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(readable_pr::rich())));
+        insta::assert_snapshot!(h.screen(200, 50));
+    }
+
+    #[test]
+    fn painted_160x40() {
+        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(reviewers())));
+        insta::assert_snapshot!(diff_view::painted(&h, 160, 40));
+    }
+}
+
 /// NEX-157: messages and freshness in the header row; no row moves.
 mod status_row {
     use super::*;
@@ -16242,11 +16973,12 @@ mod change_areas {
             ..sharing()
         };
         let h = opened_with(pr_view(Some(areas(100, 412)), Some(overlap)));
-        let screen = h.screen(200, 50);
+        // One column: the facts column would wrap these lines (NEX-294).
+        let screen = h.screen(159, 50);
         assert!(screen.contains("(first 100 of 412 files)"), "{screen}");
         assert!(screen.contains("none of its first 100 files in common with 6 other open PRs"));
         assert!(!screen.contains("no file in common"));
-        insta::assert_snapshot!(screen);
+        insta::assert_snapshot!(h.screen(200, 50));
     }
 
     /// Not read for the head: unknown, never "none".
@@ -16256,8 +16988,8 @@ mod change_areas {
         h.press(KeyCode::Enter);
         h.app.update(&Update::Pr(Box::new(pr_view(None, None))));
         let screen = h.screen(80, 24);
-        assert!(screen.contains("Areas  ? not known (files not read for this head yet)"));
-        assert!(screen.contains("Shared ? not known"), "{screen}");
+        assert!(screen.contains("Areas   ? not known (files not read for this head yet)"));
+        assert!(screen.contains("Shared  ? not known"), "{screen}");
         insta::assert_snapshot!(screen);
     }
 
@@ -16273,7 +17005,7 @@ mod change_areas {
         let mut h = opened_with(pr_view(Some(areas(7, 7)), Some(none)));
         let screen = h.screen(120, 24);
         assert!(
-            screen.contains("Shared no file in common with 6 other open PRs on main"),
+            screen.contains("Shared  no file in common with 6 other open PRs on main"),
             "{screen}"
         );
         let alone = ForPr {
@@ -20979,6 +21711,19 @@ mod shots {
             h
         };
         vec![
+            // NEX-294: the PR view in two columns, at both ends of them.
+            (
+                "pr, two columns",
+                in_theme(t, || opened_with(two_columns::reviewers())),
+                200,
+                45,
+            ),
+            (
+                "pr, two columns",
+                in_theme(t, || opened_with(readable_pr::rich())),
+                160,
+                40,
+            ),
             view("activity", &|| activity_view::opened(IconSet::Unicode)),
             view(":next", &|| next_view::with_queue(IconSet::Unicode)),
             view("ci board", &|| ci_board::shown(IconSet::Unicode)),

@@ -2,12 +2,14 @@
 //! counts line, the notes that qualify it, and one check's mark and words.
 //! Only the newest run of each check counts (NEX-89); unknown stays unknown.
 
+use std::collections::HashMap;
+
 use ngt_core::cache::{CheckRecord, PrDetailView as Detail, PrDetailsView};
 use ngt_core::checks::{Outcome, outcome, raw};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-use super::text::clean;
+use super::text::{clean, fit, fit_middle, width};
 use crate::format::ago;
 use crate::theme::Theme;
 
@@ -171,4 +173,131 @@ pub(crate) fn when(o: Outcome, c: &CheckRecord, now: i64) -> String {
         (_, Some(at), _) | (_, None, Some(at)) => ago(now, at),
         _ => String::new(),
     }
+}
+
+/// The columns of the PR view's check rows (NEX-294): name, state,
+/// workflow, when. Each is as wide as its widest value in `rows`. When a
+/// row does not fit `cols`, the name gets shorter first, then the
+/// workflow column is removed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RowWidths {
+    name: usize,
+    state: usize,
+    /// 0: no row has a workflow, or there is no room for one.
+    workflow: usize,
+    when: usize,
+    /// The row's room.
+    cols: usize,
+}
+
+/// A workflow's cells at most, so that the name keeps its room.
+const WORKFLOW_MAX: usize = 20;
+/// The name keeps this much before the workflow column goes.
+const NAME_MIN: usize = 16;
+
+/// `rows`' columns for `cols` cells. Measured once per build of the
+/// rows, never per frame.
+fn row_widths(rows: &[(Outcome, &CheckRecord)], now: i64, cols: usize) -> RowWidths {
+    let widest = |f: &dyn Fn(Outcome, &CheckRecord) -> usize| {
+        rows.iter().map(|(o, c)| f(*o, c)).max().unwrap_or(0)
+    };
+    let name = widest(&|_, c| width(&clean(&c.name)));
+    let state = widest(&|o, _| width(o.word()));
+    let when = widest(&|o, c| width(&when(o, c, now)));
+    let workflow = widest(&|_, c| c.workflow.as_deref().map_or(0, |w| width(&clean(w))));
+    let mut workflow = workflow.min(WORKFLOW_MAX);
+    // "   ✗ " before the name, two cells between columns, one at the end.
+    let fixed = 5 + 2 + state + 2 + when + 1;
+    let room = |workflow: usize| {
+        let gap = if workflow > 0 { 2 } else { 0 };
+        cols.saturating_sub(fixed + gap + workflow)
+    };
+    if workflow > 0 && room(workflow) < name.min(NAME_MIN) {
+        workflow = 0;
+    }
+    RowWidths {
+        name: name.min(room(workflow)).max(4),
+        state,
+        workflow,
+        when,
+        cols,
+    }
+}
+
+/// `checks` as rows of columns for `cols` cells (NEX-294). A name that
+/// does not fit is cut in the middle: a matrix job's name differs at its
+/// end, and the start says what it is. Rows whose cut names still read
+/// the same show the whole name under them, so two checks never look
+/// like one.
+pub(crate) fn rows(
+    checks: &[(Outcome, &CheckRecord)],
+    now: i64,
+    cols: usize,
+    t: &Theme,
+) -> Vec<Line<'static>> {
+    let w = row_widths(checks, now, cols);
+    let ell = t.icons.ellipsis;
+    let names: Vec<String> = checks
+        .iter()
+        .map(|(_, c)| fit(&fit_middle(&c.name, w.name, ell), w.name, ell))
+        .collect();
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    for name in &names {
+        *seen.entry(name).or_default() += 1;
+    }
+    checks
+        .iter()
+        .zip(&names)
+        .flat_map(|((o, c), name)| {
+            let mut out = row(*o, c, name, w, now, t);
+            let whole = clean(&c.name);
+            if seen[name.as_str()] > 1 && width(&whole) > w.name {
+                out.push(Line::styled(format!("     {whole}"), t.muted));
+            }
+            out
+        })
+        .collect()
+}
+
+/// One check as a row of columns (NEX-294): its mark, `name`, state in
+/// its tone, workflow faint and when, muted. A state ngt does not know
+/// says what the host sent after the row, so the columns stay in place;
+/// on a second row under the name when the row has no room for it.
+fn row(
+    o: Outcome,
+    c: &CheckRecord,
+    name: &str,
+    w: RowWidths,
+    now: i64,
+    t: &Theme,
+) -> Vec<Line<'static>> {
+    let ell = t.icons.ellipsis;
+    let (glyph, style) = mark(o, t);
+    let mut spans = vec![
+        Span::raw("   "),
+        Span::styled(glyph, style),
+        Span::raw(" "),
+        Span::styled(name.to_owned(), t.body),
+        Span::raw("  "),
+        Span::styled(fit(o.word(), w.state, ell), style),
+    ];
+    if w.workflow > 0 {
+        spans.push(Span::raw("  "));
+        spans.push(Span::styled(
+            fit(c.workflow.as_deref().unwrap_or_default(), w.workflow, ell),
+            t.faint,
+        ));
+    }
+    spans.push(Span::raw("  "));
+    spans.push(Span::styled(fit(&when(o, c, now), w.when, ell), t.muted));
+    let mut row = Line::from(spans);
+    if o != Outcome::Unknown {
+        return vec![row];
+    }
+    let sent = format!("({})", clean(&raw(c)));
+    if row.width() + 2 + width(&sent) <= w.cols {
+        row.push_span(Span::styled(format!("  {sent}"), t.muted));
+        return vec![row];
+    }
+    vec![row, Line::styled(format!("     {sent}"), t.muted)]
 }

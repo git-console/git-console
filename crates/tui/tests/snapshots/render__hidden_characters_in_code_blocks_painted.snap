@@ -6,20 +6,20 @@ expression: "diff_view::painted(&h, 100, 50)"
 ccccc
  Fix token refresh race in session middleware
  org/api-gateway#4812 · open · by mkoenig · head abc
- Size   ? not known (not read for this head yet)
- Areas  ? not known (files not read for this head yet)
+ Size    ? not known (not read for this head yet)
+ Areas   ? not known (files not read for this head yet)
 
- Merge  ? not known (not read for this head yet)
- Base   ? not known (not read for this head yet)
- Shared ? not known (files not read for this head yet)
- Review ◦ review required (as of 2m ago)
- CI     ✗ failing (as of 2m ago)
-........r
+ Merge   ? not known (not read for this head yet)
+ Base    ? not known (not read for this head yet)
+ Shared  ? not known (files not read for this head yet)
+ Review  ◦ review required (as of 2m ago)
+ CI      ✗ failing (as of 2m ago)
+.........r
  Updated 12m ago · opened 5d ago · 3 comments · data from 2m ago
- Life   ◦───◉──────────────────────────────────────────✗↻
-............c..........................................rc
-        ◉ first review after 9h (bot)  ✗ changes requested 1h  ↻ last commit 2m
-........c..............................r.......................c
+ Life    ◦───◉──────────────────────────────────────────✗↻
+.............c..........................................rc
+         ◉ first review after 9h (bot)  ✗ changes requested 1h  ↻ last commit 2m
+.........c..............................r.......................c
  ──────────────────────────────────────────────────────────────────────────────────────────────────
  DESCRIPTION
  Adds a mutex.
@@ -31,12 +31,17 @@ ccccc
    let who = "👩  💻 ";
 
  CHECKS 1 failing, 1 running, 1 not known, 1 passing, 1 skipped · as of just now
-   ✗ test (linux) (CI) failing 2m ago
-...r
-   ◉ test (macos) (CI) running, started 2m ago
-...c
-   ? deploy-preview (CI) not known (COMPLETED/SOMETHING_NEW) 1m ago
- REVIEWS lena-s changes requested 1h ago · requested: org/platform
+   ✗ test (linux)    failing    CI  2m ago
+...r.................rrrrrrrrr
+   ◉ test (macos)    running    CI  started 2m ago
+...c.................ccccccccc
+   ? deploy-preview  not known  CI  1m ago          (COMPLETED/SOMETHING_NEW)
+
+ REVIEWS
+   ✗ lena-s        changes requested  1h ago
+...r...............rrrrrrrrrrrrrrrrr
+   ◦ org/platform  requested
+
  THREADS 1 open · 0 waiting on you · 1 resolved · 1 outdated
  › ◉ src/session.rs:84
 ...c
@@ -59,8 +64,4 @@ ccccc
    ✓ src/client.rs:12 (outdated) resolved
  ──────────────────────────────────────────────────────────────────────────────────────────────────
  CONVERSATION not read yet
-
-
-
-
  j/k scroll · : command · r sync · d diff · A activity · L landed · esc back · ? all keys

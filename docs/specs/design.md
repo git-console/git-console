@@ -441,8 +441,9 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   rows have no heads (the tree mixes kinds of rows): title, author,
   age, size and files, then the thread counts at the right end.
 - The PR view and the path view (NEX-259, part 4): the PR view's fact
-  labels (Size, Areas, Merge, Base, Shared, Review, CI, Stack) are
-  faint, as the preview's; the size line has its label too. A value
+  labels (Size, Areas, Merge, Base, Shared, Review, CI, Stack, Labels,
+  Updated, Life, Landed) are faint, as the preview's; the size line
+  has its label too. A value
   ngt does not know says "not known", with why in brackets, in every
   fact, also the preview's and the Merge line's (`not known (not read
   for this head yet)`; NEX-285: the JSON keeps core's words). A bot is
@@ -450,6 +451,70 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   view. The path view's CI says the PR view's words, never GitHub's
   (`CI passing`, not `CI success`), also for merged PRs (landed's
   words: `CI failing`, not `CI fail`).
+- The PR view's layout (NEX-294, founder 2026-11-03: facts left, text
+  right). Every fact label takes 9 cells (` Updated `, the longest), as
+  in the preview, so each value starts in one column; a fact too long
+  for its row wraps under its value, not under its label. From 160
+  columns the view has two columns:
+  ```
+   Fix token refresh race in session middleware
+   org/api-gateway#4812 · open · by mkoenig · head abc
+
+   Size    +12 −3 in 1 file              │ DESCRIPTION
+   Review  ◦ review required             │ Adds a mutex around the refresh.
+   CI      ✗ failing (as of 2m ago)      │
+   CHECKS 1 failing, 1 passing           │ THREADS 1 open · 0 waiting on you
+     ✗ test (linux)  failing  CI  2m ago │ › ◉ src/session.rs:84
+   REVIEWS                               │     lena-s · 1h ago: This lock ⋯
+     ✗ lena-s  changes requested  1h ago │
+  ```
+  The title and the PR's line stay over both columns and do not
+  scroll. The left column holds the facts (Size to Life), then CHECKS
+  and REVIEWS. The right column holds the description, SINCE YOUR
+  REVIEW, THREADS and the conversation, in the order one column shows
+  them. The right column is 100 cells and its lead space. The left
+  column takes what is left, 72 cells at most (58 at 160 columns, 72
+  from 174). A wider screen has a right margin, so the text stays near
+  the facts. A rule in the rule tone is between the columns, as at the
+  list's preview. Below 160 columns the view is one column, in the same
+  order as before: facts, description, checks, reviews, threads.
+  Keys: one scroll position for the page. `j`/`k`, pages and `g`/`G`
+  move it, up to the end of the longer column; each column scrolls
+  with it until its last row is on screen, then stays. So a short facts
+  column stays in view while you read the threads, and every row of
+  both columns can be reached. `n`/`N`, Ctrl-n/Ctrl-p, `t` and Enter
+  act on the threads in the right column as in one column, and the
+  cursor (`[ui] cursor = "selection"`) sits on the chosen thread there.
+  A resize across 160 columns keeps the place: the row at the top
+  stays at the top of its column. A row of the facts, when the whole
+  facts column is on screen, moves the text to what comes after that
+  row. The top of the view stays the top. A key always moves what is on
+  screen, also after the end of the view came closer.
+  CHECKS has rows in columns, as the checks view: the mark, the name,
+  the state in its tone, the workflow faint, and when (muted). The
+  worst come first: failing, running, not known, cancelled, then
+  passing and skipped. In two columns every check has a row, at most
+  12 (founder, 2026-11-04); the rest say `+6 more · C lists all`. A
+  cancelled check has its row there: GitHub's rollup can count it as
+  failing. In one column only failing, running and not known checks
+  have a row; the CHECKS line counts the others, and `C` lists them.
+  Each column is as wide as its widest value. When a row does not fit,
+  the name gets shorter first, then the workflow column is removed. A
+  name is cut in the middle, so a matrix job keeps its end
+  (`integration te⋯buntu-latest, 3.11)`). Rows whose cut names still
+  read the same show the whole name under them. A state ngt does not
+  know shows `not known`, and what the host sent after the row
+  (`(COMPLETED/X)`), or under the name when the row has no room.
+  REVIEWS has one row per reviewer: a glyph from the theme (`✓`
+  approved in good, `✗` changes requested in alert, `-` commented or
+  dismissed, muted; `◦` pending, muted; `?` for a state ngt does not
+  know), the name (a bot `(name)`, cut in the middle when it does not
+  fit), the state in the glyph's tone, and the age. Their text shows
+  under their row. Each reviewer still asked has a row with `◦` and
+  `requested`. With no review and no request, the head says `none`. A
+  list the host cut says so, also under `none`: GitHub can count a
+  reviewer and send no node for it (`showing 0 of 1 requested
+  reviewers`).
 - `:next` (NEX-261, part 1, from round 3 mockup 2): the rows in lanes
   by what they ask of you, in this order: WAITING ON YOU (a review asked
   of you, or asked again), YOURS · FAILING (changes requested, CI
