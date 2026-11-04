@@ -16,6 +16,9 @@ The preview and routine schedule waits are addressed in
 [report 44](44-preview-dispatch.md), with a held-reader regression.
 Version-diff syntax cancellation is measured and addressed in
 [report 45](45-colour-cancellation.md).
+The partial-detail finding was rechecked in
+[report 46](46-detail-snapshot-contract.md): failed reads and declared
+windows are different cases; first-page review-thread loss remains unproved.
 The measurements and findings below describe the original review state.
 
 ## Assessment

@@ -46,6 +46,7 @@ the founder are tracked in Linear, not here.
 | `43-mcp-work-limits.md` | Bound MCP work and cancel reads; transport regression evidence | Founder-requested review follow-up |
 | `44-preview-dispatch.md` | Keep preview and routine schedule reads off command dispatch; held-reader regression | Founder-requested review follow-up |
 | `45-colour-cancellation.md` | Measure and stop obsolete version-diff syntax work | Founder-requested review follow-up |
+| `46-detail-snapshot-contract.md` | Separate failed detail reads from bounded windows; public-host and cache probes | Founder-requested review follow-up |
 
 ## Corrections to the handoff brief found by this research
 - Synchronized output is not automatic in ratatui 0.30. We wrap every draw in
