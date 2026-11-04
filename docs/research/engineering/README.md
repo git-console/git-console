@@ -42,6 +42,7 @@ the founder are tracked in Linear, not here.
 | `39-mockups/` | The interactive design mockups the founder chose from (rounds 2 and 3, landed); their state per section is in `docs/specs/design.md` | NEX-251 |
 | `40-design-navigation-audit.md` | Every view against landed and the mockups: tones, columns, headers, empty states, navigation flows, the backlog; founder decisions | NEX-251, NEX-280 to NEX-294 |
 | `41-diff-stellar.md` | The diff against the NEX-258 scope; 17 diff and review tools; a current hunk, search, Viewed writes, resume, the files pane, since my review, moved code; a key model | NEX-258 |
+| `42-system-review.md` | System review at `8191f636`: current speed and accuracy evidence, doctor drift fix, partial-detail retention, cancellation, MCP limits and peer assessment | Founder request; no issue |
 
 ## Corrections to the handoff brief found by this research
 - Synchronized output is not automatic in ratatui 0.30. We wrap every draw in

@@ -6,7 +6,7 @@
 
 next-gen tui is a keyboard-driven terminal UI, in the style of k9s, for navigating repositories, pull requests, commits, review threads and CI across code hosts, backed by a local cache so navigation never waits on the network.
 
-**Problem.** Agentic coding has multiplied the number and size of pull requests while human review capacity has not grown. Reviewers lose the overview of what needs them, what is failing and what is flowing through the system. Existing terminal tools are GitHub-only, fragmented across companion apps, and block the UI on network calls.
+**Problem.** Agentic coding has multiplied the number and size of pull requests while human review capacity has not grown. Reviewers lose the overview of what needs them, what is failing and what is flowing through the system. Existing terminal tools split this work across host dashboards and local Git clients. Several already run slow work in the background; a speed advantage must be measured on comparable tasks.
 
 **Thesis.** The bottleneck has moved from writing code to reviewing and supervising it. A fast, unified, local-first supervisor console for humans, whose state is also exposed to agents, is more valuable as agent output grows, not less.
 

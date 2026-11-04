@@ -1237,6 +1237,7 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Fixed
+- Fix false cache-drift warnings when a PR changes its native stack.
 - The header, the palette and `?` no longer offer keys that cannot act
   now (NEX-280): Enter and `j` `k` on a list with no row or before the
   checks load, `c` with no other version, `R` when every job of the

@@ -917,8 +917,9 @@ the list's fields), one read of the first section, and the PR links of the
 20 newest landed commits. About 3 GraphQL points and one section walk. A
 value that differs counts as drift only when the host says the PR did not
 change since ngt stored it (the same `updatedAt`); others count as
-"changed since". CI is not compared: it changes without `updatedAt`. A
-section is compared only when its walk was complete; a PR missing from the
+"changed since". CI and native stack membership are not compared: they can
+change without `updatedAt`. A section is compared only when its walk was
+complete; a PR missing from the
 cache counts only if the host did not change it since the last sync, and a
 stored PR the host no longer lists only if it did not change either.
 

@@ -7,7 +7,7 @@
 //! A value that differs is drift only when the host says the thing did not
 //! change since ngt stored it: a PR with the same `updatedAt`. A PR that
 //! changed since counts apart, as "changed since". CI can change without
-//! `updatedAt`, so CI is not compared.
+//! `updatedAt`, as can native stack membership, so neither is compared.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -158,10 +158,8 @@ fn pr_fields_that_differ(s: &PrSummary, l: &PrRecord) -> Vec<&'static str> {
         if let (Some(a), Some(Some(b))) = (&sd.opinions, &ld.opinions) {
             check("opinions", a == b);
         }
-        // NEX-39: only when both know it.
-        if let (Some(a), Some(b)) = (&sd.stack, &ld.stack) {
-            check("stack", a == b);
-        }
+        // Stack membership can change without moving updatedAt, as CI can.
+        // A difference alone is no evidence of cache drift.
         // NEX-160: only when both know it for the same head. `mergeable`
         // is left out: GitHub computes it again after each base push.
         if let (Some(a), Some(Some(b))) = (&sd.size, &ld.size)
@@ -374,7 +372,7 @@ mod tests {
         );
     }
 
-    /// Details count only where both sides know them.
+    /// Compare known details only when updatedAt can establish their version.
     #[test]
     fn unknown_details_are_not_drift() {
         let (id, mut s) = stored(1, 10);
@@ -425,7 +423,7 @@ mod tests {
             r.drifted, 0,
             "review, base, stack unknown on one side: {r:?}"
         );
-        // NEX-39: a stack both sides know, and that differs, is drift.
+        // A stack can change without changing the PR updatedAt.
         s.details.as_mut().unwrap().stack = Some(Some(crate::stack::Place {
             number: 9,
             size: 2,
@@ -433,7 +431,7 @@ mod tests {
             base_ref: "main".into(),
         }));
         let r = compare_prs(&[(id.clone(), s.clone())], std::slice::from_ref(&l));
-        assert_eq!(r.fields, [("stack".to_owned(), 1)].into());
+        assert_eq!(r.drifted, 0, "a stack change is not proof of cache drift");
         s.details.as_mut().unwrap().stack = None;
         l.details.as_mut().unwrap().head_sha = Some("b".repeat(40));
         let r = compare_prs(&[(id, s)], &[l]);

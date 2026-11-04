@@ -6,6 +6,8 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- Doctor drift checks must exclude native stack membership, as they exclude
+  CI: both can change without moving the PR `updatedAt`.
 - Keep a section timer until it runs. Recomputing it after a feed update
   can skip data another process stored before the next host fetch. The
   follower test covers this with the faster feed timer.
