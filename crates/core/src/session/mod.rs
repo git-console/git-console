@@ -1770,6 +1770,8 @@ enum Done<P> {
     Context(PrId, String, Result<(String, crate::diff::FileText)>),
     /// A search, and the cache of the account it read.
     Searched(u64, PathBuf, Result<crate::search::Found>),
+    /// A cached preview and the account/scopes it was read with.
+    Previewed(PrId, Cache, Result<Option<Box<PrView>>>),
     /// `:next`'s sync, and the cache of the account it wrote.
     NextSynced(PathBuf, Result<()>),
     /// A re-run prepared, and the cache of the account it read for.
@@ -2234,33 +2236,49 @@ impl<P: Provider + Send + Sync> Session<P> {
     }
 
     /// When the next automatic try is due, or `None` while none is.
-    async fn due_ms(&self) -> Option<i64> {
-        if self.blocked {
-            return None;
-        }
-        if self.provider.is_none() {
-            // Connecting failed for a reason that may pass: retry on backoff.
-            let now = (self.clock)();
-            return Some(now.max(self.backoff_until_ms.unwrap_or(now)));
-        }
-        let interval = schedule::interval(self.presence())?;
-        let Some(shared) = self.shared().await else {
-            // Try again after a pause; never spin on a broken cache.
-            return Some((self.clock)() + ms(schedule::MANUAL_GAP));
-        };
-        let ours = self.last_attempt_ms.get(&self.section().key).copied();
-        let last = match (shared.last_attempt_at_ms, ours) {
-            (Some(a), Some(b)) => Some(a.max(b)),
-            (a, b) => a.or(b),
-        };
-        let due = match last {
-            // Jitter must not extend the focused refresh past 30 seconds.
-            Some(at) => at + ms(schedule::jitter(interval, self.jitter_unit).min(interval)),
-            None => (self.clock)(),
-        };
-        // Another process holds the current slot.
-        let due = due.max(shared.next_due_at_ms.unwrap_or(due));
-        Some(due.max(self.allowed_ms(&shared).unwrap_or(due)))
+    fn due_ms(&self) -> Pin<Box<dyn Future<Output = Option<i64>> + Send>> {
+        let blocked = self.blocked;
+        let connected = self.provider.is_some();
+        let backoff = self.backoff_until_ms;
+        let clock = self.clock;
+        let interval = schedule::interval(self.presence());
+        let key = self.section().key.clone();
+        let ours = self.last_attempt_ms.get(&key).copied();
+        let cache = self.shown.as_ref().map(|(c, _)| c.clone());
+        let jitter = self.jitter_unit;
+        Box::pin(async move {
+            if blocked {
+                return None;
+            }
+            if !connected {
+                let now = clock();
+                return Some(now.max(backoff.unwrap_or(now)));
+            }
+            let interval = interval?;
+            let shared = match cache {
+                Some(cache) => match cache.schedule_state(key).await {
+                    Ok(shared) => sane(shared, clock()),
+                    Err(e) => {
+                        tracing::warn!("cannot read the sync schedule: {}", e.log_text());
+                        return Some(clock() + ms(schedule::MANUAL_GAP));
+                    }
+                },
+                None => ScheduleState::default(),
+            };
+            let last = match (shared.last_attempt_at_ms, ours) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
+            };
+            let due = match last {
+                Some(at) => at + ms(schedule::jitter(interval, jitter).min(interval)),
+                None => clock(),
+            };
+            let due = due.max(shared.next_due_at_ms.unwrap_or(due));
+            Some(
+                due.max(backoff.unwrap_or(due))
+                    .max(shared.next_allowed_at_ms.unwrap_or(due)),
+            )
+        })
     }
 
     /// Claim the slot and start a sync of the section on screen.
@@ -5359,27 +5377,31 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
     }
 
-    /// Send the PR the preview shows, as stored now (NEX-254).
-    async fn send_preview(&self) -> bool {
-        let Some(id) = self.preview.clone() else {
+    /// A newer preview drops this read. Queued cache reads then skip work.
+    fn read_preview<'a>(&self) -> Option<Pending<'a, P>> {
+        let id = self.preview.clone()?;
+        let cache = self.shown.as_ref()?.0.clone();
+        Some(Box::pin(async move {
+            let result = cache.get_pr(id.clone()).await.map(|pr| pr.map(Box::new));
+            Done::Previewed(id, cache, result)
+        }))
+    }
+
+    async fn preview_done(
+        &self,
+        id: PrId,
+        cache: Cache,
+        result: Result<Option<Box<PrView>>>,
+    ) -> bool {
+        if self.preview.as_ref() != Some(&id)
+            || self.shown.as_ref().is_none_or(|(current, _)| {
+                current.path() != cache.path() || current.built_for() != cache.built_for()
+            })
+        {
             return true;
-        };
-        let Some((cache, _)) = &self.shown else {
-            return self
-                .send(Update::PreviewFailed {
-                    id,
-                    message: "no account yet".into(),
-                })
-                .await;
-        };
-        match cache.get_pr(id.clone()).await {
-            Ok(pr) => {
-                self.send(Update::Preview {
-                    id,
-                    pr: pr.map(Box::new),
-                })
-                .await
-            }
+        }
+        match result {
+            Ok(pr) => self.send(Update::Preview { id, pr }).await,
             Err(e) => {
                 tracing::warn!(
                     code = e.code().as_str(),
@@ -5838,6 +5860,7 @@ pub async fn run<P, C, F>(
     let mut path_pending: Option<Pending<'_, P>> = None;
     let mut path_for: Option<crate::xray::path::Ask> = None;
     let mut context_pending: Option<Pending<'_, P>> = None;
+    let mut preview_pending: Option<Pending<'_, P>> = None;
     let mut search_pending: Option<Pending<'_, P>> = None;
     // One `:next` sync at a time (NEX-64).
     let mut next_pending: Option<Pending<'_, P>> = None;
@@ -5872,6 +5895,7 @@ pub async fn run<P, C, F>(
     let mut events_pending: Option<Pending<'_, P>> = None;
     let events_progress = s.events_progress.clone();
     let mut due_ms: Option<i64> = None;
+    let mut due_pending: Option<Pin<Box<dyn Future<Output = Option<i64>> + Send>>> = None;
     // `Open`, and `Xray`, which opens the PR the same way (NEX-33).
     macro_rules! open_pr {
         ($id:expr) => {{
@@ -5986,6 +6010,7 @@ pub async fn run<P, C, F>(
             earliest(earliest(prefetch_wake, next_wake), claim_wake),
         );
         let sleep = Duration::from_millis(wake_ms.map_or(0, |w| (w - now).max(0)) as u64);
+        let mut refresh_due = true;
         let alive = tokio::select! {
             cmd = commands.recv() => match cmd {
                 None => {
@@ -6137,8 +6162,14 @@ pub async fn run<P, C, F>(
                     true
                 }
                 Some(Command::Preview(id)) => {
-                    s.preview = Some(id);
-                    s.send_preview().await
+                    s.preview = Some(id.clone());
+                    preview_pending = s.read_preview();
+                    refresh_due = false;
+                    if preview_pending.is_none() {
+                        s.send(Update::PreviewFailed { id, message: "no account yet".into() }).await
+                    } else {
+                        true
+                    }
                 }
                 Some(Command::Sort { section, order }) => {
                     s.save_prefs(move |p| p.set_sort(&section, order)).await;
@@ -6498,6 +6529,7 @@ pub async fn run<P, C, F>(
                     | Done::FilesRead(..)
                     | Done::Logged(..)
                     | Done::Context(..)
+                    | Done::Previewed(..)
                     | Done::Searched(..)
                     | Done::NextSynced(..)
                     | Done::RerunPrepared(..)
@@ -6563,6 +6595,25 @@ pub async fn run<P, C, F>(
                         alive
                     }
                     _ => unreachable!("only :next syncs run here"),
+                }
+            },
+            next = async { due_pending.as_mut().expect("guarded").await }, if due_pending.is_some() => {
+                due_pending = None;
+                refresh_due = false;
+                // Keep a promised wake even if another process moved its
+                // deadline: that wake must show the data it stored.
+                due_ms = match (due_ms, next) {
+                    (Some(earlier), Some(next)) => Some(earlier.min(next)),
+                    (_, next) => next,
+                };
+                true
+            },
+            done = async { preview_pending.as_mut().expect("guarded").await }, if preview_pending.is_some() => {
+                preview_pending = None;
+                refresh_due = false;
+                match done {
+                    Done::Previewed(id, cache, result) => s.preview_done(id, cache, result).await,
+                    _ => unreachable!("only previews run here"),
                 }
             },
             done = async { search_pending.as_mut().expect("guarded").await }, if search_pending.is_some() => {
@@ -6817,7 +6868,7 @@ pub async fn run<P, C, F>(
                         // and the pane agree on the head (NEX-254).
                         if result.is_ok() && s.preview.as_ref() == Some(&id) {
                             s.show_section().await;
-                            s.send_preview().await;
+                            preview_pending = s.read_preview();
                         }
                     }
                     _ => unreachable!("only prefetches run here"),
@@ -6920,16 +6971,14 @@ pub async fn run<P, C, F>(
             s.release_claims().await;
             return;
         }
-        due_ms = if pending.is_none() {
-            match (due_ms, s.due_ms().await) {
-                // Another process may have synced since this timer was
-                // set. Keep the earlier wake to show its cached data.
-                (Some(earlier), Some(next)) => Some(earlier.min(next)),
-                (_, next) => next,
-            }
-        } else {
-            None
-        };
+        if pending.is_some() {
+            due_ms = None;
+            due_pending = None;
+        } else if refresh_due {
+            // Read the shared schedule without holding command dispatch.
+            // A state change replaces a read made with older local state.
+            due_pending = Some(s.due_ms());
+        }
     }
 }
 

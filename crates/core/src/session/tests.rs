@@ -2977,6 +2977,58 @@ async fn the_preview_reads_the_cache_and_follows_its_prefetch() {
     );
 }
 
+/// A held cache reader must not prevent the session from replacing a
+/// preview or handling a command which needs no cache data.
+#[tokio::test]
+async fn preview_navigation_does_not_wait_for_the_cache_reader() {
+    fresh_clock();
+    let dir = Dir::new("preview-held-reader");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let prs = vec![pr(1), pr(2), pr(3)];
+    seed(&cache, prs.clone(), 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(prs);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+    run.sync_done().await;
+    run.send(Command::Preview(pr_id(1))).await;
+    run.until(|u| matches!(u, Update::Preview { .. })).await;
+    let (release, gate) = std::sync::mpsc::channel();
+    let (started, ready) = oneshot::channel();
+    let reader = tokio::spawn(async move { cache.hold_reader(started, gate).await });
+    ready.await.unwrap();
+    let before = run.seen.len();
+    run.send(Command::Active).await;
+    run.send(Command::Preview(pr_id(2))).await;
+    run.send(Command::Preview(pr_id(3))).await;
+    run.send(Command::Doctor(crate::grammar::DoctorArgs {
+        online: false,
+        full: false,
+        verify: false,
+    }))
+    .await;
+    // This is a liveness bound, not a 16 ms performance measurement.
+    let handled =
+        tokio::time::timeout(SEC, run.until(|u| matches!(u, Update::DoctorFailed(_)))).await;
+    release.send(()).unwrap();
+    reader.await.unwrap().unwrap();
+    assert!(
+        handled.is_ok(),
+        "preview or schedule read held the dispatcher"
+    );
+    let shown = run.until(|u| matches!(u, Update::Preview { .. })).await;
+    assert!(
+        matches!(shown, Update::Preview { id, pr: Some(pr) } if id == pr_id(3) && pr.summary.id == id)
+    );
+    assert!(
+        !run.seen[before..]
+            .iter()
+            .any(|u| matches!(u, Update::Preview { id, .. } if *id == pr_id(2))),
+        "obsolete preview reached the UI"
+    );
+    run.quit().await;
+}
+
 /// NEX-94: opening PR B while A's detail fetch hangs starts B's fetch at
 /// once; A's is dropped.
 #[tokio::test(start_paused = true)]

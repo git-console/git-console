@@ -1248,6 +1248,8 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Fixed
+- Preview navigation no longer waits for an earlier preview or a routine
+  refresh-schedule read. New selections replace pending preview work.
 - Bound MCP to eight active tool calls and reject excess work without a
   queue. Cancelled reads release their slots; admitted writes keep running.
 - Fix false cache-drift warnings when a PR changes its native stack.

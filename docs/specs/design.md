@@ -322,7 +322,10 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   and names show only for a detail of the row's head that is at least
   as new as the row's CI; a list the host cut says so, and an older
   detail shows its own age. A newer
-  selection wins; until its read answers, the row's facts show and the
+  selection replaces a pending preview read. Routine refresh-schedule
+  reads also run without holding command dispatch. A cache read that has
+  already started can finish, but a superseded result is not sent. Until
+  the selected read answers, the row's facts show and the
   description says it is being read. Focus stays on the list: `J` `K`
   scroll the pane, `p` hides it (kept per account), Enter opens the PR.
   Below 120x30 neither the pane nor `p` shows.

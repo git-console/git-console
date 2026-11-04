@@ -8,6 +8,14 @@ Scope: the seven-crate workspace, its critical data and interaction paths,
 performance gates, security boundaries, and relevant peer tools.
 The founder requested this review without a Linear issue.
 
+## Follow-up status
+
+The doctor correction landed in PR #390. MCP admission and read
+cancellation landed in PR #394; see [report 43](43-mcp-work-limits.md).
+The preview and routine schedule waits are addressed in
+[report 44](44-preview-dispatch.md), with a held-reader regression.
+The measurements and findings below describe the original review state.
+
 ## Assessment
 
 Keep the architecture. Rust, a local SQLite cache, background host work,

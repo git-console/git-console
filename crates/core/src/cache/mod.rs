@@ -247,6 +247,21 @@ impl Cache {
         self.run(f, true).await
     }
 
+    /// Hold the reader for a session test until its explicit gate opens.
+    #[cfg(test)]
+    pub(crate) async fn hold_reader(
+        &self,
+        started: tokio::sync::oneshot::Sender<()>,
+        release: mpsc::Receiver<()>,
+    ) -> Result<()> {
+        self.read(move |_| {
+            let _ = started.send(());
+            let _ = release.recv();
+            Ok(())
+        })
+        .await
+    }
+
     async fn run<T, F>(&self, f: F, skip_if_left: bool) -> Result<T>
     where
         T: Send + 'static,

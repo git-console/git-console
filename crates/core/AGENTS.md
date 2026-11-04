@@ -6,6 +6,10 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- A pending preview alone does not free session dispatch: the routine
+  `due_ms` read uses the same cache reader. Keep both reads pending,
+  replace schedule reads when local state changes, and keep an earlier
+  promised section wake so another process's cached rows still appear.
 - Doctor drift checks must exclude native stack membership, as they exclude
   CI: both can change without moving the PR `updatedAt`.
 - Keep a section timer until it runs. Recomputing it after a feed update

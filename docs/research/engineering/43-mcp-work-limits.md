@@ -78,3 +78,6 @@ The preview finding needs a wider trace than the report gave it.
 from the cache. Moving only the preview read to a pending future would
 leave this other cache wait in place. Measure the whole selection path
 before changing it. No preview or syntax-worker fix is included here.
+
+Follow-up: [report 44](44-preview-dispatch.md) reproduces both waits and
+records the change that lets command dispatch continue during them.
