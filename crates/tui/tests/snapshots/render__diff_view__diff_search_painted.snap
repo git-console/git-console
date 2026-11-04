@@ -1,0 +1,33 @@
+---
+source: crates/tui/tests/render.rs
+expression: "painted(&h, 120, 20)"
+---
+ ngt · torben@github.com · Needs my review › #4812 › diff                                                 synced 2m ago
+ccccc
+ org/api-gateway#4812 · /guard (3 matches in 1 of 5 hunks, 1 of 5 files) · on 3f7d57f · 0/3 seen · unified (auto)
+─ M src/session.rs  +4 −3 · 1 thread · 3 matches · not seen · file 1/5 ─────────────────────────────────────────────────
+..y...............ggggrrr
+         ⋯ 59 unchanged lines · lines 82-86 · hunk 2/3 · impl Session { · ◦ not seen
+.......................................................................ccccccccccccc
+▌  82  82       fn refresh(&mut self) {
+▌  83  83           let token = cache.get();
+▌  84     -         let _guard = lock.lock();
+r.rrrrrrrrrrrrrrrrrrrrrrryyyyyrrrrrrrrrrrrrrr
+▌◉     84 +         let guard = lock.lock();
+gcggggggggggggggggggggggyyyyyggggggggggggggg
+▌          ▸ ◉ lena-s · 1h ago: This lock is held across the await. · 1 reply
+.............cc
+▌      85 +         drop(guard);
+g.gggggggggggggggggggggggyyyyygg
+▌  85  86           if token.expired() {
+         line 121 · hunk 3/3 · impl Drop for Session { · no match, folded · ◦ not seen
+.........................................................................ccccccccccccc
+─ 2 files have no match, 2 no lines to search, folded · esc shows them ─────────────────────────────────────────────────
+
+
+
+
+
+
+ esc clear filter · j/k scroll · : command · ]/[ hunks · n/N threads · / filter · A activity · L landed · ? all keys
+.ccc

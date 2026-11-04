@@ -7171,6 +7171,148 @@ mod diff_view {
         insta::assert_snapshot!(painted(&h, 120, 20));
     }
 
+    /// NEX-296: `sample` with three hunks in `src/session.rs`, the
+    /// guard in the second, where the thread is.
+    fn search_sample() -> PrDiff {
+        let mut d = sample();
+        d.files[0].patch = Some(
+            "@@ -20,3 +20,3 @@ impl Session {\n     pub fn new() -> Self {\n-        Self { lock: Mutex::new(()) }\n+        Self { lock: Mutex::default() }\n     }\n@@ -82,4 +82,5 @@ impl Session {\n     fn refresh(&mut self) {\n         let token = cache.get();\n-        let _guard = lock.lock();\n+        let guard = lock.lock();\n+        drop(guard);\n         if token.expired() {\n@@ -120,1 +121,1 @@ impl Drop for Session {\n-    fn drop(&mut self) {}\n+    fn drop(&mut self) { self.close(); }".into(),
+        );
+        (d.files[0].additions, d.files[0].deletions) = (4, 3);
+        d
+    }
+
+    /// The session's answer to the search the diff asks for after a
+    /// frame (NEX-296), found as the session finds it.
+    pub(super) fn answer_search(h: &mut Harness) {
+        h.app.ask_prefetch();
+        let (seq, rows, threads, query) = commands_of(h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::DiffSearch {
+                    seq,
+                    rows,
+                    threads,
+                    query,
+                } => Some((seq, rows, threads, query)),
+                _ => None,
+            })
+            .expect("the diff asks for a search");
+        let found = ngt_core::diff::find::search(&rows, &threads, &query);
+        h.app.update(&Update::DiffSearched {
+            seq,
+            found: Ok(std::sync::Arc::new(found)),
+        });
+    }
+
+    /// `/`, `text` typed, Enter.
+    fn typed_search(icons: IconSet, text: &str) -> Harness {
+        let mut h = diff_open_with(icons, search_sample());
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, text);
+        h.press(KeyCode::Enter);
+        h
+    }
+
+    /// `/guard` and the answer: the diff filtered to the hunk with a
+    /// match.
+    pub(super) fn searched(icons: IconSet) -> Harness {
+        let mut h = typed_search(icons, "guard");
+        answer_search(&mut h);
+        h
+    }
+
+    #[test]
+    fn diff_search_80x24() {
+        insta::assert_snapshot!(searched(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn diff_search_200x50() {
+        insta::assert_snapshot!(searched(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn diff_search_ascii_80x24() {
+        insta::assert_snapshot!(searched(IconSet::Ascii).screen(80, 24));
+    }
+
+    #[test]
+    fn diff_search_painted() {
+        let h = in_colour(|| searched(IconSet::Unicode));
+        insta::assert_snapshot!(painted(&h, 120, 20));
+    }
+
+    /// While typing: the input in the header, and what it found so far.
+    #[test]
+    fn diff_search_typing_80x24() {
+        let mut h = diff_open_with(IconSet::Unicode, search_sample());
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "guard");
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    #[test]
+    fn diff_search_no_match_ascii_80x24() {
+        let mut h = typed_search(IconSet::Ascii, "nowhere");
+        answer_search(&mut h);
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// NEX-296: a match is underlined in the warn tone, in code, in the
+    /// path and in thread text; changed words keep reverse video. Esc
+    /// shows every file again, with the same line on top.
+    #[test]
+    fn diff_search_marks_matches_and_esc_shows_all() {
+        let mut h = in_colour(|| typed_search(IconSet::Unicode, "lock"));
+        answer_search(&mut h);
+        let screen = h.screen(120, 30);
+        let back = h.drawn(120, 30);
+        let buf = back.buffer();
+        let underlined = |y: u16, text: &str| {
+            let row: String = (0..120).map(|x| buf[(x, y)].symbol().to_owned()).collect();
+            let byte = row
+                .find(text)
+                .unwrap_or_else(|| panic!("no {text}\n{screen}"));
+            let x = row[..byte].chars().count() as u16;
+            (x..x + text.chars().count() as u16).all(|x| {
+                buf[(x, y)]
+                    .modifier
+                    .contains(ratatui::style::Modifier::UNDERLINED)
+            })
+        };
+        let row_of = |text: &str| {
+            screen
+                .lines()
+                .position(|l| l.contains(text))
+                .unwrap_or_else(|| panic!("no {text}\n{screen}")) as u16
+        };
+        assert!(underlined(row_of("lock.lock()"), "lock"), "{screen}");
+        assert!(underlined(row_of("src/lock.rs"), "lock"), "{screen}");
+        assert!(
+            underlined(row_of("This lock is held"), "lock"),
+            "thread text\n{screen}"
+        );
+        let top = |h: &Harness| {
+            h.screen(120, 30)
+                .lines()
+                .nth(3)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        for _ in 0..4 {
+            h.press(KeyCode::Char('j'));
+        }
+        let before = top(&h);
+        h.press(KeyCode::Esc);
+        let after = h.screen(120, 30);
+        assert!(
+            after.contains("docs/SESSION.md"),
+            "every file shows\n{after}"
+        );
+        assert_eq!(top(&h), before, "{after}");
+    }
+
     fn space_hidden(icons: IconSet) -> Harness {
         let mut h = open_pane(Theme::new(icons, false), space_sample(), false);
         h.press(KeyCode::Char('W'));
@@ -21766,6 +21908,8 @@ mod shots {
                     &[KeyCode::Char('f')],
                 )
             }),
+            // NEX-296: `/` in the diff, filtered to the hunk with a match.
+            view("diff search", &|| diff_view::searched(IconSet::Unicode)),
             popup("theme picker", &|| {
                 let mut h = list();
                 h.press(KeyCode::Char(':'));

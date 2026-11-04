@@ -36,6 +36,15 @@
 //! does: each line's mark says whether the newer change keeps it (blank),
 //! adds it (`+`) or drops it (`-`), in reverse video; its text starts with
 //! its patch's own mark, in that mark's colour.
+//!
+//! NEX-296 (founder decision D2, 2026-11-03): `/` filters the diff as the
+//! list's `/` filters rows. It searches the text shown (code, hunk
+//! sections, paths and thread text) with the list's smart case, in the
+//! session's worker (`ngt_core::diff::find`). Only hunks with a match
+//! show; the others fold to their heads, and files without one fold to
+//! one line at the end. No thread is hidden: a file with a thread stays,
+//! and threads show under their folded heads. Esc shows them all again,
+//! with the same line on top.
 
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -44,6 +53,7 @@ use std::sync::Arc;
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ngt_core::cache::{PrSummary, ThreadRecord};
+use ngt_core::diff::find::{self, Found, Mark};
 use ngt_core::diff::order::Order;
 use ngt_core::diff::rows::{DiffRows, Inner, Layout as Rows, Row, TreeNode};
 use ngt_core::diff::{
@@ -62,6 +72,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
+use super::filter_line::{self, FilterLine};
 use super::popup::{Choice, Filter, Look, Memories, PRS_KEPT, Step, centred};
 use super::status::{Fresh, Message, NOT_KNOWN};
 use super::text::{clean, fit, fit_middle, visible, width, wrap};
@@ -324,6 +335,24 @@ const KEYS: &[Entry] = &[
         group: Group::Navigate,
         short: "commits",
     },
+    // NEX-296 (founder 2026-11-03, D2 a): the list's `/`, over the text
+    // the diff shows.
+    Entry {
+        keys: &[Key::char('/')],
+        hint: "/",
+        label: "filter to the hunks with a match",
+        priority: 2,
+        group: Group::View,
+        short: "filter",
+    },
+    Entry {
+        keys: &[Key::plain(KeyCode::Esc)],
+        hint: "esc",
+        label: "clear filter",
+        priority: 0,
+        group: Group::Navigate,
+        short: "clear filter",
+    },
 ];
 
 const SCROLL: usize = 0;
@@ -354,6 +383,8 @@ const ORDER: usize = 25;
 const SPACE: usize = 26;
 const COMMITS: usize = 27;
 const STEP: usize = 28;
+const SEARCH: usize = 29;
+const CLEAR: usize = 30;
 
 /// The `a` menu's title: its keys (NEX-231).
 const MENU_TITLE: &str = "thread";
@@ -410,6 +441,9 @@ enum Item {
     Ctx(usize, u32, usize),
     /// The row after a file's last hunk: how many lines follow (gap `g`).
     Tail(usize),
+    /// While `/` filters (NEX-296): how many files have no match and how
+    /// many have no lines to search, all folded. The last row.
+    NoMatch(usize, usize),
 }
 
 /// A line that wraps: a row of the diff, or line `n` of file `i`'s text.
@@ -462,6 +496,8 @@ struct Drawn<'a> {
     /// Its change only touches whitespace and `W` hides such changes
     /// (NEX-258): drawn faint, not as a change.
     space: bool,
+    /// The `/` filter's matches in its text (NEX-296), by start.
+    found: &'a [Mark],
 }
 
 /// One commit of the PR at a time (NEX-258, commit steps; founder
@@ -622,12 +658,20 @@ struct Shown {
     /// start a line of code (NEX-295: how far a sticky hunk head is
     /// above). A frame reads a stretch's counts as two lookups.
     marks: Vec<[u32; 4]>,
+    /// While `/` filters (NEX-296): the place of the row that counts the
+    /// files with no match. A file folded there has its place in `files`
+    /// at the next file shown, or at this row: no row is in it.
+    no_match: Option<usize>,
 }
 
 impl Shown {
     /// The hunk place `q` is in (NEX-295), by its index in `hunks`: from
     /// its head to the next head or file header. Two binary searches.
     fn hunk_at(&self, q: usize) -> Option<usize> {
+        // The row of files `/` folds is in no hunk (NEX-296).
+        if self.no_match.is_some_and(|p| q >= p) {
+            return None;
+        }
         let j = self.hunks.partition_point(|&h| h <= q).checked_sub(1)?;
         let file = |p: usize| self.files.partition_point(|&f| f <= p);
         (file(q) == file(self.hunks[j])).then_some(j)
@@ -643,8 +687,51 @@ impl Shown {
             .copied();
         next.into_iter()
             .chain(file)
+            .chain(self.no_match)
             .min()
             .unwrap_or(self.items.len())
+    }
+}
+
+/// The text `/` searches in the diff (NEX-296): the whole line is one
+/// literal text with the list's smart case, so `std::sync` or `@x` find
+/// code. It has no fields and offers no values.
+pub struct DiffText;
+
+impl ngt_core::filter::Fields for DiffText {
+    const FIELDS: &'static [ngt_core::filter::Field] = &[];
+    const AT: &'static str = "";
+    const LITERAL: bool = true;
+    fn plain(&self, _: &ngt_core::filter::Needle) -> bool {
+        false
+    }
+    fn text(&self, _: &str, _: &ngt_core::filter::Needle) -> Option<bool> {
+        None
+    }
+    fn facet_texts<'a>(&'a self, _: &str, _: &mut Vec<std::borrow::Cow<'a, str>>) {}
+    fn value(&self, _: &str, _: &str, _: i64) -> Option<bool> {
+        None
+    }
+}
+
+/// Numbers for the diff's searches: unique in the run, so an answer finds
+/// its view and its query among several diffs (NEX-149).
+static SEARCHES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A search the diff sent (NEX-296): its number, its query, and the rows
+/// and threads it searched. An answer is for the rows on screen only
+/// when they are the same rows.
+#[derive(Debug, Clone)]
+struct Asked {
+    seq: u64,
+    query: String,
+    rows: Arc<DiffRows>,
+    threads: Arc<Vec<find::Thread>>,
+}
+
+impl Asked {
+    fn is_for(&self, query: &str, rows: &Arc<DiffRows>, threads: &Arc<Vec<find::Thread>>) -> bool {
+        self.query == query && Arc::ptr_eq(&self.rows, rows) && Arc::ptr_eq(&self.threads, threads)
     }
 }
 
@@ -816,6 +903,22 @@ pub struct DiffView {
     /// The write the `a` menu last had chosen, per thread node ID
     /// (NEX-246). Never carried to another thread.
     menu_memory: Memories<String, WriteKind>,
+    /// The `/` filter (NEX-296): the list's input, over the text shown.
+    search: Option<FilterLine<DiffText>>,
+    /// The search on its way; the last answer and the search it answers.
+    search_asked: Option<Asked>,
+    found: Option<(Asked, Arc<Found>)>,
+    /// Each thread of `list` as the search reads it: its texts, copied
+    /// only while `/` is on, from the file and the row of `thread_places`
+    /// (`None`: this diff does not show it).
+    search_threads: Option<Arc<Vec<find::Thread>>>,
+    thread_places: Vec<Option<(usize, Option<usize>)>>,
+    /// Threads the filter unfolded for their match, by node ID: folded
+    /// again when it changes or ends.
+    search_opened: HashSet<String>,
+    /// The last search failed: it is not asked again for the same query
+    /// and rows.
+    search_failed: Option<Asked>,
 }
 
 impl DiffView {
@@ -893,6 +996,13 @@ impl DiffView {
             node_id: None,
             menu: None,
             menu_memory: Memories::new(THREADS_KEPT),
+            search: None,
+            search_asked: None,
+            found: None,
+            search_threads: None,
+            thread_places: Vec::new(),
+            search_opened: HashSet::new(),
+            search_failed: None,
         }
     }
 
@@ -1034,8 +1144,19 @@ impl DiffView {
             (&d.diff.head_oid, &d.diff.base_oid) == (&diff.diff.head_oid, &diff.diff.base_oid)
         });
         let reordered = old.as_ref().is_some_and(|d| d.order != diff.order);
+        // The stored copy, then the fetched one, or `r` (NEX-296): the same
+        // rows, so `/`'s answer holds for them and nothing moves.
+        let same_rows = old
+            .as_ref()
+            .filter(|d| d.order == diff.order && d.rows.len() == diff.rows.len());
+        let filtered_top = same_rows
+            .filter(|_| self.found().is_some())
+            .map(|_| self.top.get());
         let at_start = self.top.get() == 0;
         self.mark_rows(&diff);
+        // New rows: `/` searches them again (NEX-296). An answer for the
+        // old rows never applies to these.
+        self.search_asked = None;
         // A file's text is for one head: another head's lines would lie.
         if self.diff.as_ref().map(|d| &d.diff.head_oid) != Some(&diff.diff.head_oid) {
             self.texts.clear();
@@ -1103,6 +1224,11 @@ impl DiffView {
                 }
             }
         }
+        if filtered_top.is_some()
+            && let Some((asked, _)) = self.found.as_mut()
+        {
+            asked.rows = Arc::clone(&diff);
+        }
         self.diff = Some(diff);
         self.reshow();
         self.current = current;
@@ -1130,7 +1256,8 @@ impl DiffView {
         let line = line.filter(|_| !(reordered && at_start));
         let at = at.filter(|_| !(reordered && at_start));
         self.top.set(
-            line.and_then(|r| self.place_of_row(r))
+            filtered_top
+                .or_else(|| line.and_then(|r| self.place_of_row(r)))
                 .or_else(|| at.and_then(|i| self.file_place(i)))
                 .unwrap_or(0)
                 .min(self.max_top()),
@@ -1152,6 +1279,8 @@ impl DiffView {
         // In commit steps a thread shows in its own commit only, on its
         // original line (NEX-258, founder 2026-11-02).
         let commit = self.shown_commit().map(|s| s.oid.clone());
+        // Where `/` finds each thread (NEX-296).
+        let mut places = vec![None; self.list.len()];
         for (k, th) in self.list.iter().enumerate() {
             if let Some(oid) = &commit
                 && self
@@ -1201,7 +1330,10 @@ impl DiffView {
                 }
                 None => self.off_lines[i].push(k),
             }
+            places[k] = Some((i, row));
         }
+        self.thread_places = places;
+        self.search_threads = None;
         // A folder counts the threads of every file in it.
         self.tree_threads = vec![0; diff.tree.len()];
         let mut open: Vec<(usize, usize)> = Vec::new();
@@ -1286,13 +1418,24 @@ impl DiffView {
                 .and_then(|s| s.items.get(self.top.get()).copied());
             let built = self.build_shown(cols);
             // A line `W` just folded keeps its place at its hunk's head.
+            // When `/` ends (NEX-296), its row of folded files goes to the
+            // end, and a head an open gap replaces to the gap's first line.
             let place = |a: Item| {
                 place_of(&built.items, a).or_else(|| {
                     let r = match a {
                         Item::Row(r) | Item::Wrap(r, _) => r,
                         Item::Pair(l, r, _) => l.or(r)?,
+                        Item::NoMatch(..) => return built.items.len().checked_sub(1),
                         _ => return None,
                     };
+                    if matches!(self.row_at(r), Some(Row::Hunk(_))) {
+                        let g = self.hunk_gap.get(&r).copied();
+                        return built
+                            .items
+                            .iter()
+                            .position(|it| matches!(*it, Item::Ctx(h, _, 0) if Some(h) == g))
+                            .or_else(|| place_of(&built.items, Item::Row(r + 1)));
+                    }
                     place_of(&built.items, Item::Row(self.folded_head(r)?))
                 })
             };
@@ -1434,6 +1577,11 @@ impl DiffView {
         };
         let mut file = None;
         let mut hunks_shown = false;
+        // `/` (NEX-296): files with no match fold into one last row, and
+        // hunks with no match fold to their heads.
+        let found = self.found();
+        let (mut hidden_file, mut last_folded) = (false, false);
+        let (mut no_match, mut no_lines) = (0usize, 0usize);
         let none: &[usize] = &[];
         // A run of removed lines, then of added ones, waiting for its pair.
         let (mut minus, mut plus): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
@@ -1472,6 +1620,28 @@ impl DiffView {
                 }
                 skipping = false;
             }
+            if let Some(f) = found {
+                if let Row::File(i) = d.rows[r] {
+                    hidden_file = self.search_folds_file(i);
+                    if hidden_file {
+                        flush(&mut s, &mut minus, &mut plus);
+                        tail(&mut s, file.filter(|_| hunks_shown && !last_folded));
+                        (hunks_shown, last_folded) = (false, false);
+                        file = Some(i);
+                        s.files.push(s.items.len());
+                        // Nothing was read in a file with no lines: that
+                        // it has no match is not known.
+                        if f.has_lines(i) {
+                            no_match += 1;
+                        } else {
+                            no_lines += 1;
+                        }
+                        continue;
+                    }
+                } else if hidden_file {
+                    continue;
+                }
+            }
             let paired =
                 split && file.is_some_and(|i: usize| both.get(i).copied().unwrap_or(false));
             if paired && let Some(l) = line(r) {
@@ -1497,11 +1667,28 @@ impl DiffView {
                 continue;
             }
             flush(&mut s, &mut minus, &mut plus);
+            // A hunk with no match shows its head, without the lines around
+            // it, and the threads on its lines: no thread is ever hidden.
+            if let Some(f) = found
+                && matches!(d.rows[r], Row::Hunk(_))
+            {
+                last_folded = !f.has_hunk(r);
+                if last_folded {
+                    s.hunks.push(s.items.len());
+                    hunks_shown = true;
+                    s.items.push(Item::Row(r));
+                    for x in (r + 1..d.rows.len()).take_while(|x| line(*x).is_some()) {
+                        threads(&mut s, after(x));
+                    }
+                    skipping = true;
+                    continue;
+                }
+            }
             let after = match &d.rows[r] {
                 Row::File(i) => {
                     // The previous file's last lines, before this header.
-                    tail(&mut s, file.filter(|_| hunks_shown));
-                    hunks_shown = false;
+                    tail(&mut s, file.filter(|_| hunks_shown && !last_folded));
+                    (hunks_shown, last_folded) = (false, false);
                     s.files.push(s.items.len());
                     file = Some(*i);
                     self.off_lines.get(*i).map_or(none, Vec::as_slice)
@@ -1554,15 +1741,16 @@ impl DiffView {
             }
         }
         flush(&mut s, &mut minus, &mut plus);
-        tail(&mut s, file.filter(|_| hunks_shown));
+        tail(&mut s, file.filter(|_| hunks_shown && !last_folded));
+        if no_match + no_lines > 0 {
+            s.no_match = Some(s.items.len());
+            s.items.push(Item::NoMatch(no_match, no_lines));
+        }
         s.gaps = s
             .items
             .iter()
             .filter(|it| match **it {
-                Item::Row(r) => self
-                    .hunk_gap
-                    .get(&r)
-                    .is_some_and(|&g| self.hidden(g) != Some(0)),
+                Item::Row(_) => self.gap_at(**it).is_some(),
                 Item::Tail(_) => true,
                 _ => false,
             })
@@ -1664,18 +1852,41 @@ impl DiffView {
         }
     }
 
-    /// The file whose rows include place `at`.
+    /// The file whose rows include place `at`. Files `/` folds share the
+    /// place of the next file shown (NEX-296): the last of them is that
+    /// file. The row of folded files is in none.
     fn file_at(&self, at: usize) -> Option<usize> {
-        match self.shown().files.binary_search(&at) {
-            Ok(i) => Some(i),
-            Err(0) => None,
-            Err(i) => Some(i - 1),
+        let s = self.shown();
+        if s.no_match.is_some_and(|p| at >= p) {
+            return None;
         }
+        s.files.partition_point(|&f| f <= at).checked_sub(1)
     }
 
-    /// The place of file `i`'s header on screen.
+    /// Where `/` matched in the rows on screen (NEX-296): the last answer
+    /// while the filter is on, when it is for these rows. While a newer
+    /// query is searched it stays; another diff has other rows, so none.
+    fn found(&self) -> Option<&Found> {
+        self.search.as_ref().filter(|q| !q.applied().is_empty())?;
+        let (asked, found) = self.found.as_ref()?;
+        let d = self.diff.as_ref()?;
+        Arc::ptr_eq(&asked.rows, d).then_some(&**found)
+    }
+
+    /// The place of file `i`'s header on screen; `None` for a file `/`
+    /// folds (NEX-296).
     fn file_place(&self, i: usize) -> Option<usize> {
+        if self.search_folds_file(i) {
+            return None;
+        }
         self.shown().files.get(i).copied()
+    }
+
+    /// `/` folds file `i` into the last row (NEX-296): it has no match,
+    /// and no thread that would go with it.
+    fn search_folds_file(&self, i: usize) -> bool {
+        self.found().is_some_and(|f| f.in_file(i).is_none())
+            && self.file_threads.get(i).is_none_or(|n| *n == 0)
     }
 
     /// The commit shown in commit steps (NEX-258).
@@ -1952,14 +2163,18 @@ impl DiffView {
                     .is_some_and(|&k| !seen.contains(&self.hunk_ids[k].hash))
             })
         };
-        // A hunk `W` folds is not seen (review of #369).
-        let folded_unseen = self.hide_space && {
+        // A hunk `W` or `/` folds is not seen (review of #369, NEX-296).
+        let unseen = || {
             let seen = self.seen.borrow();
             self.hunk_ids.iter().any(|h| !seen.contains(&h.hash))
         };
+        let folded_unseen = self.hide_space && unseen();
         match target {
             Some(p) => self.top.set(p.saturating_sub(2).min(self.max_top())),
             None if self.hunk_ids.is_empty() => self.note("no hunk to see"),
+            None if self.found().is_some() && unseen() => {
+                self.note("every hunk shown is seen · esc shows the others")
+            }
             None if folded_unseen => {
                 self.note("every hunk shown is seen · W shows the whitespace-only ones")
             }
@@ -2004,15 +2219,21 @@ impl DiffView {
     /// and the header says so.
     fn jump_file(&mut self, forward: bool) {
         let target = if forward {
-            self.shown()
-                .files
+            let s = self.shown();
+            // The row of files `/` folds is no file (NEX-296).
+            s.files
                 .iter()
                 .copied()
-                .find(|&f| f > self.top.get())
+                .find(|&f| f > self.top.get() && s.no_match.is_none_or(|p| f < p))
         } else {
-            self.file_at(self.top.get())
-                .and_then(|i| i.checked_sub(1))
+            // The header before the file on top: files `/` folds share
+            // the place of the next one (NEX-296).
+            let top = self.top.get();
+            let here = self
+                .file_at(top)
                 .and_then(|i| self.file_place(i))
+                .unwrap_or(top);
+            self.shown().files.iter().rev().copied().find(|&f| f < here)
         };
         match target {
             Some(at) => self.top.set(at),
@@ -2026,17 +2247,31 @@ impl DiffView {
     /// header, so a hunk shows from the place before it.
     fn jump_hunk(&mut self, forward: bool) {
         let target = {
-            let hunks = &self.shown().hunks;
+            let s = self.shown();
+            // While `/` filters, only to hunks with a match (NEX-296).
+            let shows = |h: &usize| !self.search_folds(s.items[*h]);
+            let hunks = s.hunks.iter().copied().filter(shows);
             if forward {
-                hunks.iter().copied().find(|&h| h > self.top.get() + 1)
+                hunks.into_iter().find(|&h| h > self.top.get() + 1)
             } else {
-                hunks.iter().rev().copied().find(|&h| h <= self.top.get())
+                hunks.into_iter().rev().find(|&h| h <= self.top.get())
             }
         };
         match target {
             Some(h) => self.top.set(h.saturating_sub(1)),
             None if forward => self.note("this is the last hunk"),
             None => self.note("this is the first hunk"),
+        }
+    }
+
+    /// A hunk head on screen that `/` folds: its hunk has no match
+    /// (NEX-296).
+    fn search_folds(&self, item: Item) -> bool {
+        match (item, self.found()) {
+            (Item::Row(r), Some(f)) => {
+                matches!(self.row_at(r), Some(Row::Hunk(_))) && !f.has_hunk(r)
+            }
+            _ => false,
         }
     }
 
@@ -2081,6 +2316,129 @@ impl DiffView {
         }
     }
 
+    /// A key or a paste in the `/` input (NEX-296), as in the list. `on`:
+    /// the rows were filtered before it.
+    fn search_step(&mut self, step: filter_line::Step, on: bool) -> Action {
+        match step {
+            // The rows change when the answer comes; only an emptied
+            // query shows them all at once.
+            filter_line::Step::Changed if self.found().is_some() != on => self.reshow(),
+            filter_line::Step::Changed | filter_line::Step::Kept => {}
+            filter_line::Step::Cleared => self.end_search(),
+            filter_line::Step::Move(KeyCode::Up) => {
+                self.top.set(self.top.get().saturating_sub(1));
+            }
+            filter_line::Step::Move(_) => self.top.set((self.top.get() + 1).min(self.max_top())),
+        }
+        Action::Consumed
+    }
+
+    /// Esc (NEX-296): every hunk and file shows again, and the line on top
+    /// stays on top (`shown` follows it).
+    fn end_search(&mut self) {
+        self.search = None;
+        self.search_asked = None;
+        self.search_failed = None;
+        self.found = None;
+        self.search_threads = None;
+        self.fold_search_threads();
+        self.reshow();
+    }
+
+    /// Fold the threads the filter unfolded for their match.
+    fn fold_search_threads(&mut self) {
+        for id in self.search_opened.drain() {
+            self.unfolded.remove(&id);
+        }
+    }
+
+    /// The answer to search `seq` (NEX-296). Only the search on its way
+    /// counts (NEX-149): an answer for an older query is dropped. Threads
+    /// with a match unfold. A new query, or a line on top that no longer
+    /// shows, puts the first match on top.
+    fn take_found(&mut self, seq: u64, found: &Result<Arc<Found>, String>) {
+        let Some(asked) = self.search_asked.take_if(|a| a.seq == seq) else {
+            return;
+        };
+        let f = match found {
+            Ok(f) => Arc::clone(f),
+            Err(e) => {
+                self.said = Some((format!("search failed: {}", clean(e)), true));
+                self.search_failed = Some(asked);
+                return;
+            }
+        };
+        let new_query = self
+            .found
+            .as_ref()
+            .is_none_or(|(a, _)| a.query != asked.query);
+        let anchor = self.shown().items.get(self.top.get()).copied();
+        self.fold_search_threads();
+        for &k in &f.threads {
+            if let Some(th) = self.list.get(k)
+                && self.unfolded.insert(th.node_id.clone())
+            {
+                self.search_opened.insert(th.node_id.clone());
+            }
+        }
+        self.found = Some((asked, f));
+        self.search_failed = None;
+        self.reshow();
+        let kept = anchor.is_some_and(|a| place_of(&self.shown().items, a).is_some());
+        if new_query || !kept {
+            self.go_to_first_match();
+        }
+    }
+
+    /// The first match on top (NEX-296): its hunk's head on the second
+    /// row, as `]` puts it; a match in a path, or in a thread under the
+    /// file's header, puts that header on top. No match: the top.
+    fn go_to_first_match(&mut self) {
+        let target = {
+            let s = self.shown();
+            let file =
+                (0..s.files.len()).find(|&i| self.found().is_some_and(|f| f.in_file(i).is_some()));
+            let hunk = s
+                .hunks
+                .iter()
+                .copied()
+                .find(|&h| !self.search_folds(s.items[h]));
+            let file_of = |h: usize| s.files.partition_point(|&f| f <= h).checked_sub(1);
+            match (file, hunk) {
+                (Some(i), Some(h)) if file_of(h) == Some(i) => (h - 1).max(s.files[i]),
+                (Some(i), _) => s.files[i],
+                (None, _) => 0,
+            }
+        };
+        self.top.set(target.min(self.max_top()));
+    }
+
+    /// What `/` found, in words for the header (NEX-296): `3 matches in 1
+    /// of 3 hunks, 1 of 7 files`, until then that it searches.
+    fn search_words(&self, t: &crate::theme::Theme) -> String {
+        let query = self.search.as_ref().map_or("", FilterLine::text);
+        let rows = |a: &Asked| self.diff.as_ref().is_some_and(|d| Arc::ptr_eq(&a.rows, d));
+        if self
+            .search_failed
+            .as_ref()
+            .is_some_and(|a| a.query == query && rows(a))
+        {
+            return "search failed".into();
+        }
+        match &self.found {
+            Some((a, f)) if a.query == query && rows(a) && f.matches == 0 => "no match".into(),
+            Some((a, f)) if a.query == query && rows(a) => format!(
+                "{} in {} of {} hunks, {} of {} files",
+                super::status::count(f.matches as u64, "match", "matches"),
+                f.hunks.len(),
+                self.hunk_place.len(),
+                f.files.len(),
+                self.files().len()
+            ),
+            _ => format!("searching{}", t.icons.ellipsis),
+        }
+    }
+
     /// A key's work, and the command it sends, if any.
     fn send(&mut self, work: fn(&mut Self) -> Option<Command>) -> Action {
         work(self).map_or(Action::Consumed, Action::Send)
@@ -2115,8 +2473,8 @@ impl DiffView {
     /// The current hunk and the diff row of its head, while the head is
     /// above the screen or under the file header: it sticks under the
     /// file header (NEX-295). Not when it would cover the hunk's last
-    /// row: that row shows instead; nor for a hunk `W` folds, which is
-    /// only its head.
+    /// row: that row shows instead; nor for a hunk `W` or `/` folds, which
+    /// is only its head.
     fn sticky_hunk(&self, s: &Shown) -> Option<(usize, usize)> {
         let j = self.current_hunk(s)?;
         let at = s.hunks[j];
@@ -2135,6 +2493,7 @@ impl DiffView {
                 .diff
                 .as_ref()
                 .is_some_and(|d| d.space_hunks.binary_search(&r).is_ok());
+        let folded = folded || self.search_folds(Item::Row(r));
         (matches!(self.row_at(r), Some(Row::Hunk(_))) && !folded).then_some((j, r))
     }
 
@@ -2168,6 +2527,8 @@ impl DiffView {
     /// Gap `g` of a row: a hunk's gap with lines still hidden, or a tail.
     fn gap_at(&self, item: Item) -> Option<usize> {
         match item {
+            // A head `/` folds shows none of the lines around it (NEX-296).
+            Item::Row(_) if self.search_folds(item) => None,
             Item::Row(r) => self
                 .hunk_gap
                 .get(&r)
@@ -2492,14 +2853,22 @@ impl DiffView {
     fn next_unviewed(&mut self) {
         let n = self.file_viewed.len();
         let start = self.file_at(self.top.get()).map_or(0, |i| i + 1);
-        let found = (0..n).map(|k| (start + k) % n).find(|&i| {
+        let unviewed = |i: &usize| {
             matches!(
-                self.file_viewed[i],
+                self.file_viewed[*i],
                 Some(Viewed::Unviewed | Viewed::Changed)
             )
-        });
-        match found.and_then(|i| self.file_place(i)) {
+        };
+        // Only files on screen: `/` can fold the next one (NEX-296).
+        let place = (0..n)
+            .map(|k| (start + k) % n)
+            .filter(unviewed)
+            .find_map(|i| self.file_place(i));
+        match place {
             Some(at) => self.top.set(at),
+            None if (0..n).any(|i| unviewed(&i)) => {
+                self.note("unviewed files have no match · esc shows them");
+            }
             None => {
                 let unknown = self.file_viewed.iter().filter(|v| v.is_none()).count();
                 let text = if unknown > 0 {
@@ -2569,11 +2938,14 @@ impl DiffView {
             Step::Open => self.picker = Some(p),
             Step::Closed(_) => {}
             Step::Chosen(row) => {
-                if let Some(at) = row
+                match row
                     .and_then(|r| self.picked(p.query()).get(r).copied())
-                    .and_then(|i| self.file_place(i))
+                    .map(|i| self.file_place(i))
                 {
-                    self.top.set(at);
+                    Some(Some(at)) => self.top.set(at),
+                    // NEX-296: `/` folds it.
+                    Some(None) => self.note("no match in that file · esc shows it"),
+                    None => {}
                 }
             }
         }
@@ -2758,7 +3130,13 @@ impl DiffView {
         // With the files pane beside it, the pane holds the files, their
         // counts and their Viewed marks (NEX-258).
         let mut spans = vec![Span::styled(format!(" {} ", self.pr.pr_ref), t.body)];
-        if !pane {
+        // NEX-296: an applied `/` filter takes the place of the counts, as
+        // in the list: what it hides is always counted.
+        let filtering = self.search.as_ref().filter(|q| q.shown() && !q.editing());
+        if let Some(q) = filtering {
+            spans.push(Span::raw("· "));
+            spans.extend(q.chips_with(t, &self.search_words(t)));
+        } else if !pane {
             spans.extend([
                 Span::raw(format!(
                     "· {} {} · ",
@@ -2786,7 +3164,7 @@ impl DiffView {
         }
         // GitHub's Viewed marks (NEX-156): only when they are for this
         // head. A file without a mark is not known, never "unviewed".
-        if self.viewed_known() && !pane {
+        if self.viewed_known() && !pane && filtering.is_none() {
             let seen = self
                 .file_viewed
                 .iter()
@@ -2993,9 +3371,11 @@ impl DiffView {
             }
             Row::Folded => Line::styled("   generated file, folded", t.muted),
             Row::Note(text) => Line::styled(format!("   {}", clean(text)), t.muted),
+            // A head `/` folds (NEX-296) does not say what is hidden
+            // around it: its match does.
             Row::Hunk(h) => match self.hunk_gap.get(&at) {
-                Some(&g) => self.gap_line(g, ctx, num_w),
-                None => self.hunk_head(at, h, Vec::new(), true, ctx, num_w),
+                Some(&g) if !self.search_folds(Item::Row(at)) => self.gap_line(g, ctx, num_w),
+                _ => self.hunk_head(at, h, Vec::new(), true, ctx, num_w),
             },
             Row::Line(_) => self.line_row(&self.drawn(at), 0, ctx, num_w, cols, starts),
         }
@@ -3043,7 +3423,9 @@ impl DiffView {
     ) -> Line<'static> {
         let t = ctx.theme;
         let Some(span) = HunkSpan::of(h) else {
-            return Line::styled(format!(" {}", clean(h)), t.hunk);
+            let mut spans = vec![Span::styled(" ", t.hunk)];
+            spans.extend(self.marked(clean(h), t.hunk, t));
+            return Line::from(spans);
         };
         let indent = " ".repeat(text_indent(num_w).saturating_sub(2));
         let range = |what: &str, first: u32, len: u32| match len {
@@ -3079,7 +3461,7 @@ impl DiffView {
         let section = clean(&span.section);
         if !section.is_empty() {
             spans.push(Span::styled(" · ", t.faint));
-            spans.push(Span::styled(section, t.muted));
+            spans.extend(self.marked(section, t.muted, t));
         }
         // NEX-258: its changes only touch whitespace; folded while `W`
         // hides them.
@@ -3097,6 +3479,10 @@ impl DiffView {
                 t.muted,
             ));
         }
+        // NEX-296: `/` folds a hunk with no match to its head.
+        if self.found().is_some_and(|f| !f.has_hunk(r)) {
+            spans.push(Span::styled(" · no match, folded", t.muted));
+        }
         match self.hunk_seen(r).filter(|_| mark) {
             Some(true) => spans.push(Span::styled(format!(" · {} seen", t.icons.ok), t.faint)),
             Some(false) => spans.push(Span::styled(
@@ -3106,6 +3492,36 @@ impl DiffView {
             None => {}
         }
         Line::from(spans)
+    }
+
+    /// The last row while `/` filters (NEX-296): how many files have no
+    /// match, and apart how many have no lines to search, as a file
+    /// header's rule.
+    fn no_match_line(
+        &self,
+        (none, no_lines): (usize, usize),
+        ctx: &Ctx<'_>,
+        cols: usize,
+    ) -> Line<'static> {
+        let t = ctx.theme;
+        let files = |n: usize| match n {
+            1 => "1 file has".to_owned(),
+            n => format!("{n} files have"),
+        };
+        let words = match (none, no_lines) {
+            (n, 0) => format!("{} no match, folded", files(n)),
+            (0, n) => format!("{} no lines to search, folded", files(n)),
+            (a, b) => format!("{} no match, {b} no lines to search, folded", files(a)),
+        };
+        let hint = format!(" · {} shows them ", KEYS[CLEAR].hint);
+        let lead = format!("{} ", t.icons.rule);
+        let fill = cols.saturating_sub(width(&lead) + width(&words) + width(&hint));
+        Line::from(vec![
+            Span::styled(lead, t.rule),
+            Span::styled(words, t.muted),
+            Span::styled(hint, t.faint),
+            Span::styled(t.icons.rule.repeat(fill), t.rule),
+        ])
     }
 
     /// The current hunk's head while it is above the screen (NEX-295,
@@ -3148,6 +3564,7 @@ impl DiffView {
                     hidden_chars: l.hidden_chars > 0,
                     inner: l.inner,
                     space,
+                    found: self.found().map_or(&[], |f| f.marks_of(at)),
                 }
             }
             _ => Drawn {
@@ -3162,6 +3579,7 @@ impl DiffView {
                 hidden_chars: false,
                 inner: None,
                 space: false,
+                found: &[],
             },
         }
     }
@@ -3189,6 +3607,7 @@ impl DiffView {
             hidden_chars: text.hidden_chars.get(at).is_some_and(|n| *n > 0),
             inner: None,
             space: false,
+            found: &[],
         })
     }
 
@@ -3399,10 +3818,12 @@ impl DiffView {
         let mut body: Vec<Span<'static>> = Vec::new();
         let mut used = 0;
         // Both lists are sorted and do not overlap: each is walked once per
-        // line, not once per char (NEX-146).
-        let (mut changes, mut colours) = (
+        // line, not once per char (NEX-146). So are the `/` filter's
+        // matches (NEX-296).
+        let (mut changes, mut colours, mut hits) = (
             l.changed.iter().peekable(),
             paint.map(|p| p.iter().peekable()),
+            l.found.iter().peekable(),
         );
         for (i, c) in (start..).zip(text[byte..].chars()) {
             if i >= end {
@@ -3432,6 +3853,14 @@ impl DiffView {
                 None if changed => changed_style,
                 None => colour,
             };
+            // A match in the warn tone, underlined: without colour it is
+            // the underline, as changed words already take reverse video.
+            while hits.next_if(|m| m.end as usize <= i).is_some() {}
+            let want = if hits.peek().is_some_and(|m| m.start as usize <= i) {
+                want.patch(t.matched)
+            } else {
+                want
+            };
             match body.last_mut() {
                 Some(last) if last.style == want => last.content.to_mut().push(c),
                 _ => body.push(Span::styled(c.to_string(), want)),
@@ -3446,6 +3875,40 @@ impl DiffView {
             ));
         }
         body
+    }
+
+    /// `text` with the `/` filter's matches marked (NEX-296) and `base`
+    /// around them: for what draws as short text (paths, hunk sections,
+    /// pieces of threads). The rule is the search's. Code takes its marks
+    /// from the search itself.
+    fn marked(&self, text: String, base: Style, t: &crate::theme::Theme) -> Vec<Span<'static>> {
+        let at = match self.found.as_ref().filter(|_| self.found().is_some()) {
+            Some((asked, _)) => find::marks_in(&asked.query, &text),
+            None => Vec::new(),
+        };
+        if at.is_empty() {
+            return vec![Span::styled(text, base)];
+        }
+        // The byte of each char, then the end.
+        let bytes: Vec<usize> = text
+            .char_indices()
+            .map(|(b, _)| b)
+            .chain([text.len()])
+            .collect();
+        let byte = |c: u32| bytes.get(c as usize).copied().unwrap_or(text.len());
+        let mut spans = Vec::new();
+        let mut from = 0;
+        for (a, b) in at {
+            let (a, b) = (byte(a), byte(b));
+            spans.push(Span::styled(text[from..a.max(from)].to_owned(), base));
+            spans.push(Span::styled(
+                text[a.max(from)..b.max(from)].to_owned(),
+                base.patch(t.matched),
+            ));
+            from = b.max(from);
+        }
+        spans.push(Span::styled(text[from..].to_owned(), base));
+        spans
     }
 
     /// A thread's row (NEX-205): its fold mark, open or resolved, who
@@ -3527,13 +3990,14 @@ impl DiffView {
         } else {
             Style::new()
         };
-        let row = Line::from(vec![
+        let mut spans = vec![
             Span::styled(lead, t.key),
             Span::styled(format!("{state} "), state_style),
-            Span::styled(head, rest_style.add_modifier(Modifier::BOLD)),
-            Span::styled(words, rest_style),
-            Span::styled(tail, t.muted),
-        ]);
+        ];
+        spans.extend(self.marked(head, rest_style.add_modifier(Modifier::BOLD), t));
+        spans.extend(self.marked(words, rest_style, t));
+        spans.push(Span::styled(tail, t.muted));
+        let row = Line::from(spans);
         if chosen { row.style(t.selected) } else { row }
     }
 
@@ -3555,17 +4019,28 @@ impl DiffView {
         };
         let age =
             |c: &usize| comment(c).map_or(String::new(), |c| ago(ctx.now_ms, c.created_at_ms));
+        let bold = Style::new().add_modifier(Modifier::BOLD);
         match line {
-            TextLine::Author(c) => Line::styled(
-                format!("{indent}{} · {}", who(c), age(c)),
-                Style::new().add_modifier(Modifier::BOLD),
-            ),
-            TextLine::Body(text) => Line::raw(format!("{indent}  {text}")),
-            TextLine::Marked(text) => Line::from(vec![
-                Span::raw(indent),
-                Span::styled(t.icons.hidden, t.notable),
-                Span::raw(format!(" {text}")),
-            ]),
+            TextLine::Author(c) => {
+                let mut spans = vec![Span::raw(indent)];
+                spans.extend(self.marked(who(c), bold, t));
+                spans.push(Span::styled(format!(" · {}", age(c)), bold));
+                Line::from(spans)
+            }
+            TextLine::Body(text) => {
+                let mut spans = vec![Span::raw(format!("{indent}  "))];
+                spans.extend(self.marked(text.clone(), Style::new(), t));
+                Line::from(spans)
+            }
+            TextLine::Marked(text) => {
+                let mut spans = vec![
+                    Span::raw(indent),
+                    Span::styled(t.icons.hidden, t.notable),
+                    Span::raw(" "),
+                ];
+                spans.extend(self.marked(text.clone(), Style::new(), t));
+                Line::from(spans)
+            }
             TextLine::Note(words, suggestion) => Line::from(vec![
                 Span::raw(indent),
                 Span::styled(t.icons.hidden, t.notable),
@@ -3635,6 +4110,13 @@ impl DiffView {
             Some(1) => tail.push_str(" · 1 thread"),
             Some(n) => tail.push_str(&format!(" · {n} threads")),
         }
+        // NEX-296: the file's matches while `/` filters.
+        if let Some(n) = self.found().and_then(|f| f.in_file(i)) {
+            tail.push_str(&format!(
+                " · {}",
+                super::status::count(n as u64, "match", "matches")
+            ));
+        }
         if self.diff.as_ref().is_some_and(|d| d.generated[i]) {
             tail.push_str(" · generated");
         }
@@ -3692,8 +4174,8 @@ impl DiffView {
             Span::styled(format!("{} ", t.icons.rule), t.rule),
             Span::styled(letter, status),
             Span::raw(" "),
-            Span::styled(name, t.body),
         ];
+        spans.extend(self.marked(name, t.body, t));
         spans.extend(counts);
         spans.push(Span::styled(hidden, t.notable));
         spans.push(Span::styled(tail, t.muted));
@@ -3850,6 +4332,7 @@ impl DiffView {
                     },
                 ),
                 Item::Tail(g) => self.gap_line(g, ctx, num_w),
+                Item::NoMatch(a, b) => self.no_match_line((a, b), ctx, wide),
             });
         }
         // NEX-295: the current hunk's head sticks under the file header
@@ -4204,6 +4687,37 @@ impl DiffView {
     }
 }
 
+/// What `/` reads of each thread (NEX-296): who wrote each comment and its
+/// text, as the thread shows them; a comment GitHub hid shows no text. A
+/// thread this diff does not show has no text.
+fn search_texts(
+    list: &[ThreadRecord],
+    places: &[Option<(usize, Option<usize>)>],
+) -> Vec<find::Thread> {
+    list.iter()
+        .zip(places)
+        .map(|(th, place)| match place {
+            Some((file, row)) => find::Thread {
+                row: *row,
+                file: *file,
+                texts: th
+                    .comments
+                    .iter()
+                    .flat_map(|c| {
+                        let body = (c.minimized != Some(true)).then(|| c.body.clone());
+                        c.author_login.clone().into_iter().chain(body)
+                    })
+                    .collect(),
+            },
+            None => find::Thread {
+                row: None,
+                file: usize::MAX,
+                texts: Vec::new(),
+            },
+        })
+        .collect()
+}
+
 /// The gaps of each file (NEX-206): the unchanged lines before each hunk,
 /// from the end of the hunk above (or line 1), and the tail after the last
 /// hunk. A removed file has no lines at the head; a file with a hunk
@@ -4381,7 +4895,7 @@ fn marks(items: &[Item], d: &DiffRows, counted: bool) -> Vec<[u32; 4]> {
                 }
             }
             Item::Thread(_) => acc[2] += 1,
-            Item::Text(..) | Item::Ctx(..) | Item::Tail(_) => {}
+            Item::Text(..) | Item::Ctx(..) | Item::Tail(_) | Item::NoMatch(..) => {}
         }
         out.push(acc);
     }
@@ -4518,6 +5032,9 @@ fn place_of(items: &[Item], a: Item) -> Option<usize> {
                 .position(|it| matches!(*it, Item::Ctx(h, m, 0) if h == g && m == n));
         }
         Item::Tail(g) => return items.iter().position(|it| *it == Item::Tail(g)),
+        Item::NoMatch(..) => {
+            return items.iter().position(|it| matches!(it, Item::NoMatch(..)));
+        }
         Item::Row(r) | Item::Wrap(r, _) => r,
         Item::Pair(l, r, _) => l.or(r)?,
     };
@@ -4744,7 +5261,49 @@ impl Component for DiffView {
     }
 
     fn typing(&self) -> bool {
-        self.picker.is_some() || self.menu.is_some()
+        self.picker.is_some()
+            || self.menu.is_some()
+            || self.search.as_ref().is_some_and(FilterLine::editing)
+    }
+
+    fn typing_hints(&self) -> Option<&'static [crate::keys::Entry]> {
+        self.search
+            .as_ref()
+            .filter(|q| q.editing())
+            .map(FilterLine::typing_hints)
+    }
+
+    /// The `/` filter's search (NEX-296), when its query, its rows or the
+    /// threads changed since the last one.
+    fn wants_search(&mut self) -> Option<Command> {
+        let q = self.search.as_ref().filter(|q| !q.applied().is_empty())?;
+        let rows = self.diff.clone()?;
+        let query = q.text().to_owned();
+        let (list, places) = (&self.list, &self.thread_places);
+        let threads = Arc::clone(
+            self.search_threads
+                .get_or_insert_with(|| Arc::new(search_texts(list, places))),
+        );
+        let done = |a: &Asked| a.is_for(&query, &rows, &threads);
+        if self.search_asked.as_ref().is_some_and(done)
+            || self.found.as_ref().is_some_and(|(a, _)| done(a))
+            || self.search_failed.as_ref().is_some_and(done)
+        {
+            return None;
+        }
+        let seq = SEARCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        self.search_asked = Some(Asked {
+            seq,
+            query: query.clone(),
+            rows: Arc::clone(&rows),
+            threads: Arc::clone(&threads),
+        });
+        Some(Command::DiffSearch {
+            seq,
+            rows,
+            threads,
+            query,
+        })
     }
 
     /// NEX-291: the files and their lines, and in the PR's diff how much
@@ -4866,12 +5425,23 @@ impl Component for DiffView {
             _ => {}
         }
         match index {
-            HUNK => !self.shown().hunks.is_empty(),
+            // NEX-296: once there are rows to search; Esc while it filters.
+            SEARCH => self.diff.is_some(),
+            CLEAR => self.search.is_some(),
+            // While `/` filters, a hunk with a match (NEX-296).
+            HUNK => {
+                let s = self.shown();
+                s.hunks.iter().any(|h| !self.search_folds(s.items[*h]))
+            }
             MORE => self.shown().gaps > 0,
             WHOLE => !self.gaps.is_empty(),
             // One file (a versions diff has one): no other file to go
-            // to or pick (NEX-280).
-            FILE | PICK => self.files().len() > 1,
+            // to or pick (NEX-280). While `/` filters, one shown.
+            PICK => self.files().len() > 1,
+            FILE => (0..self.files().len())
+                .filter(|&i| self.file_place(i).is_some())
+                .nth(1)
+                .is_some(),
             TREE | PATH => !self.files().is_empty(),
             UNVIEWED => self.viewed_known(),
             UNSEEN => !self.hunk_ids.is_empty(),
@@ -4910,8 +5480,23 @@ impl Component for DiffView {
         if self.picker.is_some() {
             return self.picker_key(key);
         }
-        // Esc leaves commit steps for the whole PR (founder 2026-11-02).
-        if key.code == KeyCode::Esc && key.modifiers.is_empty() && self.commit.is_some() {
+        // The `/` input takes the keys while it has them (NEX-296).
+        if self.search.as_ref().is_some_and(FilterLine::editing) {
+            let on = self.found().is_some();
+            let values = ngt_core::complete::Values::default();
+            let step = match self.search.as_mut() {
+                Some(q) => q.key(key, &values),
+                None => filter_line::Step::Kept,
+            };
+            return self.search_step(step, on);
+        }
+        // Esc leaves commit steps for the whole PR (founder 2026-11-02);
+        // while `/` filters, it clears the filter first.
+        if key.code == KeyCode::Esc
+            && key.modifiers.is_empty()
+            && self.commit.is_some()
+            && self.search.is_none()
+        {
             self.leave_commits();
             return Action::Consumed;
         }
@@ -4922,6 +5507,14 @@ impl Component for DiffView {
         if self.menu.is_some() {
             // The menu takes no text, and nothing under it gets it.
             return Action::Consumed;
+        }
+        if self.search.as_ref().is_some_and(FilterLine::editing) {
+            let on = self.found().is_some();
+            let step = match self.search.as_mut() {
+                Some(q) => q.paste(text),
+                None => filter_line::Step::Kept,
+            };
+            return self.search_step(step, on);
         }
         match self.picker.as_mut() {
             Some(p) => {
@@ -5065,6 +5658,8 @@ impl Component for DiffView {
                     Mode::Split => "split",
                 });
             }
+            (SEARCH, _) => self.search.get_or_insert_with(FilterLine::new).edit(),
+            (CLEAR, _) => self.end_search(),
             (APPROVE, _) => return self.prepare(WriteKind::Approve, None),
             (COMMENT, _) => return self.prepare(WriteKind::Comment, None),
             (ACT, _) => self.open_menu(),
@@ -5108,6 +5703,11 @@ impl Component for DiffView {
     }
 
     fn update(&mut self, event: &AppEvent) {
+        // NEX-296: a versions diff searches too.
+        if let Update::DiffSearched { seq, found } = event {
+            self.take_found(*seq, found);
+            return;
+        }
         if self.versions.is_some() {
             self.update_versions(event);
             return;
@@ -5382,7 +5982,25 @@ impl Component for DiffView {
             self.render_rows(frame, area, ctx);
         }
         // After the rows: they set the width the header's layout is for.
-        frame.render_widget(self.header_line(ctx, usize::from(head.width), pane), head);
+        // While `/` has the keys, its input and what it found (NEX-296).
+        match self.search.as_ref().filter(|q| q.editing()) {
+            Some(q) => {
+                let count = format!("  {} ", self.search_words(ctx.theme));
+                let w = u16::try_from(width(&count))
+                    .unwrap_or(u16::MAX)
+                    .min(head.width / 2);
+                let [input, right] =
+                    Layout::horizontal([Constraint::Fill(1), Constraint::Length(w)]).areas(head);
+                q.render_input(
+                    frame,
+                    input,
+                    ctx.theme,
+                    &ngt_core::complete::Values::default(),
+                );
+                frame.render_widget(Line::styled(count, ctx.theme.warn), right);
+            }
+            None => frame.render_widget(self.header_line(ctx, usize::from(head.width), pane), head),
+        }
         if let Some(p) = &self.picker {
             self.render_picker(frame, body, ctx, p);
         }
@@ -7437,5 +8055,632 @@ mod tests {
         assert_eq!(pair.symbol(), "▌");
         assert_eq!((pair.fg, pair.modifier), (context.fg, context.modifier));
         assert_eq!(alone.fg, Color::Red);
+    }
+
+    /// Three files (NEX-296): `a.rs` has two hunks, the guard in the
+    /// second; `b.rs` and `lock.rs` have none. Rows: 0 `a.rs`, 1 its first
+    /// head, 2 to 4 its lines, 5 the second head, 6 to 8 its lines; 9
+    /// `b.rs`, 10 its head, 11 and 12; 13 `lock.rs`, 14 its head, 15, 16.
+    fn search_view(threads: &[ThreadRecord]) -> DiffView {
+        let mut v = DiffView::new(pr(), threads);
+        v.set_diff(rows(search_diff("a")), true);
+        v
+    }
+
+    fn search_diff(head: &str) -> PrDiff {
+        PrDiff {
+            head_oid: head.repeat(40),
+            base_oid: "b".repeat(40),
+            base_ref: None,
+            files: vec![
+                file(
+                    "a.rs",
+                    "@@ -1,2 +1,2 @@ fn one\n x\n-y\n+z\n@@ -10,1 +10,2 @@ fn two\n-let _guard = l();\n+let guard = l();\n+drop(guard);",
+                ),
+                file("b.rs", "@@ -5 +5 @@\n-p\n+q"),
+                file("lock.rs", "@@ -1 +1 @@\n-m\n+n"),
+            ],
+            files_total: 3,
+            fetched_at_ms: 0,
+            blob_oids_known: true,
+        }
+    }
+
+    /// `/`, `text` typed and Enter.
+    fn type_search(v: &mut DiffView, text: &str) {
+        press(v, KeyCode::Char('/'));
+        for c in text.chars() {
+            press(v, KeyCode::Char(c));
+        }
+        press(v, KeyCode::Enter);
+    }
+
+    /// The search the view asks for after a frame, and the session's
+    /// answer to it, found as the session finds it.
+    fn asked(v: &mut DiffView) -> (u64, Update) {
+        let Some(Command::DiffSearch {
+            seq,
+            rows,
+            threads,
+            query,
+        }) = v.wants_search()
+        else {
+            panic!("no search asked");
+        };
+        let found = find::search(&rows, &threads, &query);
+        (
+            seq,
+            Update::DiffSearched {
+                seq,
+                found: Ok(Arc::new(found)),
+            },
+        )
+    }
+
+    fn search_for(v: &mut DiffView, text: &str) {
+        type_search(v, text);
+        let (_, answer) = asked(v);
+        v.update(&answer);
+    }
+
+    fn items(v: &DiffView) -> Vec<Item> {
+        v.shown().items.clone()
+    }
+
+    /// NEX-296, D2 (a): `/` filters as the list's `/`. Only the hunk with
+    /// a match shows its lines; the other folds to its head, which says
+    /// so; files with none fold into one last row. The header counts what
+    /// it found, and the first match is on top.
+    #[test]
+    fn slash_filters_to_the_hunks_with_a_match() {
+        let mut v = search_view(&[]);
+        search_for(&mut v, "guard");
+        use Item::Row;
+        assert_eq!(
+            items(&v),
+            vec![
+                Row(0),
+                Row(1),
+                Row(5),
+                Row(6),
+                Row(7),
+                Row(8),
+                Item::NoMatch(2, 0)
+            ]
+        );
+        assert_eq!(
+            v.search_words(&crate::theme::Theme::new(IconSet::Unicode, false)),
+            "3 matches in 1 of 4 hunks, 1 of 3 files"
+        );
+        // `]` puts the hunk with the match under the file's header.
+        assert_eq!(v.top.get(), 1);
+        let rows = frame_at(&v, 100, 12, 0, IconSet::Unicode);
+        assert!(rows[0].contains("/guard"), "{rows:#?}");
+        assert!(
+            rows[0].contains("3 matches in 1 of 4 hunks, 1 of 3 files"),
+            "{rows:#?}"
+        );
+        assert!(
+            rows[1].contains("a.rs") && rows[1].contains("3 matches"),
+            "{rows:#?}"
+        );
+        assert!(rows[2].contains("lines 10-11"), "{rows:#?}");
+        // The folded head, and the last row.
+        v.top.set(0);
+        let rows = frame_at(&v, 100, 12, 0, IconSet::Unicode);
+        assert!(
+            rows[2].contains("lines 1-2 · hunk 1/2 · fn one · no match, folded"),
+            "{rows:#?}"
+        );
+        assert!(
+            rows[7].contains("2 files have no match, folded · esc shows them"),
+            "{rows:#?}"
+        );
+        // `]` goes to hunks with a match only.
+        press(&mut v, KeyCode::Char(']'));
+        assert_eq!(v.top.get(), 1);
+        press(&mut v, KeyCode::Char(']'));
+        assert_eq!(said(&v), Some("this is the last hunk"));
+    }
+
+    /// A path matches as its header shows it: the file shows, its hunks
+    /// with no match folded. Smart case: an upper-case letter makes case
+    /// matter.
+    #[test]
+    fn paths_match_with_smart_case() {
+        let mut v = search_view(&[]);
+        search_for(&mut v, "lock");
+        assert_eq!(
+            items(&v),
+            vec![Item::Row(13), Item::Row(14), Item::NoMatch(2, 0)]
+        );
+        assert_eq!(v.file_at(0), Some(2));
+        // The row of folded files is in no file and no hunk.
+        assert_eq!((v.file_at(2), v.shown().hunk_at(2)), (None, None));
+        let rows = frame_at(&v, 100, 12, 0, IconSet::Unicode);
+        assert!(
+            rows[1].contains("lock.rs") && rows[1].contains("1 match "),
+            "{rows:#?}"
+        );
+        press(&mut v, KeyCode::Esc);
+        search_for(&mut v, "Lock");
+        assert_eq!(items(&v), vec![Item::NoMatch(3, 0)]);
+    }
+
+    /// Thread text matches: its hunk shows, and the thread unfolds to
+    /// show the match. Esc folds it again and shows every file.
+    #[test]
+    fn thread_text_matches_and_unfolds() {
+        let mut v = search_view(&[thread_on(
+            "T1",
+            "lock.rs",
+            Some(1),
+            false,
+            &["Hold the mutex briefly."],
+        )]);
+        search_for(&mut v, "mutex");
+        let shown = items(&v);
+        assert_eq!(
+            &shown[..5],
+            &[
+                Item::Row(13),
+                Item::Row(14),
+                Item::Row(15),
+                Item::Row(16),
+                Item::Thread(0)
+            ]
+        );
+        assert!(shown.contains(&Item::Text(0, 1)), "{shown:?}");
+        assert_eq!(shown.last(), Some(&Item::NoMatch(2, 0)));
+        press(&mut v, KeyCode::Esc);
+        let all = items(&v);
+        assert!(!all.iter().any(|i| matches!(i, Item::Text(..))), "{all:?}");
+        assert!(all.contains(&Item::Row(9)));
+    }
+
+    /// No match anywhere: one row says every file is folded, and the
+    /// header says there is no match.
+    #[test]
+    fn no_match_folds_every_file() {
+        let mut v = search_view(&[]);
+        search_for(&mut v, "nowhere");
+        assert_eq!(items(&v), vec![Item::NoMatch(3, 0)]);
+        let rows = frame_at(&v, 100, 8, 0, IconSet::Ascii);
+        assert!(rows[0].contains("/nowhere (no match)"), "{rows:#?}");
+        assert!(
+            rows[1].contains("3 files have no match, folded · esc shows them"),
+            "{rows:#?}"
+        );
+        // Moving keys have nothing to move to.
+        press(&mut v, KeyCode::Char('}'));
+        press(&mut v, KeyCode::Char('{'));
+        assert_eq!(v.top.get(), 0);
+    }
+
+    /// Esc clears the filter, and the line on top stays on top.
+    #[test]
+    fn esc_keeps_the_line_on_top() {
+        let mut v = search_view(&[]);
+        search_for(&mut v, "guard");
+        v.top.set(4);
+        assert_eq!(items(&v)[4], Item::Row(7));
+        press(&mut v, KeyCode::Esc);
+        assert!(v.search.is_none());
+        assert_eq!(items(&v)[v.top.get()], Item::Row(7));
+        assert_eq!(v.top.get(), 7);
+    }
+
+    /// Esc while typing a new filter clears it too; on a refined filter
+    /// it puts the last one back, as in the list (NEX-271).
+    #[test]
+    fn esc_while_typing_works_as_in_the_list() {
+        let mut v = search_view(&[]);
+        search_for(&mut v, "guard");
+        press(&mut v, KeyCode::Char('/'));
+        press(&mut v, KeyCode::Backspace);
+        press(&mut v, KeyCode::Esc);
+        assert_eq!(v.search.as_ref().map(FilterLine::text), Some("guard"));
+        assert!(!v.typing());
+        press(&mut v, KeyCode::Esc);
+        assert!(v.search.is_none());
+        press(&mut v, KeyCode::Char('/'));
+        press(&mut v, KeyCode::Char('x'));
+        press(&mut v, KeyCode::Esc);
+        assert!(v.search.is_none());
+    }
+
+    /// NEX-149: an answer names its search; a late one for an older query
+    /// is dropped, and the newest applies.
+    #[test]
+    fn a_late_answer_for_an_old_query_is_dropped() {
+        let mut v = search_view(&[]);
+        press(&mut v, KeyCode::Char('/'));
+        press(&mut v, KeyCode::Char('l'));
+        let (_, old) = asked(&mut v);
+        press(&mut v, KeyCode::Char('o'));
+        let (_, new) = asked(&mut v);
+        assert!(v.wants_search().is_none(), "asked once per query");
+        v.update(&old);
+        assert!(v.found().is_none(), "the old query's answer");
+        let t = crate::theme::Theme::new(IconSet::Unicode, false);
+        assert_eq!(v.search_words(&t), "searching⋯");
+        v.update(&new);
+        assert_eq!(v.search_words(&t), "1 match in 0 of 4 hunks, 1 of 3 files");
+        assert_eq!(
+            items(&v),
+            vec![Item::Row(13), Item::Row(14), Item::NoMatch(2, 0)]
+        );
+    }
+
+    /// A new head brings new rows: the old answer never applies to them,
+    /// a late one for the old rows is dropped, and the search runs again
+    /// on the new rows.
+    #[test]
+    fn a_new_head_searches_again() {
+        let mut v = search_view(&[]);
+        search_for(&mut v, "guard");
+        press(&mut v, KeyCode::Char('/'));
+        press(&mut v, KeyCode::Char('s'));
+        let (_, late) = asked(&mut v);
+        // The new head moves the guard into the first hunk.
+        let mut next = search_diff("c");
+        next.files[0].patch =
+            Some("@@ -1,2 +1,2 @@ fn one\n x\n-y\n+guard\n@@ -10,1 +10,1 @@ fn two\n-a\n+b".into());
+        v.set_diff(rows(next), true);
+        v.update(&late);
+        assert!(v.found().is_none(), "no answer for these rows yet");
+        press(&mut v, KeyCode::Backspace);
+        press(&mut v, KeyCode::Enter);
+        let (_, answer) = asked(&mut v);
+        v.update(&answer);
+        assert_eq!(
+            items(&v),
+            vec![
+                Item::Row(0),
+                Item::Row(1),
+                Item::Row(2),
+                Item::Row(3),
+                Item::Row(4),
+                Item::Row(5),
+                Item::NoMatch(2, 0)
+            ]
+        );
+    }
+
+    /// A hunk the filter folds is not seen: only its head is on screen.
+    /// The hunk with the match is.
+    #[test]
+    fn folded_hunks_are_not_seen() {
+        let mut v = search_view(&[]);
+        v.seen_read = true;
+        search_for(&mut v, "guard");
+        v.top.set(0);
+        let _ = frame_at(&v, 100, 20, 0, IconSet::Unicode);
+        let _ = frame_at(&v, 100, 20, SEEN_AFTER_MS, IconSet::Unicode);
+        let seen = v.seen.borrow();
+        assert!(
+            seen.contains(&v.hunk_ids[1].hash),
+            "the hunk with the match"
+        );
+        assert!(!seen.contains(&v.hunk_ids[0].hash), "the folded hunk");
+    }
+
+    /// Matches in code are underlined, in the warn tone with colour; never
+    /// reverse video, which marks changed words.
+    #[test]
+    fn matches_are_marked_in_code() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        use ratatui::style::Color;
+        let mut v = search_view(&[]);
+        search_for(&mut v, "guard");
+        for colour in [false, true] {
+            let theme = crate::theme::Theme::new(IconSet::Unicode, colour);
+            let mut term = Terminal::new(TestBackend::new(100, 12)).unwrap();
+            let links = crate::components::Links::default();
+            let selection = Cell::new(None);
+            let ctx = Ctx {
+                theme: &theme,
+                now_ms: 0,
+                account: None,
+                narrow: false,
+                links: &links,
+                selection: &selection,
+            };
+            term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
+            let buf = term.backend().buffer().clone();
+            let row: String = (0..100).map(|x| buf[(x, 5)].symbol().to_owned()).collect();
+            let byte = row.find("drop(guard)").expect("the line");
+            let at = row[..byte].chars().count() as u16 + 5;
+            let cell = &buf[(at, 5)];
+            assert_eq!(cell.symbol(), "g");
+            assert!(cell.modifier.contains(Modifier::UNDERLINED), "{colour}");
+            assert!(!cell.modifier.contains(Modifier::REVERSED), "{colour}");
+            if colour {
+                assert_eq!(cell.fg, Color::Yellow);
+            }
+            let before = &buf[(at - 1, 5)];
+            assert!(!before.modifier.contains(Modifier::UNDERLINED));
+        }
+    }
+
+    /// Review of #395: `u` looks only at files on screen. `/` folds `b.rs`,
+    /// the next unviewed file: `u` goes on to `lock.rs`. With only folded
+    /// ones left it says so, and with none it says that.
+    #[test]
+    fn u_skips_the_files_slash_folds() {
+        let mut v = search_view(&[]);
+        search_for(&mut v, "l");
+        let marks = |a, b, c| vec![Some(a), Some(b), Some(c)];
+        let (done, todo) = (Viewed::Viewed, Viewed::Unviewed);
+        v.file_viewed = marks(done, todo, todo);
+        v.top.set(0);
+        v.next_unviewed();
+        assert_eq!(v.file_at(v.top.get()), Some(2));
+        assert_eq!(said(&v), None);
+        v.file_viewed = marks(done, todo, done);
+        v.next_unviewed();
+        assert_eq!(
+            said(&v),
+            Some("unviewed files have no match · esc shows them")
+        );
+        v.file_viewed = marks(done, done, done);
+        v.next_unviewed();
+        assert_eq!(said(&v), Some("no unviewed file"));
+    }
+
+    /// Review of #395: a folded head shows no lines around it, so `e` and
+    /// Enter have nothing to open there and read no file. A head with a
+    /// match still offers its gap.
+    #[test]
+    fn a_folded_head_offers_no_hidden_lines() {
+        let mut v = search_view(&[]);
+        search_for(&mut v, "z");
+        assert!(items(&v).contains(&Item::Row(5)));
+        assert_eq!(v.gap_at(Item::Row(5)), None);
+        assert_eq!(v.shown().gaps, 0);
+        assert!(!v.available(MORE));
+        assert!(v.enter().is_none(), "no file read");
+        assert_eq!(v.reading, None);
+        press(&mut v, KeyCode::Esc);
+        search_for(&mut v, "guard");
+        assert!(v.gap_at(Item::Row(5)).is_some());
+        assert_eq!(v.shown().gaps, 1);
+    }
+
+    /// Review of #395: the same head again (the stored copy, then the
+    /// fetched one; `r`) has the same rows: the answer holds for them, so
+    /// no frame shows the diff unfiltered and nothing moves.
+    #[test]
+    fn the_same_head_again_keeps_the_filter() {
+        let mut v = search_view(&[]);
+        search_for(&mut v, "guard");
+        v.top.set(4);
+        let before = items(&v);
+        v.set_diff(rows(search_diff("a")), true);
+        assert!(v.found().is_some(), "no unfiltered frame");
+        assert_eq!(items(&v), before);
+        assert_eq!(v.top.get(), 4);
+        let frame = frame_at(&v, 100, 12, 0, IconSet::Unicode);
+        assert!(frame[0].contains("3 matches in 1 of 4 hunks"), "{frame:#?}");
+        // A head on top, which no line number finds, stays too.
+        v.top.set(1);
+        v.set_diff(rows(search_diff("a")), true);
+        assert_eq!(v.top.get(), 1);
+        // Other rows under the same head are not the same rows.
+        let mut more = search_diff("a");
+        more.files.push(file("d.rs", "@@ -1 +1 @@\n-a\n+b"));
+        v.set_diff(rows(more), true);
+        assert!(v.found().is_none());
+    }
+
+    /// Review of #395: Esc with a folded head on top whose gap is open:
+    /// the gap's first line goes on top, and no other place.
+    #[test]
+    fn esc_on_a_folded_head_goes_to_its_first_line() {
+        let mut v = DiffView::new(pr(), &[]);
+        let mut d = search_diff("a");
+        d.files = vec![file(
+            "a.rs",
+            "@@ -1,2 +1,2 @@ fn one\n x\n-y\n+z\n@@ -10,1 +10,1 @@ fn two\n-p\n+q\n@@ -20,1 +20,1 @@ fn three\n-r\n+guard",
+        )];
+        v.set_diff(rows(d), true);
+        press(&mut v, KeyCode::Char('E'));
+        let text: Vec<String> = (1..=20)
+            .map(|n| match n {
+                1 => "x".to_owned(),
+                2 => "z".to_owned(),
+                10 => "q".to_owned(),
+                20 => "guard".to_owned(),
+                n => format!("line {n}"),
+            })
+            .collect();
+        v.update(&text_of("a.rs", &text.join("\n")));
+        search_for(&mut v, "guard");
+        // Above it, the first hunk folds: its place here is not its place
+        // in the whole diff.
+        assert_eq!(items(&v)[2], Item::Row(5));
+        v.top.set(2);
+        let _ = v.shown();
+        press(&mut v, KeyCode::Esc);
+        let all = items(&v);
+        assert!(
+            matches!(all[v.top.get()], Item::Ctx(_, 3, 0)),
+            "{:?}",
+            all[v.top.get()]
+        );
+    }
+
+    /// Review of #395: Esc with the row of folded files on top goes to
+    /// the end, where those files were.
+    #[test]
+    fn esc_on_the_folded_row_goes_to_the_end() {
+        let mut v = search_view(&[]);
+        search_for(&mut v, "guard");
+        v.top.set(items(&v).len() - 1);
+        let _ = v.shown();
+        press(&mut v, KeyCode::Esc);
+        let all = items(&v);
+        assert_eq!(v.top.get(), all.len() - 1);
+        assert_eq!(all[v.top.get()], Item::Row(16));
+    }
+
+    /// Review of #395: a file with no lines is not a file with no match.
+    /// The last row counts it apart.
+    #[test]
+    fn a_file_with_no_lines_is_counted_apart() {
+        let mut big = file("big.json", "");
+        big.patch = None;
+        let mut d = search_diff("a");
+        d.files.push(big);
+        d.files_total = 4;
+        let mut v = DiffView::new(pr(), &[]);
+        v.set_diff(rows(d), true);
+        search_for(&mut v, "guard");
+        assert_eq!(items(&v).last(), Some(&Item::NoMatch(2, 1)));
+        v.top.set(0);
+        let frame = frame_at(&v, 100, 12, 0, IconSet::Unicode);
+        assert!(
+            frame.iter().any(|l| l
+                .contains("2 files have no match, 1 no lines to search, folded · esc shows them")),
+            "{frame:#?}"
+        );
+        press(&mut v, KeyCode::Esc);
+        search_for(&mut v, "nowhere");
+        assert_eq!(items(&v), vec![Item::NoMatch(3, 1)]);
+    }
+
+    /// Review of #395: no thread is ever hidden. A thread on a folded hunk
+    /// shows under its head; a file without a match keeps its header for
+    /// its thread. `n` reaches them, and the head does not stick.
+    #[test]
+    fn threads_stay_while_slash_filters() {
+        let on = |id, path, line| thread_on(id, path, Some(line), false, &["Why?"]);
+        let mut v = search_view(&[
+            on("T1", "a.rs", 2),
+            on("T2", "b.rs", 5),
+            on("T3", "b.rs", 5),
+            on("T4", "b.rs", 5),
+        ]);
+        search_for(&mut v, "guard");
+        use Item::Row;
+        assert_eq!(
+            items(&v),
+            vec![
+                Row(0),
+                Row(1),
+                Item::Thread(0),
+                Row(5),
+                Row(6),
+                Row(7),
+                Row(8),
+                Row(9),
+                Row(10),
+                Item::Thread(1),
+                Item::Thread(2),
+                Item::Thread(3),
+                Item::NoMatch(1, 0)
+            ]
+        );
+        v.top.set(0);
+        v.chosen = None;
+        press(&mut v, KeyCode::Char('n'));
+        assert_eq!(v.chosen.as_deref(), Some("T2"), "{:?}", said(&v));
+        // The head of a folded hunk is only its head: it does not stick.
+        v.top.set(8);
+        assert!(v.sticky_hunk(&v.shown()).is_none());
+        // The file with a thread shows, though it has no match.
+        assert_eq!(v.file_place(1), Some(7));
+        // With every hunk folded, `]` has nothing to go to.
+        assert!(v.available(HUNK));
+        press(&mut v, KeyCode::Esc);
+        search_for(&mut v, "nowhere");
+        assert!(items(&v).contains(&Item::Thread(1)));
+        assert!(!v.available(HUNK));
+    }
+
+    /// Review of #395: the comments are copied for the search only while
+    /// `/` is on: a thread update copies no text.
+    #[test]
+    fn thread_text_is_copied_only_while_slash_is_on() {
+        let th = thread_on("T1", "a.rs", Some(2), false, &["Why?"]);
+        let mut v = search_view(std::slice::from_ref(&th));
+        assert!(v.search_threads.is_none());
+        search_for(&mut v, "why");
+        assert!(v.search_threads.is_some());
+        press(&mut v, KeyCode::Esc);
+        assert!(v.search_threads.is_none());
+        let d = v.diff.clone().unwrap();
+        v.mark_rows(&d);
+        assert!(v.search_threads.is_none());
+    }
+
+    /// The cells of `v` drawn with colour off.
+    fn cells(v: &DiffView, w: u16, h: u16) -> ratatui::buffer::Buffer {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        let theme = crate::theme::Theme::new(IconSet::Unicode, false);
+        let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+        let links = crate::components::Links::default();
+        let selection = Cell::new(None);
+        let ctx = Ctx {
+            theme: &theme,
+            now_ms: 0,
+            account: None,
+            narrow: false,
+            links: &links,
+            selection: &selection,
+        };
+        term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
+        term.backend().buffer().clone()
+    }
+
+    /// Whether every cell of `text` on screen is underlined.
+    fn underlined(b: &ratatui::buffer::Buffer, text: &str) -> bool {
+        (0..b.area.height).any(|y| {
+            let row: String = (0..b.area.width)
+                .map(|x| b[(x, y)].symbol().to_owned())
+                .collect();
+            row.find(text).is_some_and(|byte| {
+                let x = row[..byte].chars().count() as u16;
+                (x..x + text.chars().count() as u16)
+                    .all(|x| b[(x, y)].modifier.contains(Modifier::UNDERLINED))
+            })
+        })
+    }
+
+    /// Review of #395: thread text is underlined by the rule that counts
+    /// it, where lower case is not ASCII too.
+    #[test]
+    fn thread_marks_follow_the_search() {
+        let mut v = search_view(&[thread_on(
+            "T1",
+            "lock.rs",
+            Some(1),
+            false,
+            &["Kein ÄRGER hier."],
+        )]);
+        search_for(&mut v, "ärger");
+        assert!(underlined(&cells(&v, 100, 16), "ÄRGER"));
+    }
+
+    /// Review of #395: a hunk's section is searched and marked, in the
+    /// head it shows in.
+    #[test]
+    fn a_section_matches_and_is_marked() {
+        let mut v = search_view(&[]);
+        search_for(&mut v, "fn one");
+        assert_eq!(
+            items(&v)[..5],
+            [
+                Item::Row(0),
+                Item::Row(1),
+                Item::Row(2),
+                Item::Row(3),
+                Item::Row(4)
+            ]
+        );
+        v.top.set(0);
+        assert!(underlined(&cells(&v, 100, 16), "fn one"));
     }
 }

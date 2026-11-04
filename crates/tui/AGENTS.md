@@ -385,6 +385,22 @@ actionable.
   (`Harness::dwelt` in `render.rs`, or `now_ms` in `Ctx`). The current hunk's head
   sticks over the second row: a test that reads that row, or puts a
   line there (`n`, a goal), checks the sticky head first.
+- The diff's `/` (NEX-296) is a `FilterLine<DiffText>`: `Fields::LITERAL`
+  makes the line one literal text (code holds `::`, `@`, `-`, `|`). The
+  search runs in the session's worker (`Command::DiffSearch`, sent from
+  `Component::wants_search` after a frame); an answer applies only to
+  the `Arc<DiffRows>` it searched (`Arc::ptr_eq`), so a new head shows
+  unfiltered until its own answer comes; the same head with the same
+  rows keeps it (`set_diff` points it at the new rows). While it filters,
+  files it folds keep a place in `Shown::files` (the next file shown's,
+  or the `NoMatch` row's): find a file with `partition_point`, and use
+  `file_place`, which is `None` for them. A file with a thread is never
+  folded. Comment text is copied for the search only while `/` is on
+  (`wants_search`). A test answers a search with `answer_search` in
+  `render.rs` (it calls `App::ask_prefetch`). `top` follows its row only
+  when `shown()` rebuilds: read `items` before `top` in a test. A probe
+  of a place needs rows that move: with nothing folded above, the old
+  number is often the right one, and the test proves nothing.
 - `Component::facts` (the large header's context block, NEX-291) is
   drawn before the view's `render`: a `Cell` that `render` sets (the
   diff's width and split layout, a page size) still holds the last

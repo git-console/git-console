@@ -7,6 +7,13 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `/` in the diff filters to the hunks with a match, as `/` filters the
+  list (NEX-296). It searches code, hunk sections, file paths and thread
+  text, with the list's smart case. Hunks without a match fold to their
+  heads, and files without one fold to one row, which counts files with
+  no lines to search apart. Threads stay. The header counts the matches,
+  and they are underlined. Esc shows every file again, with the same
+  line on top.
 - `d` and `C` open the diff and the checks of the chosen row's PR in
   `:next`, landed, activity, search, overlap and the path view, as in
   the list (NEX-289). `:ci` gets `d`; its `C` stays as it was. Esc comes

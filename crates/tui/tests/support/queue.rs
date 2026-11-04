@@ -5,7 +5,7 @@ use std::io;
 
 use ngt_core::cache::{PrDetailsView, PrSummary, SectionView, SyncStatus};
 use ngt_core::config::IconSet;
-use ngt_core::session::{LIST_LIMIT, Update};
+use ngt_core::session::{Command, LIST_LIMIT, Update};
 use ngt_proto::{CiState, Host, PrId, PrRef, PrState, ReviewDecision};
 use ngt_tui::app::App;
 use ngt_tui::terminal::draw_synced;
@@ -130,6 +130,19 @@ pub fn review_queue(prs: Vec<PrSummary>) -> Update {
 pub fn app_with_full_list() -> (App, Sink) {
     // Moving and jumping send no commands; the receiver is not needed.
     let (tx, _) = mpsc::channel(8);
+    full_list(tx)
+}
+
+/// `app_with_full_list`, and the commands it sends: a test answers them
+/// as the session would (the diff's search, NEX-296).
+#[allow(dead_code)]
+pub fn app_with_full_list_and_commands() -> (App, Sink, mpsc::Receiver<Command>) {
+    let (tx, rx) = mpsc::channel(64);
+    let (app, term) = full_list(tx);
+    (app, term, rx)
+}
+
+fn full_list(tx: mpsc::Sender<Command>) -> (App, Sink) {
     // 24-bit colour on a known background: the diff draws its tints
     // (NEX-61), the costlier look.
     let mut app = App::new(

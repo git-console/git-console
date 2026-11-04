@@ -11012,6 +11012,48 @@ async fn a_search_answers_with_its_query_number() {
     assert_eq!((seq, found.total), (6, 0));
 }
 
+/// NEX-296: the diff's `/` runs in the session's worker and echoes its
+/// number. Two sent at once: the newer replaces the older, whose answer
+/// never comes.
+#[tokio::test(start_paused = true)]
+async fn a_diff_search_answers_the_newest_query() {
+    fresh_clock();
+    let (mut run, _state, _dir) = open_session("diff-search").await;
+    let rows = std::sync::Arc::new(crate::diff::rows::DiffRows::new(crate::diff::PrDiff {
+        head_oid: "a".repeat(40),
+        base_oid: "b".repeat(40),
+        base_ref: None,
+        files: vec![crate::diff::FileDiff {
+            path: "src/lock.rs".into(),
+            previous_path: None,
+            status: crate::diff::FileStatus::Modified,
+            additions: 1,
+            deletions: 0,
+            patch: Some("@@ -1,0 +1,1 @@\n+let guard = lock();".into()),
+            blob_oid: None,
+        }],
+        files_total: 1,
+        fetched_at_ms: 0,
+        blob_oids_known: true,
+    }));
+    let search = |seq, query: &str| Command::DiffSearch {
+        seq,
+        rows: std::sync::Arc::clone(&rows),
+        threads: std::sync::Arc::default(),
+        query: query.into(),
+    };
+    run.send(search(1, "guard")).await;
+    run.send(search(2, "lock")).await;
+    let Update::DiffSearched { seq, found } = run
+        .until(|u| matches!(u, Update::DiffSearched { .. }))
+        .await
+    else {
+        unreachable!()
+    };
+    assert_eq!(seq, 2);
+    assert_eq!(found.expect("searched").matches, 2, "lock() and lock.rs");
+}
+
 /// NEX-64: `:next` with stale searches sends the queue as stored, then
 /// syncs the three built-in searches in the background and sends it again.
 #[tokio::test(start_paused = true)]

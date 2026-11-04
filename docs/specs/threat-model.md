@@ -188,6 +188,11 @@ Controls:
   that `text::clean` leaves as it is, so no control, bidi or invisible
   character reaches the input through it; the popup and the ghost text
   are cleaned when drawn. Test `a_token_completes_its_values`.
+- The diff's `/` (NEX-296) compares the user's query with code, hunk
+  sections, paths and thread text in the session's worker (`diff::find`). Host text is
+  only read there: it is cleaned (`text::clean`) as the diff shows it,
+  never run, and offers no value to the input. The query is literal: no
+  pattern syntax reaches a regex engine.
 - `:xray pr` (NEX-33): the x-ray cleans commit headlines, author names
   and logins, paths and each thread's first words when it draws them
   (`crates/tui/src/components/xray.rs`); `ngt xray pr` cleans them in

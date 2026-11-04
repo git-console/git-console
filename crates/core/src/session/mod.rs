@@ -419,6 +419,12 @@ pub enum Update {
         seq: u64,
         message: String,
     },
+    /// Where the diff's `/` query matched (NEX-296), for the search sent
+    /// as `seq`; the error when the search failed.
+    DiffSearched {
+        seq: u64,
+        found: std::result::Result<std::sync::Arc<crate::diff::find::Found>, String>,
+    },
     /// `:next` (NEX-64): the queue, snoozed PRs apart. `syncing` while its
     /// searches sync; `problem` says why the last sync stopped.
     Next {
@@ -595,6 +601,7 @@ impl Update {
             Self::JobLog { .. } => "JobLog",
             Self::Searched { .. } => "Searched",
             Self::SearchFailed { .. } => "SearchFailed",
+            Self::DiffSearched { .. } => "DiffSearched",
             Self::Next { .. } => "Next",
             Self::NextFailed { .. } => "NextFailed",
             Self::JobLogFailed { .. } => "JobLogFailed",
@@ -825,6 +832,16 @@ pub enum Command {
     /// Answered with `Searched` or `SearchFailed` carrying `seq`; a newer
     /// search replaces one still running, so the newest query wins.
     Search { seq: u64, query: String },
+    /// The diff's `/` (NEX-296): where `query` matches in `rows` and in
+    /// its `threads`, found on a blocking thread. Answered with
+    /// `DiffSearched` carrying `seq`; a newer search replaces one still
+    /// running.
+    DiffSearch {
+        seq: u64,
+        rows: std::sync::Arc<crate::diff::rows::DiffRows>,
+        threads: std::sync::Arc<Vec<crate::diff::find::Thread>>,
+        query: String,
+    },
     /// Colour these files of the PR's stored diff (NEX-72): read their
     /// text (stored, else from the host), then colour it in a worker.
     /// Answered with `Colours` or `ColoursFailed`. `paths` are on screen:
@@ -1770,6 +1787,8 @@ enum Done<P> {
     Context(PrId, String, Result<(String, crate::diff::FileText)>),
     /// A search, and the cache of the account it read.
     Searched(u64, PathBuf, Result<crate::search::Found>),
+    /// The diff's `/` (NEX-296), for the search sent as its number.
+    DiffSearched(u64, std::result::Result<crate::diff::find::Found, String>),
     /// A cached preview and the account/scopes it was read with.
     Previewed(PrId, Cache, Result<Option<Box<PrView>>>),
     /// `:next`'s sync, and the cache of the account it wrote.
@@ -5862,6 +5881,7 @@ pub async fn run<P, C, F>(
     let mut context_pending: Option<Pending<'_, P>> = None;
     let mut preview_pending: Option<Pending<'_, P>> = None;
     let mut search_pending: Option<Pending<'_, P>> = None;
+    let mut diff_search_pending: Option<Pending<'_, P>> = None;
     // One `:next` sync at a time (NEX-64).
     let mut next_pending: Option<Pending<'_, P>> = None;
     // Colour (NEX-72): one job for files on screen at a time, the newest
@@ -6273,6 +6293,24 @@ pub async fn run<P, C, F>(
                     s.send_next(next_pending.is_some(), false).await;
                     true
                 }
+                Some(Command::DiffSearch {
+                    seq,
+                    rows,
+                    threads,
+                    query,
+                }) => {
+                    // A newer search replaces one still running: its
+                    // answer is never sent.
+                    diff_search_pending = Some(Box::pin(async move {
+                        let found = tokio::task::spawn_blocking(move || {
+                            crate::diff::find::search(&rows, &threads, &query)
+                        })
+                        .await
+                        .map_err(|e| format!("the search stopped: {e}"));
+                        Done::DiffSearched(seq, found)
+                    }));
+                    true
+                }
                 Some(Command::Search { seq, query }) => match s.shown.clone() {
                     Some((cache, _)) => {
                         // `since:` counts back from the session's clock.
@@ -6531,6 +6569,7 @@ pub async fn run<P, C, F>(
                     | Done::Context(..)
                     | Done::Previewed(..)
                     | Done::Searched(..)
+                    | Done::DiffSearched(..)
                     | Done::NextSynced(..)
                     | Done::RerunPrepared(..)
                     | Done::Rerun(..)
@@ -6595,6 +6634,22 @@ pub async fn run<P, C, F>(
                         alive
                     }
                     _ => unreachable!("only :next syncs run here"),
+                }
+            },
+            done = async { diff_search_pending.as_mut().expect("guarded").await }, if diff_search_pending.is_some() => {
+                diff_search_pending = None;
+                match done {
+                    Done::DiffSearched(seq, found) => {
+                        if let Err(e) = &found {
+                            tracing::warn!("diff search failed: {e}");
+                        }
+                        s.send(Update::DiffSearched {
+                            seq,
+                            found: found.map(std::sync::Arc::new),
+                        })
+                        .await
+                    }
+                    _ => unreachable!("only diff searches run here"),
                 }
             },
             next = async { due_pending.as_mut().expect("guarded").await }, if due_pending.is_some() => {

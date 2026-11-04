@@ -648,6 +648,192 @@ fn a_keystroke_in_a_large_diff_repaints_within_budget() {
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
 
+/// NEX-296: `/` in a diff of 80,000 lines, 1 in 50 holding the match and
+/// 1 in 20 not ASCII. Each key while typing and the answer's arrival fit
+/// a frame: the search runs in the session's worker, timed apart here.
+/// Then keys on the filtered diff, and Esc back to every file.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_search_in_a_diff_of_80000_lines_repaints_within_budget() {
+    let _serial = serial();
+    use ngt_core::diff::rows::DiffRows;
+    use ngt_core::diff::{FileDiff, FileStatus, PrDiff};
+    use ngt_core::session::{Command, Update};
+    let (mut app, mut term, mut rx) = queue::app_with_full_list_and_commands();
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    app.handle_key(KeyEvent::from(KeyCode::Char('d')));
+    // 80 files of 10 hunks of 100 lines: context, removed and added in
+    // turn, of varied length.
+    let line = |f: usize, h: usize, i: usize| {
+        let n = (f * 10 + h) * 100 + i;
+        let code = if n % 50 == 7 {
+            format!("let guard_{n} = self.lock.lock(); // Guard it")
+        } else if n % 20 == 3 {
+            format!("let größe_{n} = maß({n}); // ✓ {}", "ü".repeat(n % 9))
+        } else {
+            format!(
+                "let value_{n} = compute(input, {n});{}",
+                " // note".repeat(n % 7)
+            )
+        };
+        let sign = [' ', '-', '+'][i % 3];
+        format!("{sign}    {code}")
+    };
+    let files: Vec<FileDiff> = (0..80)
+        .map(|f| {
+            let hunks: String = (0..10)
+                .map(|h| {
+                    let lines: Vec<String> = (0..100).map(|i| line(f, h, i)).collect();
+                    let old = lines.iter().filter(|l| !l.starts_with('+')).count();
+                    let new = lines.iter().filter(|l| !l.starts_with('-')).count();
+                    let at = h * 200 + 1;
+                    format!(
+                        "@@ -{at},{old} +{at},{new} @@ fn part_{h}\n{}\n",
+                        lines.join("\n")
+                    )
+                })
+                .collect();
+            FileDiff {
+                path: format!("src/module_{f}/file.rs"),
+                previous_path: None,
+                status: FileStatus::Modified,
+                additions: 330,
+                deletions: 330,
+                patch: Some(hunks.trim_end().to_owned()),
+                blob_oid: None,
+            }
+        })
+        .collect();
+    let rows = std::sync::Arc::new(DiffRows::new(PrDiff {
+        head_oid: "a".repeat(40),
+        base_oid: "b".repeat(40),
+        base_ref: None,
+        files_total: files.len() as u64,
+        files,
+        fetched_at_ms: 0,
+        blob_oids_known: true,
+    }));
+    let lines = rows
+        .rows
+        .iter()
+        .filter(|r| matches!(r, ngt_core::diff::rows::Row::Line(_)))
+        .count();
+    assert_eq!(lines, 80_000);
+    app.update(&Update::Diff {
+        id: queue::pr(0).id,
+        diff: rows,
+        current: true,
+    });
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    while rx.try_recv().is_ok() {}
+    let mut times = Vec::new();
+    // A key, its frame and what the loop sends after it, as the main
+    // loop runs them.
+    fn step(
+        app: &mut ngt_tui::app::App,
+        term: &mut queue::Sink,
+        times: &mut Vec<Duration>,
+        key: KeyEvent,
+    ) {
+        let start = Instant::now();
+        app.handle_key(key);
+        draw_synced(term, |f| app.render_linked(f)).unwrap();
+        app.ask_prefetch();
+        times.push(start.elapsed());
+    }
+    let mut worker = Vec::new();
+    for round in 0..10 {
+        step(
+            &mut app,
+            &mut term,
+            &mut times,
+            KeyEvent::from(KeyCode::Char('/')),
+        );
+        for c in "guard".chars() {
+            step(
+                &mut app,
+                &mut term,
+                &mut times,
+                KeyEvent::from(KeyCode::Char(c)),
+            );
+        }
+        step(
+            &mut app,
+            &mut term,
+            &mut times,
+            KeyEvent::from(KeyCode::Enter),
+        );
+        // The newest search, answered as the session answers it.
+        let asked = std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|c| match c {
+                Command::DiffSearch {
+                    seq,
+                    rows,
+                    threads,
+                    query,
+                } => Some((seq, rows, threads, query)),
+                _ => None,
+            })
+            .last()
+            .expect("the diff asks for a search");
+        let (seq, rows, threads, query) = asked;
+        assert_eq!(query, "guard");
+        let start = Instant::now();
+        let found = ngt_core::diff::find::search(&rows, &threads, &query);
+        worker.push(start.elapsed());
+        if round == 0 {
+            assert_eq!(found.matches, 1_600 + 1_600, "guard and Guard on each line");
+        }
+        let update = Update::DiffSearched {
+            seq,
+            found: Ok(std::sync::Arc::new(found)),
+        };
+        let start = Instant::now();
+        app.update(&update);
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        times.push(start.elapsed());
+        if round == 0 {
+            let mut check =
+                ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+            check.draw(|f| app.render(f)).unwrap();
+            let screen = check.backend().to_string();
+            assert!(
+                screen.contains("3200 matches in 800 of 800 hunks, 80 of 80 files"),
+                "{screen}"
+            );
+        }
+        for i in 0..30 {
+            let keys = [
+                KeyCode::Char('j'),
+                KeyCode::Char(']'),
+                KeyCode::PageDown,
+                KeyCode::Char('}'),
+                KeyCode::Char('G'),
+                KeyCode::Char('g'),
+            ];
+            step(
+                &mut app,
+                &mut term,
+                &mut times,
+                KeyEvent::from(keys[i % keys.len()]),
+            );
+        }
+        step(
+            &mut app,
+            &mut term,
+            &mut times,
+            KeyEvent::from(KeyCode::Esc),
+        );
+    }
+    worker.sort();
+    eprintln!(
+        "search of 80,000 lines in the worker: median {:?}, max {:?}",
+        worker[worker.len() / 2],
+        worker[worker.len() - 1]
+    );
+    within_budget("diff search key to frame", times);
+}
+
 /// The diff of `queue::app_with_every_thread`'s PR: thread t on line
 /// 10 + t of its own file.
 fn every_thread_diff() -> std::sync::Arc<ngt_core::diff::rows::DiffRows> {

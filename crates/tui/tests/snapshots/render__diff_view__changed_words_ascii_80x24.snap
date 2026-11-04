@@ -25,4 +25,4 @@ expression: "marked(&open_with(IconSet::Ascii, false, changed_in_place()), 80, 2
                                                                                 
                                                                                 
                                                                                 
- j/k scroll · : command · ]/[ hunks · A activity · esc back · ? all keys
+ j/k scroll · : command · ]/[ hunks · / filter · esc back · ? all keys

@@ -715,6 +715,49 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   the view comes back. `C` again or Esc
   goes back to the whole PR at the same file; a PR diff that came
   meanwhile shows then.
+- `/` in the diff (NEX-296, founder 2026-11-03: D2 a, diff v3 mockup)
+  works as the list's `/`: the same input, keys and Esc. It searches
+  the text the diff shows: each line's code, each hunk head's section,
+  the file paths (both of a rename) and the review threads (authors and
+  comments; a comment GitHub hid is not searched). The line is one
+  literal text with the
+  list's smart case, so `std::sync` and `@x` find code. The search runs
+  in the session's worker (80,000 lines take about 4 ms there): each key
+  draws at once, and the answer comes as an update. An answer for an
+  older query or other rows is dropped. The same head again (the stored
+  copy, then the fetched one, or `r`) has the same rows: the answer
+  stays and nothing moves. A push shows every hunk until its answer
+  comes, with `searching⋯`. While you type, the header line
+  is the input, with `searching⋯` or what was found at its right.
+  Applied, the header shows the query as a chip and `3 matches in 1 of
+  5 hunks, 1 of 5 files` in warn, in place of the file counts (without
+  colour: `/guard (3 matches …)`); `no match` when none. A hunk with a
+  match shows whole. A hunk without one folds to its head, which ends
+  `· no match, folded`; its lines and the lines around it are not
+  shown, `e` and Enter do not offer them, and its head does not stick.
+  No thread is ever hidden: the threads on its lines show under the
+  head, and a file without a match keeps its header and folded heads
+  while it has a thread. Other files without a match fold into one last
+  row: `─ 2 files have no match, 2 no lines to search, folded · esc shows
+  them`. A file with no lines (binary, too large) counts apart: only
+  its path was searched, so that it has no match is not known. It stays
+  in `of 5 files`, which counts the whole diff. A file's header adds `·
+  3 matches`. A thread whose text matches unfolds; Esc folds it again.
+  Matches are underlined in the warn tone (without colour, underlined
+  only), never in reverse video, which marks changed words. Paths and
+  thread text take the marks by the rule that counts them. Two matches
+  count but show no underline: one that a thread's wrap cuts in two
+  rows, and one in the part of a path or of a folded thread's first
+  words that the row cuts. A new query puts the first match on top, its hunk's head on the
+  second row as `]` puts it; the same query on new rows (a push, `C`)
+  keeps the line on top when it still shows. `]` `[` go to hunks with a
+  match and `}` `{` to files shown; `f` on a folded file says so, and
+  `u` goes to the next unviewed file shown, or says that the others
+  have no match. `n` `N` stay on threads and reach every thread. Esc
+  clears the filter, and the line on top stays on top: a folded head
+  whose lines above are open gives way to the first of them, and the
+  last row to the end of the diff. A folded hunk is not seen, and `U` says when only folded
+  ones are left. Lines shown around hunks (`e`, `E`) are not searched.
 - The activity heatmap (NEX-263, part 2, founder 2026-11-01): above the
   events when the view has 24 body rows or more (a terminal of about 40
   rows, also under the large header); below that every row stays for

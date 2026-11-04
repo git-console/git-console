@@ -74,6 +74,10 @@ pub trait Fields {
     const FIELDS: &'static [Field];
     /// The field `@login` stands for.
     const AT: &'static str;
+    /// The whole line is one literal text (the diff's `/`, NEX-296): code
+    /// holds `std::sync`, `@x`, `-1` and `a|b`, which are no terms there.
+    /// Smart case still applies.
+    const LITERAL: bool = false;
     /// A plain term: whether a text the row shows holds it.
     fn plain(&self, n: &Needle) -> bool;
     /// A text field (one of `FIELDS`).
@@ -278,7 +282,7 @@ fn needles(value: &str) -> Vec<Needle> {
         .split('|')
         .filter(|v| !v.is_empty())
         .map(|v| {
-            let case_sensitive = v.chars().any(char::is_uppercase);
+            let case_sensitive = case_matters(v);
             Needle {
                 text: if case_sensitive {
                     v.to_owned()
@@ -289,6 +293,12 @@ fn needles(value: &str) -> Vec<Needle> {
             }
         })
         .collect()
+}
+
+/// Smart case: a text with an upper-case letter matches case; otherwise
+/// case is ignored. The diff's `/` (NEX-296) takes the same rule.
+pub fn case_matters(text: &str) -> bool {
+    text.chars().any(char::is_uppercase)
 }
 
 /// `value` has a choice that is not empty (`a|` has one, `|` none).
@@ -308,6 +318,15 @@ pub struct Word {
 
 /// The words of `line` and which of them name a field of `R`.
 pub fn shown_words<R: Fields + ?Sized>(line: &str) -> Vec<Word> {
+    if R::LITERAL {
+        return (!line.trim().is_empty())
+            .then(|| Word {
+                text: line.to_owned(),
+                field: false,
+            })
+            .into_iter()
+            .collect();
+    }
     words(line)
         .into_iter()
         .map(|w| {
@@ -328,6 +347,26 @@ impl<R: Fields + ?Sized> Query<R> {
     /// Parse a filter line. The error is one short line for the input.
     pub fn parse(line: &str) -> Result<Self, String> {
         let mut terms = Vec::new();
+        if R::LITERAL {
+            if !line.trim().is_empty() {
+                let case_sensitive = case_matters(line);
+                terms.push(Term {
+                    test: Test::Plain(vec![Needle {
+                        text: if case_sensitive {
+                            line.to_owned()
+                        } else {
+                            line.to_lowercase()
+                        },
+                        case_sensitive,
+                    }]),
+                    negate: false,
+                });
+            }
+            return Ok(Self {
+                terms,
+                rows: PhantomData,
+            });
+        }
         for word in words(line) {
             let (negate, word) = match word.strip_prefix('-') {
                 Some(rest) if !rest.is_empty() => (true, rest),
@@ -1192,6 +1231,9 @@ pub fn toggle_word(line: &str, word: &str) -> String {
 /// as one literal value, is not offered.
 pub fn complete<R: Fields + ?Sized>(line: &str, values: &crate::complete::Values) -> Completion {
     let none = Completion::default();
+    if R::LITERAL {
+        return none;
+    }
     // The last word starts after the last space outside quotes; an open
     // quote runs to the end.
     let mut start = None;
@@ -1291,6 +1333,52 @@ pub fn complete<R: Fields + ?Sized>(line: &str, values: &crate::complete::Values
 mod tests {
     use super::*;
     use crate::cache::{Label, PrDetailsView};
+
+    /// A line of code, searched as the diff's `/` searches (NEX-296).
+    struct Code(&'static str);
+
+    impl Fields for Code {
+        const FIELDS: &'static [Field] = &[];
+        const AT: &'static str = "author";
+        const LITERAL: bool = true;
+        fn plain(&self, n: &Needle) -> bool {
+            n.has(self.0)
+        }
+        fn text(&self, _: &str, _: &Needle) -> Option<bool> {
+            None
+        }
+        fn facet_texts<'a>(&'a self, _: &str, _: &mut Vec<Cow<'a, str>>) {}
+        fn value(&self, _: &str, _: &str, _: i64) -> Option<bool> {
+            None
+        }
+    }
+
+    /// NEX-296: a literal line is one text with smart case. `::`, `@`,
+    /// `-`, `|` and quotes are code, never terms or errors; no values are
+    /// offered.
+    #[test]
+    fn a_literal_line_is_one_text() {
+        let q = Query::<Code>::parse("std::sync -x @y a|b").expect("no error");
+        assert!(q.matches(&Code("use STD::sync -x @y a|b;"), 0));
+        assert!(!q.matches(&Code("std::sync"), 0));
+        assert_eq!(q.highlights(), vec![("std::sync -x @y a|b", false)]);
+        let q = Query::<Code>::parse("Guard").expect("no error");
+        assert_eq!(q.highlights(), vec![("Guard", true)]);
+        assert!(!q.matches(&Code("guard"), 0));
+        assert!(Query::<Code>::parse("   ").expect("no error").is_empty());
+        assert_eq!(
+            shown_words::<Code>("repo:x \"y\""),
+            vec![Word {
+                text: "repo:x \"y\"".into(),
+                field: false
+            }]
+        );
+        assert!(
+            complete::<Code>("@", &crate::complete::Values::default())
+                .candidates
+                .is_empty()
+        );
+    }
 
     /// NEX-179: what `/` offers for the word at the end, as `(start, texts)`.
     fn offered<R: Fields + ?Sized>(line: &str) -> (usize, Vec<String>) {

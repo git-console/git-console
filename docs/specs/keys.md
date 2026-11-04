@@ -171,6 +171,7 @@ each one.
 | `z` `Z` | `:next` | snooze or wake; the other tab |
 | `i` | `:next` | since you looked: the files changed from the head of the diff you last opened to the head now (NEX-261) |
 | `/` | list, activity, landed, `:next`, `:ci` | filter; on an applied filter, `/` edits it and Esc puts it back, a second Esc clears it (NEX-271) |
+| `/` | diff | filter to the hunks with a match in code, hunk sections, paths or thread text, with the list's smart case and keys; Esc clears it, and the line on top stays (NEX-296) |
 | `/` | search | change the search |
 | Tab, `1`-`9` | list, `:next` | section, tab |
 | Enter | list filter input | finish a valid filter; keep an invalid query open for correction |

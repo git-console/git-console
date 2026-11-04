@@ -812,13 +812,17 @@ impl App {
     }
 
     /// Send the PRs the top view would open next, when they changed
-    /// (NEX-94). The main loop asks after each frame, so a burst of keys
-    /// sends one command, not one per key.
+    /// (NEX-94), its preview's read and the diff's search (NEX-296). The
+    /// main loop asks after each frame, so a burst of keys sends one
+    /// command, not one per key.
     pub fn ask_prefetch(&mut self) {
         if let Some(cmd) = self.top_mut().wants_prefetch() {
             self.send(cmd);
         }
         if let Some(cmd) = self.top_mut().wants_preview() {
+            self.send(cmd);
+        }
+        if let Some(cmd) = self.top_mut().wants_search() {
             self.send(cmd);
         }
     }

@@ -360,6 +360,13 @@ pub trait Component {
         None
     }
 
+    /// The search the view needs now (the diff's `/`, NEX-296), when its
+    /// query or its rows changed since the last time. The app asks after
+    /// each frame, so a burst of keys sends one search.
+    fn wants_search(&mut self) -> Option<ngt_core::session::Command> {
+        None
+    }
+
     /// Facts about what the view shows, for the context block of the
     /// large header (NEX-253): a short label and its value, at most three,
     /// from the data the view holds. A fact the view does not know says

@@ -57,6 +57,10 @@ const TAB: crate::keys::Entry = typing_key("tab", "complete");
 pub(crate) const TYPING_NEW: [crate::keys::Entry; 3] = [ENTER, typing_key("esc", "clear"), TAB];
 /// A filter being refined: Esc puts it back (NEX-271).
 pub(crate) const TYPING_REFINE: [crate::keys::Entry; 3] = [ENTER, typing_key("esc", "undo"), TAB];
+/// The same for a literal text (the diff's `/`, NEX-296): nothing to
+/// complete.
+const LITERAL_NEW: [crate::keys::Entry; 2] = [ENTER, typing_key("esc", "clear")];
+const LITERAL_REFINE: [crate::keys::Entry; 2] = [ENTER, typing_key("esc", "undo")];
 
 pub struct FilterLine<R: ?Sized> {
     input: LineInput,
@@ -124,10 +128,11 @@ impl<R: Fields + ?Sized> FilterLine<R> {
     /// (NEX-259, founder 2026-11-02): Esc puts back the filter being
     /// refined, else clears it.
     pub fn typing_hints(&self) -> &'static [crate::keys::Entry] {
-        if self.before_edit.is_some() {
-            &TYPING_REFINE
-        } else {
-            &TYPING_NEW
+        match (self.before_edit.is_some(), R::LITERAL) {
+            (true, false) => &TYPING_REFINE,
+            (false, false) => &TYPING_NEW,
+            (true, true) => &LITERAL_REFINE,
+            (false, true) => &LITERAL_NEW,
         }
     }
 
@@ -279,6 +284,12 @@ impl<R: Fields + ?Sized> FilterLine<R> {
     /// While the text does not parse, the count is the last good
     /// filter's, and says so (NEX-55).
     pub fn chips(&self, t: &Theme, shown: usize, total: usize) -> Vec<Span<'static>> {
+        self.chips_with(t, &format!("{shown} of {total}"))
+    }
+
+    /// `chips` with the view's own words for what passes (the diff's
+    /// `3 matches in 1 of 3 hunks, 1 of 7 files`, NEX-296).
+    pub fn chips_with(&self, t: &Theme, count: &str) -> Vec<Span<'static>> {
         // Chips need the surface tone; without it, brackets (NEX-254).
         let colour = t.toned();
         let mut spans = vec![Span::styled("/", if colour { t.accent } else { t.key })];
@@ -305,9 +316,9 @@ impl<R: Fields + ?Sized> FilterLine<R> {
         // The narrowed count in warn: a filtered list never looks like the
         // whole set (NEX-254, ku).
         let count = if colour {
-            Span::styled(format!("  {last_good}{shown} of {total} "), t.warn)
+            Span::styled(format!("  {last_good}{count} "), t.warn)
         } else {
-            Span::styled(format!(" ({last_good}{shown} of {total}) "), t.key)
+            Span::styled(format!(" ({last_good}{count}) "), t.key)
         };
         spans.push(count);
         spans
