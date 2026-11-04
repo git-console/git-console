@@ -6,6 +6,10 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- Keep admission outside the CLI runner, with no wait queue. A cancelled
+  read releases its slot; an admitted send keeps it until completion.
+  rmcp drops responses for cancelled requests, even when writes finish.
+  Test SDK dispatch over JSON-RPC, not only the `call` helper.
 - MCP dependency logs can contain client text even at INFO/WARN (cancellation
   reasons, metadata and request IDs). Keep `rmcp` logs disabled; log only
   validated static tool names in ngt. Test the real binary at INFO and DEBUG.

@@ -1539,6 +1539,7 @@ dependencies = [
  "ngt-core",
  "rmcp",
  "serde_json",
+ "tokio",
  "tracing",
 ]
 

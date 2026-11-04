@@ -17,6 +17,7 @@ serde_json.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+tokio.workspace = true
 insta.workspace = true
 
 [lints]

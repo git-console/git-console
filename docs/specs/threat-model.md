@@ -344,6 +344,14 @@ Controls:
   Tests `no_argument_makes_a_tool_send`,
   `the_send_tool_runs_only_with_allow_writes`,
   `a_body_too_large_for_a_result_is_never_sent_through_mcp`.
+- MCP admits at most eight active tool commands. It rejects excess calls
+  before running the CLI, with no application wait queue. It drops read
+  futures when the SDK signals cancellation. An admitted host write keeps
+  its slot until it finishes, even after cancellation. The SDK can discard
+  a cancelled request's response, so clients must check host state before
+  retrying writes. This bounds active CLI futures, not all SDK tasks, input
+  buffers or blocking jobs that have already started. Tests in
+  `crates/mcp/src/service_tests.rs` use the real SDK and JSON-RPC transport.
 - The `rmcp` log target is disabled: SDK events can include client text
   even at `info` or `warn`. ngt logs safe lifecycle events and operation
   status, without copying client-provided names (`crates/ngt/src/main.rs`,

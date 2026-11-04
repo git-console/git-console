@@ -18,6 +18,7 @@
 
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use clap::{Parser, ValueEnum};
 use ngt_cli::output::OutputMode;
@@ -58,6 +59,18 @@ pub fn instructions(allow_writes: bool) -> String {
 /// Claude Code's default limit of 25,000 tokens for a tool result. A
 /// larger result is refused with the way to ask for less, never cut.
 pub const RESULT_MAX_BYTES: usize = 64 * 1024;
+
+/// Bound active CLI calls, not just response bytes. Do not queue excess
+/// calls: the SDK already owns each request and its arguments.
+const MAX_IN_FLIGHT: usize = 8;
+
+struct InFlight<'a>(&'a AtomicUsize);
+
+impl Drop for InFlight<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
 
 /// The most bytes of JSON a write's `body` may take. A write's result
 /// holds the body once, beside about 1 KB of other fields; this leaves
@@ -1076,6 +1089,7 @@ where
 pub struct Server<R> {
     run: Arc<R>,
     opts: Options,
+    in_flight: AtomicUsize,
 }
 
 impl<R> Server<R> {
@@ -1083,6 +1097,7 @@ impl<R> Server<R> {
         Self {
             run: Arc::new(run),
             opts,
+            in_flight: AtomicUsize::new(0),
         }
     }
 }
@@ -1116,12 +1131,40 @@ where
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> std::result::Result<CallToolResponse, ErrorData> {
+        let cancelled = || ErrorData::internal_error("tool call cancelled", None);
+        if context.ct.is_cancelled() {
+            return Err(cancelled());
+        }
+        self.in_flight
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                (n < MAX_IN_FLIGHT).then_some(n + 1)
+            })
+            .map_err(|_| {
+                tracing::info!("tool call refused: server busy");
+                ErrorData::new(
+                    rmcp::model::ErrorCode(-32000),
+                    "too many tool calls; wait for a call to finish, then retry",
+                    Some(json!({"retryable": true, "limit": MAX_IN_FLIGHT})),
+                )
+            })?;
+        let _slot = InFlight(&self.in_flight);
+        let sends = defs(self.opts.allow_writes).any(|d| d.name == request.name && d.sends);
         let args = request.arguments.unwrap_or_default();
-        Ok(call(self.run.as_ref(), &request.name, &args, self.opts)
-            .await
-            .into())
+        let work = call(self.run.as_ref(), &request.name, &args, self.opts);
+        let result = if sends {
+            // A cancelled response does not undo a host write. Keep the
+            // command and its slot alive until the command finishes.
+            work.await
+        } else {
+            context
+                .ct
+                .run_until_cancelled(work)
+                .await
+                .ok_or_else(cancelled)?
+        };
+        Ok(result.into())
     }
 }
 
@@ -1178,3 +1221,6 @@ fn start_error(e: &ServerInitializeError) -> &'static str {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod service_tests;

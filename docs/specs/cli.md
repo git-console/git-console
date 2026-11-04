@@ -688,6 +688,21 @@ closes stdin (exit 0). It speaks the `initialize` handshake (protocol
 3.7.0). Stdio only: there is no HTTP transport. One JSON-RPC line holds
 at most 16 MiB; rmcp drops a longer one without an answer (NEX-210).
 
+- **Work limit.** One process runs at most eight tool calls at a time.
+  Excess calls are not queued and run no CLI command. They return a
+  JSON-RPC error with code `-32000`, message “too many tool calls; wait
+  for a call to finish, then retry”, and data
+  `{"retryable":true,"limit":8}`. This admission error is separate from
+  a tool's `isError` result. `initialize`, `ping` and `tools/list` do not
+  take a tool slot.
+- **Cancellation.** When the SDK signals request cancellation, ngt drops
+  a read or dry-run command's future and frees its slot. A disk or CPU
+  job that already started can still finish; cancellation does not undo
+  completed cache transactions. An admitted `pr_write_send` keeps running
+  and keeps its slot until it finishes. The SDK can discard its response
+  after cancellation. Cancellation does not mean “nothing was sent”:
+  check the host state before planning or retrying that write.
+
 - **One tool per command.** Each tool builds the command line of its CLI
   command, parses it with the CLI's parser and runs the CLI's code with
   `--json`. Arguments are the CLI's flags with `_` for `-`

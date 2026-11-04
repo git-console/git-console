@@ -208,3 +208,17 @@ Alternatives:
   cutting the shared argument texts of the other tools. The
   `--allow-writes` form grows from 15,001 to 16,299 bytes; its cap is
   now 16 KB (16,384).
+
+## Work limits (2026-11-04)
+
+The server limits active CLI calls to eight and rejects excess calls before
+execution. Eight permits small parallel read batches; it is a conservative
+work bound, not a measured throughput optimum. There is no application
+wait queue. Reads observe the SDK's cancellation token. Admitted sends
+finish and retain their slot; cancellation is not evidence that a host
+write did not apply. The CLI spec defines the error and retry contract.
+
+The transport tests use the existing approved `tokio` workspace dependency
+as a dev dependency of `ngt-mcp`. No package, version or runtime dependency
+is added. Production admission uses a standard-library atomic counter;
+read cancellation uses the SDK token's `run_until_cancelled` method.
