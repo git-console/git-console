@@ -37,6 +37,7 @@ contract where the two differ; the table says where.
 | `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write, the wait label and the static main red badge (NEX-292); the badge pulse, count marks and the OS motion setting are NEX-268 |
 | `round3.html` | 4 Calm data views | NEX-262 (landed per hour: built), NEX-263 (the others) | built: people and bots apart under the PR view's Review line, the activity heatmap, CI bars against a 30-day median, the PR life line |
 | `themes.html` | Themes and the `:theme` picker | NEX-256 | built: palettes and picker A (docked); its variant and background rows name the config keys instead of `tab` and `b` keys |
+| `cendre.html` | Cendre in real frames: hard, medium, soft, light | NEX-306 | built: written by the shots test (`NGT_SHOTS_THEME`), not by hand. The founder checks it, then the theme in a real terminal |
 | `landed.html` | Landed at 120x35 | NEX-262, NEX-255 | built: strip, hourly bar, red line, tabs, rows, `n`/`N`, change marks |
 
 Real frames of built views, with the terminal's tones, come from the
@@ -142,8 +143,11 @@ built: it needs the background answer without 24-bit colour.
 2026-11-01) are fixed palettes for 24-bit colour, each a dark and a
 light variant under one name: `primer` (GitHub dark dimmed and light),
 `kanagawa` (dragon and lotus), `everforest` (dark and light, medium),
-`catppuccin` (mocha and latte). Values and sources are in
-`crates/tui/src/themes.rs`; the MIT notices are in
+`catppuccin` (mocha and latte). Cendre (NEX-306, founder 2026-11-05)
+has three dark depths under upstream's names, `cendre` (hard),
+`cendre-medium` and `cendre-soft`, and one light variant that is ngt's
+own: the same hues on ash paper, derived in OKLCH. Values and sources
+are in `crates/tui/src/themes.rs`; the MIT notices are in
 `THIRD-PARTY-NOTICES.md`.
 
 - `[ui] background` picks the variant: `auto` follows the terminal's
@@ -155,17 +159,28 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   transparent = true` leaves the background to the terminal; then the
   theme draws only once the background's kind is known (config or the
   terminal's answer), never on a guess.
-- Contrast: where an upstream colour misses its target on the theme's
-  background or its surface (chips, banners; text and hues 4.5:1,
-  faint 3:1, with the tones' margin), it moves toward the text colour
-  in 2% steps until it meets it. A diff tint gives way toward the
-  background until code on it reads at 4.5:1. On the selected row, a
-  muted or faint tone that misses its target there draws in the next
-  stronger one (text, or muted).
-- Roles: the accent is the theme's blue; pending, new and hunk share
-  its teal (new and pending share a glyph); notable is its purple.
-  Syntax colour takes the theme's hues for the named colours: comments
-  muted, never the green, red or hunk colour.
+- Contrast: where an upstream colour misses its target (text and hues
+  4.5:1, faint 3:1, with the tones' margin), it moves toward white on a
+  dark theme and toward black on a light one, in 2% steps, until it
+  meets it. So it keeps its hue (NEX-306; before, it moved toward the
+  text colour and could lose it). Muted and faint meet their targets on
+  the background and the surface (chips, banners). A state also meets
+  its target on the selected row, and pass and fail on their own diff
+  tint. Code meets it on the background and on both line tints. A diff
+  tint gives way toward the background until code on it reads at
+  4.5:1. On the selected row, a muted or faint tone that misses its
+  target there draws in the next stronger one (text, or muted).
+- Roles: the accent is the theme's UI colour (blue in most; Cendre's
+  ember); pending, new and hunk share one colour (new and pending share
+  a glyph); notable is its purple. The colour-blind palette draws passes
+  and added lines in the theme's blue, also where the accent is no blue.
+- Syntax colour (NEX-306): core gives each run of code a role (comment,
+  keyword, function, type, literal, field; `ngt_core::syntax::Role`)
+  besides its palette index. A built-in theme colours the roles with
+  upstream's own syntax colours; comments take muted. Code never takes
+  the pass, fail or hunk colour: where upstream's colour for a role is
+  one of those, the role takes the next of upstream's own (noted at
+  each table). The terminal theme keeps the palette index.
 - Without 24-bit colour, or with `NO_COLOR`, a theme does not draw: the
   terminal's colours stay. No 256-colour quantising.
 - `:theme` (built) opens a box at the lower right without dimming the

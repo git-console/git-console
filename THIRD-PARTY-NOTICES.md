@@ -12,6 +12,8 @@ text follows the list.
   <https://github.com/sainnhe/everforest>
 - **Catppuccin palette**, Copyright (c) 2021 Catppuccin.
   <https://github.com/catppuccin/palette>
+- **cendre**, Copyright (c) 2026 aejkatappaja.
+  <https://github.com/Aejkatappaja/cendre>
 
 ## MIT licence
 

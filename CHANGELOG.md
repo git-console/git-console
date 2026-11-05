@@ -12,6 +12,9 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Added
+- The Cendre theme (NEX-306): `theme = "cendre"`, `"cendre-medium"` or
+  `"cendre-soft"`, upstream's three dark depths, in `:theme` too. Its
+  light variant is ngt's own: the same hues on warm paper.
 - The top line of every view says when main is red in a repo with a PR
   in your sections or `:next`, or in `[changes] repos` (NEX-292):
   `✗ main red · org/api-gateway 2h`, or `✗ main red · 3 repos` for more
@@ -510,6 +513,11 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- Built-in themes colour diff code with their own syntax colours
+  (NEX-306): keywords, functions, types, values and fields each take
+  the colour their upstream gives them, not the terminal's. A colour
+  that misses its contrast target now keeps its hue. The colour-blind
+  palette draws passes in each theme's blue.
 - Wide terminals show more of what matters (NEX-283). From 160 columns
   a title stops at 72 cells, and the columns beside it take its other
   cells: the author, the release, the repo, the PR and WHO show whole

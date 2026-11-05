@@ -225,7 +225,8 @@ pub enum Motion {
 
 /// `[ui] theme` (NEX-256): `terminal` takes the terminal's own colours;
 /// the others are fixed palettes for 24-bit colour, each a dark and a
-/// light variant that `[ui] background` picks between.
+/// light variant that `[ui] background` picks between. Cendre has three
+/// dark depths under upstream's names, and one light variant (NEX-306).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeName {
@@ -235,16 +236,24 @@ pub enum ThemeName {
     Kanagawa,
     Everforest,
     Catppuccin,
+    Cendre,
+    #[serde(rename = "cendre-medium")]
+    CendreMedium,
+    #[serde(rename = "cendre-soft")]
+    CendreSoft,
 }
 
 impl ThemeName {
     /// Every theme, in the order the `:theme` picker lists them.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 8] = [
         Self::Terminal,
         Self::Primer,
         Self::Kanagawa,
         Self::Everforest,
         Self::Catppuccin,
+        Self::Cendre,
+        Self::CendreMedium,
+        Self::CendreSoft,
     ];
 
     /// The name in `config.toml`.
@@ -255,6 +264,9 @@ impl ThemeName {
             Self::Kanagawa => "kanagawa",
             Self::Everforest => "everforest",
             Self::Catppuccin => "catppuccin",
+            Self::Cendre => "cendre",
+            Self::CendreMedium => "cendre-medium",
+            Self::CendreSoft => "cendre-soft",
         }
     }
 }

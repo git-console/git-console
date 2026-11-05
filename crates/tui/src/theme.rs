@@ -4,6 +4,7 @@
 
 use ngt_core::config::{IconSet, Palette, ThemeName};
 use ngt_core::review::ReviewNow;
+use ngt_core::syntax::{Colour as SyntaxColour, Role};
 use ngt_proto::{CiState, ReviewDecision};
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier, Style};
@@ -673,7 +674,7 @@ impl Theme {
     fn apply_scheme(&mut self, s: Scheme) {
         let c = |v: [u8; 3]| Color::Rgb(v[0], v[1], v[2]);
         let fg = |v: [u8; 3]| Style::new().fg(c(v));
-        let good = if self.colorblind { s.accent } else { s.good };
+        let good = if self.colorblind { s.blind } else { s.good };
         self.body = Style::new();
         self.title = self.body.add_modifier(Modifier::BOLD);
         self.key = Style::new();
@@ -709,9 +710,8 @@ impl Theme {
         };
         let c = |v: [u8; 3]| Color::Rgb(v[0], v[1], v[2]);
         let (fg, bg, selection) = (c(s.fg), c(s.bg), c(s.selection));
-        let muted_ok = contrast(s.muted, s.selection) >= MUTED_CONTRAST - 0.1;
-        let faint_ok = contrast(s.faint, s.selection) >= FAINT_CONTRAST - 0.1;
-        let muted = if muted_ok { c(s.muted) } else { fg };
+        let (muted, faint) = (c(s.muted), c(s.faint));
+        let (selected_muted, selected_faint) = (c(s.selected_muted), c(s.selected_faint));
         for cell in &mut buf.content {
             if cell.fg == Color::Reset {
                 cell.fg = fg;
@@ -720,10 +720,10 @@ impl Theme {
                 cell.bg = bg;
             }
             if cell.bg == selection {
-                if !muted_ok && cell.fg == c(s.muted) {
-                    cell.fg = fg;
-                } else if !faint_ok && cell.fg == c(s.faint) {
-                    cell.fg = muted;
+                if cell.fg == muted {
+                    cell.fg = selected_muted;
+                } else if cell.fg == faint {
+                    cell.fg = selected_faint;
                 }
             }
         }
@@ -777,9 +777,9 @@ impl Theme {
     pub fn tints(&self) -> Option<Tints> {
         if let Some(s) = self.scheme {
             let c = |v: [u8; 3]| Color::Rgb(v[0], v[1], v[2]);
-            // The colour-blind palette tints added lines in the accent.
+            // The colour-blind palette tints added lines in its blue.
             let (added, added_word) = if self.colorblind {
-                (blend(s.accent, s.bg, 0.15), blend(s.accent, s.bg, 0.3))
+                (s.blind_added, s.blind_added_word)
             } else {
                 (s.added, s.added_word)
             };
@@ -807,12 +807,13 @@ impl Theme {
         })
     }
 
-    /// Syntax colour `index` of the terminal's palette (NEX-72): 0–15 as
-    /// the 16 named colours, so the terminal's theme applies. Code never
-    /// takes the colour of added or removed lines (NEX-155): core's theme
-    /// avoids red and green, and the colour-blind palette's blue becomes
-    /// the terminal's own colour.
-    pub fn syntax_colour(&self, index: u8) -> Style {
+    /// The style of a run of code (NEX-72). A built-in theme colours its
+    /// role (NEX-306). Else `colour.index` picks one of the 16 named
+    /// colours, so the terminal's theme applies. Code never takes the
+    /// colour of added or removed lines (NEX-155): core's theme avoids red
+    /// and green, the tables keep off them, and the colour-blind palette's
+    /// blue becomes the text colour.
+    pub fn syntax_colour(&self, colour: SyntaxColour) -> Style {
         const NAMED: [Color; 16] = [
             Color::Black,
             Color::Red,
@@ -832,18 +833,25 @@ impl Theme {
             Color::White,
         ];
         if let Some(s) = self.scheme {
-            // A built-in palette's own hues for the named colours; code
-            // still never takes the added or removed colour.
-            let rgb = |v: [u8; 3]| Style::new().fg(Color::Rgb(v[0], v[1], v[2]));
-            // Comments (8) take muted: faint is too weak on a diff tint.
-            return match index % 8 {
-                0 => rgb(s.muted),
-                3 => rgb(s.warn),
-                4 if !self.colorblind => rgb(s.accent),
-                5 => rgb(s.notable),
-                _ => Style::new(),
+            let ([r, g, b], blind) = match colour.role {
+                // Comments take muted: faint is too weak on a diff tint.
+                Role::Comment => (s.muted, false),
+                Role::Keyword => (s.keyword, s.blind_code[0]),
+                Role::Function => (s.function, s.blind_code[1]),
+                Role::Type => (s.types, s.blind_code[2]),
+                Role::Literal => (s.literal, s.blind_code[3]),
+                Role::Field => (s.field, s.blind_code[4]),
             };
+            // The colour-blind palette's passes take the theme's blue:
+            // code in that blue takes the text colour.
+            if self.colorblind && blind {
+                return Style::new();
+            }
+            return Style::new().fg(Color::Rgb(r, g, b));
         }
+        let Some(index) = colour.index else {
+            return Style::new();
+        };
         let c = NAMED
             .get(usize::from(index))
             .copied()
@@ -929,6 +937,14 @@ impl Theme {
 mod tests {
     use super::*;
 
+    /// A run of code in palette colour `index`.
+    fn code(index: u8) -> SyntaxColour {
+        SyntaxColour {
+            index: Some(index),
+            role: Role::Function,
+        }
+    }
+
     /// NEX-85: the colour-blind palette turns green into blue, and only
     /// that. Without colour it adds none.
     #[test]
@@ -947,10 +963,10 @@ mod tests {
         assert_eq!(default.good.fg, Some(Color::Green));
         // NEX-155: code never takes the colour of added lines; blue code
         // keeps blue only where blue does not mark them.
-        assert_eq!(blind.syntax_colour(4).fg, None);
-        assert_eq!(default.syntax_colour(4).fg, Some(Color::Blue));
-        assert_eq!(default.syntax_colour(2).fg, None);
-        assert_eq!(blind.syntax_colour(3).fg, Some(Color::Yellow));
+        assert_eq!(blind.syntax_colour(code(4)).fg, None);
+        assert_eq!(default.syntax_colour(code(4)).fg, Some(Color::Blue));
+        assert_eq!(default.syntax_colour(code(2)).fg, None);
+        assert_eq!(blind.syntax_colour(code(3)).fg, Some(Color::Yellow));
     }
     use ratatui::text::Span;
 
@@ -1157,9 +1173,9 @@ mod tests {
         let blind = t(dark, false, Palette::Colorblind);
         assert_eq!(blind.good.fg, Some(Color::LightBlue));
         // Code never takes either shade of the added or removed colour.
-        assert_eq!(blind.syntax_colour(12).fg, None);
-        assert_eq!(d.syntax_colour(9).fg, None);
-        assert_eq!(d.syntax_colour(10).fg, None);
+        assert_eq!(blind.syntax_colour(code(12)).fg, None);
+        assert_eq!(d.syntax_colour(code(9)).fg, None);
+        assert_eq!(d.syntax_colour(code(10)).fg, None);
     }
 
     /// NEX-61: 24-bit colour only with colour on; the background is
@@ -1513,7 +1529,7 @@ mod tests {
 
     /// NEX-256: code in a theme never takes the colour of passing,
     /// failing, added, removed or a hunk head, also with the colour-blind
-    /// palette, whose passes take the accent.
+    /// palette, whose passes take the theme's blue: not even a near copy.
     #[test]
     fn theme_code_keeps_off_the_state_colours() {
         for palette in [Palette::Default, Palette::Colorblind] {
@@ -1521,11 +1537,22 @@ mod tests {
                 for kind in [Background::Dark, Background::Light] {
                     let t = themed(name, Some(kind), false).palette(palette);
                     let taken = [t.good.fg, t.alert.fg, t.added.fg, t.removed.fg, t.hunk.fg];
-                    for i in 0..16 {
-                        let c = t.syntax_colour(i).fg;
+                    for role in ROLES {
+                        let c = t.syntax_colour(SyntaxColour { index: None, role }).fg;
+                        // Not even a near copy: the contrast rule can raise
+                        // one upstream colour to two close ones (NEX-306).
+                        let near = |o: &Option<Color>| match (c, *o) {
+                            (Some(Color::Rgb(a, b, c)), Some(Color::Rgb(x, y, z))) => {
+                                [a.abs_diff(x), b.abs_diff(y), c.abs_diff(z)]
+                                    .into_iter()
+                                    .max()
+                                    .is_some_and(|d| d <= 16)
+                            }
+                            (c, o) => c.is_some() && c == o,
+                        };
                         assert!(
-                            c.is_none() || !taken.contains(&c),
-                            "{name:?} {kind:?} {palette:?} index {i}"
+                            !taken.iter().any(near),
+                            "{name:?} {kind:?} {palette:?} {role:?}: {c:?}"
                         );
                     }
                 }
@@ -1533,7 +1560,99 @@ mod tests {
         }
         let blind =
             themed(ThemeName::Kanagawa, Some(Background::Dark), false).palette(Palette::Colorblind);
-        assert_eq!(blind.good.fg, blind.accent.fg);
+        // Kanagawa's passes take springBlue, not its accent (NEX-306).
+        assert_eq!(blind.good.fg, Some(rgb(0x7fb4ca)));
         assert_ne!(blind.good.fg, blind.alert.fg);
+    }
+
+    /// The HSL hue of `c`, in degrees.
+    fn hue([r, g, b]: [u8; 3]) -> f64 {
+        let (r, g, b) = (f64::from(r), f64::from(g), f64::from(b));
+        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+        if max == min {
+            return 0.0;
+        }
+        let d = max - min;
+        let h = if max == r {
+            (g - b) / d % 6.0
+        } else if max == g {
+            (b - r) / d + 2.0
+        } else {
+            (r - g) / d + 4.0
+        };
+        (h * 60.0).rem_euclid(360.0)
+    }
+
+    const ROLES: [Role; 6] = [
+        Role::Comment,
+        Role::Keyword,
+        Role::Function,
+        Role::Type,
+        Role::Literal,
+        Role::Field,
+    ];
+
+    /// NEX-306: a built-in theme colours code by role, in its own colours,
+    /// not the terminal's. Cendre takes upstream's map: brass functions,
+    /// ember fields, sap literals, cinder keywords, frost types.
+    #[test]
+    fn a_theme_colours_code_by_its_role() {
+        let t = themed(ThemeName::Cendre, Some(Background::Dark), false);
+        let fg = |role, index| {
+            let index = Some(index);
+            t.syntax_colour(SyntaxColour { index, role }).fg
+        };
+        assert_eq!(fg(Role::Function, 4), Some(rgb(0xfcba81)));
+        assert_eq!(fg(Role::Field, 3), Some(rgb(0xea9875)));
+        assert_eq!(fg(Role::Literal, 3), Some(rgb(0x99af6b)));
+        assert_eq!(fg(Role::Keyword, 5), Some(rgb(0xd1766e)));
+        // Frost misses 4.5:1 on the removed tint: it moves toward white
+        // and keeps its hue.
+        let Some(Color::Rgb(r, g, b)) = fg(Role::Type, 3) else {
+            panic!("types: no 24-bit colour");
+        };
+        assert_ne!((r, g, b), (0x4e, 0x89, 0xa2));
+        assert!(r < g && g < b && r > 0x4e, "types: {r} {g} {b}");
+        assert_eq!(fg(Role::Comment, 8), t.muted.fg);
+        // Every theme gives every role a 24-bit colour of its own table.
+        for name in ThemeName::ALL.into_iter().skip(1) {
+            for kind in [Background::Dark, Background::Light] {
+                let t = themed(name, Some(kind), false);
+                for role in ROLES {
+                    let c = t.syntax_colour(SyntaxColour { index: None, role }).fg;
+                    assert!(
+                        matches!(c, Some(Color::Rgb(..))),
+                        "{name:?} {kind:?} {role:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// NEX-306: the colour-blind palette gives passes and added lines a
+    /// blue in every theme, also where the accent is no blue (Cendre's
+    /// ember would read as the fail colour). Its tint is that blue too.
+    #[test]
+    fn the_colorblind_palette_takes_each_themes_blue() {
+        for name in ThemeName::ALL.into_iter().skip(1) {
+            for kind in [Background::Dark, Background::Light] {
+                let t = themed(name, Some(kind), false).palette(Palette::Colorblind);
+                let Some(Color::Rgb(r, g, b)) = t.good.fg else {
+                    panic!("{name:?} {kind:?}: no 24-bit colour");
+                };
+                // Everforest's blue is its aqua-blue (172°).
+                let hue = hue([r, g, b]);
+                assert!(
+                    (165.0..=260.0).contains(&hue),
+                    "{name:?} {kind:?}: pass is no blue: {hue:.0}°"
+                );
+                assert_eq!(t.added.fg, t.good.fg);
+                assert_ne!(t.good.fg, t.alert.fg);
+                let tints = t.tints().unwrap();
+                let plain = themed(name, Some(kind), false).tints().unwrap();
+                assert_ne!(tints.added, plain.added, "{name:?} {kind:?}");
+                assert_eq!(tints.removed, plain.removed, "{name:?} {kind:?}");
+            }
+        }
     }
 }

@@ -68,7 +68,7 @@ use ngt_core::diff::{
 };
 use ngt_core::review::{self, WriteKind};
 use ngt_core::session::{Command, Update};
-use ngt_core::syntax::{LineColours, paint};
+use ngt_core::syntax::{Colour, LineColours, paint};
 use ngt_core::web::Page;
 use ngt_core::xray::compare::Size;
 use ngt_core::xray::version_diff::Kind;
@@ -621,7 +621,7 @@ struct Drawn<'a> {
     at: At,
     text: &'a str,
     changed: &'a [std::ops::Range<usize>],
-    paint: Option<&'a [(usize, usize, u8)]>,
+    paint: Option<&'a [(usize, usize, Colour)]>,
     kind: LineKind,
     old: Option<u32>,
     new: Option<u32>,
@@ -958,7 +958,7 @@ pub struct DiffView {
     /// Syntax colour per row (NEX-72): `(start, end, colour)` over the
     /// chars of the line's text. `None` until it arrives, or when the line
     /// stays plain.
-    paint: Vec<Option<Vec<(usize, usize, u8)>>>,
+    paint: Vec<Option<Vec<(usize, usize, Colour)>>>,
     /// Generated files show their lines (`z`, NEX-156).
     open_generated: bool,
     /// The place, in the shown rows, of the first row on screen.
@@ -6631,7 +6631,10 @@ mod tests {
             Some(vec![ngt_core::syntax::Run {
                 start: 0,
                 end: 1,
-                colour: 3,
+                colour: Colour {
+                    index: Some(3),
+                    role: ngt_core::syntax::Role::Type,
+                },
             }])
         };
         let mut v = DiffView::new(pr(), &[]);
@@ -7481,7 +7484,10 @@ mod tests {
             Some(vec![ngt_core::syntax::Run {
                 start: 0,
                 end: 1,
-                colour: 3,
+                colour: Colour {
+                    index: Some(3),
+                    role: ngt_core::syntax::Role::Type,
+                },
             }])
         };
         let mut v = view();

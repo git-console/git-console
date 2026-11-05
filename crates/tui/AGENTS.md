@@ -160,6 +160,9 @@ actionable.
   Every view, popup and empty or loading state has a frame there
   (NEX-287); a new one goes into `shots::views`. `in_theme` builds any
   fixture made with `Harness::new` in the terminal's tones.
+  `NGT_SHOTS_THEME=<config name>` draws the pages in a built-in theme
+  (NEX-306). `diff code` is the one screen with syntax colour: the
+  others never get the colour worker's answer.
 - The list's preview (NEX-254, `components/preview.rs`) draws its
   facts from the list's row and its description from
   `Update::Preview` (a cache read, `Command::Preview`, sent from
@@ -183,6 +186,14 @@ actionable.
   its colours. `theme_picker::a_theme_change_rebuilds_cached_rows`
   checks that every RGB in a frame is the new theme's; a new cache adds
   its view there.
+- A theme colours code by `ngt_core::syntax::Role`, not by palette index
+  (NEX-306): the index says what the terminal draws, and once code
+  avoids green two roles share yellow (types, strings). A role needs a
+  scope: bat's Rust grammar gives a parameter's type none, so no theme
+  colours it. `themes::scheme` builds each variant once (`OnceLock`),
+  since `:theme` asks for all of them in every frame. A new theme adds
+  its `ThemeName`, a `Table` (with `blind` and the code colours), and a
+  row name in `App::render_theme_picker`.
 - Motion (NEX-255) is `fx.rs`: a tint is a pure function of the time
   since the change (`fx::tint`), so tests move the clock with
   `App::set_now` and read cell colours; there is no animation state. A

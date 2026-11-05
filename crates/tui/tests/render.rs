@@ -5654,6 +5654,17 @@ mod diff_view {
         }
     }
 
+    /// The diff of `changed_in_place` in `theme`, its code coloured: for
+    /// the shots (NEX-306).
+    pub(super) fn code_coloured(theme: Theme) -> Harness {
+        let mut h = open_themed(theme, changed_in_place());
+        let (id, _) = colour_requests(&mut h).remove(0);
+        h.dwelt(100, 24);
+        h.app
+            .update(&config_colours(&id, &changed_in_place().head_oid));
+        h
+    }
+
     /// NEX-72: with colour, the diff asks for the files on screen once;
     /// their lines take the syntax colours, the signs keep green and red,
     /// and changed words stay in reverse video.
@@ -23580,9 +23591,11 @@ mod context_facts {
 /// Screens in colour for design review (NEX-251): `NGT_SHOTS=<dir> cargo
 /// test -p ngt-tui --test render -- --ignored shots` writes HTML pages
 /// of real frames with the terminal's tones, as on iTerm2's dark and
-/// Terminal.app's light defaults. Text snapshots cannot show colour.
+/// Terminal.app's light defaults. `NGT_SHOTS_THEME=<name>` draws them in
+/// a built-in theme instead (NEX-306). Text snapshots cannot show colour.
 mod shots {
     use super::*;
+    use ngt_core::config::ThemeName;
     use ngt_tui::theme::{Background, Colours};
     use ratatui::style::{Color, Modifier};
 
@@ -23717,6 +23730,19 @@ mod shots {
         Theme::new(IconSet::Unicode, true)
             .truecolor(true)
             .with_background(Some(p.kind), Some(Colours { fg: p.fg, bg: p.bg }))
+            .look(look(), false)
+    }
+
+    /// `NGT_SHOTS_THEME`: a built-in theme by its config name (NEX-306);
+    /// the terminal's own colours without it.
+    // A review tool, not the render path.
+    #[allow(clippy::disallowed_methods)]
+    fn look() -> ThemeName {
+        let name = std::env::var("NGT_SHOTS_THEME").unwrap_or_default();
+        ThemeName::ALL
+            .into_iter()
+            .find(|t| t.name() == name)
+            .unwrap_or(ThemeName::Terminal)
     }
 
     /// Every other view, popup and state (NEX-287), from the fixtures of
@@ -23807,6 +23833,8 @@ mod shots {
                     &[KeyCode::Char('f')],
                 )
             }),
+            // NEX-306: code in the theme's own syntax colours.
+            ("diff code", diff_view::code_coloured(t), 100, 24),
             // NEX-296: `/` in the diff, filtered to the hunk with a match.
             view("diff search", &|| diff_view::searched(IconSet::Unicode)),
             popup("theme picker", &|| {
@@ -23971,7 +23999,11 @@ mod shots {
             let html = format!(
                 "<!doctype html><meta charset=utf-8><style>i{{font-style:normal}}h3{{font:13px sans-serif}}{css}</style><body style=\"margin:16px\">{body}"
             );
-            std::fs::write(format!("{dir}/{}.html", p.name), html).unwrap();
+            let name = match look() {
+                ThemeName::Terminal => p.name.to_owned(),
+                t => format!("{}-{}", t.name(), p.kind.name()),
+            };
+            std::fs::write(format!("{dir}/{name}.html"), html).unwrap();
         }
     }
 }

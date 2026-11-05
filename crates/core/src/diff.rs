@@ -643,7 +643,7 @@ fn end(start: u32, len: u32) -> u32 {
 }
 
 /// Syntax colour of one shown line: `(start, end, colour)` over its chars.
-pub type Paint = Vec<(usize, usize, u8)>;
+pub type Paint = Vec<(usize, usize, crate::syntax::Colour)>;
 
 /// A file's text at the head, for the lines around its hunks (NEX-206):
 /// each line as a terminal shows it, and the syntax colour of every line

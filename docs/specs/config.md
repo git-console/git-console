@@ -38,7 +38,7 @@ prints the path.
 | `cursor` | `"hidden"`, `"selection"` | `"hidden"` |
 | `background` | `"auto"`, `"dark"`, `"light"` | `"auto"` |
 | `motion` | `"full"`, `"reduced"`, `"none"` | `"full"` |
-| `theme` | `"terminal"`, `"primer"`, `"kanagawa"`, `"everforest"`, `"catppuccin"` | `"terminal"` |
+| `theme` | `"terminal"`, `"primer"`, `"kanagawa"`, `"everforest"`, `"catppuccin"`, `"cendre"`, `"cendre-medium"`, `"cendre-soft"` | `"terminal"` |
 | `transparent` | `true`, `false` | `false` |
 
 The `unicode` set avoids glyphs that CJK terminals draw two cells wide
@@ -121,6 +121,13 @@ each with a dark and a light variant:
 | `kanagawa` | dragon | lotus |
 | `everforest` | dark (medium) | light (medium) |
 | `catppuccin` | mocha | latte |
+| `cendre` | hard | ngt's own, derived from Cendre |
+| `cendre-medium` | medium | as `cendre` |
+| `cendre-soft` | soft | as `cendre` |
+
+Cendre is dark only upstream. Its three depths change only the
+background steps. Its light variant keeps each upstream hue on a warm
+paper background.
 
 `background` picks the variant: with `"auto"`, the one that matches
 the terminal's answer; dark until it answers, or when it does not.
@@ -132,7 +139,8 @@ or light (the terminal's answer, or `background` set by hand), and
 uses your terminal's colours until it does. Where an upstream colour
 does not meet its contrast target on the theme's background (4.5:1
 for text and states, 3:1 for the least important text), ngt moves it
-toward the text colour until it does. A built-in theme needs 24-bit colour (`COLORTERM=truecolor`);
+toward white (dark variants) or black (light ones) until it does, so
+it keeps its hue. Diff code takes each theme's own syntax colours. A built-in theme needs 24-bit colour (`COLORTERM=truecolor`);
 without it, or with `NO_COLOR`, ngt uses the terminal's colours. The
 palettes are MIT; their notices are in `THIRD-PARTY-NOTICES.md`.
 

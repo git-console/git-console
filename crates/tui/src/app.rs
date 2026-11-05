@@ -3319,12 +3319,15 @@ impl App {
                     ThemeName::Kanagawa => "dragon · lotus",
                     ThemeName::Everforest => "dark · light",
                     ThemeName::Catppuccin => "mocha · latte",
+                    ThemeName::Cendre => "hard · light",
+                    ThemeName::CendreMedium => "medium · light",
+                    ThemeName::CendreSoft => "soft · light",
                 };
                 let cursor = format!("{} ", if chosen { t.icons.cursor } else { " " });
                 let title = if chosen { t.title } else { t.body };
                 let mut spans = vec![
                     Span::styled(cursor, t.accent),
-                    Span::styled(format!("{:<11}", name.name()), title),
+                    Span::styled(format!("{:<14}", name.name()), title),
                     Span::styled(format!("{pair:<24}"), t.muted),
                 ];
                 if shows && let Some(s) = crate::themes::scheme(*name, kind) {

@@ -9,6 +9,10 @@
 //! Code never takes the diff's own colours (NEX-155): red and green mark
 //! removed and added lines, cyan the hunk header. The theme is changed
 //! once, when it loads (`code_colour`).
+//!
+//! Each run also says what it is (`Role`, NEX-306): a built-in theme
+//! colours the roles, as the palette's 16 colours cannot tell a type from
+//! a string once green is gone.
 
 use std::sync::LazyLock;
 
@@ -28,18 +32,53 @@ pub const LINE_MAX: usize = 400;
 /// bright) mark removed and added lines, cyan the hunk header.
 pub const DIFF_COLOURS: [u8; 6] = [1, 2, 6, 9, 10, 14];
 
-/// Chars `start..end` of a line in colour `colour`, an index into the
-/// terminal's palette (0–7 normal, 8–15 bright). Other chars keep the
-/// terminal's own colour.
+/// What a run of code is (NEX-306): the roles a built-in theme colours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Role {
+    Comment,
+    Keyword,
+    Function,
+    Type,
+    /// Strings, numbers and other values.
+    Literal,
+    /// Parameters, attribute names, escapes and regular expressions.
+    Field,
+}
+
+impl Role {
+    const ALL: [Self; 6] = [
+        Self::Comment,
+        Self::Keyword,
+        Self::Function,
+        Self::Type,
+        Self::Literal,
+        Self::Field,
+    ];
+}
+
+/// The colour of a run: `index` in the terminal's palette (0–7 normal,
+/// 8–15 bright; `None`: the terminal's own text colour), and its `role`
+/// for a built-in theme.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Colour {
+    pub index: Option<u8>,
+    pub role: Role,
+}
+
+/// Chars `start..end` of a line in colour `colour`. Other chars keep the
+/// text colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Run {
     pub start: u32,
     pub end: u32,
-    pub colour: u8,
+    pub colour: Colour,
 }
 
 /// The colours of one line; `None` when the line stays plain.
 pub type LineColours = Option<Vec<Run>>;
+
+/// `Color::r` of a run in the terminal's own text colour.
+const NO_INDEX: u8 = u8::MAX;
 
 /// Loaded on the first use: about 12 ms (doc 23).
 static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_newlines);
@@ -55,13 +94,11 @@ static THEME: LazyLock<Theme> = LazyLock::new(|| {
             .and_then(|s| s.path.as_slice().first())
             .map(|s| s.build_string())
             .unwrap_or_default();
-        // Alpha 0: `r` is a palette index (see `colour_lines`).
+        // Alpha 0: `r` is a palette index and `g` a role (see
+        // `colour_lines`).
         if let Some(c) = item.style.foreground.as_mut().filter(|c| c.a == 0) {
-            match code_colour(&scope, c.r) {
-                Some(index) => c.r = index,
-                // Alpha 1: the terminal's own colour.
-                None => c.a = 1,
-            }
+            c.g = code_role(&scope, c.r) as u8;
+            c.r = code_colour(&scope, c.r).unwrap_or(NO_INDEX);
         }
     }
     theme
@@ -86,6 +123,31 @@ fn code_colour(scope: &str, index: u8) -> Option<u8> {
         // Labels and parameters.
         6 | 14 => None,
         other => Some(other),
+    }
+}
+
+/// What code in `scope` is; `index` is the theme's own colour for it. The
+/// roles follow Cendre's map: tags as keywords; attribute names, escapes
+/// and regular expressions as fields; links as types.
+fn code_role(scope: &str, index: u8) -> Role {
+    let is = |prefix: &str| scope.starts_with(prefix);
+    match index {
+        _ if is("comment") || is("punctuation.definition.comment") => Role::Comment,
+        _ if is("entity.name.tag") => Role::Keyword,
+        _ if is("keyword.other.unit") => Role::Literal,
+        _ if is("entity.name.label")
+            || is("entity.other.attribute-name")
+            || is("string.regexp")
+            || is("constant.character.escape") =>
+        {
+            Role::Field
+        }
+        _ if is("string.other.link") || is("meta.link") => Role::Type,
+        _ if is("string") || is("constant") || is("markup.raw") => Role::Literal,
+        2 | 10 => Role::Literal,
+        3 | 11 => Role::Type,
+        1 | 5 | 9 | 13 => Role::Keyword,
+        _ => Role::Function,
     }
 }
 
@@ -196,7 +258,7 @@ pub(crate) fn colour_text_upto_while(
 /// Syntax colour runs of `raw` moved onto the chars of `text`, the line as
 /// shown (a tab shows as four chars). `None` if `text` is not `raw`
 /// cleaned: then the colours would land on the wrong chars.
-pub fn paint(raw: &str, text: &str, runs: &[Run]) -> Option<Vec<(usize, usize, u8)>> {
+pub fn paint(raw: &str, text: &str, runs: &[Run]) -> Option<Vec<(usize, usize, Colour)>> {
     // Most lines: no tab and no dropped char, so each char stays in place.
     let from: Vec<usize> = if !raw.contains('\t') && raw.chars().count() == text.chars().count() {
         (0..raw.chars().count()).collect()
@@ -207,7 +269,7 @@ pub fn paint(raw: &str, text: &str, runs: &[Run]) -> Option<Vec<(usize, usize, u
         }
         from
     };
-    let mut out: Vec<(usize, usize, u8)> = Vec::new();
+    let mut out: Vec<(usize, usize, Colour)> = Vec::new();
     // Runs come in order and `from` only grows: one walk (NEX-146).
     let mut runs = runs.iter().peekable();
     for (k, i) in from.into_iter().enumerate() {
@@ -251,12 +313,16 @@ fn colour_lines(
             // alpha 1 is the terminal's default colour (bat's convention).
             let c = style.foreground;
             if c.a == 0 && len > 0 {
+                let colour = Colour {
+                    index: Some(c.r).filter(|i| *i != NO_INDEX),
+                    role: Role::ALL[usize::from(c.g)],
+                };
                 match runs.last_mut() {
-                    Some(last) if last.end == at && last.colour == c.r => last.end = end,
+                    Some(last) if last.end == at && last.colour == colour => last.end = end,
                     _ => runs.push(Run {
                         start: at,
                         end,
-                        colour: c.r,
+                        colour,
                     }),
                 }
             }
@@ -405,7 +471,7 @@ mod tests {
                 .iter()
                 .flatten()
                 .flatten()
-                .map(|r| r.colour)
+                .filter_map(|r| r.colour.index)
                 .collect();
             assert!(!used.is_empty(), "{path}");
             for c in &used {
@@ -414,8 +480,39 @@ mod tests {
         }
         // Comments in bright black, strings in yellow.
         let go = alone("a.go", &["// A comment.", "var s = \"x\""]);
-        assert_eq!(go[0].as_ref().unwrap()[0].colour, 8);
+        assert_eq!(go[0].as_ref().unwrap()[0].colour.index, Some(8));
         let string = go[1].as_ref().unwrap().iter().find(|r| r.start == 8);
-        assert_eq!(string.map(|r| r.colour), Some(3));
+        assert_eq!(string.and_then(|r| r.colour.index), Some(3));
+    }
+
+    /// NEX-306: each run says what it is, so a built-in theme can tell a
+    /// type from a string, though the terminal draws both in yellow. A
+    /// parameter has a role and keeps the terminal's own colour.
+    #[test]
+    fn each_run_says_what_it_is() {
+        let lines = [
+            "// note",
+            "fn call(area: Rect) -> u8 {",
+            "    let n = 42; let s = \"a\\n\";",
+            "}",
+            "struct Rect;",
+        ];
+        let colours = alone("a.rs", &lines);
+        let role_at = |line: usize, text: &str| {
+            let at = lines[line].find(text).unwrap() as u32;
+            let runs = colours[line].as_ref().unwrap();
+            let run = runs.iter().find(|r| r.start <= at && at < r.end);
+            run.map(|r| (r.colour.role, r.colour.index))
+        };
+        assert_eq!(role_at(0, "note"), Some((Role::Comment, Some(8))));
+        assert_eq!(role_at(1, "fn"), Some((Role::Keyword, Some(5))));
+        assert_eq!(role_at(1, "call"), Some((Role::Function, Some(4))));
+        assert_eq!(role_at(1, "area"), Some((Role::Field, None)));
+        // Bat's Rust grammar gives a parameter's type no scope.
+        assert_eq!(role_at(1, "Rect"), None);
+        assert_eq!(role_at(4, "Rect"), Some((Role::Type, Some(3))));
+        assert_eq!(role_at(2, "42"), Some((Role::Literal, Some(3))));
+        assert_eq!(role_at(2, "a"), Some((Role::Literal, Some(3))));
+        assert_eq!(role_at(2, "\\n"), Some((Role::Field, Some(5))));
     }
 }
