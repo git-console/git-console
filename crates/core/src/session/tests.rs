@@ -11299,8 +11299,9 @@ async fn a_search_answers_with_its_query_number() {
 }
 
 /// NEX-296: the diff's `/` runs in the session's worker and echoes its
-/// number. Two sent at once: the newer replaces the older, whose answer
-/// never comes.
+/// number. Two sent at once: the newer replaces the older if the older
+/// still runs. It may have ended by then, so its answer can come first
+/// (NEX-305); the view drops it by its number.
 #[tokio::test(start_paused = true)]
 async fn a_diff_search_answers_the_newest_query() {
     fresh_clock();
@@ -11330,13 +11331,18 @@ async fn a_diff_search_answers_the_newest_query() {
     };
     run.send(search(1, "guard")).await;
     run.send(search(2, "lock")).await;
-    let Update::DiffSearched { seq, found } = run
-        .until(|u| matches!(u, Update::DiffSearched { .. }))
-        .await
-    else {
-        unreachable!()
+    let found = loop {
+        let Update::DiffSearched { seq, found } = run
+            .until(|u| matches!(u, Update::DiffSearched { .. }))
+            .await
+        else {
+            unreachable!()
+        };
+        if seq == 2 {
+            break found;
+        }
+        assert_eq!(seq, 1);
     };
-    assert_eq!(seq, 2);
     assert_eq!(found.expect("searched").matches, 2, "lock() and lock.rs");
 }
 
