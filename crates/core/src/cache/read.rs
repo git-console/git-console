@@ -4176,6 +4176,116 @@ fn release_tags(conn: &Connection, repo: i64) -> Result<Vec<crate::landed::Store
     .map_err(|e| Error::cache("read releases", e))
 }
 
+/// One landing's stored runs (NEX-290), in one transaction. `complete`
+/// and the CI come by the same rule as the landing's row in the feed.
+pub(super) fn landing_runs(
+    conn: &Connection,
+    repo: String,
+    oid: String,
+) -> Result<crate::landed::LandingRuns> {
+    use crate::landed::{Ci, LandingRuns, WorkflowRun, ci_of, newest_runs};
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    type Head = (
+        i64,
+        i64,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        Option<bool>,
+    );
+    let head: Option<Head> = tx
+        .query_row(
+            "SELECT c.repo_db_id, e.occurred_at_ms, s.push_since_ms, s.queue_since_ms,
+                    s.last_success_ms, r.ci_retention_days, s.last_error IS NOT NULL
+             FROM landed_commits c
+             JOIN events e ON e.event_key = c.event_key
+             JOIN repos r ON r.repo_db_id = c.repo_db_id
+             LEFT JOIN landed_sync s ON s.repo_db_id = c.repo_db_id
+             WHERE r.full_name = ?1 AND c.oid = ?2",
+            params![repo, oid],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| Error::cache("read the landing", e))?;
+    let Some((repo_id, at, push, queue, synced_at_ms, days, failed)) = head else {
+        return Ok(LandingRuns {
+            repo,
+            oid,
+            runs: Vec::new(),
+            replaced: 0,
+            ci: Ci::Unknown,
+            landed_at_ms: None,
+            retention: crate::ci::Retention::default(),
+            synced_at_ms: None,
+            complete: false,
+            sync_failed: false,
+        });
+    };
+    let mut stmt = tx
+        .prepare_cached(
+            "SELECT run_id, workflow_id, name, event, head_sha, status, conclusion, attempt,
+                    created_at_ms, started_at_ms, updated_at_ms
+             FROM workflow_runs
+             WHERE repo_db_id = ?1 AND head_sha = ?2
+             ORDER BY run_id",
+        )
+        .map_err(|e| Error::cache("prepare landing runs", e))?;
+    let stored: Vec<WorkflowRun> = stmt
+        .query_map(params![repo_id, oid], |r| {
+            Ok(WorkflowRun {
+                run_id: r.get::<_, i64>(0)? as u64,
+                workflow_id: r.get::<_, i64>(1)? as u64,
+                name: r.get(2)?,
+                event: r.get(3)?,
+                head_sha: r.get(4)?,
+                status: r.get(5)?,
+                conclusion: r.get(6)?,
+                attempt: r.get::<_, i64>(7)? as u32,
+                created_at_ms: r.get(8)?,
+                started_at_ms: r.get(9)?,
+                updated_at_ms: r.get(10)?,
+            })
+        })
+        .map_err(|e| Error::cache("read landing runs", e))?
+        .collect::<rusqlite::Result<_>>()
+        .map_err(|e| Error::cache("read landing run", e))?;
+    let refs: Vec<&WorkflowRun> = stored.iter().collect();
+    // Runs are created after the landing: a list complete from before
+    // it holds them all.
+    let complete = matches!((push, queue), (Some(p), Some(q)) if at >= p.max(q));
+    let ci = ci_of(&refs, complete);
+    let mut runs: Vec<WorkflowRun> = newest_runs(&refs).into_iter().cloned().collect();
+    // Stable: runs of one outcome stay in `newest_runs`' order, by name.
+    runs.sort_by_key(WorkflowRun::outcome);
+    Ok(LandingRuns {
+        replaced: stored.len() - runs.len(),
+        repo,
+        oid,
+        runs,
+        ci,
+        landed_at_ms: Some(at),
+        retention: crate::ci::Retention {
+            days: days.and_then(|d| u32::try_from(d).ok()),
+        },
+        synced_at_ms,
+        complete,
+        sync_failed: failed.unwrap_or(false),
+    })
+}
+
 /// What landed in my world from `since_ms` on (NEX-50).
 pub(super) fn landed_feed(
     conn: &Connection,

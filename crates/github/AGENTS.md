@@ -292,3 +292,10 @@ actionable.
   [$login]) … } } }` costs 1 point for 6 organizations. Its answer is
   the account's own teams: the weekly contract cannot replay it, and
   the fixture has its names cut.
+
+- A run's jobs (NEX-290, live 2026-11-04):
+  `/actions/runs/{id}/jobs?filter=latest` gives each job's `id`, the ID
+  the log endpoint takes (cli/cli 41720844033). A `startup_failure` run
+  answers `{"total_count":0,"jobs":[]}` (microsoft/vscode 39774020435):
+  that is an answer, not a failed read. git/git's 47 jobs are 118 KB and
+  took GitHub 2.4 to 5.1 s, with `gh api` too: the wait is the host's.

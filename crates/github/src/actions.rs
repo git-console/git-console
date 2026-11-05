@@ -3,12 +3,14 @@
 //! attempt, status, conclusion and head; `filter=latest` lists the jobs of
 //! the latest attempt.
 
-use ngt_core::rerun::{RunInfo, did_not_pass};
+use ngt_core::rerun::{JobInfo, RunInfo, did_not_pass};
 use ngt_core::{Error, Result};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 
 use crate::client::Client;
 use crate::files::checked_name;
+use crate::time::parse_ms;
 
 #[derive(Deserialize)]
 struct Job {
@@ -31,14 +33,25 @@ struct Runs {
 }
 
 #[derive(Deserialize)]
-struct Jobs {
-    jobs: Vec<JobState>,
+struct Jobs<T> {
+    jobs: Vec<T>,
 }
 
 #[derive(Deserialize)]
 struct JobState {
     name: String,
     conclusion: Option<String>,
+}
+
+/// A job as `run_jobs` needs it (NEX-290).
+#[derive(Deserialize)]
+struct JobRow {
+    id: u64,
+    name: String,
+    status: Option<String>,
+    conclusion: Option<String>,
+    started_at: Option<String>,
+    completed_at: Option<String>,
 }
 
 fn run_info(r: Run) -> Result<RunInfo> {
@@ -89,29 +102,63 @@ fn too_many(client: &Client, what: &str) -> Error {
     }
 }
 
-/// The names of the latest attempt's jobs that did not pass, from every
-/// page: a failure can be on page two (NEX-127). A page that fails fails
-/// the read.
-pub async fn failed_jobs(client: &Client, full_name: &str, run_id: u64) -> Result<Vec<String>> {
+/// The latest attempt's jobs, from every page: a failure can be on page
+/// two (NEX-127). A page that fails fails the read.
+async fn job_pages<T: DeserializeOwned>(
+    client: &Client,
+    full_name: &str,
+    run_id: u64,
+) -> Result<Vec<T>> {
     let name = checked_name(full_name)?;
-    let mut failed = Vec::new();
+    let mut all = Vec::new();
     for page in 1..=MAX_PAGES {
         let (jobs, next) = client
-            .rest_get::<Jobs>(&format!(
+            .rest_get::<Jobs<T>>(&format!(
                 "/repos/{name}/actions/runs/{run_id}/jobs?filter=latest&per_page=100&page={page}"
             ))
             .await?;
-        failed.extend(
-            jobs.jobs
-                .into_iter()
-                .filter(|j| did_not_pass(j.conclusion.as_deref()))
-                .map(|j| j.name),
-        );
+        all.extend(jobs.jobs);
         if !next {
-            return Ok(failed);
+            return Ok(all);
         }
     }
     Err(too_many(client, "jobs in this run"))
+}
+
+/// The names of the latest attempt's jobs that did not pass.
+pub async fn failed_jobs(client: &Client, full_name: &str, run_id: u64) -> Result<Vec<String>> {
+    let jobs: Vec<JobState> = job_pages(client, full_name, run_id).await?;
+    Ok(jobs
+        .into_iter()
+        .filter(|j| did_not_pass(j.conclusion.as_deref()))
+        .map(|j| j.name)
+        .collect())
+}
+
+/// The latest attempt's jobs (NEX-290). A job with no ID or status is an
+/// answer ngt cannot judge: it fails the read. A time that does not
+/// parse is `None`: the host did not say.
+pub async fn run_jobs(client: &Client, full_name: &str, run_id: u64) -> Result<Vec<JobInfo>> {
+    let rows: Vec<JobRow> = job_pages(client, full_name, run_id).await?;
+    rows.into_iter()
+        .map(|j| {
+            let time = |t: Option<&str>| t.and_then(parse_ms);
+            Ok(JobInfo {
+                started_at_ms: time(j.started_at.as_deref()),
+                completed_at_ms: time(j.completed_at.as_deref()),
+                id: j.id,
+                name: j.name,
+                status: j
+                    .status
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| Error::Host {
+                        host: client.host().to_string(),
+                        message: "unexpected answer: a job without its status".into(),
+                    })?,
+                conclusion: j.conclusion.filter(|c| !c.is_empty()),
+            })
+        })
+        .collect()
 }
 
 /// The runs of one commit: by `head_sha`, never by branch (a fork PR's

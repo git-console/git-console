@@ -1,0 +1,35 @@
+---
+source: crates/tui/tests/render.rs
+expression: "super::diff_view::painted(&h, 80, 24)"
+---
+ ngt · landed › ccccccc runs                                    synced just now
+ccccc
+ ccccccc Hotfix: header height · org/web-app
+ RUNS 1 failing, 1 running, 1 not known, 3 passing
+
+    RUN             STATE                          TIME  EVENT
+› ✗ Tests           failing                         12m  push
+ccr.................rrrrrrrrrrrrrrrrrrrrrrrrrrrr
+  ◉ Deploy          running                         59m  push
+ccc.................cccccccccccccccccccccccccccc
+  ? Docs            not known (action_required)      1m  push
+cc
+  ✓ Build           passing                          6m  push
+ccg.................gggggggggggggggggggggggggggg
+  ✓ Lint            passing                          2m  push
+ccg.................gggggggggggggggggggggggggggg
+  ✓ Merge checks    passing                          3m  merge_group
+ccg.................gggggggggggggggggggggggggggg
+
+
+
+
+
+
+
+
+
+
+
+
+ j/k move · enter log · o open run · : command · r sync · esc back · ? all keys

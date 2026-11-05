@@ -226,6 +226,7 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   ```
   wide:   ngt · next › #4812 › diff
           ngt · ci › #4812 checks › log Tests
+          ngt · ci › landed › a1b2c3d runs › log Tests
           ngt · doctor
   narrow: ngt · #4812 › diff
   ```
@@ -266,6 +267,9 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
     diff shows only `files`.
   - Checks: `checks` (the newest run of each; `, more not read` when
     the host cut the list), `failing`, `running`.
+  - A landing's runs: `runs`, `failing`, `running`. All three say `not
+    known` until a complete runs list says: a list that does not reach
+    the landing can miss runs.
   - Job log: `job`, `lines` (`, start cut` when only the end was read),
     `errors` (`3 marked`).
   - x-ray: `commits` (`3`, or `250 of 300`), `versions` (numbered
@@ -329,6 +333,49 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   description says it is being read. Focus stays on the list: `J` `K`
   scroll the pane, `p` hides it (kept per account), Enter opens the PR.
   Below 120x30 neither the pane nor `p` shows.
+- A landing's runs (NEX-290, founder 2026-11-03: "runs, then logs"):
+  Enter or `C` on a landed commit with no PR number, or `C` on a red
+  landing with a PR, whose failing `push` run sits on the merge commit.
+  The hints say `enter CI runs` and `C runs` on those rows, in the cells
+  of `open PR` and `checks`. A red landing ends in ngt, not in the
+  browser: one path from the CI board to the failing log.
+  ```
+  ngt · ci › landed › a1b2c3d runs
+
+    a1b2c3d Fix the header · org/web-app
+    RUNS 1 failing, 2 passing
+
+      RUN            STATE     TIME  EVENT
+  › ✗ Tests          failing    12m  push
+    ✓ Lint           passing     2m  push
+    ✓ Build          passing     6m  push
+
+    enter log · o open run · esc back
+  ```
+  The rows are the newest run of each workflow on the commit, from the
+  cache, worst first, then by name: the runs the landing's CI counts,
+  so a row and the landing agree. Older runs are counted in the head.
+  RUN and STATE size to the rows; the event goes first when room is
+  short, then the time. TIME is the run's own, up to the last read while
+  it runs, and blank when the host gave no times. A conclusion ngt does
+  not know says what the host sent (`not known (action_required)`). The
+  age on the top line is the repo's last landed sync; when that sync
+  failed the top line says so, the view says the rows may be old, and
+  the rows stay. Rows from a list that does not reach the landing can
+  miss runs: the head adds `runs list not whole` in warn. The jobs are
+  read only on Enter, and never stored. With no row the view says which
+  it is, and never `passing`: `Reading the runs` (the first read), `Runs
+  not read yet · r syncs` (no sync reached it yet), `The runs list does
+  not reach this commit · o opens it` (a newer sync did not reach it,
+  and `r` would change nothing: the walk stops at its page cap), `No
+  workflow ran on this commit.` (the list reaches it and holds none),
+  `Not known: this commit's CI history may have expired.` (no run on a
+  commit past the repo's retention), `cannot read the runs` (the cache
+  read failed; rows
+  read before stay). Enter on a run that did not pass opens the first
+  failing job's log, and its head says how many more jobs failed. A
+  failed jobs read says why above the rows. A run whose newest attempt
+  has no failing job, or that has no job, opens nothing and says so.
 - Landed (NEX-262, founder 2026-10-31 from the landed mockup): a
   summary strip over the whole window, not only the rows read: `Landed`
   (bold, the view's title), the scope (`last 24 hours · 41 commits in 7

@@ -508,6 +508,78 @@ pub fn newest_runs<'a>(runs: &[&'a WorkflowRun]) -> Vec<&'a WorkflowRun> {
     out
 }
 
+impl WorkflowRun {
+    /// How this run stands, by the rule of `ci_of`, so a run's row agrees
+    /// with its landing's CI: a conclusion ngt does not know (such as
+    /// `action_required`) is `Unknown`, never a pass (NEX-290).
+    pub fn outcome(&self) -> crate::checks::Outcome {
+        use crate::checks::Outcome;
+        match (self.status.as_str(), self.conclusion.as_deref()) {
+            (_, Some("failure" | "timed_out" | "startup_failure")) => Outcome::Failed,
+            (status, _) if status != "completed" => Outcome::Running,
+            (_, Some("cancelled")) => Outcome::Cancelled,
+            (_, Some("success")) => Outcome::Passed,
+            (_, Some("neutral" | "skipped")) => Outcome::Skipped,
+            _ => Outcome::Unknown,
+        }
+    }
+
+    /// How long it took, or had run at `as_of_ms` when it has not ended.
+    /// `None` when the host gave no times, or they are out of order.
+    pub fn took_ms(&self, as_of_ms: Option<i64>) -> Option<i64> {
+        let end = if self.status == "completed" {
+            self.updated_at_ms
+        } else {
+            as_of_ms
+        };
+        end?.checked_sub(self.started_at_ms?).filter(|ms| *ms >= 0)
+    }
+}
+
+/// The stored runs of one landing (NEX-290): the answer to
+/// `Command::LandingRuns`, named by its repo and commit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LandingRuns {
+    pub repo: String,
+    pub oid: String,
+    /// The newest run of each workflow, as `ci_of` counts them: worst
+    /// first, then by name.
+    pub runs: Vec<WorkflowRun>,
+    /// Older runs of the same workflows on this commit, not counted.
+    pub replaced: usize,
+    /// The commit's CI as stored. Show `ci_at`.
+    pub ci: Ci,
+    /// `None`: the cache holds no such landing.
+    pub landed_at_ms: Option<i64>,
+    pub retention: crate::ci::Retention,
+    /// The repo's last landed sync that ended well: how old the runs are.
+    pub synced_at_ms: Option<i64>,
+    /// The runs lists reach back to the landing: `runs` holds all of
+    /// them. Else a count is only what was read.
+    pub complete: bool,
+    /// The repo's last landed sync failed: the rows may be old.
+    pub sync_failed: bool,
+}
+
+impl LandingRuns {
+    /// A sync newer than the landing did not reach it: the runs walk
+    /// stops at `MAX_RUN_PAGES`, so the next sync will not either.
+    pub fn beyond_list(&self) -> bool {
+        !self.complete
+            && self.runs.is_empty()
+            && matches!((self.synced_at_ms, self.landed_at_ms), (Some(s), Some(at)) if s > at)
+    }
+
+    /// As `LandedRow::ci_at`: "no runs" on a commit older than its repo
+    /// keeps CI history is not known (NEX-75).
+    pub fn ci_at(&self, now_ms: i64) -> Ci {
+        match self.ci {
+            Ci::NoRuns if self.retention.may_have_expired(self.landed_at_ms, now_ms) => Ci::Unknown,
+            ci => ci,
+        }
+    }
+}
+
 impl LandedRow {
     /// It reached the branch without a PR (NEX-162): a direct push the
     /// host links to no PR, or a force push. Such a change skipped review;
@@ -2019,6 +2091,67 @@ mod tests {
         );
         assert_eq!(m.gone, ["activity:7"]);
         assert_eq!(m.done, ["activity:9", "activity:8", "activity:6"]);
+    }
+
+    /// NEX-290: a run's row and its landing's CI never disagree: one run
+    /// alone gives the CI its outcome says, and a conclusion ngt does
+    /// not know is not a pass.
+    #[test]
+    fn a_runs_outcome_agrees_with_its_landings_ci() {
+        use crate::checks::Outcome;
+        for (status, conclusion, outcome, ci) in [
+            ("completed", Some("failure"), Outcome::Failed, Ci::Fail),
+            ("completed", Some("timed_out"), Outcome::Failed, Ci::Fail),
+            (
+                "completed",
+                Some("startup_failure"),
+                Outcome::Failed,
+                Ci::Fail,
+            ),
+            ("in_progress", None, Outcome::Running, Ci::Running),
+            ("queued", None, Outcome::Running, Ci::Running),
+            (
+                "completed",
+                Some("cancelled"),
+                Outcome::Cancelled,
+                Ci::Cancelled,
+            ),
+            ("completed", Some("success"), Outcome::Passed, Ci::Pass),
+            ("completed", Some("neutral"), Outcome::Skipped, Ci::Pass),
+            ("completed", Some("skipped"), Outcome::Skipped, Ci::Pass),
+            (
+                "completed",
+                Some("action_required"),
+                Outcome::Unknown,
+                Ci::Unknown,
+            ),
+            ("completed", Some("stale"), Outcome::Unknown, Ci::Unknown),
+            ("completed", None, Outcome::Unknown, Ci::Unknown),
+        ] {
+            let r = run(1, 1, status, conclusion);
+            assert_eq!(r.outcome(), outcome, "{status} {conclusion:?}");
+            assert_eq!(ci_of(&[&r], true), ci, "{status} {conclusion:?}");
+        }
+    }
+
+    /// NEX-290: a finished run took until its last change; one still
+    /// running had run until the read. No times, or times out of order,
+    /// are no time, never 0.
+    #[test]
+    fn a_run_takes_its_time_from_stored_times_only() {
+        let mut r = run(1, 1, "completed", Some("success"));
+        r.started_at_ms = Some(1_000);
+        r.updated_at_ms = Some(61_000);
+        assert_eq!(r.took_ms(Some(500_000)), Some(60_000));
+        r.status = "in_progress".into();
+        assert_eq!(r.took_ms(Some(31_000)), Some(30_000));
+        assert_eq!(r.took_ms(None), None);
+        r.status = "completed".into();
+        r.updated_at_ms = Some(500);
+        assert_eq!(r.took_ms(None), None, "out of order");
+        r.started_at_ms = None;
+        r.updated_at_ms = Some(61_000);
+        assert_eq!(r.took_ms(None), None, "no start");
     }
 
     fn run(workflow: u64, id: u64, status: &str, conclusion: Option<&str>) -> WorkflowRun {

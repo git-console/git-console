@@ -5,7 +5,8 @@
 //! can be quoted text (a PR body a workflow prints), not a failure.
 //! `n`/`N` go between errors, `t` shows the lines' times, `G` goes to the
 //! end. At most the log's last 4 MiB are read; the header says what was
-//! left out. A job that still runs has no log yet, and it says so.
+//! left out. A job that still runs has no log yet, and it says so. From a
+//! landing's runs (NEX-290) it names the commit and the run, not a PR.
 
 use std::cell::Cell;
 use std::sync::Arc;
@@ -129,9 +130,20 @@ const SIDE_STEP: usize = 8;
 /// Lines shown above an error when the view jumps to it.
 const ABOVE: usize = 3;
 
+/// What the job belongs to: where `o` goes, and what the header names.
+enum Source {
+    Pr(u64),
+    /// A landing's run; `more`: how many other jobs of it failed.
+    Landing {
+        oid: String,
+        run_id: u64,
+        more: usize,
+    },
+}
+
 pub struct LogView {
     repo: String,
-    number: u64,
+    source: Source,
     job_id: u64,
     check: CheckRecord,
     log: Option<Arc<LogRows>>,
@@ -154,9 +166,27 @@ pub struct LogView {
 impl LogView {
     /// `check` is a GitHub Actions job: its key is `run:<job ID>`.
     pub fn new(repo: String, number: u64, job_id: u64, check: CheckRecord, tz: TimeZone) -> Self {
+        Self::of(repo, Source::Pr(number), job_id, check, tz)
+    }
+
+    /// The failing job of a landing's run; `more` other jobs failed too.
+    pub fn of_landing(
+        repo: String,
+        oid: String,
+        run_id: u64,
+        job_id: u64,
+        check: CheckRecord,
+        more: usize,
+        tz: TimeZone,
+    ) -> Self {
+        let source = Source::Landing { oid, run_id, more };
+        Self::of(repo, source, job_id, check, tz)
+    }
+
+    fn of(repo: String, source: Source, job_id: u64, check: CheckRecord, tz: TimeZone) -> Self {
         Self {
             repo,
-            number,
+            source,
             job_id,
             check,
             log: None,
@@ -251,9 +281,22 @@ impl LogView {
             .workflow
             .as_deref()
             .map_or(String::new(), |w| format!(" · {}", clean(w)));
+        let whence = match &self.source {
+            Source::Pr(number) => format!("{}#{number}{workflow}", self.repo),
+            Source::Landing { oid, more: 0, .. } => {
+                format!("{}@{:.7}{workflow}", self.repo, oid)
+            }
+            Source::Landing { oid, more, .. } => {
+                let jobs = if *more == 1 { "job" } else { "jobs" };
+                format!(
+                    "{}@{:.7}{workflow} · {more} more {jobs} failed",
+                    self.repo, oid
+                )
+            }
+        };
         let mut out = vec![Line::from(vec![
             Span::styled(format!(" {} ", clean(&self.check.name)), t.title),
-            Span::styled(format!("{}#{}{workflow}", self.repo, self.number), t.muted),
+            Span::styled(whence, t.muted),
         ])];
         // Whether the log is read, and why not, is in the app's header
         // (NEX-157); what to do about a running job stays here.
@@ -421,10 +464,18 @@ impl Component for LogView {
                 });
             }
             (BROWSE, _) => {
-                return Action::Send(Command::Browse(Page::Checks {
-                    repo: self.repo.clone(),
-                    number: self.number,
-                    check_run: Some(self.job_id),
+                let repo = self.repo.clone();
+                return Action::Send(Command::Browse(match self.source {
+                    Source::Pr(number) => Page::Checks {
+                        repo,
+                        number,
+                        check_run: Some(self.job_id),
+                    },
+                    Source::Landing { run_id, .. } => Page::Run {
+                        repo,
+                        run_id,
+                        job: Some(self.job_id),
+                    },
                 }));
             }
             _ => return Action::None,

@@ -23,6 +23,50 @@ pub struct RunInfo {
     pub head_sha: String,
 }
 
+/// A job of a run's latest attempt, as the host reports it (NEX-290).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobInfo {
+    /// Its check run's database ID: `job_log` reads its log by it.
+    pub id: u64,
+    /// Host text: clean it to show it.
+    pub name: String,
+    /// `queued`, `in_progress`, `completed`, … verbatim.
+    pub status: String,
+    /// `success`, `failure`, `cancelled`, … when completed, verbatim.
+    pub conclusion: Option<String>,
+    pub started_at_ms: Option<i64>,
+    pub completed_at_ms: Option<i64>,
+}
+
+impl JobInfo {
+    /// The job failed, by the rule a run fails by (`landed::ci_of`). A
+    /// cancelled job did not fail: its log does not say why a run is red.
+    pub fn failed(&self) -> bool {
+        matches!(
+            self.conclusion.as_deref(),
+            Some("failure" | "timed_out" | "startup_failure")
+        )
+    }
+
+    /// The job as a check of `workflow`, in the shape the job log reads:
+    /// the check view's key, and status and conclusion as GraphQL says
+    /// them, which `checks::outcome` knows.
+    pub fn check(&self, workflow: &str, event: &str) -> crate::cache::CheckRecord {
+        crate::cache::CheckRecord {
+            key: format!("run:{}", self.id),
+            kind: crate::cache::CheckKind::Run,
+            name: self.name.clone(),
+            workflow: Some(workflow.to_owned()),
+            event: Some(event.to_owned()),
+            status: Some(self.status.to_uppercase()),
+            conclusion: self.conclusion.as_deref().map(str::to_uppercase),
+            started_at_ms: self.started_at_ms,
+            completed_at_ms: self.completed_at_ms,
+            url: None,
+        }
+    }
+}
+
 /// One re-run, ready to send after the user confirms.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RerunPlan {
@@ -264,6 +308,36 @@ pub async fn plans<P: Provider>(
 mod tests {
     use super::*;
     use ngt_proto::Host;
+
+    /// NEX-290: a failed job, as a run fails. Its check is what the job
+    /// log reads: the log opens at the first error only when it reads
+    /// as failed. A cancelled or running job is no failing job.
+    #[test]
+    fn a_job_fails_as_a_run_fails_and_reads_as_a_check() {
+        use crate::checks::{Outcome, outcome};
+        let job = |status: &str, conclusion: Option<&str>| JobInfo {
+            id: 7,
+            name: "build".into(),
+            status: status.into(),
+            conclusion: conclusion.map(str::to_owned),
+            started_at_ms: Some(1),
+            completed_at_ms: Some(2),
+        };
+        for (status, conclusion, failed, shown) in [
+            ("completed", Some("failure"), true, Outcome::Failed),
+            ("completed", Some("timed_out"), true, Outcome::Failed),
+            ("completed", Some("cancelled"), false, Outcome::Cancelled),
+            ("completed", Some("success"), false, Outcome::Passed),
+            ("in_progress", None, false, Outcome::Running),
+        ] {
+            let j = job(status, conclusion);
+            assert_eq!(j.failed(), failed, "{conclusion:?}");
+            let c = j.check("Tests", "push");
+            assert_eq!(outcome(&c), shown, "{conclusion:?}");
+            assert_eq!(c.key, "run:7");
+            assert_eq!(c.workflow.as_deref(), Some("Tests"));
+        }
+    }
 
     fn plan(status: &str, failed: &[&str], head: &str) -> RerunPlan {
         RerunPlan {

@@ -4147,6 +4147,178 @@ mod actions {
         assert!(err.to_string().contains("more than 1000 jobs"), "{err}");
     }
 
+    /// NEX-290: a run's jobs with their IDs, states and times, from a
+    /// real answer (cli/cli run 41720844033: five passed, one failed).
+    #[tokio::test]
+    async fn a_runs_jobs_keep_their_ids_states_and_times() {
+        let (server, client) = client().await;
+        let answer: Value =
+            serde_json::from_str(include_str!("fixtures/run_jobs_cli_cli.json")).unwrap();
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs/42/jobs"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .mount(&server)
+            .await;
+        let jobs = ngt_github::actions::run_jobs(&client, "o/r", 42)
+            .await
+            .unwrap();
+        assert_eq!(jobs.len(), 6);
+        let failed: Vec<_> = jobs.iter().filter(|j| j.failed()).collect();
+        assert_eq!(failed.len(), 1, "{jobs:?}");
+        let job = failed[0];
+        assert_eq!(job.id, 126212878432);
+        assert_eq!(job.name, "build (windows-latest)");
+        assert_eq!(job.status, "completed");
+        assert_eq!(job.conclusion.as_deref(), Some("failure"));
+        let took = job.completed_at_ms.unwrap() - job.started_at_ms.unwrap();
+        assert_eq!(took, 413_000);
+    }
+
+    /// A running job has no conclusion and no end; a time that does not
+    /// parse is no time. A job without a status cannot be judged: the
+    /// read fails, and no list of the others looks whole.
+    #[tokio::test]
+    async fn a_job_shows_only_what_the_host_said() {
+        let (server, client) = client().await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs/42/jobs"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "jobs": [
+                { "id": 7, "name": "test", "status": "in_progress", "conclusion": null,
+                  "started_at": "soon", "completed_at": null }
+            ] })))
+            .mount(&server)
+            .await;
+        let jobs = ngt_github::actions::run_jobs(&client, "o/r", 42)
+            .await
+            .unwrap();
+        assert_eq!(jobs[0].id, 7);
+        assert_eq!(jobs[0].status, "in_progress");
+        assert_eq!(jobs[0].conclusion, None);
+        assert_eq!(jobs[0].started_at_ms, None);
+        assert!(!jobs[0].failed());
+        server.reset().await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs/42/jobs"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "jobs": [
+                { "id": 7, "name": "test", "conclusion": "failure" }
+            ] })))
+            .mount(&server)
+            .await;
+        let err = ngt_github::actions::run_jobs(&client, "o/r", 42)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Host, "{err}");
+        assert!(err.to_string().contains("without its status"), "{err}");
+    }
+
+    /// NEX-127: a failed job on page two still counts.
+    #[tokio::test]
+    async fn run_jobs_reads_every_page() {
+        use wiremock::matchers::query_param;
+        let (server, client) = client().await;
+        let job = |id: u64, conclusion: &str| {
+            json!({ "id": id, "name": format!("job {id}"), "status": "completed",
+                    "conclusion": conclusion })
+        };
+        let green: Vec<Value> = (1..=100).map(|i| job(i, "success")).collect();
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs/42/jobs"))
+            .and(query_param("page", "1"))
+            .respond_with(jobs_page(&server, Value::Array(green), true))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs/42/jobs"))
+            .and(query_param("page", "2"))
+            .respond_with(jobs_page(&server, json!([job(101, "failure")]), false))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let jobs = ngt_github::actions::run_jobs(&client, "o/r", 42)
+            .await
+            .unwrap();
+        assert_eq!(jobs.len(), 101);
+        assert_eq!(jobs.iter().find(|j| j.failed()).map(|j| j.id), Some(101));
+    }
+
+    /// AGENTS.md's failure paths through the real client: 403, 429, a
+    /// timeout, malformed JSON and a page that fails after the first.
+    /// Each is an error with its code; no part of the list comes back.
+    #[tokio::test]
+    async fn a_failed_jobs_read_is_an_error_with_its_code() {
+        use wiremock::matchers::query_param;
+        let slow = ResponseTemplate::new(200)
+            .set_body_json(json!({ "jobs": [] }))
+            .set_delay(Duration::from_secs(1));
+        let cases: Vec<(&str, ResponseTemplate, ErrorCode, Duration)> = vec![
+            (
+                "403",
+                ResponseTemplate::new(403).set_body_json(json!({ "message": "Forbidden" })),
+                ErrorCode::Host,
+                Duration::from_secs(5),
+            ),
+            (
+                "429",
+                ResponseTemplate::new(429).set_body_string("slow down"),
+                ErrorCode::RateLimited,
+                Duration::from_secs(5),
+            ),
+            (
+                "timeout",
+                slow,
+                ErrorCode::Network,
+                Duration::from_millis(150),
+            ),
+            (
+                "malformed",
+                ResponseTemplate::new(200).set_body_string("{\"jobs\": ["),
+                ErrorCode::Host,
+                Duration::from_secs(5),
+            ),
+        ];
+        for (name, answer, code, request_timeout) in cases {
+            let server = MockServer::start().await;
+            Mock::given(method("GET"))
+                .and(path("/repos/o/r/actions/runs/42/jobs"))
+                .respond_with(answer)
+                .mount(&server)
+                .await;
+            let client = Client::for_local_test(
+                &format!("{}/graphql", server.uri()),
+                SecretString::from(TOKEN.to_owned()),
+                Pacing {
+                    request_timeout,
+                    ..fast()
+                },
+            )
+            .unwrap();
+            let err = ngt_github::actions::run_jobs(&client, "o/r", 42)
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), code, "{name}: {err}");
+        }
+        let (server, client) = client().await;
+        let job = json!({ "id": 7, "name": "lint", "status": "completed",
+                          "conclusion": "failure" });
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs/42/jobs"))
+            .and(query_param("page", "1"))
+            .respond_with(jobs_page(&server, json!([job]), true))
+            .mount(&server)
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/repos/o/r/actions/runs/42/jobs"))
+            .and(query_param("page", "2"))
+            .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "60"))
+            .mount(&server)
+            .await;
+        let err = ngt_github::actions::run_jobs(&client, "o/r", 42)
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::RateLimited, "partial page: {err}");
+    }
+
     /// NEX-127: the runs of a commit come from every page too.
     #[tokio::test]
     async fn runs_for_head_reads_every_page() {

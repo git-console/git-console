@@ -7,13 +7,14 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
-- `/` in the diff filters to the hunks with a match, as `/` filters the
-  list (NEX-296). It searches code, hunk sections, file paths and thread
-  text, with the list's smart case. Hunks without a match fold to their
-  heads, and files without one fold to one row, which counts files with
-  no lines to search apart. Threads stay. The header counts the matches,
-  and they are underlined. Esc shows every file again, with the same
-  line on top.
+- A red landing no longer ends in the browser (NEX-290). Enter or `C`
+  on a landed commit with no PR number shows its workflow runs from the
+  cache, worst first, with `o` per run. `C` does the same on a red
+  landing with a PR; Enter there still opens the PR. Enter on a run that
+  did not pass reads its jobs and opens the failing job's log in ngt.
+  From `:ci`: Enter on the red branch, Enter or `C` on the landing, Enter
+  on the run. A commit whose runs are not read yet, or that has none,
+  says which, and a failed sync shows there.
 - `d` and `C` open the diff and the checks of the chosen row's PR in
   `:next`, landed, activity, search, overlap and the path view, as in
   the list (NEX-289). `:ci` gets `d`; its `C` stays as it was. Esc comes

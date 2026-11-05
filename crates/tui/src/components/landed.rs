@@ -2,7 +2,8 @@
 //! first, grouped by local day. Each commit shows its PR, the CI on it
 //! (`push` and `merge_group` workflows) and the first release that holds
 //! it (NEX-65). What is not known says so; the header says how far to
-//! trust the list.
+//! trust the list. Enter and `C` on a commit with no PR number open its
+//! workflow runs, and `C` does on any red landing (NEX-290).
 
 use crossterm::event::KeyCode;
 use jiff::Timestamp;
@@ -33,7 +34,7 @@ use crate::format::{age, ago, duration};
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
 use crate::theme::Theme;
 
-const KEYS: &[Entry] = &[
+const ENTRIES: [Entry; 15] = [
     Entry {
         keys: &[
             Key::char('j'),
@@ -161,6 +162,38 @@ const KEYS: &[Entry] = &[
     crate::keys::CHECKS,
 ];
 
+const KEYS: &[Entry] = &ENTRIES;
+
+/// `C` on a landing whose runs it opens (NEX-290). Each label fills the
+/// cells of the one it replaces, spaces too: no key moves as the cursor
+/// moves.
+const C_RUNS: Entry = Entry {
+    label: "runs  ",
+    short: "runs  ",
+    ..ENTRIES[CHECKS]
+};
+
+/// The keys on a red landing with a PR: Enter stays, `C` opens its runs.
+/// The failing `push` run sits on the merge commit, so the PR head's
+/// checks do not hold it.
+const RED_PR_KEYS: &[Entry] = &{
+    let mut keys = ENTRIES;
+    keys[CHECKS] = C_RUNS;
+    keys
+};
+
+/// The keys on a commit with no PR number: Enter and `C` open its runs.
+const NO_PR_KEYS: &[Entry] = &{
+    let mut keys = ENTRIES;
+    keys[OPEN] = Entry {
+        label: "CI runs",
+        short: "CI runs",
+        ..ENTRIES[OPEN]
+    };
+    keys[CHECKS] = C_RUNS;
+    keys
+};
+
 /// A landing's change, and when its tint started (NEX-255).
 type Tint = (Change, std::cell::Cell<Option<i64>>);
 
@@ -264,9 +297,12 @@ pub struct LandedView {
     /// The values the session sent, for the filter's popup (NEX-179).
     values: std::sync::Arc<ngt_core::complete::Values>,
     passing: usize,
-    /// A row shown has a known PR: Enter keeps its cell on the others
+    /// A row shown has a known PR: `d` keeps its cell on the others
     /// (NEX-280). Set where the rows are built, never in a frame.
     any_pr: bool,
+    /// A row shown opens something: its PR, or its runs. Enter and `C`
+    /// keep their cells on the others (NEX-290).
+    any_open: bool,
     /// The quick filter on screen, its query per tab, and how many rows
     /// each would show with the `/` filter (NEX-262).
     tab: usize,
@@ -341,6 +377,25 @@ pub(crate) fn release_label(r: &Release, max: usize, t: &Theme) -> (String, Styl
     }
 }
 
+/// Enter and `C` on this commit open its runs (NEX-290): no PR number is
+/// stored, and runs need only the commit's SHA. A force push that names
+/// a PR keeps opening that PR, as it did.
+fn opens_runs(r: &LandedRow) -> bool {
+    !matches!(r.pr, PrLink::Pr(_)) && !r.oid.is_empty()
+}
+
+/// `C` on this commit opens its runs: a red landing's failing run is on
+/// the commit itself, whatever its PR link. Elsewhere `C` is the PR's
+/// checks (NEX-289).
+fn c_opens_runs(r: &LandedRow, now_ms: i64) -> bool {
+    opens_runs(r) || (r.ci_at(now_ms) == Ci::Fail && !r.oid.is_empty())
+}
+
+/// Enter and `C` open something on this commit: its PR, or its runs.
+fn opens(r: &LandedRow) -> bool {
+    matches!(r.pr, PrLink::Pr(_)) || opens_runs(r)
+}
+
 fn local(ms: i64, tz: &TimeZone) -> Option<jiff::Zoned> {
     Timestamp::from_millisecond(ms)
         .ok()
@@ -369,6 +424,7 @@ impl LandedView {
             values: std::sync::Arc::default(),
             passing: 0,
             any_pr: false,
+            any_open: false,
             tab: 0,
             tab_queries: TABS
                 .iter()
@@ -601,7 +657,7 @@ impl LandedView {
         let mut rows = Vec::new();
         let mut day = None;
         let mut passing = 0;
-        let mut any_pr = false;
+        let (mut any_pr, mut any_open) = (false, false);
         let mut counts = [0; TABS.len()];
         for (i, r) in feed
             .rows
@@ -620,6 +676,7 @@ impl LandedView {
             }
             passing += 1;
             any_pr |= matches!(r.pr, PrLink::Pr(_));
+            any_open |= opens(r);
             if let Some(d) = local(r.landed_at_ms, &self.tz).map(|z| z.date())
                 && Some(d) != day
             {
@@ -630,6 +687,7 @@ impl LandedView {
         }
         self.passing = passing;
         self.any_pr = any_pr;
+        self.any_open = any_open;
         self.tab_counts = counts;
         self.rows = rows;
         self.top = self.top.min(self.rows.len().saturating_sub(1));
@@ -1507,12 +1565,27 @@ pub(crate) fn view_key(filter: &Filter) -> String {
 
 impl LandedView {
     /// Open the chosen landing's PR, its diff or its checks (Enter, `d`,
-    /// `C`); the PR is found by number. A commit with no known PR says
-    /// why it opens nothing.
+    /// `C`); the PR is found by number. On a commit with no PR number,
+    /// Enter and `C` open its runs, and `C` does on any red landing
+    /// (NEX-290). Else a commit with no known PR says why it opens
+    /// nothing.
     fn find(&mut self, goal: Goal) -> Action {
         let Some(row) = self.chosen() else {
             return Action::Consumed;
         };
+        let runs = match goal {
+            Goal::Pr => opens_runs(row),
+            Goal::Checks => c_opens_runs(row, self.now_ms.get()),
+            Goal::Diff => false,
+        };
+        if runs {
+            return Action::Push(Box::new(super::runs::RunsView::new(
+                row.repo.clone(),
+                row.oid.clone(),
+                row.headline.clone(),
+                self.tz.clone(),
+            )));
+        }
         match row.pr {
             PrLink::Pr(number) => {
                 let target = PrTarget::Ref {
@@ -1587,12 +1660,10 @@ impl Component for LandedView {
             MOVE | PAGE | ENDS | BROWSE => self.chosen().is_some(),
             NEXT_RED | TAB => self.feed.is_some(),
             // While the `/` input has the keys, Enter applies the filter
-            // (NEX-231): the header must not offer "open PR". Nor on a
-            // commit with no PR, or whose PR is not known (NEX-280); nor
-            // `d` and `C` (NEX-289).
-            OPEN | DIFF | CHECKS => {
-                !self.typing() && self.chosen().is_some_and(|r| matches!(r.pr, PrLink::Pr(_)))
-            }
+            // (NEX-231): the header must not offer "open PR". On a commit
+            // with no PR number both open its runs (NEX-290).
+            OPEN | CHECKS => !self.typing() && self.chosen().is_some_and(opens),
+            DIFF => !self.typing() && self.chosen().is_some_and(|r| matches!(r.pr, PrLink::Pr(_))),
             CLEAR => self.query.is_some(),
             OLDER => self.feed.as_ref().is_some_and(|f| {
                 if f.filter == self.filter {
@@ -1612,9 +1683,14 @@ impl Component for LandedView {
     }
 
     /// They keep their cells on such a commit while another row shown
-    /// has a PR; with none (the Direct tab), they drop out.
+    /// can use them; with none, they drop out.
     fn reserved(&self, index: usize) -> bool {
-        self.answers(index) && self.any_pr
+        self.answers(index)
+            && if index == DIFF {
+                self.any_pr
+            } else {
+                self.any_open
+            }
     }
 
     fn typing_hints(&self) -> Option<&'static [crate::keys::Entry]> {
@@ -1739,7 +1815,12 @@ impl Component for LandedView {
     }
 
     fn keymap(&self) -> &'static [Entry] {
-        KEYS
+        let now = self.now_ms.get();
+        match self.chosen() {
+            Some(r) if opens_runs(r) => NO_PR_KEYS,
+            Some(r) if c_opens_runs(r, now) => RED_PR_KEYS,
+            _ => KEYS,
+        }
     }
 
     fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {

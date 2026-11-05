@@ -22,16 +22,17 @@ same change as a key.
 - A key that cannot act now is not offered: the header, the palette and
   `?` leave it out. Examples: Enter and `j` `k` with no row, `c` with
   no other version, `R` when every job of the workflow passed, `}` `{` and
-  `f` in a diff of one file, Enter on a commit or event whose PR is not
-  known, `o` on a deleted branch. A key that says why it cannot act
+  `f` in a diff of one file, Enter on an event whose PR is not known,
+  `o` on a deleted branch. A key that says why it cannot act
   still says it when you press it (NEX-280).
 - A key that cannot act on the row under the cursor, but can on other
   rows, keeps its place in the header's grid and footer, blank, so no
-  key moves as the cursor moves: Enter on a commit or event whose PR is
-  not known, `o` on a deleted branch, `enter log` on a check with no
-  log, `R` on a job whose workflow passed, `d` and `C` on a row with
-  no known PR, `p` on a branch in `:ci`, `o` on a heading or a file
-  in the path view. A key that cannot act
+  key moves as the cursor moves: Enter on an event whose PR is not
+  known, `o` on a deleted branch, `enter log` on a check with no
+  log, `enter log` on a run that passed, `R` on a job whose workflow
+  passed, `d` and `C` on a row with no known PR, `p` on a branch in
+  `:ci`, `o` on a heading or a file in the path view. A key that cannot
+  act
   anywhere in the view drops out. The palette and `?` leave out both
   (founder, 2026-11-03, NEX-280).
 - A picker or menu opened again starts on the row you last chose: the
@@ -109,6 +110,7 @@ each one.
 | `c` | x-ray | on a version: compare it with another one |
 | `C` | list, PR | checks |
 | `C` | `:next`, landed, activity, search, overlap, path | the checks of the PR on the row (NEX-289) |
+| `C` | landed, on a red landing or a commit with no PR number | its workflow runs (NEX-290): `C runs` |
 | `C` | `:ci` | a PR's checks, or a branch's red commit in landed (as Enter) |
 | `d` | list, PR | diff |
 | `d` | `:next`, landed, activity, `:ci`, search, overlap, path | the diff of the PR on the row (NEX-289) |
@@ -124,6 +126,7 @@ each one.
 | `l` `h` | x-ray | unfold, fold |
 | `l` `h` | versions compared | unfold, fold the files only the new base changed |
 | Enter, `l` | checks | job log |
+| Enter, `l` | a landing's runs | read the run's jobs and open the failing job's log (NEX-290) |
 | `m` | list, PR | merge, when ready |
 | `m` | activity, landed | read older cached data: more rows in a cut window first, then a longer window, up to 30 days; keep the selection and `/` filter |
 | `n` `N` | PR, diff | next, previous open thread |
@@ -136,7 +139,7 @@ each one.
 | `p` | list | show or hide the preview beside the list (from 120x30); kept per account |
 | `p` | `:ci`, checks | the PR view of the chosen PR; from checks opened in that PR's view, back to it (NEX-271) |
 | `J` `K` | list | scroll the preview |
-| `r` | list, PR, diff, checks, activity, landed, `:next`, log | sync |
+| `r` | list, PR, diff, checks, activity, landed, a landing's runs, `:next`, log | sync |
 | `r` | x-ray | reads the x-ray and the PR's detail from GitHub |
 | `r` | versions compared | compares again from GitHub |
 | `r` | line diff of two versions | reads it again |
@@ -177,6 +180,7 @@ each one.
 | Enter | list filter input | finish a valid filter; keep an invalid query open for correction |
 | Enter | most views | open the chosen item |
 | Enter | PR | the diff at the chosen thread's line; with no thread, the diff (NEX-271) |
+| Enter | landed, on a commit with no PR number | its workflow runs: no PR, or a PR that is not known (NEX-290). The hint says `enter CI runs` |
 | Enter | `:next`, on a `≃` line | list the open PRs that close the same issue; Enter there opens one (NEX-261) |
 
 The x-ray's `c` picker takes the popup keys to move, Enter to compare
@@ -205,12 +209,23 @@ same diff and checks as in the list, on top of the view; Esc comes back
 to the same row. Landed, activity and the path view's merged PRs know
 the PR by its number: ngt finds it first, as Enter does. A row with no
 known PR (a direct push, an event whose PR is not known, a red branch,
-a landed commit in search, a heading) does not offer them. A landed
-commit in search opens `:landed` with Enter, and `d` and `C` work there.
+a landed commit in search, a heading) does not offer them, except `C`
+on a landing, which opens its runs. A landed commit in search opens
+`:landed` with Enter, and `d` and `C` work there.
 In `:next`, on a `≃` line under a row, `d` and `C` act on the row's own
 PR, as `z` and `o` do.
 `:ci` keeps its own `C` (as Enter: a PR's checks, or a branch's red
 commit in landed).
+
+A landing's runs (NEX-290) open from landed. Enter and `C` open them on
+a commit with no PR number; runs need only the commit's SHA. `C` also
+opens them on a red landing with a PR: the failing `push` run sits on
+the merge commit, so the PR head's checks do not hold it. Enter there
+still opens the PR, and `C` on a landing that is not red still opens the
+PR's checks. A force push that names a PR opens that PR. `o` opens the
+chosen run, or the commit when the runs list does not reach it, and `o`
+in the log the job. Enter on a run that passed reads nothing and says
+why. `r` syncs.
 
 Merged and closed PRs offer no review keys (`v`, `X`, `W`, `R`, `m`); a
 comment and thread writes stay.

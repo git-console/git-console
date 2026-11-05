@@ -429,3 +429,11 @@ actionable.
   that has a terminal link is never cut and stays one piece: the link
   finds its whole label in the row's cells (`terminal::link`), so a cut
   ref has no link. The title gives way instead.
+
+- `Component::update` returns nothing. A view that opens another view
+  when a read comes (the runs view's log, NEX-290) keeps the `Action`
+  for `take_action`: the app asks the view on top after each update, and
+  `came_back` drops what a hidden view held. An `Entry`'s words are
+  static: a view whose key means another thing on one row returns a
+  second table from `keymap` (landed's `NO_PR_KEYS`), with a label of the
+  same width, spaces too, or the footer moves the keys after it.

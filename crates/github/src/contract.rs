@@ -665,6 +665,15 @@ fn cases() -> Vec<Case> {
                 "/repositories/212613049/actions/runs?event=push&per_page=3&page=1&created=2026-09-04..2026-09-20&branch=trunk",
             ),
         },
+        // NEX-290: a run's jobs, five passed and one failed. GitHub
+        // deletes runs after the repo's retention: record a new one when
+        // this goes.
+        Case {
+            fixtures: &["run_jobs_cli_cli.json"],
+            replay: Replay::Rest(
+                "/repos/cli/cli/actions/runs/41720844033/jobs?filter=latest&per_page=100&page=1",
+            ),
+        },
         // NEX-81. GitHub deletes check runs after the repo's retention
         // (90 days by default): record new ones when these go.
         Case {

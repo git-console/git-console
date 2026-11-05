@@ -1943,6 +1943,127 @@ fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
     );
 }
 
+/// NEX-290: a landing's runs. A commit holds few runs; 2,000 is the
+/// landed list's own limit, far above any real commit. Names differ in
+/// length, one in every eleven is not ASCII, and states and times vary.
+/// The rows' widths are measured when they arrive, never in a frame.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
+    let _serial = serial();
+    use ngt_core::landed::{
+        Ci, Feed, LandedRow, LandingRuns, MAX_FEED_LIMIT, PrLink, Release, WorkflowRun,
+    };
+    use ngt_core::session::Update;
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.handle_key(KeyEvent::from(KeyCode::Char('L')));
+    let oid = "a".repeat(40);
+    app.update(&Update::Landed(Box::new(Feed {
+        filter: ngt_core::landed::Filter::default(),
+        rows: vec![LandedRow {
+            repo: "org/repo".into(),
+            oid: oid.clone(),
+            headline: "Fix the build".into(),
+            author_login: None,
+            landed_at_ms: queue::NOW,
+            kind: "push".into(),
+            actor_login: None,
+            position: 0,
+            pr: PrLink::None,
+            ci: Ci::Fail,
+            failed: vec![],
+            red: vec![],
+            release: Release::Unknown,
+            reverts: ngt_core::landed::RevertLink::None,
+            reverted_by: ngt_core::landed::RevertLink::None,
+            retention: ngt_core::ci::Retention::default(),
+            pr_facts: None,
+            size: None,
+            passed_on_retry: vec![],
+            timing: Default::default(),
+        }],
+        total: 1,
+        ..Feed::default()
+    })));
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    let runs: Vec<WorkflowRun> = (0..MAX_FEED_LIMIT as u64)
+        .map(|i| WorkflowRun {
+            run_id: i + 1,
+            workflow_id: i + 1,
+            name: if i % 11 == 0 {
+                format!("テスト ✓ {i}")
+            } else {
+                format!("{} {i}", "Workflow".repeat(1 + (i % 9) as usize))
+            },
+            event: if i % 3 == 0 { "merge_group" } else { "push" }.into(),
+            head_sha: oid.clone(),
+            status: if i % 7 == 0 {
+                "in_progress"
+            } else {
+                "completed"
+            }
+            .into(),
+            conclusion: match i % 7 {
+                0 => None,
+                1 => Some("failure".into()),
+                2 => Some("action_required".into()),
+                _ => Some("success".into()),
+            },
+            attempt: 1,
+            created_at_ms: queue::NOW - 3_600_000,
+            started_at_ms: Some(queue::NOW - 3_600_000),
+            updated_at_ms: Some(queue::NOW - (i as i64 % 50) * 60_000),
+        })
+        .collect();
+    let answer = std::sync::Arc::new(LandingRuns {
+        repo: "org/repo".into(),
+        oid,
+        runs,
+        replaced: 0,
+        ci: Ci::Fail,
+        landed_at_ms: Some(queue::NOW),
+        retention: ngt_core::ci::Retention::default(),
+        synced_at_ms: Some(queue::NOW),
+        complete: true,
+        sync_failed: false,
+    });
+    let mut arrivals: Vec<Duration> = (0..20)
+        .map(|_| {
+            let start = Instant::now();
+            app.update(&Update::LandingRuns(answer.clone()));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    arrivals.sort();
+    let arrival = arrivals[arrivals.len() / 2];
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    assert!(check.backend().to_string().contains("Workflow"));
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::PageDown,
+        KeyCode::Char('G'),
+        KeyCode::Char('k'),
+        KeyCode::Char('g'),
+    ];
+    let mut times: Vec<Duration> = (0..400)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    let median = times[times.len() / 2];
+    let p99 = times[times.len() * 99 / 100];
+    eprintln!("runs: arrival {arrival:?}; key to frame: median {median:?}, p99 {p99:?}");
+    assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
+    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
+    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+}
+
 /// NEX-55: the PR view wraps its lines itself on every frame. A long
 /// description (2,000 lines, many wider than the screen) still repaints
 /// within the frame budget.

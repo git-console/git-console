@@ -115,6 +115,13 @@ Controls:
   `hidden_tag_text_never_passes`, `hidden_carriers_never_pass`,
   `escape_sequences_in_titles_never_reach_the_terminal`,
   `odd_spaces_show_as_plain_spaces`.
+- A landing's runs (NEX-290): workflow names, job names, a commit's first
+  line and a run's raw conclusion reach the runs view, the breadcrumb, the
+  header's messages and the job log. All go through `clean` before they
+  show, and job names are read only for the run the user chose, in the
+  user's lane. The log itself reaches the same view as a PR's job log, by
+  the job's numeric ID, under the same rules. Nothing of a run's jobs is
+  stored.
 - PRs that close the same issue (NEX-261): the titles and logins of open
   PRs from any repo and author, also outside the user's queue, reach
   `:next`'s popup and `ngt next --json` (`duplicates`). Both go through
@@ -505,6 +512,11 @@ Controls:
   at most about 512 KB (GitHub cuts the text there; a cut or a binary
   file is "unknown"); it keeps at most 200 co-change rows
   (`crates/core/src/xray/path.rs`).
+- A run's jobs (NEX-290): at most 10 pages of 100, read only on Enter.
+  A longer list fails the read, as a re-run's list does
+  (`crates/github/src/actions.rs`). A landing's runs are a cache read of
+  one commit's rows; the view measures them when they come, and a
+  frame-budget test holds 2,000.
 - Job logs: only the last 4 MiB, by `Range` (`LOG_WINDOW`). `ci
   failures`, `pr threads`, `pr show` and `agent-context` print 32 KB by
   default (`crates/core/src/failures.rs:17`, `threads.rs:14`); a section

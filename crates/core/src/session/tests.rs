@@ -58,6 +58,8 @@ struct State {
     /// `run_of_job` and `run_info` answers, in order.
     run_infos: Mutex<VecDeque<Result<crate::rerun::RunInfo>>>,
     failed_jobs: Mutex<VecDeque<Result<Vec<String>>>>,
+    /// `run_jobs` answers (NEX-290).
+    run_jobs: Mutex<VecDeque<Result<Vec<crate::rerun::JobInfo>>>>,
     /// `runs_for_head` answers.
     head_runs: Mutex<VecDeque<Result<Vec<crate::rerun::RunInfo>>>>,
     /// Runs `rerun_failed` was sent for, and its answers.
@@ -527,6 +529,12 @@ impl Provider for Fake {
     async fn failed_jobs(&self, _full_name: &str, _run_id: u64) -> Result<Vec<String>> {
         let next = self.0.failed_jobs.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no failed-jobs answer".into())))
+    }
+
+    async fn run_jobs(&self, _full_name: &str, _run_id: u64) -> Result<Vec<crate::rerun::JobInfo>> {
+        self.0.request("run_jobs").await;
+        let next = self.0.run_jobs.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no jobs answer".into())))
     }
 
     async fn runs_for_head(
@@ -7804,6 +7812,71 @@ mod landed {
         assert_eq!(quiet.total, first.total, "the rows stay");
     }
 
+    /// NEX-290, AGENTS.md's failure paths: a sync whose runs read answers
+    /// 403, 429, a timeout or malformed JSON stores the failure. A
+    /// landing's stored runs stay as they were, and its answer says the
+    /// sync failed.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_sync_keeps_a_landings_runs_and_says_so() {
+        let host = |message: &str| Error::Host {
+            host: "github.com".into(),
+            message: message.into(),
+        };
+        for (name, e) in [
+            ("403", host("HTTP 403: Forbidden")),
+            (
+                "429",
+                Error::RateLimited {
+                    host: "github.com".into(),
+                    retry_after_secs: 60,
+                },
+            ),
+            (
+                "timeout",
+                Error::Network {
+                    host: "github.com".into(),
+                    message: "timed out".into(),
+                },
+            ),
+            ("malformed", host("unexpected answer: bad JSON")),
+        ] {
+            fresh_clock();
+            let dir = Dir::new(&format!("landing-sync-{name}"));
+            let cache = Cache::open(&dir.0, &owner()).unwrap();
+            seed(&cache, vec![pr(1)], MIN).await;
+            let state = Arc::new(State::default());
+            *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+            first_sync(&state);
+            let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+            let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+            run.sync_done().await;
+            let first = landed_after_sync(&mut run).await;
+            assert_eq!(first.failing, 0, "{name}: {first:?}");
+            let stored = || cache.landing_runs("org/app".into(), o('c'));
+            let before = stored().await.unwrap();
+            assert!(!before.runs.is_empty(), "{name}");
+            assert!(!before.sync_failed, "{name}");
+            state
+                .activity
+                .lock()
+                .unwrap()
+                .push_back(Ok(ActivityPage::NotModified));
+            state.runs.lock().unwrap().push_back(Err(e));
+            run.send(Command::SyncEvents).await;
+            run.world_synced().await;
+            let after = stored().await.unwrap();
+            assert!(after.sync_failed, "{name}: {after:?}");
+            assert_eq!(
+                crate::landed::LandingRuns {
+                    sync_failed: false,
+                    ..after
+                },
+                before,
+                "{name}: the rows stay"
+            );
+        }
+    }
+
     /// NEX-92: a resync reads a repo's events and landings again and swaps
     /// them in: the same history comes back, under a new cache ID, so
     /// agent cursors answer `cursor_gone` once. A resync that fails part
@@ -10410,6 +10483,219 @@ async fn a_sync_records_when_it_ended() {
 
 /// Section sync against a model (NEX-92, ADR 0023).
 mod model;
+
+/// NEX-290: a landing's runs come from the cache; a run's jobs from the
+/// host, named by their request, in the user's lane, and never stored.
+mod landing_runs {
+    use super::*;
+    use crate::events::{EventRecord, RepoEvents};
+    use crate::landed::{Ci, EventState, Frontier, LandedCommit, PrLink, RepoLanded, WorkflowRun};
+    use crate::rerun::JobInfo;
+
+    fn sha() -> String {
+        "a".repeat(40)
+    }
+
+    fn job(id: u64, conclusion: &str) -> JobInfo {
+        JobInfo {
+            id,
+            name: format!("job {id}"),
+            status: "completed".into(),
+            conclusion: Some(conclusion.into()),
+            started_at_ms: None,
+            completed_at_ms: None,
+        }
+    }
+
+    /// A session with a direct push on `org/app` and its red run.
+    async fn session(name: &str) -> (Run, Arc<State>, Dir, Cache) {
+        let dir = Dir::new(name);
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], 10 * MIN).await;
+        cache
+            .record_repo_events(
+                RepoEvents {
+                    repo_db_id: 7,
+                    events: vec![EventRecord {
+                        key: "activity:1".into(),
+                        repo_db_id: 7,
+                        kind: "push".into(),
+                        git_ref: "refs/heads/main".into(),
+                        before_oid: Some("0".repeat(40)),
+                        after_oid: Some(sha()),
+                        actor_login: Some("lena".into()),
+                        actor_db_id: Some(3),
+                        occurred_at: "2026-09-26T10:00:00Z".into(),
+                        occurred_at_ms: clock() - 1_000,
+                    }],
+                    etag: None,
+                    complete_since_ms: None,
+                    not_modified: false,
+                    older_cursor: None,
+                },
+                clock(),
+                clock(),
+            )
+            .await
+            .unwrap();
+        cache
+            .record_landed(
+                RepoLanded {
+                    repo_db_id: 7,
+                    branch: Some("main".into()),
+                    commits: vec![LandedCommit {
+                        oid: sha(),
+                        event_key: "activity:1".into(),
+                        position: 0,
+                        headline: "Fix it".into(),
+                        author_login: Some("lena".into()),
+                        pr: PrLink::None,
+                        pr_facts: None,
+                        reverts: None,
+                    }],
+                    events: vec![("activity:1".into(), EventState::Done)],
+                    runs: vec![WorkflowRun {
+                        run_id: 42,
+                        workflow_id: 1,
+                        name: "Tests".into(),
+                        event: "push".into(),
+                        head_sha: sha(),
+                        status: "completed".into(),
+                        conclusion: Some("failure".into()),
+                        attempt: 1,
+                        created_at_ms: clock(),
+                        started_at_ms: None,
+                        updated_at_ms: None,
+                    }],
+                    push: None,
+                    queue: None,
+                    runs_full: false,
+                    chain: None,
+                    releases: None,
+                    frontier: Frontier::Keep,
+                    chain_below: None,
+                },
+                clock(),
+                clock(),
+            )
+            .await
+            .unwrap();
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        run.sync_done().await;
+        (run, state, dir, cache)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_landings_runs_name_their_request() {
+        fresh_clock();
+        let (mut run, _state, _dir, _cache) = session("landing-runs-read").await;
+        run.send(Command::LandingRuns {
+            repo: "org/app".into(),
+            oid: sha(),
+        })
+        .await;
+        let u = run.until(|u| matches!(u, Update::LandingRuns(_))).await;
+        let Update::LandingRuns(got) = u else {
+            panic!("{u:?}");
+        };
+        assert_eq!((got.repo.as_str(), got.oid.as_str()), ("org/app", &*sha()));
+        assert_eq!(got.ci, Ci::Fail);
+        assert_eq!(got.runs[0].run_id, 42);
+    }
+
+    /// The user waits for the jobs: they go in the user's lane.
+    #[tokio::test(start_paused = true)]
+    async fn a_runs_jobs_name_their_request() {
+        fresh_clock();
+        let (mut run, state, _dir, _cache) = session("run-jobs-read").await;
+        state
+            .run_jobs
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![job(7, "failure")]));
+        run.send(Command::RunJobs {
+            repo: "org/app".into(),
+            run_id: 42,
+        })
+        .await;
+        let u = run
+            .until(|u| matches!(u, Update::RunJobs { .. } | Update::RunJobsFailed { .. }))
+            .await;
+        let Update::RunJobs { repo, run_id, jobs } = u else {
+            panic!("{u:?}");
+        };
+        assert_eq!((repo.as_str(), run_id), ("org/app", 42));
+        assert_eq!(jobs[0].id, 7);
+        assert_eq!(
+            state.lanes_of("run_jobs"),
+            [crate::provider::Lane::User],
+            "the user waits"
+        );
+    }
+
+    /// A failed jobs read names the run it was for, so the view that
+    /// asked says why. Jobs are not stored: no cache to compare here.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_jobs_read_names_its_run() {
+        fresh_clock();
+        let (mut run, state, _dir, _cache) = session("run-jobs-failed").await;
+        let e = Error::Host {
+            host: "github.com".into(),
+            message: "HTTP 403: Forbidden".into(),
+        };
+        let said = e.to_string();
+        state.run_jobs.lock().unwrap().push_back(Err(e));
+        run.send(Command::RunJobs {
+            repo: "org/app".into(),
+            run_id: 42,
+        })
+        .await;
+        let u = run
+            .until(|u| matches!(u, Update::RunJobs { .. } | Update::RunJobsFailed { .. }))
+            .await;
+        assert!(
+            matches!(&u, Update::RunJobsFailed { repo, run_id: 42, message }
+                if repo == "org/app" && *message == said),
+            "{u:?}"
+        );
+    }
+
+    /// Before an account connects there is no host to read.
+    #[tokio::test(start_paused = true)]
+    async fn a_jobs_read_without_a_host_says_so() {
+        fresh_clock();
+        let (connect, _) = connects(vec![]);
+        let mut run = Run::start(None, connect);
+        run.send(Command::RunJobs {
+            repo: "org/app".into(),
+            run_id: 42,
+        })
+        .await;
+        let u = run
+            .until(|u| matches!(u, Update::RunJobsFailed { .. }))
+            .await;
+        assert!(
+            matches!(&u, Update::RunJobsFailed { run_id: 42, message, .. }
+                if message == "not connected to the host"),
+            "{u:?}"
+        );
+        run.send(Command::LandingRuns {
+            repo: "org/app".into(),
+            oid: sha(),
+        })
+        .await;
+        let u = run
+            .until(|u| matches!(u, Update::LandingRunsFailed { .. }))
+            .await;
+        assert!(
+            matches!(&u, Update::LandingRunsFailed { repo, .. } if repo == "org/app"),
+            "{u:?}"
+        );
+    }
+}
 
 /// NEX-31: a job's log is read on request, laid out off the UI loop, and
 /// a job that still runs says so instead of failing.

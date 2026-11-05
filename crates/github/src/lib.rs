@@ -487,6 +487,14 @@ impl Provider for GitHub {
         actions::failed_jobs(&self.client, full_name, run_id).await
     }
 
+    async fn run_jobs(
+        &self,
+        full_name: &str,
+        run_id: u64,
+    ) -> Result<Vec<ngt_core::rerun::JobInfo>> {
+        actions::run_jobs(&self.client, full_name, run_id).await
+    }
+
     async fn runs_for_head(
         &self,
         full_name: &str,

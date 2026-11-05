@@ -35,6 +35,14 @@ pub enum Page {
         number: u64,
         check_run: Option<u64>,
     },
+    /// A workflow run's page, or one job's in it (NEX-290): a landing
+    /// with no PR has no Checks tab. Built from IDs, never a link of the
+    /// host's.
+    Run {
+        repo: String,
+        run_id: u64,
+        job: Option<u64>,
+    },
     /// A PR's Commits tab (NEX-33): `o` on the tree's PR-level rows.
     PrCommits {
         repo: String,
@@ -116,6 +124,14 @@ pub fn url(page: &Page, host: &Host) -> Option<String> {
             is_oid(oid).then_some(())?;
             Some(format!("{}/commit/{oid}", base(repo)?))
         }
+        Page::Run { repo, run_id, job } => {
+            (*run_id > 0).then_some(())?;
+            let run = format!("{}/actions/runs/{run_id}", base(repo)?);
+            Some(match job {
+                Some(id) => format!("{run}/job/{id}"),
+                None => run,
+            })
+        }
         Page::PrCommits { repo, number } => {
             (*number > 0).then_some(())?;
             Some(format!("{}/pull/{number}/commits", base(repo)?))
@@ -128,8 +144,9 @@ pub fn url(page: &Page, host: &Host) -> Option<String> {
 }
 
 /// The page as GitHub links it in text (NEX-84): `owner/name#123` for a
-/// PR and its checks, `owner/name@` and 12 hex digits for a commit, and
-/// both ends for a push. `None` if a part does not pass its check.
+/// PR and its checks, `owner/name@` and 12 hex digits for a commit, both
+/// ends for a push, and `owner/name run 123` for a run, which GitHub has
+/// no text form for. `None` if a part does not pass its check.
 pub fn label(page: &Page) -> Option<String> {
     let short = |oid: &str| is_oid(oid).then(|| oid[..12].to_owned());
     match page {
@@ -140,6 +157,10 @@ pub fn label(page: &Page) -> Option<String> {
             Some(format!("{}#{number}", checked_repo(repo)?))
         }
         Page::Commit { repo, oid } => Some(format!("{}@{}", checked_repo(repo)?, short(oid)?)),
+        Page::Run { repo, run_id, .. } => {
+            (*run_id > 0).then_some(())?;
+            Some(format!("{} run {run_id}", checked_repo(repo)?))
+        }
         Page::Range { repo, from, to } => Some(format!(
             "{}@{}..{}",
             checked_repo(repo)?,
@@ -554,6 +575,26 @@ mod tests {
         assert_eq!(
             url(&checks(None), &gh).as_deref(),
             Some("https://github.com/cli/cli/pull/14437/checks")
+        );
+        // NEX-290: a run, and a job in it, built from their IDs.
+        let run = |repo: &str, run_id, job| Page::Run {
+            repo: repo.into(),
+            run_id,
+            job,
+        };
+        assert_eq!(
+            url(&run("cli/cli", 41, None), &gh).as_deref(),
+            Some("https://github.com/cli/cli/actions/runs/41")
+        );
+        assert_eq!(
+            url(&run("cli/cli", 41, Some(7)), &gh).as_deref(),
+            Some("https://github.com/cli/cli/actions/runs/41/job/7")
+        );
+        assert_eq!(url(&run("cli/../x", 41, None), &gh), None);
+        assert_eq!(url(&run("cli/cli", 0, None), &gh), None);
+        assert_eq!(
+            label(&run("cli/cli", 41, None)).as_deref(),
+            Some("cli/cli run 41")
         );
         let bad = Page::Checks {
             repo: "cli/../x".into(),

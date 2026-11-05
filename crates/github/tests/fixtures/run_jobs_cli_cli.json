@@ -1,0 +1,605 @@
+{
+  "total_count": 6,
+  "jobs": [
+    {
+      "id": 126212877913,
+      "run_id": 41720844033,
+      "workflow_name": "Unit and Integration Tests",
+      "head_branch": "williammartin-multiaccount-draft-08-evaluation",
+      "run_url": "https://api.github.com/repos/cli/cli/actions/runs/41720844033",
+      "run_attempt": 1,
+      "node_id": "CR_kwDODKw3uc8AAAAdYt-uWQ",
+      "head_sha": "d43c4e3ad3c34332c803a568f85f116e3ee58f19",
+      "url": "https://api.github.com/repos/cli/cli/actions/jobs/126212877913",
+      "html_url": "https://github.com/cli/cli/actions/runs/41720844033/job/126212877913",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-11-03T21:20:06Z",
+      "started_at": "2026-11-03T21:20:12Z",
+      "completed_at": "2026-11-03T21:28:23Z",
+      "name": "build (macos-latest)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-11-03T21:20:13Z",
+          "completed_at": "2026-11-03T21:20:14Z"
+        },
+        {
+          "name": "Check out code",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-11-03T21:20:14Z",
+          "completed_at": "2026-11-03T21:20:20Z"
+        },
+        {
+          "name": "Set up Go",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-11-03T21:20:20Z",
+          "completed_at": "2026-11-03T21:21:46Z"
+        },
+        {
+          "name": "Download dependencies",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-11-03T21:21:46Z",
+          "completed_at": "2026-11-03T21:21:51Z"
+        },
+        {
+          "name": "Run unit and integration tests",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-11-03T21:21:51Z",
+          "completed_at": "2026-11-03T21:27:48Z"
+        },
+        {
+          "name": "Build",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-11-03T21:27:48Z",
+          "completed_at": "2026-11-03T21:28:13Z"
+        },
+        {
+          "name": "Build with debug overrides",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 7,
+          "started_at": "2026-11-03T21:28:13Z",
+          "completed_at": "2026-11-03T21:28:13Z"
+        },
+        {
+          "name": "Post Set up Go",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-11-03T21:28:13Z",
+          "completed_at": "2026-11-03T21:28:14Z"
+        },
+        {
+          "name": "Post Check out code",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 14,
+          "started_at": "2026-11-03T21:28:14Z",
+          "completed_at": "2026-11-03T21:28:15Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 15,
+          "started_at": "2026-11-03T21:28:15Z",
+          "completed_at": "2026-11-03T21:28:18Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/cli/cli/check-runs/126212877913",
+      "labels": [
+        "macos-latest"
+      ],
+      "runner_id": 1022808246,
+      "runner_name": "GitHub Actions 1022808246",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 126212878267,
+      "run_id": 41720844033,
+      "workflow_name": "Unit and Integration Tests",
+      "head_branch": "williammartin-multiaccount-draft-08-evaluation",
+      "run_url": "https://api.github.com/repos/cli/cli/actions/runs/41720844033",
+      "run_attempt": 1,
+      "node_id": "CR_kwDODKw3uc8AAAAdYt-vuw",
+      "head_sha": "d43c4e3ad3c34332c803a568f85f116e3ee58f19",
+      "url": "https://api.github.com/repos/cli/cli/actions/jobs/126212878267",
+      "html_url": "https://github.com/cli/cli/actions/runs/41720844033/job/126212878267",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-11-03T21:20:06Z",
+      "started_at": "2026-11-03T21:20:08Z",
+      "completed_at": "2026-11-03T21:21:31Z",
+      "name": "integration-tests (macos-latest)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-11-03T21:20:08Z",
+          "completed_at": "2026-11-03T21:20:09Z"
+        },
+        {
+          "name": "Check out code",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-11-03T21:20:09Z",
+          "completed_at": "2026-11-03T21:20:11Z"
+        },
+        {
+          "name": "Set up Go",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-11-03T21:20:11Z",
+          "completed_at": "2026-11-03T21:20:36Z"
+        },
+        {
+          "name": "Build executable",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-11-03T21:20:36Z",
+          "completed_at": "2026-11-03T21:21:01Z"
+        },
+        {
+          "name": "Run attestation command set integration tests",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-11-03T21:21:01Z",
+          "completed_at": "2026-11-03T21:21:26Z"
+        },
+        {
+          "name": "Post Set up Go",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-11-03T21:21:26Z",
+          "completed_at": "2026-11-03T21:21:27Z"
+        },
+        {
+          "name": "Post Check out code",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 10,
+          "started_at": "2026-11-03T21:21:27Z",
+          "completed_at": "2026-11-03T21:21:27Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 11,
+          "started_at": "2026-11-03T21:21:27Z",
+          "completed_at": "2026-11-03T21:21:28Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/cli/cli/check-runs/126212878267",
+      "labels": [
+        "macos-latest"
+      ],
+      "runner_id": 1022808247,
+      "runner_name": "GitHub Actions 1022808247",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 126212878283,
+      "run_id": 41720844033,
+      "workflow_name": "Unit and Integration Tests",
+      "head_branch": "williammartin-multiaccount-draft-08-evaluation",
+      "run_url": "https://api.github.com/repos/cli/cli/actions/runs/41720844033",
+      "run_attempt": 1,
+      "node_id": "CR_kwDODKw3uc8AAAAdYt-vyw",
+      "head_sha": "d43c4e3ad3c34332c803a568f85f116e3ee58f19",
+      "url": "https://api.github.com/repos/cli/cli/actions/jobs/126212878283",
+      "html_url": "https://github.com/cli/cli/actions/runs/41720844033/job/126212878283",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-11-03T21:20:06Z",
+      "started_at": "2026-11-03T21:20:09Z",
+      "completed_at": "2026-11-03T21:21:16Z",
+      "name": "integration-tests (ubuntu-latest)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-11-03T21:20:10Z",
+          "completed_at": "2026-11-03T21:20:10Z"
+        },
+        {
+          "name": "Check out code",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-11-03T21:20:10Z",
+          "completed_at": "2026-11-03T21:20:12Z"
+        },
+        {
+          "name": "Set up Go",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-11-03T21:20:12Z",
+          "completed_at": "2026-11-03T21:20:27Z"
+        },
+        {
+          "name": "Build executable",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-11-03T21:20:27Z",
+          "completed_at": "2026-11-03T21:20:47Z"
+        },
+        {
+          "name": "Run attestation command set integration tests",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-11-03T21:20:47Z",
+          "completed_at": "2026-11-03T21:21:12Z"
+        },
+        {
+          "name": "Post Set up Go",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-11-03T21:21:12Z",
+          "completed_at": "2026-11-03T21:21:12Z"
+        },
+        {
+          "name": "Post Check out code",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 10,
+          "started_at": "2026-11-03T21:21:12Z",
+          "completed_at": "2026-11-03T21:21:13Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 11,
+          "started_at": "2026-11-03T21:21:13Z",
+          "completed_at": "2026-11-03T21:21:13Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/cli/cli/check-runs/126212878283",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1022808251,
+      "runner_name": "GitHub Actions 1022808251",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 126212878343,
+      "run_id": 41720844033,
+      "workflow_name": "Unit and Integration Tests",
+      "head_branch": "williammartin-multiaccount-draft-08-evaluation",
+      "run_url": "https://api.github.com/repos/cli/cli/actions/runs/41720844033",
+      "run_attempt": 1,
+      "node_id": "CR_kwDODKw3uc8AAAAdYt-wBw",
+      "head_sha": "d43c4e3ad3c34332c803a568f85f116e3ee58f19",
+      "url": "https://api.github.com/repos/cli/cli/actions/jobs/126212878343",
+      "html_url": "https://github.com/cli/cli/actions/runs/41720844033/job/126212878343",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-11-03T21:20:06Z",
+      "started_at": "2026-11-03T21:20:08Z",
+      "completed_at": "2026-11-03T21:22:44Z",
+      "name": "integration-tests (windows-latest)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-11-03T21:20:09Z",
+          "completed_at": "2026-11-03T21:20:10Z"
+        },
+        {
+          "name": "Check out code",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-11-03T21:20:10Z",
+          "completed_at": "2026-11-03T21:20:26Z"
+        },
+        {
+          "name": "Set up Go",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-11-03T21:20:26Z",
+          "completed_at": "2026-11-03T21:21:26Z"
+        },
+        {
+          "name": "Build executable",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-11-03T21:21:26Z",
+          "completed_at": "2026-11-03T21:22:08Z"
+        },
+        {
+          "name": "Run attestation command set integration tests",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-11-03T21:22:08Z",
+          "completed_at": "2026-11-03T21:22:39Z"
+        },
+        {
+          "name": "Post Set up Go",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 9,
+          "started_at": "2026-11-03T21:22:39Z",
+          "completed_at": "2026-11-03T21:22:40Z"
+        },
+        {
+          "name": "Post Check out code",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 10,
+          "started_at": "2026-11-03T21:22:40Z",
+          "completed_at": "2026-11-03T21:22:42Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 11,
+          "started_at": "2026-11-03T21:22:42Z",
+          "completed_at": "2026-11-03T21:22:42Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/cli/cli/check-runs/126212878343",
+      "labels": [
+        "windows-latest"
+      ],
+      "runner_id": 1022808249,
+      "runner_name": "GitHub Actions 1022808249",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 126212878347,
+      "run_id": 41720844033,
+      "workflow_name": "Unit and Integration Tests",
+      "head_branch": "williammartin-multiaccount-draft-08-evaluation",
+      "run_url": "https://api.github.com/repos/cli/cli/actions/runs/41720844033",
+      "run_attempt": 1,
+      "node_id": "CR_kwDODKw3uc8AAAAdYt-wCw",
+      "head_sha": "d43c4e3ad3c34332c803a568f85f116e3ee58f19",
+      "url": "https://api.github.com/repos/cli/cli/actions/jobs/126212878347",
+      "html_url": "https://github.com/cli/cli/actions/runs/41720844033/job/126212878347",
+      "status": "completed",
+      "conclusion": "success",
+      "created_at": "2026-11-03T21:20:06Z",
+      "started_at": "2026-11-03T21:20:09Z",
+      "completed_at": "2026-11-03T21:24:48Z",
+      "name": "build (ubuntu-latest)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-11-03T21:20:10Z",
+          "completed_at": "2026-11-03T21:20:10Z"
+        },
+        {
+          "name": "Check out code",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-11-03T21:20:10Z",
+          "completed_at": "2026-11-03T21:20:12Z"
+        },
+        {
+          "name": "Set up Go",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-11-03T21:20:12Z",
+          "completed_at": "2026-11-03T21:20:31Z"
+        },
+        {
+          "name": "Download dependencies",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-11-03T21:20:31Z",
+          "completed_at": "2026-11-03T21:20:32Z"
+        },
+        {
+          "name": "Run unit and integration tests",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 5,
+          "started_at": "2026-11-03T21:20:32Z",
+          "completed_at": "2026-11-03T21:24:17Z"
+        },
+        {
+          "name": "Build",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 6,
+          "started_at": "2026-11-03T21:24:17Z",
+          "completed_at": "2026-11-03T21:24:41Z"
+        },
+        {
+          "name": "Build with debug overrides",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 7,
+          "started_at": "2026-11-03T21:24:41Z",
+          "completed_at": "2026-11-03T21:24:44Z"
+        },
+        {
+          "name": "Post Set up Go",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-11-03T21:24:44Z",
+          "completed_at": "2026-11-03T21:24:44Z"
+        },
+        {
+          "name": "Post Check out code",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 14,
+          "started_at": "2026-11-03T21:24:44Z",
+          "completed_at": "2026-11-03T21:24:45Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 15,
+          "started_at": "2026-11-03T21:24:45Z",
+          "completed_at": "2026-11-03T21:24:45Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/cli/cli/check-runs/126212878347",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "runner_id": 1022808250,
+      "runner_name": "GitHub Actions 1022808250",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    },
+    {
+      "id": 126212878432,
+      "run_id": 41720844033,
+      "workflow_name": "Unit and Integration Tests",
+      "head_branch": "williammartin-multiaccount-draft-08-evaluation",
+      "run_url": "https://api.github.com/repos/cli/cli/actions/runs/41720844033",
+      "run_attempt": 1,
+      "node_id": "CR_kwDODKw3uc8AAAAdYt-wYA",
+      "head_sha": "d43c4e3ad3c34332c803a568f85f116e3ee58f19",
+      "url": "https://api.github.com/repos/cli/cli/actions/jobs/126212878432",
+      "html_url": "https://github.com/cli/cli/actions/runs/41720844033/job/126212878432",
+      "status": "completed",
+      "conclusion": "failure",
+      "created_at": "2026-11-03T21:20:06Z",
+      "started_at": "2026-11-03T21:20:11Z",
+      "completed_at": "2026-11-03T21:27:04Z",
+      "name": "build (windows-latest)",
+      "steps": [
+        {
+          "name": "Set up job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 1,
+          "started_at": "2026-11-03T21:20:12Z",
+          "completed_at": "2026-11-03T21:20:12Z"
+        },
+        {
+          "name": "Check out code",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 2,
+          "started_at": "2026-11-03T21:20:12Z",
+          "completed_at": "2026-11-03T21:20:31Z"
+        },
+        {
+          "name": "Set up Go",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 3,
+          "started_at": "2026-11-03T21:20:31Z",
+          "completed_at": "2026-11-03T21:21:52Z"
+        },
+        {
+          "name": "Download dependencies",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 4,
+          "started_at": "2026-11-03T21:21:52Z",
+          "completed_at": "2026-11-03T21:22:03Z"
+        },
+        {
+          "name": "Run unit and integration tests",
+          "status": "completed",
+          "conclusion": "failure",
+          "number": 5,
+          "started_at": "2026-11-03T21:22:03Z",
+          "completed_at": "2026-11-03T21:27:00Z"
+        },
+        {
+          "name": "Build",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 6,
+          "started_at": "2026-11-03T21:27:00Z",
+          "completed_at": "2026-11-03T21:27:00Z"
+        },
+        {
+          "name": "Build with debug overrides",
+          "status": "completed",
+          "conclusion": "skipped",
+          "number": 7,
+          "started_at": "2026-11-03T21:27:00Z",
+          "completed_at": "2026-11-03T21:27:00Z"
+        },
+        {
+          "name": "Post Set up Go",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 13,
+          "started_at": "2026-11-03T21:27:00Z",
+          "completed_at": "2026-11-03T21:27:00Z"
+        },
+        {
+          "name": "Post Check out code",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 14,
+          "started_at": "2026-11-03T21:27:00Z",
+          "completed_at": "2026-11-03T21:27:02Z"
+        },
+        {
+          "name": "Complete job",
+          "status": "completed",
+          "conclusion": "success",
+          "number": 15,
+          "started_at": "2026-11-03T21:27:02Z",
+          "completed_at": "2026-11-03T21:27:02Z"
+        }
+      ],
+      "check_run_url": "https://api.github.com/repos/cli/cli/check-runs/126212878432",
+      "labels": [
+        "windows-latest"
+      ],
+      "runner_id": 1022808248,
+      "runner_name": "GitHub Actions 1022808248",
+      "runner_group_id": 0,
+      "runner_group_name": "GitHub Actions"
+    }
+  ]
+}

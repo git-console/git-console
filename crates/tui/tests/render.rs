@@ -8283,6 +8283,911 @@ mod activity_view {
     }
 }
 
+/// NEX-290: a red direct push: its workflow runs, then its failing
+/// job's log, inside ngt.
+mod runs_view {
+    use super::*;
+    use ngt_core::landed::{Ci, LandingRuns, WorkflowRun};
+    use ngt_core::rerun::JobInfo;
+    use ngt_core::web::Page;
+    use std::sync::Arc;
+
+    const REPO: &str = "org/web-app";
+
+    fn oid() -> String {
+        "c".repeat(40)
+    }
+
+    fn run(id: u64, name: &str, conclusion: Option<&str>, took: i64) -> WorkflowRun {
+        WorkflowRun {
+            run_id: id,
+            workflow_id: id,
+            name: name.into(),
+            event: "push".into(),
+            head_sha: oid(),
+            status: if conclusion.is_some() {
+                "completed"
+            } else {
+                "in_progress"
+            }
+            .into(),
+            conclusion: conclusion.map(str::to_owned),
+            attempt: 1,
+            created_at_ms: NOW - HOUR,
+            started_at_ms: Some(NOW - HOUR),
+            updated_at_ms: Some(NOW - HOUR + took),
+        }
+    }
+
+    /// `runs` as the cache sends them for the commit in `shown`.
+    pub(super) fn landing(runs: Vec<WorkflowRun>, ci: Ci) -> Arc<LandingRuns> {
+        Arc::new(LandingRuns {
+            repo: REPO.into(),
+            oid: oid(),
+            runs,
+            replaced: 0,
+            ci,
+            landed_at_ms: Some(NOW - 3 * HOUR),
+            retention: ngt_core::ci::Retention { days: Some(90) },
+            synced_at_ms: Some(NOW - 10_000),
+            complete: true,
+            sync_failed: false,
+        })
+    }
+
+    /// No run stored, and no sync since: not read yet.
+    pub(super) fn unread() -> Arc<LandingRuns> {
+        Arc::new(LandingRuns {
+            synced_at_ms: None,
+            complete: false,
+            ..(*landing(vec![], Ci::Unknown)).clone()
+        })
+    }
+
+    /// The issue's three runs, one still running and one whose
+    /// conclusion ngt does not know.
+    pub(super) fn red() -> Arc<LandingRuns> {
+        let mut merge = run(5, "Merge checks", Some("success"), 3 * MIN);
+        merge.event = "merge_group".into();
+        landing(
+            vec![
+                run(1, "Tests", Some("failure"), 12 * MIN),
+                run(2, "Deploy", None, 0),
+                run(3, "Docs", Some("action_required"), MIN),
+                run(4, "Build", Some("success"), 6 * MIN),
+                run(6, "Lint", Some("success"), 2 * MIN),
+                merge,
+            ],
+            Ci::Fail,
+        )
+    }
+
+    /// Landed, on the direct push, after Enter: the runs were asked for.
+    pub(super) fn reading(icons: IconSet) -> Harness {
+        let mut h = super::landed_view::opened(icons);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        let asked = commands_of(&mut h);
+        assert!(
+            asked.contains(&Command::LandingRuns {
+                repo: REPO.into(),
+                oid: oid(),
+            }),
+            "{asked:?}"
+        );
+        h
+    }
+
+    pub(super) fn shown(icons: IconSet) -> Harness {
+        let mut h = reading(icons);
+        h.app.update(&Update::LandingRuns(red()));
+        h
+    }
+
+    pub(super) fn with(data: Arc<LandingRuns>) -> Harness {
+        let mut h = reading(IconSet::Unicode);
+        h.app.update(&Update::LandingRuns(data));
+        h
+    }
+
+    fn job(id: u64, name: &str, conclusion: &str) -> JobInfo {
+        JobInfo {
+            id,
+            name: name.into(),
+            status: "completed".into(),
+            conclusion: Some(conclusion.into()),
+            started_at_ms: Some(NOW - HOUR),
+            completed_at_ms: Some(NOW - HOUR + 5 * MIN),
+        }
+    }
+
+    fn jobs(run_id: u64, jobs: Vec<JobInfo>) -> Update {
+        Update::RunJobs {
+            repo: REPO.into(),
+            run_id,
+            jobs: Arc::new(jobs),
+        }
+    }
+
+    /// The run the cursor is on asked for its jobs.
+    fn asks_jobs(h: &mut Harness, run_id: u64) {
+        let _ = commands_of(h);
+        h.press(KeyCode::Enter);
+        assert_eq!(
+            commands_of(h),
+            [Command::RunJobs {
+                repo: REPO.into(),
+                run_id,
+            }]
+        );
+    }
+
+    fn top(h: &Harness) -> String {
+        h.screen(200, 50)
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    #[test]
+    fn runs_80x24() {
+        insta::assert_snapshot!(shown(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn runs_200x50() {
+        insta::assert_snapshot!(shown(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn runs_ascii_80x24() {
+        insta::assert_snapshot!(shown(IconSet::Ascii).screen(80, 24));
+    }
+
+    #[test]
+    fn runs_painted() {
+        let h = in_colour(|| shown(IconSet::Unicode));
+        insta::assert_snapshot!(super::diff_view::painted(&h, 80, 24));
+    }
+
+    /// The first run is the failing one; worst first, as the cache sends
+    /// them. A conclusion ngt does not know says what the host sent, and
+    /// a running run is never "passing".
+    #[test]
+    fn each_run_says_what_the_host_said() {
+        let screen = shown(IconSet::Unicode).screen(80, 24);
+        let row = |name: &str| {
+            screen
+                .lines()
+                .find(|l| l.contains(name))
+                .unwrap_or_else(|| panic!("no {name}:\n{screen}"))
+                .to_owned()
+        };
+        assert!(row("Tests").contains("failing"), "{screen}");
+        assert!(row("Tests").contains("12m"), "{screen}");
+        assert!(row("Deploy").contains("running"), "{screen}");
+        assert!(row("Deploy").contains("59m"), "up to the read:\n{screen}");
+        assert!(
+            row("Docs").contains("not known (action_required)"),
+            "{screen}"
+        );
+        assert!(row("Build").contains("passing"), "{screen}");
+        assert!(row("Merge checks").contains("merge_group"), "{screen}");
+        assert!(screen.contains("1 failing, 1 running, 1 not known, 3 passing"));
+    }
+
+    /// The breadcrumb says where it is, in both header sizes, and the
+    /// freshness the age of the repo's last landed sync.
+    #[test]
+    fn the_crumb_and_the_age() {
+        let h = shown(IconSet::Unicode);
+        for (w, rows) in [(200, 50), (80, 24)] {
+            let top = h.screen(w, rows);
+            let top = top.lines().next().unwrap_or_default();
+            assert!(top.contains("landed › ccccccc runs"), "{top}");
+            assert!(top.contains("synced just now"), "{top}");
+        }
+    }
+
+    /// NEX-291: the context block counts them.
+    #[test]
+    fn the_context_block_counts_the_runs() {
+        let screen = shown(IconSet::Unicode).screen(200, 50);
+        let grid: String = screen.lines().take(8).collect();
+        for fact in ["runs", "failing", "running"] {
+            assert!(grid.contains(fact), "{screen}");
+        }
+        let unread = reading(IconSet::Unicode).screen(200, 50);
+        let grid: String = unread.lines().take(8).collect();
+        assert!(grid.contains("not known"), "{unread}");
+    }
+
+    /// Reading: the first read is on its way, and no row claims anything.
+    #[test]
+    fn reading_says_so() {
+        let mut h = reading(IconSet::Unicode);
+        let screen = h.waited(80, 24);
+        assert!(screen.contains("Reading the runs"), "{screen}");
+        assert!(!screen.contains("passing"), "{screen}");
+        assert!(!screen.contains("No workflow"), "{screen}");
+        insta::assert_snapshot!(screen);
+    }
+
+    /// Not read yet: the runs list has not reached the landing, so no
+    /// run stored proves nothing.
+    #[test]
+    fn not_read_yet_says_so() {
+        let mut h = with(unread());
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("Runs not read yet · r syncs"), "{screen}");
+        assert!(!screen.contains("No workflow ran"), "{screen}");
+        assert!(!screen.contains("passing"), "{screen}");
+        insta::assert_snapshot!(screen);
+        // `r` syncs, and new data comes when the sync ends.
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('r'));
+        assert_eq!(commands_of(&mut h), [Command::SyncEvents]);
+        h.app.update(&Update::EventsChanged);
+        assert_eq!(
+            commands_of(&mut h),
+            [Command::LandingRuns {
+                repo: REPO.into(),
+                oid: oid(),
+            }]
+        );
+    }
+
+    /// A sync newer than the landing did not reach it, and the walk
+    /// stops at its page cap: `r` would change nothing, so it says so,
+    /// offers no `r`, and `o` opens the commit.
+    #[test]
+    fn a_list_that_does_not_reach_the_landing_says_so() {
+        let beyond = LandingRuns {
+            complete: false,
+            ..(*landing(vec![], Ci::Unknown)).clone()
+        };
+        let mut h = with(Arc::new(beyond));
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("The runs list does not reach this commit · o opens it"),
+            "{screen}"
+        );
+        assert!(!screen.contains("r syncs"), "{screen}");
+        assert!(offers(&mut h, "o", "open commit"));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('o'));
+        assert_eq!(
+            browsed(&mut h),
+            [Page::Commit {
+                repo: REPO.into(),
+                oid: oid(),
+            }]
+        );
+    }
+
+    /// A list that does not reach the landing can miss runs: the head
+    /// says so in warn and the context block does not count.
+    #[test]
+    fn an_incomplete_list_counts_nothing_as_fact() {
+        let part = LandingRuns {
+            complete: false,
+            ..(*landing(vec![run(4, "Build", Some("success"), MIN)], Ci::Unknown)).clone()
+        };
+        let h = with(Arc::new(part));
+        let small = h.screen(80, 24);
+        assert!(small.contains("1 passing · runs list not whole"), "{small}");
+        let screen = h.screen(200, 50);
+        let block: String = screen.lines().take(8).collect();
+        for fact in [
+            "runs     not known",
+            "failing  not known",
+            "running  not known",
+        ] {
+            assert!(block.contains(fact), "{fact}:\n{screen}");
+        }
+        // A whole list counts.
+        let whole = with(landing(
+            vec![run(4, "Build", Some("success"), MIN)],
+            Ci::Pass,
+        ));
+        let screen = whole.screen(200, 50);
+        let block: String = screen.lines().take(8).collect();
+        assert!(block.contains("failing  0"), "{screen}");
+        assert!(!whole.screen(80, 24).contains("not whole"));
+    }
+
+    /// The repo's last sync failed: the header says so, the view says
+    /// the rows may be old, and the rows stay.
+    #[test]
+    fn a_failed_sync_shows_and_keeps_the_rows() {
+        let failed = LandingRuns {
+            sync_failed: true,
+            ..(*red()).clone()
+        };
+        let h = with(Arc::new(failed));
+        let screen = h.screen(80, 24);
+        let first = screen.lines().next().unwrap_or_default();
+        assert!(first.contains("✗ failed"), "{first}");
+        let wide = h.screen(200, 50);
+        let first = wide.lines().next().unwrap_or_default();
+        assert!(first.contains("sync failed"), "{first}");
+        assert!(screen.contains("this repo failed to sync"), "{screen}");
+        assert!(screen.contains("Tests"), "{screen}");
+        assert!(
+            !shown(IconSet::Unicode)
+                .screen(80, 24)
+                .contains("failed to sync")
+        );
+    }
+
+    /// No runs: the list reaches the landing and holds none.
+    #[test]
+    fn no_runs_says_so() {
+        let h = with(landing(vec![], Ci::NoRuns));
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("No workflow ran on this commit."),
+            "{screen}"
+        );
+        insta::assert_snapshot!(screen);
+    }
+
+    /// "No runs" on a commit older than its repo keeps CI history is not
+    /// a fact (NEX-75).
+    #[test]
+    fn no_runs_past_the_retention_is_not_known() {
+        let old = LandingRuns {
+            landed_at_ms: Some(NOW - 100 * 24 * HOUR),
+            ..(*landing(vec![], Ci::NoRuns)).clone()
+        };
+        let screen = with(Arc::new(old)).screen(80, 24);
+        assert!(screen.contains("history may have expired"), "{screen}");
+        assert!(!screen.contains("No workflow ran"), "{screen}");
+    }
+
+    /// Read failed: it says why and the header says it failed. A failed
+    /// read again keeps the rows read before.
+    #[test]
+    fn a_failed_read_says_why_and_keeps_the_rows() {
+        let failed = || Update::LandingRunsFailed {
+            repo: REPO.into(),
+            oid: oid(),
+            message: "the cache is locked".into(),
+        };
+        let mut h = reading(IconSet::Unicode);
+        h.app.update(&failed());
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("cannot read the runs: the cache is locked"),
+            "{screen}"
+        );
+        assert!(!screen.contains("Reading the runs"), "{screen}");
+        insta::assert_snapshot!(screen);
+        let mut h = shown(IconSet::Unicode);
+        h.app.update(&failed());
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("cannot read the runs"), "{screen}");
+        assert!(screen.contains("Tests"), "{screen}");
+        // A later read clears it.
+        h.app.update(&Update::LandingRuns(red()));
+        assert!(!h.screen(80, 24).contains("cannot read the runs"));
+    }
+
+    /// Enter on the failing run reads its jobs, then opens the failing
+    /// job's log, at the job's own ID. A later failing job counts.
+    #[test]
+    fn enter_opens_the_failing_jobs_log() {
+        let mut h = shown(IconSet::Unicode);
+        asks_jobs(&mut h, 1);
+        assert!(top(&h).contains("reading the jobs of Tests"), "{}", top(&h));
+        h.app.update(&jobs(
+            1,
+            vec![
+                job(70, "build", "success"),
+                job(71, "test (linux)", "failure"),
+                job(72, "test (macos)", "failure"),
+                job(73, "docs", "cancelled"),
+            ],
+        ));
+        assert_eq!(
+            commands_of(&mut h),
+            [Command::JobLog {
+                repo: REPO.into(),
+                job_id: 71,
+            }]
+        );
+        let screen = h.screen(200, 50);
+        let first = screen.lines().next().unwrap_or_default();
+        assert!(first.contains("ccccccc runs › log test (linux)"), "{first}");
+        assert!(
+            screen.contains("org/web-app@ccccccc · Tests · 1 more job failed"),
+            "{screen}"
+        );
+        // A failed job's log opens at its first error.
+        h.app.update(&Update::JobLog {
+            job_id: 71,
+            log: Arc::new(ngt_core::ci_log::LogRows::new(&super::ci_view::job_log(0))),
+        });
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("error 1 of"), "{screen}");
+        // `o` opens the job's own page: a landing has no Checks tab.
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('o'));
+        assert_eq!(
+            browsed(&mut h),
+            [Page::Run {
+                repo: REPO.into(),
+                run_id: 1,
+                job: Some(71),
+            }]
+        );
+    }
+
+    /// Jobs read failed: the view says why, stays on its rows, and Enter
+    /// asks again. The same goes when the view never left its run.
+    #[test]
+    fn a_failed_jobs_read_says_why() {
+        let mut h = shown(IconSet::Unicode);
+        asks_jobs(&mut h, 1);
+        h.app.update(&Update::RunJobsFailed {
+            repo: REPO.into(),
+            run_id: 1,
+            message: "rate limited by github.com".into(),
+        });
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("cannot read the jobs of Tests: rate limited by github.com"),
+            "{screen}"
+        );
+        assert!(top(&h).contains("ccccccc runs"), "no log opened");
+        asks_jobs(&mut h, 1);
+        h.app.update(&jobs(1, vec![job(71, "test", "failure")]));
+        assert!(top(&h).contains("log test"), "{}", top(&h));
+    }
+
+    /// No failing job: the newest attempt passed since the last sync, or
+    /// the run failed before any job ran. Nothing opens, and it says why.
+    #[test]
+    fn no_failing_job_says_why() {
+        let mut h = shown(IconSet::Unicode);
+        asks_jobs(&mut h, 1);
+        h.app.update(&jobs(1, vec![job(70, "build", "success")]));
+        assert!(
+            top(&h).contains("no failing job in the newest attempt of Tests"),
+            "{}",
+            top(&h)
+        );
+        assert!(!commands_of(&mut h).contains(&Command::JobLog {
+            repo: REPO.into(),
+            job_id: 70,
+        }));
+        asks_jobs(&mut h, 1);
+        h.app.update(&jobs(1, vec![]));
+        assert!(top(&h).contains("no job ran in Tests"), "{}", top(&h));
+    }
+
+    /// A run that passed has no failing job: Enter is not offered, keeps
+    /// its cell, says why when pressed, and asks the host nothing.
+    #[test]
+    fn enter_on_a_passing_run_reads_nothing() {
+        let mut h = shown(IconSet::Unicode);
+        assert!(offers(&mut h, "enter", "log"));
+        h.press(KeyCode::Char('G'));
+        assert!(!offers(&mut h, "enter", "log"));
+        let keys = |h: &Harness| h.app.hints();
+        assert!(
+            keys(&h)
+                .iter()
+                .any(|(e, hint)| { e.hint == "enter" && *hint == ngt_tui::keys::Hint::Blank })
+        );
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        assert!(top(&h).contains("no failing job"), "{}", top(&h));
+        assert!(commands_of(&mut h).is_empty());
+    }
+
+    /// With no run that could fail, Enter drops out of the header.
+    #[test]
+    fn enter_drops_out_when_every_run_passed() {
+        let h = with(landing(
+            vec![run(4, "Build", Some("success"), 6 * MIN)],
+            Ci::Pass,
+        ));
+        assert!(!h.app.hints().iter().any(|(e, _)| e.hint == "enter"));
+    }
+
+    /// The mockup's keys, in the footer at 80 columns.
+    #[test]
+    fn the_keys_are_the_mockups() {
+        let screen = shown(IconSet::Unicode).screen(80, 24);
+        let keys = screen.lines().nth(23).unwrap_or_default();
+        for hint in ["enter log", "o open run", "esc back"] {
+            assert!(keys.contains(hint), "{hint}:\n{screen}");
+        }
+    }
+
+    /// Esc goes back up the same path, to the same rows: the log to its
+    /// run, the runs to their landing.
+    #[test]
+    fn esc_goes_back_to_the_same_row() {
+        let mut h = super::landed_view::opened(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        let landing_row = landed_row(&h);
+        assert!(landing_row.contains("Hotfix"), "{landing_row}");
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::LandingRuns(red()));
+        asks_jobs(&mut h, 1);
+        h.app.update(&jobs(1, vec![job(71, "test", "failure")]));
+        assert!(top(&h).contains("log test"), "{}", top(&h));
+        h.press(KeyCode::Esc);
+        let screen = h.screen(80, 24);
+        assert!(top(&h).contains("ccccccc runs"), "{}", top(&h));
+        assert!(!top(&h).contains("log"), "{}", top(&h));
+        assert!(cursor_row(&screen).contains("Tests"), "{screen}");
+        h.press(KeyCode::Esc);
+        assert_eq!(landed_row(&h), landing_row);
+    }
+
+    /// The row with the cursor.
+    fn cursor_row(screen: &str) -> &str {
+        screen
+            .lines()
+            .find(|l| l.starts_with("\"›"))
+            .unwrap_or_default()
+    }
+
+    /// The chosen row of the landed view.
+    fn landed_row(h: &Harness) -> String {
+        cursor_row(&h.screen(80, 24)).to_owned()
+    }
+
+    /// The cursor stays on its run when a read reorders the rows.
+    #[test]
+    fn a_new_read_keeps_the_chosen_run() {
+        let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        let mut d = (*red()).clone();
+        // Not to the first row: a lost cursor goes there.
+        d.runs.rotate_right(1);
+        h.app.update(&Update::LandingRuns(Arc::new(d)));
+        let screen = h.screen(80, 24);
+        assert!(cursor_row(&screen).contains("Deploy"), "{screen}");
+    }
+
+    /// A late answer for another landing or another run is dropped.
+    #[test]
+    fn a_late_answer_for_another_request_is_dropped() {
+        let mut h = reading(IconSet::Unicode);
+        let other = LandingRuns {
+            oid: "d".repeat(40),
+            ..(*red()).clone()
+        };
+        h.app.update(&Update::LandingRuns(Arc::new(other.clone())));
+        assert!(!h.screen(80, 24).contains("Tests"), "another commit");
+        h.app.update(&Update::LandingRuns(Arc::new(LandingRuns {
+            repo: "org/other".into(),
+            oid: oid(),
+            ..other
+        })));
+        assert!(!h.screen(80, 24).contains("Tests"), "another repo");
+        h.app.update(&Update::LandingRunsFailed {
+            repo: REPO.into(),
+            oid: "d".repeat(40),
+            message: "gone".into(),
+        });
+        assert!(
+            !h.screen(80, 24).contains("gone"),
+            "another commit's failure"
+        );
+        h.app.update(&Update::LandingRuns(red()));
+        // Jobs of another run, and of the same run in another repo.
+        asks_jobs(&mut h, 1);
+        h.app.update(&jobs(2, vec![job(71, "test", "failure")]));
+        h.app.update(&Update::RunJobs {
+            repo: "org/other".into(),
+            run_id: 1,
+            jobs: Arc::new(vec![job(71, "test", "failure")]),
+        });
+        h.app.update(&Update::RunJobsFailed {
+            repo: REPO.into(),
+            run_id: 2,
+            message: "gone".into(),
+        });
+        assert!(commands_of(&mut h).is_empty(), "no log opened");
+        assert!(!h.screen(80, 24).contains("gone"));
+        h.app.update(&jobs(1, vec![job(71, "test", "failure")]));
+        assert!(top(&h).contains("log test"), "{}", top(&h));
+    }
+
+    /// Esc while the jobs are on their way: the answer opens nothing
+    /// over landed, and nothing after `]` brings the view back.
+    #[test]
+    fn jobs_that_come_after_esc_open_nothing() {
+        let mut h = shown(IconSet::Unicode);
+        asks_jobs(&mut h, 1);
+        h.press(KeyCode::Esc);
+        let _ = commands_of(&mut h);
+        h.app.update(&jobs(1, vec![job(71, "test", "failure")]));
+        assert!(commands_of(&mut h).is_empty(), "no log asked for");
+        assert!(top(&h).contains("landed"), "{}", top(&h));
+        assert!(!top(&h).contains("log"), "{}", top(&h));
+        // `]` brings the runs back; it does not wait for the old answer.
+        h.press(KeyCode::Char(']'));
+        h.app.update(&jobs(1, vec![job(71, "test", "failure")]));
+        assert!(top(&h).contains("ccccccc runs"), "{}", top(&h));
+        assert!(!top(&h).contains("log"), "{}", top(&h));
+        asks_jobs(&mut h, 1);
+    }
+
+    /// An answer that comes while another view covers the runs opens
+    /// nothing, then or at the next update after the user comes back: it
+    /// is not what they look at.
+    #[test]
+    fn jobs_that_come_while_hidden_open_nothing_later() {
+        let mut h = shown(IconSet::Unicode);
+        asks_jobs(&mut h, 1);
+        let pr = Box::new(queue()[0].clone());
+        h.app.handle_action(ngt_tui::action::Action::Open(pr));
+        h.app.update(&jobs(1, vec![job(71, "test", "failure")]));
+        assert!(!top(&h).contains("log"), "{}", top(&h));
+        h.press(KeyCode::Esc);
+        assert!(top(&h).contains("ccccccc runs"), "{}", top(&h));
+        let _ = commands_of(&mut h);
+        h.app.update(&Update::EventsChanged);
+        assert!(!top(&h).contains("log"), "{}", top(&h));
+        assert!(
+            !commands_of(&mut h)
+                .iter()
+                .any(|c| matches!(c, Command::JobLog { .. })),
+        );
+    }
+
+    /// `o` opens the chosen run, not the commit; `y` copies it.
+    #[test]
+    fn o_opens_the_chosen_run() {
+        let mut h = shown(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('o'));
+        assert_eq!(
+            browsed(&mut h),
+            [Page::Run {
+                repo: REPO.into(),
+                run_id: 2,
+                job: None,
+            }]
+        );
+        h.press(KeyCode::Char('Y'));
+        assert_eq!(
+            commands_of(&mut h),
+            [Command::Copy {
+                page: Page::Run {
+                    repo: REPO.into(),
+                    run_id: 2,
+                    job: None,
+                },
+                what: ngt_core::session::CopyWhat::Label,
+            }]
+        );
+    }
+
+    /// With no row, the keys that need one are not offered.
+    #[test]
+    fn no_row_offers_no_row_keys() {
+        let mut h = with(landing(vec![], Ci::NoRuns));
+        assert!(!offers(&mut h, "o", "open run"));
+        assert!(!offers(&mut h, "enter", "log"));
+        assert!(!offers(&mut h, "j/k", "move"));
+        assert!(offers(&mut h, "r", "sync"));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('o'));
+        assert!(commands_of(&mut h).is_empty());
+    }
+
+    /// The first row has a PR and is not red: Enter finds the PR, `C`
+    /// its checks. A force push that names a PR still opens that PR.
+    #[test]
+    fn a_row_with_a_pr_keeps_enter_and_its_checks() {
+        let mut h = super::landed_view::opened(IconSet::Unicode);
+        let _ = commands_of(&mut h);
+        assert!(offers(&mut h, "enter", "open PR"));
+        assert!(offers(&mut h, "C", "checks"));
+        h.press(KeyCode::Char('C'));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("opening the checks of #"), "{screen}");
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        let asked = commands_of(&mut h);
+        assert!(
+            asked.iter().any(|c| matches!(c, Command::Find(_))),
+            "{asked:?}"
+        );
+        assert!(
+            !asked
+                .iter()
+                .any(|c| matches!(c, Command::LandingRuns { .. })),
+            "{asked:?}"
+        );
+        let mut f = super::landed_view::feed();
+        f.rows[0].kind = "force_push".into();
+        h.app.update(&Update::Landed(Box::new(f)));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("no PR"), "{screen}");
+        assert!(offers(&mut h, "enter", "open PR"));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        assert!(
+            commands_of(&mut h)
+                .iter()
+                .any(|c| matches!(c, Command::Find(_)))
+        );
+    }
+
+    /// A red landing with a PR: its failing `push` run is on the merge
+    /// commit, so `C` opens its runs and says so. Enter keeps the PR.
+    #[test]
+    fn c_on_a_red_landing_with_a_pr_opens_its_runs() {
+        let mut h = super::landed_view::opened(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        assert!(offers(&mut h, "enter", "open PR"));
+        assert!(offers(&mut h, "C", "runs"));
+        assert!(!offers(&mut h, "C", "checks"));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        assert!(
+            commands_of(&mut h)
+                .iter()
+                .any(|c| matches!(c, Command::Find(_)))
+        );
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('C'));
+        let asked = commands_of(&mut h);
+        assert!(
+            asked.contains(&Command::LandingRuns {
+                repo: "org/api-gateway".into(),
+                oid: "b".repeat(40),
+            }),
+            "{asked:?}"
+        );
+        assert!(top(&h).contains("bbbbbbb runs"), "{}", top(&h));
+    }
+
+    /// A commit whose PR is not known: runs need only its SHA, so Enter
+    /// and `C` open them. Without a SHA nothing can, and it says so.
+    #[test]
+    fn an_unknown_pr_opens_the_runs_by_its_sha() {
+        for key in [KeyCode::Enter, KeyCode::Char('C')] {
+            let mut h = super::landed_view::opened(IconSet::Unicode);
+            for _ in 0..3 {
+                h.press(KeyCode::Char('j'));
+            }
+            assert!(offers(&mut h, "enter", "CI runs"));
+            assert!(offers(&mut h, "C", "runs"));
+            h.press(key);
+            assert!(top(&h).contains("ddddddd runs"), "{}", top(&h));
+        }
+        let mut h = super::landed_view::opened(IconSet::Unicode);
+        let mut f = super::landed_view::feed();
+        f.rows[3].oid = String::new();
+        h.app.update(&Update::Landed(Box::new(f)));
+        for _ in 0..3 {
+            h.press(KeyCode::Char('j'));
+        }
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Enter);
+        assert!(
+            top(&h).contains("this commit's PR is not known"),
+            "{}",
+            top(&h)
+        );
+        h.press(KeyCode::Char('C'));
+        assert!(
+            top(&h).contains("this commit's PR is not known"),
+            "{}",
+            top(&h)
+        );
+        assert!(commands_of(&mut h).is_empty());
+    }
+
+    /// `C` on a direct push opens the same view as Enter.
+    #[test]
+    fn c_opens_the_runs_too() {
+        let mut h = super::landed_view::opened(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('C'));
+        assert!(
+            commands_of(&mut h)
+                .iter()
+                .any(|c| matches!(c, Command::LandingRuns { .. }))
+        );
+        assert!(top(&h).contains("ccccccc runs"), "{}", top(&h));
+    }
+
+    /// The Direct tab shows only rows with no PR: Enter stays, as it
+    /// opens their runs; `d` drops out, as no row has a diff.
+    #[test]
+    fn the_direct_tab_offers_runs() {
+        let mut h = super::landed_view::opened(IconSet::Unicode);
+        h.press(KeyCode::Char('4'));
+        assert!(offers(&mut h, "enter", "CI runs"));
+        assert!(offers(&mut h, "C", "runs"));
+        assert!(!h.app.hints().iter().any(|(e, _)| e.hint == "d"));
+    }
+
+    /// The full path from the board's red branch to the failing log:
+    /// Enter to the landing; on a landing with no PR Enter to its runs,
+    /// on one with a PR `C`; Enter to the log.
+    #[test]
+    fn one_path_from_the_board_to_the_failing_log() {
+        use ngt_core::landed::PrLink;
+        for (link, key) in [
+            (PrLink::None, KeyCode::Enter),
+            (PrLink::Pr(4812), KeyCode::Char('C')),
+        ] {
+            let mut h = super::ci_board::shown(IconSet::Unicode);
+            for _ in 0..5 {
+                h.press(KeyCode::Char('j'));
+            }
+            let _ = commands_of(&mut h);
+            h.press(KeyCode::Enter);
+            let asked = commands_of(&mut h);
+            let filter = asked
+                .iter()
+                .find_map(|c| match c {
+                    Command::Landed(f) => Some(f.clone()),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("the board opens landed: {asked:?}"));
+            let mut f = super::landed_view::feed();
+            f.filter = filter;
+            for r in &mut f.rows {
+                r.repo = "org/api-gateway".into();
+                r.pr = link;
+                r.kind = "push".into();
+                r.ci = Ci::Fail;
+            }
+            h.app.update(&Update::Landed(Box::new(f)));
+            h.press(key);
+            assert!(top(&h).contains(" runs"), "{}", top(&h));
+            let asked = commands_of(&mut h);
+            let Some((repo, oid)) = asked.iter().find_map(|c| match c {
+                Command::LandingRuns { repo, oid } => Some((repo.clone(), oid.clone())),
+                _ => None,
+            }) else {
+                panic!("the runs are read: {asked:?}");
+            };
+            h.app.update(&Update::LandingRuns(Arc::new(LandingRuns {
+                repo: repo.clone(),
+                oid,
+                ..(*red()).clone()
+            })));
+            h.press(KeyCode::Enter);
+            assert_eq!(
+                commands_of(&mut h),
+                [Command::RunJobs {
+                    repo: repo.clone(),
+                    run_id: 1,
+                }]
+            );
+            h.app.update(&Update::RunJobs {
+                repo: repo.clone(),
+                run_id: 1,
+                jobs: Arc::new(vec![job(71, "test", "failure")]),
+            });
+            assert_eq!(commands_of(&mut h), [Command::JobLog { repo, job_id: 71 }]);
+            let first = top(&h);
+            assert!(first.contains("ci › landed"), "{first}");
+            assert!(first.contains("runs › log test"), "{first}");
+        }
+    }
+}
+
 mod landed_view {
     use super::*;
     use ngt_core::landed::{Ci, Feed, Filter, LandedRow, PrLink, Release};
@@ -8992,8 +9897,9 @@ mod landed_view {
         assert_eq!(reads, 1);
     }
 
-    /// The cursor skips day headers. A direct push or an unknown PR opens
-    /// nothing and says why; a failed find says why.
+    /// The cursor skips day headers. A direct push, a commit whose PR is
+    /// not known and a force push with no PR open their runs (NEX-290);
+    /// a failed find says why.
     #[test]
     fn enter_on_a_commit_without_a_pr_says_why() {
         let mut h = opened(IconSet::Unicode);
@@ -9011,20 +9917,21 @@ mod landed_view {
         h.press(KeyCode::Char('j'));
         h.press(KeyCode::Char('j'));
         assert!(!offers(&mut h, "enter", "open PR"));
+        assert!(offers(&mut h, "enter", "CI runs"));
         h.press(KeyCode::Enter);
-        assert!(
-            notes(&h).contains("no PR: this commit was pushed to the branch directly"),
-            "{}",
-            notes(&h)
-        );
+        assert!(notes(&h).contains("landed › ccccccc runs"), "{}", notes(&h));
+        h.press(KeyCode::Esc);
         h.press(KeyCode::Char('j'));
         assert!(!offers(&mut h, "enter", "open PR"));
+        assert!(offers(&mut h, "enter", "CI runs"));
         h.press(KeyCode::Enter);
-        assert!(notes(&h).contains("this commit's PR is not known"));
+        assert!(notes(&h).contains("landed › ddddddd runs"), "{}", notes(&h));
+        h.press(KeyCode::Esc);
         // Past the day header to the force push, then back up to #4812.
         h.press(KeyCode::Char('j'));
         h.press(KeyCode::Enter);
-        assert!(notes(&h).contains("no PR: this commit was pushed"));
+        assert!(notes(&h).contains("landed › eeeeeee runs"), "{}", notes(&h));
+        h.press(KeyCode::Esc);
         for _ in 0..3 {
             h.press(KeyCode::Char('k'));
         }
@@ -9701,6 +10608,7 @@ fn every_view() -> Vec<(&'static str, Harness)> {
             ),
         ),
         ("activity", activity_view::opened(IconSet::Unicode)),
+        ("runs", runs_view::shown(IconSet::Unicode)),
         (
             "activity facets",
             with_keys(
@@ -16350,6 +17258,7 @@ mod status_row {
             ("diff", diff_view::diff_open(IconSet::Unicode), true),
             ("activity", activity_view::opened(IconSet::Unicode), true),
             ("landed", landed_view::opened(IconSet::Unicode), true),
+            ("runs", runs_view::shown(IconSet::Unicode), true),
             (":next", next_view::with_queue(IconSet::Unicode), true),
             (":ci", ci_board::shown(IconSet::Unicode), true),
             ("search", search, true),
@@ -16450,6 +17359,7 @@ mod status_row {
                     "diff" => ("· Needs my review › #4812 › diff ", "· #4812 › diff "),
                     "activity" => ("· activity ", "· activity "),
                     "landed" => ("· landed ", "· landed "),
+                    "runs" => ("· landed › ccccccc runs ", "· landed › ccccccc runs "),
                     ":next" => ("· next ", "· next "),
                     ":ci" => ("· ci ", "· ci "),
                     "search" => ("· search ", "· search "),
@@ -20833,12 +21743,23 @@ fn a_key_the_row_cannot_use_keeps_its_cell_blank() {
         // `d` and `C` (NEX-289) have no room in the 80x24 footer.
         let large = |keys: &'static [&'static str]| if w >= 200 { keys } else { &[] };
         // Landed: the first commit has a PR, the third is a direct push.
+        // Enter and `C` say "runs" in the same cells (NEX-290); `d` goes.
         let mut h = landed_view::opened(IconSet::Unicode);
         let with = keys(&h, w, rows);
-        h.press(KeyCode::Char('j'));
-        h.press(KeyCode::Char('j'));
+        for _ in 0..2 {
+            h.press(KeyCode::Char('j'));
+        }
+        let same = |l: &String| {
+            l.replace("CI runs", "open PR")
+                .replace("C runs  ", "C checks")
+        };
+        let direct: Vec<String> = keys(&h, w, rows).iter().map(same).collect();
+        blanked(&with, &direct, large(&["d diff"]));
+        // The red landing with a PR: only `C` changes its word.
+        h.press(KeyCode::Char('k'));
+        let red: Vec<String> = keys(&h, w, rows).iter().map(same).collect();
+        assert_eq!(with, red);
         let go = [&["open PR"][..], large(&["d diff", "C checks"])].concat();
-        blanked(&with, &keys(&h, w, rows), &go);
         // Activity: the first event's PR is not known, the second's is.
         let mut h = activity_view::opened(IconSet::Unicode);
         let without = keys(&h, w, rows);
@@ -21152,6 +22073,7 @@ mod header_size {
             ),
             ("diff", diff_view::diff_open(IconSet::Unicode)),
             ("checks", ci_view::shown(IconSet::Unicode)),
+            ("runs", runs_view::shown(IconSet::Unicode)),
             ("activity", activity_view::opened(IconSet::Unicode)),
             ("x-ray", xray_view::tree(IconSet::Unicode)),
             ("next", next_view::with_queue(IconSet::Unicode)),
@@ -21873,6 +22795,17 @@ mod shots {
             view("job log", &|| {
                 ci_view::with_log(IconSet::Unicode, ci_view::job_log(0))
             }),
+            view("landing runs", &|| runs_view::shown(IconSet::Unicode)),
+            view("landing runs reading", &|| {
+                runs_view::reading(IconSet::Unicode)
+            }),
+            view("landing runs not read", &|| {
+                runs_view::with(runs_view::unread())
+            }),
+            view("landing no runs", &|| {
+                let none = ngt_core::landed::Ci::NoRuns;
+                runs_view::with(runs_view::landing(vec![], none))
+            }),
             view("x-ray", &|| xray_view::unfolded(IconSet::Unicode)),
             view("versions compare", &|| {
                 xray_view::compare::shown(IconSet::Unicode, xray_view::compare::same_base(), true)
@@ -22149,7 +23082,7 @@ mod one_look {
     fn every_views_title_is_bold() {
         let pr = "Fix token refresh race in session middleware";
         type Open = fn() -> Harness;
-        let views: [(&str, &str, &str, Open); 11] = [
+        let views: [(&str, &str, &str, Open); 12] = [
             ("pr view", pr, pr, || opened_with(with_detail(MIN))),
             ("activity", "Activity · ◉", "Activity", || {
                 activity_view::opened(IconSet::Unicode)
@@ -22180,6 +23113,12 @@ mod one_look {
             ("landed", "Landed ·", "Landed", || {
                 landed_view::opened(IconSet::Unicode)
             }),
+            (
+                "runs",
+                "Hotfix: header height",
+                "Hotfix: header height",
+                || runs_view::shown(IconSet::Unicode),
+            ),
         ];
         for theme in [toned(), Theme::new(IconSet::Unicode, true)] {
             for (name, at, title, open) in views {
@@ -23534,15 +24473,19 @@ mod go_to_keys {
     #[test]
     fn landed() {
         let mut h = landed_view::opened(IconSet::Unicode);
+        // Not red: on a red landing `C` opens its runs (NEX-290).
+        let mut f = landed_view::feed();
+        f.rows[1].ci = ngt_core::landed::Ci::Pass;
+        h.app.update(&Update::Landed(Box::new(f)));
         h.press(KeyCode::Char('j'));
         opens_the_rows_pr(&mut h, Via::Find(target("org/api-gateway", 4812)));
         h.press(KeyCode::Char('C'));
         let screen = h.screen(200, 50);
         assert!(screen.contains("opening the checks of #4812"), "{screen}");
-        // The direct push.
+        // The direct push: `C` opens its runs (NEX-290), `d` nothing.
         h.press(KeyCode::Char('j'));
         assert!(!offers(&mut h, "d", "diff"));
-        assert!(!offers(&mut h, "C", "checks"));
+        assert!(offers(&mut h, "C", "runs"));
         let _ = commands_of(&mut h);
         h.press(KeyCode::Char('d'));
         let top = h.screen(200, 50);

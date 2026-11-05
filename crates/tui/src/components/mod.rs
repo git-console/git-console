@@ -27,6 +27,7 @@ pub mod popup;
 pub mod pr_detail;
 pub mod pr_list;
 mod preview;
+pub mod runs;
 pub mod search;
 pub mod status;
 mod tabs;
@@ -323,6 +324,14 @@ pub trait Component {
     /// A message about the last key or update, once (NEX-157): the app
     /// shows it in the header. Views never draw messages themselves.
     fn take_message(&mut self) -> Option<status::Message> {
+        None
+    }
+
+    /// What a read the view waited for asks the app to do, once
+    /// (NEX-290: a run's jobs came, so its log opens). The app asks the
+    /// view on top after each update: a view under another must drop
+    /// what it holds in `came_back`.
+    fn take_action(&mut self) -> Option<crate::action::Action> {
         None
     }
 

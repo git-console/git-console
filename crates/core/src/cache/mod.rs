@@ -751,6 +751,17 @@ impl Cache {
         .await
     }
 
+    /// The stored runs of one landing (NEX-290). A landing the cache
+    /// does not hold answers with no runs and an unknown CI.
+    pub async fn landing_runs(
+        &self,
+        repo: String,
+        oid: String,
+    ) -> Result<crate::landed::LandingRuns> {
+        self.read(move |conn| read::landing_runs(conn, repo, oid))
+            .await
+    }
+
     /// Claim the shared event sync until `until_ms` (ADR 0015's claim, for
     /// the scope `events`). `force`: the user asked (`r`), as for a
     /// section's `claim_sync` (NEX-172).

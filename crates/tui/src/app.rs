@@ -571,6 +571,8 @@ impl Sent {
             // waits for them, and `reopen` would not ask again.
             | Command::CommitFiles { .. }
             | Command::Context { .. }
+            // Enter on a run (NEX-290): the view waits for its jobs.
+            | Command::RunJobs { .. }
             | Command::Next { sync: true } => Self::Kept,
             // A versions diff (NEX-233) is its view's read: the view asks
             // again through `reopen` when it is lost.
@@ -2902,6 +2904,10 @@ impl App {
         for view in &mut self.stack {
             view.update(event);
         }
+        // A read the view on top waited for came (NEX-290).
+        if let Some(action) = self.top_mut().take_action() {
+            self.handle_action(action);
+        }
         self.take_view_messages();
         self.ask_colour();
     }
@@ -4199,6 +4205,17 @@ mod tests {
                 Box::new(|| Box::new(diff_view(true)) as Box<dyn Component>),
             ),
             (
+                "runs, empty",
+                Box::new(|| {
+                    Box::new(crate::components::runs::RunsView::new(
+                        "org/repo".into(),
+                        "a".repeat(40),
+                        "Fix".into(),
+                        jiff::tz::TimeZone::UTC,
+                    )) as Box<dyn Component>
+                }),
+            ),
+            (
                 "landed, loaded",
                 Box::new(|| Box::new(landed_view()) as Box<dyn Component>),
             ),
@@ -5206,6 +5223,73 @@ mod tests {
             .collect();
         assert_eq!(app.top().chosen_pr().map(|p| p.id.number), Some(3));
         assert_eq!(opened, vec![3]);
+    }
+
+    /// NEX-290: Enter on a run while the session is busy: the view waits
+    /// for the jobs, and nothing else asks for them again, so the read
+    /// is kept, and its answer still opens the log.
+    #[test]
+    fn a_busy_session_still_reads_a_runs_jobs() {
+        use ngt_core::landed::{Ci, LandingRuns, WorkflowRun};
+        let (mut app, mut rx) = busy_app();
+        let oid = "a".repeat(40);
+        app.handle_action(Action::Push(Box::new(
+            crate::components::runs::RunsView::new(
+                "o/r".into(),
+                oid.clone(),
+                "Fix".into(),
+                jiff::tz::TimeZone::UTC,
+            ),
+        )));
+        let _ = free(&mut app, &mut rx);
+        app.update(&Update::LandingRuns(std::sync::Arc::new(LandingRuns {
+            repo: "o/r".into(),
+            oid: oid.clone(),
+            runs: vec![WorkflowRun {
+                run_id: 42,
+                workflow_id: 1,
+                name: "Tests".into(),
+                event: "push".into(),
+                head_sha: oid,
+                status: "completed".into(),
+                conclusion: Some("failure".into()),
+                attempt: 1,
+                created_at_ms: 1,
+                started_at_ms: None,
+                updated_at_ms: None,
+            }],
+            replaced: 0,
+            ci: Ci::Fail,
+            landed_at_ms: Some(1),
+            retention: Default::default(),
+            synced_at_ms: Some(1),
+            complete: true,
+            sync_failed: false,
+        })));
+        while app.commands.try_send(Command::Active).is_ok() {}
+        press(&mut app, KeyCode::Enter);
+        let asked = free(&mut app, &mut rx);
+        assert!(
+            asked.contains(&Command::RunJobs {
+                repo: "o/r".into(),
+                run_id: 42,
+            }),
+            "{asked:?}"
+        );
+        let depth = app.depth();
+        app.update(&Update::RunJobs {
+            repo: "o/r".into(),
+            run_id: 42,
+            jobs: std::sync::Arc::new(vec![ngt_core::rerun::JobInfo {
+                id: 7,
+                name: "test".into(),
+                status: "completed".into(),
+                conclusion: Some("failure".into()),
+                started_at_ms: None,
+                completed_at_ms: None,
+            }]),
+        });
+        assert_eq!(app.depth(), depth + 1, "the log opens");
     }
 
     /// NEX-145: 22 keys typed into search while the session is busy. The

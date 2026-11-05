@@ -8118,6 +8118,172 @@ mod flow_rows {
         assert_eq!(capped.total, count as u64);
     }
 
+    /// NEX-290: a landing's runs as the feed counts them: the newest of
+    /// each workflow, worst first, the older ones counted, and the same
+    /// CI as the landing's row.
+    #[tokio::test]
+    async fn a_landings_runs_are_its_newest_worst_first() {
+        use crate::landed::{Ci, Filter};
+        let (_dir, cache) =
+            setup("landing-runs", vec![ev(1, "push", "refs/heads/main", 'a')]).await;
+        let runs = vec![
+            run(1, 1, "Tests", 'a', "success", 1),
+            run(2, 1, "Tests", 'a', "failure", 1),
+            run(3, 2, "Build", 'a', "success", 1),
+            run(4, 3, "Lint", 'a', "success", 1),
+            // Another commit's run.
+            run(5, 4, "Docs", 'b', "failure", 1),
+        ];
+        cache
+            .record_landed(
+                landed(vec![commit(1, 'a', 0, PrLink::None, None)], &[1], runs),
+                T,
+                T,
+            )
+            .await
+            .unwrap();
+        let got = cache
+            .landing_runs("org/repo1".into(), oid('a'))
+            .await
+            .unwrap();
+        let names: Vec<&str> = got.runs.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["Tests", "Build", "Lint"]);
+        assert_eq!(got.runs[0].run_id, 2, "the newest run of the workflow");
+        assert_eq!(got.replaced, 1);
+        let feed = cache
+            .landed_feed(Filter::default(), T - 86_400_000, T, vec![1], false)
+            .await
+            .unwrap();
+        assert_eq!(got.ci, Ci::Fail);
+        assert_eq!(got.ci, feed.rows[0].ci);
+        assert_eq!(got.landed_at_ms, Some(feed.rows[0].landed_at_ms));
+    }
+
+    /// NEX-290: no stored run says what is known. A runs list that does
+    /// not reach the landing: not read yet. One that reaches it: no runs.
+    /// An old commit's "no runs" may be expired history, so it is not
+    /// known. A commit the cache does not hold is not read yet.
+    #[tokio::test]
+    async fn a_landing_without_runs_says_what_is_known() {
+        use crate::ci::DAY_MS;
+        use crate::landed::{Ci, RunsRead};
+        let (_dir, cache) = setup(
+            "landing-no-runs",
+            vec![ev(1, "push", "refs/heads/main", 'a')],
+        )
+        .await;
+        let commits = vec![commit(1, 'a', 0, PrLink::None, None)];
+        cache
+            .record_landed(landed(commits, &[1], vec![]), T, T)
+            .await
+            .unwrap();
+        let unread = cache
+            .landing_runs("org/repo1".into(), oid('a'))
+            .await
+            .unwrap();
+        assert_eq!((unread.ci, unread.ci_at(T)), (Ci::Unknown, Ci::Unknown));
+        let read = |since: i64| RunsRead {
+            etag: None,
+            since_ms: Some(since),
+        };
+        let mut whole = landed(vec![], &[], vec![]);
+        whole.push = Some(read(T - 400 * DAY_MS));
+        whole.queue = Some(read(T - 400 * DAY_MS));
+        cache.record_landed(whole, T, T).await.unwrap();
+        let got = cache
+            .landing_runs("org/repo1".into(), oid('a'))
+            .await
+            .unwrap();
+        assert_eq!(got.ci, Ci::NoRuns);
+        assert_eq!(got.synced_at_ms, Some(T));
+        let at = got.landed_at_ms.unwrap();
+        assert_eq!(got.ci_at(at + 1), Ci::NoRuns);
+        assert_eq!(
+            got.ci_at(at + 2 * DAY_MS),
+            Ci::Unknown,
+            "history may be gone"
+        );
+        let missing = cache
+            .landing_runs("org/repo1".into(), oid('e'))
+            .await
+            .unwrap();
+        assert_eq!((missing.ci, missing.landed_at_ms), (Ci::Unknown, None));
+        assert!(missing.runs.is_empty());
+    }
+
+    /// NEX-290: a failed landed sync shows on the landing's runs and
+    /// leaves them as stored; the next sync that ends well clears it.
+    #[tokio::test]
+    async fn a_failed_sync_shows_on_a_landing_until_one_ends_well() {
+        let (_dir, cache) = setup(
+            "landing-sync-failed",
+            vec![ev(1, "push", "refs/heads/main", 'a')],
+        )
+        .await;
+        let runs = vec![run(1, 1, "Tests", 'a', "failure", 1)];
+        let commits = vec![commit(1, 'a', 0, PrLink::None, None)];
+        cache
+            .record_landed(landed(commits, &[1], runs), T, T)
+            .await
+            .unwrap();
+        let read = || cache.landing_runs("org/repo1".into(), oid('a'));
+        let before = read().await.unwrap();
+        assert!(!before.sync_failed);
+        cache
+            .record_landed_failure(1, T + 1, "HTTP 403".into())
+            .await
+            .unwrap();
+        let failed = read().await.unwrap();
+        assert!(failed.sync_failed);
+        assert_eq!(failed.runs, before.runs, "the rows stay");
+        assert_eq!(failed.synced_at_ms, before.synced_at_ms, "the age stays");
+        cache
+            .record_landed(landed(vec![], &[], vec![]), T + 2, T + 2)
+            .await
+            .unwrap();
+        assert!(!read().await.unwrap().sync_failed);
+    }
+
+    /// NEX-290: runs stored from a list that does not reach the landing
+    /// are not all of them; a list that reaches it says so. A sync newer
+    /// than the landing that left no run will not reach it later.
+    #[tokio::test]
+    async fn a_landing_knows_whether_its_list_reaches_it() {
+        use crate::landed::RunsRead;
+        let (_dir, cache) = setup(
+            "landing-list-reach",
+            vec![ev(1, "push", "refs/heads/main", 'a')],
+        )
+        .await;
+        let runs = vec![run(1, 1, "Tests", 'a', "success", 1)];
+        let commits = vec![
+            commit(1, 'a', 0, PrLink::None, None),
+            commit(1, 'b', 1, PrLink::None, None),
+        ];
+        cache
+            .record_landed(landed(commits, &[1], runs), T, T)
+            .await
+            .unwrap();
+        let read = |c: char| cache.landing_runs("org/repo1".into(), oid(c));
+        let part = read('a').await.unwrap();
+        assert!(!part.complete);
+        assert!(!part.beyond_list(), "it has rows");
+        let none = read('b').await.unwrap();
+        assert!(!none.complete);
+        assert!(none.beyond_list(), "the sync is newer than the landing");
+        let whole = RunsRead {
+            etag: None,
+            since_ms: Some(0),
+        };
+        // The whole list holds the stored run: else it is an old copy.
+        let mut l = landed(vec![], &[], vec![run(1, 1, "Tests", 'a', "success", 1)]);
+        l.push = Some(whole.clone());
+        l.queue = Some(whole);
+        cache.record_landed(l, T + 1, T + 1).await.unwrap();
+        assert!(read('a').await.unwrap().complete);
+        assert!(!read('b').await.unwrap().beyond_list());
+    }
+
     /// NEX-262: the window's facts beyond its rows. CI time by nearest
     /// rank over the commits whose CI finished with a time, equal to the
     /// rows' own times; the reverted count; and each branch's state now,
