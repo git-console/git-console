@@ -1,6 +1,6 @@
 ---
 source: crates/tui/tests/render.rs
-expression: "with_tree(IconSet::Ascii).screen(80, 24)"
+expression: "tree_in_place(IconSet::Ascii).screen(80, 24)"
 ---
 " ngt · #4812 > diff                                               synced 2m ago "
 " org/api-gateway#4812 · on 3f7d57f · 3/3 seen · unified (auto)                  "
@@ -13,7 +13,7 @@ expression: "with_tree(IconSet::Ascii).screen(80, 24)"
 "   M   big.json                                                 +40000 -40000 V "
 " src/                                                                           "
 "   A + lock.rs                                                          +3 -0 V "
-"   M + session.rs                                                    +2 -1 *1 V "
+">  M + session.rs                                                    +2 -1 *1 V "
 " > generated · 2 files                                                +904 -16  "
 "                                                                                "
 "                                                                                "
@@ -25,4 +25,4 @@ expression: "with_tree(IconSet::Ascii).screen(80, 24)"
 "                                                                                "
 "                                                                                "
 " + seen  ~ partly  o not yet  V viewed                                          "
-" j/k scroll · : command · ]/[ hunks · }/{ files · esc back · ? all keys         "
+" tab/esc diff · j/k move · enter jump · : command · / filter · ? all keys       "

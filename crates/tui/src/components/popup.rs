@@ -1,5 +1,5 @@
 //! Popups over a view (NEX-135): a list with a chosen row, and for the
-//! help (`?`) and the diff's file picker (`f`) a line that filters it.
+//! help (`?`) and the diff's files pane (`/`) a line that filters it.
 //! The reviewer picker uses the chosen row only. One type keeps the keys,
 //! the clamp and the scroll the same in each.
 //!
@@ -182,7 +182,7 @@ impl<S: PartialEq, K> Memories<S, K> {
 }
 
 /// PRs whose popups the app keeps a memory for (NEX-246): the diff's
-/// file picker and the reviewer picker.
+/// files pane and the reviewer picker.
 pub const PRS_KEPT: usize = 50;
 
 /// Lines to skip so that `line` shows in `height` rows.
@@ -305,6 +305,17 @@ impl Filter {
 
     pub fn select(&mut self, row: usize) {
         self.choice = Choice::at(row);
+    }
+
+    /// A key that moves the chosen row, for an owner that keeps the
+    /// letters for its own keys while no text is typed (NEX-298).
+    pub fn step(&mut self, key: &KeyEvent, rows: usize) {
+        self.choice.key(key, rows);
+    }
+
+    /// The typed line alone, for an owner that draws its own rows.
+    pub fn render_input(&self, frame: &mut Frame, area: Rect, prefix: Span<'static>) {
+        self.input.render(frame, area, prefix, Style::new());
     }
 
     /// Clear the typed text; the caller chooses the row again.

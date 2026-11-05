@@ -31,7 +31,7 @@ contract where the two differ; the table says where.
 | `round2.html` | 4 Preview pane | NEX-254 | built; below 120x30 `p` is not offered, so no hint says why |
 | `round2.html` | 5 Diff: files, seen marks, overview rail | NEX-258 | heads, the overview rail, seen marks (`U`), the file order (`O`) and the files pane built |
 | `diff-v2.html` | Diff v2: the files pane, its marks, next features | NEX-258 | the files pane built (from 140 columns, B1 marks), whitespace (`W`) and commit steps (`C`, `(` `)`) built |
-| `diff-v3.html` | Diff v3: current hunk, search, Viewed writes, resume, the files pane's focus, since my review, moved code, seen time (D1 to D8; real frames) | NEX-295 to NEX-301 | chosen 2026-11-03 (each recommended option, doc 41 §6); building |
+| `diff-v3.html` | Diff v3: current hunk, search, Viewed writes, resume, the files pane's focus, since my review, moved code, seen time (D1 to D8; real frames) | NEX-295 to NEX-301 | chosen 2026-11-03 (each recommended option, doc 41 §6); building; the pane's focus (D5) built, with `tab/esc` as a mode key first in the hints, not `tab` last and `esc back` |
 | `round3.html` | 1 Built-in themes, dark and light | NEX-256 | built: the palettes, `[ui] theme`, `[ui] transparent` and the `:theme` picker. The founder chose from `themes.html` (real frames in each palette; switches for theme, variant, background, contrast and the picker's place) |
 | `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | built: lanes, column heads, CI and review glyphs, who, waits, the gates (workflows wait, approved by bots only, dismissed reviews, re-review asked, commits and force pushes since your review), duplicates (`≃`, not `≈`: East Asian Ambiguous; Enter lists the PRs, as `o` already opens the browser), "since you looked" (`i`) |
 | `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write and the wait label; the badge pulse, count marks and the OS motion setting are NEX-268 |
@@ -64,7 +64,7 @@ Views take every style from a role in `Theme`, never a literal colour.
 | Role | Use | Target contrast on bg |
 | --- | --- | --- |
 | body | values, row titles, code | the terminal's own |
-| title | a view's title: body in bold | the terminal's own |
+| title | a view's title, the title of a pane that has the keys: body in bold | the terminal's own |
 | muted | labels, repo, number, author, age | 4.5:1 |
 | faint | group names, column heads, hints' separators, bots and unknown authors | 3:1 |
 | rule | separators and borders | none (decoration) |
@@ -702,7 +702,8 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   from 140 columns it shows on the left of a PR's diff, a third of the
   width (24 to 48 cells); `t` hides it, says so, and the choice is
   kept per account, also for the next diff. Narrower, `t` opens it as
-  before: beside the diff from 100 columns, else in its place. A
+  before: beside the diff from 100 columns; below that it shows in
+  place of the diff, and only while it has the keys (see below). A
   versions diff has no pane; `t` opens its tree as before. With
   the pane, the header line keeps the PR, the head and the layout;
   the pane holds the file count, the Viewed count and each file's
@@ -720,6 +721,27 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   yet  V viewed`. The auto split needs 160 columns for the diff
   itself: with the pane, a 200-column screen shows unified lines until
   `t` hides the pane or `s` splits.
+- The pane's focus (NEX-298, D5; diff v3 mockup): Tab gives the pane
+  the keys. `FILES` goes from faint to bold, the chosen row has the
+  `›` cursor in its first cell and the selection, and the header
+  offers `tab/esc back to the diff` first, as a mode key, then `j/k
+  move`, `enter jump`, `/ filter names`, `z generated`. Without the
+  keys the selection marks the file in view. The cursor stops at files
+  and at the generated group, not at folders. Enter jumps and gives
+  the keys back; Tab, Esc and `q` give them back and the diff stays
+  where it was. A hidden pane shows while it has the keys, and that
+  changes no account choice. A terminal that narrows below 100 columns
+  with the tree open and no keys shows the diff. `/` puts its input in
+  the head row, ` /lock` and `3 of 7` in muted text at the right, and
+  the rows narrow to the files with the text and their folders: the
+  group opens as a heading (`▾`) for the generated files it finds, and
+  takes no cursor. No match says `No file matches.` The text goes when
+  the pane gives the keys back. Esc leaves the cursor on a row the text
+  chose; with no text or no row it goes back to where `/` found it. The
+  pane remembers a row only after a move or Enter: a cursor that never
+  moved leaves the file in view to lead. A key of the diff in the pane,
+  `[` and `]` too, does nothing and notes `tab goes back to the diff`.
+  `f` is Tab and `/` for one release; the file picker popup is gone.
 - Whitespace (NEX-258, diff v2 F2; founder 2026-11-02: `W`, hunks and
   lines). A changed line whose paired line differs from it only in
   whitespace is found by git's `-w` rule: whitespace is ASCII only
@@ -802,7 +824,7 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   words that the row cuts. A new query puts the first match on top, its hunk's head on the
   second row as `]` puts it; the same query on new rows (a push, `C`)
   keeps the line on top when it still shows. `]` `[` go to hunks with a
-  match and `}` `{` to files shown; `f` on a folded file says so, and
+  match and `}` `{` to files shown; Enter in the files pane on a folded file says so, and
   `u` goes to the next unviewed file shown, or says that the others
   have no match. `n` `N` stay on threads and reach every thread. Esc
   clears the filter, and the line on top stays on top: a folded head

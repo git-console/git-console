@@ -12,7 +12,8 @@ actionable.
   metadata (it was `dim`), `faint`, `rule`, `surface`, `accent`,
   `selected`. The one other use of `title` is the theme picker's chosen
   row (`App::render_theme_picker`), the selected row's title the design
-  allows. Bold and tones do not show in `painted` snapshots in the full
+  allows; the diff's files pane title while it has the keys is the
+  next (NEX-298). Bold and tones do not show in `painted` snapshots in the full
   tier: assert cell styles, as `one_look` in `render.rs` does. Never a
   literal colour, never bold on an ANSI colour. Every role is computed
   in `Theme::apply` from four facts (colour, 24-bit colour, palette,
@@ -429,6 +430,18 @@ actionable.
   that has a terminal link is never cut and stays one piece: the link
   finds its whole label in the row's cells (`terminal::link`), so a cut
   ref has no link. The title gives way instead.
+
+- The diff's files pane has the keys while `DiffView::pane` is `Some`
+  (NEX-298). `keymap` then returns `PANE_KEYS`, so `available` and
+  `run` read another table's indexes: check `self.pane` before a
+  `KEYS` constant. Below `TREE_BESIDE` the tree draws only with the
+  keys, so a test presses `t` after a first frame: with no frame
+  `body_w` is 0, and `t` gives the keys to the tree. A cursor keeps its
+  row by name (`stop_key`): rows move with the diff, `z` and the filter.
+  A generated file folds into the group's stop (`fill_pane`).
+  A key of `KEYS` that the pane does not take returns `Action::None`
+  with a note, so the registry test still holds; a key `GLOBAL` also
+  has (`[`, `]`) needs an entry in `PANE_KEYS`, or the global one runs.
 
 - `Component::update` returns nothing. A view that opens another view
   when a read comes (the runs view's log, NEX-290) keeps the `Action`

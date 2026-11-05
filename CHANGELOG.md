@@ -6,7 +6,25 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
+### Deprecated
+- `f` in the diff goes in the next release (NEX-298). It now does what
+  Tab and `/` do, and it says so. It opens no popup: the names filter in
+  the files pane.
+
 ### Added
+- Tab gives the diff's files pane the keys (NEX-298). The title goes
+  bold, a `›` cursor shows, and the header offers the pane's own keys:
+  `j` `k` move, Enter jumps the diff to the file and gives the keys
+  back, `z` shows or folds the generated files, `/` filters the names.
+  Tab or Esc goes back to the diff. A hidden pane shows while it has the
+  keys. The cursor comes back to the row it last had in the PR.
+- `/` in the diff filters to the hunks with a match, as `/` filters the
+  list (NEX-296). It searches code, hunk sections, file paths and thread
+  text, with the list's smart case. Hunks without a match fold to their
+  heads, and files without one fold to one row, which counts files with
+  no lines to search apart. Threads stay. The header counts the matches,
+  and they are underlined. Esc shows every file again, with the same
+  line on top.
 - A red landing no longer ends in the browser (NEX-290). Enter or `C`
   on a landed commit with no PR number shows its workflow runs from the
   cache, worst first, with `o` per run. `C` does the same on a red
@@ -1275,6 +1293,8 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Fixed
+- Below 100 columns the file tree in place of the diff takes the keys
+  (NEX-298). `j` and `k` scrolled a diff you could not see.
 - Replacing a version diff stops its obsolete syntax-colour work between
   lines. Plain diff rows still arrive before colours.
 - Preview navigation no longer waits for an earlier preview or a routine

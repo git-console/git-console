@@ -6533,29 +6533,35 @@ mod diff_view {
     /// `with_tree` in theme `t`, for the shots (NEX-258).
     pub(super) fn with_tree_themed(t: Theme) -> Harness {
         let mut h = generated_viewed(open_pane(t, generated_sample(), true));
-        h.press(KeyCode::Char('t'));
         h.press(KeyCode::Char('}'));
         h
     }
 
-    /// The tree: `t` before the first frame opens it on a narrow screen;
-    /// from 140 columns the files pane shows anyway (NEX-258).
+    /// The tree: from 140 columns the files pane shows at once (NEX-258).
     pub(super) fn with_tree(icons: IconSet) -> Harness {
         let mut h = generated_viewed(open_pane(
             Theme::new(icons, false),
             generated_sample(),
             true,
         ));
-        h.press(KeyCode::Char('t'));
         h.press(KeyCode::Char('}'));
         // Long enough on screen to be seen (NEX-295).
         h.dwelt(140, 35);
         h
     }
 
+    /// `t` on a narrow screen: the tree in place of the diff, with the
+    /// keys (NEX-298).
+    pub(super) fn tree_in_place(icons: IconSet) -> Harness {
+        let mut h = with_tree(icons);
+        let _ = h.screen(80, 24);
+        h.press(KeyCode::Char('t'));
+        h
+    }
+
     #[test]
     fn diff_tree_80x24() {
-        insta::assert_snapshot!(with_tree(IconSet::Unicode).screen(80, 24));
+        insta::assert_snapshot!(tree_in_place(IconSet::Unicode).screen(80, 24));
     }
 
     #[test]
@@ -6565,7 +6571,7 @@ mod diff_view {
 
     #[test]
     fn diff_tree_ascii_80x24() {
-        insta::assert_snapshot!(with_tree(IconSet::Ascii).screen(80, 24));
+        insta::assert_snapshot!(tree_in_place(IconSet::Ascii).screen(80, 24));
     }
 
     /// NEX-258 (founder 2026-11-02): the diff with the files pane at its
@@ -7097,6 +7103,23 @@ mod diff_view {
         );
     }
 
+    /// NEX-298: Esc in the pane gives the keys back and leaves commit
+    /// steps alone: the next Esc leaves them, as before.
+    #[test]
+    fn esc_in_the_pane_stays_in_commit_steps() {
+        let mut h = with_commits();
+        h.press(KeyCode::Char('C'));
+        commit_arrives(&mut h, 0);
+        // A commit of one file offers no Tab; `t` in place of the diff.
+        let _ = h.screen(80, 24);
+        h.press(KeyCode::Char('t'));
+        assert!(h.screen(80, 24).contains("FILES 1"));
+        h.press(KeyCode::Esc);
+        assert!(h.screen(160, 30).contains("commit 1/3"));
+        h.press(KeyCode::Esc);
+        assert!(!h.screen(160, 30).contains("commit 1/3"));
+    }
+
     /// A merge says why its files are not shown; threads of other commits
     /// are counted, never hidden for good.
     #[test]
@@ -7354,6 +7377,597 @@ mod diff_view {
         insta::assert_snapshot!(painted(&h, 140, 35));
     }
 
+    /// The pane with the keys, in theme `t` (NEX-298).
+    pub(super) fn focused_in(t: Theme) -> Harness {
+        let mut h = with_pane(t);
+        h.press(KeyCode::Tab);
+        h
+    }
+
+    pub(super) fn focused(icons: IconSet) -> Harness {
+        focused_in(Theme::new(icons, false))
+    }
+
+    /// The row under the pane's cursor; empty with no cursor.
+    fn cursor_row(screen: &str) -> String {
+        pane_of(screen)
+            .into_iter()
+            .find(|l| l.starts_with(['›', '>']))
+            .unwrap_or_default()
+    }
+
+    /// The diff's part of each screen row: what is right of the pane's bar.
+    fn diff_of(screen: &str) -> Vec<String> {
+        screen
+            .lines()
+            .filter_map(|l| l.split_once('│').map(|(_, d)| d.to_owned()))
+            .collect()
+    }
+
+    /// The keys the header offers, by hint.
+    fn hints(h: &Harness) -> Vec<&'static str> {
+        h.app.hints().iter().map(|(e, _)| e.hint).collect()
+    }
+
+    #[test]
+    fn diff_pane_focus_80x24() {
+        insta::assert_snapshot!(focused(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn diff_pane_focus_140x35() {
+        insta::assert_snapshot!(focused(IconSet::Unicode).screen(140, 35));
+    }
+
+    #[test]
+    fn diff_pane_focus_200x50() {
+        insta::assert_snapshot!(focused(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn diff_pane_focus_ascii_140x35() {
+        insta::assert_snapshot!(focused(IconSet::Ascii).screen(140, 35));
+    }
+
+    #[test]
+    fn diff_pane_focus_ascii_80x24() {
+        insta::assert_snapshot!(focused(IconSet::Ascii).screen(80, 24));
+    }
+
+    #[test]
+    fn diff_pane_focus_painted() {
+        let h = focused_in(Theme::new(IconSet::Unicode, true));
+        insta::assert_snapshot!(painted(&h, 140, 35));
+    }
+
+    /// `/` in the pane, with some text.
+    fn pane_filter(icons: IconSet) -> Harness {
+        let mut h = focused(icons);
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "lock");
+        h
+    }
+
+    #[test]
+    fn diff_pane_filter_80x24() {
+        insta::assert_snapshot!(pane_filter(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn diff_pane_filter_140x35() {
+        insta::assert_snapshot!(pane_filter(IconSet::Unicode).screen(140, 35));
+    }
+
+    #[test]
+    fn diff_pane_filter_200x50() {
+        insta::assert_snapshot!(pane_filter(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn diff_pane_filter_ascii_80x24() {
+        insta::assert_snapshot!(pane_filter(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-298: Tab gives the pane the keys, on the file in view: a bold
+    /// title, a cursor, its own hints. `j`/`k` move the cursor and leave
+    /// the diff alone. Tab gives the keys back, and `j` scrolls again.
+    #[test]
+    fn tab_gives_the_pane_the_keys_and_takes_them_back() {
+        use ratatui::style::Modifier;
+        let bold = |h: &Harness| {
+            let drawn = h.drawn(140, 34);
+            let buf = drawn.buffer();
+            let row = (0..34)
+                .find(|y| (0..20).any(|x| buf[(x, *y)].symbol() == "F"))
+                .expect("the pane's title");
+            let x = (0..20).find(|x| buf[(*x, row)].symbol() == "F").unwrap();
+            buf[(x, row)].modifier.contains(Modifier::BOLD)
+        };
+        let mut h = with_pane(Theme::new(IconSet::Unicode, false));
+        let before = h.screen(140, 35);
+        assert_eq!(cursor_row(&before), "");
+        assert!(!bold(&h));
+        assert!(hints(&h).contains(&"tab"), "{:?}", hints(&h));
+
+        h.press(KeyCode::Tab);
+        let focus = h.screen(140, 35);
+        assert!(cursor_row(&focus).contains("session.rs"), "{focus}");
+        assert!(bold(&h));
+        let offered = hints(&h);
+        for hint in ["j/k", "enter", "/", "z", "tab/esc", "?"] {
+            assert!(offered.contains(&hint), "{hint}: {offered:?}");
+        }
+        for hint in ["]/[", "n/N", "tab", "esc"] {
+            assert!(!offered.contains(&hint), "{hint}: {offered:?}");
+        }
+
+        h.press(KeyCode::Char('k'));
+        let moved = h.screen(140, 35);
+        assert!(cursor_row(&moved).contains("lock.rs"), "{moved}");
+        assert_eq!(diff_of(&moved), diff_of(&focus));
+
+        h.press(KeyCode::Tab);
+        let back = h.screen(140, 35);
+        assert_eq!(cursor_row(&back), "");
+        assert_eq!(diff_of(&back), diff_of(&focus));
+        h.press(KeyCode::Char('j'));
+        assert_ne!(diff_of(&h.screen(140, 35)), diff_of(&focus));
+    }
+
+    /// NEX-298: Enter jumps the diff to the chosen file and gives the keys
+    /// back. Esc gives them back too, and stays in the diff.
+    #[test]
+    fn enter_in_the_pane_jumps_and_gives_the_keys_back() {
+        let mut h = focused(IconSet::Unicode);
+        let before = h.screen(140, 35);
+        h.press(KeyCode::Char('k'));
+        h.press(KeyCode::Enter);
+        let screen = h.screen(140, 35);
+        assert_eq!(cursor_row(&screen), "");
+        assert_ne!(diff_of(&screen), diff_of(&before));
+        assert!(
+            diff_of(&screen)[0].contains("src/lock.rs"),
+            "the file's header on the first row:\n{screen}"
+        );
+        assert!(hints(&h).contains(&"]/["), "{:?}", hints(&h));
+
+        h.press(KeyCode::Tab);
+        let depth = h.app.depth();
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.depth(), depth);
+        assert_eq!(cursor_row(&h.screen(140, 35)), "");
+        h.press(KeyCode::Tab);
+        h.press(KeyCode::Char('q'));
+        assert_eq!(h.app.depth(), depth, "q does what Esc does");
+        assert_eq!(cursor_row(&h.screen(140, 35)), "");
+    }
+
+    /// NEX-298: below 100 columns the tree shows in place of the diff, and
+    /// it has the keys: `j` no longer scrolls a diff you cannot see. Tab
+    /// or `t` brings the diff back where it was; Enter at the chosen file.
+    #[test]
+    fn a_narrow_tree_takes_the_keys() {
+        let mut h = with_pane(Theme::new(IconSet::Unicode, false));
+        let diff = h.screen(80, 24);
+        assert!(!diff.contains("FILES 7"), "{diff}");
+        for open in [KeyCode::Char('t'), KeyCode::Tab] {
+            h.press(open);
+            let screen = h.screen(80, 24);
+            assert!(screen.contains("FILES 7"), "{screen}");
+            assert!(
+                cursor_row_narrow(&screen).contains("session.rs"),
+                "{screen}"
+            );
+            h.press(KeyCode::Char('k'));
+            let screen = h.screen(80, 24);
+            assert!(cursor_row_narrow(&screen).contains("lock.rs"), "{screen}");
+            h.press(KeyCode::Char('j'));
+            h.press(open);
+            assert_eq!(h.screen(80, 24), diff);
+        }
+        h.press(KeyCode::Tab);
+        h.press(KeyCode::Char('k'));
+        h.press(KeyCode::Enter);
+        let screen = h.screen(80, 24);
+        assert!(!screen.contains("FILES 7"), "{screen}");
+        assert!(screen.contains("src/lock.rs"), "{screen}");
+    }
+
+    /// The row under the cursor of a tree in place: no bar beside it.
+    fn cursor_row_narrow(screen: &str) -> String {
+        screen
+            .lines()
+            .map(|l| l.trim_matches('"'))
+            .find(|l| l.starts_with('›'))
+            .unwrap_or_default()
+            .to_owned()
+    }
+
+    /// NEX-298: a tree open beside the diff never stays in its place
+    /// without the keys when the terminal narrows: the diff shows, and it
+    /// has them.
+    #[test]
+    fn a_tree_beside_the_diff_gives_way_on_a_narrow_screen() {
+        let mut h = with_pane(Theme::new(IconSet::Unicode, false));
+        let _ = h.screen(120, 34);
+        h.press(KeyCode::Char('t'));
+        assert!(h.screen(120, 34).contains("FILES 7"));
+        let narrow = h.screen(80, 24);
+        assert!(!narrow.contains("FILES 7"), "{narrow}");
+        h.press(KeyCode::Char('j'));
+        assert_ne!(h.screen(80, 24), narrow);
+        assert!(h.screen(120, 34).contains("FILES 7"));
+    }
+
+    /// NEX-298: a hidden pane shows while it has the keys, and hides again
+    /// after. That is no change of the account's choice.
+    #[test]
+    fn tab_shows_a_hidden_pane_for_as_long_as_it_has_the_keys() {
+        let mut h = with_pane(Theme::new(IconSet::Unicode, false));
+        no_pane(&mut h);
+        assert!(!h.screen(200, 34).contains("FILES 7"));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Tab);
+        assert!(h.screen(200, 34).contains("FILES 7"));
+        h.press(KeyCode::Tab);
+        assert!(!h.screen(200, 34).contains("FILES 7"));
+        assert!(
+            !commands_of(&mut h)
+                .iter()
+                .any(|c| matches!(c, Command::HideDiffFiles(_)))
+        );
+    }
+
+    /// NEX-298: `t` in the pane hides it, for the account as before, and
+    /// the keys go back to the diff.
+    #[test]
+    fn t_in_the_pane_hides_it_and_gives_the_keys_back() {
+        let mut h = focused(IconSet::Unicode);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('t'));
+        assert!(commands_of(&mut h).contains(&Command::HideDiffFiles(true)));
+        assert!(!h.screen(140, 35).contains("FILES 7"));
+        assert!(hints(&h).contains(&"]/["), "{:?}", hints(&h));
+    }
+
+    /// NEX-298: `z` opens and folds the generated group from the pane. The
+    /// cursor stays on the group, and on a file the group folds away it
+    /// goes to the group. Enter on the group goes to its first file.
+    #[test]
+    fn z_in_the_pane_keeps_the_cursor_on_its_row() {
+        let mut h = focused(IconSet::Unicode);
+        h.press(KeyCode::Char('G'));
+        let screen = h.screen(140, 35);
+        assert!(cursor_row(&screen).contains("▸ generated"), "{screen}");
+        h.press(KeyCode::Char('z'));
+        let screen = h.screen(140, 35);
+        assert!(cursor_row(&screen).contains("▾ generated"), "{screen}");
+        h.press(KeyCode::Char('G'));
+        let screen = h.screen(140, 35);
+        assert!(cursor_row(&screen).contains("package-lock"), "{screen}");
+        h.press(KeyCode::Char('z'));
+        let screen = h.screen(140, 35);
+        assert!(cursor_row(&screen).contains("▸ generated"), "{screen}");
+        assert!(!screen.contains("package-lock.json  "), "{screen}");
+        h.press(KeyCode::Enter);
+        let screen = h.screen(140, 35);
+        assert_eq!(cursor_row(&screen), "");
+        assert!(diff_of(&screen)[0].contains("Cargo.lock"), "{screen}");
+    }
+
+    /// NEX-298: `/` in the pane filters the names, with their folders; a
+    /// folded generated file shows too. Letters go to the text, arrows
+    /// move, Enter jumps. The text does not come back, and the cursor
+    /// stands on the group that folds the chosen file.
+    #[test]
+    fn slash_in_the_pane_filters_the_names() {
+        let mut h = pane_filter(IconSet::Unicode);
+        let screen = h.screen(140, 35);
+        let pane = pane_of(&screen).join("\n");
+        assert!(pane.contains("3 of 7"), "{screen}");
+        for name in ["src/", "lock.rs", "Cargo.lock", "package-lock.json"] {
+            assert!(pane.contains(name), "{name}: {screen}");
+        }
+        for name in ["session.rs", "logo.png", "assets/", "docs/"] {
+            assert!(!pane.contains(name), "{name}: {screen}");
+        }
+        assert!(cursor_row(&screen).contains("lock.rs"), "{screen}");
+        assert_eq!(hints(&h), ["enter", "up/down", "esc", "tab"]);
+        h.press(KeyCode::Down);
+        let screen = h.screen(140, 35);
+        assert!(cursor_row(&screen).contains("Cargo.lock"), "{screen}");
+        h.press(KeyCode::Enter);
+        let screen = h.screen(140, 35);
+        assert!(diff_of(&screen)[0].contains("Cargo.lock"), "{screen}");
+        h.press(KeyCode::Tab);
+        let screen = h.screen(140, 35);
+        assert!(screen.contains("FILES 7"), "{screen}");
+        assert!(cursor_row(&screen).contains("generated"), "{screen}");
+
+        // Esc on a file the group folds: the cursor stands on the group.
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "lock");
+        h.press(KeyCode::Down);
+        h.press(KeyCode::Esc);
+        let screen = h.screen(140, 35);
+        assert!(screen.contains("FILES 7"), "{screen}");
+        assert!(cursor_row(&screen).contains("generated"), "{screen}");
+    }
+
+    /// NEX-298: a filter with no match says so, and Enter does nothing.
+    /// Esc clears it and the pane keeps the keys, with the cursor where
+    /// `/` found it; a second Esc leaves. A paste filters as typing does.
+    #[test]
+    fn esc_clears_the_pane_filter_first() {
+        let mut h = focused(IconSet::Unicode);
+        h.press(KeyCode::Char('k'));
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "zzzz");
+        assert!(h.screen(140, 35).contains("No file matches."));
+        h.press(KeyCode::Enter);
+        assert!(h.screen(140, 35).contains("No file matches."));
+        h.press(KeyCode::Esc);
+        let screen = h.screen(140, 35);
+        assert!(screen.contains("FILES 7"), "{screen}");
+        assert!(cursor_row(&screen).contains("lock.rs"), "{screen}");
+        // Text typed and erased chose nothing either.
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "s");
+        h.press(KeyCode::Backspace);
+        h.press(KeyCode::Esc);
+        let screen = h.screen(140, 35);
+        assert!(cursor_row(&screen).contains("lock.rs"), "{screen}");
+        h.press(KeyCode::Char('/'));
+        h.app.handle_paste("logo");
+        let screen = h.screen(140, 35);
+        assert!(screen.contains("1 of 7"), "{screen}");
+        h.press(KeyCode::Esc);
+        let screen = h.screen(140, 35);
+        assert!(cursor_row(&screen).contains("logo.png"), "{screen}");
+        h.press(KeyCode::Esc);
+        assert_eq!(cursor_row(&h.screen(140, 35)), "");
+    }
+
+    /// NEX-298: the pane's `/` and the diff's `/` stay apart. A name filter
+    /// searches nothing and leaves the hunk filter on; the diff's `/` still
+    /// filters hunks after it, and Esc there still clears them.
+    #[test]
+    fn the_panes_filter_and_the_diffs_filter_stay_apart() {
+        let mut h = searched(IconSet::Unicode);
+        let filtered = h.screen(200, 34);
+        assert!(filtered.contains("guard"), "{filtered}");
+        h.press(KeyCode::Tab);
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "lock");
+        let _ = h.screen(200, 34);
+        h.app.ask_prefetch();
+        assert!(
+            !commands_of(&mut h)
+                .iter()
+                .any(|c| matches!(c, Command::DiffSearch { .. }))
+        );
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Esc);
+        let esc = |h: &Harness| h.app.hints().iter().any(|(e, _)| e.label == "clear filter");
+        assert!(esc(&h), "the hunk filter stays");
+        h.press(KeyCode::Char('/'));
+        assert_eq!(h.app.hints()[0].0.label, "apply");
+        h.press(KeyCode::Enter);
+        h.press(KeyCode::Esc);
+        assert!(!esc(&h), "Esc in the diff clears it");
+        assert_eq!(h.app.view_name(), "Diff");
+    }
+
+    /// NEX-298: a file `/` folds has no place to jump to: the note says
+    /// so, as `f` did.
+    #[test]
+    fn enter_on_a_file_the_diffs_filter_folds_says_so() {
+        let mut h = searched(IconSet::Unicode);
+        let _ = h.screen(200, 34);
+        h.press(KeyCode::Tab);
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "logo");
+        h.press(KeyCode::Enter);
+        let screen = h.screen(200, 34);
+        assert!(screen.contains("no match in that file"), "{screen}");
+    }
+
+    /// NEX-298: a new order or a new push under the open pane keeps the
+    /// cursor on its file; a file that is gone gives the row in its place.
+    #[test]
+    fn the_panes_cursor_follows_its_file_into_a_new_diff() {
+        use ngt_core::diff::order::Order;
+        use ngt_core::diff::rows::DiffRows;
+        let mut h = focused(IconSet::Unicode);
+        h.press(KeyCode::Char('k'));
+        h.app.update(&Update::Diff {
+            id: queue()[0].id.clone(),
+            diff: std::sync::Arc::new(DiffRows::ordered(generated_sample(), Order::Largest)),
+            current: true,
+        });
+        let screen = h.screen(140, 35);
+        assert!(cursor_row(&screen).contains("src/lock.rs"), "{screen}");
+        let mut fewer = generated_sample();
+        fewer.files.retain(|f| f.path != "src/lock.rs");
+        h.app.update(&Update::Diff {
+            id: queue()[0].id.clone(),
+            diff: std::sync::Arc::new(DiffRows::new(fewer)),
+            current: true,
+        });
+        let screen = h.screen(140, 35);
+        assert!(
+            !pane_of(&screen).join("\n").contains("lock.rs  "),
+            "{screen}"
+        );
+        assert_ne!(cursor_row(&screen), "", "{screen}");
+    }
+
+    /// NEX-298: `f` stays for one release as Tab and `/`. It leaves a note,
+    /// is out of the header but in the help, opens on the file in view, and
+    /// Esc closes the whole of it, as Esc closed the picker. The header
+    /// says so. Inside the pane `f` is `/`, with the note.
+    #[test]
+    fn f_is_an_alias_for_one_release() {
+        let esc = |h: &Harness| {
+            let hints = h.app.hints();
+            let esc = hints.iter().find(|(e, _)| e.hint == "esc");
+            esc.map(|(e, _)| e.label).unwrap_or_default()
+        };
+        let mut h = with_pane(Theme::new(IconSet::Unicode, false));
+        assert!(!hints(&h).contains(&"f"), "{:?}", hints(&h));
+        assert!(offers(&mut h, "f", "filter file names"));
+        h.press(KeyCode::Char('f'));
+        let screen = h.screen(140, 35);
+        assert!(
+            screen.contains("use tab, then / · f goes in the next release"),
+            "{screen}"
+        );
+        assert!(cursor_row(&screen).contains("session.rs"), "{screen}");
+        assert_eq!(esc(&h), "back");
+        type_text(&mut h, "logo");
+        assert!(h.screen(140, 35).contains("1 of 7"));
+        h.press(KeyCode::Esc);
+        assert_eq!(cursor_row(&h.screen(140, 35)), "");
+        assert!(hints(&h).contains(&"]/["), "{:?}", hints(&h));
+
+        // In the pane it is `/`: Esc clears, and the pane keeps the keys.
+        h.press(KeyCode::Tab);
+        h.press(KeyCode::Char('f'));
+        let screen = h.screen(140, 35);
+        assert!(screen.contains("f goes in the next release"), "{screen}");
+        assert_eq!(esc(&h), "clear");
+        h.press(KeyCode::Esc);
+        assert_ne!(cursor_row(&h.screen(140, 35)), "");
+    }
+
+    /// NEX-298: the name filter counts files. With no text it says all of
+    /// them, generated files folded or open, and after a backspace too.
+    #[test]
+    fn the_name_filter_counts_files() {
+        for open in [false, true] {
+            let mut h = focused(IconSet::Unicode);
+            if open {
+                h.press(KeyCode::Char('z'));
+            }
+            h.press(KeyCode::Char('/'));
+            let screen = h.screen(140, 35);
+            assert!(screen.contains("7 of 7"), "{screen}");
+            type_text(&mut h, "lock");
+            assert!(h.screen(140, 35).contains("3 of 7"));
+            for _ in 0..4 {
+                h.press(KeyCode::Backspace);
+            }
+            let screen = h.screen(140, 35);
+            assert!(screen.contains("7 of 7"), "{screen}");
+        }
+    }
+
+    /// NEX-298: `[` and `]` are hunks in the diff. In the pane they say
+    /// where the diff's keys are, and never close the diff.
+    #[test]
+    fn brackets_in_the_pane_stay_in_the_diff() {
+        let mut h = focused(IconSet::Unicode);
+        let depth = h.app.depth();
+        for key in ['[', ']'] {
+            h.press(KeyCode::Char(key));
+            assert_eq!(h.app.depth(), depth);
+            let screen = h.screen(140, 35);
+            assert!(screen.contains("tab goes back to the diff"), "{screen}");
+            assert_ne!(cursor_row(&screen), "", "{screen}");
+        }
+    }
+
+    /// NEX-298: a key of the diff in the pane says where the keys are, and
+    /// moves nothing; `}` says this, not that it is the last file.
+    #[test]
+    fn the_diffs_keys_in_the_pane_say_where_they_work() {
+        for key in ['n', 'v', 'r', 'O', '}'] {
+            let mut h = focused(IconSet::Unicode);
+            let before = diff_of(&h.screen(140, 35));
+            let _ = commands_of(&mut h);
+            h.press(KeyCode::Char(key));
+            let screen = h.screen(140, 35);
+            assert!(
+                screen.contains("tab goes back to the diff"),
+                "{key}: {screen}"
+            );
+            assert_eq!(diff_of(&screen), before, "{key}");
+            assert_eq!(commands_of(&mut h), [], "{key}");
+        }
+    }
+
+    /// NEX-298: Tab goes back from the name input too, as its hint says,
+    /// and a text that chose nothing leaves the row as `/` found it.
+    #[test]
+    fn tab_in_the_name_filter_goes_back_to_the_diff() {
+        let mut h = focused(IconSet::Unicode);
+        h.press(KeyCode::Char('k'));
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "s");
+        h.press(KeyCode::Backspace);
+        h.press(KeyCode::Tab);
+        assert_eq!(cursor_row(&h.screen(140, 35)), "");
+        assert!(hints(&h).contains(&"]/["), "{:?}", hints(&h));
+        h.press(KeyCode::Tab);
+        let screen = h.screen(140, 35);
+        assert!(cursor_row(&screen).contains("lock.rs"), "{screen}");
+    }
+
+    /// NEX-298: a resize across 100 columns keeps the keys and the cursor:
+    /// the tree goes in place of the diff, and beside it again.
+    #[test]
+    fn the_pane_keeps_the_keys_across_100_columns() {
+        let mut h = focused(IconSet::Unicode);
+        h.press(KeyCode::Char('k'));
+        let wide = h.screen(120, 34);
+        assert!(cursor_row(&wide).contains("lock.rs"), "{wide}");
+        let narrow = h.screen(80, 24);
+        assert!(narrow.contains("FILES 7"), "{narrow}");
+        assert!(cursor_row_narrow(&narrow).contains("lock.rs"), "{narrow}");
+        h.press(KeyCode::Char('k'));
+        let narrow = h.screen(80, 24);
+        assert!(cursor_row_narrow(&narrow).contains("big.json"), "{narrow}");
+        let wide = h.screen(120, 34);
+        assert!(cursor_row(&wide).contains("big.json"), "{wide}");
+    }
+
+    /// NEX-298 (coordinator's call): a cursor that never moved is no
+    /// choice. Tab and Tab, then `}`: Tab starts on the file in view. A
+    /// move, or Enter, is remembered.
+    #[test]
+    fn an_unmoved_cursor_keeps_no_memory() {
+        let mut h = with_pane(Theme::new(IconSet::Unicode, false));
+        h.press(KeyCode::Tab);
+        h.press(KeyCode::Tab);
+        for _ in 0..3 {
+            h.press(KeyCode::Char('}'));
+        }
+        h.press(KeyCode::Tab);
+        let screen = h.screen(140, 35);
+        assert!(cursor_row(&screen).contains("SESSION.md"), "{screen}");
+        // Enter on it is a choice, unmoved or not.
+        h.press(KeyCode::Enter);
+        h.press(KeyCode::Char('{'));
+        h.press(KeyCode::Tab);
+        let screen = h.screen(140, 35);
+        assert!(cursor_row(&screen).contains("SESSION.md"), "{screen}");
+    }
+
+    /// NEX-298: with `[ui] cursor = "selection"` a chosen thread on screen
+    /// does not take the cursor from the pane that has the keys.
+    #[test]
+    fn the_terminal_cursor_stays_on_the_panes_row() {
+        use ngt_core::config::Cursor;
+        let mut h = with_pane(Theme::new(IconSet::Unicode, false));
+        h.press(KeyCode::Char('n'));
+        h.press(KeyCode::Tab);
+        h.app.set_cursor(Cursor::Selection);
+        let drawn = h.drawn(140, 35);
+        let at = drawn.cursor_position();
+        assert_eq!(at.x, 0, "{drawn}");
+        assert_eq!(drawn.buffer()[(0, at.y)].symbol(), "›", "{drawn}");
+    }
+
     /// NEX-258: `O` asks the session for the next order. In it, the tree
     /// is a flat list by whole path, largest first and the generated
     /// files last; its head names the order. The file on top stays.
@@ -7382,23 +7996,6 @@ mod diff_view {
         });
         let _ = h.screen(140, 35);
         insta::assert_snapshot!(h.screen(140, 35));
-    }
-
-    #[test]
-    fn diff_file_picker_80x24() {
-        let mut h = diff_open(IconSet::Unicode);
-        h.press(KeyCode::Char('f'));
-        type_text(&mut h, "lo");
-        insta::assert_snapshot!(h.screen(80, 24));
-    }
-
-    /// NEX-135: a filter that matches no file says so.
-    #[test]
-    fn a_file_filter_without_a_match_says_so() {
-        let mut h = diff_open(IconSet::Unicode);
-        h.press(KeyCode::Char('f'));
-        type_text(&mut h, "zzzz");
-        assert!(h.screen(80, 24).contains("No file matches."));
     }
 
     /// NEX-158: `d` in the list opens the diff and asks for the PR's
@@ -10599,12 +11196,12 @@ fn every_view() -> Vec<(&'static str, Harness)> {
         ),
         ("pr view", opened_with(with_detail(MIN))),
         ("diff", diff_view::diff_open(IconSet::Unicode)),
-        ("diff tree", diff_view::with_tree(IconSet::Unicode)),
+        ("diff tree", diff_view::tree_in_place(IconSet::Unicode)),
         (
-            "file picker",
+            "file filter",
             with_keys(
                 diff_view::diff_open(IconSet::Unicode),
-                &[KeyCode::Char('f')],
+                &[KeyCode::Tab, KeyCode::Char('/')],
             ),
         ),
         ("activity", activity_view::opened(IconSet::Unicode)),
@@ -10737,7 +11334,7 @@ fn the_cursor_sits_on_the_selection() {
         "filter",
         "help",
         "bar",
-        "file picker",
+        "file filter",
         "search",
         "activity facets",
         "landed facets",
@@ -10791,6 +11388,7 @@ fn the_cursor_glyph_is_in_the_first_cell() {
         }),
         ("overlap", change_areas::shown(IconSet::Unicode)),
         ("x-ray", xray_view::unfolded(IconSet::Unicode)),
+        ("files pane", diff_view::focused(IconSet::Unicode)),
     ];
     for (name, mut h) in views {
         h.app.set_cursor(Cursor::Selection);
@@ -10822,7 +11420,7 @@ fn every_view_draws_on_tiny_terminals() {
                     "filter",
                     "help",
                     "bar",
-                    "file picker",
+                    "file filter",
                     "confirm",
                     "reviewer picker",
                     "activity facets",
@@ -10832,9 +11430,11 @@ fn every_view_draws_on_tiny_terminals() {
                 ]
                 .contains(name);
                 // Above the list `q` goes back: `esc back` stands for it
-                // (NEX-278).
+                // (NEX-278). The pane's Esc goes back to the diff.
                 let pinned = if h.app.depth() == 1 {
                     "q quit"
+                } else if *name == "diff tree" {
+                    "tab/esc"
                 } else {
                     "esc back"
                 };
@@ -11003,13 +11603,14 @@ fn every_key_an_overlay_takes_is_in_its_hints() {
                 h
             }),
         ),
+        // NEX-298: the files pane's name filter.
         (
-            "file picker",
+            "file filter",
             true,
             Box::new(|| {
                 let mut h = diff_view::diff_open(IconSet::Unicode);
-                h.press(KeyCode::Char('f'));
-                h.press(KeyCode::Down);
+                h.press(KeyCode::Tab);
+                h.press(KeyCode::Char('/'));
                 h
             }),
         ),
@@ -11228,9 +11829,11 @@ fn every_key_an_overlay_takes_is_in_its_hints() {
                 let bottom = rows.iter().position(|l| l.contains('└')).expect(name);
                 (top, bottom - 1, bottom)
             }
+            // No rule: the file filter's keys are in the footer.
             None => {
-                let title = rows.iter().rposition(|l| l.contains('─')).expect(name);
-                (title, rows.len() - 1, rows.len() - 1)
+                let end = rows.len() - 1;
+                let title = rows.iter().rposition(|l| l.contains('─'));
+                (title.unwrap_or(end), end, end)
             }
         };
         let hints = format!("{} {} {}", rows[title], rows[last], rows[bottom]).to_lowercase();
@@ -15522,69 +16125,68 @@ mod reopen {
         assert!(is_chosen(&h, "lena-s"), "{:?}", chosen(&h));
     }
 
-    /// The founder's case: `f`, down to a file, close; `f` again starts
-    /// on that file, also in the diff of the same PR opened again. The
-    /// diff of another PR starts on its first file.
+    /// The founder's case, in the files pane (NEX-298): Tab, up to a file,
+    /// back; Tab again starts on that file, also in the diff of the same
+    /// PR opened again. The diff of another PR starts on the file in view.
     #[test]
-    fn the_file_picker_reopens_on_its_file() {
+    fn the_files_pane_reopens_on_its_file() {
         let files = diff_view::sample().files;
         let mut h = Harness::new(IconSet::Unicode).with(normal());
         diff_of_row(&mut h, 0, files.clone());
-        h.press(KeyCode::Char('f'));
-        assert!(is_chosen(&h, "src/session.rs"), "{:?}", chosen(&h));
-        h.press(KeyCode::Down);
-        h.press(KeyCode::Down);
+        h.press(KeyCode::Tab);
+        assert!(is_chosen(&h, "session.rs"), "{:?}", chosen(&h));
+        h.press(KeyCode::Up);
+        h.press(KeyCode::Up);
         h.press(KeyCode::Esc);
-        h.press(KeyCode::Char('f'));
-        assert!(is_chosen(&h, "fixtures/big.json"), "{:?}", chosen(&h));
+        h.press(KeyCode::Tab);
+        assert!(is_chosen(&h, "big.json"), "{:?}", chosen(&h));
         // A typed choice: the file comes back, its text does not.
+        h.press(KeyCode::Char('/'));
         type_text(&mut h, "lock");
         h.press(KeyCode::Enter);
-        h.press(KeyCode::Char('f'));
+        h.press(KeyCode::Tab);
         let screen = h.screen(120, 40);
-        assert!(screen.contains("src/session.rs"), "unfiltered: {screen}");
-        assert!(is_chosen(&h, "src/lock.rs"), "{:?}", chosen(&h));
+        assert!(screen.contains("session.rs"), "unfiltered: {screen}");
+        assert!(is_chosen(&h, "lock.rs"), "{:?}", chosen(&h));
         h.press(KeyCode::Esc);
 
         // Leave the diff, and open the same PR's diff again.
         h.press(KeyCode::Esc);
         assert_eq!(h.app.depth(), 1);
         diff_of_row(&mut h, 0, files.clone());
-        h.press(KeyCode::Char('f'));
-        assert!(is_chosen(&h, "src/lock.rs"), "{:?}", chosen(&h));
+        h.press(KeyCode::Tab);
+        assert!(is_chosen(&h, "lock.rs"), "{:?}", chosen(&h));
         h.press(KeyCode::Esc);
 
-        // A new push removed the file: the nearest row, the last now.
+        // A new push removed the file: the row in its place.
         let mut fewer = files.clone();
         fewer.retain(|f| f.path != "src/lock.rs");
         answer_diff(&mut h, queue()[0].id.clone(), fewer);
-        h.press(KeyCode::Char('f'));
-        assert!(is_chosen(&h, "assets/logo.png"), "{:?}", chosen(&h));
+        h.press(KeyCode::Tab);
+        assert!(is_chosen(&h, "session.rs"), "{:?}", chosen(&h));
         h.press(KeyCode::Esc);
 
-        // Another PR's diff starts at the top.
+        // Another PR's diff starts on the file in view.
         h.press(KeyCode::Esc);
         h.press(KeyCode::Char('j'));
         diff_of_row(&mut h, 1, files);
-        h.press(KeyCode::Char('f'));
-        assert!(is_chosen(&h, "src/session.rs"), "{:?}", chosen(&h));
+        h.press(KeyCode::Tab);
+        assert!(is_chosen(&h, "session.rs"), "{:?}", chosen(&h));
     }
 
-    /// The founder's flows from the PR view: Enter on a file in the
-    /// picker (the diff jumps there), `f` again; then Esc to the PR view,
-    /// `d` for the same diff, `f`: the picker opens on that file.
+    /// The founder's flow from the PR view: Enter on a file in the pane
+    /// (the diff jumps there), Tab again; then Esc to the PR view, `d` for
+    /// the same diff, Tab: the cursor is on that file.
     #[test]
-    fn the_file_picker_reopens_from_the_pr_view() {
+    fn the_files_pane_reopens_from_the_pr_view() {
         let mut h = diff_view::diff_open(IconSet::Unicode);
-        h.press(KeyCode::Char('f'));
-        for _ in 0..4 {
-            h.press(KeyCode::Down);
-        }
-        assert!(is_chosen(&h, "src/lock.rs"), "{:?}", chosen(&h));
+        h.press(KeyCode::Tab);
+        h.press(KeyCode::Up);
+        assert!(is_chosen(&h, "lock.rs"), "{:?}", chosen(&h));
         h.press(KeyCode::Enter);
-        assert!(!h.screen(120, 40).contains("type to filter"), "closed");
-        h.press(KeyCode::Char('f'));
-        assert!(is_chosen(&h, "src/lock.rs"), "{:?}", chosen(&h));
+        assert!(!h.screen(120, 40).contains("FILES"), "closed");
+        h.press(KeyCode::Tab);
+        assert!(is_chosen(&h, "lock.rs"), "{:?}", chosen(&h));
         h.press(KeyCode::Esc);
         h.press(KeyCode::Esc);
         assert_eq!(h.app.view_name(), "Pull request");
@@ -15598,8 +16200,38 @@ mod reopen {
             })
             .expect("d asks for the diff");
         answer_diff(&mut h, id, diff_view::sample().files);
+        h.press(KeyCode::Tab);
+        assert!(is_chosen(&h, "lock.rs"), "{:?}", chosen(&h));
+    }
+
+    /// NEX-298: a view that replaces the diff while the pane has the keys
+    /// keeps the row, as Tab would.
+    #[test]
+    fn the_files_pane_keeps_its_row_when_another_view_replaces_the_diff() {
+        let files = diff_view::sample().files;
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        diff_of_row(&mut h, 0, files.clone());
+        h.press(KeyCode::Tab);
+        h.press(KeyCode::Up);
+        h.press(KeyCode::Up);
+        h.press(KeyCode::Char('A'));
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.depth(), 1);
+        diff_of_row(&mut h, 0, files);
+        h.press(KeyCode::Tab);
+        assert!(is_chosen(&h, "big.json"), "{:?}", chosen(&h));
+    }
+
+    /// NEX-298: `f`, no match, Esc chooses nothing: the pane opens where
+    /// it did, not on the first row.
+    #[test]
+    fn a_filter_with_no_match_leaves_no_memory() {
+        let mut h = diff_view::diff_open(IconSet::Unicode);
         h.press(KeyCode::Char('f'));
-        assert!(is_chosen(&h, "src/lock.rs"), "{:?}", chosen(&h));
+        type_text(&mut h, "zzzz");
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Tab);
+        assert!(is_chosen(&h, "session.rs"), "{:?}", chosen(&h));
     }
 
     /// The PR with its head at the diff's, its first thread changed.
@@ -15856,20 +16488,20 @@ mod reopen {
     }
 
     /// Another account forgets what the old one's popups chose: the
-    /// same PR's diff starts its picker on the first file.
+    /// same PR's diff starts its pane on the file in view.
     #[test]
-    fn another_account_forgets_the_file_picker() {
+    fn another_account_forgets_the_files_pane() {
         let files = diff_view::sample().files;
         let mut h = Harness::new(IconSet::Unicode).with(normal());
         diff_of_row(&mut h, 0, files.clone());
-        h.press(KeyCode::Char('f'));
-        h.press(KeyCode::Down);
-        h.press(KeyCode::Down);
+        h.press(KeyCode::Tab);
+        h.press(KeyCode::Up);
+        h.press(KeyCode::Up);
         h.press(KeyCode::Esc);
         h.press(KeyCode::Esc);
         diff_of_row(&mut h, 0, files.clone());
-        h.press(KeyCode::Char('f'));
-        assert!(is_chosen(&h, "fixtures/big.json"), "{:?}", chosen(&h));
+        h.press(KeyCode::Tab);
+        assert!(is_chosen(&h, "big.json"), "{:?}", chosen(&h));
         h.press(KeyCode::Esc);
         for label in ["other@github.com", "torben@github.com"] {
             h.app.update(&Update::Account {
@@ -15880,8 +16512,8 @@ mod reopen {
         assert_eq!(h.app.depth(), 1);
         h.app.update(&Update::Section(normal()));
         diff_of_row(&mut h, 0, files);
-        h.press(KeyCode::Char('f'));
-        assert!(is_chosen(&h, "src/session.rs"), "{:?}", chosen(&h));
+        h.press(KeyCode::Tab);
+        assert!(is_chosen(&h, "session.rs"), "{:?}", chosen(&h));
     }
 }
 
@@ -20058,7 +20690,8 @@ mod xray_view {
         fn a_versions_diff_offers_no_file_keys() {
             let mut h = lines_shown(IconSet::Unicode, lines_of(old_session()));
             assert!(!offers(&mut h, "}/{", "next/previous file"));
-            assert!(!offers(&mut h, "f", "files"));
+            assert!(!offers(&mut h, "f", "filter file names"));
+            assert!(!offers(&mut h, "tab", "go to the files pane"));
             assert!(offers(&mut h, "]/[", "next/previous hunk"));
             h.press(KeyCode::Char('}'));
             let screen = h.screen(120, 24);
@@ -21878,7 +22511,7 @@ mod header_size {
                 "filter",
                 "help",
                 "bar",
-                "file picker",
+                "file filter",
                 "activity facets",
                 "landed facets",
                 "next facets",
@@ -22072,6 +22705,7 @@ mod header_size {
                 filtered(landed_view::opened(IconSet::Unicode), "ci:fail"),
             ),
             ("diff", diff_view::diff_open(IconSet::Unicode)),
+            ("files pane", diff_view::focused(IconSet::Unicode)),
             ("checks", ci_view::shown(IconSet::Unicode)),
             ("runs", runs_view::shown(IconSet::Unicode)),
             ("activity", activity_view::opened(IconSet::Unicode)),
@@ -22120,7 +22754,9 @@ mod header_size {
                         .iter()
                         .any(|s| s.entry.label == back && s.hint == Hint::Pinned)
                         || name.ends_with("filtered")
-                        || name.ends_with("typing"),
+                        || name.ends_with("typing")
+                        // Its mode key goes back to the diff.
+                        || *name == "files pane",
                     "{name} at {w}: no {back}:\n{screen}"
                 );
                 // MORE over a key, or over a blank cell that keeps a
@@ -22835,7 +23471,7 @@ mod shots {
             popup("facet picker", &|| keys(list(), &[KeyCode::Char('f')])),
             popup("sort picker", &|| keys(list(), &[KeyCode::Char('s')])),
             popup("copy menu", &|| keys(list(), &[KeyCode::Char('y')])),
-            popup("file picker", &|| {
+            popup("file filter", &|| {
                 keys(
                     diff_view::diff_open(IconSet::Unicode),
                     &[KeyCode::Char('f')],
@@ -22919,6 +23555,8 @@ mod shots {
                     140,
                     35,
                 ),
+                // NEX-298: the same with the keys in the files pane.
+                ("diff pane", diff_view::focused_in(themed(p)), 140, 35),
                 // NEX-262: landed with a red branch, CI times and tags.
                 (
                     "landed",

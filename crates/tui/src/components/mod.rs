@@ -408,7 +408,7 @@ pub trait Component {
     /// may never come (the diff's colours, NEX-149).
     fn came_back(&mut self) {}
 
-    /// The app's memory of the diff's file picker, per PR (NEX-246): the
+    /// The app's memory of the diff's files pane, per PR (NEX-246): the
     /// app gives it to each view it opens. Only the diff keeps it.
     fn share_file_picks(&mut self, _picks: &diff::FilePicks) {}
 

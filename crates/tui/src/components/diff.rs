@@ -1,6 +1,6 @@
 //! A PR's diff (NEX-29): every file in one scroll, a header per file, and
-//! `f` to jump to a file. New line comments belong in the browser
-//! (founder, 2026-09-25).
+//! Tab to the files pane to jump to a file. New line comments belong in
+//! the browser (founder, 2026-09-25).
 //!
 //! Core builds the rows off the UI loop (NEX-109); the view swaps them in,
 //! and a frame draws only the visible rows.
@@ -45,6 +45,13 @@
 //! one line at the end. No thread is hidden: a file with a thread stays,
 //! and threads show under their folded heads. Esc shows them all again,
 //! with the same line on top.
+//!
+//! NEX-298 (founder decision D5, 2026-11-03): Tab gives the files pane
+//! the keys. `j`/`k` move its cursor, Enter jumps the diff to the file and
+//! gives the keys back, `/` filters the names. The pane then has its own
+//! key table (`PANE_KEYS`). Below `TREE_BESIDE` columns the tree shows in
+//! place of the diff only while it has the keys, so no key scrolls a diff
+//! you cannot see. `f` is an alias of Tab and `/` for one release.
 
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -73,7 +80,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 
 use super::filter_line::{self, FilterLine};
-use super::popup::{Choice, Filter, Look, Memories, PRS_KEPT, Step, centred};
+use super::popup::{Choice, Filter, Memories, PRS_KEPT, Step, centred};
 use super::status::{Fresh, Message, NOT_KNOWN};
 use super::text::{clean, fit, fit_middle, visible, width, wrap};
 use super::{Component, Ctx, Fact};
@@ -112,10 +119,11 @@ const KEYS: &[Entry] = &[
         group: Group::Navigate,
         short: "files",
     },
+    // NEX-298 (founder 2026-11-03, D5 a).
     Entry {
-        keys: &[Key::char('f')],
-        hint: "f",
-        label: "files",
+        keys: &[Key::plain(KeyCode::Tab)],
+        hint: "tab",
+        label: "go to the files pane",
         priority: 3,
         group: Group::View,
         short: "files",
@@ -353,12 +361,141 @@ const KEYS: &[Entry] = &[
         group: Group::Navigate,
         short: "clear filter",
     },
+    // NEX-298: goes in the next release; Tab and `/` take its place.
+    Entry {
+        keys: &[Key::char('f')],
+        hint: "f",
+        label: "filter file names (now tab, then /)",
+        priority: HELP_ONLY,
+        group: Group::View,
+        short: "files",
+    },
 ];
+
+/// The keys while the files pane has them (NEX-298, mockup diff v3 D5).
+const PANE_KEYS: &[Entry] = &[
+    Entry {
+        keys: &[
+            Key::char('j'),
+            Key::plain(KeyCode::Down),
+            Key::char('k'),
+            Key::plain(KeyCode::Up),
+        ],
+        hint: "j/k",
+        label: "move",
+        priority: 1,
+        group: Group::Navigate,
+        short: "move",
+    },
+    Entry {
+        keys: &[Key::plain(KeyCode::Enter)],
+        hint: "enter",
+        label: "jump",
+        priority: 1,
+        group: Group::Navigate,
+        short: "jump",
+    },
+    Entry {
+        keys: &[Key::char('/'), Key::char('f')],
+        hint: "/",
+        label: "filter names",
+        priority: 2,
+        group: Group::View,
+        short: "filter",
+    },
+    Entry {
+        keys: &[Key::char('z')],
+        hint: "z",
+        label: "generated",
+        priority: 2,
+        group: Group::View,
+        short: "generated",
+    },
+    Entry {
+        keys: &[Key::plain(KeyCode::Tab), Key::plain(KeyCode::Esc)],
+        hint: "tab/esc",
+        label: "back to the diff",
+        // A mode's way out: it always shows.
+        priority: 0,
+        group: Group::Navigate,
+        short: "diff",
+    },
+    Entry {
+        keys: &[
+            Key::char('g'),
+            Key::plain(KeyCode::Home),
+            Key::char('G'),
+            Key::plain(KeyCode::End),
+        ],
+        hint: "g/G",
+        label: "first/last file",
+        priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "ends",
+    },
+    Entry {
+        keys: &[Key::plain(KeyCode::PageDown), Key::plain(KeyCode::PageUp)],
+        hint: "pgdn/pgup",
+        label: "page",
+        priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "page",
+    },
+    Entry {
+        keys: &[Key::char('t')],
+        hint: "t",
+        label: "show/hide files pane",
+        priority: HELP_ONLY,
+        group: Group::View,
+        short: "files pane",
+    },
+    // In the diff they are hunks: as `GLOBAL`'s back, `[` would close the
+    // diff under a user who thinks the diff has the keys.
+    Entry {
+        keys: &[Key::char(']'), Key::char('[')],
+        hint: "]/[",
+        label: "hunks: tab goes back to the diff",
+        priority: HELP_ONLY,
+        group: Group::Navigate,
+        short: "hunks",
+    },
+];
+
+const PANE_JUMP: usize = 1;
+const PANE_NAMES: usize = 2;
+const PANE_FOLD: usize = 3;
+const PANE_BACK: usize = 4;
+const PANE_TREE: usize = 7;
+const PANE_HUNK: usize = 8;
+
+/// The keys the pane's name filter takes (NEX-298).
+const PANE_TYPING: [Entry; 4] = [
+    filter_line::typing_key("enter", "jump"),
+    filter_line::typing_key("up/down", "move"),
+    filter_line::typing_key("esc", "clear"),
+    filter_line::typing_key("tab", "back to the diff"),
+];
+/// The same after `f`: Esc goes back to the diff, as it closed the picker.
+const PANE_TYPING_F: [Entry; 4] = [
+    filter_line::typing_key("enter", "jump"),
+    filter_line::typing_key("up/down", "move"),
+    filter_line::typing_key("esc", "back"),
+    filter_line::typing_key("tab", "back to the diff"),
+];
+
+/// What a key of the diff says while the pane has the keys.
+const PANE_NOTE: &str = "tab goes back to the diff";
+
+/// The note `f` leaves while it is an alias (NEX-298).
+const F_GOES: &str = "use tab, then / · f goes in the next release";
+
+/// The cursor's name for the generated group: no path is empty.
+const GROUP_KEY: &str = "";
 
 const SCROLL: usize = 0;
 const HUNK: usize = 1;
 const FILE: usize = 2;
-const PICK: usize = 3;
+const PANE: usize = 3;
 const TREE: usize = 4;
 const UNVIEWED: usize = 5;
 const FOLD: usize = 6;
@@ -385,6 +522,7 @@ const COMMITS: usize = 27;
 const STEP: usize = 28;
 const SEARCH: usize = 29;
 const CLEAR: usize = 30;
+const PICK: usize = 31;
 
 /// The `a` menu's title: its keys (NEX-231).
 const MENU_TITLE: &str = "thread";
@@ -406,7 +544,7 @@ const SIDE_STEP: usize = 8;
 const AHEAD: usize = 2;
 
 /// From this width the file tree shows beside the diff; narrower, it
-/// takes the whole body.
+/// takes the whole body, and only while it has the keys (NEX-298).
 const TREE_BESIDE: u16 = 100;
 /// From this width the files pane shows beside a PR's diff unless the
 /// account hid it (NEX-258, founder 2026-11-02).
@@ -553,10 +691,10 @@ const SEEN_AFTER_MS: i64 = 300;
 /// 45,000 rows of it help no reader, and `w` cuts it so h/l scroll it.
 const WRAP_ROWS: usize = 100;
 
-/// The `f` picker's last file (by path) for each of the newest
-/// `PRS_KEPT` PRs (NEX-246). The app owns it and shares it with
+/// The files pane's last chosen row (a file's path) for each of the newest
+/// `PRS_KEPT` PRs (NEX-246, NEX-298). The app owns it and shares it with
 /// each diff it opens: the diff of the same PR, opened again in the same
-/// run, starts its picker on that file.
+/// run, puts the pane's cursor on that row.
 pub type FilePicks = Rc<RefCell<Memories<PrId, String>>>;
 
 /// A new [`FilePicks`].
@@ -748,6 +886,27 @@ pub struct Versions {
     pub path: String,
 }
 
+/// The files pane while it has the keys (NEX-298).
+struct Pane {
+    /// The tree rows that show, as indexes into `DiffRows::tree`.
+    rows: Vec<usize>,
+    /// The places in `rows` the cursor stops at: not the folders.
+    stops: Vec<usize>,
+    /// The name filter's text and the chosen stop.
+    filter: Filter,
+    /// `/` has the keys. Its text lasts only as long as this.
+    typing: bool,
+    /// `f` in the diff opened it: Esc in the input closes the pane too,
+    /// as it closed the file picker `f` used to open.
+    by_alias: bool,
+    /// The row it opened on: a cursor that stayed there is no choice, and
+    /// keeps no memory.
+    opened: Option<String>,
+    /// The row when `/` took the keys: Esc comes back to it when the text
+    /// chose nothing.
+    before: Option<String>,
+}
+
 pub struct DiffView {
     pr: PrSummary,
     /// A file's diff between two versions, not the PR's diff (NEX-233).
@@ -807,12 +966,13 @@ pub struct DiffView {
     left: usize,
     /// Rows the last frame showed, for paging.
     page: Cell<usize>,
-    /// The `f` file picker: a filter over the files.
-    picker: Option<Filter>,
-    /// The file the picker last had chosen, per PR (NEX-246).
+    /// The files pane has the keys (Tab, NEX-298).
+    pane: Option<Pane>,
+    /// The row the pane's cursor last had, per PR (NEX-246).
     picks: FilePicks,
-    /// The file tree is open (`t`, NEX-156) below `FILES_PANE` columns.
-    /// It has no chosen row of its own: it marks the file in view.
+    /// The file tree is open beside the diff (`t`, NEX-156) below
+    /// `FILES_PANE` columns. Without the keys it has no chosen row of its
+    /// own: it marks the file in view.
     tree: bool,
     /// From `FILES_PANE` columns the files pane shows unless the account
     /// hid it (`t`, NEX-258, founder 2026-11-02).
@@ -955,7 +1115,7 @@ impl DiffView {
             top: Cell::new(0),
             left: 0,
             page: Cell::new(20),
-            picker: None,
+            pane: None,
             picks: file_picks(),
             tree: false,
             hide_files: false,
@@ -1131,6 +1291,7 @@ impl DiffView {
     /// place: the same file, and the same line on top when the new diff
     /// still has it (by its old and new numbers); else the file's header.
     fn set_diff(&mut self, diff: Arc<DiffRows>, current: bool) {
+        let cursor = self.pane_key();
         let keep = self
             .file_at(self.top.get())
             .map(|i| self.files()[i].path.clone());
@@ -1231,6 +1392,7 @@ impl DiffView {
         }
         self.diff = Some(diff);
         self.reshow();
+        self.fill_pane(cursor.as_deref());
         self.current = current;
         // The same old diff again says nothing new: a failed fetch of the
         // new head still stands (review of #347). `r` clears it.
@@ -2900,52 +3062,228 @@ impl DiffView {
         );
     }
 
-    /// Files matching the picker's text, as indices.
-    fn picked(&self, query: &str) -> Vec<usize> {
-        let q = query.to_lowercase();
-        self.files()
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| q.is_empty() || f.path.to_lowercase().contains(&q))
-            .map(|(i, _)| i)
-            .collect()
+    /// The tree row of file `f`; while the group folds it, the group's.
+    fn tree_row(&self, f: usize) -> Option<usize> {
+        let d = self.diff.as_ref()?;
+        if !self.open_generated && d.generated.get(f).copied().unwrap_or(false) {
+            return d
+                .tree
+                .iter()
+                .position(|r| matches!(r.node, TreeNode::Generated { .. }));
+        }
+        self.tree_rows.get(f).copied()
     }
 
-    /// `f`: the picker opens on the file it last had chosen in this PR
-    /// (NEX-246), else on the first.
-    fn open_picker(&mut self) {
-        let at = self
-            .picks
-            .borrow()
-            .find(&self.pr.id, self.files().iter().map(|f| f.path.as_str()))
-            .unwrap_or(0);
-        self.picker = Some(Filter::at(Choice::at(at)));
+    /// The pane takes the keys, on the row it last had in this PR
+    /// (NEX-246), else on the file in view.
+    fn focus_pane(&mut self) {
+        let Some(d) = self.diff.clone() else {
+            return;
+        };
+        let (rows, stops) = tree_shown(&d, self.open_generated, "");
+        let at = {
+            let keys = stops.iter().map(|&s| stop_key(&d, rows[s]));
+            self.picks.borrow().find(&self.pr.id, keys)
+        };
+        let at = at.or_else(|| {
+            // The rows above the first file are in no file.
+            let row = self.tree_row(self.file_at(self.top.get()).unwrap_or(0))?;
+            stops.iter().position(|&s| rows[s] == row)
+        });
+        let at = at.unwrap_or(0);
+        let opened = stops.get(at).map(|&s| stop_key(&d, rows[s]).to_owned());
+        self.pane = Some(Pane {
+            rows,
+            stops,
+            filter: Filter::at(Choice::at(at)),
+            typing: false,
+            by_alias: false,
+            opened,
+            before: None,
+        });
     }
 
-    fn picker_key(&mut self, key: KeyEvent) -> Action {
-        let Some(mut p) = self.picker.take() else {
+    /// What the cursor is on, by name: rows move when the diff or the
+    /// filter changes. `None` with no pane, or no row.
+    fn pane_key(&self) -> Option<String> {
+        let (d, p) = (self.diff.as_ref()?, self.pane.as_ref()?);
+        let stop = p.stops.get(p.filter.chosen())?;
+        Some(stop_key(d, p.rows[*stop]).to_owned())
+    }
+
+    /// Build the pane's rows again, with the cursor on `key`: the row in
+    /// its place when `key` is gone, the group when it folded the file.
+    fn fill_pane(&mut self, key: Option<&str>) {
+        let (Some(d), Some(p)) = (self.diff.clone(), self.pane.as_mut()) else {
+            return;
+        };
+        (p.rows, p.stops) = tree_shown(&d, self.open_generated, p.filter.query());
+        match key.and_then(|key| stop_of(&d, &p.rows, &p.stops, key)) {
+            Some(at) => p.filter.select(at),
+            None => p.filter.clamp(p.stops.len()),
+        }
+    }
+
+    /// Remember the cursor's row for the next time (NEX-246), by its place
+    /// in the whole list: only after a move, or Enter (`jumped`). A cursor
+    /// that never moved says nothing, and the file in view leads.
+    fn keep_pick(&self, jumped: bool) {
+        let (Some(d), Some(p), Some(key)) =
+            (self.diff.as_ref(), self.pane.as_ref(), self.pane_key())
+        else {
+            return;
+        };
+        if !jumped && p.opened.as_deref() == Some(key.as_str()) {
+            return;
+        }
+        let (rows, stops) = tree_shown(d, self.open_generated, "");
+        if let Some(at) = stop_of(d, &rows, &stops, &key) {
+            let key = stop_key(d, rows[stops[at]]).to_owned();
+            self.picks.borrow_mut().keep(self.pr.id.clone(), key, at);
+        }
+    }
+
+    /// The keys go back to the diff; the filter's text goes.
+    fn leave_pane(&mut self) {
+        self.keep_pick(false);
+        self.pane = None;
+    }
+
+    /// Enter in the pane: the diff jumps to the chosen file, or to the
+    /// first file of the group, and takes the keys back.
+    fn pane_jump(&mut self) {
+        let file = self.pane.as_ref().and_then(|p| {
+            let d = self.diff.as_ref()?;
+            let stop = p.stops.get(p.filter.chosen())?;
+            match d.tree[p.rows[*stop]].node {
+                TreeNode::File { index, .. } => Some(index),
+                _ => d.generated.iter().position(|g| *g),
+            }
+        });
+        let Some(file) = file else {
+            return;
+        };
+        self.keep_pick(true);
+        self.pane = None;
+        match self.file_place(file) {
+            Some(at) => self.top.set(at),
+            // NEX-296: `/` folds it.
+            None => self.note("no match in that file · esc shows it"),
+        }
+    }
+
+    /// A key while the pane's name filter has them.
+    fn pane_filter_key(&mut self, key: KeyEvent) -> Action {
+        let Some(p) = self.pane.as_mut() else {
             return Action::None;
         };
-        let step = p.key(key, |q| self.picked(q).len());
-        // Closed either way: keep the file it was on for the next `f`.
-        if let Step::Closed(row) | Step::Chosen(row) = step
-            && let Some(i) = row.and_then(|r| self.picked(p.query()).get(r).copied())
-        {
-            let path = self.files()[i].path.clone();
-            self.picks.borrow_mut().keep(self.pr.id.clone(), path, i);
+        if key.code == KeyCode::Tab && key.modifiers.is_empty() {
+            self.close_pane_filter();
+            self.leave_pane();
+            return Action::Consumed;
         }
-        match step {
-            Step::Open => self.picker = Some(p),
-            Step::Closed(_) => {}
-            Step::Chosen(row) => {
-                match row
-                    .and_then(|r| self.picked(p.query()).get(r).copied())
-                    .map(|i| self.file_place(i))
-                {
-                    Some(Some(at)) => self.top.set(at),
-                    // NEX-296: `/` folds it.
-                    Some(None) => self.note("no match in that file · esc shows it"),
-                    None => {}
+        let (rows, text) = (p.stops.len(), p.filter.query().to_owned());
+        match p.filter.key(key, |_| rows) {
+            Step::Open if p.filter.query() != text => self.fill_pane(None),
+            Step::Open => {}
+            Step::Closed(_) => {
+                // The old picker's Esc closed it (NEX-298).
+                let alias = p.by_alias;
+                self.close_pane_filter();
+                if alias {
+                    self.leave_pane();
+                }
+            }
+            Step::Chosen(Some(_)) => self.pane_jump(),
+            Step::Chosen(None) => {}
+        }
+        Action::Consumed
+    }
+
+    /// The input closes and its text goes. The cursor stays on a row the
+    /// text chose; with no text, or no row, it goes back to where `/`
+    /// found it: each change of the text starts on the first row.
+    fn close_pane_filter(&mut self) {
+        let chosen = self.pane_key();
+        let Some(p) = self.pane.as_mut() else {
+            return;
+        };
+        let kept = if p.filter.query().is_empty() || chosen.is_none() {
+            p.before.take()
+        } else {
+            chosen
+        };
+        p.typing = false;
+        p.filter.clear();
+        self.fill_pane(kept.as_deref());
+    }
+
+    /// `t` (NEX-258): from `FILES_PANE` columns hide or show the pane, for
+    /// the account; below `TREE_BESIDE`, where the tree shows only with
+    /// the keys, give it the keys or take them back (NEX-298).
+    fn toggle_pane(&mut self) -> Action {
+        let w = self.body_w.get();
+        if w >= FILES_PANE && self.versions.is_none() {
+            self.hide_files = !self.hide_files;
+            self.said = Some((
+                if self.hide_files {
+                    "files hidden · t shows them".to_owned()
+                } else {
+                    "files shown · t hides them".to_owned()
+                },
+                false,
+            ));
+            if self.hide_files {
+                self.leave_pane();
+            }
+            return Action::Send(Command::HideDiffFiles(self.hide_files));
+        }
+        if w >= TREE_BESIDE {
+            self.tree = !self.tree;
+            if !self.tree {
+                self.leave_pane();
+            }
+        } else if self.pane.is_some() {
+            self.leave_pane();
+        } else {
+            self.focus_pane();
+        }
+        Action::Consumed
+    }
+
+    /// The name filter takes the keys.
+    fn filter_names(&mut self, alias: bool) {
+        let before = self.pane_key();
+        if let Some(p) = self.pane.as_mut() {
+            p.typing = true;
+            p.by_alias = alias;
+            p.before = before;
+        }
+    }
+
+    /// A key of `PANE_KEYS`.
+    fn run_pane(&mut self, index: usize, key: KeyEvent) -> Action {
+        match index {
+            PANE_JUMP => self.pane_jump(),
+            PANE_NAMES => {
+                self.filter_names(false);
+                if key.code == KeyCode::Char('f') {
+                    self.note(F_GOES);
+                }
+            }
+            // The group and its files end the tree: the group's row keeps
+            // its place, and a file that folds away clamps to the group.
+            PANE_FOLD => {
+                self.toggle_generated();
+                self.fill_pane(None);
+            }
+            PANE_BACK => self.leave_pane(),
+            PANE_TREE => return self.toggle_pane(),
+            PANE_HUNK => self.note(PANE_NOTE),
+            // A move only: nothing of the diff is built again.
+            _ => {
+                if let Some(p) = self.pane.as_mut() {
+                    p.filter.step(&key, p.stops.len());
                 }
             }
         }
@@ -4272,7 +4610,8 @@ impl DiffView {
                 Item::Row(r) => self.row_line(r, &d.rows[r], ctx, num_w, wide, &shown),
                 Item::Thread(k) => {
                     let chosen = self.chosen.as_deref() == Some(self.list[k].node_id.as_str());
-                    if chosen {
+                    // With the keys, the pane's cursor is the selection.
+                    if chosen && self.pane.is_none() {
                         ctx.select_row(area, n);
                     }
                     let open = shown.texts.contains_key(&k);
@@ -4346,7 +4685,7 @@ impl DiffView {
         }
         // The rows on screen and not covered, for the seen marks after
         // the frame (NEX-258): the sticky file header and hunk head cover
-        // the first ones, a picker or the `a` menu all of them.
+        // the first ones, the `a` menu all of them.
         let covered = self.covered(&shown);
         drop(shown);
         if !matches!(self.row(top), Some(Row::File(_)))
@@ -4356,7 +4695,7 @@ impl DiffView {
             *first = self.file_line(i, ctx, wide, hidden);
         }
         frame.render_widget(Paragraph::new(lines), area);
-        if self.picker.is_none() && self.menu.is_none() {
+        if self.menu.is_none() {
             self.drawn_rows
                 .set(Some((top + covered, height.saturating_sub(covered))));
         }
@@ -4364,19 +4703,44 @@ impl DiffView {
 
     /// The file tree (NEX-156): folders first, then files, each with its
     /// line counts and threads; a file shows its Viewed mark (unknown
-    /// when not read). The file in view is selected and kept on screen.
+    /// when not read). The file in view is selected and kept on screen;
+    /// while the pane has the keys, the row under its cursor (NEX-298).
     /// Its head says how many files and their order (NEX-258, round 2
-    /// mockup 5).
+    /// mockup 5); `/`'s input takes its place.
     fn render_tree(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
         let t = ctx.theme;
         let Some(d) = self.diff.as_ref() else {
             return;
         };
-        let area = if area.height >= 2 {
+        let focus = self.pane.as_ref();
+        let area = if area.height < 2 {
+            area
+        } else if let Some(p) = focus.filter(|p| p.typing) {
             let [head, rest] =
                 Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
+            // With no text the stops hold the group and no folded file.
+            let all = d.files().len();
+            let shown = if p.filter.query().is_empty() {
+                all
+            } else {
+                p.stops.len()
+            };
+            let count = format!("  {shown} of {all} ");
+            let w = u16::try_from(width(&count))
+                .unwrap_or(u16::MAX)
+                .min(head.width / 2);
+            let [input, right] =
+                Layout::horizontal([Constraint::Fill(1), Constraint::Length(w)]).areas(head);
+            p.filter
+                .render_input(frame, input, Span::styled(" /", t.key));
+            frame.render_widget(Line::styled(count, t.muted), right);
+            rest
+        } else {
+            let [head, rest] =
+                Layout::vertical([Constraint::Length(1), Constraint::Min(0)]).areas(area);
+            let title = if focus.is_some() { t.title } else { t.faint };
             let left = vec![
-                Span::styled(" FILES ", t.faint),
+                Span::styled(" FILES ", title),
                 Span::styled(d.files().len().to_string(), t.muted),
             ];
             // GitHub's Viewed count, as the header says it without the
@@ -4414,8 +4778,6 @@ impl DiffView {
             }
             frame.render_widget(Paragraph::new(Line::from(line)), head);
             rest
-        } else {
-            area
         };
         // The legend under the rows when there is room (NEX-258, founder
         // 2026-11-02: one seen column, GitHub's Viewed as a faint `V`).
@@ -4428,31 +4790,27 @@ impl DiffView {
             t.faint,
         );
         // A generated file's row shows while `z` opens them; else its
-        // group stands for it.
-        let open = self.open_generated;
-        let visible: Vec<usize> = (0..d.tree.len())
-            .filter(|k| match d.tree[*k].node {
-                TreeNode::File { index, .. } => {
-                    open || !d.generated.get(index).copied().unwrap_or(false)
-                }
-                _ => true,
-            })
-            .collect();
+        // group stands for it. The filter lists the files it finds.
+        let named = focus.is_some_and(|p| !p.filter.query().is_empty());
+        let open = self.open_generated || named;
+        let built;
+        let visible: &[usize] = match focus {
+            Some(p) => &p.rows,
+            None => {
+                built = tree_shown(d, open, "").0;
+                &built
+            }
+        };
         let with_legend = area.height >= 6;
         let height = usize::from(area.height) - usize::from(with_legend);
         let cols = usize::from(area.width);
-        let group = d
-            .tree
-            .iter()
-            .position(|r| matches!(r.node, TreeNode::Generated { .. }));
-        let here = self.file_at(self.top.get()).and_then(|f| {
-            let row = if !open && d.generated.get(f).copied().unwrap_or(false) {
-                group?
-            } else {
-                self.tree_rows.get(f).copied()?
-            };
-            visible.iter().position(|k| *k == row)
-        });
+        let here = match focus {
+            Some(p) => p.stops.get(p.filter.chosen()).copied(),
+            None => self
+                .file_at(self.top.get())
+                .and_then(|f| self.tree_row(f))
+                .and_then(|row| visible.iter().position(|k| *k == row)),
+        };
         let start = here
             .map_or(0, |h| h.saturating_sub(height / 2))
             .min(visible.len().saturating_sub(height));
@@ -4584,13 +4942,16 @@ impl DiffView {
                 spans.push(Span::raw(" ".repeat(room.saturating_sub(used_left))));
                 spans.extend(right);
                 let line = Line::from(spans);
-                if Some(at) == here {
-                    line.style(t.selected)
-                } else {
-                    line
+                match (Some(at) == here, focus) {
+                    (true, Some(_)) => super::popup::with_cursor(line, t).style(t.selected),
+                    (true, None) => line.style(t.selected),
+                    (false, _) => line,
                 }
             })
             .collect();
+        if named && lines.is_empty() {
+            lines.push(Line::styled(" No file matches.", t.muted));
+        }
         if with_legend {
             lines.resize(height, Line::default());
             lines.push(legend);
@@ -4648,42 +5009,64 @@ impl DiffView {
         let inner = rect.inner(ratatui::layout::Margin::new(1, 1));
         ctx.select_row(inner, menu.choice.get() + 1);
     }
+}
 
-    fn render_picker(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>, p: &Filter) {
-        const ROWS: usize = 15;
-        // Only rows near the chosen one can show: the rest stay empty
-        // (NEX-146; 3,000 files).
-        let near = p.chosen().saturating_sub(ROWS)..p.chosen() + ROWS;
-        let lines = self
-            .picked(p.query())
-            .into_iter()
-            .enumerate()
-            .map(|(n, i)| {
-                if !near.contains(&n) {
-                    return (Line::default(), Some(n));
-                }
-                let f = &self.files()[i];
-                let line = Line::raw(format!(
-                    " {} {}  +{} {}{}",
-                    f.status.letter(),
-                    clean(&f.path),
-                    f.additions,
-                    ctx.theme.icons.minus,
-                    f.deletions
-                ));
-                (line, Some(n))
+/// The tree rows that show, as indexes into `DiffRows::tree`, and the
+/// places among them the pane's cursor stops at (NEX-298). A folded
+/// generated file's group stands for it. With `name`, the files whose
+/// path holds it, with their folders: a generated file shows even while
+/// its group folds, and the group is then only a heading.
+fn tree_shown(d: &DiffRows, open: bool, name: &str) -> (Vec<usize>, Vec<usize>) {
+    let generated = |i: usize| d.generated.get(i).copied().unwrap_or(false);
+    let rows: Vec<usize> = if name.is_empty() {
+        (0..d.tree.len())
+            .filter(|k| match d.tree[*k].node {
+                TreeNode::File { index, .. } => open || !generated(index),
+                _ => true,
             })
-            .collect();
-        let look = Look {
-            title: "files",
-            keys: &[("type", "to filter"), ("enter", "jump"), ("esc", "close")],
-            prefix: " f ",
-            max_width: 80,
-            max_rows: ROWS,
-            empty: " No file matches.",
-            column: 0,
-        };
-        p.render(frame, area, ctx.theme, &look, lines);
+            .collect()
+    } else {
+        let name = name.to_lowercase();
+        // How many files match from each tree row on.
+        let mut from = vec![0; d.tree.len() + 1];
+        for (k, row) in d.tree.iter().enumerate().rev() {
+            let hit = matches!(row.node, TreeNode::File { index, .. }
+                if d.files()[index].path.to_lowercase().contains(&name));
+            from[k] = from[k + 1] + usize::from(hit);
+        }
+        (0..d.tree.len())
+            .filter(|&k| match d.tree[k].node {
+                TreeNode::Folder { end, .. } => from[k + 1] > from[end],
+                TreeNode::File { .. } => from[k] > from[k + 1],
+                TreeNode::Generated { .. } => from[k + 1] > 0,
+            })
+            .collect()
+    };
+    let stops = (0..rows.len())
+        .filter(|&at| match d.tree[rows[at]].node {
+            TreeNode::File { .. } => true,
+            TreeNode::Generated { .. } => name.is_empty(),
+            TreeNode::Folder { .. } => false,
+        })
+        .collect();
+    (rows, stops)
+}
+
+/// The stop with name `key`; for a file its group folds, the group's.
+fn stop_of(d: &DiffRows, rows: &[usize], stops: &[usize], key: &str) -> Option<usize> {
+    let on = |want: &str| stops.iter().position(|&s| stop_key(d, rows[s]) == want);
+    on(key).or_else(|| {
+        let i = d.files().iter().position(|f| f.path == key)?;
+        d.generated.get(i).copied().unwrap_or(false).then_some(())?;
+        on(GROUP_KEY)
+    })
+}
+
+/// The name of tree row `k` for the pane's cursor: a file's path.
+fn stop_key(d: &DiffRows, k: usize) -> &str {
+    match d.tree[k].node {
+        TreeNode::File { index, .. } => &d.files()[index].path,
+        _ => GROUP_KEY,
     }
 }
 
@@ -5212,6 +5595,8 @@ impl Component for DiffView {
 
     /// Colour still queued for this diff waits for nobody (NEX-169).
     fn on_leave(&self) -> Option<Command> {
+        // `-`, `A`, `L` and `:` leave with the keys in the pane.
+        self.keep_pick(false);
         // A versions diff queues no colour jobs (NEX-233).
         if self.versions.is_some() {
             return None;
@@ -5261,12 +5646,19 @@ impl Component for DiffView {
     }
 
     fn typing(&self) -> bool {
-        self.picker.is_some()
+        self.pane.as_ref().is_some_and(|p| p.typing)
             || self.menu.is_some()
             || self.search.as_ref().is_some_and(FilterLine::editing)
     }
 
     fn typing_hints(&self) -> Option<&'static [crate::keys::Entry]> {
+        if let Some(p) = self.pane.as_ref().filter(|p| p.typing) {
+            return Some(if p.by_alias {
+                &PANE_TYPING_F
+            } else {
+                &PANE_TYPING
+            });
+        }
         self.search
             .as_ref()
             .filter(|q| q.editing())
@@ -5389,7 +5781,7 @@ impl Component for DiffView {
     }
 
     fn keymap(&self) -> &'static [Entry] {
-        KEYS
+        if self.pane.is_some() { PANE_KEYS } else { KEYS }
     }
 
     fn available(&self, index: usize) -> bool {
@@ -5397,6 +5789,14 @@ impl Component for DiffView {
         // diff's.
         if self.menu.is_some() {
             return false;
+        }
+        // The pane's own table (NEX-298).
+        if let Some(p) = &self.pane {
+            return match index {
+                PANE_FOLD => self.has_generated(),
+                PANE_NAMES | PANE_BACK | PANE_TREE | PANE_HUNK => true,
+                _ => !p.stops.is_empty(),
+            };
         }
         // A versions diff is not the PR's: no writes, no Viewed marks
         // (NEX-233).
@@ -5437,7 +5837,7 @@ impl Component for DiffView {
             WHOLE => !self.gaps.is_empty(),
             // One file (a versions diff has one): no other file to go
             // to or pick (NEX-280). While `/` filters, one shown.
-            PICK => self.files().len() > 1,
+            PANE | PICK => self.files().len() > 1,
             FILE => (0..self.files().len())
                 .filter(|&i| self.file_place(i).is_some())
                 .nth(1)
@@ -5468,17 +5868,16 @@ impl Component for DiffView {
     /// `{` and `}` in a diff of one file say it is the first or the
     /// last file.
     fn answers(&self, index: usize) -> bool {
-        index == FILE && self.menu.is_none() && !self.files().is_empty()
+        index == FILE && self.menu.is_none() && self.pane.is_none() && !self.files().is_empty()
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> Action {
         self.said = None;
-        // The menu is drawn over the picker's place: one is open at most.
         if self.menu.is_some() {
             return self.menu_key(key);
         }
-        if self.picker.is_some() {
-            return self.picker_key(key);
+        if self.pane.as_ref().is_some_and(|p| p.typing) {
+            return self.pane_filter_key(key);
         }
         // The `/` input takes the keys while it has them (NEX-296).
         if self.search.as_ref().is_some_and(FilterLine::editing) {
@@ -5496,11 +5895,21 @@ impl Component for DiffView {
             && key.modifiers.is_empty()
             && self.commit.is_some()
             && self.search.is_none()
+            && self.pane.is_none()
         {
             self.leave_commits();
             return Action::Consumed;
         }
-        keys::dispatch(self, key)
+        let action = keys::dispatch(self, key);
+        // A key of the diff, on the pane: say why it did nothing (NEX-298).
+        // `None`, as no table here runs it.
+        if self.pane.is_some()
+            && keys::find(PANE_KEYS, &key).is_none()
+            && keys::find(KEYS, &key).is_some()
+        {
+            self.note(PANE_NOTE);
+        }
+        action
     }
 
     fn handle_paste(&mut self, text: &str) -> Action {
@@ -5516,9 +5925,10 @@ impl Component for DiffView {
             };
             return self.search_step(step, on);
         }
-        match self.picker.as_mut() {
+        match self.pane.as_mut().filter(|p| p.typing) {
             Some(p) => {
-                p.paste(text);
+                p.filter.paste(text);
+                self.fill_pane(None);
                 Action::Consumed
             }
             None => Action::None,
@@ -5528,6 +5938,9 @@ impl Component for DiffView {
     fn run(&mut self, index: usize, key: KeyEvent) -> Action {
         // The user leads now: the diff never moves to resume (NEX-295).
         self.resume = false;
+        if self.pane.is_some() {
+            return self.run_pane(index, key);
+        }
         let page = self.page.get().max(1);
         let half = (page / 2).max(1);
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
@@ -5540,20 +5953,13 @@ impl Component for DiffView {
             (HUNK, _) => self.jump_hunk(true),
             (FILE, KeyCode::Char('{')) => self.jump_file(false),
             (FILE, _) => self.jump_file(true),
-            (PICK, _) => self.open_picker(),
-            (TREE, _) if self.body_w.get() >= FILES_PANE && self.versions.is_none() => {
-                self.hide_files = !self.hide_files;
-                self.said = Some((
-                    if self.hide_files {
-                        "files hidden · t shows them".to_owned()
-                    } else {
-                        "files shown · t hides them".to_owned()
-                    },
-                    false,
-                ));
-                return Action::Send(Command::HideDiffFiles(self.hide_files));
+            (PANE, _) => self.focus_pane(),
+            (PICK, _) => {
+                self.focus_pane();
+                self.filter_names(true);
+                self.note(F_GOES);
             }
-            (TREE, _) => self.tree = !self.tree,
+            (TREE, _) => return self.toggle_pane(),
             (COMMITS, _) if self.commit.is_some() => self.leave_commits(),
             (COMMITS, _) => return self.enter_commits(),
             (STEP, KeyCode::Char('(')) => return self.step_commit(false),
@@ -5949,16 +6355,19 @@ impl Component for DiffView {
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(area);
         let height = usize::from(body.height);
         self.page.set(height.saturating_sub(1).max(1));
-        // The tree beside the diff when there is room; else in its place.
-        // From `FILES_PANE` columns it shows unless hidden (NEX-258).
+        // The tree beside the diff when there is room; else in its place,
+        // only while it has the keys (NEX-298). From `FILES_PANE` columns
+        // it shows unless hidden (NEX-258); the keys show it too.
         self.body_w.set(body.width);
         // A versions diff keeps `t` as before (review of #368).
-        let pane = if self.versions.is_none() && body.width >= FILES_PANE {
+        let open = if self.versions.is_none() && body.width >= FILES_PANE {
             !self.hide_files
         } else {
             self.tree
         };
-        let diff_area = match (pane, body.width >= TREE_BESIDE) {
+        let beside = body.width >= TREE_BESIDE;
+        let pane = self.pane.is_some() || (open && beside);
+        let diff_area = match (pane, beside) {
             (false, _) => Some(body),
             (true, false) => {
                 self.render_tree(frame, body, ctx);
@@ -6000,9 +6409,6 @@ impl Component for DiffView {
                 frame.render_widget(Line::styled(count, ctx.theme.warn), right);
             }
             None => frame.render_widget(self.header_line(ctx, usize::from(head.width), pane), head),
-        }
-        if let Some(p) = &self.picker {
-            self.render_picker(frame, body, ctx, p);
         }
         if let Some(menu) = &self.menu {
             self.render_menu(frame, body, ctx, menu);
@@ -6539,23 +6945,23 @@ mod tests {
         assert!(rows[2].contains("+ q"), "{rows:?}");
     }
 
+    /// NEX-298: `f` is `/` in the pane: text, Enter, and the diff jumps.
     #[test]
-    fn the_picker_filters_and_jumps() {
+    fn f_filters_the_names_and_jumps() {
         let mut v = view();
         press(&mut v, KeyCode::Char('f'));
         for c in "c.r".chars() {
             press(&mut v, KeyCode::Char(c));
         }
         press(&mut v, KeyCode::Enter);
-        assert!(v.picker.is_none());
+        assert!(v.pane.is_none());
         assert_eq!(v.top.get(), 9);
     }
 
-    /// NEX-146: the picker builds only the rows near the chosen one. Far
-    /// down a long list, every row it shows has its file, and Enter opens
-    /// the chosen one.
+    /// Far down a long list, the pane shows the rows around its cursor,
+    /// and Enter jumps to the chosen file (NEX-146, NEX-298).
     #[test]
-    fn the_picker_shows_every_row_far_down_the_list() {
+    fn the_pane_shows_every_row_far_down_the_list() {
         use ratatui::Terminal;
         use ratatui::backend::TestBackend;
         let mut v = DiffView::new(pr(), &[]);
@@ -6592,12 +6998,25 @@ mod tests {
         let mut term = Terminal::new(TestBackend::new(80, 30)).unwrap();
         term.draw(|f| v.render(f, f.area(), &ctx)).unwrap();
         let screen = term.backend().to_string();
-        // 15 rows: the chosen one last.
-        for i in 16..=30 {
+        // The rows up to the chosen one, which sits in the middle.
+        for i in 18..=30 {
             assert!(screen.contains(&format!("f{i}.rs")), "f{i}.rs:\n{screen}");
         }
         press(&mut v, KeyCode::Enter);
         assert_eq!(v.file_at(v.top.get()), Some(30));
+    }
+
+    /// NEX-298: a move in the pane builds none of the diff's rows again:
+    /// a key must repaint in 16 ms at any size of diff.
+    #[test]
+    fn a_move_in_the_pane_builds_no_rows() {
+        let mut v = view();
+        press(&mut v, KeyCode::Tab);
+        drop(v.shown());
+        assert!(!v.dirty.get());
+        press(&mut v, KeyCode::Char('j'));
+        assert_eq!(v.pane.as_ref().map(|p| p.filter.chosen()), Some(1));
+        assert!(!v.dirty.get(), "the rows were marked to build again");
     }
 
     /// A new diff keeps the view on the same file.

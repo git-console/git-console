@@ -1642,15 +1642,10 @@ fn a_patch_of_patches_of_large_blobs_repaints_within_budget() {
     }
 }
 
-/// NEX-146: the `f` file picker at GitHub's limit of 3,000 files. Each
-/// typed char, Backspace and Down fit one frame; only the rows that show
-/// are built.
-#[test]
-#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
-fn the_file_picker_at_its_limit_repaints_within_budget() {
-    let _serial = serial();
+/// GitHub's limit of 3,000 files, as the pane lists them.
+fn most_files() -> Vec<ngt_core::diff::FileDiff> {
     use ngt_core::diff::{FileDiff, FileStatus};
-    let files: Vec<FileDiff> = (0..3_000)
+    (0..3_000)
         .map(|i| FileDiff {
             path: format!("crates/c{}/src/m{}/f{i}.rs", i / 100, i / 10),
             previous_path: None,
@@ -1660,14 +1655,37 @@ fn the_file_picker_at_its_limit_repaints_within_budget() {
             patch: Some("@@ -1,2 +1,2 @@\n a\n-b\n+c".into()),
             blob_oid: None,
         })
-        .collect();
+        .collect()
+}
+
+/// NEX-146, NEX-298: the pane's name filter at GitHub's limit of 3,000
+/// files. Each typed char, Backspace and Down fit one frame.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn the_file_filter_at_its_limit_repaints_within_budget() {
+    let _serial = serial();
     let key = |c| KeyEvent::from(KeyCode::Char(c));
     let back = KeyEvent::from(KeyCode::Backspace);
     let down = KeyEvent::from(KeyCode::Down);
-    // `f` opens it; then text is typed, moved through and erased again.
+    // Tab and `/` open it; then text is typed, moved through and erased.
     let keys = [key('s'), key('r'), key('c'), down, down, back, back, back];
-    let screen = diff_budget("file picker", files, &[key('f')], &keys);
-    assert!(screen.contains("type to filter"), "{screen}");
+    let first = [KeyEvent::from(KeyCode::Tab), key('/')];
+    let screen = diff_budget("file filter", most_files(), &first, &keys);
+    assert!(screen.contains("3000 of 3000"), "{screen}");
+}
+
+/// NEX-298: the pane's cursor at the same limit. A move builds nothing of
+/// the diff, and the pane stays on the cursor.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_move_in_the_files_pane_repaints_within_budget() {
+    let _serial = serial();
+    let key = |c| KeyEvent::from(KeyCode::Char(c));
+    let keys = [key('j'), key('j'), key('j'), key('k'), key('G'), key('g')];
+    let first = [KeyEvent::from(KeyCode::Tab)];
+    let screen = diff_budget("files pane", most_files(), &first, &keys);
+    assert!(screen.contains("FILES 3000"), "{screen}");
+    assert!(screen.contains('›'), "{screen}");
 }
 
 /// Include opening the picker: it counts the values on a key.

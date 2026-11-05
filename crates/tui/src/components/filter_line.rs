@@ -40,7 +40,7 @@ pub enum Step {
 
 /// A key the input takes, for the hint line only: its keys are handled
 /// by the input, not by `keys::dispatch`.
-const fn typing_key(hint: &'static str, label: &'static str) -> crate::keys::Entry {
+pub(crate) const fn typing_key(hint: &'static str, label: &'static str) -> crate::keys::Entry {
     crate::keys::Entry {
         keys: &[],
         hint,

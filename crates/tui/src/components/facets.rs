@@ -137,7 +137,7 @@ impl Picker {
             .collect();
         let mut lines = Vec::new();
         let mut last = "";
-        // As in the diff file picker, format only rows that can show.
+        // Format only rows that can show.
         // Empty rows keep the full list's scroll positions and headings.
         let near = filter.chosen().saturating_sub(ROWS)..filter.chosen() + ROWS;
         for (i, (field, value, count)) in rows(facets, filter.query()).into_iter().enumerate() {

@@ -440,7 +440,7 @@ pub struct App {
     /// The row each popup the app owns last had chosen (NEX-246): the
     /// help's and the copy menu's per kind of view (their rows are the
     /// same in each view of a kind), the reviewer per PR. The diff's
-    /// file picker per PR, shared with each diff.
+    /// files pane per PR, shared with each diff.
     help_memory: Memories<&'static str, Row>,
     copy_memory: Memories<&'static str, &'static str>,
     reviewer_memory: Memories<PrId, String>,
@@ -4203,6 +4203,15 @@ mod tests {
             (
                 "diff, loaded",
                 Box::new(|| Box::new(diff_view(true)) as Box<dyn Component>),
+            ),
+            // NEX-298: the pane has its own table.
+            (
+                "diff, files pane",
+                Box::new(|| {
+                    let mut view = diff_view(true);
+                    view.handle_key(KeyEvent::from(KeyCode::Tab));
+                    Box::new(view) as Box<dyn Component>
+                }),
             ),
             (
                 "runs, empty",

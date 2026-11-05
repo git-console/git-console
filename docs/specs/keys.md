@@ -22,8 +22,8 @@ same change as a key.
 - A key that cannot act now is not offered: the header, the palette and
   `?` leave it out. Examples: Enter and `j` `k` with no row, `c` with
   no other version, `R` when every job of the workflow passed, `}` `{` and
-  `f` in a diff of one file, Enter on an event whose PR is not known,
-  `o` on a deleted branch. A key that says why it cannot act
+  Tab and `f` in a diff of one file, Enter on an event whose PR is not
+  known, `o` on a deleted branch. A key that says why it cannot act
   still says it when you press it (NEX-280).
 - A key that cannot act on the row under the cursor, but can on other
   rows, keeps its place in the header's grid and footer, blank, so no
@@ -121,7 +121,7 @@ each one.
 | `e` | diff | 20 more lines around a hunk: the first gap below the sticky rows, in the current hunk first (NEX-295) |
 | `E` | diff | whole file, or hunks only |
 | `f` | list, activity, landed, `:next`, `:ci` | filter by a value of the rows shown; Enter adds or removes its term in `/` |
-| `f` | diff | files |
+| `f` | diff | deprecated: as Tab, then `/`; Esc in its input goes back to the diff. It leaves a note and goes in the next release (NEX-298) |
 | `h` `l` `0` | diff, log | scroll sideways |
 | `l` `h` | x-ray | unfold, fold |
 | `l` `h` | versions compared | unfold, fold the files only the new base changed |
@@ -153,7 +153,7 @@ each one.
 | `s` | PR | resolve or unresolve the chosen thread |
 | `s` | diff | split, unified, or by width |
 | `t` | PR | thread outline |
-| `t` | diff | files pane: from 140 columns it shows beside the diff and `t` hides or shows it (kept per account); narrower, `t` opens it (NEX-258) |
+| `t` | diff | files pane: from 140 columns it shows beside the diff and `t` hides or shows it (kept per account); from 100 columns `t` opens it beside the diff; below 100 columns `t` shows the tree in place of the diff, with the keys (NEX-258, NEX-298) |
 | `t` | log | times |
 | `T` | PR | x-ray: commits, files, threads |
 | `T` | diff, x-ray | path: the file on top, which holds the current hunk (diff), or the file or thread's file under the cursor (x-ray): open PRs, merges, owners, files that change with it |
@@ -174,9 +174,10 @@ each one.
 | `z` `Z` | `:next` | snooze or wake; the other tab |
 | `i` | `:next` | since you looked: the files changed from the head of the diff you last opened to the head now (NEX-261) |
 | `/` | list, activity, landed, `:next`, `:ci` | filter; on an applied filter, `/` edits it and Esc puts it back, a second Esc clears it (NEX-271) |
-| `/` | diff | filter to the hunks with a match in code, hunk sections, paths or thread text, with the list's smart case and keys; Esc clears it, and the line on top stays (NEX-296) |
+| `/` | diff | filter to the hunks with a match in code, hunk sections, paths or thread text, with the list's smart case and keys; Esc clears it, and the line on top stays (NEX-296). In the files pane, `/` filters file names (NEX-298) |
 | `/` | search | change the search |
 | Tab, `1`-`9` | list, `:next` | section, tab |
+| Tab | diff | give the files pane the keys, and take them back (NEX-298) |
 | Enter | list filter input | finish a valid filter; keep an invalid query open for correction |
 | Enter | most views | open the chosen item |
 | Enter | PR | the diff at the chosen thread's line; with no thread, the diff (NEX-271) |
@@ -199,6 +200,28 @@ sticky file header (NEX-295): its lines have the rail `▌`. Enter, `a`
 and `e` act on what is below the sticky rows, so on the current hunk's
 thread or gap first. A diff that opens at the first hunk not seen says
 so; `g` goes to the top.
+
+In the diff, Tab gives the files pane the keys (NEX-298). The pane's
+title goes bold, a `›` cursor shows (ascii `>`), and the header offers
+the pane's own keys. A hidden pane shows while it has the keys. Below
+100 columns the tree shows in place of the diff, and only while it has
+the keys.
+
+| Key | In the files pane |
+| --- | --- |
+| `j` `k`, arrows | move the cursor; folders are skipped, and the diff does not move |
+| `g` `G`, Home End, PgUp PgDn | as in a picker |
+| Enter | the diff jumps to the file, and takes the keys back; on the generated group, to its first file |
+| `/` | filter the names: the files whose path holds the text, with their folders, in any case; a folded generated file shows too. Letters go to the text, the arrows move, Enter jumps, Esc clears the text and the pane keeps the keys, Tab goes back to the diff |
+| `z` | show or fold the generated group |
+| `t` | as `t` in the diff; when the pane hides, the diff takes the keys back |
+| Tab, Esc, `q` | back to the diff, with the same line on top |
+
+The cursor starts on the row you last moved it to or jumped from in
+this PR, by name, else on the file in view. Esc in the filter keeps it
+on a row the text chose; with no text or no row it comes back to where
+`/` found it. The diff's other keys (`[`, `]`, `n`, `v`, ...) do nothing
+in the pane, and say `tab goes back to the diff`.
 
 In the diff, `v` and `c` work as in the PR view. The `a` menu takes
 the popup keys to move, Enter to choose and `esc` or `q` to close. It offers
