@@ -383,11 +383,87 @@ fn list_200x50() {
     );
 }
 
+/// NEX-283: long logins, as a person's and a bot's look on GitHub.
+fn long_authors() -> SectionView {
+    let mut view = normal();
+    view.prs[0].author_login = Some("williammartin".into());
+    view.prs[3].author_login = Some("dependabot".into());
+    view
+}
+
+/// NEX-283: from 160 columns the author keeps 16 cells beside the
+/// preview, so long logins show whole. Below 160 nothing moves.
+#[test]
+fn long_authors_show_whole_beside_the_preview() {
+    let h = Harness::new(IconSet::Unicode).with(long_authors());
+    for (w, rows) in [(200, 50), (160, 50)] {
+        let screen = h.screen(w, rows);
+        assert!(screen.contains("williammartin "), "{w}: {screen}");
+        assert!(screen.contains("(dependabot) "), "{w}: {screen}");
+    }
+    let screen = h.screen(159, 50);
+    assert!(screen.contains("williamma⋯"), "{screen}");
+    assert!(screen.contains("(dependab⋯"), "{screen}");
+}
+
+#[test]
+fn long_authors_200x50() {
+    insta::assert_snapshot!(
+        Harness::new(IconSet::Unicode)
+            .with(long_authors())
+            .screen(200, 50)
+    );
+}
+
+/// NEX-283: without the preview the title stops at 72 cells, cut with
+/// the ellipsis, and the author takes its cells. Below 160 it does not.
+#[test]
+fn a_wide_list_caps_the_title_and_widens_the_author() {
+    let mut view = normal();
+    view.prs[0].title = long_title();
+    view.prs[0].author_login = Some("copilot-swe-agent-for-org".into());
+    let h = Harness::new(IconSet::Unicode).with(view).no_preview();
+    let screen = h.screen(200, 50);
+    assert_eq!(cut_cells(&screen, "A very"), 72, "{screen}");
+    assert!(screen.contains("copilot-swe-agent-for-o⋯"), "{screen}");
+    let screen = h.screen(159, 50);
+    assert!(cut_cells(&screen, "A very") < 72, "{screen}");
+    assert!(screen.contains("copilot-swe-age⋯"), "{screen}");
+}
+
 #[test]
 fn list_ascii_80x24() {
     let mut h = Harness::new(IconSet::Ascii).with(normal());
     h.press(KeyCode::Down);
     insta::assert_snapshot!(h.screen(80, 24));
+}
+
+/// NEX-283: from 160 columns the context block has 28 cells for a value,
+/// and the key columns share the rest equally. Below 160 the account is
+/// cut in the middle and the columns keep their shares.
+#[test]
+fn a_wide_header_shows_a_long_account_whole() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    let account = "williammartin@github.com";
+    h.app.update(&Update::Account {
+        label: account.into(),
+        previous: None,
+    });
+    let heads = |screen: &str| -> Vec<usize> {
+        ["NAVIGATE", "ACT", "VIEW", "GO TO"]
+            .iter()
+            .map(|head| col(screen, "CONTEXT", head))
+            .collect()
+    };
+    let screen = h.screen(200, 50);
+    assert!(screen.contains(account), "{screen}");
+    assert_eq!(heads(&screen), [40, 72, 104, 136], "{screen}");
+    let screen = h.screen(160, 50);
+    assert!(screen.contains(account), "{screen}");
+    assert_eq!(heads(&screen), [40, 64, 88, 112], "{screen}");
+    let screen = h.screen(159, 50);
+    assert!(screen.contains("williammar⋯ithub.com"), "{screen}");
+    assert_eq!(heads(&screen), [32, 62, 86, 111], "{screen}");
 }
 
 /// NEX-67: emoji sequences in titles keep every column in place. The
@@ -2286,6 +2362,26 @@ fn col(screen: &str, row: &str, word: &str) -> usize {
         .unwrap_or_else(|| panic!("no {word:?} in {line}"));
     // Without the quote the snapshot puts before each row.
     line[..at].chars().count() - 1
+}
+
+/// Cells from `start` to the ellipsis, the ellipsis too, on the first row
+/// that holds `start`: how much of a cut value shows (NEX-283).
+fn cut_cells(screen: &str, start: &str) -> usize {
+    let line = screen
+        .lines()
+        .find(|l| l.contains(start))
+        .unwrap_or_else(|| panic!("no row {start:?} in\n{screen}"));
+    let from = &line[line.find(start).unwrap_or(0)..];
+    let ell = ngt_tui::theme::Icons::for_set(IconSet::Unicode).ellipsis;
+    let end = from
+        .find(ell)
+        .unwrap_or_else(|| panic!("{start:?} is not cut in {line}"));
+    from[..end].chars().count() + 1
+}
+
+/// The long title that the views' tests of a wide terminal cut.
+fn long_title() -> String {
+    "A very long title ".repeat(12)
 }
 
 /// NEX-41: `/` filters as you type; the list order stays; the header says
@@ -8425,6 +8521,43 @@ mod activity_view {
         h
     }
 
+    /// NEX-283: from 160 columns REF is as wide as its widest value, at
+    /// most 72 cells, and WHO takes what it leaves. Below 160 REF takes
+    /// the rest of the row and WHO stays 16.
+    #[test]
+    fn a_wide_terminal_gives_ref_its_widest_value_and_who_the_rest() {
+        let mut h = opened(IconSet::Unicode);
+        let who = "copilot-pull-request-reviewer";
+        let mut f = feed();
+        f.rows[0].event.actor_login = Some(who.into());
+        f.rows[0].repo = "kubernetes-sigs/cluster-api-ops".into();
+        h.app.update(&Update::Activity(Box::new(f.clone())));
+        let row = |screen: &str| {
+            let row = screen.lines().find(|l| l.contains("11:51 "));
+            row.unwrap_or_default().to_owned()
+        };
+        let screen = h.screen(200, 50);
+        assert!(row(&screen).contains(who), "{screen}");
+        assert!(row(&screen).contains(&f.rows[0].repo), "{screen}");
+        // `tag v1.4.0` is the widest ref: the next column starts after it.
+        assert_eq!(
+            col(&screen, "TIME", "WHO") - col(&screen, "TIME", "REF"),
+            11
+        );
+        let screen = h.screen(159, 50);
+        assert!(!row(&screen).contains(who), "{screen}");
+        assert!(
+            row(&screen).contains("kubernetes-sigs/cluster-api⋯"),
+            "{screen}"
+        );
+        assert!(col(&screen, "TIME", "WHO") - col(&screen, "TIME", "REF") > 11);
+
+        let mut f = feed();
+        f.rows[0].event.git_ref = format!("refs/heads/{}", "x".repeat(100));
+        h.app.update(&Update::Activity(Box::new(f)));
+        assert_eq!(cut_cells(&h.screen(200, 50), "xxxx"), 71);
+    }
+
     /// NEX-185: my world is the repos of my sections. New section rows
     /// make the feeds read again; on a first run that read lets the
     /// session sync my world at once.
@@ -10134,9 +10267,11 @@ mod landed_view {
                 row.contains("+120") && row.contains("−30"),
                 "{width}: {screen}"
             );
+            // The counts end under the SIZE head, at the row's end.
+            let head = screen.lines().find(|l| l.contains("SIZE")).unwrap();
             assert_eq!(
                 row.chars().position(|c| c == '+'),
-                Some(usize::from(width) - 9),
+                head.find("SIZE").map(|at| at + "SIZE".len() - 10),
                 "the counts stay aligned at {width}: {screen}"
             );
             assert!(screen.contains("CI took"), "{width}: {screen}");
@@ -10359,7 +10494,10 @@ mod landed_view {
         assert!(line("deploy script").contains("force push"));
         // NEX-65: the first release, or why there is none.
         assert!(line("Fix the lock").contains("unreleased"));
-        assert!(line("TLS crate").contains("gateway@v3⋯ᵖ"), "{screen}");
+        assert!(
+            line("TLS crate").contains("gateway@v3.0.0-rc.1ᵖ"),
+            "{screen}"
+        );
         assert!(line("Hotfix").contains("v2.101.0"));
         assert!(line("Prepare the hotfix").contains("? release"));
         assert!(line("deploy script").contains("no releases"));
@@ -10669,6 +10807,66 @@ mod landed_view {
         let mut h = opened(IconSet::Ascii);
         h.press(KeyCode::Char('j'));
         insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// A landing with long values in the columns that grow (NEX-283).
+    fn with_long_values() -> Harness {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('L'));
+        let mut f = feed();
+        let long = &mut f.rows[1];
+        long.repo = "kubernetes-sigs/cluster-api-ops".into();
+        long.author_login = Some("dependabot-preview".into());
+        long.pr_facts = None;
+        long.headline = long_title();
+        long.release = Release::Tag {
+            name: "cluster-api@1.10.0-rc1".into(),
+            prerelease: true,
+        };
+        h.app.update(&Update::Landed(Box::new(f)));
+        h
+    }
+
+    /// NEX-283: from 160 columns the title stops at 72 cells, still cut
+    /// with the ellipsis, and the repo, the author and the release take
+    /// its cells up to their widest value. Below 160 nothing moves.
+    #[test]
+    fn a_wide_terminal_caps_the_title_and_widens_the_others() {
+        let h = with_long_values();
+        let screen = h.screen(200, 50);
+        assert_eq!(cut_cells(&screen, "A very"), 71, "{screen}");
+        let row = screen.lines().find(|l| l.contains("A very")).unwrap();
+        for whole in [
+            "kubernetes-sigs/cluster-api-ops",
+            "dependabot-preview",
+            "cluster-api@1.10.0-rc1ᵖ",
+        ] {
+            assert!(row.contains(whole), "{row}");
+        }
+        let screen = h.screen(159, 50);
+        let row = screen.lines().find(|l| l.contains("A very")).unwrap();
+        for cut in [
+            "kubernetes-sigs/cluster-api-⋯",
+            "dependabot-pr⋯",
+            "cluster-ap⋯ᵖ",
+        ] {
+            assert!(row.contains(cut), "{row}");
+        }
+    }
+
+    /// NEX-283: the columns measure every row of the feed, so a tab that
+    /// hides the widest row moves no column.
+    #[test]
+    fn a_tab_that_hides_the_widest_row_moves_no_column() {
+        let mut h = with_long_values();
+        let head = |h: &Harness| {
+            let screen = h.screen(200, 50);
+            col(&screen, "AUTHOR", "OID")
+        };
+        let all = head(&h);
+        h.press(KeyCode::Char('3'));
+        assert!(!h.screen(200, 50).contains("A very"), "the row is hidden");
+        assert_eq!(head(&h), all);
     }
 
     /// Review of #316: a value that fills or overflows its column keeps
@@ -13069,6 +13267,23 @@ mod ci_board {
         h
     }
 
+    /// NEX-283: from 160 columns the title stops at 72 cells, cut with
+    /// the ellipsis, and REPO takes its cells past a fifth of the width.
+    #[test]
+    fn a_wide_board_caps_the_title_and_widens_the_repo() {
+        let mut h = asked(IconSet::Unicode);
+        let repo = "kubernetes-sigs/cluster-api-provider-azure-ops";
+        let mut b = board();
+        b.mine[0].pr.pr_ref.full_name = repo.into();
+        b.mine[0].pr.title = long_title();
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(b)));
+        let screen = h.screen(200, 60);
+        assert_eq!(cut_cells(&screen, "A very"), 71, "{screen}");
+        assert!(screen.contains(repo), "{screen}");
+        let screen = h.screen(159, 60);
+        assert!(screen.contains("kubernetes-sigs/cluster-api⋯"), "{screen}");
+    }
+
     /// NEX-259 (founder, 2026-11-02): a new read marks what changed, as
     /// the list does: a branch newly red, and a PR new to a merge queue;
     /// a first read marks nothing; the chosen item's mark goes.
@@ -13653,6 +13868,19 @@ mod search_view {
         h
     }
 
+    /// NEX-283: from 160 columns the title stops at 72 cells, cut with
+    /// the ellipsis, so STATE and WHEN stay near it.
+    #[test]
+    fn a_wide_search_caps_the_title() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        search_for(&mut h, "token refresh");
+        let mut f = found();
+        f.hits[0].pr.title = long_title();
+        answered(&mut h, 1, f);
+        assert_eq!(cut_cells(&h.screen(200, 50), "A very"), 71);
+        assert!(cut_cells(&h.screen(159, 50), "A very") > 71);
+    }
+
     /// NEX-259: the results in colour: the cursor in the accent, the
     /// typed words marked.
     #[test]
@@ -14144,6 +14372,30 @@ mod next_view {
             "asked for the queue"
         );
         h
+    }
+
+    /// NEX-283: from 160 columns the title stops at 72 cells, cut with
+    /// the ellipsis, and the PR and WHO take its cells up to their widest
+    /// value. Below 160 both stay as they were.
+    #[test]
+    fn a_wide_queue_caps_the_title_and_widens_the_pr_and_who() {
+        let mut h = opened(IconSet::Unicode);
+        let mut s = shown();
+        let first = &mut s.queue.rows[0].pr;
+        first.pr_ref.full_name = "org/cluster-api-provider-azure".into();
+        first.title = long_title();
+        first.author_login = Some("copilot-swe-agent-of-org".into());
+        answered(&mut h, s, false, None);
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("cluster-api-provider-azure#4812"),
+            "{screen}"
+        );
+        assert!(screen.contains("copilot-swe-agent-of-org"), "{screen}");
+        assert!(cut_cells(&screen, "A very") <= 72, "{screen}");
+        let screen = h.screen(159, 50);
+        assert!(screen.contains("cluster-api-prov⋯#4812"), "{screen}");
+        assert!(screen.contains("copilot-swe-agent⋯"), "{screen}");
     }
 
     pub(super) fn answered(h: &mut Harness, shown: Shown, syncing: bool, problem: Option<&str>) {
@@ -18496,6 +18748,26 @@ mod change_areas {
         h
     }
 
+    /// NEX-283: from 160 columns a PR's title stops at 72 cells, cut with
+    /// the ellipsis, and the row ends sooner; a note beside the title
+    /// moves no column.
+    #[test]
+    fn a_wide_overlap_caps_the_title_and_keeps_the_columns() {
+        let mut h = asked(IconSet::Unicode);
+        let mut m = map();
+        m.groups[0].prs[0].pr.title = long_title();
+        h.app.update(&Update::Overlap(std::sync::Arc::new(m)));
+        let screen = h.screen(200, 50);
+        assert_eq!(cut_cells(&screen, "A very"), 72, "{screen}");
+        assert_eq!(
+            col(&screen, "#15 ", "mkoenig"),
+            col(&screen, "A very", "mkoenig"),
+            "{screen}"
+        );
+        assert!(col(&screen, "A very", "mkoenig") < 130, "{screen}");
+        assert!(cut_cells(&h.screen(159, 50), "A very") > 72);
+    }
+
     #[test]
     fn overlap_80x24() {
         insta::assert_snapshot!(shown(IconSet::Unicode).screen(80, 24));
@@ -19432,6 +19704,40 @@ mod xray_view {
             files_of: None,
         });
         h
+    }
+
+    /// NEX-283: from 160 columns a commit's title stops at 72 cells, cut
+    /// with the ellipsis, and the author takes its cells. A version's
+    /// rows keep the same columns, though they start further in.
+    #[test]
+    fn a_wide_tree_caps_the_title_and_widens_the_author() {
+        let mut s = stored();
+        let list = s.commits.as_mut().unwrap();
+        list.commits[0].headline = long_title();
+        list.commits[0].author_login = Some("copilot-swe-agent-of-org".into());
+        let mut h = tree(IconSet::Unicode);
+        h.app.update(&Update::Xray {
+            id: pr().summary.id,
+            stored: std::sync::Arc::new(s),
+            reading: false,
+            files_of: None,
+        });
+        let screen = h.screen(200, 50);
+        assert_eq!(cut_cells(&screen, "A very"), 71, "{screen}");
+        assert!(screen.contains("copilot-swe-agent-of-org"), "{screen}");
+        let screen = h.screen(159, 50);
+        assert!(!screen.contains("copilot-swe-agent-of-org"), "{screen}");
+        assert!(cut_cells(&screen, "A very") > 71, "{screen}");
+
+        let (plain, versions) = (
+            unfolded(IconSet::Unicode).screen(200, 50),
+            versions_unfolded(IconSet::Unicode).screen(200, 50),
+        );
+        assert_eq!(
+            col(&plain, "aaaaaaa Add", "3d ago"),
+            col(&versions, "aaaaaaa Add", "3d ago"),
+            "{plain}\n{versions}"
+        );
     }
 
     /// Commit b, the gone commit and the unknown threads unfolded.
@@ -22092,6 +22398,27 @@ mod xray_path_view {
 
     pub(super) fn view() -> View {
         build(&ask(), &stored(), NOW)
+    }
+
+    /// NEX-283: from 160 columns a PR's title stops at 72 cells, cut with
+    /// the ellipsis, and the row ends sooner. Its facts end in one place,
+    /// as the author starts in one place, whatever the facts' width.
+    #[test]
+    fn a_wide_path_caps_the_title_and_keeps_the_columns() {
+        let mut v = view();
+        v.open.prs[0].pr.title = long_title();
+        let h = shown_with(IconSet::Unicode, v);
+        let screen = h.screen(200, 50);
+        assert_eq!(cut_cells(&screen, "A very"), 72, "{screen}");
+        for row in ["#22 ", "#24 "] {
+            assert_eq!(
+                col(&screen, row, "mkoenig"),
+                col(&screen, "A very", "mkoenig"),
+                "{row}\n{screen}"
+            );
+        }
+        assert!(col(&screen, "#22 ", "mkoenig") < 140, "{screen}");
+        assert!(cut_cells(&h.screen(159, 50), "A very") > 72);
     }
 
     /// The bar, then the session's answer.

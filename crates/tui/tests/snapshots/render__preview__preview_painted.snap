@@ -5,28 +5,28 @@ expression: "super::diff_view::painted(&h, 160, 40)"
  ngt                                                                                                                                              synced 1m ago
 ccccc
 
-  CONTEXT                       NAVIGATE                      ACT                     VIEW                     GO TO                   MORE
-  account  torben@github.com    enter   open                  o open in browser       /      filter            : command               C checks
-  showing  7 PRs                j/k     move                                          r      sync              A activity              d diff
-  sort     newest update first  tab/1-9 section                                       p      preview           L landed                O overlap
-  filter   none                 q       quit                                          ctrl-d hide/show drafts  ? all keys              f values
+  CONTEXT                               NAVIGATE                ACT                     VIEW                    GO TO                   MORE
+  account  torben@github.com            enter   open            o open in browser       /      filter           : command               C checks
+  showing  7 PRs                        j/k     move                                    r      sync             A activity              d diff
+  sort     newest update first          tab/1-9 section                                 p      preview          L landed                O overlap
+  filter   none                         q       quit                                    ctrl-d drafts           ? all keys              f values
 
  1 Needs my review 7   2 My PRs   3 Failing checks   4 Involved   ── sort updated ▾ ────────────────────────────────────────────────────────────────────────────
 ..................cc
- C R  REPO                # TITLE                                              AUTHOR      UPD │ Fix token refresh race in session middleware
-›✗ ◦  api-gateway     #4812 Fix token refresh race in session middleware       mkoenig     12m │ org/api-gateway#4812 · mkoenig · open · opened 5d ago
+ C R  REPO                # TITLE                                        AUTHOR            UPD │ Fix token refresh race in session middleware
+›✗ ◦  api-gateway     #4812 Fix token refresh race in session middleware mkoenig           12m │ org/api-gateway#4812 · mkoenig · open · opened 5d ago
 cr
- ◉ ◦  web-app         #9921 [draft] Migrate settings page to the new router    lena-s       1h │
+ ◉ ◦  web-app         #9921 [draft] Migrate settings page to the new ro⋯ lena-s             1h │
 .c
- ✓ ✓  api-gateway     #4807 Add rate-limit headers to public endpoints         jdoe         3h │ CI      ✗ failing · 1 failing, 1 running, 1 not known, 1
+ ✓ ✓  api-gateway     #4807 Add rate-limit headers to public endpoints   jdoe               3h │ CI      ✗ failing · 1 failing, 1 running, 1 not known, 1
 .g.g.....................................................................................................r
- ✓ ◦  infra-terrafo⋯   #311 Bump aws provider to 6.14                          (renovate)   5h │         passing, 1 skipped · 2m ago
+ ✓ ◦  infra-terrafo⋯   #311 Bump aws provider to 6.14                    (renovate)         5h │         passing, 1 skipped · 2m ago
 .g
- ! ◦  billing         #1204 Handle Stripe webhook retries idempotently         akira       23h │         ✗ test (linux)
+ ! ◦  billing         #1204 Handle Stripe webhook retries idempotently   akira             23h │         ✗ test (linux)
 .r.......................................................................................................r
- - -  dotfiles-shar⋯    #57 Document the new zsh prompt setup                  (unknown)    4d │         ◉ test (macos)
+ - -  dotfiles-shar⋯    #57 Document the new zsh prompt setup            (unknown)          4d │         ◉ test (macos)
 .........................................................................................................c
- ? ?  mobile-ios      #2210 Cache avatar images on disk                        nina         2w │         ? deploy-preview
+ ? ?  mobile-ios      #2210 Cache avatar images on disk                  nina               2w │         ? deploy-preview
                                                                                                │ Review  ◦ review required · asked: org/platform
                                                                                                │ Merge   ? not known (not read for this head yet)
                                                                                                │ Size    not known (not read for this head yet) · 1 open thread

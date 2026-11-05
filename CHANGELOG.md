@@ -510,6 +510,13 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- Wide terminals show more of what matters (NEX-283). From 160 columns
+  a title stops at 72 cells, and the columns beside it take its other
+  cells: the author, the release, the repo, the PR and WHO show whole
+  when the row has room. Rows end sooner, so the values stay near the
+  title. Beside the preview, the list's author column has 16 cells. The
+  large header's context block shows 28 cells of a value, so a long
+  account shows whole. Below 160 columns nothing changes.
 - The local soak script clears all supported agent markers before it starts
   the TUI, including markers inherited from a tmux server.
 - From 160 columns the PR view has two columns (NEX-294): the facts,

@@ -24,6 +24,7 @@ use std::cell::Cell;
 
 use super::facets;
 use super::filter_line::{self, FilterLine};
+use super::landed::{ROOMY, share_title};
 use super::list_view::{ListCursor, Viewport};
 use super::popup::{Choice, centred, skip_to};
 use super::status::{Fresh, Message};
@@ -1213,12 +1214,14 @@ struct Columns {
 
 /// `+1.2k −340`: two counts of at most 5 cells each (NEX-160).
 const SIZE_CELLS: usize = 11;
-/// From 200 columns the title stops here, and the labels get the rest
-/// (NEX-160): a longer title row is mostly blank.
-const TITLE_CAP: usize = 80;
+/// Cells of the author column when the title has cells to spare
+/// (NEX-283). The list measures no rows: this holds a long login.
+const AUTHOR_ROOMY: usize = 24;
+/// Cells of the repo column at most, from 140 columns.
+const REPO_WIDE: usize = 28;
 /// From this width the list shows the area with the most changed files
 /// (NEX-173): at 200 columns every cell is taken, and the title keeps its
-/// 80.
+/// `TITLE_CAP`.
 const AREA_FROM: usize = 220;
 /// `src/api/ +2`: the area, and how many more.
 const AREA_CELLS: usize = 18;
@@ -1253,23 +1256,27 @@ impl Columns {
 }
 
 /// `one_repo`: every row on screen is in one repo, so a narrow list
-/// leaves the repo out (NEX-160); the header names it.
-fn columns(total: u16, one_repo: bool) -> Columns {
+/// leaves the repo out (NEX-160); the header names it. `terminal`: the
+/// width without the preview, which narrows the list (NEX-283): from
+/// `ROOMY` the author keeps 16 cells beside it, and the title gives its
+/// cells over `TITLE_CAP` to the author, the repo, then the labels.
+fn columns(total: u16, terminal: u16, one_repo: bool) -> Columns {
     let total = usize::from(total);
+    let terminal = usize::from(terminal);
     let wide = total >= 140;
     let full = total >= 200;
     let mut c = Columns {
         conflict: wide,
         repo: match (wide, one_repo) {
-            (true, _) => 28,
+            (true, _) => REPO_WIDE,
             (false, true) => 0,
             (false, false) => 14,
         },
         number: if wide { 7 } else { 6 },
         title: 0,
-        author: if wide { 16 } else { 10 },
+        author: if wide || terminal >= ROOMY { 16 } else { 10 },
         labels: match (full, wide) {
-            (true, _) => 23, // the title keeps 80 at 200 (NEX-248)
+            (true, _) => 23, // the title keeps `TITLE_CAP` at 200 (NEX-248)
             (false, true) => 16,
             (false, false) => 0,
         },
@@ -1288,10 +1295,19 @@ fn columns(total: u16, one_repo: bool) -> Columns {
         c.repo = 0;
     }
     c.title = total.saturating_sub(c.fixed() + 1);
-    if full && c.title > TITLE_CAP {
-        c.labels += c.title - TITLE_CAP;
-        c.title = TITLE_CAP;
-    }
+    // A column that is not shown stays so: its gap is not in the sum.
+    let repo = if c.repo > 0 { REPO_WIDE } else { 0 };
+    let labels = if c.labels > 0 { usize::MAX } else { 0 };
+    let author = if c.author > 0 { AUTHOR_ROOMY } else { 0 };
+    share_title(
+        terminal,
+        &mut c.title,
+        &mut [
+            (&mut c.author, author),
+            (&mut c.repo, repo),
+            (&mut c.labels, labels),
+        ],
+    );
     c
 }
 
@@ -1747,6 +1763,7 @@ impl Component for PrListView {
             return;
         }
 
+        let terminal = body.width;
         // NEX-254: the preview at the right; the list keeps 80 columns.
         let (body, pane) = match self.selected() {
             Some(pr) if self.preview_on() => {
@@ -1785,7 +1802,7 @@ impl Component for PrListView {
             .next()
             .map(|p| &p.pr_ref.full_name)
             .filter(|name| on_screen.all(|p| p.pr_ref.full_name == **name));
-        let c = columns(body.width, one_repo.is_some());
+        let c = columns(body.width, terminal, one_repo.is_some());
         let ell = t.icons.ellipsis;
         let mut header = String::from(if c.conflict { " C R  M " } else { " C R  " });
         if c.repo > 0 {
@@ -2194,13 +2211,14 @@ fn row(
 
 #[cfg(test)]
 mod tests {
+    use super::super::landed::TITLE_CAP;
     use super::*;
 
     #[test]
     fn columns_fit_every_width_without_panic() {
         for w in 0..=260u16 {
             for one_repo in [false, true] {
-                let c = columns(w, one_repo);
+                let c = columns(w, w, one_repo);
                 let used = c.fixed() + c.title + 1;
                 if w >= 40 {
                     assert!(used <= usize::from(w), "width {w}: {c:?}");
@@ -2210,32 +2228,55 @@ mod tests {
                 }
             }
         }
-        let c80 = columns(80, false);
+        let c80 = columns(80, 80, false);
         assert_eq!(
             (c80.repo, c80.author, c80.title, c80.labels, c80.size),
             (14, 10, 35, 0, 0)
         );
         assert!(!c80.conflict);
-        assert!(columns(200, false).labels > 0);
+        assert!(columns(200, 200, false).labels > 0);
     }
 
     /// NEX-160: from 140 columns the size and the conflict mark; from 200
-    /// the title stops at 80 cells; a narrow list of one repo leaves the
-    /// repo out.
+    /// the title stops at `TITLE_CAP`; a narrow list of one repo leaves
+    /// the repo out.
     #[test]
     fn wide_lists_give_room_to_size_and_conflicts() {
-        let c140 = columns(140, false);
+        let c140 = columns(140, 140, false);
         assert!(c140.conflict);
         assert_eq!((c140.size, c140.files), (SIZE_CELLS, 0));
         assert!(c140.title >= 30, "{c140:?}");
         for w in [200, 260] {
-            let c = columns(w, false);
+            let c = columns(w, w, false);
             assert_eq!((c.title, c.files), (TITLE_CAP, 5), "{w}");
         }
-        assert!(columns(260, false).labels > columns(200, false).labels);
-        let narrow = columns(80, true);
+        assert!(columns(260, 260, false).labels > columns(200, 200, false).labels);
+        let narrow = columns(80, 80, true);
         assert_eq!((narrow.repo, narrow.title), (0, 50));
-        assert_eq!(columns(200, true).repo, 28, "wide lists keep the repo");
+        assert_eq!(
+            columns(200, 200, true).repo,
+            REPO_WIDE,
+            "wide lists keep the repo"
+        );
+    }
+
+    /// NEX-283: the preview narrows the list, but the threshold follows
+    /// the terminal. A column the list hides stays hidden, so every row
+    /// fits at every width beside the preview and without it.
+    #[test]
+    fn the_preview_keeps_the_cells_of_a_wide_terminal() {
+        assert_eq!(columns(119, 200, false).author, 16);
+        assert_eq!(columns(95, 159, false).author, 10);
+        for terminal in 160..=400u16 {
+            for one_repo in [false, true] {
+                for list in [terminal, terminal - terminal * 2 / 5] {
+                    let c = columns(list, terminal, one_repo);
+                    let used = c.fixed() + c.title + 1;
+                    assert!(used <= usize::from(list), "{list} of {terminal}: {c:?}");
+                    assert!(c.title <= TITLE_CAP, "{list} of {terminal}: {c:?}");
+                }
+            }
+        }
     }
 
     #[test]

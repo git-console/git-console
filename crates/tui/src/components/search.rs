@@ -20,7 +20,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::input::{LineInput, Outcome};
-use super::landed::TITLE_MIN;
+use super::landed::{TITLE_MIN, share_title};
 use super::status::{NOT_KNOWN, filter_fact};
 use super::text::{cell, clean, width};
 use super::{Component, Ctx, Fact};
@@ -157,8 +157,8 @@ impl Widths {
 }
 
 /// Cells of each column of a hit's first line, as landed's: the title
-/// takes the rest and keeps `TITLE_MIN`; STATE, then WHEN give way to
-/// keep it. REF never gives way and is never cut: its terminal link
+/// takes the rest and keeps `TITLE_MIN`, up to `TITLE_CAP` from `ROOMY`
+/// on; STATE, then WHEN give way to keep it. REF never gives way and is never cut: its terminal link
 /// finds the whole ref in the row (`terminal::link`).
 #[derive(Debug, Clone, Copy)]
 struct Columns {
@@ -179,9 +179,11 @@ impl Columns {
         if rest(state, when) < TITLE_MIN {
             when = 0;
         }
+        let mut title = rest(state, when);
+        share_title(cols, &mut title, &mut []);
         Self {
             refs,
-            title: rest(state, when),
+            title,
             state,
             when,
         }

@@ -30,7 +30,7 @@ use ratatui::widgets::Paragraph;
 use super::checks;
 use super::facets;
 use super::filter_line::{self, FilterLine};
-use super::landed::{TITLE_MIN, WIDE};
+use super::landed::{REPO_W, TITLE_MIN, WIDE, share_title};
 use super::status::{Fresh, NOT_KNOWN, count as plural, filter_fact, mains};
 use super::text::{cell, clean, wrap_indented};
 use super::{Component, Ctx, Fact};
@@ -207,14 +207,15 @@ impl Columns {
     /// it, STATE gives way first (down to `STATE_MIN`), then the repo,
     /// then the time. The PR's number or the commit never gives way.
     /// Below `WIDE` (founder, 2026-11-04): REPO takes `REPO_NARROW` and
-    /// WHEN bare ages, so the title gets the room.
+    /// WHEN bare ages, so the title gets the room. From `ROOMY` on, REPO
+    /// takes what the title leaves (NEX-283).
     fn new(cols: usize, w: Widths) -> Self {
         let refs = w.refs + 1;
         let bare = cols < WIDE;
         let mut repo = match w.repo {
             0 => 0,
             r if bare => (r + 1).min(REPO_NARROW),
-            r => r.min(cols / 5) + 1,
+            r => r.min(REPO_W).min(cols / 5) + 1,
         };
         let mut when = match w.when {
             0 => 0,
@@ -231,10 +232,12 @@ impl Columns {
             when = 0;
         }
         let state = want.min(room(repo, when));
+        let mut title = cols.saturating_sub(LEAD + refs + repo + when + state);
+        share_title(cols, &mut title, &mut [(&mut repo, w.repo + 1)]);
         Self {
             repo,
             refs,
-            title: cols.saturating_sub(LEAD + refs + repo + when + state),
+            title,
             state,
             when,
             bare,
@@ -759,7 +762,7 @@ impl CiBoardView {
         .max()
         .unwrap_or(0);
         Widths {
-            repo: repos.map(|r| r.chars().count()).max().unwrap_or(0).min(28),
+            repo: repos.map(|r| r.chars().count()).max().unwrap_or(0),
             refs,
             state: states.max().unwrap_or(0),
             when,

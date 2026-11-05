@@ -7,7 +7,7 @@ use crossterm::event::KeyCode;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
-use ngt_core::events::{Feed, FeedRow, Filter, Since};
+use ngt_core::events::{EventRecord, Feed, FeedRow, Filter, Since};
 use ngt_core::grammar::PrTarget;
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
@@ -19,6 +19,7 @@ use ratatui::widgets::Paragraph;
 
 use super::facets;
 use super::filter_line::{self, FilterLine};
+use super::landed::{REPO_W, TITLE_CAP, share_over};
 use super::status::{
     Fresh, Message, NOT_KNOWN, READ_FAILED, SYNC_FAILED, count, feeds_stale_after_ms, filter_fact,
     partial_empty,
@@ -158,6 +159,7 @@ pub struct ActivityView {
     /// `A` or `L` still finds the view (NEX-278).
     opened: Filter,
     feed: Option<Feed>,
+    widest: Widest,
     error: Option<String>,
     /// The first read on its way (NEX-255).
     wait: super::status::Wait,
@@ -352,6 +354,7 @@ impl ActivityView {
             opened: filter.clone(),
             filter,
             feed: None,
+            widest: Widest::default(),
             error: None,
             wait: super::status::Wait::default(),
             rows: Vec::new(),
@@ -701,8 +704,12 @@ impl ActivityView {
 
     /// The widths of an event row's columns for `cols` cells (0: not
     /// shown); the ref takes what is left.
-    fn widths(cols: usize, repo_w: usize) -> Widths {
-        let repo = if cols >= 60 { repo_w.min(cols / 5) } else { 0 };
+    fn widths(cols: usize, widest: Widest) -> Widths {
+        let mut repo = if cols >= 60 {
+            widest.repo.min(REPO_W).min(cols / 5)
+        } else {
+            0
+        };
         let time = if cols >= 35 { 10 } else { 0 };
         let kind = if cols >= 60 {
             15
@@ -711,7 +718,7 @@ impl ActivityView {
         } else {
             0
         };
-        let who = if cols >= 100 { 17 } else { 0 };
+        let mut who = if cols >= 100 { 17 } else { 0 };
         let shas = if cols >= 160 { 17 } else { 0 };
         let links = if cols >= 120 {
             25
@@ -726,11 +733,20 @@ impl ActivityView {
             0
         };
         let fixed = time + kind + who + shas + links + size + if repo > 0 { repo + 2 } else { 0 };
+        let mut git_ref = cols.saturating_sub(fixed);
+        // A ref is short: its column needs no more than its widest value
+        // (NEX-283), so the values after it stay near.
+        share_over(
+            cols,
+            TITLE_CAP.min(widest.git_ref.max("REF".len()) + 1),
+            &mut git_ref,
+            &mut [(&mut who, widest.who + 1), (&mut repo, widest.repo)],
+        );
         Widths {
             time,
             repo,
             kind,
-            git_ref: cols.saturating_sub(fixed),
+            git_ref,
             who,
             shas,
             links,
@@ -787,16 +803,7 @@ impl ActivityView {
             "branch_deletion" => ("deleted branch", t.muted),
             other => (other, t.muted),
         };
-        let git_ref = e
-            .git_ref
-            .strip_prefix("refs/heads/")
-            .map(str::to_owned)
-            .or_else(|| {
-                e.git_ref
-                    .strip_prefix("refs/tags/")
-                    .map(|t| format!("tag {t}"))
-            })
-            .unwrap_or_else(|| e.git_ref.clone());
+        let git_ref = ref_name(&e.git_ref);
         let short = |oid: &Option<String>| {
             oid.as_deref()
                 .filter(|o| !o.bytes().all(|b| b == b'0'))
@@ -809,10 +816,7 @@ impl ActivityView {
             (Some(b), None) => b,
             (None, None) => String::new(),
         };
-        let who = e
-            .actor_login
-            .as_deref()
-            .map_or("unknown author".into(), clean);
+        let who = who_of(e);
         // Its PR and how many commits it landed, when known (NEX-162).
         let mut links = Vec::new();
         if let Some(n) = r.pr {
@@ -890,6 +894,47 @@ impl ActivityView {
         }
         Line::from(spans)
     }
+}
+
+/// The widest value of each column that grows on a wide terminal,
+/// measured when a feed arrives (NEX-283): never in `render`.
+#[derive(Debug, Clone, Copy, Default)]
+struct Widest {
+    repo: usize,
+    git_ref: usize,
+    who: usize,
+}
+
+impl Widest {
+    fn of(feed: &Feed) -> Self {
+        let mut w = Self::default();
+        for r in &feed.rows {
+            w.repo = w.repo.max(r.repo.chars().count());
+            w.git_ref = w.git_ref.max(width(&clean(&ref_name(&r.event.git_ref))));
+            w.who = w.who.max(width(&who_of(&r.event)));
+        }
+        w
+    }
+}
+
+/// A ref as its row says it: a branch's name, `tag v1.4.0`.
+fn ref_name(git_ref: &str) -> String {
+    git_ref
+        .strip_prefix("refs/heads/")
+        .map(str::to_owned)
+        .or_else(|| {
+            git_ref
+                .strip_prefix("refs/tags/")
+                .map(|t| format!("tag {t}"))
+        })
+        .unwrap_or_else(|| git_ref.to_owned())
+}
+
+/// Who acted, as an event's row says it.
+fn who_of(e: &EventRecord) -> String {
+    e.actor_login
+        .as_deref()
+        .map_or("unknown author".into(), clean)
 }
 
 /// The widths of an event row's columns (`ActivityView::widths`).
@@ -1192,6 +1237,7 @@ impl Component for ActivityView {
                 }
                 self.heat = Some(HeatGrid::new(&feed.heat, &self.tz));
                 self.feed = Some((**feed).clone());
+                self.widest = Widest::of(feed);
                 self.error = None;
                 self.build_keeping(keep);
             }
@@ -1332,15 +1378,8 @@ impl Component for ActivityView {
             );
             return;
         }
-        let repo_w = feed
-            .rows
-            .iter()
-            .map(|r| r.repo.chars().count())
-            .max()
-            .unwrap_or(0)
-            .min(28);
         let t = ctx.theme;
-        let w = Self::widths(cols, repo_w);
+        let w = Self::widths(cols, self.widest);
         let [heads, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
         frame.render_widget(Self::heads(w, t), heads);

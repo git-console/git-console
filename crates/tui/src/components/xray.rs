@@ -32,7 +32,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use super::landed::{AUTHOR_W, TITLE_MIN};
+use super::landed::{AUTHOR_W, TITLE_MIN, share_title};
 use super::popup::{Choice, Memories, centred, skip_to};
 use super::status::{Fresh, Message, NOT_KNOWN, count as plural};
 use super::text::{cell, clean, fit, fit_middle, visible, width, wrap_line};
@@ -286,7 +286,10 @@ impl Columns {
         if rest(&c) < TITLE_MIN {
             c.size = 0;
         }
-        c.title = rest(&c);
+        // A version's pad counts as title, so the values line up.
+        let mut title = rest(&c) + pad;
+        share_title(cols, &mut title, &mut [(&mut c.author, w.author + 1)]);
+        c.title = title.saturating_sub(pad);
         c
     }
 }

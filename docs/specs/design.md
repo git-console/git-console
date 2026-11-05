@@ -203,7 +203,9 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   never moves while the terminal keeps its size. At 120 columns
   NAVIGATE is 22 cells (it holds the mode keys and long keys such as
   `tab/1-9`), the others 16 or 17; a wider terminal shares its extra
-  cells equally. A column of 32 cells or more holds two sub-columns of
+  cells equally. From 160 columns the context block takes 38 cells and
+  the five columns share the rest equally, 32 each at 200 columns
+  (NEX-283). A column of 32 cells or more holds two sub-columns of
   keys (8 keys), but only when that shows every key one column shows,
   and more. A label that does not fit takes its short form; a key
   whose short label does not fit goes to MORE. Every short label fits
@@ -308,7 +310,7 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
 - The context block (NEX-291, founder 2026-11-03: "fill it per view",
   as landed does): the account, then up to three facts of the view on
   top, a muted label of at most 8 cells and a value of at most 20
-  cells. A longer value is cut between its parts (`, `), else between
+  cells, 28 from 160 columns (NEX-283). A longer value is cut between its parts (`, `), else between
   words, so a count stays whole or goes (`15 waiting⋯`); only one word
   too long (a name) is cut in the middle. Facts come from what the view holds; a fact
   the view does not know says `not known`, never 0 or a likely value.
@@ -538,6 +540,30 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   when the rows change, never at each frame; an age column is as wide
   as the widest age (`just now`, `11mo ago`). The title takes the rest
   and keeps 16 cells; other columns give way first.
+- Wide terminals (NEX-283, founder 2026-11-03): from 160 columns a
+  title stops at 72 cells and is cut with `⋯`. Its other cells go to
+  the columns beside it, each up to its widest value. What no column
+  needs is a right margin, so the values stay near the title. Below
+  160 columns nothing changes. The widest value is measured when the
+  rows change, over all rows, also the rows a filter hides. Per view:
+  - PR list: the author, up to 24 cells, then the repo, up to 28, then
+    the labels, which take the rest (so this list has no margin). The
+    list measures no rows. The preview narrows the list, but the
+    threshold follows the terminal: beside the preview the author has
+    16 cells from 160 columns, and the title gives way.
+  - Landed: the author, the release, then the repo.
+  - Activity: REF is as wide as its widest ref, at most 72 cells. WHO,
+    then the repo take the cells it leaves.
+  - `:next`: the PR, then WHO. WHY IT IS HERE keeps its rule.
+  - CI board: the repo, past a fifth of the width. Search: only the cap.
+  - X-ray: the author. The thread counts stay at the right end, as they
+    line up with the rows of files and threads.
+  - Overlap and the path view have no column grid: a PR's row ends at
+    138 and 154 cells. The title stops at 72 cells, and the note or the
+    facts end in one place, so the author starts in one place. Longer
+    facts take cells from the title.
+  - The CI view, the runs view and the PR view's check rows have no
+    title that takes the rest, so they do not change.
   The board has one grid for its three parts, under faint heads: REPO,
   REF (the PR's number or the commit), TITLE, STATE (at most a quarter
   of the width; a long value is cut) and WHEN. WHEN names what its time

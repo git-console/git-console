@@ -25,6 +25,7 @@ use ratatui::widgets::Paragraph;
 
 use super::facets;
 use super::filter_line::{self, FilterLine};
+use super::landed::share_title;
 use super::status::{Fresh, NOT_KNOWN, filter_fact};
 use super::text::{clean, fit, width, wrap_line};
 use super::{Component, Ctx, Fact};
@@ -323,9 +324,10 @@ struct Columns {
 impl Columns {
     /// The gutter, CI and review glyphs and the gaps take the rest. The
     /// title gives way first, then who, then the PR's width.
-    fn new(cols: usize, rows: &[&NextRow], why_widest: usize, now_ms: i64) -> Self {
+    fn new(cols: usize, rows: &[&NextRow], widest: (usize, usize), now_ms: i64) -> Self {
+        let (why_widest, who_widest) = widest;
         let most = if cols >= WIDE { REF_W } else { REF_NARROW };
-        let pr = rows
+        let pr_widest = rows
             .iter()
             .map(|r| {
                 // `short_ref`'s width, without building it for every row.
@@ -340,7 +342,8 @@ impl Columns {
             })
             .max()
             .unwrap_or(2)
-            .clamp(2, most);
+            .max(2);
+        let pr = pr_widest.min(most);
         let age = rows
             .iter()
             .map(|r| width(&age_of(r, now_ms).0))
@@ -374,7 +377,22 @@ impl Columns {
             c.pr = pr.min(12);
             c.title = cols.saturating_sub(fixed(c.pr, c.why));
         }
+        share_title(
+            cols,
+            &mut c.title,
+            &mut [(&mut c.pr, pr_widest), (&mut c.who, who_widest)],
+        );
         c
+    }
+}
+
+/// Who wrote the PR, as its row says it, and whether a person did: a bot
+/// or an author not known is `(name)`, as in the PR list.
+fn who_of(row: &NextRow) -> (String, bool) {
+    match (&row.pr.author_login, row.pr.author_kind) {
+        (None, _) => ("(unknown)".to_owned(), false),
+        (Some(a), AuthorKind::Bot) => (format!("({a})"), false),
+        (Some(a), _) => (a.clone(), true),
     }
 }
 
@@ -445,6 +463,8 @@ pub struct NextView {
     /// The widest reasons of the rows that pass (`why_width`), measured
     /// when they change, not at each frame: 6,000 rows took 6 ms.
     why_widest: usize,
+    /// The widest author shown (NEX-283), measured as `why_widest`.
+    who_widest: usize,
     /// The time of the last frame: `ci:` filters on the CI shown then.
     now_ms: Cell<i64>,
     /// Rows a new read changed, not chosen yet, and their tints (NEX-259,
@@ -670,6 +690,7 @@ impl NextView {
             values: std::sync::Arc::default(),
             passing: Vec::new(),
             why_widest: 0,
+            who_widest: 0,
             now_ms: Cell::new(0),
             marks: Default::default(),
             tints: Default::default(),
@@ -720,11 +741,15 @@ impl NextView {
         let mut passing = std::mem::take(&mut self.passing);
         let all = self.tab_rows();
         passing.sort_by_key(|&i| Lane::of(&all[i]));
-        self.why_widest = passing
-            .iter()
-            .map(|&i| Self::why_width(&all[i]))
-            .max()
-            .unwrap_or(0);
+        let widest = |cells: &dyn Fn(&NextRow) -> usize| {
+            passing.iter().map(|&i| cells(&all[i])).max().unwrap_or(0)
+        };
+        let (why, who) = (
+            widest(&Self::why_width),
+            widest(&|r| width(&clean(&who_of(r).0))),
+        );
+        self.why_widest = why;
+        self.who_widest = who;
         self.passing = passing;
         self.keep(keep);
     }
@@ -965,15 +990,11 @@ impl NextView {
         spans.extend(why.spans);
         spans.push(Span::raw(" ".repeat(pad)));
         if c.who > 0 {
-            let (who, style) = match (&row.pr.author_login, row.pr.author_kind) {
-                (None, _) => (
-                    "(unknown)".to_owned(),
-                    t.faint.add_modifier(Modifier::ITALIC),
-                ),
-                (Some(a), AuthorKind::Bot) => {
-                    (format!("({a})"), t.faint.add_modifier(Modifier::ITALIC))
-                }
-                (Some(a), _) => (a.clone(), t.muted),
+            let (who, known) = who_of(row);
+            let style = if known {
+                t.muted
+            } else {
+                t.faint.add_modifier(Modifier::ITALIC)
             };
             spans.push(Span::raw("  "));
             spans.push(Span::styled(fit(&clean(&who), c.who, ell), dim(style)));
@@ -1701,7 +1722,8 @@ impl Component for NextView {
             frame.render_widget(Line::styled(text, t.muted), body);
             return;
         }
-        let c = Columns::new(cols, &rows, self.why_widest, ctx.now_ms);
+        let widest = (self.why_widest, self.who_widest);
+        let c = Columns::new(cols, &rows, widest, ctx.now_ms);
         let [heads, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
         frame.render_widget(Self::heads(c, t), heads);

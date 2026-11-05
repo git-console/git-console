@@ -20,6 +20,7 @@ use tokio::sync::mpsc;
 
 use crate::action::{Action, Goal};
 use crate::components::command_bar::{self, BarEvent, CommandBar, Palette};
+use crate::components::landed::ROOMY;
 use crate::components::popup::{Choice, Filter, Look, Memories, PRS_KEPT, Step, centred, skip_to};
 use crate::components::pr_detail::PrDetailView;
 use crate::components::pr_list::PrListView;
@@ -207,6 +208,10 @@ const GRID_ROWS: usize = 4;
 const LARGE_ROWS: u16 = 4 + GRID_ROWS as u16;
 /// The context block's width in the large header.
 const CONTEXT_W: usize = 30;
+/// Its width from `ROOMY` columns (NEX-283): an account or a fact of 28
+/// cells shows whole. The key columns then share the rest equally: 32
+/// each at 200 columns, so each one can still hold two sub-columns.
+const CONTEXT_ROOMY: usize = 38;
 /// The grid's columns at 120 cells (NEX-293): NAVIGATE, ACT, VIEW, GO
 /// TO, then MORE for keys their own group has no room for. They fill
 /// what the context block leaves (120 - 2 - `CONTEXT_W`). NAVIGATE is the
@@ -3853,7 +3858,12 @@ impl App {
     ) {
         let t = &self.theme;
         let width = usize::from(area.width);
-        let ctx_w = CONTEXT_W.min(width / 4);
+        let roomy = width >= ROOMY;
+        let ctx_w = if roomy {
+            CONTEXT_ROOMY
+        } else {
+            CONTEXT_W.min(width / 4)
+        };
         let mut context: Vec<Fact> = Vec::new();
         if let Some(account) = &self.account {
             context.push(Fact::new("account", account.clone()));
@@ -3861,12 +3871,19 @@ impl App {
         context.extend(self.top().facts(ctx));
         context.truncate(GRID_ROWS);
         // Each column's width: its share at 120 cells, and an equal part
-        // of the cells a wider terminal adds.
-        let extra = width
-            .saturating_sub(2 + ctx_w)
-            .saturating_sub(GRID_COLUMNS.iter().sum());
+        // of the cells a wider terminal adds. From `ROOMY` on, an equal
+        // part of all the cells.
+        let keys_w = width.saturating_sub(2 + ctx_w);
+        let (base, extra) = if roomy {
+            ([0; GRID_COLUMNS.len()], keys_w)
+        } else {
+            (
+                GRID_COLUMNS,
+                keys_w.saturating_sub(GRID_COLUMNS.iter().sum()),
+            )
+        };
         let n = GRID_COLUMNS.len();
-        let cols: Vec<usize> = GRID_COLUMNS
+        let cols: Vec<usize> = base
             .iter()
             .enumerate()
             .map(|(i, w)| w + extra / n + usize::from(i < extra % n))

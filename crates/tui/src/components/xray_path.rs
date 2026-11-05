@@ -20,12 +20,13 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::landed::{TITLE_CAP, row_cells, title_before_note};
 use super::status::{Fresh, Message, NOT_KNOWN, count as plural};
 use super::text::{clean, fit, fit_middle, width, wrap_line};
 use super::{Component, Ctx, Fact};
 use crate::action::{Action, Goal};
 use crate::event::AppEvent;
-use crate::format::ago;
+use crate::format::{AGO_W, ago};
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
 
 pub const NAME: &str = "path";
@@ -119,6 +120,10 @@ const CHECKS: usize = 9;
 
 /// The author's cells in a PR row.
 const AUTHOR_CELLS: usize = 18;
+/// A PR row's cells from `ROOMY` on (NEX-283): the lead and a number of
+/// 6 digits, the title, its facts (36 cells hold the usual ones), the
+/// author and the age. A row with longer facts gives way in the title.
+const ROW_MOST: usize = 5 + 7 + 2 + TITLE_CAP + 2 + 36 + 2 + AUTHOR_CELLS + 2 + AGO_W;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Sec {
@@ -501,7 +506,7 @@ impl PathView {
             .map_or_else(|| "ghost".to_owned(), clean);
         let age = ago(ctx.now_ms, pr.updated_at_ms);
         let fixed = 3 + 2 + number.len() + 2 + 2 + width(&facts) + 2 + AUTHOR_CELLS + 2 + age.len();
-        let title_w = cols.saturating_sub(fixed).max(4);
+        let title_w = row_cells(cols, ROW_MOST).saturating_sub(fixed).max(4);
         let draft = if pr.is_draft { "[draft] " } else { "" };
         Line::from(vec![
             Span::raw("   "),
@@ -509,8 +514,9 @@ impl PathView {
             Span::raw(" "),
             Span::styled(number, t.body),
             Span::raw("  "),
-            Span::raw(fit(
+            Span::raw(title_before_note(
                 &format!("{draft}{}", clean(&pr.title)),
+                cols,
                 title_w,
                 t.icons.ellipsis,
             )),
@@ -576,7 +582,7 @@ impl PathView {
                 let age = ago(ctx.now_ms, r.pr.merged_at_ms);
                 let fixed =
                     5 + number.len() + 2 + 2 + width(&facts) + 2 + AUTHOR_CELLS + 2 + age.len();
-                let title_w = cols.saturating_sub(fixed).max(4);
+                let title_w = row_cells(cols, ROW_MOST).saturating_sub(fixed).max(4);
                 let reverted = r.landed.as_ref().is_some_and(|l| {
                     matches!(l.reverted_by, ngt_core::landed::RevertLink::Commit { .. })
                 });
@@ -584,7 +590,12 @@ impl PathView {
                     Span::raw("     "),
                     Span::styled(number, t.body),
                     Span::raw("  "),
-                    Span::raw(fit(&clean(&r.pr.title), title_w, t.icons.ellipsis)),
+                    Span::raw(title_before_note(
+                        &clean(&r.pr.title),
+                        cols,
+                        title_w,
+                        t.icons.ellipsis,
+                    )),
                     Span::styled(
                         format!("  {facts}"),
                         if reverted { t.warn } else { t.muted },

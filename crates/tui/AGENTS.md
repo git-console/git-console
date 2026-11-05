@@ -432,6 +432,12 @@ actionable.
   that has a terminal link is never cut and stays one piece: the link
   finds its whole label in the row's cells (`terminal::link`), so a cut
   ref has no link. The title gives way instead.
+  From `landed::ROOMY` (160) a grid passes its title to `share_title`
+  (NEX-283): the title stops at `TITLE_CAP`, and the row ends sooner,
+  so a test must not read a value's place from the terminal's right
+  edge at 200 columns: read it from the column's head. A column's
+  widest value must be its real one: cap it in `columns`, not where
+  you measure it, or the column cannot grow.
 
 - The main red badge (NEX-292) is `status::RedBadge` in `App::red_badge`.
   `Update::RedMains` builds it when the facts change; a frame only picks

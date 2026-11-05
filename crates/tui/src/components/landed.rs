@@ -224,6 +224,98 @@ pub(crate) const AUTHOR_W: usize = 14;
 /// (NEX-262). The other column grids follow it (NEX-288).
 pub(crate) const TITLE_MIN: usize = 16;
 
+/// From this terminal width a title stops at `TITLE_CAP`, and the
+/// columns beside it take the cells it leaves (NEX-283, founder
+/// 2026-11-03). The other column grids follow it.
+pub(crate) const ROOMY: usize = 160;
+
+/// The most cells a title takes from `ROOMY` on: a longer title row is
+/// mostly blank, and the values after it are far from the eye.
+pub(crate) const TITLE_CAP: usize = 72;
+
+/// From `ROOMY` on, moves a title's cells over `TITLE_CAP` to `columns`,
+/// in order, each up to its widest value. What no column needs is a
+/// right margin: the row ends sooner, near the title. A column that is
+/// not shown must have a widest value of 0.
+pub(crate) fn share_title(cols: usize, title: &mut usize, columns: &mut [(&mut usize, usize)]) {
+    share_over(cols, TITLE_CAP, title, columns);
+}
+
+/// `share_title` with another cap, for a column shorter than a title.
+pub(crate) fn share_over(
+    cols: usize,
+    cap: usize,
+    title: &mut usize,
+    columns: &mut [(&mut usize, usize)],
+) {
+    if cols < ROOMY {
+        return;
+    }
+    let mut spare = title.saturating_sub(cap);
+    *title -= spare;
+    for (cells, widest) in columns {
+        let more = widest.saturating_sub(**cells).min(spare);
+        **cells += more;
+        spare -= more;
+    }
+}
+
+/// The cells of a row with no column grid: from `ROOMY` on at most
+/// `most`, so the row ends near its title (NEX-283).
+pub(crate) fn row_cells(cols: usize, most: usize) -> usize {
+    if cols >= ROOMY { cols.min(most) } else { cols }
+}
+
+/// A title in `w` cells, cut with the ellipsis at `TITLE_CAP` from
+/// `ROOMY` on, for rows where a note of any width comes after the title:
+/// blanks fill the rest, so the note ends in one place (NEX-283).
+pub(crate) fn title_before_note(title: &str, cols: usize, w: usize, ell: &str) -> String {
+    let shown = if cols >= ROOMY { w.min(TITLE_CAP) } else { w };
+    format!("{}{}", fit(title, shown, ell), " ".repeat(w - shown))
+}
+
+/// The most cells a repo column takes before the title has cells to
+/// spare. The other column grids follow it.
+pub(crate) const REPO_W: usize = 28;
+
+/// The widest value of each column that grows on a wide terminal,
+/// measured when a feed arrives (NEX-283): never in `render`.
+#[derive(Debug, Clone, Copy, Default)]
+struct Widest {
+    repo: usize,
+    author: usize,
+    release: usize,
+}
+
+impl Widest {
+    fn of(feed: &Feed) -> Self {
+        let mut w = Self::default();
+        for r in &feed.rows {
+            w.repo = w.repo.max(r.repo.chars().count());
+            w.author = w.author.max(width(&author_of(r).0));
+            if let Release::Tag { name, .. } = &r.release {
+                w.release = w.release.max(width(&clean(name)));
+            }
+        }
+        w
+    }
+}
+
+/// Who wrote a landing, as its row says it, and if it is a bot: `(name)`,
+/// as in the PR list (NEX-254, NEX-262).
+fn author_of(r: &LandedRow) -> (String, bool) {
+    let who = r
+        .pr_facts
+        .as_ref()
+        .map_or(r.author_login.as_deref(), |f| f.author_login.as_deref())
+        .map_or_else(|| "?".to_owned(), clean);
+    let bot = r
+        .pr_facts
+        .as_ref()
+        .is_some_and(|f| f.author_kind == ngt_proto::AuthorKind::Bot);
+    (if bot { format!("({who})") } else { who }, bot)
+}
+
 /// Red workflows the footer explains at most (NEX-68).
 const RED_SHOWN: usize = 3;
 
@@ -273,6 +365,7 @@ pub struct LandedView {
     /// `A` or `L` still finds the view (NEX-278).
     opened: Filter,
     feed: Option<Feed>,
+    widest: Widest,
     error: Option<String>,
     /// The first read on its way (NEX-255).
     wait: super::status::Wait,
@@ -408,6 +501,7 @@ impl LandedView {
             opened: filter.clone(),
             filter,
             feed: None,
+            widest: Widest::default(),
             error: None,
             wait: super::status::Wait::default(),
             rows: Vec::new(),
@@ -1230,7 +1324,7 @@ impl LandedView {
     /// The cells of each column at `cols` (NEX-262): one layout for the
     /// column heads and every row. Extra columns go together when they
     /// would leave the title too little room.
-    fn columns(cols: usize, repo_w: usize) -> Columns {
+    fn columns(cols: usize, w: Widest, pre: usize) -> Columns {
         let ci = if cols >= 80 {
             12
         } else if cols >= 30 {
@@ -1239,8 +1333,8 @@ impl LandedView {
             0
         };
         let time = if cols >= 35 { 7 } else { 0 };
-        let repo = if cols >= 60 {
-            repo_w.min(cols / 5) + 2
+        let mut repo = if cols >= 60 {
+            w.repo.min(REPO_W).min(cols / 5) + 2
         } else {
             0
         };
@@ -1263,13 +1357,24 @@ impl LandedView {
         if cols.saturating_sub(fixed + release + oid + author) < TITLE_MIN {
             oid = 0;
         }
+        let mut title = cols.saturating_sub(fixed + release + oid + author);
+        // A prerelease's mark comes after its name.
+        share_title(
+            cols,
+            &mut title,
+            &mut [
+                (&mut author, w.author + 1),
+                (&mut release, w.release + pre + 1),
+                (&mut repo, w.repo + 2),
+            ],
+        );
         Columns {
             ci,
             time,
             repo,
             pr,
             author,
-            title: cols.saturating_sub(fixed + release + oid + author),
+            title,
             release,
             oid,
             size,
@@ -1343,23 +1448,12 @@ impl LandedView {
             spans.push(Span::styled(cell(&pr, c.pr, ell), pr_style));
         }
         if c.author > 0 {
-            let who = r
-                .pr_facts
-                .as_ref()
-                .map_or(r.author_login.as_deref(), |f| f.author_login.as_deref())
-                .map_or_else(|| "?".to_owned(), clean);
             // A bot faint and italic, as in the PR list (NEX-254, NEX-262).
-            let bot = r
-                .pr_facts
-                .as_ref()
-                .is_some_and(|f| f.author_kind == ngt_proto::AuthorKind::Bot);
-            let (who, style) = if bot {
-                (
-                    format!("({who})"),
-                    t.faint.add_modifier(ratatui::style::Modifier::ITALIC),
-                )
+            let (who, bot) = author_of(r);
+            let style = if bot {
+                t.faint.add_modifier(ratatui::style::Modifier::ITALIC)
             } else {
-                (who, t.muted)
+                t.muted
             };
             spans.push(Span::styled(cell(&who, c.author, ell), style));
         }
@@ -1423,7 +1517,7 @@ impl LandedView {
             spans.push(Span::raw(cell(&text, c.title, ell)));
         }
         if c.release > 0 {
-            let (release, _) = release_label(&r.release, RELEASE_W, t);
+            let (release, _) = release_label(&r.release, c.release - 1, t);
             spans.push(Span::styled(cell(&release, c.release, ell), t.muted));
         }
         if c.oid > 0 {
@@ -1902,6 +1996,7 @@ impl Component for LandedView {
                     .take()
                     .or_else(|| self.chosen().map(|r| (r.repo.clone(), r.oid.clone())));
                 self.feed = Some((**feed).clone());
+                self.widest = Widest::of(feed);
                 self.error = None;
                 self.build(keep);
             }
@@ -2037,15 +2132,8 @@ impl Component for LandedView {
             frame.render_widget(Line::from(line), body);
             return;
         }
-        let repo_w = feed
-            .rows
-            .iter()
-            .map(|r| r.repo.chars().count())
-            .max()
-            .unwrap_or(0)
-            .min(28);
         let t = ctx.theme;
-        let c = Self::columns(cols, repo_w);
+        let c = Self::columns(cols, self.widest, width(t.icons.pre));
         // The column heads above the rows (NEX-262).
         let [head, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
@@ -2125,5 +2213,32 @@ impl Component for LandedView {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// NEX-283: from `ROOMY` the title gives its cells over `TITLE_CAP`
+    /// to the columns, in order, up to their widest value; the rest is a
+    /// margin. Below `ROOMY` nothing moves.
+    #[test]
+    fn a_title_shares_only_its_cells_over_the_cap() {
+        let (mut title, mut a, mut b) = (TITLE_CAP + 10, 5, 5);
+        share_title(ROOMY, &mut title, &mut [(&mut a, 8), (&mut b, 100)]);
+        assert_eq!((title, a, b), (TITLE_CAP, 8, 12));
+
+        let (mut title, mut a) = (TITLE_CAP + 10, 5);
+        share_title(ROOMY, &mut title, &mut [(&mut a, 6)]);
+        assert_eq!((title, a), (TITLE_CAP, 6), "the rest is a margin");
+
+        let (mut title, mut a) = (TITLE_CAP - 1, 5);
+        share_title(ROOMY, &mut title, &mut [(&mut a, 8)]);
+        assert_eq!((title, a), (TITLE_CAP - 1, 5), "nothing to spare");
+
+        let (mut title, mut a) = (TITLE_CAP + 10, 5);
+        share_title(ROOMY - 1, &mut title, &mut [(&mut a, 8)]);
+        assert_eq!((title, a), (TITLE_CAP + 10, 5), "below the threshold");
     }
 }

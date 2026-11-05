@@ -18,6 +18,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::landed::{TITLE_CAP, row_cells, title_before_note};
 use super::status::{Fresh, NOT_KNOWN, count as plural};
 use super::text::{clean, fit, fit_middle, width, wrap_indented};
 use super::{Component, Ctx, Fact};
@@ -110,6 +111,10 @@ const CHECKS: usize = 8;
 
 /// The author's cells in a PR row.
 const AUTHOR_CELLS: usize = 16;
+/// A PR row's cells from `ROOMY` on (NEX-283): the lead and a number of
+/// 6 digits, the title, its note (24 cells hold `· 100 of 412 files
+/// read`), the author and the age.
+const ROW_MOST: usize = 4 + 7 + 2 + TITLE_CAP + 24 + 2 + AUTHOR_CELLS + 2 + AGO_W + 1;
 
 /// Shared files shown under a group; the rest are counted.
 const PATHS_SHOWN: usize = 3;
@@ -298,15 +303,16 @@ impl OverlapView {
         // Lead, mark, number and gaps, author (16 cells) and age (the
         // widest age, so the author column stays; NEX-288).
         let fixed = 2 + 1 + 1 + number.len() + 2 + 2 + AUTHOR_CELLS + 2 + AGO_W + 1;
-        let title_w = cols.saturating_sub(fixed + width(&note));
+        let title_w = row_cells(cols, ROW_MOST).saturating_sub(fixed + width(&note));
         Line::from(vec![
             Span::raw("  "),
             Span::styled(mark, style),
             Span::raw(" "),
             Span::styled(number, t.body),
             Span::raw("  "),
-            Span::raw(fit(
+            Span::raw(title_before_note(
                 &format!("{draft}{}", clean(&pr.title)),
+                cols,
                 title_w,
                 t.icons.ellipsis,
             )),
