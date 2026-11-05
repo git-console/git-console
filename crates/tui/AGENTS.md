@@ -6,6 +6,8 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- The main red badge says `was red` in each stale form. If none fits,
+  it hides whole; never show stale facts as `main red`.
 - Styles come from roles in `Theme` (`docs/specs/design.md`, ADR 0030):
   `body` for values and row titles, `title` (bold) only for a view's own
   title (NEX-286; `title` was body text before), `muted` for labels and
@@ -431,6 +433,28 @@ actionable.
   finds its whole label in the row's cells (`terminal::link`), so a cut
   ref has no link. The title gives way instead.
 
+- The main red badge (NEX-292) is `status::RedBadge` in `App::red_badge`.
+  `Update::RedMains` builds it when the facts change; a frame only picks
+  a form. It takes the top line's last room (`App::render_header`):
+  what it names must fit beside the freshness's fixed room, so
+  `updating` cannot change it, and `✗ main red` takes what is free now.
+  At 120 columns under 35 rows the account and a long breadcrumb leave
+  no room beside `STATUS_USUAL`: a badge limited to that room vanished
+  from the job log. It is `alert` (stale: `warn` with `alert`'s bold)
+  but drawn apart from `top.status`: never push it into that line, or
+  every view with a red main reads as a failed sync and takes
+  `STATUS_WIDE`. `warn` is plain without colour: a new stale style
+  keeps the bold, or the state reads only in its words.
+  The session sends only changes (`ci::red_mains_news`): a test that
+  expects `RedMains` needs a change in the cache, and the App drops the
+  badge at an account switch, so `Session::red_mains` is cleared there
+  too. `RedBadge::stale` reads the sync times the App holds, so a new
+  time alone goes out once the held one is `FOCUSED` old: with no
+  refresh, every healthy badge would turn stale 60 s after its last
+  change. A quiet repo's fixture answers `RunsPage::NotModified`: an
+  empty page after stored runs is an old copy, and the sync then does
+  not count. A claim more than 15 minutes ahead is not trusted
+  (`CLOCK_STEP_MS`), so a test's held world sync claims less.
 - The diff's files pane has the keys while `DiffView::pane` is `Some`
   (NEX-298). `keymap` then returns `PANE_KEYS`, so `available` and
   `run` read another table's indexes: check `self.pane` before a

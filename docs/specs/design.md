@@ -34,7 +34,7 @@ contract where the two differ; the table says where.
 | `diff-v3.html` | Diff v3: current hunk, search, Viewed writes, resume, the files pane's focus, since my review, moved code, seen time (D1 to D8; real frames) | NEX-295 to NEX-301 | chosen 2026-11-03 (each recommended option, doc 41 §6); building; the pane's focus (D5) built, with `tab/esc` as a mode key first in the hints, not `tab` last and `esc back` |
 | `round3.html` | 1 Built-in themes, dark and light | NEX-256 | built: the palettes, `[ui] theme`, `[ui] transparent` and the `:theme` picker. The founder chose from `themes.html` (real frames in each palette; switches for theme, variant, background, contrast and the picker's place) |
 | `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | built: lanes, column heads, CI and review glyphs, who, waits, the gates (workflows wait, approved by bots only, dismissed reviews, re-review asked, commits and force pushes since your review), duplicates (`≃`, not `≈`: East Asian Ambiguous; Enter lists the PRs, as `o` already opens the browser), "since you looked" (`i`) |
-| `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write and the wait label; the badge pulse, count marks and the OS motion setting are NEX-268 |
+| `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write, the wait label and the static main red badge (NEX-292); the badge pulse, count marks and the OS motion setting are NEX-268 |
 | `round3.html` | 4 Calm data views | NEX-262 (landed per hour: built), NEX-263 (the others) | built: people and bots apart under the PR view's Review line, the activity heatmap, CI bars against a 30-day median, the PR life line |
 | `themes.html` | Themes and the `:theme` picker | NEX-256 | built: palettes and picker A (docked); its variant and background rows name the config keys instead of `tab` and `b` keys |
 | `landed.html` | Landed at 120x35 | NEX-262, NEX-255 | built: strip, hourly bar, red line, tabs, rows, `n`/`N`, change marks |
@@ -237,6 +237,74 @@ light variant under one name: `primer` (GitHub dark dimmed and light),
   keeps its number (`#4812 checks › #4812` after `p` in the checks). A
   thread has no step: it opens inline in the diff, so the founder's
   example `diff › thread` does not occur.
+- The main red badge (NEX-292, founder 2026-11-03) is on the top line
+  of every view, beside the freshness. It says that a default branch of
+  my world is red now, with the repo and how long. More than one: how
+  many, with no repo and no time.
+  ```
+  ngt · next                     ✗ main red · org/api-gateway 2h · synced 3m ago
+  ngt · next                               ✗ main red · 3 repos · synced 3m ago
+  ngt · #4812 checks › log Tests                  ✗ main red · synced 3m ago
+  ```
+  My world is every repo with a PR in my sections or in `:next`'s
+  searches, and those in `[changes] repos` (`config.md`).
+  The facts are the `:ci` board's: `ci::branches` over the same stored
+  rows, for the same repos. A branch is red when its newest settled
+  commit failed CI. A commit whose CI runs, that has no run, or whose CI
+  is not known settles nothing: ngt looks at the commit before it. So an
+  older red stays until a newer commit passes, and a branch with no
+  settled commit in reach shows no badge.
+  How long comes from when the first red commit landed, of the workflow
+  red the longest. With no stored start for a red workflow, it may be
+  the oldest, so the badge shows no time. So too when no green run is
+  stored. The session reads after each world sync and at each account's
+  start, from the cache only, and tells the app when the facts changed.
+  A green branch takes the badge away at that read; a failed read or
+  sync changes nothing. Another account's badge goes at once.
+  Each red repo's last good landed sync comes with the facts. The badge
+  is stale by the `:ci` board's rule: its stalest red repo synced more
+  than 60 s ago, or a red repo never had a good sync. A running read
+  does not change that. At start the badge comes from the cache and keeps the age of its
+  last successful sync. The session sends a newer sync
+  time alone once the time the app holds is 30 s old, not at each sync,
+  and only while a branch is red. The first known sync time goes out
+  at once.
+  A stale badge (founder, 2026-11-05) says `main was red`, in `warn`
+  with the same glyph. Its time is when ngt last saw the branch red,
+  the age of that sync, not how long it is red. With no good sync it
+  shows no time. A count shows none either.
+  ```
+  ngt · next                 ✗ main was red · org/api 14h ago · synced 3m ago
+  ngt · next                       ✗ main was red · 3 repos · synced 3m ago
+  ngt · #4812 checks › log Tests        ✗ main was red · synced 3m ago
+  ```
+  It turns stale as time passes, with no new read: the frame compares
+  the sync time with the limit. A newer sync takes it back.
+  Every form of a stale badge says `was red`. If none fits, the badge
+  hides whole: it never shows stale facts as `main red`.
+  The tone is `alert`, the role of landed's red line; stale, `warn`.
+  Without colour both are bold, and the glyph and words say what; ascii
+  says `x main red` and `x main was red`.
+  The app draws it apart from the view's `status` line, so it never
+  reads as a failed sync: only that line sets the wide room.
+  Room on the top line, first served first:
+  1. `ngt`, and the account where it shows.
+  2. The freshness: its room is fixed, and the badge never takes from
+     it. A failed sync keeps its words and its wide room.
+  3. A message, then the breadcrumb, by their own rules. The badge
+     never shortens them. A long message hides it until the next key.
+  4. The badge: what is left. It shows whole, or as `✗ main red`, or
+     not at all. A name or a number is never cut. Each form is measured
+     as it shows: stale words are 4 cells longer, and `ago` 4 more, so
+     a stale badge drops to its short form sooner.
+
+  The whole form must fit beside the freshness's room, not only its
+  words: `updating` moves the badge, and it still says the same. The
+  short form takes what is free now, so a long breadcrumb hides it less
+  often. It can still go for the length of a read: with a breadcrumb of
+  51 cells or more at 120 columns, `updating · data from 1m ago` leaves
+  9 cells, and it needs 10. The badge has no key: `:ci` lists the
+  branches.
 - The context block (NEX-291, founder 2026-11-03: "fill it per view",
   as landed does): the account, then up to three facts of the view on
   top, a muted label of at most 8 cells and a value of at most 20

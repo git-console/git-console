@@ -247,6 +247,9 @@ Controls:
   with the same hidden-character marks as the PR view)
   (`crates/tui/src/components/preview.rs`). It adds no write and no
   host read.
+- The top line's main red badge (NEX-292) shows a repo's full name
+  from the cache on every view, through `text::clean`. It adds no write
+  and no host read.
 - `:xray path` (NEX-234) adds host text: merged PRs' titles, authors,
   file paths and reviewers' logins, a repo's default branch name, and
   its CODEOWNERS file (patterns and owners, stored whole in the cache).

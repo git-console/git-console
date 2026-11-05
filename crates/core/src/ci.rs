@@ -172,6 +172,46 @@ impl RedSince {
     }
 }
 
+/// A default branch red now, as the top line's badge says it (NEX-292):
+/// a row of `CiBoard::red`, in its order, without what the badge does
+/// not show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RedMain {
+    pub repo: String,
+    /// When its first red commit landed. `None`: the stored runs do not
+    /// say how long, as when no green run is stored.
+    pub since_ms: Option<i64>,
+    /// This repo's last successful landed sync. `None`: it never had one.
+    pub synced_at_ms: Option<i64>,
+}
+
+impl RedMain {
+    pub fn of(b: &BranchRow, synced_at_ms: Option<i64>) -> Self {
+        let since_ms = match b.red_since {
+            RedSince::Commit { at_ms, .. } => at_ms,
+            RedSince::NoGreenSince(_) | RedSince::Unknown => None,
+        };
+        Self {
+            repo: b.tip.repo.clone(),
+            since_ms,
+            synced_at_ms,
+        }
+    }
+}
+
+/// Whether the front-end needs `now` after it got `sent`. What it says
+/// changed: always. Only the sync times moved: not at every sync, but
+/// once a time it holds is `every_ms` old. It judges staleness from those
+/// times, so a healthy sync must reach it before they pass the limit.
+pub fn red_mains_news(sent: &[RedMain], now: &[RedMain], now_ms: i64, every_ms: i64) -> bool {
+    let same = |a: &RedMain, b: &RedMain| a.repo == b.repo && a.since_ms == b.since_ms;
+    let said = sent.len() == now.len() && sent.iter().zip(now).all(|(a, b)| same(a, b));
+    let aged = sent
+        .iter()
+        .any(|r| r.synced_at_ms.is_none_or(|at| now_ms - at >= every_ms));
+    !said || (aged && sent != now)
+}
+
 /// One of my PRs in a merge queue.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QueueRow {
@@ -255,12 +295,13 @@ pub fn branch(rows: &[crate::landed::LandedRow], now_ms: i64) -> Option<BranchRo
     let red_since = if tip.red.iter().any(|w| w.last_green.is_none()) {
         RedSince::NoGreenSince(tip.red.iter().filter_map(|w| w.runs_from_ms).min())
     } else {
-        // The workflow red the longest decides.
+        // The workflow red the longest decides. One with no stored start
+        // may be the oldest: then how long is not known (NEX-292).
         tip.red
             .iter()
             .map(|w| {
                 (
-                    w.first_red_at_ms.unwrap_or(i64::MAX),
+                    w.first_red_at_ms.unwrap_or(i64::MIN),
                     w.red_since.clone().unwrap_or_else(|| tip.oid.clone()),
                     w.first_red_at_ms,
                 )
@@ -539,8 +580,23 @@ mod board_tests {
             landed("o/old", '2', NOW - 101 * DAY_MS, Ci::Unknown),
         ];
         let off_chain = vec![landed("o/zed", '3', NOW, Ci::Fail)];
+        // One workflow's start is stored and one's is not: the other may
+        // be the older, so a known time must not say how long.
+        let mut mixed = landed("o/mix", '4', NOW - HOUR, Ci::Fail);
+        mixed.red = vec![
+            red("Lint", Some('4'), true, Some(NOW - HOUR)),
+            red("Tests", Some('5'), true, None),
+        ];
         let (reds, retries, not_known) = branches(
-            vec![app, vec![lost], vec![retried], green, unknown, off_chain],
+            vec![
+                app,
+                vec![lost],
+                vec![retried],
+                green,
+                unknown,
+                off_chain,
+                vec![mixed],
+            ],
             NOW,
         );
         let got: Vec<(&str, usize, &RedSince)> = reds
@@ -559,6 +615,14 @@ mod board_tests {
                         at_ms: Some(NOW - 3 * HOUR)
                     }
                 ),
+                (
+                    "o/mix",
+                    0,
+                    &RedSince::Commit {
+                        oid: "5".repeat(40),
+                        at_ms: None
+                    }
+                ),
                 ("o/zed", 0, &RedSince::Unknown),
             ]
         );
@@ -570,5 +634,70 @@ mod board_tests {
             ["o/web"]
         );
         assert_eq!(not_known, 1, "o/old has no settled CI");
+        // NEX-292: the top line says how long only from a stored time of
+        // the first red commit: no green run stored is no "how long".
+        let badge: Vec<RedMain> = reds.iter().map(|b| RedMain::of(b, Some(NOW))).collect();
+        let shown: Vec<(&str, Option<i64>)> = badge
+            .iter()
+            .map(|r| (r.repo.as_str(), r.since_ms))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("o/lib", None),
+                ("o/app", Some(NOW - 3 * HOUR)),
+                ("o/mix", None),
+                ("o/zed", None),
+            ]
+        );
+    }
+
+    /// A partial first sync can store red facts without a successful sync time.
+    #[test]
+    fn a_red_branchs_first_successful_sync_reaches_the_badge() {
+        let unknown = RedMain {
+            repo: "o/a".into(),
+            since_ms: None,
+            synced_at_ms: None,
+        };
+        let known = RedMain {
+            synced_at_ms: Some(NOW),
+            ..unknown.clone()
+        };
+        assert!(!red_mains_news(
+            std::slice::from_ref(&unknown),
+            std::slice::from_ref(&unknown),
+            NOW,
+            30_000
+        ));
+        assert!(red_mains_news(&[unknown], &[known], NOW, 30_000));
+    }
+
+    /// NEX-292: what the badge says goes out at once. A newer sync time
+    /// alone goes out only once the held time is old, so a sync every
+    /// 15 s is no update every 15 s, and the held time never reaches the
+    /// stale limit. A repo that fails has no newer time: nothing goes out.
+    #[test]
+    fn red_mains_go_out_when_they_change_or_their_time_gets_old() {
+        const EVERY: i64 = 30_000;
+        let main = |repo: &str, since, synced| RedMain {
+            repo: repo.into(),
+            since_ms: since,
+            synced_at_ms: synced,
+        };
+        let sent = [main("o/a", Some(1), Some(NOW))];
+        let news = |now: &[RedMain], at| red_mains_news(&sent, now, at, EVERY);
+        assert!(!news(&sent, NOW + 90_000), "a failing repo: no newer time");
+        let later = [main("o/a", Some(1), Some(NOW + 15_000))];
+        assert!(!news(&later, NOW + 15_000), "the time is not old yet");
+        assert!(news(&later, NOW + EVERY), "the held time is old");
+        assert!(news(&[], NOW), "green again");
+        assert!(
+            news(&[main("o/b", Some(1), Some(NOW))], NOW),
+            "another repo"
+        );
+        assert!(news(&[main("o/a", None, Some(NOW))], NOW), "another time");
+        assert!(news(&[sent[0].clone(), sent[0].clone()], NOW), "one more");
+        assert!(!red_mains_news(&[], &[], NOW, EVERY), "still none");
     }
 }

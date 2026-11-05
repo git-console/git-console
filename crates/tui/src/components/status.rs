@@ -10,8 +10,8 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 use super::Ctx;
-use super::text::{clean, fit};
-use crate::format::{ago, duration};
+use super::text::{clean, fit, width};
+use crate::format::{age, ago, duration};
 
 /// The words for a failed read in the freshness line: one list, so every
 /// view says the same (NEX-231). The view says why.
@@ -147,6 +147,106 @@ impl Message {
             style,
         )
     }
+}
+
+/// The top line's badge (NEX-292): the default branches of my world that
+/// are red now, in every view. Built when the session says they changed;
+/// a frame only picks a form. It is no freshness: the app draws it apart
+/// from the view's `status` line, whose `alert` spans mean a failed read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RedBadge {
+    /// `org/api-gateway`, or `3 repos` for more than one.
+    what: String,
+    /// When the one red branch turned red, if the stored runs say so.
+    since_ms: Option<i64>,
+    /// The stalest sync of the red repos. `None`: one never had a good
+    /// sync, so nothing says the red is current.
+    synced_at_ms: Option<i64>,
+    /// More than one red branch: `what` is their count.
+    counted: bool,
+}
+
+impl RedBadge {
+    /// `None`: no branch is red, or none is known to be.
+    pub fn of(red: &[ngt_core::ci::RedMain]) -> Option<Self> {
+        let synced = red.iter().map(|r| r.synced_at_ms);
+        let synced_at_ms = synced.reduce(|a, b| a.zip(b).map(|(a, b)| a.min(b)))?;
+        match red {
+            [] => None,
+            [one] => Some(Self {
+                what: clean(&one.repo),
+                since_ms: one.since_ms,
+                synced_at_ms,
+                counted: false,
+            }),
+            many => Some(Self {
+                what: count(many.len() as u64, "repo", "repos"),
+                since_ms: None,
+                synced_at_ms,
+                counted: true,
+            }),
+        }
+    }
+
+    /// The data is past due, by `Fresh::stale` and the `:ci` board's
+    /// limit. A running read does not count: a repo that fails every sync
+    /// would drop the state during each read.
+    pub fn stale(&self, now_ms: i64) -> bool {
+        self.synced_at_ms.is_none_or(|at| {
+            Fresh {
+                at_ms: Some(at),
+                reading: false,
+                connecting: false,
+                failed: None,
+                stale_after_ms: super::pr_list::STALE_AFTER_MS,
+                ended_ms: None,
+                no_age: None,
+                no_age_short: None,
+            }
+            .stale(now_ms)
+        })
+    }
+
+    /// The longest form that fits, whole: with what is red in `whole`
+    /// cells, else the bare words in `short` cells. `None`: not even that
+    /// fits. Never a cut name or number. Each form is measured as it
+    /// shows, so stale words take their own room. Stale data is `warn`,
+    /// and keeps `alert`'s bold, which alone marks it without colour.
+    pub fn span(&self, ctx: &Ctx<'_>, whole: usize, short: usize) -> Option<Span<'static>> {
+        let t = ctx.theme;
+        let stale = self.stale(ctx.now_ms);
+        let words = if stale { stale_words() } else { "main red" };
+        let bare = format!("{} {words}", t.icons.bad);
+        let mut named = format!("{bare} · {}", self.what);
+        if let Some(time) = self.time(ctx.now_ms, stale) {
+            named = format!("{named} {time}");
+        }
+        let style = if stale {
+            t.warn.add_modifier(t.alert.add_modifier)
+        } else {
+            t.alert
+        };
+        [(named, whole), (bare, short)]
+            .into_iter()
+            .find(|(form, room)| width(form) <= *room)
+            .map(|(form, _)| Span::styled(form, style))
+    }
+
+    /// The time after the repo. Current: how long it is red, `2h`. Stale:
+    /// when ngt last saw it red, `14h ago`. A count names no repo, so it
+    /// has no time.
+    fn time(&self, now_ms: i64, stale: bool) -> Option<String> {
+        match (self.counted, stale) {
+            (true, _) => None,
+            (false, true) => self.synced_at_ms.map(|at| ago(now_ms, at)),
+            (false, false) => self.since_ms.map(|at| age(now_ms, at)),
+        }
+    }
+}
+
+/// What a badge of stale data says (NEX-292, founder 2026-11-05).
+fn stale_words() -> &'static str {
+    "main was red"
 }
 
 /// How fresh a view's data is: the same words in every view.

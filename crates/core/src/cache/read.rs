@@ -474,14 +474,22 @@ pub(super) fn section(
     Ok(view)
 }
 
-/// Each synced repo of `world`: its newest landings in reach, for
-/// `ci::branches`; whether a repo never synced; the stalest sync.
-fn branch_rows(
-    tx: &Connection,
-    world: &[u64],
-    now_ms: i64,
-) -> Result<(Vec<Vec<crate::landed::LandedRow>>, bool, Option<i64>)> {
+/// The synced repos of a world, for `ci::branches`.
+struct BranchRows {
+    /// Each repo's newest landings in reach.
+    repos: Vec<Vec<crate::landed::LandedRow>>,
+    /// Each repo's last successful sync, in the same order.
+    synced: Vec<Option<i64>>,
+    /// Whether a repo never synced.
+    never: bool,
+    /// The stalest sync.
+    oldest: Option<i64>,
+}
+
+/// Each synced repo of `world`.
+fn branch_rows(tx: &Connection, world: &[u64], now_ms: i64) -> Result<BranchRows> {
     let from = now_ms - crate::landed::REACH.as_millis() as i64;
+    let mut in_sync = Vec::new();
     let mut synced = Vec::new();
     let mut never = false;
     let mut oldest: Option<i64> = None;
@@ -497,19 +505,21 @@ fn branch_rows(
                 .map_err(|e| Error::cache("read landed state", e))?;
             match state {
                 Some(Some(at)) => {
-                    synced.push(repo);
+                    in_sync.push(repo);
+                    synced.push(Some(at));
                     oldest = Some(oldest.map_or(at, |o| o.min(at)));
                 }
                 Some(None) => {
-                    synced.push(repo);
+                    in_sync.push(repo);
+                    synced.push(None);
                     never = true;
                 }
                 None => never = true,
             }
         }
     }
-    let mut repos = Vec::with_capacity(synced.len());
-    for repo in &synced {
+    let mut repos = Vec::with_capacity(in_sync.len());
+    for repo in &in_sync {
         repos.push(landed_rows(
             tx,
             "WHERE c.repo_db_id = ?1 AND e.occurred_at_ms >= ?2",
@@ -517,7 +527,12 @@ fn branch_rows(
             params![repo, from, crate::ci::BRANCH_ROWS as i64],
         )?);
     }
-    Ok((repos, never, oldest))
+    Ok(BranchRows {
+        repos,
+        synced,
+        never,
+        oldest,
+    })
 }
 
 /// The `:ci` board (NEX-31, NEX-162): my open PRs from `:next`'s author
@@ -544,7 +559,12 @@ pub(super) fn ci_board(
         }
     }
     let (mine, mine_unknown, queue) = crate::ci::mine(prs, &details, now_ms);
-    let (repos, never, oldest) = branch_rows(&tx, world, now_ms)?;
+    let BranchRows {
+        repos,
+        never,
+        oldest,
+        ..
+    } = branch_rows(&tx, world, now_ms)?;
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     let branches = repos.len();
     let (red, retried, branches_unknown) = crate::ci::branches(repos, now_ms);
@@ -560,6 +580,34 @@ pub(super) fn ci_board(
         landed_synced_at_ms: if never { None } else { oldest },
         queue,
     })
+}
+
+/// The default branches of `world` red now (NEX-292), red the longest
+/// first: `ci_board`'s `red`, from the same rows by the same rule, without
+/// the board's other parts, each with its own repo's last sync.
+pub(super) fn red_mains(
+    conn: &Connection,
+    world: &[u64],
+    now_ms: i64,
+) -> Result<Vec<crate::ci::RedMain>> {
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let BranchRows { repos, synced, .. } = branch_rows(&tx, world, now_ms)?;
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    let synced_at: std::collections::HashMap<String, Option<i64>> = repos
+        .iter()
+        .zip(synced)
+        .filter_map(|(rows, at)| Some((rows.first()?.repo.clone(), at)))
+        .collect();
+    let (red, _, _) = crate::ci::branches(repos, now_ms);
+    Ok(red
+        .iter()
+        .map(|b| {
+            let at = synced_at.get(&b.tip.repo).copied().flatten();
+            crate::ci::RedMain::of(b, at)
+        })
+        .collect())
 }
 
 /// What the sync schedule needs from `sync_state`, shared by processes.
@@ -4544,7 +4592,7 @@ fn window_facts(
         })
         .collect::<Result<_>>()?
     };
-    let (branch_repos, _, _) = branch_rows(tx, &in_scope, now_ms)?;
+    let branch_repos = branch_rows(tx, &in_scope, now_ms)?.repos;
     let branches = branch_repos.len() as u64;
     let (red, _, unknown) = crate::ci::branches(branch_repos, now_ms);
     let main = crate::landed::MainState {

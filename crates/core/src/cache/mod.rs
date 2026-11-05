@@ -1178,6 +1178,12 @@ impl Cache {
             .await
     }
 
+    /// `world`'s default branches red now. See [`read::red_mains`].
+    pub async fn red_mains(&self, world: Vec<u64>, now_ms: i64) -> Result<Vec<crate::ci::RedMain>> {
+        self.read(move |conn| read::red_mains(conn, &world, now_ms))
+            .await
+    }
+
     /// Local search over every cached PR (NEX-32), as of the wall clock.
     /// See [`read::search`].
     pub async fn search(&self, input: String, limit: usize) -> Result<crate::search::Found> {

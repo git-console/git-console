@@ -7877,6 +7877,341 @@ mod landed {
         }
     }
 
+    const HOUR_AGO: Duration = Duration::from_secs(3_600);
+
+    /// What the top line got so far (NEX-292).
+    fn red_said(s: &Run) -> Vec<Vec<crate::ci::RedMain>> {
+        s.seen
+            .iter()
+            .filter_map(|u| match u {
+                Update::RedMains(red) => Some(red.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// NEX-292: a world sync that stores a red main tells the top line
+    /// which repo and since when. A sync that changes nothing says
+    /// nothing, also when it fails: the red branch stays. A green run on
+    /// the tip takes it away.
+    #[tokio::test(start_paused = true)]
+    async fn the_top_line_hears_when_main_turns_red_and_green() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("red-mains").await;
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        first_sync(&state);
+        // Workflow 2 was green before `c`: it turned red there.
+        if let Some(Ok(RunsPage::Page { runs, .. })) = state.runs.lock().unwrap().front_mut() {
+            runs.push(run(15, 2, 'b', "success", 110 * MIN));
+        }
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut s = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        s.sync_done().await;
+        assert!(red_said(&s).is_empty(), "nothing is red before the sync");
+
+        let first = landed_after_sync(&mut s).await;
+        let tip = &first.rows[0];
+        assert_eq!(tip.ci, crate::landed::Ci::Fail, "{tip:?}");
+        assert_eq!(
+            red_said(&s),
+            [[crate::ci::RedMain {
+                repo: tip.repo.clone(),
+                since_ms: Some(tip.landed_at_ms),
+                synced_at_ms: first.synced_at_ms,
+            }]]
+        );
+
+        // No new events, and the runs read fails (no answer).
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        let failed = landed_after_sync(&mut s).await;
+        assert_eq!(failed.failing, 1, "the failed read shows");
+        assert_eq!(red_said(&s).len(), 1, "a failed read changes nothing");
+
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        state.runs.lock().unwrap().extend([
+            Ok(RunsPage::Page {
+                runs: vec![run(14, 2, 'c', "success", 40 * MIN)],
+                last: true,
+                etag: Some("R".into()),
+            }),
+            Ok(RunsPage::Page {
+                runs: vec![],
+                last: true,
+                etag: Some("S".into()),
+            }),
+        ]);
+        let green = landed_after_sync(&mut s).await;
+        assert_eq!(green.rows[0].ci, crate::landed::Ci::Pass);
+        let said = red_said(&s);
+        assert_eq!(said.len(), 2, "{said:?}");
+        assert!(said[1].is_empty(), "{said:?}");
+    }
+
+    /// NEX-292: CI that runs, or a commit with no run, says nothing about
+    /// the branch: the top line hears nothing.
+    #[tokio::test(start_paused = true)]
+    async fn unknown_ci_never_reaches_the_top_line() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("red-mains-unknown").await;
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        first_sync(&state);
+        let mut running = run(11, 1, 'c', "success", 50 * MIN);
+        running.status = "in_progress".into();
+        running.conclusion = None;
+        state.runs.lock().unwrap().clear();
+        state.runs.lock().unwrap().extend([
+            Ok(RunsPage::Page {
+                runs: vec![running],
+                last: true,
+                etag: Some("P".into()),
+            }),
+            Ok(RunsPage::Page {
+                runs: vec![],
+                last: true,
+                etag: Some("Q".into()),
+            }),
+        ]);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut s = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        s.sync_done().await;
+        let feed = landed_after_sync(&mut s).await;
+        assert!(
+            feed.rows
+                .iter()
+                .all(|r| !matches!(r.ci, crate::landed::Ci::Pass | crate::landed::Ci::Fail)),
+            "{:?}",
+            feed.rows
+        );
+        assert!(feed.total > 0);
+        assert!(red_said(&s).is_empty());
+    }
+
+    /// NEX-292: while main stays red and syncs are healthy, the top line
+    /// gets a newer sync time, so it never reads as stale; but not at each
+    /// sync (15 s): at most once in 30 s.
+    #[tokio::test(start_paused = true)]
+    async fn healthy_syncs_keep_the_top_lines_time_new_without_an_update_each() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("red-mains-times").await;
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        first_sync(&state);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut s = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        s.sync_done().await;
+        landed_after_sync(&mut s).await;
+        const SYNCS: usize = 8;
+        for _ in 0..SYNCS {
+            state
+                .activity
+                .lock()
+                .unwrap()
+                .push_back(Ok(ActivityPage::NotModified));
+            state
+                .runs
+                .lock()
+                .unwrap()
+                .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+            s.send(Command::Active).await;
+            s.world_synced().await;
+        }
+        s.drain();
+        let said = red_said(&s);
+        assert!(
+            said.len() >= 3 && said.len() <= 1 + SYNCS / 2,
+            "{} updates in {SYNCS} syncs",
+            said.len()
+        );
+        let times: Vec<Option<i64>> = said.iter().map(|r| r[0].synced_at_ms).collect();
+        assert!(times.windows(2).all(|t| t[0] < t[1]), "{times:?}");
+    }
+
+    /// A red tip of `repo` in `cache`, as a world sync stores it.
+    async fn store_red(cache: &Cache, repo: u64) {
+        let at = clock() - ms_of(HOUR_AGO);
+        let key = format!("activity:{repo}");
+        let mut event = ev(repo, "push", "refs/heads/main", 'a', 'b', HOUR_AGO);
+        event.repo_db_id = repo;
+        cache
+            .record_repo_events(
+                crate::events::RepoEvents {
+                    repo_db_id: repo,
+                    events: vec![event],
+                    etag: None,
+                    complete_since_ms: Some(0),
+                    not_modified: false,
+                    older_cursor: None,
+                },
+                at,
+                at,
+            )
+            .await
+            .unwrap();
+        cache
+            .record_landed(
+                crate::landed::RepoLanded {
+                    repo_db_id: repo,
+                    branch: Some("main".into()),
+                    commits: vec![crate::landed::LandedCommit {
+                        oid: o('b'),
+                        event_key: key.clone(),
+                        position: 0,
+                        headline: "Land".into(),
+                        author_login: None,
+                        pr: PrLink::None,
+                        pr_facts: None,
+                        reverts: None,
+                    }],
+                    events: vec![(key, crate::landed::EventState::Done)],
+                    runs: vec![run(repo, 1, 'b', "failure", HOUR_AGO)],
+                    push: None,
+                    queue: None,
+                    runs_full: false,
+                    chain: None,
+                    releases: None,
+                    frontier: crate::landed::Frontier::Keep,
+                    chain_below: None,
+                },
+                at,
+                at,
+            )
+            .await
+            .unwrap();
+    }
+
+    /// A PR of repo `id`, numbered as the repo.
+    fn in_repo(id: u64) -> PrRecord {
+        let mut p = pr(id);
+        p.repo.db_id = id;
+        p.repo.node_id = format!("R_{id}");
+        p.repo.full_name = format!("org/repo{id}");
+        p
+    }
+
+    /// NEX-292: each red repo carries its own last sync, whatever the
+    /// order of the world and of the red rows.
+    #[tokio::test(start_paused = true)]
+    async fn each_red_repo_has_its_own_sync_time() {
+        fresh_clock();
+        let dir = Dir::new("red-mains-own-time");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![in_repo(7), in_repo(8)], MIN).await;
+        store_red(&cache, 7).await;
+        tokio::time::sleep(MIN).await;
+        store_red(&cache, 8).await;
+        let red = cache.red_mains(vec![7, 8], clock()).await.unwrap();
+        let time_of = |repo: &str| {
+            red.iter()
+                .find(|r| r.repo == repo)
+                .and_then(|r| r.synced_at_ms)
+                .expect("a stored time")
+        };
+        assert_eq!(red.len(), 2, "{red:?}");
+        assert_eq!(time_of("org/repo8") - time_of("org/repo7"), ms_of(MIN));
+    }
+
+    /// Alice's cache holds `alice`, Bob's `bob`, each with a red tip in
+    /// that repo. Returns what the top line got, in order.
+    async fn two_accounts(name: &str, alice: u64, bob: u64) -> Vec<Vec<crate::ci::RedMain>> {
+        let dir = Dir::new(name);
+        let a = Cache::open(&dir.0, &owner_of(1, "alice")).unwrap();
+        seed(&a, vec![in_repo(alice)], 10 * MIN).await;
+        store_red(&a, alice).await;
+        let b = Cache::open(&dir.0, &owner_of(2, "bob")).unwrap();
+        seed(&b, vec![in_repo(bob)], 10 * MIN).await;
+        store_red(&b, bob).await;
+        let state = Arc::new(State::default());
+        state
+            .answers
+            .lock()
+            .unwrap()
+            .push_back(found(vec![in_repo(bob)]));
+        let (connect, _) = connects(vec![ok(&state, &b, "bob@github.com")]);
+        let mut s = Run::start(Some((a, "alice@github.com".into())), connect);
+        s.sync_done().await;
+        let at = |want: &str| {
+            kinds(&s.seen)
+                .iter()
+                .position(|k| k.starts_with(want))
+                .unwrap_or(usize::MAX)
+        };
+        assert!(at("RedMains") < at("account bob"), "{:?}", kinds(&s.seen));
+        red_said(&s)
+    }
+
+    /// NEX-292: the badge shows from the cache before any sync, and each
+    /// account hears its own branches.
+    #[tokio::test(start_paused = true)]
+    async fn each_account_hears_its_own_red_branches_before_any_sync() {
+        local(async {
+            fresh_clock();
+            let said = two_accounts("red-mains-switch", 7, 8).await;
+            let repos: Vec<Vec<&str>> = said
+                .iter()
+                .map(|red| red.iter().map(|r| r.repo.as_str()).collect())
+                .collect();
+            assert_eq!(repos, [["org/repo7"], ["org/repo8"]]);
+        })
+        .await;
+    }
+
+    /// NEX-292: the front-end drops the old account's branches, so the
+    /// same repo red in the next account is said again.
+    #[tokio::test(start_paused = true)]
+    async fn the_same_red_repo_in_the_next_account_is_said_again() {
+        local(async {
+            fresh_clock();
+            let said = two_accounts("red-mains-same", 7, 7).await;
+            assert_eq!(said.len(), 2, "{said:?}");
+            assert_eq!(said[0], said[1]);
+        })
+        .await;
+    }
+
+    /// NEX-292: a world sync another process ran reaches the top line:
+    /// this one holds no claim, so no sync of its own ends here.
+    #[tokio::test(start_paused = true)]
+    async fn a_world_sync_elsewhere_reaches_the_top_line() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("red-mains-elsewhere").await;
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        let far = clock() + 600_000;
+        assert!(cache.claim_events(clock(), far, false).await.unwrap());
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut s = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        s.sync_done().await;
+        store_red(&cache, 7).await;
+        s.send(Command::Active).await;
+        s.until(|u| matches!(u, Update::RedMains(_))).await;
+        assert!(clock() < far, "it waited for a world sync of its own");
+    }
+
+    /// NEX-292: what a resync stores reaches the top line when it ends,
+    /// not at the held world sync's next tick.
+    #[tokio::test(start_paused = true)]
+    async fn a_resync_reaches_the_top_line() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("red-mains-resync").await;
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        let held = clock() + 600_000;
+        assert!(cache.claim_events(clock(), held, false).await.unwrap());
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut s = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        s.sync_done().await;
+        first_sync(&state);
+        let asked = clock();
+        s.send(Command::Resync(None)).await;
+        s.until(|u| matches!(u, Update::RedMains(_))).await;
+        assert!(clock() - asked < 1_000, "it waited for a later tick");
+    }
+
     /// NEX-92: a resync reads a repo's events and landings again and swaps
     /// them in: the same history comes back, under a new cache ID, so
     /// agent cursors answer `cursor_gone` once. A resync that fails part

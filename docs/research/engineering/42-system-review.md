@@ -24,6 +24,19 @@ A later CI measurement failure is recorded in
 failed benchmark output for diagnosis.
 The measurements and findings below describe the original review state.
 
+## Tracked follow-ups
+
+The founder requested GitHub issues for the remaining work on 2026-11-05:
+
+- [#410: restore reliable instruction measurements](https://github.com/torbenlabs97/next-gen-tui/issues/410).
+- [#411: establish a realistic thread-retention trigger](https://github.com/torbenlabs97/next-gen-tui/issues/411).
+- [#412: measure selection through correct preview arrival](https://github.com/torbenlabs97/next-gen-tui/issues/412).
+- [#413: run the combined recovery soak](https://github.com/torbenlabs97/next-gen-tui/issues/413).
+- [#414: run matched peer navigation benchmarks](https://github.com/torbenlabs97/next-gen-tui/issues/414).
+
+These issues separate confirmed failures from evidence gaps. Completed
+fixes remain recorded in the follow-up reports above.
+
 ## Assessment
 
 Keep the architecture. Rust, a local SQLite cache, background host work,

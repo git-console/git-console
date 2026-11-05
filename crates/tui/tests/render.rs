@@ -17875,7 +17875,7 @@ mod status_row {
 
     /// Every view with `y`, ready to copy. `true`: `y` opens the menu,
     /// and Enter copies its first row.
-    fn views() -> Vec<(&'static str, Harness, bool)> {
+    pub(super) fn views() -> Vec<(&'static str, Harness, bool)> {
         let mut search = search_view::shown(IconSet::Unicode);
         search.press(KeyCode::Esc);
         vec![
@@ -17908,7 +17908,7 @@ mod status_row {
 
     /// The freshness at the end of the top line: its last words, after a
     /// gap; empty when the view shows none.
-    fn fresh(row: &str) -> &str {
+    pub(super) fn fresh(row: &str) -> &str {
         let row = row.trim_end_matches(['"', ' ']);
         row.rsplit_once("   ").map_or("", |(_, f)| f.trim())
     }
@@ -23411,6 +23411,9 @@ mod shots {
             h
         };
         vec![
+            // NEX-292: a default branch of my world is red.
+            view("main red", &|| red_badge::one(list())),
+            view("main was red", &|| red_badge::stale_one(list())),
             // NEX-294: the PR view in two columns, at both ends of them.
             (
                 "pr, two columns",
@@ -25225,5 +25228,518 @@ mod go_to_keys {
         });
         assert!(top(&h).contains("#31 was not found"), "{}", top(&h));
         assert_eq!(h.app.view_name(), "path");
+    }
+}
+
+/// NEX-292: the top line says which default branches of my world are red,
+/// beside the freshness, in every view.
+mod red_badge {
+    use super::*;
+    use ngt_core::ci::RedMain;
+    use ratatui::style::Modifier;
+
+    const REPO: &str = "org/api-gateway";
+
+    fn red(mut h: Harness, red: Vec<RedMain>) -> Harness {
+        h.app.update(&Update::RedMains(red));
+        h
+    }
+
+    /// `org/api-gateway` is red, for 2 hours.
+    pub(super) fn one(h: Harness) -> Harness {
+        red(
+            h,
+            vec![RedMain {
+                repo: REPO.into(),
+                since_ms: Some(NOW - 2 * HOUR),
+                synced_at_ms: Some(NOW),
+            }],
+        )
+    }
+
+    /// The same, but its last good sync was 14 hours ago, and it turned
+    /// red 16 hours ago.
+    pub(super) fn stale_one(h: Harness) -> Harness {
+        red(
+            h,
+            vec![RedMain {
+                repo: REPO.into(),
+                since_ms: Some(NOW - 16 * HOUR),
+                synced_at_ms: Some(NOW - 14 * HOUR),
+            }],
+        )
+    }
+
+    /// `n` red repos, each for its own time.
+    fn many(h: Harness, n: i64) -> Harness {
+        let at = |i| RedMain {
+            repo: format!("org/repo-{i}"),
+            since_ms: Some(NOW - (i + 1) * HOUR),
+            synced_at_ms: Some(NOW),
+        };
+        red(h, (0..n).map(at).collect())
+    }
+
+    fn named(h: Harness, repo: &str) -> Harness {
+        let one = RedMain {
+            repo: repo.into(),
+            since_ms: None,
+            synced_at_ms: Some(NOW),
+        };
+        red(h, vec![one])
+    }
+
+    fn list() -> Harness {
+        Harness::new(IconSet::Unicode).with(normal())
+    }
+
+    fn top(h: &Harness, w: u16, rows: u16) -> String {
+        h.screen(w, rows)
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .trim_matches('"')
+            .trim_end()
+            .to_owned()
+    }
+
+    #[test]
+    fn at_each_width() {
+        let h = one(list());
+        insta::assert_snapshot!("red_badge_80x24", h.screen(80, 24));
+        insta::assert_snapshot!("red_badge_120x35", h.screen(120, 35));
+        insta::assert_snapshot!("red_badge_200x50", h.screen(200, 50));
+        let ascii = one(Harness::new(IconSet::Ascii).with(normal()));
+        insta::assert_snapshot!("red_badge_ascii_80x24", ascii.screen(80, 24));
+    }
+
+    /// The badge is in the role landed's red line has; the joint to the
+    /// freshness is not.
+    #[test]
+    fn painted() {
+        let h = one(Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal()));
+        insta::assert_snapshot!("red_badge_painted", diff_view::painted(&h, 80, 24));
+    }
+
+    /// Without colour, bold marks it as in landed; the words say what.
+    #[test]
+    fn without_colour_the_words_carry_it() {
+        let h = one(list());
+        let backend = h.drawn(80, 24);
+        let buf = backend.buffer();
+        let row: Vec<&str> = (0..80).map(|x| buf[(x, 0)].symbol()).collect();
+        let at = row.iter().position(|c| *c == "✗").expect("the badge") as u16;
+        assert!(buf[(at, 0)].modifier.contains(Modifier::BOLD));
+        assert!(top(&h, 80, 24).contains("✗ main red · org/api-gateway 2h · synced"));
+        let ascii = one(Harness::new(IconSet::Ascii).with(normal()));
+        assert!(top(&ascii, 80, 24).contains("x main red · org/api-gateway 2h · synced"));
+    }
+
+    /// Every view says it, at every width, beside its freshness. It
+    /// changes nothing else: the breadcrumb, the freshness and every row
+    /// stay as they were.
+    #[test]
+    fn every_view_says_it_and_nothing_moves() {
+        for w in [80, 120, 200] {
+            for (name, mut h, _) in status_row::views() {
+                h.dwelt(w, 24);
+                let before = h.screen(w, 24);
+                let h = one(h);
+                let after = h.screen(w, 24);
+                let (b, a): (Vec<&str>, Vec<&str>) =
+                    (before.lines().collect(), after.lines().collect());
+                assert_eq!(a[1..], b[1..], "{name} at {w}: a row moved");
+                assert!(a[0].contains("✗ main red"), "{name} at {w}\n{after}");
+                let crumb = b[0].split("   ").next().unwrap_or_default();
+                assert!(a[0].starts_with(crumb), "{name} at {w}: the crumb\n{after}");
+                let fresh = status_row::fresh(b[0]);
+                assert!(
+                    a[0].trim_end_matches(['"', ' ']).ends_with(fresh),
+                    "{name} at {w}: the freshness\n{before}\n{after}"
+                );
+            }
+        }
+    }
+
+    /// One red branch names its repo; more say how many, with no repo
+    /// and no time: which one would be a choice the reader cannot see.
+    #[test]
+    fn more_than_one_red_repo_is_a_count() {
+        for w in [80, 200] {
+            let h = many(list(), 3);
+            let line = top(&h, w, 24);
+            assert!(line.contains("✗ main red · 3 repos · synced"), "{line}");
+            assert!(!line.contains("repo-"), "{line}");
+        }
+        let two = many(Harness::new(IconSet::Ascii).with(normal()), 2);
+        assert!(top(&two, 80, 24).contains("x main red · 2 repos · synced"));
+    }
+
+    /// Green again: the top line is as it was. Between two reads the
+    /// session says so with an empty list.
+    #[test]
+    fn it_goes_away_when_main_is_green_again() {
+        let before = top(&list(), 80, 24);
+        let h = one(list());
+        assert_ne!(top(&h, 80, 24), before);
+        let h = red(h, vec![]);
+        assert_eq!(top(&h, 80, 24), before);
+    }
+
+    /// Unknown CI is not red: the session sends no branch for it
+    /// (`unknown_ci_never_reaches_the_top_line`), and no branch is no
+    /// badge. A red branch whose stored runs do not say how long shows
+    /// no time.
+    #[test]
+    fn it_never_fills_a_gap() {
+        assert!(!top(&red(list(), vec![]), 200, 24).contains("main red"));
+        let line = top(&named(list(), REPO), 80, 24);
+        assert!(
+            line.contains("✗ main red · org/api-gateway · synced"),
+            "{line}"
+        );
+    }
+
+    /// At 80 columns the freshness is whole in all its states, beside
+    /// each form of the badge: it takes no room from it, and a failed
+    /// sync still says so.
+    #[test]
+    fn the_freshness_stays_whole_at_80() {
+        let long = "o/".to_owned() + &"r".repeat(60);
+        fn failed() -> Harness {
+            Harness::new(IconSet::Unicode).with(SectionView {
+                sync: Some(synced_failed()),
+                ..normal()
+            })
+        }
+        fn updating() -> Harness {
+            let mut h = list();
+            h.app.update(&Update::Syncing(true));
+            h
+        }
+        let list: fn() -> Harness = list;
+        for (name, state) in [("synced", list), ("failed", failed), ("updating", updating)] {
+            let before = top(&state(), 80, 24);
+            let fresh = status_row::fresh(&before).to_owned();
+            assert!(!fresh.is_empty(), "{name}: {before}");
+            for h in [one(state()), many(state(), 12), named(state(), &long)] {
+                let line = top(&h, 80, 24);
+                assert!(line.ends_with(&fresh), "{name}: {line}");
+                assert!(line.contains("✗ main red"), "{name}: {line}");
+            }
+        }
+    }
+
+    fn synced_failed() -> SyncStatus {
+        synced(MIN, Some("rate limited"))
+    }
+
+    /// The badge is in `alert`, as a failed read is, but it is no failed
+    /// read: the freshness keeps the usual room. A failed read gets the
+    /// wide one, so the same badge then takes its short form.
+    #[test]
+    fn it_does_not_read_as_a_failed_sync() {
+        let long = "o/".to_owned() + &"r".repeat(60);
+        let usual = named(list(), &long);
+        let line = top(&usual, 120, 35);
+        assert!(line.contains(&long), "{line}");
+        let failed = Harness::new(IconSet::Unicode).with(SectionView {
+            sync: Some(synced_failed()),
+            ..normal()
+        });
+        let line = top(&named(failed, &long), 120, 35);
+        assert!(!line.contains("rrr"), "{line}");
+        assert!(line.contains("✗ main red · ✗"), "{line}");
+    }
+
+    /// Its form follows the freshness's room, not its words: `updating`
+    /// moves it and never changes what it says. 38 cells of name fit at
+    /// 80 columns, and 39 do not, however short the words are.
+    #[test]
+    fn updating_never_changes_what_it_says() {
+        let name = |n: usize| "o/".to_owned() + &"r".repeat(n - 2);
+        let (fits, not) = (name(38), name(39));
+        for updating in [false, true] {
+            let mut h = list();
+            h.app.update(&Update::Syncing(updating));
+            let h = named(h, &fits);
+            let line = top(&h, 80, 24);
+            assert!(line.contains(&fits), "{line}");
+            let h = named(h, &not);
+            let line = top(&h, 80, 24);
+            assert!(!line.contains("rrr"), "{line}");
+        }
+    }
+
+    /// With too little room the name goes whole, never a part of it;
+    /// then the badge goes.
+    #[test]
+    fn it_gives_way_whole() {
+        let long = "o/".to_owned() + &"r".repeat(60);
+        let line = top(&named(list(), &long), 80, 24);
+        assert!(line.contains("✗ main red · synced"), "{line}");
+        assert!(!line.contains("rrr") && !line.contains('⋯'), "{line}");
+        // Too narrow for `✗ main red`: nothing, not a cut of it.
+        let tiny = top(&one(list()), 30, 24);
+        assert!(!tiny.contains("main"), "{tiny}");
+        let fresh = top(&list(), 30, 24);
+        assert!(tiny.ends_with(status_row::fresh(&fresh)), "{tiny}");
+    }
+
+    /// A message goes first; the badge comes back with the next key.
+    #[test]
+    fn a_long_message_takes_its_room_until_the_next_key() {
+        let mut h = one(list());
+        h.app.update(&Update::CopyFailed {
+            message: "x".repeat(70),
+        });
+        let line = top(&h, 80, 24);
+        assert!(!line.contains("main red"), "{line}");
+        assert!(line.contains("xxx"), "{line}");
+        h.press(KeyCode::Char('j'));
+        assert!(top(&h, 80, 24).contains("✗ main red · org/api-gateway 2h"));
+    }
+
+    /// Stale facts keep `was red` even when only the short badge fits.
+    #[test]
+    fn stale_badges_keep_their_words_in_each_form() {
+        for icons in [IconSet::Unicode, IconSet::Ascii] {
+            for repo in [REPO.to_owned(), "o/".to_owned() + &"r".repeat(200)] {
+                for synced_at_ms in [None, Some(NOW - MIN - 1)] {
+                    let mut h = red(
+                        Harness::new(icons).with(normal()),
+                        vec![RedMain {
+                            repo: repo.clone(),
+                            since_ms: None,
+                            synced_at_ms,
+                        }],
+                    );
+                    for updating in [false, true] {
+                        h.app.update(&Update::Syncing(updating));
+                        for w in [80, 120, 200] {
+                            let line = top(&h, w, 24);
+                            assert!(line.contains("main was red"), "{line}");
+                        }
+                    }
+                    let tiny = top(&h, 30, 24);
+                    assert!(!tiny.contains("main"), "{tiny}");
+                    h.app.update(&Update::RedMains(vec![RedMain {
+                        repo: repo.clone(),
+                        since_ms: None,
+                        synced_at_ms: Some(NOW),
+                    }]));
+                    assert!(!top(&h, 80, 24).contains("was red"));
+                }
+            }
+        }
+    }
+
+    /// The stale state follows the `:ci` board's rule: past 60 s, by the
+    /// stalest red repo. A red repo with no good sync at all is never
+    /// current, and a read that runs does not change it.
+    #[test]
+    fn stale_data_is_known_by_the_board_s_rule() {
+        use ngt_tui::components::status::RedBadge;
+        let main = |n: i64, synced_at_ms| RedMain {
+            repo: format!("o/r{n}"),
+            since_ms: None,
+            synced_at_ms,
+        };
+        let stale = |red: &[RedMain]| RedBadge::of(red).expect("a badge").stale(NOW);
+        assert!(!stale(&[main(1, Some(NOW - MIN))]), "at the limit");
+        assert!(stale(&[main(1, Some(NOW - MIN - 1))]), "past it");
+        assert!(stale(&[main(1, Some(NOW)), main(2, Some(NOW - 3 * HOUR))]));
+        assert!(stale(&[main(1, Some(NOW - 3 * HOUR)), main(2, Some(NOW))]));
+        assert!(stale(&[main(1, None)]), "never synced");
+        assert!(stale(&[main(1, Some(NOW)), main(2, None)]));
+        assert!(!stale(&[main(1, Some(NOW)), main(2, Some(NOW))]));
+    }
+
+    #[test]
+    fn stale_at_each_width() {
+        let h = stale_one(list());
+        insta::assert_snapshot!("red_badge_stale_80x24", h.screen(80, 24));
+        insta::assert_snapshot!("red_badge_stale_200x50", h.screen(200, 50));
+        let ascii = stale_one(Harness::new(IconSet::Ascii).with(normal()));
+        insta::assert_snapshot!("red_badge_stale_ascii_80x24", ascii.screen(80, 24));
+        let colour = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        insta::assert_snapshot!(
+            "red_badge_stale_painted",
+            diff_view::painted(&stale_one(colour), 80, 24)
+        );
+    }
+
+    /// Stale data says `was red` and when ngt last saw it red: the 14
+    /// hours since the last sync, not the 16 it is red. The glyph stays.
+    #[test]
+    fn a_stale_badge_says_when_it_was_last_seen_red() {
+        let line = top(&stale_one(list()), 80, 24);
+        assert!(
+            line.contains("✗ main was red · org/api-gateway 14h ago · synced"),
+            "{line}"
+        );
+        let ascii = stale_one(Harness::new(IconSet::Ascii).with(normal()));
+        let line = top(&ascii, 80, 24);
+        assert!(line.contains("x main was red · org/api-gateway 14h ago"));
+    }
+
+    /// With no good sync at all there is no time to say.
+    #[test]
+    fn a_badge_with_no_good_sync_shows_no_time() {
+        let never = RedMain {
+            repo: REPO.into(),
+            since_ms: Some(NOW - 2 * HOUR),
+            synced_at_ms: None,
+        };
+        let line = top(&red(list(), vec![never]), 80, 24);
+        assert!(
+            line.contains("✗ main was red · org/api-gateway · synced"),
+            "{line}"
+        );
+    }
+
+    /// Several stale repos: the same words and the count, with no time.
+    #[test]
+    fn stale_repos_are_a_count() {
+        let at = |i: i64| RedMain {
+            repo: format!("org/repo-{i}"),
+            since_ms: None,
+            synced_at_ms: Some(NOW - (i + 2) * HOUR),
+        };
+        let line = top(&red(list(), (0..3).map(at).collect()), 80, 24);
+        assert!(line.contains("✗ main was red · 3 repos · synced"), "{line}");
+    }
+
+    /// The frame judges staleness: with no new read, a badge turns stale
+    /// when its sync passes the limit, and a newer read takes that back.
+    #[test]
+    fn a_badge_turns_stale_as_time_passes() {
+        let mut h = one(list());
+        assert!(top(&h, 200, 24).contains("✗ main red · org/api-gateway 2h"));
+        h.app.set_now(NOW + 2 * MIN);
+        let line = top(&h, 200, 24);
+        assert!(
+            line.contains("✗ main was red · org/api-gateway 2m ago"),
+            "{line}"
+        );
+        h.app.set_now(NOW);
+        assert!(top(&h, 200, 24).contains("✗ main red"));
+    }
+
+    /// `warn` in colour, never `alert`; without colour `warn` is plain,
+    /// so the bold stays, and the words say the rest.
+    #[test]
+    fn a_stale_badge_is_warn_and_stays_bold_without_colour() {
+        let cell = |theme: Theme| {
+            let h = stale_one(Harness::themed(theme).with(normal()));
+            let backend = h.drawn(80, 24);
+            let buf = backend.buffer();
+            let at = (0..80)
+                .find(|x| buf[(*x, 0)].symbol() == "✗")
+                .expect("the badge");
+            buf[(at, 0)].clone()
+        };
+        let theme = Theme::new(IconSet::Unicode, true);
+        assert_eq!(Some(cell(theme).fg), theme.warn.fg);
+        assert_ne!(theme.warn.fg, theme.alert.fg);
+        let plain = cell(Theme::new(IconSet::Unicode, false));
+        assert!(plain.modifier.contains(Modifier::BOLD));
+    }
+
+    /// The stale whole form is longer, so it needs more room: 8 cells
+    /// with its time, here. At 80 columns 26 cells of name fit and 27 do
+    /// not, while the current form keeps 35. It drops to the short form,
+    /// never to a cut name.
+    #[test]
+    fn stale_words_take_their_own_room() {
+        let name = |n: usize| "o/".to_owned() + &"r".repeat(n - 2);
+        let main = |repo: &str, synced: i64| RedMain {
+            repo: repo.into(),
+            since_ms: Some(NOW - 2 * HOUR),
+            synced_at_ms: Some(synced),
+        };
+        let line = |repo: &str, synced| top(&red(list(), vec![main(repo, synced)]), 80, 24);
+        let stale = NOW - 14 * HOUR;
+        assert!(
+            line(&name(35), NOW).contains(&name(35)),
+            "the current form fits"
+        );
+        assert!(
+            !line(&name(36), NOW).contains("rrr"),
+            "the current form stops"
+        );
+        assert!(line(&name(26), stale).contains(&format!("{} 14h ago", name(26))));
+        let over = line(&name(27), stale);
+        assert!(over.contains("✗ main was red · synced"), "{over}");
+        assert!(!over.contains("rrr") && !over.contains('⋯'), "{over}");
+        assert!(!line(&name(35), stale).contains("rrr"));
+    }
+
+    /// The short form is 4 cells longer too: where `✗ main red` just
+    /// fits, `✗ main was red` goes whole, and it fits with 4 more.
+    #[test]
+    fn the_short_stale_form_goes_whole() {
+        let at = |w| top(&stale_one(list()), w, 24);
+        assert!(top(&one(list()), 33, 24).contains("✗ main red ·"));
+        assert!(
+            !at(36).contains("main") && !at(36).contains('⋯'),
+            "{}",
+            at(36)
+        );
+        assert!(at(37).contains("✗ main was red ·"), "{}", at(37));
+    }
+
+    /// Stale in every view and at every width, nothing else moves.
+    #[test]
+    fn every_view_says_stale_and_nothing_moves() {
+        for w in [80, 120, 200] {
+            for (name, mut h, _) in status_row::views() {
+                h.dwelt(w, 24);
+                let before = h.screen(w, 24);
+                let h = stale_one(h);
+                let after = h.screen(w, 24);
+                let (b, a): (Vec<&str>, Vec<&str>) =
+                    (before.lines().collect(), after.lines().collect());
+                assert_eq!(a[1..], b[1..], "{name} at {w}: a row moved");
+                assert!(a[0].contains("✗ main was red"), "{name} at {w}\n{after}");
+                let crumb = b[0].split("   ").next().unwrap_or_default();
+                assert!(a[0].starts_with(crumb), "{name} at {w}: the crumb\n{after}");
+                let fresh = status_row::fresh(b[0]);
+                assert!(
+                    a[0].trim_end_matches(['"', ' ']).ends_with(fresh),
+                    "{name} at {w}: the freshness\n{before}\n{after}"
+                );
+            }
+        }
+    }
+
+    /// A repo's name is host text: it is cleaned, once, when it comes.
+    #[test]
+    fn a_repo_name_is_cleaned() {
+        let line = top(&named(list(), "o/app\u{202e}gpj"), 80, 24);
+        assert!(line.contains("✗ main red · o/app"), "{line}");
+        assert!(!line.contains('\u{202e}'), "{line}");
+    }
+
+    /// The old account's branches never show under the new account.
+    #[test]
+    fn another_account_drops_it() {
+        let mut h = one(list());
+        h.app.update(&Update::Account {
+            label: "other@github.com".into(),
+            previous: Some("torben@github.com".into()),
+        });
+        assert!(!top(&h, 200, 24).contains("main red"));
+    }
+
+    /// The same account connects again: what it knows stays.
+    #[test]
+    fn the_same_account_keeps_it() {
+        let mut h = one(list());
+        h.app.update(&Update::Account {
+            label: "torben@github.com".into(),
+            previous: None,
+        });
+        assert!(top(&h, 200, 24).contains("main red"));
     }
 }

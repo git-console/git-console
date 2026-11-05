@@ -102,6 +102,41 @@ jobs:
             echo "::error::a benchmark measured 0 instructions"
             exit 1
           fi
+      - name: Inspect failed benchmark symbols
+        if: ${{ failure() && steps.instructions.outcome == 'failure' }}
+        timeout-minutes: 1
+        run: |
+          for binary in target/release/deps/frame-*; do
+            if [[ -f "$binary" && -x "$binary" ]]; then
+              file "$binary"
+              readelf --sections --segments "$binary"
+              nm --defined-only --demangle "$binary"
+            fi
+          done > bench-symbols.txt 2>&1
+      - name: Probe failed Callgrind collection
+        if: ${{ failure() && steps.instructions.outcome == 'failure' }}
+        timeout-minutes: 2
+        # Same first case and dispatch arguments as the pinned runner. These
+        # profiles diagnose collection only; they never replace the gate.
+        run: |
+          mkdir -p collection-probes
+          for binary in target/release/deps/frame-*; do
+            if [[ -f "$binary" && -x "$binary" ]]; then
+              valgrind --tool=callgrind --collect-atstart=yes --trace-symtab=yes \
+                '--trace-symtab-patt=*frame*' --log-file=collection-probes/symbol-loading.log \
+                --callgrind-out-file=collection-probes/all.out \
+                "$binary" --gungraun-run d:d:000000 00000 00000 00000
+              valgrind --tool=callgrind --demangle=no \
+                '--toggle-collect=*__gungraun_wrapper_mod*' \
+                --callgrind-out-file=collection-probes/raw.out \
+                "$binary" --gungraun-run d:d:000000 00000 00000 00000
+              valgrind --tool=callgrind --read-inline-info=no \
+                '--toggle-collect=*::__gungraun_wrapper_mod::*' \
+                --callgrind-out-file=collection-probes/no-inline.out \
+                "$binary" --gungraun-run d:d:000000 00000 00000 00000
+              break
+            fi
+          done
       - name: Keep failed instruction measurements
         if: ${{ failure() && steps.instructions.outcome == 'failure' }}
         timeout-minutes: 2
@@ -111,6 +146,8 @@ jobs:
           retention-days: 7
           path: |
             bench.txt
+            bench-symbols.txt
+            collection-probes/
             target/gungraun/
       # One release build for both (NEX-147): key to screen in the real
       # binary is gated at 16 ms. The check job runs `terminal` in debug.

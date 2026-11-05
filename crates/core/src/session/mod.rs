@@ -262,6 +262,10 @@ pub enum Update {
     /// `:ci` alone: the section's failing and running PRs (NEX-31).
     CiBoard(std::sync::Arc<crate::ci::CiBoard>),
     CiBoardFailed(String),
+    /// The default branches of my world red now, red the longest first
+    /// (NEX-292), when that changed: empty when none is. Every view's top
+    /// line says it.
+    RedMains(Vec<crate::ci::RedMain>),
     /// The overlap map of my world's open PRs (NEX-173).
     Overlap(std::sync::Arc<crate::overlap::Map>),
     OverlapFailed(String),
@@ -598,6 +602,7 @@ impl Update {
             Self::LandedFailed { .. } => "LandedFailed",
             Self::CiBoard(_) => "CiBoard",
             Self::CiBoardFailed(_) => "CiBoardFailed",
+            Self::RedMains(_) => "RedMains",
             Self::Overlap(_) => "Overlap",
             Self::OverlapFailed(_) => "OverlapFailed",
             Self::XrayPath { .. } => "XrayPath",
@@ -2160,6 +2165,8 @@ struct Session<P> {
     alerts: Vec<crate::alert::Kind>,
     next_auto_ms: Option<i64>,
     alert_seen: crate::alert::Seen,
+    /// The red default branches the front-end last got (NEX-292).
+    red_mains: Vec<crate::ci::RedMain>,
     /// When `:next`'s last sync with details started, and whether one is
     /// wanted after the alert sync that runs (NEX-134).
     next_full_ms: Option<i64>,
@@ -2494,6 +2501,8 @@ impl<P: Provider + Send + Sync> Session<P> {
             self.next_problem = None;
             self.snooze_problem = None;
             self.alert_seen = crate::alert::Seen::default();
+            // The front-end drops the old account's red branches too.
+            self.red_mains.clear();
         } else if !same {
             // A write prepared from the old cache's rows is not sent. The
             // open PR is fetched again now, with the current token, into
@@ -2547,6 +2556,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             && self.send_prefs().await
             && self.show_section().await
             && self.send_values().await
+            && self.send_red_mains().await
             && match reopen {
                 Some(id) => self.open(id).await,
                 None => true,
@@ -2681,6 +2691,36 @@ impl<P: Provider + Send + Sync> Session<P> {
             Err(Error::CacheReplaced) => true,
             Err(e) => {
                 tracing::warn!("cannot read the completion values: {}", e.log_text());
+                true
+            }
+        }
+    }
+
+    /// Tell the front-end which default branches are red, when that
+    /// changed (NEX-292). Only the cache, by the board's rule, after each
+    /// world sync: the top line never reads on its own. A read that fails
+    /// keeps what the front-end shows. `FOCUSED` is half the stale limit
+    /// the front-end applies to the times it holds.
+    async fn send_red_mains(&mut self) -> bool {
+        let Some((cache, _)) = self.shown.clone() else {
+            return true;
+        };
+        let now = (self.clock)();
+        let every = ms(schedule::FOCUSED);
+        let red = async {
+            let world = cache.world_repos(now - ms(crate::events::STAY)).await?;
+            cache.red_mains(world, now).await
+        }
+        .await;
+        match red {
+            Ok(red) if !crate::ci::red_mains_news(&self.red_mains, &red, now, every) => true,
+            Ok(red) => {
+                self.red_mains.clone_from(&red);
+                self.send(Update::RedMains(red)).await
+            }
+            Err(Error::CacheReplaced) => true,
+            Err(e) => {
+                tracing::warn!("cannot read the red branches: {}", e.log_text());
                 true
             }
         }
@@ -5814,6 +5854,7 @@ pub async fn run<P, C, F>(
         alerts,
         next_auto_ms: None,
         alert_seen: crate::alert::Seen::default(),
+        red_mains: Vec::new(),
         next_full_ms: None,
         next_full_wanted: false,
         events_next_ms: None,
@@ -5885,7 +5926,8 @@ pub async fn run<P, C, F>(
             || !s.send_history().await
             || !s.send_prefs().await
             || !s.show_section().await
-            || !s.send_values().await)
+            || !s.send_values().await
+            || !s.send_red_mains().await)
     {
         return;
     }
@@ -6682,7 +6724,10 @@ pub async fn run<P, C, F>(
                             s.restore_events_claim().await;
                             let left = s.events_done(result);
                             // New actors for the bar's values (NEX-159).
-                            (s.send(Update::EventsChanged).await && s.send_values().await, left)
+                            let told = s.send(Update::EventsChanged).await
+                                && s.send_values().await
+                                && s.send_red_mains().await;
+                            (told, left)
                         } else {
                             (true, false)
                         };
@@ -6988,7 +7033,9 @@ pub async fn run<P, C, F>(
                         if s.shown.as_ref().is_some_and(|(c, _)| c.path() == cache) =>
                     {
                         s.resynced(result);
-                        s.send(Update::EventsChanged).await && s.send_values().await
+                        s.send(Update::EventsChanged).await
+                            && s.send_values().await
+                            && s.send_red_mains().await
                     }
                     Done::Resynced(..) => true,
                     _ => unreachable!("only resyncs run here"),
@@ -7043,7 +7090,8 @@ pub async fn run<P, C, F>(
                 if events_wake.is_some_and(|w| w <= now) {
                     events_pending = s.start_events().await;
                     if std::mem::take(&mut s.events_elsewhere) {
-                        feed_alive = s.send(Update::EventsChanged).await;
+                        feed_alive = s.send(Update::EventsChanged).await
+                            && s.send_red_mains().await;
                     }
                 }
                 if next_wake.is_some_and(|w| w <= now) {

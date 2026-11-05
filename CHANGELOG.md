@@ -12,6 +12,15 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Added
+- The top line of every view says when main is red in a repo with a PR
+  in your sections or `:next`, or in `[changes] repos` (NEX-292):
+  `✗ main red · org/api-gateway 2h`, or `✗ main red · 3 repos` for more
+  than one. It uses what `:ci` shows, from the cache. CI that runs or is
+  not known settles nothing: an older red stays until a newer commit
+  passes, and a repo with no settled CI shows no badge. When the data
+  is old it says `✗ main was red · org/api-gateway 14h ago` in yellow,
+  with when ngt last saw it red. On a narrow terminal it drops to
+  `✗ main red`, then goes; the freshness stays whole.
 - Tab gives the diff's files pane the keys (NEX-298). The title goes
   bold, a `›` cursor shows, and the header offers the pane's own keys:
   `j` `k` move, Enter jumps the diff to the file and gives the keys

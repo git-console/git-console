@@ -23,7 +23,7 @@ use crate::components::command_bar::{self, BarEvent, CommandBar, Palette};
 use crate::components::popup::{Choice, Filter, Look, Memories, PRS_KEPT, Step, centred, skip_to};
 use crate::components::pr_detail::PrDetailView;
 use crate::components::pr_list::PrListView;
-use crate::components::status::{MESSAGE_MS, Message, Tone};
+use crate::components::status::{MESSAGE_MS, Message, RedBadge, Tone};
 use crate::components::text::{clean, fit, fit_fact, fit_middle, wrap};
 use crate::components::{Component, Crumb, Ctx, Fact};
 use crate::event::AppEvent;
@@ -493,6 +493,8 @@ pub struct App {
     /// Alerts the main loop sends to the terminal before the next frame
     /// (NEX-132), in order: two can come before one frame (NEX-134).
     alerts: std::collections::VecDeque<String>,
+    /// The default branches red now, for the top line (NEX-292).
+    red_badge: Option<RedBadge>,
     drafts: HashMap<DraftKey, String>,
     /// Local times in views (ADR 0020); UTC until `set_time_zone`.
     tz: jiff::tz::TimeZone,
@@ -650,6 +652,7 @@ impl App {
             size: std::cell::Cell::new((0, 0)),
             cursor: ngt_core::config::Cursor::default(),
             alerts: std::collections::VecDeque::new(),
+            red_badge: None,
             drafts: HashMap::new(),
             tz: jiff::tz::TimeZone::UTC,
             queries: Default::default(),
@@ -2618,6 +2621,7 @@ impl App {
                 // account's views; so do its PRs and repos in the palette.
                 self.bar = None;
                 self.values = std::sync::Arc::default();
+                self.red_badge = None;
                 self.help = None;
                 self.copy = None;
                 if let Some(picker) = self.theme_picker.take() {
@@ -2854,6 +2858,7 @@ impl App {
             Update::ThemeNotSaved { message } => self.say(Message::failure(message.clone())),
             // The session sends it only while the user is away (NEX-132).
             Update::Alert { text } => self.alerts.push_back(text.clone()),
+            Update::RedMains(red) => self.red_badge = RedBadge::of(red),
             Update::Found { target, pr } => {
                 if self.bar.as_ref().and_then(CommandBar::waits_for) == Some(target) {
                     self.bar = None;
@@ -3582,7 +3587,8 @@ impl App {
     /// The freshness sits in a room of fixed width for its usual words, so
     /// a change between them never moves the breadcrumb (NEX-231). A
     /// message takes the breadcrumb's room until the next key; a long one
-    /// takes all of it.
+    /// takes all of it. The red branches' badge sits beside the freshness,
+    /// in what those leave (NEX-292): it gives way first.
     fn render_header(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>, large: bool) {
         let wide = area.width >= WIDE_HEADER;
         let top = self.top();
@@ -3696,6 +3702,7 @@ impl App {
                     .find_map(|c| crumb_in(c, room)),
             ),
         }
+        let taken = spans.iter().map(Span::width).sum::<usize>();
         frame.render_widget(Line::from(spans), area);
         // Right-aligned, one cell from the edge.
         let w = status.width();
@@ -3707,6 +3714,25 @@ impl App {
             };
             frame.render_widget(Clear, at);
             frame.render_widget(status, at);
+        }
+        // What it names follows the freshness's room, not its words:
+        // `updating` moves the badge, and it says the same. The short form
+        // takes what is free now, so a long breadcrumb does not hide it.
+        let joint = Span::styled(if w > 0 { " ·" } else { "" }, self.theme.muted);
+        let beside = taken + joint.width() + 1;
+        let whole = width.saturating_sub(beside + reserve.max(1));
+        let short = width.saturating_sub(beside + w + 1);
+        let badge = self.red_badge.as_ref();
+        if let Some(badge) = badge.and_then(|b| b.span(ctx, whole, short)) {
+            let line = Line::from(vec![badge, joint]);
+            let n = line.width();
+            let at = Rect {
+                x: area.x + area.width - (w + n + 1) as u16,
+                width: n as u16,
+                ..area
+            };
+            frame.render_widget(Clear, at);
+            frame.render_widget(line, at);
         }
     }
 

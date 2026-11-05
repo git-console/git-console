@@ -6279,6 +6279,16 @@ async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
     assert_eq!(board.landed_synced_at_ms, None);
     assert_eq!(board.red.len(), 1);
     assert_eq!(board.red[0].tip.oid, "b".repeat(40));
+    // NEX-292: the top line's read says what the board says.
+    assert_eq!(
+        cache.red_mains(vec![1, 2], at + 20).await.unwrap(),
+        board
+            .red
+            .iter()
+            .map(|b| crate::ci::RedMain::of(b, Some(at + 10)))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(cache.red_mains(vec![2], at + 20).await.unwrap(), []);
 }
 
 /// NEX-32: local search over titles and bodies.
