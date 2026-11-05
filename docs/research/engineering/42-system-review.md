@@ -19,6 +19,9 @@ Version-diff syntax cancellation is measured and addressed in
 The partial-detail finding was rechecked in
 [report 46](46-detail-snapshot-contract.md): failed reads and declared
 windows are different cases; first-page review-thread loss remains unproved.
+A later CI measurement failure is recorded in
+[report 47](47-instruction-gate-diagnostics.md). The speed job now keeps
+failed benchmark output for diagnosis.
 The measurements and findings below describe the original review state.
 
 ## Assessment

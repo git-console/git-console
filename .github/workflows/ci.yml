@@ -89,17 +89,29 @@ jobs:
       - name: Install gungraun-runner
         run: cargo install gungraun-runner --version 0.20.0 --locked
       - name: Instructions per keystroke and frame (fixed caps)
+        id: instructions
         env:
           GUNGRAUN_COLOR: never
+          GUNGRAUN_LOG: warn,gungraun_runner::runner::tool::run=debug
         # A count of 0 means Valgrind measured nothing (for example, stripped
         # symbols); the caps would pass it, so fail here.
         run: |
           set -o pipefail
-          cargo bench --locked -p ngt-tui --bench frame | tee bench.txt
+          cargo bench --locked -p ngt-tui --bench frame 2>&1 | tee bench.txt
           if grep -E 'Instructions: +0\|' bench.txt; then
             echo "::error::a benchmark measured 0 instructions"
             exit 1
           fi
+      - name: Keep failed instruction measurements
+        if: ${{ failure() && steps.instructions.outcome == 'failure' }}
+        timeout-minutes: 2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: instruction-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+          path: |
+            bench.txt
+            target/gungraun/
       # One release build for both (NEX-147): key to screen in the real
       # binary is gated at 16 ms. The check job runs `terminal` in debug.
       - name: Wall time (16 ms per key and frame, key to screen), cold start, terminal smoke in tmux
