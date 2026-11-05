@@ -897,6 +897,44 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   the view comes back. `C` again or Esc
   goes back to the whole PR at the same file; a PR diff that came
   meanwhile shows then.
+- Since your review (NEX-299; doc 41 P2.2, founder 2026-11-03: D6, `i`
+  as in `:next`). `i` narrows the diff to what changed from the commit
+  of my latest review on GitHub to the head of the diff on screen. With
+  no review of mine, the range starts at the head of this diff I opened
+  last, before this open (the head `:next` keeps, NEX-261; a `r` in the
+  same diff does not move it). The diff of the PR stays until the
+  answer comes, its header ending `· reading the change since your
+  review⋯`. The range is read as the versions compare reads two
+  versions (NEX-233), in the session's worker, so the base's work stays
+  out: after a plain push, GitHub's compare of the two heads with its
+  patches and counts; after a rewritten history or a new base, the PR's
+  own change at each head as a patch of patches per file (NEX-247), and
+  a file only the new base changed is left out. The compare is stored;
+  the patches are not. The header then says: `org/api-gateway#4812 ·
+  since your review (e1e28e4..3f7d57f, 2 commits) · 3 files · +9 −4 · i
+  whole PR`, where the start is in the accent; `since you looked 2h
+  ago` without a review; `3 commits` or `force-pushed 2 times` only when
+  GitHub's read of my review's changes is for this range (NEX-38; GitHub
+  has no event for a plain push); `history rewritten` or `new base`
+  after a patch of patches, whose counts are the lines its rows mark
+  new and dropped; `· 2 threads not in this range` when threads do not
+  show; `the PR has moved` when a newer diff of the PR came meanwhile.
+  When GitHub no longer has the older head (collected after a force
+  push), or a head is in the base, the whole PR stays and its header
+  says `· since your review: not known (force push)` (or `(a head is in
+  the base)`) after the PR, in warn, until `i` again. A failed read says
+  why as a message, and the whole PR stays. With no review and no
+  earlier look, `i` is not offered (NEX-280) and says so when pressed; a
+  review on the head shown says `no change since your review: the head
+  is still 3f7d57f`. One scope at a time: `C` leaves the range for
+  commit steps, and `i` leaves commit steps. In the range, as in commit
+  steps: no seen marks (a save keeps the PR's own), no lines around
+  hunks (`e`, `E`, Enter on a gap), no `O`, no syntax colour; a thread
+  shows on its line at the head, and a thread on the left side (a line
+  of the PR's base) in the whole PR only. Approve, comment and the
+  thread menu stay: the range ends at the PR's head. `i` again or Esc
+  goes back to the whole PR at the same file; a PR diff that came
+  meanwhile shows then.
 - `/` in the diff (NEX-296, founder 2026-11-03: D2 a, diff v3 mockup)
   works as the list's `/`: the same input, keys and Esc. It searches
   the text the diff shows: each line's code, each hunk head's section,

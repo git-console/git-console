@@ -626,6 +626,11 @@ pub struct Ask {
     pub b: String,
 }
 
+/// What `Error::NotFound` says when a version's head is gone from the
+/// host (collected after a force push). The diff since my review
+/// (NEX-299) tells this case apart by it.
+pub const HEAD_GONE: &str = "a version's head on GitHub (collected after a force push)";
+
 /// A 40- or 64-character lower-case hex object ID.
 pub fn is_oid(s: &str) -> bool {
     matches!(s.len(), 40 | 64) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))

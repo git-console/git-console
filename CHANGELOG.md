@@ -12,6 +12,19 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Added
+- `i` in the diff narrows it to what changed since your last review
+  (NEX-299), as `i` in `:next`. The range runs from the commit of your
+  latest review on GitHub to the diff's head; with no review, from the
+  head you last opened the diff at. After a plain push it shows GitHub's
+  patches of the push; after a rebase or a rewrite, the PR's own change
+  at each head as a patch of patches, so the base's changes stay out.
+  The header says where the range starts, the two heads, the commits or
+  force pushes GitHub counted, the files and lines, and `i whole PR`.
+  `i` again, or Esc, shows the whole PR. When GitHub no longer has the
+  older head (a force push), the header says `since your review: not
+  known (force push)` and the whole PR stays. With no review and no
+  earlier look, `i` is not offered and says why when pressed. `i` and
+  `C` show one scope at a time: each leaves the other.
 - The Cendre theme (NEX-306): `theme = "cendre"`, `"cendre-medium"` or
   `"cendre-soft"`, upstream's three dark depths, in `:theme` too. Its
   light variant is ngt's own: the same hues on warm paper.

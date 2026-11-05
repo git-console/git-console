@@ -199,7 +199,7 @@ pub async fn compare_versions(
     let tree = |c: Option<WithTree>| c.and_then(|c| c.tree).map(|t| t.oid);
     let (Some(a_tree), Some(b_tree)) = (tree(repo.a), tree(repo.b)) else {
         return Err(Error::NotFound {
-            what: "a version's head on GitHub (collected after a force push)".into(),
+            what: ngt_core::xray::compare::HEAD_GONE.into(),
         });
     };
     // A head that is its own merge base is in the base (a merged PR):

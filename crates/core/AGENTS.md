@@ -409,3 +409,14 @@ actionable.
   itself still keeps VS1–16 in host text (NEX-240).
 
 - `:xray path` (NEX-234): merged PRs are read in merge-time slices. GitHub search caps a query at 1,000 results, so large windows are split and each complete slice is stored. A path view uses `view_key` and opens as a top-level view; `T` and co-change Enter push it so Back returns to its source.
+
+- The diff's `i` (NEX-299, `xray::since`) reads a range as the versions
+  compare reads two versions. A compare's head that GitHub collected
+  after a force push is `Error::NotFound` with `compare::HEAD_GONE` as
+  its `what`; `since::read` turns only that into "not known (force
+  push)". Keep the GitHub provider's text equal to the constant.
+  Opening a diff saves its head as looked at once (`save_looked`): read
+  the head looked at before (`seen_entry`) ahead of `open_diff`, or it
+  is the head just shown. `CommitDiff` and `SinceDiff` share one
+  session slot: the diff shows one scope at a time, and a newer read of
+  either replaces the other.

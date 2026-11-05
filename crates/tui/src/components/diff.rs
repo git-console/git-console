@@ -370,6 +370,15 @@ const KEYS: &[Entry] = &[
         group: Group::View,
         short: "files",
     },
+    // NEX-299 (founder 2026-11-03, D6 a): as `i` in `:next`.
+    Entry {
+        keys: &[Key::char('i')],
+        hint: "i",
+        label: "since your review, or the whole PR",
+        priority: 4,
+        group: Group::View,
+        short: "since review",
+    },
 ];
 
 /// The keys while the files pane has them (NEX-298, mockup diff v3 D5).
@@ -483,6 +492,11 @@ const PANE_TYPING_F: [Entry; 4] = [
     filter_line::typing_key("tab", "back to the diff"),
 ];
 
+/// What `i` says with no review of mine and no head I looked at before
+/// (NEX-299).
+const NO_START: &str =
+    "no review of yours and no earlier look at this diff: i has nothing to narrow to";
+
 /// What a key of the diff says while the pane has the keys.
 const PANE_NOTE: &str = "tab goes back to the diff";
 
@@ -523,6 +537,7 @@ const STEP: usize = 28;
 const SEARCH: usize = 29;
 const CLEAR: usize = 30;
 const PICK: usize = 31;
+const SINCE: usize = 32;
 
 /// The `a` menu's title: its keys (NEX-231).
 const MENU_TITLE: &str = "thread";
@@ -661,6 +676,40 @@ struct Commits {
     /// The PR's commits as GitHub counts them: more than `steps` when
     /// GitHub lists only the first 250.
     total: u64,
+}
+
+/// Where the change since my review starts (NEX-299).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Start {
+    /// The commit of my latest review on GitHub.
+    Review,
+    /// No review of mine: the head of the diff I last opened, then.
+    Looked { at_ms: i64 },
+}
+
+/// The diff narrowed to what changed since my review (`i`, NEX-299;
+/// founder 2026-11-03: D6, as `i` in `:next`). One scope at a time: `C`
+/// leaves it, and `i` leaves commit steps.
+#[derive(Debug)]
+struct Since {
+    start: Start,
+    /// The older head and the PR diff's head when `i` was pressed.
+    from: String,
+    to: String,
+    /// The answer is on its way; the whole PR shows meanwhile.
+    reading: bool,
+    /// How the two heads relate, once the rows show.
+    how: Option<ngt_core::xray::compare::How>,
+    /// What GitHub said came after my review, when read for this range.
+    pushes: Option<ngt_core::xray::since::Pushes>,
+    /// The range cannot be told: why. The whole PR shows.
+    not_known: Option<ngt_core::xray::since::NotKnown>,
+    /// The PR's diff to go back to, and whether it is for the PR's head;
+    /// a newer one that comes meanwhile takes its place.
+    pr: Option<(Arc<DiffRows>, bool)>,
+    /// The PR diff's hunks: a save while the range shows keeps the PR's
+    /// seen marks.
+    pr_hunks: Vec<HunkId>,
 }
 
 /// How the diff lays out its lines (NEX-177): `s` cycles.
@@ -985,6 +1034,11 @@ pub struct DiffView {
     hide_space: bool,
     /// Commit steps (`C`, NEX-258): one commit at a time.
     commit: Option<Commits>,
+    /// What changed since my review (`i`, NEX-299).
+    since: Option<Since>,
+    /// The head of this diff I looked at before it opened (NEX-299), as
+    /// the session kept it: the first answer holds. `None`: not told yet.
+    looked_before: Option<Option<ngt_core::seen::Looked>>,
     /// Each thread's original commit, from the PR's detail: in commit
     /// steps a thread shows in its own commit.
     thread_commits: BTreeMap<String, Option<String>>,
@@ -1122,6 +1176,8 @@ impl DiffView {
             body_w: Cell::new(0),
             hide_space: false,
             commit: None,
+            since: None,
+            looked_before: None,
             thread_commits: BTreeMap::new(),
             viewed: None,
             file_viewed: Vec::new(),
@@ -1327,13 +1383,14 @@ impl DiffView {
         }
         self.gaps = find_gaps(&diff);
         self.hunk_place = hunk_places(&diff);
-        // A versions diff, or a commit's, is not the PR's: no seen marks
-        // (NEX-258).
-        self.hunk_ids = if self.versions.is_none() && self.shown_commit().is_none() {
-            hunk_ids(&diff)
-        } else {
-            Vec::new()
-        };
+        // A versions diff, a commit's, or the change since my review is
+        // not the PR's: no seen marks (NEX-258, NEX-299).
+        self.hunk_ids =
+            if self.versions.is_none() && self.shown_commit().is_none() && !self.narrowed() {
+                hunk_ids(&diff)
+            } else {
+                Vec::new()
+            };
         self.hunk_first = self
             .hunk_ids
             .iter()
@@ -1441,6 +1498,9 @@ impl DiffView {
         // In commit steps a thread shows in its own commit only, on its
         // original line (NEX-258, founder 2026-11-02).
         let commit = self.shown_commit().map(|s| s.oid.clone());
+        // The change since my review (NEX-299): its new side is the PR's
+        // head, its old side another commit than the PR's base.
+        let narrowed = self.narrowed();
         // Where `/` finds each thread (NEX-296).
         let mut places = vec![None; self.list.len()];
         for (k, th) in self.list.iter().enumerate() {
@@ -1456,7 +1516,6 @@ impl DiffView {
             let Some(i) = diff.files().iter().position(|f| f.path == th.path) else {
                 continue;
             };
-            self.file_threads[i] += 1;
             let start = diff.file_rows[i];
             let end = diff
                 .file_rows
@@ -1465,11 +1524,13 @@ impl DiffView {
                 .unwrap_or(diff.rows.len());
             let right = th.diff_side.as_deref() != Some("LEFT");
             // A left-side thread's line is in the PR's base, not in this
-            // commit's parent: it shows in the whole PR only (review of
-            // #370).
-            if commit.is_some() && !right {
+            // commit's parent (review of #370) or the commit of my review
+            // (NEX-299): it shows in the whole PR only. The header counts
+            // it as not here.
+            if (commit.is_some() || narrowed) && !right {
                 continue;
             }
+            self.file_threads[i] += 1;
             let line = if commit.is_some() {
                 th.original_line
             } else {
@@ -1477,6 +1538,16 @@ impl DiffView {
             };
             let row = line.and_then(|n| {
                 (start..end).find(|&r| match &diff.rows[r] {
+                    // In a patch of patches, a line the patch removes
+                    // carries its base line as `new` (review of #421).
+                    Row::Line(l)
+                        if matches!(
+                            l.inner,
+                            Some(Inner::Removed | Inner::Hunk | Inner::NoNewline)
+                        ) =>
+                    {
+                        false
+                    }
                     Row::Line(l) => {
                         let at = if right { l.new } else { l.old };
                         at.is_some_and(|a| u64::from(a) == n)
@@ -1940,6 +2011,10 @@ impl DiffView {
 
     /// Gap `g` shows some of its lines.
     fn hidden_or_shown(&self, g: &Gap) -> bool {
+        // The lines opened are the PR diff's gaps (NEX-299).
+        if self.narrowed() {
+            return false;
+        }
         let path = self.files().get(g.file).map(|f| f.path.as_str());
         path.is_some_and(|p| {
             self.whole.contains(p) || self.opened.contains_key(&(p.to_owned(), g.k))
@@ -1948,6 +2023,10 @@ impl DiffView {
 
     /// The text of file `i`, when it was read.
     fn text_of(&self, i: usize) -> Option<&Arc<FileText>> {
+        // No lines around the change since my review (NEX-299).
+        if self.narrowed() {
+            return None;
+        }
         self.texts.get(&self.files().get(i)?.path)
     }
 
@@ -2124,6 +2203,110 @@ impl DiffView {
             self.set_diff(pr, current);
         }
         self.note("the whole PR");
+    }
+
+    /// The rows show the change since my review (NEX-299), not the PR's.
+    fn narrowed(&self) -> bool {
+        self.since.as_ref().is_some_and(|s| s.how.is_some())
+    }
+
+    /// Where `i` starts, and the head there (NEX-299): the commit of my
+    /// latest review, else the head of this diff I looked at before it
+    /// opened.
+    fn since_start(&self) -> Option<(Start, String)> {
+        let review = self
+            .pr
+            .details
+            .as_ref()
+            .and_then(|d| d.my_review.clone())
+            .flatten();
+        if let Some(r) = review {
+            return Some((Start::Review, r.commit_oid));
+        }
+        let l = self.looked_before.as_ref()?.as_ref()?;
+        Some((Start::Looked { at_ms: l.at_ms }, l.head.clone()))
+    }
+
+    /// `i` (NEX-299): the change since my review, else since the head I
+    /// looked at before this diff opened, up to the head of the PR's diff.
+    /// Commit steps end first: one scope at a time. With nothing to
+    /// narrow to, it says why.
+    fn enter_since(&mut self) -> Action {
+        if self.commit.is_some() {
+            self.leave_commits();
+        }
+        let Some(to) = self.diff.as_ref().map(|d| d.diff.head_oid.clone()) else {
+            self.note("the diff is not here yet");
+            return Action::Consumed;
+        };
+        let Some((start, from)) = self.since_start() else {
+            self.note(NO_START);
+            return Action::Consumed;
+        };
+        if from == to {
+            let short: String = to.chars().take(7).collect();
+            self.note(&match start {
+                Start::Review => format!("no change since your review: the head is still {short}"),
+                Start::Looked { .. } => {
+                    format!("no change since you looked: the head is still {short}")
+                }
+            });
+            return Action::Consumed;
+        }
+        self.since = Some(Since {
+            start,
+            from: from.clone(),
+            to: to.clone(),
+            reading: true,
+            how: None,
+            pushes: None,
+            not_known: None,
+            pr: None,
+            pr_hunks: self.hunk_ids.clone(),
+        });
+        Action::Send(Command::SinceDiff {
+            id: self.id().clone(),
+            from,
+            to,
+        })
+    }
+
+    /// `i` again, or Esc: the whole PR, at the same file.
+    fn leave_since(&mut self) {
+        let Some(s) = self.since.take() else {
+            return;
+        };
+        if s.how.is_some()
+            && let Some((pr, current)) = s.pr
+        {
+            self.set_diff(pr, current);
+        }
+        self.note("the whole PR");
+    }
+
+    /// The change since my review came (NEX-299): its rows replace the
+    /// PR's, which wait for `i` or Esc; or the whole PR stays and the
+    /// header says why the range is not known.
+    fn take_since(&mut self, since: &ngt_core::xray::since::Since) {
+        use ngt_core::xray::since::Shown;
+        let (pr, current, hunks) = (self.diff.clone(), self.current, self.hunk_ids.clone());
+        let Some(s) = self.since.as_mut() else {
+            return;
+        };
+        s.reading = false;
+        s.pushes = since.pushes;
+        match &since.shown {
+            Shown::NotKnown(why) => s.not_known = Some(*why),
+            Shown::Rows { how, rows } => {
+                if s.pr.is_none() {
+                    s.pr = pr.map(|d| (d, current));
+                    s.pr_hunks = hunks;
+                }
+                s.how = Some(*how);
+                self.set_diff(Arc::clone(rows), true);
+                self.top.set(0);
+            }
+        }
     }
 
     /// The place of diff row `r` on screen, if it shows.
@@ -2900,6 +3083,10 @@ impl DiffView {
             self.note("no lines around the hunks in commit steps: C shows the whole PR");
             return None;
         }
+        if self.narrowed() {
+            self.note("no lines around the hunks since your review: i shows the whole PR");
+            return None;
+        }
         if self.versions.is_some() {
             // Its text came with the diff, or there is none.
             self.note(if self.text_misfit {
@@ -3439,11 +3626,109 @@ impl DiffView {
         Some(Line::from(spans))
     }
 
+    /// Where the change since my review starts, in words (NEX-299).
+    fn since_words(start: Start, now_ms: i64) -> String {
+        match start {
+            Start::Review => "since your review".to_owned(),
+            Start::Looked { at_ms } => {
+                format!("since you looked {} ago", crate::format::age(now_ms, at_ms))
+            }
+        }
+    }
+
+    /// The header while the rows show the change since my review
+    /// (NEX-299, doc 41 P2.2): where it starts, the two heads and what
+    /// GitHub said came between, how the heads relate, the files and
+    /// lines, and the key back. Threads not in the range are counted.
+    fn since_header(&self, ctx: &Ctx<'_>, pane: bool) -> Option<Line<'static>> {
+        use ngt_core::xray::compare::How;
+        let s = self.since.as_ref()?;
+        let how = s.how?;
+        let d = &self.diff.as_ref()?.diff;
+        let t = ctx.theme;
+        let short = |o: &str| o.chars().take(7).collect::<String>();
+        let mut range = format!("{}..{}", short(&s.from), short(&s.to));
+        // GitHub has no event for a plain push: commits are counted, and
+        // force pushes (as `:next` says them, NEX-261).
+        match s.pushes {
+            Some(p) if p.force_pushes > 0 => {
+                let times = if p.force_pushes == 1 { "time" } else { "times" };
+                range.push_str(&format!(", force-pushed {} {times}", p.force_pushes));
+            }
+            Some(p) => {
+                if let Some(n) = p.commits {
+                    range.push_str(&format!(
+                        ", {}",
+                        super::status::count(n, "commit", "commits")
+                    ));
+                }
+            }
+            None => {}
+        }
+        let mut spans = vec![
+            Span::styled(format!(" {} ", self.pr.pr_ref), t.body),
+            Span::styled(
+                format!("· {} ({range}) ", Self::since_words(s.start, ctx.now_ms)),
+                t.accent,
+            ),
+        ];
+        // A patch of patches: the PR's own change at each head.
+        match how {
+            How::Rewritten => spans.push(Span::styled("· history rewritten ", t.muted)),
+            How::NewBase => spans.push(Span::styled("· new base ", t.muted)),
+            How::Pushed | How::BaseNotKnown => {}
+        }
+        if !pane {
+            let (adds, dels) = d
+                .files
+                .iter()
+                .fold((0, 0), |(a, r), f| (a + f.additions, r + f.deletions));
+            spans.extend([
+                Span::raw(format!(
+                    "· {} · ",
+                    super::status::count(d.files_total, "file", "files")
+                )),
+                Span::styled(format!("+{adds}"), t.added),
+                Span::raw(" "),
+                Span::styled(format!("{}{dels} ", t.icons.minus), t.removed),
+            ]);
+        }
+        if !d.complete() {
+            spans.push(Span::styled(
+                format!("· first {} files; more not listed ", d.files.len()),
+                t.warn,
+            ));
+        }
+        spans.push(Span::styled("· i whole PR", t.muted));
+        let here: usize = self.file_threads.iter().sum();
+        let elsewhere = self.list.len().saturating_sub(here);
+        if elsewhere > 0 {
+            spans.push(Span::styled(
+                format!(
+                    " · {} not in this range",
+                    super::status::count(elsewhere as u64, "thread", "threads")
+                ),
+                t.muted,
+            ));
+        }
+        // A push came after `i`: the range ends at an older head.
+        if s.pr
+            .as_ref()
+            .is_some_and(|(pr, current)| !current || pr.diff.head_oid != s.to)
+        {
+            spans.push(Span::styled(" · the PR has moved", t.warn));
+        }
+        Some(Line::from(spans))
+    }
+
     fn header_line(&self, ctx: &Ctx<'_>, cols: usize, pane: bool) -> Line<'static> {
         if let Some(v) = &self.versions {
             return self.versions_header(v, ctx);
         }
         if let Some(line) = self.commit_header(ctx) {
+            return line;
+        }
+        if let Some(line) = self.since_header(ctx, pane) {
             return line;
         }
         let t = ctx.theme;
@@ -3468,6 +3753,20 @@ impl DiffView {
         // With the files pane beside it, the pane holds the files, their
         // counts and their Viewed marks (NEX-258).
         let mut spans = vec![Span::styled(format!(" {} ", self.pr.pr_ref), t.body)];
+        // `i` could not tell the change (NEX-299): the whole PR shows, and
+        // the header says why, near the start.
+        if let Some(s) = self.since.as_ref()
+            && let Some(why) = s.not_known
+        {
+            spans.push(Span::styled(
+                format!(
+                    "· {}: not known ({}) ",
+                    Self::since_words(s.start, ctx.now_ms),
+                    why.words()
+                ),
+                t.warn,
+            ));
+        }
         // NEX-296: an applied `/` filter takes the place of the counts, as
         // in the list: what it hides is always counted.
         let filtering = self.search.as_ref().filter(|q| q.shown() && !q.editing());
@@ -3560,6 +3859,17 @@ impl DiffView {
         if self.commit.as_ref().is_some_and(|c| c.at.is_none()) {
             spans.push(Span::styled(
                 format!(" · reading the commits{}", t.icons.ellipsis),
+                t.muted,
+            ));
+        }
+        // `i` asked and no answer yet (NEX-299).
+        if let Some(s) = self.since.as_ref().filter(|s| s.reading) {
+            spans.push(Span::styled(
+                format!(
+                    " · reading the change {}{}",
+                    Self::since_words(s.start, ctx.now_ms),
+                    t.icons.ellipsis
+                ),
                 t.muted,
             ));
         }
@@ -5582,7 +5892,14 @@ impl Component for DiffView {
         let seen = self.seen.borrow();
         // While a commit shows, the PR's own hunks: a save replaces the
         // PR's stored marks (NEX-258).
-        let ids = self.commit.as_ref().map_or(&self.hunk_ids, |c| &c.pr_hunks);
+        // While the change since my review shows, the PR's own hunks. A
+        // range not known, or still on its way, shows the whole PR: its
+        // hunks are this diff's (review of #421).
+        let ids = match (&self.commit, &self.since) {
+            (Some(c), _) => &c.pr_hunks,
+            (None, Some(s)) if self.narrowed() => &s.pr_hunks,
+            _ => &self.hunk_ids,
+        };
         Some(Command::SeenHunks {
             id: self.id().clone(),
             hunks: ids
@@ -5718,7 +6035,7 @@ impl Component for DiffView {
             format!("{} of {}", files.len(), d.diff.files_total)
         };
         // A commit or a versions diff: the PR's progress is not its.
-        if self.versions.is_some() || self.shown_commit().is_some() {
+        if self.versions.is_some() || self.shown_commit().is_some() || self.narrowed() {
             return vec![Fact::new("files", shown)];
         }
         // As the header: a moved PR's diff is of an older head.
@@ -5776,6 +6093,14 @@ impl Component for DiffView {
                 oid: c.asked.clone(),
             });
         }
+        // So is the change since my review (NEX-299).
+        if let Some(s) = self.since.as_ref().filter(|s| s.reading) {
+            return Some(Command::SinceDiff {
+                id: self.id().clone(),
+                from: s.from.clone(),
+                to: s.to.clone(),
+            });
+        }
         self.read_versions()
             .or_else(|| Some(Command::OpenDiff(self.id().clone())))
     }
@@ -5814,8 +6139,20 @@ impl Component for DiffView {
         {
             return false;
         }
+        // The change since my review is not the PR's: no lines around
+        // hunks or other order, which read the PR's head (NEX-299).
+        if self.narrowed() && matches!(index, ORDER | MORE | WHOLE) {
+            return false;
+        }
         match index {
             COMMITS => return self.versions.is_none() && self.diff.is_some(),
+            // Where it can act: a review of mine or a head I looked at
+            // (NEX-280); pressed with neither, it says so (`answers`).
+            SINCE => {
+                return self.versions.is_none()
+                    && self.diff.is_some()
+                    && (self.since.is_some() || self.since_start().is_some());
+            }
             STEP => {
                 return self
                     .commit
@@ -5850,6 +6187,8 @@ impl Component for DiffView {
             ORDER => self.versions.is_none() && self.files().len() > 1,
             FOLD => self.has_generated(),
             THREAD => self.shown().threads > 0,
+            // Since my review, only threads (NEX-299).
+            UNFOLD if self.narrowed() => self.shown().threads > 0,
             UNFOLD => self.shown().threads > 0 || self.shown().gaps > 0,
             OPEN_THREAD => self.shown().open > 0,
             // A wrapped line shows whole: nothing to scroll (NEX-177).
@@ -5868,7 +6207,13 @@ impl Component for DiffView {
     /// `{` and `}` in a diff of one file say it is the first or the
     /// last file.
     fn answers(&self, index: usize) -> bool {
-        index == FILE && self.menu.is_none() && self.pane.is_none() && !self.files().is_empty()
+        let free = self.menu.is_none() && self.pane.is_none();
+        match index {
+            FILE => free && !self.files().is_empty(),
+            // `i` says why it has nothing to narrow to (NEX-299).
+            SINCE => free && self.versions.is_none() && self.diff.is_some(),
+            _ => false,
+        }
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> Action {
@@ -5898,6 +6243,16 @@ impl Component for DiffView {
             && self.pane.is_none()
         {
             self.leave_commits();
+            return Action::Consumed;
+        }
+        // So does Esc since my review (NEX-299), as `C`'s.
+        if key.code == KeyCode::Esc
+            && key.modifiers.is_empty()
+            && self.since.is_some()
+            && self.search.is_none()
+            && self.pane.is_none()
+        {
+            self.leave_since();
             return Action::Consumed;
         }
         let action = keys::dispatch(self, key);
@@ -5961,7 +6316,16 @@ impl Component for DiffView {
             }
             (TREE, _) => return self.toggle_pane(),
             (COMMITS, _) if self.commit.is_some() => self.leave_commits(),
-            (COMMITS, _) => return self.enter_commits(),
+            // One scope at a time (NEX-299): `C` leaves the change since
+            // my review.
+            (COMMITS, _) => {
+                if self.since.is_some() {
+                    self.leave_since();
+                }
+                return self.enter_commits();
+            }
+            (SINCE, _) if self.since.is_some() => self.leave_since(),
+            (SINCE, _) => return self.enter_since(),
             (STEP, KeyCode::Char('(')) => return self.step_commit(false),
             (STEP, _) => return self.step_commit(true),
             (SPACE, _) => {
@@ -6133,8 +6497,53 @@ impl Component for DiffView {
                     self.set_diff(Arc::clone(diff), *current);
                 }
             }
+            // While the change since my review shows, the PR's diff waits
+            // for `i` or Esc (NEX-299).
+            Update::Diff { id, diff, current } if id == self.id() && self.narrowed() => {
+                if let Some(s) = self.since.as_mut() {
+                    s.pr = Some((Arc::clone(diff), *current));
+                    s.pr_hunks = hunk_ids(diff);
+                }
+            }
             Update::Diff { id, diff, current } if id == self.id() => {
                 self.set_diff(Arc::clone(diff), *current);
+            }
+            Update::DiffLooked { id, looked } if id == self.id() => {
+                // `r` opens the diff again: by then its head is the one
+                // looked at. The first answer holds.
+                if self.looked_before.is_none() {
+                    self.looked_before = Some(looked.clone());
+                }
+            }
+            Update::SinceDiff {
+                id,
+                from,
+                to,
+                since,
+            } if id == self.id()
+                && self
+                    .since
+                    .as_ref()
+                    .is_some_and(|s| s.reading && s.from == *from && s.to == *to) =>
+            {
+                self.take_since(since);
+            }
+            Update::SinceDiffFailed {
+                id,
+                from,
+                to,
+                message,
+            } if id == self.id()
+                && self
+                    .since
+                    .as_ref()
+                    .is_some_and(|s| s.reading && s.from == *from && s.to == *to) =>
+            {
+                self.since = None;
+                self.said = Some((
+                    format!("the change since your review not read: {}", clean(message)),
+                    true,
+                ));
             }
             // NEX-258: a commit of the PR, in commit steps.
             Update::CommitDiff {
@@ -6229,6 +6638,7 @@ impl Component for DiffView {
                 files,
             } if id == self.id()
                 && self.shown_commit().is_none()
+                && !self.narrowed()
                 && self
                     .diff
                     .as_ref()
@@ -6313,7 +6723,7 @@ impl Component for DiffView {
         // A versions diff's colours come with it (NEX-233); a commit's
         // lines stay plain: the session's colours are of the PR's head
         // (NEX-258).
-        if self.versions.is_some() || self.commit.is_some() {
+        if self.versions.is_some() || self.commit.is_some() || self.narrowed() {
             return None;
         }
         let d = self.diff.clone()?;

@@ -1,0 +1,30 @@
+---
+source: crates/tui/tests/render.rs
+expression: "painted(&h, 160, 20)"
+---
+ ngt · torben@github.com · Needs my review › #4812 › diff                                                                                         synced 2m ago
+ccccc
+ org/api-gateway#4812 · since your review (e1e28e4..3f7d57f, 2 commits) · 1 file · +2 −1 · i whole PR · 1 thread not in this range
+......................cccccccccccccccccccccccccccccccccccccccccccccccccc...........gg.rrr
+─ M src/session.rs  +2 −1 · 1 thread · file 1/1 ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+..y...............ggggrrr
+       ⋯ 82 unchanged lines · lines 83-85 · impl Session {
+▌ 83           let token = cache.get();                                         │ 83           let token = cache.get();
+▌ 84 -         let _guard = lock.lock();                                        │◉84 +         let guard = lock.lock();
+..rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr.........................................cggggggggggggggggggggggggggggggggggggg
+▌        ▸ ◉ lena-s · 1h ago: This lock is held across the await. · 1 reply
+...........cc
+▌                                                                               │ 85 +         drop(guard);
+g.................................................................................ggggggggggggggggggggggggg
+
+
+
+
+
+
+
+
+
+
+
+ j/k scroll · : command · ]/[ hunks · n/N threads · / filter · A activity · L landed · t files pane · enter open · a thread · r sync · esc back · ? all keys

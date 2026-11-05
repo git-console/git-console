@@ -491,3 +491,12 @@ actionable.
   static: a view whose key means another thing on one row returns a
   second table from `keymap` (landed's `NO_PR_KEYS`), with a label of the
   same width, spaces too, or the footer moves the keys after it.
+
+- The diff's `i` (NEX-299) is a scope like `C`: `DiffView::since`
+  holds the PR's diff to go back to, and `narrowed()` is true while the
+  range's rows show. Code that reads the PR's head (syntax colour, lines
+  around hunks, seen marks, `O`) checks `narrowed()` as well as
+  `shown_commit()`. A left-side thread shows in neither scope and counts
+  as "not in this commit/range", never in the file's header.
+  `Update::DiffLooked` comes once per `OpenDiff`; the view keeps the
+  first, since `r` sends the head it shows now.

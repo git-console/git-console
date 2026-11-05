@@ -298,6 +298,28 @@ pub enum Update {
         id: PrId,
         hunks: Vec<u64>,
     },
+    /// The head of this PR's diff the user looked at before it opened now
+    /// (NEX-299): `i` narrows to the change since it when there is no
+    /// review of theirs. `None`: none kept.
+    DiffLooked {
+        id: PrId,
+        looked: Option<crate::seen::Looked>,
+    },
+    /// The change from head `from` to head `to` of a PR's diff (NEX-299,
+    /// `i`): rows, or why it is not known.
+    SinceDiff {
+        id: PrId,
+        from: String,
+        to: String,
+        since: std::sync::Arc<crate::xray::since::Since>,
+    },
+    /// The change from `from` to `to` could not be read: why.
+    SinceDiffFailed {
+        id: PrId,
+        from: String,
+        to: String,
+        message: String,
+    },
     /// Fetching a diff failed; a stored one, if any, stays on screen.
     DiffFailed {
         id: PrId,
@@ -610,6 +632,9 @@ impl Update {
             Self::EventsChanged => "EventsChanged",
             Self::Diff { .. } => "Diff",
             Self::DiffSeen { .. } => "DiffSeen",
+            Self::DiffLooked { .. } => "DiffLooked",
+            Self::SinceDiff { .. } => "SinceDiff",
+            Self::SinceDiffFailed { .. } => "SinceDiffFailed",
             Self::DiffFailed { .. } => "DiffFailed",
             Self::Xray { .. } => "Xray",
             Self::XrayFailed { .. } => "XrayFailed",
@@ -837,6 +862,12 @@ pub enum Command {
     /// first that is not a merge). Answered with `CommitDiff` or
     /// `CommitDiffFailed`.
     CommitDiff { id: PrId, oid: Option<String> },
+    /// The change from head `from` to head `to` of PR `id`, in the diff's
+    /// order (NEX-299, `i`): the versions compare (stored, else read in
+    /// the user lane), then GitHub's patches. One scope read at a time: it
+    /// replaces a commit read still running, and a commit read replaces
+    /// it. Answered with `SinceDiff` or `SinceDiffFailed`.
+    SinceDiff { id: PrId, from: String, to: String },
     /// Prepare re-running the failed jobs of the run this job belongs to
     /// (NEX-31, ADR 0024): read the run and its jobs. Answered with
     /// `RerunPrepared` or `RerunRefused`.
@@ -1802,6 +1833,15 @@ enum Done<P> {
         Option<String>,
         PathBuf,
         Result<crate::xray::commit_diff::CommitDiff>,
+    ),
+    /// The change since a head (NEX-299): the PR, the two heads, the
+    /// cache of the account it read.
+    SinceDiffed(
+        PrId,
+        String,
+        String,
+        PathBuf,
+        Result<crate::xray::since::Since>,
     ),
     /// A version diff's colours (NEX-233), for its PR, heads and path.
     VersionColoured(
@@ -3878,25 +3918,31 @@ impl<P: Provider + Send + Sync> Session<P> {
         Some(crate::seen::file(self.state_dir.as_ref()?, cache.account()))
     }
 
-    /// The diff's seen hunks (NEX-258), read off the loop. None known
-    /// (no state directory, or a file that cannot be read) sends none:
-    /// every hunk shows as not seen.
-    async fn send_seen(&self, id: &PrId) -> bool {
-        let Some(path) = self.seen_file() else {
+    /// The diff's stored entry (NEX-258), read off the loop: its seen
+    /// hunks and the head the user looked at last. `None`: no state
+    /// directory. A file that cannot be read is an empty entry: every
+    /// hunk shows as not seen.
+    async fn seen_entry(&self, id: &PrId) -> Option<crate::seen::Entry> {
+        let path = self.seen_file()?;
+        let key = id.to_string();
+        Some(
+            tokio::task::spawn_blocking(move || {
+                crate::seen::load(&path).remove(&key).unwrap_or_default()
+            })
+            .await
+            .unwrap_or_default(),
+        )
+    }
+
+    /// The diff's seen hunks (NEX-258) from its stored `entry`. None
+    /// known (no state directory) sends none.
+    async fn send_seen(&self, id: &PrId, entry: Option<crate::seen::Entry>) -> bool {
+        let Some(entry) = entry else {
             return true;
         };
-        let key = id.to_string();
-        let hunks = tokio::task::spawn_blocking(move || {
-            crate::seen::load(&path)
-                .remove(&key)
-                .map(|e| e.hunks.into_iter().collect::<Vec<_>>())
-                .unwrap_or_default()
-        })
-        .await
-        .unwrap_or_default();
         self.send(Update::DiffSeen {
             id: id.clone(),
-            hunks,
+            hunks: entry.hunks.into_iter().collect(),
         })
         .await
     }
@@ -4935,6 +4981,45 @@ impl<P: Provider + Send + Sync> Session<P> {
                 Update::CommitDiffFailed {
                     id,
                     oid,
+                    message: e.to_string(),
+                }
+            }
+        };
+        self.send(update).await
+    }
+
+    /// Send the change since a head (NEX-299), or why it could not be
+    /// read. An answer for an account no longer on screen is dropped.
+    async fn since_diffed(
+        &self,
+        id: PrId,
+        from: String,
+        to: String,
+        cache: PathBuf,
+        result: Result<crate::xray::since::Since>,
+    ) -> bool {
+        let ours = cache.as_os_str().is_empty()
+            || self.shown.as_ref().is_some_and(|(c, _)| c.path() == cache);
+        if !ours {
+            return true;
+        }
+        let update = match result {
+            Ok(since) => Update::SinceDiff {
+                id,
+                from,
+                to,
+                since: std::sync::Arc::new(since),
+            },
+            Err(e) => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "the change since a review failed: {}",
+                    e.log_text()
+                );
+                Update::SinceDiffFailed {
+                    id,
+                    from,
+                    to,
                     message: e.to_string(),
                 }
             }
@@ -6455,7 +6540,17 @@ pub async fn run<P, C, F>(
                     s.diff_turn = crate::provider::next_turn();
                     s.diff_pr = Some(id.clone());
                     s.diff_shown = Some(id.clone());
+                    // Read before the diff shows: showing it keeps its
+                    // head as the one looked at (NEX-299).
+                    let entry = s.seen_entry(&id).await;
+                    let looked = s
+                        .send(Update::DiffLooked {
+                            id: id.clone(),
+                            looked: entry.as_ref().and_then(|e| e.looked.clone()),
+                        })
+                        .await;
                     let (alive, fetch) = s.open_diff(id.clone()).await;
+                    let alive = alive && looked;
                     if fetch.is_some() {
                         // A newer request replaces one still running. The
                         // Viewed marks are read after it (NEX-156).
@@ -6470,7 +6565,7 @@ pub async fn run<P, C, F>(
                         viewed_pending = s.read_viewed(id.clone());
                     }
                     alive
-                        && s.send_seen(&id).await
+                        && s.send_seen(&id, entry).await
                         && s.stored_viewed(&id).await
                         && s.activity(None).await
                 }
@@ -6530,6 +6625,32 @@ pub async fn run<P, C, F>(
                             None => (PathBuf::new(), Err(Error::Internal("no account yet".into()))),
                         };
                         Done::CommitDiffed(id, oid, cache, result)
+                    })));
+                    true
+                }
+                Some(Command::SinceDiff { id, from, to }) => {
+                    let (provider, shown, clock, order) =
+                        (s.provider.clone(), s.shown.clone(), s.clock, s.diff_order);
+                    // The diff shows one scope at a time: this replaces a
+                    // commit read still running.
+                    commit_pending = Some(Box::pin(as_user(async move {
+                        let (cache, result) = match shown {
+                            Some((cache, _)) => {
+                                let r = crate::xray::since::read(
+                                    provider.as_deref(),
+                                    &cache,
+                                    &id,
+                                    &from,
+                                    &to,
+                                    order,
+                                    clock,
+                                )
+                                .await;
+                                (cache.path().to_owned(), r)
+                            }
+                            None => (PathBuf::new(), Err(Error::Internal("no account yet".into()))),
+                        };
+                        Done::SinceDiffed(id, from, to, cache, result)
                     })));
                     true
                 }
@@ -6680,6 +6801,7 @@ pub async fn run<P, C, F>(
                     | Done::Counted(..)
                     | Done::VersionDiffed(..)
                     | Done::CommitDiffed(..)
+                    | Done::SinceDiffed(..)
                     | Done::VersionColoured(..)
                     | Done::Coloured(..)
                     | Done::ViewedRead(..)
@@ -6900,7 +7022,8 @@ pub async fn run<P, C, F>(
                 commit_pending = None;
                 match done {
                     Done::CommitDiffed(id, oid, cache, result) => s.commit_diffed(id, oid, cache, result).await,
-                    _ => unreachable!("only commit diffs run here"),
+                    Done::SinceDiffed(id, from, to, cache, result) => s.since_diffed(id, from, to, cache, result).await,
+                    _ => unreachable!("only commit diffs and the change since a head run here"),
                 }
             },
             done = async { version_pending.as_mut().expect("guarded").await }, if version_pending.is_some() => {

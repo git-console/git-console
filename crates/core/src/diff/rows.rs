@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use super::generated::generated;
-use super::order::{Order, arrange};
+use super::order::{Order, arrange, arrange_by};
 use super::{Changed, DiffLine, FileDiff, LineKind, PrDiff, pairs, parse_patch};
 use crate::text::{hidden_chars, shown_code};
 
@@ -187,6 +187,25 @@ impl DiffRows {
         }
         rows.hunk_hashes = hunk_hashes(&rows);
         rows
+    }
+
+    /// As `with_rows`, with the files and their rows put into `order`
+    /// (NEX-299: the change since my review). No seen marks: these rows
+    /// are not the PR's.
+    pub fn ordered_rows(mut diff: PrDiff, files: Vec<Vec<Row>>, order: Order) -> Self {
+        let mut paired: Vec<(FileDiff, Vec<Row>)> = std::mem::take(&mut diff.files)
+            .into_iter()
+            .zip(files)
+            .collect();
+        arrange_by(&mut paired, order, |(f, _)| f);
+        let (files, rows): (Vec<FileDiff>, Vec<Vec<Row>>) = paired.into_iter().unzip();
+        diff.files = files;
+        let mut out = Self::with_rows(diff, rows);
+        if order != Order::Path {
+            out.tree = flat(&out.diff.files, &out.generated);
+            out.order = order;
+        }
+        out
     }
 
     /// The seen-mark hash of the hunk whose header is row `row`.
@@ -937,6 +956,34 @@ mod tests {
         );
         assert_eq!(d.hunk_hash(2), Some(want(&[('-', "x"), ('+', "y")])));
         assert_eq!(d.hunk_hash(3), None, "not a hunk's row");
+    }
+
+    /// NEX-299: rows built per file move with their file into the order
+    /// asked, and the tree follows it.
+    #[test]
+    fn given_rows_move_with_their_file() {
+        let mut big = file("big.rs", None);
+        big.additions = 40;
+        let diff = PrDiff {
+            head_oid: "a".repeat(40),
+            base_oid: "b".repeat(40),
+            base_ref: None,
+            files: vec![file("a.rs", None), big],
+            files_total: 2,
+            fetched_at_ms: 0,
+            blob_oids_known: true,
+        };
+        let note = |n: &str| vec![Row::Note(n.into())];
+        let d = DiffRows::ordered_rows(diff, vec![note("of a"), note("of big")], Order::Largest);
+        assert_eq!(d.files()[0].path, "big.rs");
+        assert_eq!(d.rows[d.file_rows[0] + 1], Row::Note("of big".into()));
+        assert_eq!(d.rows[d.file_rows[1] + 1], Row::Note("of a".into()));
+        assert_eq!(d.order, Order::Largest);
+        assert!(
+            matches!(&d.tree[0].node, TreeNode::File { name, .. } if name == "big.rs"),
+            "{:?}",
+            d.tree
+        );
     }
 
     /// NEX-156: the tree lists folders first, then files, each by name;

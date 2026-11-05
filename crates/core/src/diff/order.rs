@@ -61,15 +61,25 @@ impl Order {
 /// Put `files`, in the host's order, into `order`. The sort is stable: the
 /// host's order breaks ties.
 pub fn arrange(files: &mut [FileDiff], order: Order) {
+    arrange_by(files, order, |f| f);
+}
+
+/// As `arrange`, for items that each hold a file (NEX-299: a file and
+/// its rows).
+pub fn arrange_by<T>(items: &mut [T], order: Order, file: impl Fn(&T) -> &FileDiff) {
     match order {
         Order::Path => {}
-        Order::Largest => files.sort_by_key(|f| {
+        Order::Largest => items.sort_by_key(|x| {
+            let f = file(x);
             (
                 generated(&f.path),
                 std::cmp::Reverse(f.additions + f.deletions),
             )
         }),
-        Order::TestsLast => files.sort_by_key(|f| (generated(&f.path), is_test(&f.path))),
+        Order::TestsLast => items.sort_by_key(|x| {
+            let f = file(x);
+            (generated(&f.path), is_test(&f.path))
+        }),
     }
 }
 

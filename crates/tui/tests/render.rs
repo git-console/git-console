@@ -7301,6 +7301,542 @@ mod diff_view {
         insta::assert_snapshot!(painted(&h, 120, 20));
     }
 
+    /// NEX-299: my review's commit, and the head of `sample`.
+    const REVIEWED: &str = "e1e28e4fbeb92c8201c578cc3cb00877c4d0fad7";
+    const HEAD: &str = "3f7d57f23ba50c5c93879881cfeb27835e4934b6";
+
+    /// The diff of `sample` with the PR's detail; `review`: my latest
+    /// review was on `REVIEWED`.
+    fn since_diff(theme: Theme, review: bool) -> Harness {
+        let mut h = open_pane(theme, sample(), false);
+        if review {
+            let mut view = with_detail(MIN);
+            view.summary.details.as_mut().expect("detail").my_review =
+                Some(Some(ngt_core::review::ReviewedAt {
+                    commit_oid: REVIEWED.into(),
+                    submitted_at_ms: NOW - 3 * HOUR,
+                }));
+            h.app.update(&Update::Pr(Box::new(view)));
+        }
+        h
+    }
+
+    /// The change since `REVIEWED`: one push to `src/session.rs`.
+    fn since_rows() -> std::sync::Arc<ngt_core::diff::rows::DiffRows> {
+        std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(PrDiff {
+            base_oid: REVIEWED.into(),
+            files: vec![file(
+                "src/session.rs",
+                "modified",
+                2,
+                1,
+                Some(
+                    "@@ -83,2 +83,3 @@ impl Session {\n         let token = cache.get();\n-        let _guard = lock.lock();\n+        let guard = lock.lock();\n+        drop(guard);",
+                ),
+            )],
+            files_total: 1,
+            ..sample()
+        }))
+    }
+
+    /// The answer to `i` from `from`: rows of a plain push with two
+    /// commits, or why the range is not known.
+    fn since_arrives(h: &mut Harness, from: &str, not_known: bool) {
+        use ngt_core::xray::since::{NotKnown, Pushes, Shown, Since};
+        let shown = if not_known {
+            Shown::NotKnown(NotKnown::ForcePush)
+        } else {
+            Shown::Rows {
+                how: ngt_core::xray::compare::How::Pushed,
+                rows: since_rows(),
+            }
+        };
+        h.app.update(&Update::SinceDiff {
+            id: queue()[0].id.clone(),
+            from: from.into(),
+            to: HEAD.into(),
+            since: std::sync::Arc::new(Since {
+                shown,
+                pushes: Some(Pushes {
+                    commits: Some(2),
+                    force_pushes: 0,
+                }),
+            }),
+        });
+    }
+
+    /// NEX-299 (doc 41 P2.2, D6): `i` asks for the change from my
+    /// review's commit to the diff's head; the whole PR shows until it
+    /// comes. Then the header says where the range comes from and the
+    /// rows hold only that change. `i` again shows the whole PR.
+    #[test]
+    fn i_narrows_the_diff_to_the_change_since_my_review() {
+        let mut h = since_diff(Theme::new(IconSet::Unicode, false), true);
+        let _ = h.screen(120, 30);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('i'));
+        assert_eq!(
+            commands_of(&mut h),
+            [Command::SinceDiff {
+                id: queue()[0].id.clone(),
+                from: REVIEWED.into(),
+                to: HEAD.into(),
+            }]
+        );
+        let waiting = h.screen(160, 30);
+        assert!(
+            waiting.contains("reading the change since your review⋯"),
+            "{waiting}"
+        );
+        assert!(waiting.contains("docs/SESSION.md"), "{waiting}");
+        since_arrives(&mut h, REVIEWED, false);
+        let screen = h.screen(160, 30);
+        assert!(
+            screen.contains(
+                "since your review (e1e28e4..3f7d57f, 2 commits) · 1 file · +2 −1 · i whole PR"
+            ),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("drop(guard);") && !screen.contains("docs/SESSION.md"),
+            "only the change since the review\n{screen}"
+        );
+        h.press(KeyCode::Char('i'));
+        let back = h.screen(160, 30);
+        assert!(back.contains("the whole PR"), "{back}");
+        assert!(
+            back.contains("docs/SESSION.md") && !back.contains("since your review"),
+            "{back}"
+        );
+        assert!(commands_of(&mut h).is_empty(), "the PR's diff was kept");
+    }
+
+    /// With no review of mine, `i` starts at the head of this diff I
+    /// looked at before it opened. A second answer (after `r`, the head
+    /// just shown) does not move the start.
+    #[test]
+    fn with_no_review_i_starts_where_i_last_looked() {
+        let mut h = since_diff(Theme::new(IconSet::Unicode, false), false);
+        let looked = |head: &str, at_ms| Update::DiffLooked {
+            id: queue()[0].id.clone(),
+            looked: Some(ngt_core::seen::Looked {
+                head: head.into(),
+                at_ms,
+            }),
+        };
+        h.app.update(&looked(REVIEWED, NOW - 2 * HOUR));
+        h.app.update(&looked(HEAD, NOW));
+        let _ = h.screen(120, 30);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('i'));
+        assert_eq!(
+            commands_of(&mut h),
+            [Command::SinceDiff {
+                id: queue()[0].id.clone(),
+                from: REVIEWED.into(),
+                to: HEAD.into(),
+            }]
+        );
+        since_arrives(&mut h, REVIEWED, false);
+        let screen = h.screen(160, 30);
+        assert!(
+            screen.contains("since you looked 2h ago (e1e28e4..3f7d57f, 2 commits)"),
+            "{screen}"
+        );
+    }
+
+    /// With no review and no head looked at before, `i` is not offered
+    /// (NEX-280), and pressed it says why: it never fails silently. A
+    /// review on the diff's own head says nothing changed.
+    #[test]
+    fn i_says_when_it_has_nothing_to_narrow_to() {
+        let mut h = since_diff(Theme::new(IconSet::Unicode, false), false);
+        h.app.update(&Update::DiffLooked {
+            id: queue()[0].id.clone(),
+            looked: None,
+        });
+        h.press(KeyCode::Char('?'));
+        let help = h.screen(200, 50);
+        assert!(!help.contains("since your review, or"), "{help}");
+        h.press(KeyCode::Esc);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('i'));
+        assert!(commands_of(&mut h).is_empty());
+        let said = h.screen(200, 50);
+        assert!(
+            said.contains("no review of yours and no earlier look at this diff"),
+            "{said}"
+        );
+        // A review: offered, in `?` too.
+        let mut h = since_diff(Theme::new(IconSet::Unicode, false), true);
+        h.press(KeyCode::Char('?'));
+        let help = h.screen(200, 50);
+        assert!(
+            help.contains("since your review, or the whole PR"),
+            "{help}"
+        );
+        h.press(KeyCode::Esc);
+        // The review was on the head shown: nothing changed since.
+        let mut view = with_detail(MIN);
+        view.summary.details.as_mut().expect("detail").my_review =
+            Some(Some(ngt_core::review::ReviewedAt {
+                commit_oid: HEAD.into(),
+                submitted_at_ms: NOW - HOUR,
+            }));
+        h.app.update(&Update::Pr(Box::new(view)));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('i'));
+        assert!(commands_of(&mut h).is_empty());
+        let same = h.screen(200, 50);
+        assert!(
+            same.contains("no change since your review: the head is still 3f7d57f"),
+            "{same}"
+        );
+    }
+
+    /// When the chain cannot be told (a force push GitHub collected), the
+    /// header says so and the whole PR shows; `i` again clears it. A
+    /// failed read says why.
+    #[test]
+    fn a_range_not_known_shows_the_whole_pr_and_says_why() {
+        let mut h = since_diff(Theme::new(IconSet::Unicode, false), true);
+        h.press(KeyCode::Char('i'));
+        since_arrives(&mut h, REVIEWED, true);
+        let screen = h.screen(160, 30);
+        assert!(
+            screen.contains("since your review: not known (force push)"),
+            "{screen}"
+        );
+        assert!(screen.contains("docs/SESSION.md"), "{screen}");
+        h.press(KeyCode::Char('i'));
+        assert!(!h.screen(160, 30).contains("not known (force push)"));
+        h.press(KeyCode::Char('i'));
+        h.app.update(&Update::SinceDiffFailed {
+            id: queue()[0].id.clone(),
+            from: REVIEWED.into(),
+            to: HEAD.into(),
+            message: "cannot reach github.com".into(),
+        });
+        let failed = h.screen(160, 30);
+        assert!(
+            failed.contains("the change since your review not read: cannot reach github.com"),
+            "{failed}"
+        );
+        assert!(!failed.contains("reading the change"), "{failed}");
+    }
+
+    /// One scope at a time: `C` leaves the change since my review for
+    /// commit steps, and `i` leaves commit steps. Esc leaves it too.
+    #[test]
+    fn i_and_c_are_one_scope_at_a_time() {
+        let mut h = since_diff(Theme::new(IconSet::Unicode, false), true);
+        let id = queue()[0].id.clone();
+        h.press(KeyCode::Char('i'));
+        since_arrives(&mut h, REVIEWED, false);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('C'));
+        assert!(commands_of(&mut h).contains(&Command::CommitDiff {
+            id: id.clone(),
+            oid: None,
+        }));
+        commit_arrives(&mut h, 0);
+        let steps = h.screen(160, 30);
+        assert!(
+            steps.contains("commit 1/3") && !steps.contains("since your review"),
+            "{steps}"
+        );
+        h.press(KeyCode::Char('i'));
+        assert!(commands_of(&mut h).contains(&Command::SinceDiff {
+            id,
+            from: REVIEWED.into(),
+            to: HEAD.into(),
+        }));
+        since_arrives(&mut h, REVIEWED, false);
+        let since = h.screen(160, 30);
+        assert!(
+            since.contains("since your review (") && !since.contains("commit 1/3"),
+            "{since}"
+        );
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.view_name(), "Diff");
+        let back = h.screen(160, 30);
+        assert!(
+            back.contains("docs/SESSION.md") && !back.contains("since your review ("),
+            "{back}"
+        );
+    }
+
+    /// While the change since my review shows, a save keeps the PR's own
+    /// seen hunks, never the range's.
+    #[test]
+    fn the_change_since_my_review_keeps_the_prs_seen_marks() {
+        let mut h = since_diff(Theme::new(IconSet::Unicode, false), true);
+        let _ = h.screen(120, 60);
+        h.app.set_now(NOW + 300);
+        let _ = h.screen(120, 60);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('i'));
+        since_arrives(&mut h, REVIEWED, false);
+        let screen = h.screen(120, 60);
+        assert!(!screen.contains("seen ·"), "no seen marks\n{screen}");
+        h.press(KeyCode::Char('q'));
+        let saved: Vec<Vec<u64>> = commands_of(&mut h)
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::SeenHunks { hunks, .. } => Some(hunks),
+                _ => None,
+            })
+            .collect();
+        assert!(!saved.is_empty(), "a save");
+        assert!(saved.iter().all(|h| h.len() == 3), "{saved:?}");
+    }
+
+    /// The rows since my review are not the PR's: the lines `E` opened
+    /// around the PR's hunks do not show in them, `e` and `E` are not
+    /// offered, and no syntax colour of the PR's rows is asked for.
+    #[test]
+    fn the_change_since_my_review_keeps_the_prs_lines_and_colours_out() {
+        let mut h = since_diff(Theme::new(IconSet::Unicode, true), true);
+        let _ = h.screen(120, 30);
+        h.press(KeyCode::Char('E'));
+        let (id, path) = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::Context { id, path, .. } if path == "src/session.rs" => Some((id, path)),
+                _ => None,
+            })
+            .expect("E asks for the file's text");
+        // The file at the head, as `sample`'s hunk has it.
+        let text: String = (1..=81)
+            .map(|n| format!("// line {n}\n"))
+            .chain(
+                [
+                    "    fn refresh(&mut self) {\n",
+                    "        let token = cache.get();\n",
+                    "        let guard = lock.lock();\n",
+                    "        drop(guard);\n",
+                    "        if token.expired() {",
+                ]
+                .map(str::to_owned),
+            )
+            .collect();
+        h.app.update(&Update::Context {
+            id,
+            head_oid: HEAD.into(),
+            path: path.clone(),
+            text: std::sync::Arc::new(ngt_core::diff::FileText::new(&path, &text, false)),
+        });
+        assert!(h.screen(120, 30).contains("// line 5"), "E shows the file");
+        h.press(KeyCode::Char('i'));
+        let _ = commands_of(&mut h);
+        since_arrives(&mut h, REVIEWED, false);
+        let screen = h.screen(120, 60);
+        assert!(!screen.contains("// line"), "{screen}");
+        assert!(
+            !commands_of(&mut h)
+                .iter()
+                .any(|c| matches!(c, Command::Colour { .. } | Command::Context { .. })),
+            "nothing of the PR's head is asked for"
+        );
+        h.press(KeyCode::Char('?'));
+        let help = h.screen(200, 50);
+        assert!(
+            !help.contains("whole file or hunks only") && !help.contains("20 more lines"),
+            "{help}"
+        );
+    }
+
+    /// A thread on the left side is on a line of the PR's base, not of
+    /// my review's commit: it shows in the whole PR only, and is counted.
+    /// A colour answer for the PR's rows paints none of the range's.
+    #[test]
+    fn the_range_takes_no_left_thread_and_no_colour_of_the_prs_rows() {
+        let mut h = since_diff(Theme::new(IconSet::Unicode, true), true);
+        let mut view = with_detail(MIN);
+        let detail = view.detail.as_mut().expect("detail");
+        detail.threads[0].diff_side = Some("LEFT".into());
+        view.summary.details.as_mut().expect("detail").my_review =
+            Some(Some(ngt_core::review::ReviewedAt {
+                commit_oid: REVIEWED.into(),
+                submitted_at_ms: NOW - 3 * HOUR,
+            }));
+        h.app.update(&Update::Pr(Box::new(view)));
+        assert!(
+            h.screen(160, 30)
+                .contains("This lock is held across the await."),
+            "on the old line 84 in the whole PR"
+        );
+        h.press(KeyCode::Char('i'));
+        since_arrives(&mut h, REVIEWED, false);
+        let screen = h.screen(160, 30);
+        assert!(
+            !screen.contains("This lock is held across the await."),
+            "{screen}"
+        );
+        assert!(screen.contains("2 threads not in this range"), "{screen}");
+        let before = painted(&h, 160, 20);
+        let run = ngt_core::syntax::Run {
+            start: 0,
+            end: 40,
+            colour: ngt_core::syntax::Colour {
+                index: Some(3),
+                role: ngt_core::syntax::Role::Keyword,
+            },
+        };
+        h.app.update(&Update::Colours {
+            id: queue()[0].id.clone(),
+            head_oid: HEAD.into(),
+            files: vec![("src/session.rs".into(), vec![Some(vec![run]); 4])],
+        });
+        assert_eq!(painted(&h, 160, 20), before);
+    }
+
+    /// A PR diff that comes while the range shows (the answer to `r`, or
+    /// a push) waits for `i`; after a push the header says the PR moved.
+    #[test]
+    fn a_new_pr_diff_waits_while_the_range_shows() {
+        let mut h = since_diff(Theme::new(IconSet::Unicode, false), true);
+        h.press(KeyCode::Char('i'));
+        since_arrives(&mut h, REVIEWED, false);
+        let mut pushed = sample();
+        pushed.head_oid = "9".repeat(40);
+        pushed.files.truncate(2);
+        pushed.files_total = 2;
+        h.app.update(&Update::Diff {
+            id: queue()[0].id.clone(),
+            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(pushed)),
+            current: true,
+        });
+        let screen = h.screen(160, 30);
+        assert!(
+            screen.contains("since your review (") && screen.contains("the PR has moved"),
+            "{screen}"
+        );
+        assert!(!screen.contains("docs/SESSION.md"), "{screen}");
+        h.press(KeyCode::Char('i'));
+        let back = h.screen(160, 30);
+        assert!(
+            back.contains("2 files") && back.contains("on 9999999"),
+            "the new PR diff\n{back}"
+        );
+    }
+
+    #[test]
+    fn diff_since_review_80x24() {
+        let mut h = since_diff(Theme::new(IconSet::Unicode, false), true);
+        h.press(KeyCode::Char('i'));
+        since_arrives(&mut h, REVIEWED, false);
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    #[test]
+    fn diff_since_review_200x50() {
+        let mut h = since_diff(Theme::new(IconSet::Unicode, false), true);
+        h.press(KeyCode::Char('i'));
+        since_arrives(&mut h, REVIEWED, false);
+        insta::assert_snapshot!(h.screen(200, 50));
+    }
+
+    #[test]
+    fn diff_since_review_ascii_80x24() {
+        let mut h = since_diff(Theme::new(IconSet::Ascii, false), true);
+        h.press(KeyCode::Char('i'));
+        since_arrives(&mut h, REVIEWED, false);
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    #[test]
+    fn diff_since_review_painted() {
+        let mut h = since_diff(Theme::new(IconSet::Unicode, true), true);
+        h.press(KeyCode::Char('i'));
+        since_arrives(&mut h, REVIEWED, false);
+        insta::assert_snapshot!(painted(&h, 160, 20));
+    }
+
+    /// While "not known" shows, the whole PR is on screen: a newer diff
+    /// that comes then is the one a save keeps seen marks for (review of
+    /// #421).
+    #[test]
+    fn a_range_not_known_saves_the_newer_diffs_seen_marks() {
+        let mut h = since_diff(Theme::new(IconSet::Unicode, false), true);
+        h.press(KeyCode::Char('i'));
+        since_arrives(&mut h, REVIEWED, true);
+        h.app.update(&Update::Diff {
+            id: queue()[0].id.clone(),
+            diff: std::sync::Arc::new(ngt_core::diff::rows::DiffRows::new(changed_in_place())),
+            current: true,
+        });
+        let _ = h.screen(120, 40);
+        h.app.set_now(NOW + 300);
+        let _ = h.screen(120, 40);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('q'));
+        let saved: Vec<Vec<u64>> = commands_of(&mut h)
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::SeenHunks { hunks, .. } => Some(hunks),
+                _ => None,
+            })
+            .collect();
+        assert!(saved.last().is_some_and(|h| !h.is_empty()), "{saved:?}");
+    }
+
+    /// After a rebase the range is a patch of patches: a line the PR's own
+    /// change removes carries its base line number. A thread on head line
+    /// 84 shows under the head's line 84, not under a removed line that
+    /// had 84 in the base (review of #421).
+    #[test]
+    fn a_rewritten_range_puts_a_thread_on_its_head_line() {
+        use ngt_core::xray::interdiff::{interdiff, rows_of};
+        let hunks = |patch: &str| ngt_core::diff::parse_patch(patch).unwrap();
+        let older = hunks(
+            "@@ -83,3 +83,3 @@\n         let token = cache.get();\n-        let held_old = lock.lock();\n+        let first_try = lock.lock();\n         token.check();",
+        );
+        let newer = hunks(
+            "@@ -83,3 +83,3 @@\n         let token = cache.get();\n-        let held_old = lock.lock();\n+        let moved_out = guard();\n         token.check();",
+        );
+        let d = interdiff(&older, &newer, std::time::Duration::from_secs(5)).unwrap();
+        let rows = ngt_core::diff::rows::DiffRows::with_rows(
+            PrDiff {
+                base_oid: REVIEWED.into(),
+                files: vec![file("src/session.rs", "modified", 1, 1, None)],
+                files_total: 1,
+                ..sample()
+            },
+            vec![rows_of(&d)],
+        );
+        let mut h = since_diff(Theme::new(IconSet::Unicode, false), true);
+        h.press(KeyCode::Char('i'));
+        h.app.update(&Update::SinceDiff {
+            id: queue()[0].id.clone(),
+            from: REVIEWED.into(),
+            to: HEAD.into(),
+            since: std::sync::Arc::new(ngt_core::xray::since::Since {
+                shown: ngt_core::xray::since::Shown::Rows {
+                    how: ngt_core::xray::compare::How::Rewritten,
+                    rows: std::sync::Arc::new(rows),
+                },
+                pushes: None,
+            }),
+        });
+        let screen = h.screen(160, 40);
+        let at = |text: &str| screen.lines().position(|l| l.contains(text));
+        let (removed, added, thread) = (
+            at("held_old").expect(&screen),
+            at("moved_out").expect(&screen),
+            at("This lock is held across the await.").expect(&screen),
+        );
+        assert!(removed < added && added < thread, "{screen}");
+    }
+
+    #[test]
+    fn diff_since_review_not_known_80x24() {
+        let mut h = since_diff(Theme::new(IconSet::Unicode, false), true);
+        h.press(KeyCode::Char('i'));
+        since_arrives(&mut h, REVIEWED, true);
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
     /// NEX-296: `sample` with three hunks in `src/session.rs`, the
     /// guard in the second, where the thread is.
     fn search_sample() -> PrDiff {

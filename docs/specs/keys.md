@@ -164,7 +164,7 @@ each one.
 | `v` | PR, diff | approve |
 | `w` | diff | wrap or cut long lines |
 | `W` | diff | hide or show changes that only touch whitespace: such hunks fold, such lines are faint (kept per account, NEX-258) |
-| `C` | diff | commit steps: one commit of the PR at a time, from the chosen thread's commit or the first; `C` again or Esc: the whole PR (NEX-258) |
+| `C` | diff | commit steps: one commit of the PR at a time, from the chosen thread's commit or the first; `C` again or Esc: the whole PR (NEX-258). It leaves the change since your review (`i`): one scope at a time (NEX-299) |
 | `(` `)` | diff, in commit steps | previous, next commit; merges are skipped (NEX-258) |
 | `W` | PR | ready for review, or draft |
 | `x` | PR | close or reopen |
@@ -173,6 +173,7 @@ each one.
 | `z` | diff | show or fold generated files |
 | `z` `Z` | `:next` | snooze or wake; the other tab |
 | `i` | `:next` | since you looked: the files changed from the head of the diff you last opened to the head now (NEX-261) |
+| `i` | diff | since your review: only what changed from the commit of your latest review to the diff's head; with no review, from the head you last opened the diff at. `i` again or Esc: the whole PR. It leaves commit steps (`C`): one scope at a time. Offered only with a review or an earlier look; pressed without, it says why (NEX-299) |
 | `/` | list, activity, landed, `:next`, `:ci` | filter; on an applied filter, `/` edits it and Esc puts it back, a second Esc clears it (NEX-271) |
 | `/` | diff | filter to the hunks with a match in code, hunk sections, paths or thread text, with the list's smart case and keys; Esc clears it, and the line on top stays (NEX-296). In the files pane, `/` filters file names (NEX-298) |
 | `/` | search | change the search |

@@ -129,6 +129,9 @@ struct State {
     /// `pushed_patch` answers and calls (NEX-233).
     pushed_patches: Mutex<VecDeque<Result<Option<crate::xray::version_diff::FilePatch>>>>,
     pushed_patch_calls: Mutex<Vec<String>>,
+    /// `own_change` answers (NEX-247), and each call's base and head.
+    owns: Mutex<VecDeque<Result<crate::xray::compare::OwnChange>>>,
+    own_calls: Mutex<Vec<(String, String)>>,
     /// Answers for `ci_retention` (NEX-75), and the repos it was asked for.
     retention: Mutex<VecDeque<Result<Option<u32>>>>,
     retention_calls: Mutex<Vec<String>>,
@@ -509,11 +512,18 @@ impl Provider for Fake {
     async fn own_change(
         &self,
         _repo_db_id: u64,
-        _base: &str,
-        _head: &str,
+        base: &str,
+        head: &str,
     ) -> Result<std::sync::Arc<crate::xray::compare::OwnChange>> {
         self.0.request("own_change").await;
-        Err(Error::Internal("no own_change answer".into()))
+        self.0
+            .own_calls
+            .lock()
+            .unwrap()
+            .push((base.to_owned(), head.to_owned()));
+        let next = self.0.owns.lock().unwrap().pop_front();
+        next.map(|r| r.map(std::sync::Arc::new))
+            .unwrap_or_else(|| Err(Error::Internal("no own_change answer".into())))
     }
 
     async fn run_of_job(&self, _full_name: &str, _job_id: u64) -> Result<crate::rerun::RunInfo> {
@@ -4638,6 +4648,151 @@ mod since_review {
         assert!(pr.detail.is_some(), "the detail is kept");
         assert!(pr.since_review.is_none());
     }
+
+    /// NEX-299: `i` in the diff. After a plain push the compare is read
+    /// in the user lane and stored, then GitHub's patches of the push; the
+    /// answer says what GitHub said came after my review. The next time
+    /// the stored compare serves. A reviewed commit GitHub no longer has
+    /// is not known (force push), with nothing read; so is a range whose
+    /// older head the compare cannot find.
+    #[tokio::test(start_paused = true)]
+    async fn the_change_since_my_review_is_read_for_the_diff() {
+        use crate::provider::Lane;
+        use crate::xray::compare::{Compare, HEAD_GONE, How, Lines, OwnChange, OwnFile};
+        use crate::xray::since::{NotKnown, Pushes, Shown};
+        fresh_clock();
+        let (mut run, state, dir) = open_session("since-diff").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_pr_detail(clock(), detail_at(HEAD))
+            .await
+            .unwrap();
+        let mut c = changes();
+        c.force_pushes = 0;
+        let line = |o: &str| crate::review::CommitLine {
+            oid: o.repeat(40),
+            headline: "Drop the guard".into(),
+        };
+        c.new_commits = Some(vec![line("3"), line("4")]);
+        cache
+            .record_since_review(pr_id(1), clock(), c.clone())
+            .await
+            .unwrap();
+        let pushed = Compare {
+            a: REVIEWED.into(),
+            b: HEAD.into(),
+            base_oid: "f".repeat(40),
+            a_base: Some("0".repeat(40)),
+            b_base: Some("0".repeat(40)),
+            how: How::Pushed,
+            files: Vec::new(),
+            complete: true,
+            own_complete: None,
+            fetched_at_ms: clock(),
+        };
+        let own = || OwnChange {
+            files: vec![OwnFile {
+                path: "src/a.rs".into(),
+                previous_path: None,
+                status: crate::diff::FileStatus::Modified,
+                blob: None,
+                lines: Lines::Counted {
+                    additions: 1,
+                    deletions: 0,
+                },
+                patch: Some("@@ -1 +1,2 @@\n a\n+b".into()),
+            }],
+            complete: true,
+        };
+        state.compares.lock().unwrap().push_back(Ok(pushed));
+        state.owns.lock().unwrap().extend([Ok(own()), Ok(own())]);
+        let ask = |from: &str| Command::SinceDiff {
+            id: pr_id(1),
+            from: from.into(),
+            to: HEAD.into(),
+        };
+        let answer = async |run: &mut Run| {
+            run.until(|u| matches!(u, Update::SinceDiff { .. } | Update::SinceDiffFailed { .. }))
+                .await
+        };
+        for _ in 0..2 {
+            run.send(ask(REVIEWED)).await;
+            let u = answer(&mut run).await;
+            let Update::SinceDiff { since, .. } = &u else {
+                panic!("{u:?}")
+            };
+            let Shown::Rows { how, rows } = &since.shown else {
+                panic!("{u:?}")
+            };
+            assert_eq!(*how, How::Pushed);
+            let f = &rows.files()[0];
+            assert_eq!((f.path.as_str(), f.additions), ("src/a.rs", 1));
+            assert_eq!(
+                since.pushes,
+                Some(Pushes {
+                    commits: Some(2),
+                    force_pushes: 0,
+                })
+            );
+        }
+        assert_eq!(state.compare_calls.lock().unwrap().len(), 1, "then stored");
+        assert_eq!(state.lanes_of("compare_versions"), [Lane::User]);
+        assert_eq!(state.lanes_of("own_change"), [Lane::User; 2]);
+        assert_eq!(
+            state.own_calls.lock().unwrap()[0],
+            (REVIEWED.to_owned(), HEAD.to_owned()),
+            "the push alone"
+        );
+        // GitHub no longer has the reviewed commit.
+        c.reviewed_found = false;
+        c.new_commits = None;
+        c.files.clear();
+        cache
+            .record_since_review(pr_id(1), clock() + 1, c)
+            .await
+            .unwrap();
+        run.send(ask(REVIEWED)).await;
+        let u = answer(&mut run).await;
+        assert!(
+            matches!(&u, Update::SinceDiff { since, .. }
+                if matches!(since.shown, Shown::NotKnown(NotKnown::ForcePush))),
+            "{u:?}"
+        );
+        // A head the compare cannot find.
+        let gone = "5".repeat(40);
+        state
+            .compares
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::NotFound {
+                what: HEAD_GONE.into(),
+            }));
+        run.send(ask(&gone)).await;
+        let u = answer(&mut run).await;
+        assert!(
+            matches!(&u, Update::SinceDiff { since, from, .. }
+                if *from == gone
+                    && since.pushes.is_none()
+                    && matches!(since.shown, Shown::NotKnown(NotKnown::ForcePush))),
+            "{u:?}"
+        );
+        assert_eq!(state.compare_calls.lock().unwrap().len(), 2);
+        // Another failure is said as it is.
+        state
+            .compares
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::Network {
+                host: "github.com".into(),
+                message: "timed out".into(),
+            }));
+        run.send(ask(&gone)).await;
+        let u = answer(&mut run).await;
+        assert!(
+            matches!(&u, Update::SinceDiffFailed { message, .. } if message.contains("timed out")),
+            "{u:?}"
+        );
+    }
 }
 
 mod diffs {
@@ -4857,6 +5012,54 @@ mod diffs {
         run.send(Command::OpenDiff(pr_id(1))).await;
         run.until(|u| matches!(u, Update::DiffFailed { .. })).await;
         assert_eq!(looked(), Some(HEAD.to_owned()));
+        STATE_DIR.with(|s| *s.borrow_mut() = None);
+    }
+
+    /// NEX-299: opening a diff sends the head the user looked at before,
+    /// ahead of the diff: showing the diff keeps its own head as looked.
+    #[tokio::test(start_paused = true)]
+    async fn the_head_looked_at_before_comes_ahead_of_the_diff() {
+        fresh_clock();
+        let state_dir = Dir::new("since-looked-state");
+        STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+        let (mut run, state, dir) = open_session("since-looked").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let old = "1".repeat(40);
+        cache
+            .record_pr_detail(clock(), with_head(&old))
+            .await
+            .unwrap();
+        state.diffs.lock().unwrap().push_back(Ok(diff(&old)));
+        let opened = async |run: &mut Run| {
+            let looked = run
+                .until(|u| matches!(u, Update::DiffLooked { .. } | Update::Diff { .. }))
+                .await;
+            let Update::DiffLooked { looked, .. } = looked else {
+                panic!("the diff came first: {looked:?}")
+            };
+            run.until(|u| matches!(u, Update::Diff { .. })).await;
+            looked.map(|l| l.head)
+        };
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        assert_eq!(opened(&mut run).await, None, "never looked");
+        // A push, its diff read ahead (NEX-217), and the diff again: the
+        // head looked at before, not the one it shows now.
+        cache
+            .record_pr_detail(clock(), with_head(HEAD))
+            .await
+            .unwrap();
+        cache
+            .record_pr_diff(pr_id(1), clock(), diff(HEAD))
+            .await
+            .unwrap();
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        assert_eq!(opened(&mut run).await, Some(old));
+        run.send(Command::OpenDiff(pr_id(1))).await;
+        assert_eq!(
+            opened(&mut run).await,
+            Some(HEAD.to_owned()),
+            "then this one"
+        );
         STATE_DIR.with(|s| *s.borrow_mut() = None);
     }
 

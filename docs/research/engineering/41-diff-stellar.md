@@ -153,7 +153,8 @@ see. Evidence: the mockup caption ("Enter in the pane jumps"), and
 cycles shown, focused, hidden; (c) no focus, keep `f`. Recommend (a).
 `Tab` is free in the diff and means "next section" in the list.
 
-**P2.2 "Since my review" inside the diff (M, medium risk). D6.**
+**P2.2 "Since my review" inside the diff (M, medium risk). D6.** Built
+in NEX-299; `docs/specs/design.md` holds what shipped.
 A key narrows the diff to what changed since your last review (GitHub's
 review commit to the head), or since the head you last looked at (the
 head `:next` stores for `i`). It uses the versions compare (NEX-233) and

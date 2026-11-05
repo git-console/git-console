@@ -267,7 +267,7 @@ pub fn interdiff(a: &[Hunk], b: &[Hunk], deadline: Duration) -> Option<Interdiff
 /// per place, its lines with word changes between a dropped and a new
 /// line, and a note for the lines folded after the last place. Each
 /// line's text starts with its patch's mark.
-fn rows_of(d: &Interdiff) -> Vec<Row> {
+pub fn rows_of(d: &Interdiff) -> Vec<Row> {
     let mut rows = Vec::new();
     for h in &d.hunks {
         rows.push(Row::Hunk(hunk_row(h.kept_before)));
@@ -371,6 +371,60 @@ pub fn patch_of(
     Ok((patch, size, Some(f.clone())))
 }
 
+/// Why a patch of patches has no lines to show, in words.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoLines {
+    pub note: String,
+    /// GitHub's sizes of the two changes are still true.
+    pub sizes_hold: bool,
+}
+
+/// The patch of patches of one file from each version's own change, or
+/// why it has no lines. Slow for big patches: never on the UI loop.
+pub fn compared(
+    a_patch: &Patch,
+    b_patch: &Patch,
+    deadline: Duration,
+) -> std::result::Result<Interdiff, NoLines> {
+    let no_lines = |note: String, sizes_hold| NoLines { note, sizes_hold };
+    let mut hunks: Vec<&[Hunk]> = Vec::with_capacity(2);
+    for (p, which) in [(a_patch, "older"), (b_patch, "newer")] {
+        match p {
+            Patch::Hunks(h) => hunks.push(h),
+            // GitHub's counts stay: they are true without the lines.
+            Patch::NotSent => {
+                return Err(no_lines(
+                    format!(
+                        "GitHub sends no patch of this file at the {which} version (a binary, or a diff too large to show): no line view"
+                    ),
+                    true,
+                ));
+            }
+            Patch::Bad(e) => {
+                return Err(no_lines(
+                    format!("cannot show GitHub's patch of the {which} version: {e}"),
+                    false,
+                ));
+            }
+        }
+    }
+    let Some(d) = interdiff(hunks[0], hunks[1], deadline) else {
+        return Err(no_lines(
+            format!("too slow to diff (more than {} s)", deadline.as_secs()),
+            true,
+        ));
+    };
+    if d.hunks.is_empty() {
+        let note = if hunks[0].is_empty() && hunks[1].is_empty() {
+            "the PR's own change to this file has no lines in either version"
+        } else {
+            "the PR's own change to this file is the same in both versions"
+        };
+        return Err(no_lines(note.to_owned(), true));
+    }
+    Ok(d)
+}
+
 /// Build the patch of patches of compared file `f` from each version's
 /// own change (`a_patch`, `b_patch`, and their sizes), and what colours it
 /// later from the file's texts at the four commits (`texts`: the older
@@ -419,41 +473,12 @@ pub fn build(
             None,
         )
     };
-    let mut hunks: Vec<&[Hunk]> = Vec::with_capacity(2);
-    for (p, which) in [(a_patch, "older"), (b_patch, "newer")] {
-        match p {
-            Patch::Hunks(h) => hunks.push(h),
-            // GitHub's counts stay: they are true without the lines.
-            Patch::NotSent => {
-                return noted(
-                    format!(
-                        "GitHub sends no patch of this file at the {which} version (a binary, or a diff too large to show): no line view"
-                    ),
-                    own,
-                );
-            }
-            Patch::Bad(e) => {
-                return noted(
-                    format!("cannot show GitHub's patch of the {which} version: {e}"),
-                    None,
-                );
-            }
+    let d = match compared(a_patch, b_patch, deadline) {
+        Ok(d) => d,
+        Err(NoLines { note, sizes_hold }) => {
+            return noted(note, own.filter(|_| sizes_hold));
         }
-    }
-    let Some(d) = interdiff(hunks[0], hunks[1], deadline) else {
-        return noted(
-            format!("too slow to diff (more than {} s)", deadline.as_secs()),
-            own,
-        );
     };
-    if d.hunks.is_empty() {
-        let note = if hunks[0].is_empty() && hunks[1].is_empty() {
-            "the PR's own change to this file has no lines in either version"
-        } else {
-            "the PR's own change to this file is the same in both versions"
-        };
-        return noted(note.to_owned(), own);
-    }
     let rows = Arc::new(DiffRows::with_rows(
         diff(file(Some(d.text()))),
         vec![rows_of(&d)],
