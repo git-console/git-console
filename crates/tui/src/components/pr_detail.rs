@@ -347,6 +347,16 @@ pub struct PrDetailView {
     /// fold state (`b`), as the description has: else each `b` built every
     /// thread again, 6 ms at the limit.
     thread_rows: std::cell::RefCell<Vec<[Option<ThreadRows>; 2]>>,
+    /// Each review's text under its row, hung at the facts' width
+    /// (`review_text`). The texts do not change with the time: at the
+    /// limit (100 texts of 64 KiB), finding their first lines and
+    /// wrapping them each second took a third of a frame (NEX-151).
+    review_texts: std::cell::RefCell<Option<(PartKey, Vec<Vec<Line<'static>>>)>>,
+    /// Each conversation comment's wrapped rows, with the age they say:
+    /// a new second builds again only a comment whose age text changed.
+    /// Wrapping every comment whole (`b`) each second took half of a
+    /// frame (NEX-151).
+    comment_rows: std::cell::RefCell<Vec<Option<CommentRows>>>,
     /// The last detail fetch failed; the stored detail stays with its age.
     detail_error: Option<String>,
     /// The session found no such PR in the account's cache.
@@ -454,6 +464,26 @@ struct ThreadRows {
     built_ms: i64,
     until_ms: i64,
     rows: Rows,
+}
+
+/// What a cached review text or conversation comment was built for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct PartKey {
+    cols: usize,
+    /// `Theme::stamp` of the styles the rows took.
+    stamp: u32,
+    generation: u64,
+}
+
+/// One conversation comment's rows, wrapped.
+struct CommentRows {
+    key: PartKey,
+    /// The comment's age, as `head` says it: "2m ago".
+    when: String,
+    /// `comment_head`: built again when the age text changes.
+    head: Vec<Line<'static>>,
+    /// `comment_rest`.
+    rest: Vec<Line<'static>>,
 }
 
 /// Where a part of the view is drawn (NEX-294).
@@ -576,6 +606,8 @@ impl PrDetailView {
             head_cache: std::cell::RefCell::new(None),
             threads_generation: 0,
             thread_rows: std::cell::RefCell::new(Vec::new()),
+            review_texts: std::cell::RefCell::new(None),
+            comment_rows: std::cell::RefCell::new(Vec::new()),
             detail_error: None,
             missing: false,
             scroll: std::cell::Cell::new(0),
@@ -1337,9 +1369,13 @@ impl PrDetailView {
             .into_iter()
             .collect();
         let gap = if c.two() { Line::raw("") } else { rule.clone() };
-        if let Some(d) = &self.detail {
+        if self.detail.is_some() {
             tail.push(rule);
-            tail.extend(self.conversation_lines(d, ctx));
+        }
+        let mut tail = wrap_all(&tail, c.text);
+        // The conversation comes wrapped: most of its rows are cached.
+        if let Some(d) = &self.detail {
+            tail.extend(self.conversation_rows(d, ctx, c.text));
         }
         // Wrap once, here: the rows drawn are the rows counted, so `j`
         // stops where the content ends (NEX-55). The facts and the detail
@@ -1361,39 +1397,64 @@ impl PrDetailView {
             since: wrapped(&middle, c.text),
             detail: std::rc::Rc::new(detail),
             threads: wrapped(&head_of_threads, c.text),
-            tail: wrapped(&tail, c.text),
+            tail: std::rc::Rc::new(tail),
         }
     }
 
-    /// The conversation (NEX-161): each comment's first line, or all of
-    /// it with `b`. A comment GitHub hid shows why, and its text only
-    /// with `b`; it is never left out.
-    fn conversation_lines(&self, d: &Detail, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+    /// The conversation (NEX-161), wrapped at `cols`: each comment's
+    /// first line, or all of it with `b`. A comment GitHub hid shows why,
+    /// and its text only with `b`; it is never left out. Each comment's
+    /// rows are built again only when its age text changes, or when the
+    /// width, the theme or what the view shows changes (NEX-151).
+    fn conversation_rows(&self, d: &Detail, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let Some(c) = &d.conversation else {
-            return vec![Line::from(vec![
+            let line = Line::from(vec![
                 Span::styled(" CONVERSATION ", t.faint),
                 Span::styled("not read yet", t.muted),
-            ])];
+            ]);
+            return wrap_line(&line, cols);
         };
-        let mut out = vec![Line::from(vec![
+        let mut head = vec![Line::from(vec![
             Span::styled(" CONVERSATION ", t.faint),
             Span::raw(count(c.total as usize, "comment")),
         ])];
         if c.total > c.comments.len() as u64 {
-            out.push(Line::styled(
+            head.push(Line::styled(
                 format!("   the last {} of {} comments", c.comments.len(), c.total),
                 t.warn,
             ));
         }
-        for comment in &c.comments {
+        let mut out = wrap_all(&head, cols);
+        let key = PartKey {
+            cols,
+            stamp: t.stamp(),
+            generation: self.generation.get(),
+        };
+        let mut cache = self.comment_rows.borrow_mut();
+        cache.resize_with(c.comments.len(), || None);
+        for (comment, slot) in c.comments.iter().zip(cache.iter_mut()) {
+            let when = ago(ctx.now_ms, comment.created_at_ms);
             let code = self.code.comments.get(&comment.db_id);
-            out.extend(conversation_comment(
-                comment,
-                code.map_or(&[], Vec::as_slice),
-                self.full,
-                ctx,
-            ));
+            let code = code.map_or(&[][..], Vec::as_slice);
+            let head =
+                |when: &str| wrap_all(&comment_head(comment, code, self.full, when, t), cols);
+            let built = match slot.take().filter(|s| s.key == key) {
+                Some(s) if s.when == when => s,
+                Some(s) => CommentRows {
+                    head: head(&when),
+                    when,
+                    ..s
+                },
+                None => CommentRows {
+                    key,
+                    head: head(&when),
+                    rest: wrap_all(&comment_rest(comment, code, self.full, t), cols),
+                    when,
+                },
+            };
+            let built = slot.insert(built);
+            out.extend(built.head.iter().chain(&built.rest).cloned());
         }
         out
     }
@@ -1840,9 +1901,10 @@ impl PrDetailView {
         out.extend(cut(d.checks.len(), d.checks_total, "checks"));
         out.extend(landed);
         out.push(Line::raw(""));
-        out.extend(self.review_lines(d, ctx, cols));
         // A long line goes on under its head, not at the edge.
-        let out = out.into_iter().flat_map(|l| hang(l, cols)).collect();
+        let mut out: Vec<Line<'static>> = out.into_iter().flat_map(|l| hang(l, cols)).collect();
+        // The reviews come hung: their texts are cached.
+        out.extend(self.review_lines(d, ctx, cols));
         (out, Some(self.threads_head(d, t)))
     }
 
@@ -1850,7 +1912,9 @@ impl PrDetailView {
     /// opinion (their latest approval or change request, NEX-151), else
     /// of their latest review, and what they wrote under it; then one row
     /// per reviewer still asked. A comment after an approval does not
-    /// replace it.
+    /// replace it. Each row hangs at `cols`. The texts are built again
+    /// only when the width, the theme or what the view shows changes
+    /// (NEX-151).
     fn review_lines(&self, d: &Detail, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let now = ctx.now_ms;
@@ -1868,6 +1932,7 @@ impl PrDetailView {
             "requested reviewers",
             t,
         );
+        let hung = |l: Line<'static>| hang(l, cols);
         if shown.is_empty() && d.requested_reviewers.is_empty() {
             let mut out = vec![Line::from(vec![
                 Span::styled(" REVIEWS ", t.faint),
@@ -1875,9 +1940,9 @@ impl PrDetailView {
             ])];
             out.extend(requested_cut);
             out.extend(opinions_cut);
-            return out;
+            return out.into_iter().flat_map(hung).collect();
         }
-        let mut out = vec![Line::styled(" REVIEWS", t.faint)];
+        let mut out = hung(Line::styled(" REVIEWS", t.faint));
         // Each row: who, what, when; as wide as the widest of each.
         let rows: Vec<ReviewRow> = shown
             .iter()
@@ -1922,18 +1987,32 @@ impl PrDetailView {
             }
             Line::from(spans)
         };
-        for (r, row) in shown.iter().zip(&rows) {
-            out.push(line(row));
-            // What they wrote with their opinion (NEX-151).
-            let code = self
-                .code
-                .reviews
-                .get(&(r.author_login.clone(), r.submitted_at_ms));
-            out.extend(review_text(r, code.map_or(&[], Vec::as_slice), t));
+        // What they wrote with their opinion (NEX-151).
+        let key = PartKey {
+            cols,
+            stamp: t.stamp(),
+            generation: self.generation.get(),
+        };
+        let mut cache = self.review_texts.borrow_mut();
+        let kept = cache.take().filter(|(k, _)| *k == key);
+        let (_, texts) = cache.insert(kept.unwrap_or_else(|| {
+            let texts = shown.iter().map(|r| {
+                let code = self
+                    .code
+                    .reviews
+                    .get(&(r.author_login.clone(), r.submitted_at_ms));
+                let lines = review_text(r, code.map_or(&[], Vec::as_slice), t);
+                lines.into_iter().flat_map(hung).collect()
+            });
+            (key, texts.collect())
+        }));
+        for (row, text) in rows.iter().zip(texts.iter()) {
+            out.extend(hung(line(row)));
+            out.extend(text.iter().cloned());
         }
-        out.extend(opinions_cut);
-        out.extend(rows[shown.len()..].iter().map(line));
-        out.extend(requested_cut);
+        out.extend(opinions_cut.into_iter().flat_map(hung));
+        out.extend(rows[shown.len()..].iter().flat_map(|r| hung(line(r))));
+        out.extend(requested_cut.into_iter().flat_map(hung));
         out
     }
 
@@ -2367,18 +2446,31 @@ fn hidden_words(reason: Option<&str>) -> String {
     }
 }
 
+/// A comment's lines that are not blank, each with its place in the
+/// body (NEX-243).
+fn comment_lines(c: &ConversationComment) -> Vec<(usize, &str)> {
+    c.body
+        .lines()
+        .map(str::trim_end)
+        .enumerate()
+        .filter(|(_, l)| !l.trim().is_empty())
+        .collect()
+}
+
 /// One comment of the conversation: its first line and how much more,
-/// or all of it with `full`. A hidden one says why, its text only with
-/// `full`.
+/// or with `full` its first line, and the rest from `comment_rest`. A
+/// hidden one says why, its text only with `full`. Only these rows say
+/// the age: a new age builds them again, not the rest (NEX-151).
 /// `code`: its code blocks with hidden characters (NEX-243), shown with
 /// `full`.
-fn conversation_comment(
+/// `when`: its age, as `ago` gives it.
+fn comment_head(
     c: &ConversationComment,
     code: &[HiddenCode],
     full: bool,
-    ctx: &Ctx<'_>,
+    when: &str,
+    t: &crate::theme::Theme,
 ) -> Vec<Line<'static>> {
-    let t = ctx.theme;
     let who = c
         .author_login
         .as_deref()
@@ -2388,15 +2480,7 @@ fn conversation_comment(
     } else {
         ""
     };
-    let when = ago(ctx.now_ms, c.created_at_ms);
-    // Each line with its place in the body (NEX-243).
-    let lines: Vec<(usize, &str)> = c
-        .body
-        .lines()
-        .map(str::trim_end)
-        .enumerate()
-        .filter(|(_, l)| !l.trim().is_empty())
-        .collect();
+    let lines = comment_lines(c);
     if c.minimized && !full {
         return vec![Line::styled(
             format!(
@@ -2430,12 +2514,26 @@ fn conversation_comment(
         ));
     }
     out.push(Line::from(head));
-    if full {
-        let rest: Vec<(usize, String)> =
-            lines.iter().skip(1).map(|&(i, l)| (i, clean(l))).collect();
-        out.extend(comment_rows(&rest, code, &mut next, 5, t));
-    }
     out
+}
+
+/// With `full`, a comment's lines after its first (`comment_head`);
+/// else nothing.
+fn comment_rest(
+    c: &ConversationComment,
+    code: &[HiddenCode],
+    full: bool,
+    t: &crate::theme::Theme,
+) -> Vec<Line<'static>> {
+    if !full {
+        return Vec::new();
+    }
+    let lines = comment_lines(c);
+    let at = lines.first().map_or(0, |&(i, _)| i);
+    // The head counted the code blocks up to its line.
+    let mut next = code.iter().take_while(|b| b.start <= at).count();
+    let rest: Vec<(usize, String)> = lines.iter().skip(1).map(|&(i, l)| (i, clean(l))).collect();
+    comment_rows(&rest, code, &mut next, 5, t)
 }
 
 /// The rows that count the hidden characters of each code block in
@@ -3042,5 +3140,190 @@ mod tests {
             "kinds not known"
         );
         assert!(split_line(Some(o(0, none)), &t).is_none(), "no opinion");
+    }
+
+    const NOW: i64 = 1_700_000_000_000;
+
+    fn summary() -> PrSummary {
+        let host = ngt_proto::Host::github_com();
+        PrSummary {
+            id: ngt_proto::PrId {
+                host: host.clone(),
+                repo_db_id: 1,
+                number: 7,
+            },
+            pr_ref: ngt_proto::PrRef {
+                host,
+                full_name: "o/r".into(),
+                number: 7,
+            },
+            title: "A title".into(),
+            author_login: Some("ann".into()),
+            author_kind: ngt_proto::AuthorKind::User,
+            state: PrState::Open,
+            is_draft: false,
+            labels: vec![],
+            comments_count: 2,
+            created_at_ms: NOW - 3_600_000,
+            updated_at_ms: NOW - 3_600_000,
+            fetched_at_ms: NOW,
+            details: None,
+            seen_ms: None,
+        }
+    }
+
+    /// A review with seven long lines: five show, each cut, then "+2 lines".
+    fn review(who: &str, ago_ms: i64) -> ReviewRecord {
+        let line = format!("{who} says the refresh path needs a lock. ").repeat(6);
+        ReviewRecord {
+            author_login: Some(who.into()),
+            author_kind: ngt_proto::AuthorKind::User,
+            state: "APPROVED".into(),
+            submitted_at_ms: Some(NOW - ago_ms),
+            body: Some(vec![line; 7].join("\n")),
+        }
+    }
+
+    fn comment(id: u64, ago_ms: i64) -> ConversationComment {
+        let line = format!("Comment {id} words that wrap at each width. ").repeat(8);
+        ConversationComment {
+            db_id: id,
+            author_login: Some(format!("user{id}")),
+            author_kind: ngt_proto::AuthorKind::User,
+            body: format!("{line}\n```\nlet ok = true;\u{FE01}\n```\n{line}"),
+            created_at_ms: NOW - ago_ms,
+            minimized: false,
+            minimized_reason: None,
+        }
+    }
+
+    fn pr_view(reviews: Vec<ReviewRecord>) -> ngt_core::cache::PrView {
+        let detail = Detail {
+            fetched_at_ms: NOW,
+            pr_updated_at_ms: None,
+            checks_at_ms: NOW,
+            head_sha: None,
+            checks: vec![],
+            check_medians: vec![],
+            checks_total: 0,
+            events_known: true,
+            merge: None,
+            reviews: vec![],
+            opinions: Some(ngt_core::cache::Opinionated {
+                total: reviews.len() as u64,
+                reviews,
+            }),
+            requested_reviewers: vec![],
+            requested_total: 0,
+            threads: vec![],
+            threads_total: 0,
+            thread_commits: Default::default(),
+            merge_oid: Some(None),
+            stack_layers: None,
+            // One comment turns "just now" to "1m ago" a second after NOW.
+            conversation: Some(ngt_core::cache::Conversation {
+                comments: vec![comment(1, 59_000), comment(2, 600_000)],
+                total: 2,
+            }),
+            life: None,
+        };
+        ngt_core::cache::PrView {
+            summary: summary(),
+            body: "A body.".into(),
+            doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse("A body.")),
+            code: std::sync::Arc::new(ngt_core::cache::bodies_code(Some(&detail))),
+            node_id: "PR_7".into(),
+            detail: Some(detail),
+            since_review: None,
+            landing: None,
+            files: None,
+            overlap: None,
+        }
+    }
+
+    fn opened(view: &ngt_core::cache::PrView, full: bool) -> PrDetailView {
+        let mut v = PrDetailView::new(summary());
+        v.update(&Update::Pr(Box::new(view.clone())));
+        v.full = full;
+        v.changed();
+        v
+    }
+
+    /// Every row the view builds at `cols`, with its styles.
+    fn rows(v: &PrDetailView, t: &crate::Theme, cols: usize, now_ms: i64) -> Vec<String> {
+        let links = super::super::Links::default();
+        let selection = std::cell::Cell::new(None);
+        let ctx = Ctx {
+            theme: t,
+            now_ms,
+            account: None,
+            narrow: false,
+            links: &links,
+            selection: &selection,
+        };
+        let shown = v.head_rows(&ctx, cols);
+        shown
+            .parts
+            .iter()
+            .flat_map(|(_, rows)| rows.iter())
+            .map(|l| format!("{l:?}"))
+            .collect()
+    }
+
+    fn painted(name: ngt_core::config::ThemeName) -> crate::Theme {
+        crate::Theme::new(ngt_core::config::IconSet::Unicode, true)
+            .truecolor(true)
+            .look(name, false)
+    }
+
+    /// NEX-151: the cached review texts and comments are built again
+    /// for a new width, a new theme, and a new review with an edited
+    /// comment: the rows are those of a view that never drew. In both
+    /// folds (`b`).
+    #[test]
+    fn cached_texts_are_built_again_for_a_width_a_theme_and_a_review() {
+        use ngt_core::config::ThemeName;
+        let (primer, kanagawa) = (painted(ThemeName::Primer), painted(ThemeName::Kanagawa));
+        assert_ne!(primer.muted, kanagawa.muted, "the themes differ");
+        let one = pr_view(vec![review("ann", 120_000)]);
+        let mut two = pr_view(vec![review("ann", 120_000), review("bob", 180_000)]);
+        if let Some(c) = two.detail.as_mut().and_then(|d| d.conversation.as_mut()) {
+            c.comments[0].body = "An edited comment.".into();
+        }
+        for full in [false, true] {
+            let v = opened(&one, full);
+            let fresh = |view, t, cols| rows(&opened(view, full), t, cols, NOW);
+            assert_eq!(rows(&v, &primer, 200, NOW), fresh(&one, &primer, 200));
+            // Two columns at 165 have a narrower facts column than at
+            // 200; one column wraps the facts and the text at its width.
+            for cols in [165, 150, 90] {
+                assert_ne!(fresh(&one, &primer, cols), fresh(&one, &primer, 200));
+                assert_eq!(rows(&v, &primer, cols, NOW), fresh(&one, &primer, cols));
+            }
+            assert_eq!(rows(&v, &kanagawa, 90, NOW), fresh(&one, &kanagawa, 90));
+            let mut v = v;
+            v.update(&Update::Pr(Box::new(two.clone())));
+            let shown = rows(&v, &kanagawa, 90, NOW);
+            assert_eq!(shown, fresh(&two, &kanagawa, 90));
+            assert!(shown.iter().any(|r| r.contains("bob says")), "{full}");
+            assert!(shown.iter().any(|r| r.contains("An edited")), "{full}");
+        }
+    }
+
+    /// NEX-151: ages change each second, in the review rows and in the
+    /// comments, while the rest of each comment stays cached.
+    #[test]
+    fn cached_comments_and_reviews_say_their_new_age_each_second() {
+        let t = painted(ngt_core::config::ThemeName::Primer);
+        let view = pr_view(vec![review("ann", 59_000)]);
+        for full in [false, true] {
+            let v = opened(&view, full);
+            let before = rows(&v, &t, 150, NOW);
+            let now = |r: &[String]| r.iter().filter(|l| l.contains("1m ago")).count();
+            assert_eq!(now(&before), 0, "{full}: {before:#?}");
+            let after = rows(&v, &t, 150, NOW + 1_000);
+            assert_eq!(now(&after), 2, "{full}: the review and the comment");
+            assert_eq!(after, rows(&opened(&view, full), &t, 150, NOW + 1_000));
+        }
     }
 }

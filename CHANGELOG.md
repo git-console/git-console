@@ -538,6 +538,11 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- The PR view draws faster when a PR has many reviews or a long
+  conversation. With 100 approvals of the longest text, key to frame
+  was 5.6 ms (median) and is now 0.6 ms. Each second, the view builds
+  again only the rows that show an age; the review texts and the rest of
+  each comment stay as they are.
 - `:theme` has one row per theme: Cendre is one row, and `h`/`l` pick
   its depth, `‹hard› medium  soft` (NEX-306). The row comes back to the
   depth you chose last. The config names stay.

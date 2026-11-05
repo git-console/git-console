@@ -186,6 +186,17 @@ actionable.
   its colours. `theme_picker::a_theme_change_rebuilds_cached_rows`
   checks that every RGB in a frame is the new theme's; a new cache adds
   its view there.
+- The PR view builds its rows above and below the threads again each
+  second, for their ages (`HeadKey::second`). Host text there that shows
+  no age must not be built again each second. The review texts
+  (`review_texts`) and each conversation comment (`comment_rows`) are
+  kept per width, `Theme::stamp` and `generation`. A comment's head
+  shows its age: it is built again when its age text changes, and the
+  rest of the comment is kept. Before this, at the NEX-151 limit (100
+  review texts of 64 KiB, 50 whole comments) each frame read and wrapped
+  all of them: 5.6 ms median locally, and a p99 over 16 ms on CI
+  runners. Now it is 0.6 ms. A new part there that holds host text gets
+  the same cache.
 - A theme colours code by `ngt_core::syntax::Role`, not by palette index
   (NEX-306): the index says what the terminal draws, and once code
   avoids green two roles share yellow (types, strings). A role needs a
