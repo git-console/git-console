@@ -107,6 +107,9 @@ pub struct DoctorView {
     total: Cell<usize>,
     /// The text wrapped for a width: wrapped once, not per frame.
     rows: RefCell<Option<(usize, u32, Rows)>>,
+    /// The report with the theme's facts, as the last frame drew it:
+    /// what `y` copies.
+    text: RefCell<String>,
 }
 
 impl DoctorView {
@@ -121,6 +124,7 @@ impl DoctorView {
             page: Cell::new(20),
             total: Cell::new(0),
             rows: RefCell::new(None),
+            text: RefCell::new(String::new()),
         }
     }
 
@@ -185,19 +189,62 @@ impl DoctorView {
         {
             return Rc::clone(rows);
         }
+        let text = self
+            .shown
+            .as_ref()
+            .map(|s| with_theme(&s.text, t))
+            .unwrap_or_default();
         let rows: Rows = Rc::new(
-            self.shown
-                .as_ref()
-                .map(|s| {
-                    s.text
-                        .lines()
-                        .flat_map(|l| styled_rows(&clean(l), room, t))
-                        .collect()
-                })
-                .unwrap_or_default(),
+            text.lines()
+                .flat_map(|l| styled_rows(&clean(l), room, t))
+                .collect(),
         );
+        *self.text.borrow_mut() = text;
         *self.rows.borrow_mut() = Some((room, t.stamp(), Rc::clone(&rows)));
         rows
+    }
+}
+
+/// The report with a section on the theme before its checks (founder,
+/// 2026-11-05): only the TUI knows what the terminal said and whether
+/// the theme draws.
+fn with_theme(report: &str, t: &Theme) -> String {
+    use crate::theme::Heard;
+    let name = t.look_name();
+    let terminal = match t.heard() {
+        Heard::Answered(kind) => format!("answered {}", kind.name()),
+        Heard::NoAnswer => "no answer".to_owned(),
+        Heard::NotAsked => "not asked".to_owned(),
+    };
+    // NO_COLOR first: then not even the terminal's own colours draw
+    // (review of #422).
+    let draws = if !t.has_colour() {
+        "no: NO_COLOR is set".to_owned()
+    } else if name == ngt_core::config::ThemeName::Terminal {
+        "the terminal's own colours".to_owned()
+    } else if !t.can_paint() {
+        "no: needs 24-bit colour (COLORTERM=truecolor)".to_owned()
+    } else if let (true, Some(kind)) = (t.painted(), t.background()) {
+        format!("yes, the {} variant", kind.name())
+    } else if t.painted() {
+        "yes, the dark variant until the background is known".to_owned()
+    } else {
+        "not yet: a transparent theme waits for the background".to_owned()
+    };
+    let transparent = if t.transparent() { "yes" } else { "no" };
+    let mut section = String::from("\nTheme\n");
+    for (label, value) in [
+        ("theme", name.name().to_owned()),
+        ("mode", t.mode().name().to_owned()),
+        ("terminal", terminal),
+        ("draws", draws),
+        ("transparent", transparent.to_owned()),
+    ] {
+        section.push_str(&format!("  {label:<12}{value}\n"));
+    }
+    match report.find("\nChecks\n") {
+        Some(at) => format!("{}{section}{}", &report[..at], &report[at..]),
+        None => format!("{report}{section}"),
     }
 }
 
@@ -332,10 +379,10 @@ impl Component for DoctorView {
             (ENDS, _) => self.top = self.last_top(),
             (RUN, _) => return self.run_again(),
             (COPY, _) => {
-                let Some(s) = &self.shown else {
+                if self.shown.is_none() {
                     return Action::None;
-                };
-                return Action::Send(Command::CopyText(s.text.clone()));
+                }
+                return Action::Send(Command::CopyText(self.text.borrow().clone()));
             }
             _ => return Action::None,
         }
@@ -349,6 +396,8 @@ impl Component for DoctorView {
                 self.running = false;
                 self.error = None;
                 *self.rows.borrow_mut() = None;
+                // Until a frame adds the theme's facts.
+                *self.text.borrow_mut() = shown.text.clone();
             }
             Update::DoctorFailed(message) if self.running => {
                 self.running = false;

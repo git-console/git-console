@@ -211,6 +211,20 @@ pub enum Background {
     Light,
 }
 
+impl Background {
+    /// Every mode, in the order the `:theme` picker's `b` cycles them.
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Dark, Self::Light];
+
+    /// The name in `config.toml`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Dark => "dark",
+            Self::Light => "light",
+        }
+    }
+}
+
 /// `[ui] motion` (NEX-255), as Textual's: `full` fades a changed row's
 /// tint; `reduced` shows the tint, still, for a moment; `none` shows no
 /// tint. The change marks stay in every mode.
@@ -268,6 +282,119 @@ impl ThemeName {
             Self::CendreMedium => "cendre-medium",
             Self::CendreSoft => "cendre-soft",
         }
+    }
+
+    /// The `:theme` picker's rows: one per family (founder, 2026-11-05).
+    pub const FAMILIES: [Self; 6] = [
+        Self::Terminal,
+        Self::Primer,
+        Self::Kanagawa,
+        Self::Everforest,
+        Self::Catppuccin,
+        Self::Cendre,
+    ];
+
+    /// The family's row in the picker: Cendre for each of its depths.
+    pub fn family(self) -> Self {
+        match self {
+            Self::CendreMedium | Self::CendreSoft => Self::Cendre,
+            other => other,
+        }
+    }
+
+    /// The family's depths, in order; empty when it has one.
+    pub fn depths(self) -> &'static [Self] {
+        match self.family() {
+            Self::Cendre => &[Self::Cendre, Self::CendreMedium, Self::CendreSoft],
+            _ => &[],
+        }
+    }
+
+    /// The depth's own name, upstream's: `hard` for `cendre`.
+    pub fn depth(self) -> Option<&'static str> {
+        match self {
+            Self::Cendre => Some("hard"),
+            Self::CendreMedium => Some("medium"),
+            Self::CendreSoft => Some("soft"),
+            _ => None,
+        }
+    }
+}
+
+/// What `:theme <word>` names (founder, 2026-11-05): a mode, which sets
+/// `[ui] background`, or a theme by its config name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ThemeWord {
+    Mode(Background),
+    Theme(ThemeName),
+}
+
+impl ThemeWord {
+    /// Every word, modes first: what completion offers.
+    pub fn all() -> impl Iterator<Item = Self> {
+        Background::ALL
+            .into_iter()
+            .map(Self::Mode)
+            .chain(ThemeName::ALL.into_iter().map(Self::Theme))
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Mode(mode) => mode.name(),
+            Self::Theme(theme) => theme.name(),
+        }
+    }
+
+    /// `word` as a mode or a theme; else what is allowed.
+    pub fn parse(word: &str) -> std::result::Result<Self, String> {
+        Self::all().find(|w| w.name() == word).ok_or_else(|| {
+            let names: Vec<&str> = Self::all().map(Self::name).collect();
+            format!(
+                "theme: `{word}` is no mode or theme; use {}",
+                names.join(", ")
+            )
+        })
+    }
+}
+
+/// The `[ui]` keys that `:theme` writes (founder, 2026-11-05): only the
+/// ones that changed are `Some`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ThemeSettings {
+    pub theme: Option<ThemeName>,
+    pub background: Option<Background>,
+    pub transparent: Option<bool>,
+}
+
+impl ThemeSettings {
+    /// The keys that are set, with their values as in `config.toml`:
+    /// theme, background, transparent.
+    fn values(self) -> Vec<(&'static str, toml_edit::Value)> {
+        let mut out = Vec::new();
+        if let Some(theme) = self.theme {
+            out.push(("theme", toml_edit::Value::from(theme.name())));
+        }
+        if let Some(mode) = self.background {
+            out.push(("background", toml_edit::Value::from(mode.name())));
+        }
+        if let Some(on) = self.transparent {
+            out.push(("transparent", toml_edit::Value::from(on)));
+        }
+        out
+    }
+
+    /// Nothing to write.
+    pub fn is_empty(self) -> bool {
+        self == Self::default()
+    }
+
+    /// What was written, in words: `theme cendre-soft, background light`.
+    pub fn words(self) -> String {
+        self.values()
+            .iter()
+            .map(|(key, value)| format!("{key} {}", value.to_string().trim().trim_matches('"')))
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 }
 
@@ -365,13 +492,18 @@ pub fn load(path: &Path) -> Result<Loaded> {
     })
 }
 
-/// Write `[ui] theme = "<name>"` into the config at `path` (NEX-256,
-/// ADR 0031). Every other byte stays: comments (also those on the
-/// `theme` line), order, unknown keys, line ends and a byte-order mark.
-/// A symlink stays one: its target is written; a link to nothing and a
-/// read-only file are left alone. A missing file becomes `[ui]` with the
-/// theme. The result must load, or nothing is written.
-pub fn set_theme(path: &Path, name: ThemeName) -> Result<()> {
+/// Write the keys `set` names under `[ui]` into the config at `path`
+/// (NEX-256, ADR 0031): `theme`, `background` and `transparent`, in one
+/// write (founder, 2026-11-05). Every other byte stays: comments (also
+/// those on a changed line), order, unknown keys, line ends and a
+/// byte-order mark. A symlink stays one: its target is written; a link
+/// to nothing and a read-only file are left alone. A missing file
+/// becomes `[ui]` with the keys. The result must load, or nothing is
+/// written. With no key to write, nothing is read or written.
+pub fn set_theme(path: &Path, set: ThemeSettings) -> Result<()> {
+    if set.is_empty() {
+        return Ok(());
+    }
     let refuse = |message: &str| Error::Config {
         path: path.to_owned(),
         message: message.to_owned(),
@@ -395,15 +527,16 @@ pub fn set_theme(path: &Path, name: ThemeName) -> Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(Error::io(format!("cannot read {}", path.display()), e)),
     };
-    let edited = with_theme(&text, name).map_err(|message| refuse(&message))?;
+    let edited = with_theme(&text, set).map_err(|message| refuse(&message))?;
     if let Some(dir) = target.parent().filter(|d| !d.as_os_str().is_empty()) {
         crate::paths::ensure_private_dir(dir)?;
     }
     crate::paths::write_private(&target, &edited)
 }
 
-/// `text` with `[ui] theme` set to `name`, checked by the config parser.
-fn with_theme(text: &str, name: ThemeName) -> std::result::Result<String, String> {
+/// `text` with the keys of `set` under `[ui]`, checked by the config
+/// parser.
+fn with_theme(text: &str, set: ThemeSettings) -> std::result::Result<String, String> {
     // toml_edit writes `\n` and drops a byte-order mark: both come back.
     let (bom, text) = match text.strip_prefix('\u{feff}') {
         Some(rest) => ("\u{feff}", rest),
@@ -419,15 +552,17 @@ fn with_theme(text: &str, name: ThemeName) -> std::result::Result<String, String
             let ui = ui
                 .as_table_like_mut()
                 .ok_or_else(|| "`ui` is not a table".to_owned())?;
-            // An existing value changes in place, with its comments.
-            match ui.get_mut("theme").and_then(toml_edit::Item::as_value_mut) {
-                Some(value) => {
-                    let decor = value.decor().clone();
-                    *value = toml_edit::Value::from(name.name());
-                    *value.decor_mut() = decor;
-                }
-                None => {
-                    ui.insert("theme", toml_edit::value(name.name()));
+            for (key, new) in set.values() {
+                // An existing value changes in place, with its comments.
+                match ui.get_mut(key).and_then(toml_edit::Item::as_value_mut) {
+                    Some(value) => {
+                        let decor = value.decor().clone();
+                        *value = new;
+                        *value.decor_mut() = decor;
+                    }
+                    None => {
+                        ui.insert(key, toml_edit::Item::Value(new));
+                    }
                 }
             }
             doc.to_string()
@@ -436,7 +571,12 @@ fn with_theme(text: &str, name: ThemeName) -> std::result::Result<String, String
         None => {
             let body = text.trim_end();
             let gap = if body.is_empty() { "" } else { "\n\n" };
-            format!("{body}{gap}[ui]\ntheme = \"{}\"\n", name.name())
+            let lines: String = set
+                .values()
+                .iter()
+                .map(|(key, value)| format!("{key} = {}\n", value.to_string().trim()))
+                .collect();
+            format!("{body}{gap}[ui]\n{lines}")
         }
     };
     parse(&out)?;
@@ -627,11 +767,19 @@ mod tests {
         assert!(parse("[ui]\ntheme = \"solarized\"\n").is_err());
     }
 
+    /// Settings that write only `theme`.
+    fn only(theme: ThemeName) -> ThemeSettings {
+        ThemeSettings {
+            theme: Some(theme),
+            ..ThemeSettings::default()
+        }
+    }
+
     /// NEX-256: the picker's write keeps the file as the user wrote
     /// it and changes only `[ui] theme`.
     #[test]
     fn set_theme_keeps_the_rest_of_the_file() {
-        let k = ThemeName::Kanagawa;
+        let k = only(ThemeName::Kanagawa);
         let text = "# my config\n[ui]\n# glyphs\nicons = \"ascii\"  # keep\ntheme = \"primer\"\n\n[changes]\nrepos = [\"cli/cli\"]\n";
         let out = with_theme(text, k).unwrap();
         assert_eq!(out, text.replace("\"primer\"", "\"kanagawa\""));
@@ -641,11 +789,11 @@ mod tests {
         assert_eq!(with_theme("", k).unwrap(), "[ui]\ntheme = \"kanagawa\"\n");
         // Inline and dotted tables take the key where they are.
         let out = with_theme("ui = { icons = \"ascii\" }\n", k).unwrap();
-        assert_eq!(parse(&out).unwrap().config.ui.theme, k);
+        assert_eq!(parse(&out).unwrap().config.ui.theme, ThemeName::Kanagawa);
         assert!(out.contains("icons = \"ascii\""), "{out}");
         let out = with_theme("ui.icons = \"ascii\"\n", k).unwrap();
         let ui = parse(&out).unwrap().config.ui;
-        assert_eq!((ui.theme, ui.icons), (k, IconSet::Ascii));
+        assert_eq!((ui.theme, ui.icons), (ThemeName::Kanagawa, IconSet::Ascii));
         // Comments on the `theme` line stay, above it and after it.
         let text = "[ui]\n# why\ntheme   =   'primer'   # fav\n";
         let out = with_theme(text, k).unwrap();
@@ -672,7 +820,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ngt-set-theme-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("new").join("config.toml");
-        set_theme(&path, ThemeName::Everforest).unwrap();
+        set_theme(&path, only(ThemeName::Everforest)).unwrap();
         assert_eq!(load(&path).unwrap().config.ui.theme, ThemeName::Everforest);
         #[cfg(unix)]
         {
@@ -680,7 +828,7 @@ mod tests {
             std::fs::write(&real, "# mine\n").unwrap();
             let link = dir.join("link.toml");
             std::os::unix::fs::symlink(&real, &link).unwrap();
-            set_theme(&link, ThemeName::Catppuccin).unwrap();
+            set_theme(&link, only(ThemeName::Catppuccin)).unwrap();
             assert!(
                 std::fs::symlink_metadata(&link)
                     .unwrap()
@@ -696,7 +844,7 @@ mod tests {
             // A link to nothing stays a link; nothing is written.
             let dangling = dir.join("dangling.toml");
             std::os::unix::fs::symlink(dir.join("gone.toml"), &dangling).unwrap();
-            assert!(set_theme(&dangling, ThemeName::Primer).is_err());
+            assert!(set_theme(&dangling, only(ThemeName::Primer)).is_err());
             assert!(
                 std::fs::symlink_metadata(&dangling)
                     .unwrap()
@@ -708,18 +856,109 @@ mod tests {
             let locked = dir.join("locked.toml");
             std::fs::write(&locked, "# locked\n").unwrap();
             std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o444)).unwrap();
-            assert!(set_theme(&locked, ThemeName::Primer).is_err());
+            assert!(set_theme(&locked, only(ThemeName::Primer)).is_err());
             assert_eq!(std::fs::read_to_string(&locked).unwrap(), "# locked\n");
         }
         // A broken file stays as it was.
         let bad = dir.join("bad.toml");
         std::fs::write(&bad, "[ui]\nicons = \"emoji\"\n").unwrap();
-        assert!(set_theme(&bad, ThemeName::Primer).is_err());
+        assert!(set_theme(&bad, only(ThemeName::Primer)).is_err());
         assert_eq!(
             std::fs::read_to_string(&bad).unwrap(),
             "[ui]\nicons = \"emoji\"\n"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Founder, 2026-11-05: one write sets `theme`, `background` and
+    /// `transparent`, each only when it changed: a key that is `None`
+    /// stays as it is, or absent. Comments and order stay.
+    #[test]
+    fn set_theme_writes_the_three_keys_at_once() {
+        let all = ThemeSettings {
+            theme: Some(ThemeName::CendreSoft),
+            background: Some(Background::Light),
+            transparent: Some(true),
+        };
+        let text = "[ui]\n# mode\nbackground = \"dark\" # mine\ntheme = \"primer\"\n\n[changes]\nrepos = []\n";
+        assert_eq!(
+            with_theme(text, all).unwrap(),
+            "[ui]\n# mode\nbackground = \"light\" # mine\ntheme = \"cendre-soft\"\ntransparent = true\n\n[changes]\nrepos = []\n"
+        );
+        let ui = parse(&with_theme(text, all).unwrap()).unwrap().config.ui;
+        assert_eq!(
+            (ui.theme, ui.background, ui.transparent),
+            (ThemeName::CendreSoft, Background::Light, true)
+        );
+        // Only the mode: the theme line stays, and no other key is added.
+        let mode = ThemeSettings {
+            background: Some(Background::Auto),
+            ..ThemeSettings::default()
+        };
+        assert_eq!(
+            with_theme(text, mode).unwrap(),
+            text.replace("\"dark\"", "\"auto\"")
+        );
+        let out = with_theme("[ui]\ntheme = \"primer\"\n", mode).unwrap();
+        assert_eq!(out, "[ui]\ntheme = \"primer\"\nbackground = \"auto\"\n");
+        // No `[ui]` yet: the table gets only the keys that are set.
+        let out = with_theme("# mine\n", all).unwrap();
+        assert_eq!(
+            out,
+            "# mine\n\n[ui]\ntheme = \"cendre-soft\"\nbackground = \"light\"\ntransparent = true\n"
+        );
+        assert_eq!(
+            all.words(),
+            "theme cendre-soft, background light, transparent true"
+        );
+        // Nothing to write: the file is not even made.
+        let dir = std::env::temp_dir().join(format!("ngt-set-none-{}", std::process::id()));
+        let path = dir.join("config.toml");
+        set_theme(&path, ThemeSettings::default()).unwrap();
+        assert!(!dir.exists());
+    }
+
+    /// Founder, 2026-11-05: `:theme <word>` takes a mode or any config
+    /// name; a wrong word says what is allowed.
+    #[test]
+    fn a_theme_word_is_a_mode_or_a_theme() {
+        assert_eq!(
+            ThemeWord::parse("dark"),
+            Ok(ThemeWord::Mode(Background::Dark))
+        );
+        assert_eq!(
+            ThemeWord::parse("auto"),
+            Ok(ThemeWord::Mode(Background::Auto))
+        );
+        assert_eq!(
+            ThemeWord::parse("cendre-soft"),
+            Ok(ThemeWord::Theme(ThemeName::CendreSoft))
+        );
+        let e = ThemeWord::parse("solarized").unwrap_err();
+        assert!(
+            e.contains("`solarized`") && e.contains("auto, dark, light, terminal"),
+            "{e}"
+        );
+        assert!(e.ends_with("cendre-medium, cendre-soft"), "{e}");
+        // Each mode's name parses back as the config reads it.
+        for mode in Background::ALL {
+            let text = format!("[ui]\nbackground = \"{}\"\n", mode.name());
+            assert_eq!(parse(&text).unwrap().config.ui.background, mode);
+        }
+    }
+
+    /// Founder, 2026-11-05: the picker has one row per family; Cendre's
+    /// three config names are its depths.
+    #[test]
+    fn cendre_is_one_family_of_three_depths() {
+        for name in ThemeName::ALL {
+            assert!(ThemeName::FAMILIES.contains(&name.family()), "{name:?}");
+            assert_eq!(name.depths().is_empty(), name.depth().is_none(), "{name:?}");
+        }
+        let depths = ThemeName::CendreSoft.depths();
+        assert_eq!(depths, ThemeName::Cendre.depths());
+        let names: Vec<_> = depths.iter().filter_map(|d| d.depth()).collect();
+        assert_eq!(names, ["hard", "medium", "soft"]);
     }
 
     /// NEX-61: the background is `auto` unless the config says it.

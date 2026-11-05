@@ -37,7 +37,7 @@ contract where the two differ; the table says where.
 | `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write, the wait label and the static main red badge (NEX-292); the badge pulse, count marks and the OS motion setting are NEX-268 |
 | `round3.html` | 4 Calm data views | NEX-262 (landed per hour: built), NEX-263 (the others) | built: people and bots apart under the PR view's Review line, the activity heatmap, CI bars against a 30-day median, the PR life line |
 | `themes.html` | Themes and the `:theme` picker | NEX-256 | built: palettes and picker A (docked); its variant and background rows name the config keys instead of `tab` and `b` keys |
-| `cendre.html` | Cendre in real frames: hard, medium, soft, light | NEX-306 | built: written by the shots test (`NGT_SHOTS_THEME`), not by hand. The founder checks it, then the theme in a real terminal |
+| `cendre.html` | Cendre in real frames: hard, medium, soft, and light hard, medium, soft | NEX-306 | built: written by the shots test (`NGT_SHOTS_THEME`), not by hand. The founder checks it, then the theme in a real terminal |
 | `landed.html` | Landed at 120x35 | NEX-262, NEX-255 | built: strip, hourly bar, red line, tabs, rows, `n`/`N`, change marks |
 
 Real frames of built views, with the terminal's tones, come from the
@@ -144,9 +144,11 @@ built: it needs the background answer without 24-bit colour.
 light variant under one name: `primer` (GitHub dark dimmed and light),
 `kanagawa` (dragon and lotus), `everforest` (dark and light, medium),
 `catppuccin` (mocha and latte). Cendre (NEX-306, founder 2026-11-05)
-has three dark depths under upstream's names, `cendre` (hard),
-`cendre-medium` and `cendre-soft`, and one light variant that is ngt's
-own: the same hues on ash paper, derived in OKLCH. Values and sources
+has three depths under upstream's names, `cendre` (hard),
+`cendre-medium` and `cendre-soft`. Its dark depths are upstream's; its
+light depths are ngt's own: the same hues on ash paper, derived in
+OKLCH. Light hard is the brightest paper with the strongest ink;
+medium and soft are warmer, darker paper. Values and sources
 are in `crates/tui/src/themes.rs`; the MIT notices are in
 `THIRD-PARTY-NOTICES.md`.
 
@@ -183,17 +185,39 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   each table). The terminal theme keeps the palette index.
 - Without 24-bit colour, or with `NO_COLOR`, a theme does not draw: the
   terminal's colours stay. No 256-colour quantising.
-- `:theme` (built) opens a box at the lower right without dimming the
-  view: `j`/`k` preview live, Enter keeps it and writes `[ui] theme` to
-  `config.toml` (comments kept, ADR 0031), Esc or `q` restores. It opens
-  at the current theme. Each row shows its theme's pass, fail, running
-  and unknown glyphs in that theme's colours; the last rows name the
-  variant and the background and the keys that set them. Without 24-bit
-  colour or with `NO_COLOR` it says which, and Enter still saves; a
-  transparent theme whose background is not known yet shows no theme's
-  colours and says so. A short terminal drops the facts first, then
-  scrolls the list. Views that keep styled rows
-  key them on `Theme::stamp`, so a preview never shows old colours.
+- `:theme` (built; founder 2026-11-05) opens a box at the lower right
+  without dimming the view. It has one row per family: terminal,
+  primer, kanagawa, everforest, catppuccin, cendre. Each row shows its
+  theme's pass, fail, running and unknown glyphs in that theme's
+  colours. Cendre's row shows its depths as chips, `‹hard› medium
+  soft`, the chosen one marked (ascii `<hard>`). Keys: `j`/`k` preview
+  a family live; `h`/`l` (and `←`/`→`) change the depth on a row with
+  depths and do nothing elsewhere, and the border offers them only
+  there; moving onto Cendre's row shows its last chosen depth, or the
+  configured one. `b` cycles the mode, auto → dark → light (`[ui]
+  background`); `t` switches the background between the theme's and
+  the terminal's (`[ui] transparent`). Each previews live. A fact row
+  shows the modes as chips and what auto takes now (`auto: dark now`,
+  or `auto: dark until the terminal answers`); one more shows the
+  background. Enter keeps all three and writes the keys that differ
+  from what the file holds (comments kept, ADR 0031); with none, it
+  says so. The file's look changes only when a write succeeds, so a
+  failed write is tried again by the next Enter. Writes run one at a
+  time, in order. A depth kept with Enter shows again the next time
+  `:theme` opens in the run. Esc or `q` restores all three. Where the
+  terminal may not be asked (`terminal::may_ask_background`), auto
+  says so instead of "until the terminal answers". When the config set the mode, auto asks the
+  terminal then. Without 24-bit colour or with `NO_COLOR` it says
+  which, and Enter still saves; a transparent theme whose background is
+  not known yet shows no theme's colours and says so. A short terminal
+  drops the facts first, then scrolls the list; the border keeps its
+  keys (`g/G` gives way first where it is narrow). `:theme <mode>` and
+  `:theme <name>` set and save one key at once. Views that keep styled
+  rows key them on `Theme::stamp`, which every theme, mode and
+  background change renews, so a preview never shows old colours.
+- `:doctor` shows a Theme section before its checks: the theme, the
+  mode, what the terminal answered (or `no answer`, `not asked`),
+  whether the theme draws and why not, and transparent.
 
 ## Layout
 

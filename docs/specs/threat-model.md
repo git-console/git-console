@@ -449,12 +449,14 @@ Controls:
   the search indexes (FTS5 `optimize`, `write.rs:2103`) and empties the
   WAL (`write.rs:2137`). Test `pruned_text_leaves_the_file`.
 - `:theme` writes the user's config file (NEX-256, ADR 0031), only on
-  Enter in the picker. `config::set_theme` changes `[ui] theme` alone,
-  to one of five fixed names (no host text), refuses a result that would
+  Enter in the picker or on `:theme <word>`. `config::set_theme` changes
+  only `[ui] theme`, `background` and `transparent`, to fixed names and
+  booleans (no host text), and only the keys that changed; it refuses a result that would
   not load, a read-only file and a symlink to nothing, writes a
   temporary file and renames it, and writes through a symlink to its
   target. The file becomes 0600. The log gets the kind of error only. Tests
-  `set_theme_keeps_the_rest_of_the_file`, `set_theme_writes_the_file`.
+  `set_theme_keeps_the_rest_of_the_file`, `set_theme_writes_the_file`,
+  `set_theme_writes_the_three_keys_at_once`.
 - A commit's file paths (NEX-33, `commit_files`) are kept only while a
   stored commit list of their repo names the commit; the daily prune
   deletes the others and empties the WAL. Test

@@ -3770,41 +3770,105 @@ async fn find_refuses_another_hosts_pr() {
     assert!(state.by_number_calls.lock().unwrap().is_empty());
 }
 
-/// NEX-256: `:theme` writes `[ui] theme` to the config file and says
-/// where; a run without a config file says why nothing was written.
+/// NEX-256: `:theme` writes the `[ui]` keys it names to the config file
+/// in one write and says where; a run without a config file says why
+/// nothing was written.
 #[tokio::test(start_paused = true)]
 async fn save_theme_writes_the_config() {
-    use crate::config::ThemeName;
+    use crate::config::{Background, ThemeName, ThemeSettings};
     fresh_clock();
     let state_dir = Dir::new("theme-state");
     STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
     let (mut run, _state, _dir) = open_session("theme").await;
-    run.send(Command::SaveTheme(ThemeName::Kanagawa)).await;
+    let saved = ThemeSettings {
+        theme: Some(ThemeName::Kanagawa),
+        background: Some(Background::Light),
+        transparent: None,
+    };
+    run.send(Command::SaveTheme(saved)).await;
     let u = run
         .until(|u| matches!(u, Update::ThemeSaved { .. } | Update::ThemeNotSaved { .. }))
         .await;
     assert!(
         matches!(
             &u,
-            Update::ThemeSaved {
-                name: ThemeName::Kanagawa,
-                ..
-            }
+            Update::ThemeSaved { saved: s, .. } if *s == saved
         ),
         "{u:?}"
     );
     let path = state_dir.0.join("config.toml");
     let loaded = crate::config::load(&path).unwrap();
-    assert_eq!(loaded.config.ui.theme, ThemeName::Kanagawa);
+    let ui = loaded.config.ui;
+    assert_eq!(
+        (ui.theme, ui.background),
+        (ThemeName::Kanagawa, Background::Light)
+    );
     drop(run);
 
     STATE_DIR.with(|s| *s.borrow_mut() = None);
     let (mut run, _state, _dir) = open_session("theme-none").await;
-    run.send(Command::SaveTheme(ThemeName::Primer)).await;
+    run.send(Command::SaveTheme(ThemeSettings {
+        theme: Some(ThemeName::Primer),
+        ..ThemeSettings::default()
+    }))
+    .await;
     let u = run
         .until(|u| matches!(u, Update::ThemeSaved { .. } | Update::ThemeNotSaved { .. }))
         .await;
     assert!(matches!(&u, Update::ThemeNotSaved { .. }), "{u:?}");
+}
+
+/// Saves sent back to back each keep their key: the writes run one at a
+/// time, in order, and each reads what the one before wrote (review of
+/// #422). The last word on a key wins.
+#[tokio::test(start_paused = true)]
+async fn theme_saves_back_to_back_keep_every_key() {
+    use crate::config::{Background, ThemeName, ThemeSettings};
+    fresh_clock();
+    let state_dir = Dir::new("theme-order-state");
+    STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+    let (mut run, _state, _dir) = open_session("theme-order").await;
+    let saves = [
+        ThemeSettings {
+            background: Some(Background::Dark),
+            ..ThemeSettings::default()
+        },
+        ThemeSettings {
+            theme: Some(ThemeName::CendreSoft),
+            ..ThemeSettings::default()
+        },
+        ThemeSettings {
+            transparent: Some(true),
+            ..ThemeSettings::default()
+        },
+        ThemeSettings {
+            background: Some(Background::Light),
+            ..ThemeSettings::default()
+        },
+    ];
+    for saved in saves {
+        run.send(Command::SaveTheme(saved)).await;
+    }
+    let mut answered = Vec::new();
+    while answered.len() < saves.len() {
+        let u = run
+            .until(|u| matches!(u, Update::ThemeSaved { .. } | Update::ThemeNotSaved { .. }))
+            .await;
+        let Update::ThemeSaved { saved, .. } = u else {
+            panic!("{u:?}");
+        };
+        answered.push(saved);
+    }
+    assert_eq!(answered, saves);
+    let ui = crate::config::load(&state_dir.0.join("config.toml"))
+        .unwrap()
+        .config
+        .ui;
+    assert_eq!(
+        (ui.theme, ui.background, ui.transparent),
+        (ThemeName::CendreSoft, Background::Light, true)
+    );
+    STATE_DIR.with(|s| *s.borrow_mut() = None);
 }
 
 /// The history is per account and survives a restart.

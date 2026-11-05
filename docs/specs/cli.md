@@ -1019,4 +1019,7 @@ directory as `~`. It names checks in words (`token for github.com`,
 Under each account it lists each configured section with the age of its
 data, a failed last sync, and hidden PRs. Token tests with the same result
 are one line (`token test for github.com and me@github.com`). The TUI's
-doctor view shows the same text, with `:doctor` in place of `ngt doctor`.
+doctor view shows the same text, with `:doctor` in place of `ngt doctor`,
+and a Theme section before the checks: the theme, the mode, what the
+terminal said about its background, whether the theme draws, and
+transparent (NEX-306). Only the TUI knows these; `y` copies them too.

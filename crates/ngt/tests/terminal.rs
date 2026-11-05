@@ -1212,6 +1212,74 @@ fn a_focus_in_asks_the_colours_again() {
     assert_eq!(asked(&bytes), 1);
 }
 
+/// Founder, 2026-11-05: `:theme auto` in a run whose config set the mode
+/// asks the terminal then, once, and draws with its answer: the tones of
+/// a light terminal. It writes `background = "auto"` and keeps the rest
+/// of the file.
+#[test]
+fn theme_auto_asks_a_terminal_the_config_did_not() {
+    let _one_at_a_time = serial();
+    let sb = Sandbox::new("theme-auto");
+    let config = sb.root.join("config/config.toml");
+    std::fs::write(&config, "# mine\n[ui]\nbackground = \"dark\"  # by hand\n").unwrap();
+    let asked = |bytes: &[u8]| {
+        bytes
+            .windows(ASK_BACKGROUND.len())
+            .filter(|w| *w == ASK_BACKGROUND)
+            .count()
+    };
+    let tone = |s: &vt100::Screen| {
+        let row = selected_row(s)?;
+        match s.cell(row, 1)?.bgcolor() {
+            vt100::Color::Rgb(r, g, b) => Some(u32::from(r) + u32::from(g) + u32::from(b)),
+            _ => None,
+        }
+    };
+    let mut pty = Pty::spawn_with(&sb, &[("COLORTERM", "truecolor")]);
+    pty.answer = Some(LEGACY);
+    // A set mode gives no colours: no tones yet.
+    assert!(pty.until(Duration::from_secs(5), |s| shows_the_list(s)
+        && tone(s).is_none()));
+    pty.until(Duration::from_millis(300), |_| false);
+    assert_eq!(asked(&pty.bytes), 0, "the config said dark");
+    let row = selected(pty.screen.screen()).expect("a selected row");
+    pty.master.write_all(b":theme auto\r").unwrap();
+    let end = Instant::now() + Duration::from_secs(5);
+    while asked(&pty.bytes) < 1 {
+        let left = end
+            .checked_duration_since(Instant::now())
+            .expect("not asked within 5 s");
+        let chunk = pty.output.recv_timeout(left).unwrap();
+        pty.screen.process(&chunk);
+        pty.bytes.extend_from_slice(&chunk);
+    }
+    // Catppuccin Latte, then a key.
+    pty.master
+        .write_all(b"\x1b]10;rgb:4c4c/4f4f/6969\x1b\\\x1b]11;rgb:efef/f1f1/f5f5\x07")
+        .unwrap();
+    assert!(
+        pty.until(Duration::from_secs(5), |s| tone(s)
+            .is_some_and(|t| t > 3 * 128)),
+        "no light tone:\n{}",
+        pty.screen.screen().contents()
+    );
+    // The answer did not become keys: the bar is closed, and keys work.
+    pty.master.write_all(b"j").unwrap();
+    assert!(
+        pty.until(Duration::from_secs(5), |s| selected(s) == Some(row + 1)),
+        "{:?}:\n{}",
+        selected(pty.screen.screen()),
+        pty.screen.screen().contents()
+    );
+    let (status, bytes) = pty.quit();
+    assert_eq!(status, Some(0));
+    assert_eq!(asked(&bytes), 1, "asked once");
+    assert_eq!(
+        std::fs::read_to_string(&config).unwrap(),
+        "# mine\n[ui]\nbackground = \"auto\"  # by hand\n"
+    );
+}
+
 /// NEX-213: tmux answers the device attributes itself and never passes
 /// the colour query on, so no late colour answer can come. Esc is not
 /// held there; it was held 100 ms for the first 10 s (tmux 3.2 and 3.3a

@@ -1,7 +1,8 @@
 # 0031. toml_edit to write the user's config
 
 Date: 2026-11-01
-Status: Accepted
+Status: Accepted. Amended 2026-11-05 (NEX-306): the same write also
+sets `[ui] background` and `transparent`, only the keys that changed.
 
 ## Context
 The `:theme` picker (NEX-256) previews the built-in themes live. The

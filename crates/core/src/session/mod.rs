@@ -547,9 +547,10 @@ pub enum Update {
     CopyFailed {
         message: String,
     },
-    /// `[ui] theme` was written to the config file (NEX-256).
+    /// `[ui] theme`, `background` or `transparent` were written to the
+    /// config file (NEX-256): the keys `saved` names.
     ThemeSaved {
-        name: crate::config::ThemeName,
+        saved: crate::config::ThemeSettings,
         path: PathBuf,
     },
     /// The theme was not written: why. The file is as it was.
@@ -960,9 +961,11 @@ pub enum Command {
     /// Copy text ngt built, such as the doctor report (NEX-153).
     /// Answered with `Copied` or `CopyFailed`.
     CopyText(String),
-    /// Write `[ui] theme` to the config file, keeping the rest of it
-    /// (`:theme`, NEX-256). Answered with `ThemeSaved` or `ThemeNotSaved`.
-    SaveTheme(crate::config::ThemeName),
+    /// Write the `[ui]` keys it names (`theme`, `background`,
+    /// `transparent`) to the config file in one write, keeping the rest
+    /// of it (`:theme`, NEX-256). Answered with `ThemeSaved` or
+    /// `ThemeNotSaved`.
+    SaveTheme(crate::config::ThemeSettings),
 }
 
 /// A provider with its account's cache, ready to sync.
@@ -2192,6 +2195,10 @@ struct Session<P> {
     state_dir: Option<PathBuf>,
     /// The config file `:theme` writes (NEX-256).
     config_file: Option<PathBuf>,
+    /// One `:theme` write at a time, in the order they were asked: each
+    /// reads, edits and writes the file, and two at once could lose a
+    /// key (review of #422).
+    theme_writes: std::sync::Arc<tokio::sync::Mutex<()>>,
     /// The last write prepared, for the account whose cache this is.
     prepared: Option<(WriteTarget, WriteKind, PathBuf)>,
     /// The last re-run prepared, for the account whose cache this is.
@@ -5343,10 +5350,10 @@ impl<P: Provider + Send + Sync> Session<P> {
         true
     }
 
-    /// Write `[ui] theme` on the blocking pool (NEX-256). The answer
+    /// Write the `[ui]` keys on the blocking pool (NEX-256). The answer
     /// says where, or why not; the log gets the kind of error only (the
     /// config can name private repos).
-    fn save_theme(&self, name: crate::config::ThemeName) -> bool {
+    async fn save_theme(&self, saved: crate::config::ThemeSettings) -> bool {
         let updates = self.updates.clone();
         let Some(path) = self.config_file.clone() else {
             tokio::spawn(async move {
@@ -5355,12 +5362,16 @@ impl<P: Provider + Send + Sync> Session<P> {
             });
             return true;
         };
+        // Taken here, on the loop, so the writes keep the order of the
+        // commands; the lock is fair. The writer holds it to the end.
+        let turn = std::sync::Arc::clone(&self.theme_writes).lock_owned().await;
         tokio::spawn(async move {
-            let saved = tokio::task::spawn_blocking({
+            let written = tokio::task::spawn_blocking({
                 let path = path.clone();
                 // The user's words, and the log's (no paths, no text).
                 move || {
-                    crate::config::set_theme(&path, name)
+                    let _turn = turn;
+                    crate::config::set_theme(&path, saved)
                         .map_err(|e| (e.to_string(), format!("{:?}", e.code())))
                 }
             })
@@ -5369,8 +5380,8 @@ impl<P: Provider + Send + Sync> Session<P> {
                 let words = crate::error::stopped_words("the config writer", &e);
                 Err((words.clone(), words))
             });
-            let u = match saved {
-                Ok(()) => Update::ThemeSaved { name, path },
+            let u = match written {
+                Ok(()) => Update::ThemeSaved { saved, path },
                 Err((words, log)) => {
                     tracing::warn!("cannot write the theme: {log}");
                     Update::ThemeNotSaved {
@@ -6000,6 +6011,7 @@ pub async fn run<P, C, F>(
         rerun_prepared: None,
         doctor,
         config_file,
+        theme_writes: std::sync::Arc::default(),
     };
     if let Some((_, label)) = s.shown.clone()
         && (!s
@@ -6576,7 +6588,7 @@ pub async fn run<P, C, F>(
                 Some(Command::Browse(page)) => s.browse(page).await,
                 Some(Command::Copy { page, what }) => s.copy(page, what).await,
                 Some(Command::CopyText(text)) => s.copy_text(text),
-                Some(Command::SaveTheme(name)) => s.save_theme(name),
+                Some(Command::SaveTheme(saved)) => s.save_theme(saved).await,
                 Some(Command::Doctor(args)) => s.doctor(args).await,
                 Some(Command::Colour { id, paths, ahead }) => {
                     // The user moved to this PR's diff: jobs queued for

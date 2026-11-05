@@ -193,7 +193,18 @@ actionable.
   colours it. `themes::scheme` builds each variant once (`OnceLock`),
   since `:theme` asks for all of them in every frame. A new theme adds
   its `ThemeName`, a `Table` (with `blind` and the code colours), and a
-  row name in `App::render_theme_picker`.
+  row name in `App::render_theme_picker`. A theme with depths (Cendre)
+  is one `ThemeName::FAMILIES` row; its config names come from
+  `ThemeName::depths` (founder, 2026-11-05).
+- `[ui] background` is `Theme::mode`; the terminal's answer is
+  `Theme::heard`, kept in every mode, so `auto` takes it at once.
+  `Theme::set_background` is the terminal's answer, not the mode: a
+  test that needs a set mode calls `with_mode`. A set mode gives no
+  colours, so no tones (as at start). `:theme` turning a set mode to
+  auto asks the terminal through `App::take_ask_colours`. The e2e
+  `selected` helper reads a row's background: with a painted theme
+  every row has one, so a test of the selection uses the terminal
+  theme.
 - Motion (NEX-255) is `fx.rs`: a tint is a pure function of the time
   since the change (`fx::tint`), so tests move the clock with
   `App::set_now` and read cell colours; there is no animation state. A

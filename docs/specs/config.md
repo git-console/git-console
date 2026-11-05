@@ -121,13 +121,15 @@ each with a dark and a light variant:
 | `kanagawa` | dragon | lotus |
 | `everforest` | dark (medium) | light (medium) |
 | `catppuccin` | mocha | latte |
-| `cendre` | hard | ngt's own, derived from Cendre |
-| `cendre-medium` | medium | as `cendre` |
-| `cendre-soft` | soft | as `cendre` |
+| `cendre` | hard | hard: ngt's own, derived from Cendre |
+| `cendre-medium` | medium | medium: ngt's own |
+| `cendre-soft` | soft | soft: ngt's own |
 
-Cendre is dark only upstream. Its three depths change only the
-background steps. Its light variant keeps each upstream hue on a warm
-paper background.
+Cendre is dark only upstream. Its three dark depths change only the
+background steps. Its light variants are ngt's own: each upstream hue
+on warm paper. Light hard has the brightest paper and the strongest
+ink; medium and soft have warmer, darker paper, with pigments darkened
+to meet the same contrast.
 
 `background` picks the variant: with `"auto"`, the one that matches
 the terminal's answer; dark until it answers, or when it does not.
@@ -145,8 +147,15 @@ without it, or with `NO_COLOR`, ngt uses the terminal's colours. The
 palettes are MIT; their notices are in `THIRD-PARTY-NOTICES.md`.
 
 `:theme` in the TUI picks the theme with a live preview: `j` and `k`
-show each theme at once, Enter keeps it and writes `theme` under `[ui]`
-in this file, and Esc or `q` puts the old one back. The write keeps
+show each theme at once, `h` and `l` pick Cendre's depth, `b` cycles
+`background` (auto, dark, light) and `t` switches `transparent`. Enter
+keeps them and writes the keys that differ from this file under `[ui]`,
+in one write; a key that did not change is not written, so an absent
+`background` stays absent while it stays auto. Esc or `q` puts all
+three back. `:theme dark`, `:theme light` or `:theme auto` sets and
+saves `background`; `:theme <name>` (any name in the table, such as
+`cendre-soft`) sets and saves `theme`. When this file set the mode,
+`auto` asks the terminal at that moment. The write keeps
 the rest of the file as it is (comments, order, other keys, line ends),
 follows a symlink to its target, and writes nothing if the result would
 not load, the file is read-only, or the symlink points to nothing. The

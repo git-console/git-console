@@ -136,12 +136,7 @@ pub async fn run(
         },
         Background::Dark | Background::Light => {
             // The config gives the kind only: tints, not tones.
-            let kind = if background == Background::Dark {
-                theme::Background::Dark
-            } else {
-                theme::Background::Light
-            };
-            app.set_background(Some(kind), None);
+            app.set_mode(background);
             log_background(&app, "config");
             false
         }
@@ -182,7 +177,9 @@ pub async fn run(
         kitty: kitty_keyboard,
         background: ask_background,
         tmux: env("TMUX").is_some_and(|v| !v.trim().is_empty()),
+        may_ask: terminal::may_ask_background(env).is_ok() && !cfg!(windows),
     };
+    app.set_may_ask(asked.may_ask);
     let result = main_loop(&mut tui, &mut app, updates_rx, probe, asked, mouse).await;
     terminal::restore_if_active();
     terminal::release(tui);
@@ -222,6 +219,8 @@ struct Asked {
     background: bool,
     /// Inside tmux (`TMUX`): no late colour answer comes (NEX-213).
     tmux: bool,
+    /// The terminal may be asked for its colours (NEX-61).
+    may_ask: bool,
 }
 
 async fn main_loop(
@@ -229,7 +228,7 @@ async fn main_loop(
     app: &mut App,
     updates: mpsc::Receiver<AppEvent>,
     mut probe: Option<tokio::task::JoinHandle<terminal::Probe>>,
-    asked: Asked,
+    mut asked: Asked,
     mouse: bool,
 ) -> io::Result<Exit> {
     // While the probe reads the terminal, nothing else may: keys are read
@@ -307,6 +306,14 @@ async fn main_loop(
                     // A fresh terminal repaints every cell after `fg`.
                     terminal::suspend(tui, kitty, mouse)?;
                     key_at = None;
+                }
+                // `:theme` turned the mode to auto in a run that set it
+                // by hand: ask the terminal now (founder, 2026-11-05).
+                if app.take_ask_colours() && asked.may_ask && probe.is_none() {
+                    terminal::ask_colours(tui)?;
+                    events.colours_asked();
+                    app.colours_asked();
+                    asked.background = true;
                 }
                 // Input draws at once; updates keep the frame limit
                 // (NEX-218).

@@ -104,6 +104,9 @@ pub struct Icons {
     /// Asian Ambiguous, as `bars`: the founder chose it; ascii `|` `:`.
     pub hunk_here: &'static str,
     pub hunk_track: &'static str,
+    /// Around the chosen one of a row of choices (the `:theme` picker's
+    /// depths and modes, founder 2026-11-05): `‹hard›`.
+    pub chosen: [&'static str; 2],
 }
 
 impl Icons {
@@ -146,6 +149,7 @@ impl Icons {
             rail_both: "~",
             hunk_here: "▌",
             hunk_track: "╎",
+            chosen: ["‹", "›"],
         };
         match set {
             IconSet::Unicode => unicode,
@@ -192,6 +196,7 @@ impl Icons {
                 rail_both: "~",
                 hunk_here: "|",
                 hunk_track: ":",
+                chosen: ["<", ">"],
             },
         }
     }
@@ -365,12 +370,21 @@ pub struct Theme {
     pub motion: ngt_core::config::Motion,
     /// The facts every role comes from (`apply`); private, so a role
     /// never goes stale. The terminal's background (NEX-61): from
-    /// `[ui] background`, or from the terminal's answer once the probe is
-    /// read, before keys. `None` is unknown: draw no tint, never guess.
+    /// `[ui] background` (`mode`), or with `auto` from the terminal's
+    /// answer (`heard`) once the probe is read, before keys. `None` is
+    /// unknown: draw no tint, never guess.
     background: Option<Background>,
     /// The terminal's text and background colours, when it said both
-    /// (NEX-252). `None`: the tones fall back to `DIM` and reverse video.
+    /// (NEX-252) and the mode is `auto`. `None`: the tones fall back to
+    /// `DIM` and reverse video.
     colours: Option<Colours>,
+    /// `[ui] background`: `auto` takes the terminal's answer; `dark` and
+    /// `light` say the kind and give no colours.
+    mode: ngt_core::config::Background,
+    /// What the terminal said, kept in every mode, so `auto` takes it at
+    /// once (the `:theme` picker's `b`).
+    heard: Heard,
+    heard_colours: Option<Colours>,
     /// Colour is on and the terminal draws 24-bit colour (`COLORTERM`).
     truecolor: bool,
     /// The colour-blind palette is on (NEX-85).
@@ -388,6 +402,18 @@ pub struct Theme {
     /// New at each change of the roles: a view that keeps styled rows
     /// builds them again when it differs (NEX-256).
     stamp: u32,
+}
+
+/// What the terminal said about its background (`:doctor`, the
+/// `:theme` picker).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Heard {
+    /// ngt did not ask: `[ui] background` was set, or the terminal may
+    /// not be asked (`terminal::may_ask_background`).
+    NotAsked,
+    /// Asked, and no answer came, or none that ngt could read.
+    NoAnswer,
+    Answered(Background),
 }
 
 /// The neutral tones of one background (NEX-252).
@@ -433,6 +459,9 @@ impl Theme {
             motion: ngt_core::config::Motion::default(),
             background: None,
             colours: None,
+            mode: ngt_core::config::Background::Auto,
+            heard: Heard::NotAsked,
+            heard_colours: None,
             truecolor: false,
             colorblind: false,
             color,
@@ -455,6 +484,48 @@ impl Theme {
     /// Change the theme, as the `:theme` picker does while it previews.
     pub fn set_look(&mut self, name: ThemeName) {
         self.look = name;
+        self.apply();
+    }
+
+    /// `[ui] transparent`, as the `:theme` picker's `t` changes it.
+    pub fn set_transparent(&mut self, on: bool) {
+        self.transparent = on;
+        self.apply();
+    }
+
+    /// `[ui] background` (founder, 2026-11-05): `dark` and `light` say
+    /// the kind and give no colours, as at start; `auto` takes what the
+    /// terminal said.
+    pub fn set_mode(&mut self, mode: ngt_core::config::Background) {
+        self.mode = mode;
+        self.resolve();
+    }
+
+    /// `set_mode` for a theme being built.
+    pub fn with_mode(mut self, mode: ngt_core::config::Background) -> Self {
+        self.set_mode(mode);
+        self
+    }
+
+    /// `[ui] background` as in use now.
+    pub fn mode(&self) -> ngt_core::config::Background {
+        self.mode
+    }
+
+    /// What the terminal said about its background.
+    pub fn heard(&self) -> Heard {
+        self.heard
+    }
+
+    /// The background from the mode and the terminal's answer.
+    fn resolve(&mut self) {
+        use ngt_core::config::Background as Mode;
+        (self.background, self.colours) = match (self.mode, self.heard) {
+            (Mode::Dark, _) => (Some(Background::Dark), None),
+            (Mode::Light, _) => (Some(Background::Light), None),
+            (Mode::Auto, Heard::Answered(kind)) => (Some(kind), self.heard_colours),
+            (Mode::Auto, Heard::NotAsked | Heard::NoAnswer) => (None, None),
+        };
         self.apply();
     }
 
@@ -507,13 +578,13 @@ impl Theme {
         self
     }
 
-    /// The terminal's background (NEX-61, NEX-252): its kind from the
-    /// config or the terminal, and its text and background colours when
-    /// the terminal said both.
+    /// The terminal's answer (NEX-61, NEX-252): its background's kind
+    /// (`None`: no answer), and its text and background colours when it
+    /// said both. It draws with `[ui] background = "auto"`.
     pub fn set_background(&mut self, kind: Option<Background>, colours: Option<Colours>) {
-        self.background = kind;
-        self.colours = colours;
-        self.apply();
+        self.heard = kind.map_or(Heard::NoAnswer, Heard::Answered);
+        self.heard_colours = colours;
+        self.resolve();
     }
 
     /// `set_background` for a theme being built.
@@ -1460,6 +1531,8 @@ mod tests {
                 i.partly,
                 i.same_issue,
                 i.hunk_track,
+                i.chosen[0],
+                i.chosen[1],
             ] {
                 assert!(!g.chars().any(ambiguous), "{set:?} {g:?}");
             }
@@ -1503,6 +1576,38 @@ mod tests {
         };
         t.set_background(Some(Background::Light), Some(colours));
         assert!(t.tint(t.accent, None, 0.3).is_some());
+    }
+
+    /// Founder, 2026-11-05: `[ui] background` picks the kind. A set mode
+    /// gives no colours, as at start; `auto` takes what the terminal
+    /// said, kept while another mode was on. Each change is a new stamp.
+    #[test]
+    fn the_mode_picks_the_background() {
+        use ngt_core::config::Background as Mode;
+        let colours = Colours {
+            fg: [0; 3],
+            bg: [0xff; 3],
+        };
+        let mut t = Theme::new(IconSet::Unicode, true)
+            .truecolor(true)
+            .with_mode(Mode::Dark);
+        assert_eq!(
+            (t.background(), t.heard()),
+            (Some(Background::Dark), Heard::NotAsked)
+        );
+        t.set_background(Some(Background::Light), Some(colours));
+        assert_eq!(t.background(), Some(Background::Dark), "the mode wins");
+        assert!(!t.toned(), "a set mode gives no colours");
+        let stamp = t.stamp();
+        t.set_mode(Mode::Auto);
+        assert_ne!(t.stamp(), stamp);
+        assert_eq!(t.background(), Some(Background::Light));
+        assert!(t.toned(), "auto takes the terminal's colours");
+        t.set_mode(Mode::Light);
+        assert!(!t.toned());
+        t.set_background(None, None);
+        t.set_mode(Mode::Auto);
+        assert_eq!((t.background(), t.heard()), (None, Heard::NoAnswer));
     }
 
     /// NEX-286: a view's title is bold in every tier and theme, and has

@@ -12,7 +12,7 @@
 //! - Everforest: © sainnhe, everforest (dark and light, medium).
 //! - Catppuccin: © Catppuccin, palette (mocha, latte).
 //! - Cendre: © aejkatappaja, cendre (hard, medium, soft). The word tints
-//!   and the light variant are ngt's own, derived from Cendre.
+//!   and the light variants are ngt's own, derived from Cendre.
 //!
 //! Code takes each upstream's own syntax colours (`keyword` to `field`;
 //! `ngt_core::syntax::Role`), but never the added, removed or hunk colour
@@ -28,6 +28,14 @@
 //! upstream's order of prominence (brass 5.5, ember 5.1, sap 5.0, cinder
 //! 4.75, frost 4.6). Chroma is upstream's, as far as sRGB allows at that
 //! lightness.
+//!
+//! It has three depths, as dark has (founder, 2026-11-05). Paper and ink
+//! in OKLCH L and C: hard 0.971 and 0.008 on ink 0.255, medium 0.945 and
+//! 0.011 on 0.285, soft 0.916 and 0.014 on 0.310. Darker paper is warmer
+//! (more chroma). The other grounds keep their step from the paper:
+//! surface −0.024, selection −0.053, rule −0.148. Each depth derives its
+//! tones and pigments again on its own selection, so a darker paper has
+//! darker pigments. Muted takes 5.1:1 there; faint 3.15:1 on the surface.
 
 use std::sync::OnceLock;
 
@@ -379,31 +387,86 @@ const CENDRE_SOFT: Table = Table {
     ..CENDRE_HARD
 };
 
-/// ngt's own, derived from Cendre: see the head of this file.
-const CENDRE_LIGHT: Table = Table {
-    bg: 0xf7efec,
+/// ngt's own, derived from Cendre: see the head of this file. The
+/// brightest paper and the strongest ink.
+const CENDRE_LIGHT_HARD: Table = Table {
+    bg: 0xfaf4f1,
+    fg: 0x2b201c,
+    muted: 0x685b51,
+    faint: 0x908277,
+    rule: 0xcdc3be,
+    surface: 0xf3ece9,
+    selection: 0xf4dfd6,
+    accent: 0x9b4318,
+    good: 0x08723a,
+    alert: 0xba2462,
+    warn: 0x8a5906,
+    pending: 0x066e70,
+    notable: 0x6f5699,
+    added: 0xeaf3d7,
+    added_word: 0xd5e8ae,
+    removed: 0xffe5e3,
+    removed_word: 0xfecec9,
+    blind: 0x08699b,
+    keyword: 0xa5413c,
+    function: 0x844a07,
+    types: 0x2f6a82,
+    literal: 0x51660c,
+    field: 0x9b4318,
+};
+
+/// Warmer, darker paper than hard, and a softer ink.
+const CENDRE_LIGHT_MEDIUM: Table = Table {
+    bg: 0xf4ebe7,
     fg: 0x332722,
-    muted: 0x65584d,
-    faint: 0x8e8075,
-    rule: 0xcabeb9,
-    surface: 0xf0e7e4,
-    selection: 0xf1dad1,
-    accent: 0x974014,
-    good: 0x027038,
-    alert: 0xb71f5f,
-    warn: 0x875702,
-    pending: 0x016c6e,
-    notable: 0x6d5496,
-    added: 0xe6efd3,
-    added_word: 0xd1e4aa,
-    removed: 0xfde0dd,
-    removed_word: 0xffc8c2,
-    blind: 0x026698,
-    keyword: 0xa23e39,
-    function: 0x814700,
-    types: 0x186885,
-    literal: 0x4e6306,
-    field: 0x974014,
+    muted: 0x62564b,
+    faint: 0x8b7d72,
+    rule: 0xc6bab5,
+    surface: 0xece3df,
+    selection: 0xedd6cc,
+    accent: 0x943d10,
+    good: 0x026d37,
+    alert: 0xb31a5c,
+    warn: 0x835401,
+    pending: 0x03696b,
+    notable: 0x6a5193,
+    added: 0xe2ebcf,
+    added_word: 0xcde0a6,
+    removed: 0xf8dcd9,
+    removed_word: 0xfbc4be,
+    blind: 0x016394,
+    keyword: 0x9f3b37,
+    function: 0x7e4501,
+    types: 0x29647c,
+    literal: 0x4c6102,
+    field: 0x943d10,
+};
+
+/// The warmest, darkest paper and the softest ink.
+const CENDRE_LIGHT_SOFT: Table = Table {
+    bg: 0xece0dc,
+    fg: 0x3a2d27,
+    muted: 0x5c5045,
+    faint: 0x84766b,
+    rule: 0xbfb0aa,
+    surface: 0xe5d8d4,
+    selection: 0xe5ccc2,
+    accent: 0x8d3705,
+    good: 0x006632,
+    alert: 0xac0e56,
+    warn: 0x7c4f00,
+    pending: 0x036264,
+    notable: 0x644b8c,
+    added: 0xd8e1c6,
+    added_word: 0xc3d69d,
+    removed: 0xefd2d0,
+    removed_word: 0xf1bab5,
+    blind: 0x015d8b,
+    keyword: 0x983431,
+    function: 0x754001,
+    types: 0x225e76,
+    literal: 0x465a00,
+    field: 0x8d3705,
 };
 
 /// Contrast targets on the theme's background, with the margin the
@@ -427,7 +490,9 @@ fn table(name: ThemeName, kind: Background) -> Option<Table> {
         ThemeName::Cendre if dark => CENDRE_HARD,
         ThemeName::CendreMedium if dark => CENDRE_MEDIUM,
         ThemeName::CendreSoft if dark => CENDRE_SOFT,
-        ThemeName::Cendre | ThemeName::CendreMedium | ThemeName::CendreSoft => CENDRE_LIGHT,
+        ThemeName::Cendre => CENDRE_LIGHT_HARD,
+        ThemeName::CendreMedium => CENDRE_LIGHT_MEDIUM,
+        ThemeName::CendreSoft => CENDRE_LIGHT_SOFT,
     })
 }
 
@@ -563,6 +628,44 @@ mod tests {
         // Catppuccin latte's green fails upstream (3.0:1): it is raised.
         let latte = scheme(ThemeName::Catppuccin, Background::Light).unwrap();
         assert_ne!(latte.good, [0x40, 0xa0, 0x2b]);
+    }
+
+    /// Founder, 2026-11-05: Cendre light has three depths. Hard has the
+    /// brightest paper and the strongest ink; medium and soft are
+    /// warmer, darker paper. Every ground and pigment differs.
+    #[test]
+    fn cendre_light_has_three_depths() {
+        let light = |n| scheme(n, Background::Light).unwrap();
+        let depths = [
+            ThemeName::Cendre,
+            ThemeName::CendreMedium,
+            ThemeName::CendreSoft,
+        ]
+        .map(light);
+        // Brightness as contrast with black; warmth as red over blue.
+        let bright = |s: &Scheme| contrast(s.bg, [0; 3]);
+        let ink = |s: &Scheme| contrast(s.fg, s.bg);
+        let warm = |s: &Scheme| i32::from(s.bg[0]) - i32::from(s.bg[2]);
+        for pair in depths.windows(2) {
+            let (a, b) = (&pair[0], &pair[1]);
+            assert!(bright(a) > bright(b), "darker paper");
+            assert!(ink(a) > ink(b), "softer ink");
+            assert!(warm(a) < warm(b), "warmer paper");
+            for (x, y) in [
+                (a.bg, b.bg),
+                (a.fg, b.fg),
+                (a.surface, b.surface),
+                (a.selection, b.selection),
+                (a.accent, b.accent),
+                (a.good, b.good),
+                (a.keyword, b.keyword),
+            ] {
+                assert_ne!(x, y);
+            }
+        }
+        // Visibly apart side by side: the papers differ by more than a
+        // rounding step.
+        assert!(bright(&depths[0]) / bright(&depths[2]) > 1.1);
     }
 
     #[test]

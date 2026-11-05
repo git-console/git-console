@@ -22,7 +22,7 @@ static BAR: LazyLock<clap::Command> = LazyLock::new(bar_command);
 
 /// Commands the TUI bar knows that the shared grammar does not.
 pub const TUI_ONLY: &[(&str, &str)] = &[
-    ("theme", "Pick the colours, with a live preview"),
+    ("theme", "Pick the colours, or set a mode or theme"),
     ("quit", "Leave the TUI"),
 ];
 
@@ -134,6 +134,37 @@ fn quoted(text: &str) -> String {
     shlex::try_quote(text).map_or_else(|_| text.to_owned(), |q| q.into_owned())
 }
 
+/// `:theme <word>` (founder, 2026-11-05): the modes, then the themes,
+/// by prefix, then by substring.
+fn theme_words(word: &str) -> Vec<Candidate> {
+    use crate::config::{Background, ThemeWord};
+    let needle = word.to_lowercase();
+    let mut out: Vec<(u8, Candidate)> = ThemeWord::all()
+        .filter_map(|w| {
+            let tier = match w.name() {
+                name if name.starts_with(&needle) => 0,
+                name if name.contains(&needle) => 1,
+                _ => return None,
+            };
+            let help = match w {
+                ThemeWord::Mode(Background::Auto) => "mode: the terminal's background",
+                ThemeWord::Mode(_) => "mode",
+                ThemeWord::Theme(_) => "theme",
+            };
+            let c = Candidate {
+                text: w.name().to_owned(),
+                help: help.to_owned(),
+                whole_line: false,
+                tag: None,
+                placeholder: false,
+            };
+            Some((tier, c))
+        })
+        .collect();
+    out.sort_by_key(|(tier, _)| *tier);
+    out.into_iter().map(|(_, c)| c).collect()
+}
+
 /// Candidates for the word at the end of `line`.
 pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
     let (mut typed, open) = words(line);
@@ -153,6 +184,13 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
     for (_, w) in &typed {
         if value_of.take().is_some() {
             continue;
+        }
+        if at_root && w == "theme" && typed.len() == 1 {
+            return Completion {
+                candidates: theme_words(&word),
+                start,
+                word,
+            };
         }
         if at_root && (ctx.aliases.contains_key(w) || TUI_ONLY.iter().any(|(n, _)| n == w)) {
             // An alias is a whole line of its own; so is `quit`.
@@ -447,6 +485,35 @@ mod tests {
             ["activity", "ci", "quit", "mine"],
             "substring"
         );
+    }
+
+    /// Founder, 2026-11-05: `:theme ` offers the modes, then every
+    /// theme by its config name; a word narrows them. Nothing after it.
+    #[test]
+    fn theme_offers_the_modes_and_the_themes() {
+        assert_eq!(
+            texts("theme ", &[]),
+            [
+                "auto",
+                "dark",
+                "light",
+                "terminal",
+                "primer",
+                "kanagawa",
+                "everforest",
+                "catppuccin",
+                "cendre",
+                "cendre-medium",
+                "cendre-soft"
+            ]
+        );
+        assert_eq!(
+            texts("theme cen", &[]),
+            ["cendre", "cendre-medium", "cendre-soft"]
+        );
+        assert_eq!(texts("theme soft", &[]), ["cendre-soft"]);
+        assert_eq!(texts("theme li", &[]), ["light"]);
+        assert!(texts("theme dark ", &[]).is_empty());
     }
 
     #[test]

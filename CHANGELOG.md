@@ -12,6 +12,18 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Added
+- `:theme` sets the mode and the background too (NEX-306). `b` cycles
+  the mode, auto, dark and light (`[ui] background`), and `t` gives the
+  background to the theme or the terminal (`[ui] transparent`); each
+  shows at once. The mode row says what auto takes now. Enter writes
+  what changed in one write; Esc or `q` puts all three back. When the
+  config set the mode, auto asks the terminal then.
+- `:theme dark`, `:theme light` and `:theme auto` set the mode, and
+  `:theme <name>` the theme (`cendre-soft`), at once, and save it
+  (NEX-306). Completion lists them; a wrong word says what is allowed.
+- `:doctor` shows the theme, the mode, what the terminal said about its
+  background, whether the theme draws (and why not: 24-bit colour,
+  `NO_COLOR`) and transparent (NEX-306).
 - `i` in the diff narrows it to what changed since your last review
   (NEX-299), as `i` in `:next`. The range runs from the commit of your
   latest review on GitHub to the diff's head; with no review, from the
@@ -526,6 +538,12 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- `:theme` has one row per theme: Cendre is one row, and `h`/`l` pick
+  its depth, `‹hard› medium  soft` (NEX-306). The row comes back to the
+  depth you chose last. The config names stay.
+- Cendre's light variant has the three depths too (NEX-306): hard is the
+  brightest paper with the strongest ink; medium and soft are warmer,
+  darker paper. Each meets the same contrast targets.
 - Built-in themes colour diff code with their own syntax colours
   (NEX-306): keywords, functions, types, values and fields each take
   the colour their upstream gives them, not the terminal's. A colour

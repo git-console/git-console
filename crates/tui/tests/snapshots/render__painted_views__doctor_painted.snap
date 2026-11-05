@@ -8,13 +8,6 @@ ccccc
  y copies the report. It holds your login and local paths, never a token.
  Cost: --online, one GraphQL call per token; --verify, about 3 points.
 
- ngt 0.1.0 (macos aarch64)
-
- PATHS
-   config ~/.config/ngt/config.toml
-   cache  ~/.cache/ngt
-   state  ~/.local/state/ngt
-   logs   ~/.local/state/ngt/logs
 
  ACCOUNTS
    torben@github.com  last used, cache 2.3 MB
@@ -27,6 +20,13 @@ ccccc
      My PRs           data from 12m ago; the last sync failed (network) 1m ago
      Failing checks   data from 19m ago
      Involved         not synced yet
+
+ THEME
+   theme       terminal
+   mode        auto
+   terminal    not asked
+   draws       the terminal's own colours
+   transparent no
 
  CHECKS
    ok    config file: config file loaded; read-only: writes are off

@@ -2920,7 +2920,12 @@ mod painted_views {
 
     #[test]
     fn doctor_painted() {
-        let h = in_colour(|| super::doctor_view::harness(IconSet::Unicode));
+        let mut h = in_colour(|| super::doctor_view::harness(IconSet::Unicode));
+        // Down to the checks, below the theme's facts.
+        h.drawn(120, 30);
+        for _ in 0..7 {
+            h.press(KeyCode::Char('j'));
+        }
         insta::assert_snapshot!(shot(&h, 120, 30));
     }
 }
@@ -17557,6 +17562,99 @@ mod doctor_view {
         assert!(!screen.contains("copied ngt"), "{screen}");
     }
 
+    /// Founder, 2026-11-05: the report shows the theme, the mode, what
+    /// the terminal said, whether the theme draws and why not, and
+    /// transparent, before its checks; `y` copies them too.
+    #[test]
+    fn the_report_shows_the_theme() {
+        use ngt_core::config::{Background as Mode, ThemeName};
+        use ngt_tui::theme::Background;
+        let opened = |t: Theme| {
+            let mut h = Harness::themed(t).with(normal());
+            h.press(KeyCode::Char(':'));
+            type_text(&mut h, "doctor --online");
+            h.press(KeyCode::Enter);
+            h.app.update(&Update::Doctor(doctor_fixture::shown(
+                doctor_fixture::report(2, NOW),
+            )));
+            h
+        };
+        let facts = |h: &Harness| {
+            let screen = screen(h, 200, 60);
+            let at = screen.find("THEME").expect("a theme section");
+            let end = screen.find("CHECKS").expect("the checks after it");
+            assert!(at < end, "{screen}");
+            screen[at..end]
+                .lines()
+                .map(|l| l.trim_matches(['"', ' ']).to_owned())
+                .filter(|l| !l.is_empty())
+                .collect::<Vec<_>>()
+        };
+        let truecolor = || Theme::new(IconSet::Unicode, true).truecolor(true);
+        let t = truecolor()
+            .with_background(Some(Background::Light), None)
+            .look(ThemeName::Primer, false);
+        let mut h = opened(t);
+        assert_eq!(
+            facts(&h),
+            [
+                "THEME",
+                "theme       primer",
+                "mode        auto",
+                "terminal    answered light",
+                "draws       yes, the light variant",
+                "transparent no",
+            ]
+        );
+        let _ = sent(&mut h);
+        h.press(KeyCode::Char('y'));
+        let copy = sent(&mut h);
+        let [Command::CopyText(text)] = copy.as_slice() else {
+            panic!("{copy:?}");
+        };
+        assert!(
+            text.contains("\nTheme\n  theme       primer\n  mode        auto\n"),
+            "{text}"
+        );
+        assert!(text.contains("transparent no\n\nChecks\n"), "{text}");
+        let t = truecolor()
+            .with_mode(Mode::Dark)
+            .look(ThemeName::CendreSoft, false);
+        let f = facts(&opened(t));
+        assert_eq!(
+            f[1..5],
+            [
+                "theme       cendre-soft",
+                "mode        dark",
+                "terminal    not asked",
+                "draws       yes, the dark variant"
+            ]
+        );
+        let mut t = truecolor().look(ThemeName::Kanagawa, true);
+        t.set_background(None, None);
+        let f = facts(&opened(t));
+        assert_eq!(
+            f[3..],
+            [
+                "terminal    no answer",
+                "draws       not yet: a transparent theme waits for the background",
+                "transparent yes"
+            ]
+        );
+        let t = Theme::new(IconSet::Unicode, false)
+            .truecolor(true)
+            .look(ThemeName::Primer, false);
+        assert_eq!(facts(&opened(t))[4], "draws       no: NO_COLOR is set");
+        // Not even the terminal's own colours draw (review of #422).
+        let t = Theme::new(IconSet::Unicode, false).truecolor(true);
+        assert_eq!(facts(&opened(t))[4], "draws       no: NO_COLOR is set");
+        let t = Theme::new(IconSet::Unicode, true).look(ThemeName::Primer, false);
+        assert_eq!(
+            facts(&opened(t))[4],
+            "draws       no: needs 24-bit colour (COLORTERM=truecolor)"
+        );
+    }
+
     /// A report for other flags is not this view's; a failure says why.
     #[test]
     fn a_failed_run_says_why() {
@@ -25728,9 +25826,12 @@ mod themes_view {
 /// NEX-256: `:theme` lists the themes in a box at the lower right, over
 /// the view without dimming it. Moving previews a theme at once; Enter
 /// keeps it and asks the session to write it; Esc puts the old one back.
+/// Founder, 2026-11-05: one row per family, Cendre's depths on `h`/`l`,
+/// the mode on `b` and the background on `t`, all previewed live and
+/// written in one save.
 mod theme_picker {
     use super::*;
-    use ngt_core::config::ThemeName;
+    use ngt_core::config::{Background as Mode, ThemeName, ThemeSettings};
     use ngt_tui::theme::Background;
     use ratatui::style::Color;
 
@@ -25742,6 +25843,7 @@ mod theme_picker {
         h
     }
 
+    /// 24-bit colour, and the terminal answered dark.
     fn truecolor(set: IconSet) -> Theme {
         Theme::new(set, true)
             .truecolor(true)
@@ -25751,6 +25853,94 @@ mod theme_picker {
     /// The background of a cell of the list, away from the box.
     fn list_bg(h: &Harness) -> Color {
         h.drawn(120, 30).buffer()[(2, 12)].bg
+    }
+
+    /// `name`'s background in `kind`, as a cell colour.
+    fn bg_of(name: ThemeName, kind: Background) -> Color {
+        let [r, g, b] = ngt_tui::themes::scheme(name, kind).unwrap().bg;
+        Color::Rgb(r, g, b)
+    }
+
+    fn saves(h: &mut Harness) -> Vec<ThemeSettings> {
+        commands_of(h)
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::SaveTheme(s) => Some(s),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn row<'a>(screen: &'a str, has: &str) -> &'a str {
+        screen.lines().find(|l| l.contains(has)).unwrap_or_default()
+    }
+
+    /// `:theme` again, on a harness that has it closed.
+    fn reopen(h: &mut Harness) {
+        h.press(KeyCode::Char(':'));
+        type_text(h, "theme");
+        h.press(KeyCode::Enter);
+    }
+
+    /// A save that failed leaves the file as it was: Enter writes the
+    /// theme again later, not "nothing changed" (review of #422).
+    #[test]
+    fn a_failed_save_is_written_again() {
+        let mut h = opened(truecolor(IconSet::Unicode));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Enter);
+        let first = saves(&mut h);
+        assert_eq!(first.len(), 1, "{first:?}");
+        h.app.update(&Update::ThemeNotSaved {
+            message: "theme not saved: read-only".into(),
+        });
+        reopen(&mut h);
+        h.press(KeyCode::Enter);
+        assert_eq!(saves(&mut h), first);
+        // Once saved, the same look is nothing to write.
+        h.app.update(&Update::ThemeSaved {
+            saved: first[0],
+            path: "/tmp/config.toml".into(),
+        });
+        reopen(&mut h);
+        h.press(KeyCode::Enter);
+        assert_eq!(saves(&mut h), []);
+    }
+
+    /// The depth kept with Enter shows when `:theme` opens again, for
+    /// the rest of the run (review of #422).
+    #[test]
+    fn a_kept_depth_shows_next_time() {
+        let mut h = opened(truecolor(IconSet::Unicode));
+        h.press(KeyCode::Char('G'));
+        h.press(KeyCode::Char('l'));
+        assert_eq!(h.app.look_name(), ThemeName::CendreMedium);
+        h.press(KeyCode::Char('k'));
+        h.press(KeyCode::Enter);
+        reopen(&mut h);
+        h.press(KeyCode::Char('G'));
+        assert_eq!(h.app.look_name(), ThemeName::CendreMedium);
+    }
+
+    /// Where the terminal may not be asked, auto says so, not "until
+    /// the terminal answers" (review of #422).
+    #[test]
+    fn auto_says_when_the_terminal_is_not_asked() {
+        let mut h =
+            Harness::themed(Theme::new(IconSet::Unicode, true).truecolor(true)).with(normal());
+        h.app.set_may_ask(false);
+        reopen(&mut h);
+        let screen = h.screen(100, 30);
+        assert!(
+            screen.contains("auto: unknown, this terminal is not asked"),
+            "{screen}"
+        );
+        h.press(KeyCode::Char('j'));
+        let screen = h.screen(100, 30);
+        assert!(
+            screen.contains("auto: dark, this terminal is not asked"),
+            "{screen}"
+        );
     }
 
     #[test]
@@ -25765,7 +25955,9 @@ mod theme_picker {
 
     #[test]
     fn theme_picker_ascii_80x24() {
-        insta::assert_snapshot!(opened(truecolor(IconSet::Ascii)).screen(80, 24));
+        let mut h = opened(truecolor(IconSet::Ascii));
+        h.press(KeyCode::Char('G'));
+        insta::assert_snapshot!(h.screen(80, 24));
     }
 
     /// Without 24-bit colour the picker says why no theme shows, and
@@ -25773,6 +25965,23 @@ mod theme_picker {
     #[test]
     fn theme_picker_without_truecolor_80x24() {
         insta::assert_snapshot!(opened(Theme::new(IconSet::Unicode, true)).screen(80, 24));
+    }
+
+    /// A short terminal drops the facts first, then scrolls the list so
+    /// the chosen theme stays in the box. The keys on the border stay,
+    /// `h/l` with them on Cendre's row.
+    #[test]
+    fn theme_picker_short_80x9() {
+        let mut h = opened(truecolor(IconSet::Unicode));
+        h.press(KeyCode::Char('G'));
+        let screen = h.screen(80, 9);
+        assert!(!screen.contains("auto"), "the facts drop: {screen}");
+        assert!(screen.contains("› cendre"), "{screen}");
+        assert!(
+            screen.contains("h/l depth · b mode · t background"),
+            "{screen}"
+        );
+        insta::assert_snapshot!(screen);
     }
 
     #[test]
@@ -25787,12 +25996,34 @@ mod theme_picker {
         assert_ne!(list_bg(&h), primer, "and kanagawa next");
         h.press(KeyCode::Esc);
         assert_eq!(list_bg(&h), before, "esc puts the old theme back");
-        assert!(!h.screen(120, 30).contains("enter keeps"));
-        assert!(
-            commands_of(&mut h)
-                .iter()
-                .all(|c| !matches!(c, Command::SaveTheme(_)))
-        );
+        assert!(!h.screen(120, 30).contains("enter keep"));
+        assert!(saves(&mut h).is_empty());
+    }
+
+    /// Esc and `q` put back the theme, the mode and the background.
+    #[test]
+    fn esc_and_q_restore_all_three() {
+        let t = truecolor(IconSet::Unicode).look(ThemeName::Primer, false);
+        for key in [KeyCode::Esc, KeyCode::Char('q')] {
+            let mut h = opened(t);
+            for k in ['G', 'b', 'b', 't'] {
+                h.press(KeyCode::Char(k));
+            }
+            let theme = h.app.theme();
+            assert_eq!(
+                (theme.look_name(), theme.mode(), theme.transparent()),
+                (ThemeName::Cendre, Mode::Light, true)
+            );
+            h.press(key);
+            let theme = h.app.theme();
+            assert_eq!(
+                (theme.look_name(), theme.mode(), theme.transparent()),
+                (ThemeName::Primer, Mode::Auto, false),
+                "{key:?}"
+            );
+            assert_eq!(list_bg(&h), bg_of(ThemeName::Primer, Background::Dark));
+            assert!(saves(&mut h).is_empty());
+        }
     }
 
     #[test]
@@ -25803,68 +26034,272 @@ mod theme_picker {
         let kanagawa = list_bg(&h);
         h.press(KeyCode::Enter);
         assert_eq!(list_bg(&h), kanagawa, "the theme stays");
-        assert!(!h.screen(120, 30).contains("enter keeps"));
-        assert!(
-            commands_of(&mut h).contains(&Command::SaveTheme(ThemeName::Kanagawa)),
-            "enter writes it"
-        );
+        assert!(!h.screen(120, 30).contains("enter keep"));
+        let theme = ThemeSettings {
+            theme: Some(ThemeName::Kanagawa),
+            ..ThemeSettings::default()
+        };
+        assert_eq!(saves(&mut h), [theme], "enter writes the theme alone");
         h.app.update(&Update::ThemeSaved {
-            name: ThemeName::Kanagawa,
+            saved: theme,
             path: "/home/u/.config/ngt/config.toml".into(),
         });
         let top = h.screen(120, 30);
         assert!(top.contains("theme kanagawa saved to"), "{top}");
     }
 
+    /// Enter writes the three keys in one save, each only when it
+    /// changed; `auto` that was absent and stays is not written.
+    #[test]
+    fn enter_saves_what_changed_in_one_write() {
+        let mut h = opened(truecolor(IconSet::Unicode));
+        for k in ['G', 'l', 'b', 't'] {
+            h.press(KeyCode::Char(k));
+        }
+        h.press(KeyCode::Enter);
+        let all = ThemeSettings {
+            theme: Some(ThemeName::CendreMedium),
+            background: Some(Mode::Dark),
+            transparent: Some(true),
+        };
+        assert_eq!(saves(&mut h), [all]);
+        h.app.update(&Update::ThemeSaved {
+            saved: all,
+            path: "/home/u/.config/ngt/config.toml".into(),
+        });
+        let top = h.screen(200, 30);
+        assert!(
+            top.contains("theme cendre-medium, background dark, transparent true saved to"),
+            "{top}"
+        );
+        // Around the modes back to auto: only the theme changed.
+        let mut h = opened(truecolor(IconSet::Unicode));
+        for k in ['j', 'b', 'b', 'b'] {
+            h.press(KeyCode::Char(k));
+        }
+        h.press(KeyCode::Enter);
+        let theme = ThemeSettings {
+            theme: Some(ThemeName::Primer),
+            ..ThemeSettings::default()
+        };
+        assert_eq!(saves(&mut h), [theme]);
+    }
+
+    /// The picker opens on the theme in use. Enter at once changes
+    /// nothing, so it writes nothing and says so.
+    #[test]
+    fn the_picker_opens_at_the_current_theme() {
+        let t = truecolor(IconSet::Unicode).look(ThemeName::Everforest, false);
+        let mut h = opened(t);
+        assert!(h.screen(80, 24).contains("› everforest"));
+        h.press(KeyCode::Enter);
+        assert!(saves(&mut h).is_empty());
+        let top = h.screen(120, 30);
+        assert!(top.contains("nothing changed"), "{top}");
+    }
+
+    /// `h`/`l` and the arrows change the depth on a row with depths and
+    /// do nothing on the others; the border offers them only there. A
+    /// move onto Cendre's row previews its last depth, or the
+    /// configured one.
+    #[test]
+    fn h_and_l_pick_a_depth_on_cendre_only() {
+        let t = truecolor(IconSet::Unicode).look(ThemeName::CendreSoft, false);
+        let mut h = opened(t);
+        let screen = h.screen(80, 24);
+        assert!(
+            row(&screen, "› cendre").contains(" hard  medium ‹soft›"),
+            "{screen}"
+        );
+        assert!(screen.contains("h/l depth"), "{screen}");
+        h.press(KeyCode::Char('l'));
+        assert_eq!(h.app.theme().look_name(), ThemeName::CendreSoft, "the last");
+        h.press(KeyCode::Char('h'));
+        assert_eq!(h.app.theme().look_name(), ThemeName::CendreMedium);
+        assert_eq!(
+            list_bg(&h),
+            bg_of(ThemeName::CendreMedium, Background::Dark)
+        );
+        h.press(KeyCode::Left);
+        assert_eq!(h.app.theme().look_name(), ThemeName::Cendre);
+        h.press(KeyCode::Right);
+        assert_eq!(h.app.theme().look_name(), ThemeName::CendreMedium);
+        // Away and back: the depth chosen last.
+        h.press(KeyCode::Char('k'));
+        let screen = h.screen(80, 24);
+        assert!(!screen.contains("h/l"), "{screen}");
+        let before = h.screen(80, 24);
+        for key in [
+            KeyCode::Char('h'),
+            KeyCode::Char('l'),
+            KeyCode::Left,
+            KeyCode::Right,
+        ] {
+            h.press(key);
+            assert_eq!(h.app.theme().look_name(), ThemeName::Catppuccin, "{key:?}");
+        }
+        assert_eq!(h.screen(80, 24), before, "no row moved");
+        h.press(KeyCode::Char('j'));
+        assert_eq!(h.app.theme().look_name(), ThemeName::CendreMedium);
+        assert!(row(&h.screen(80, 24), "› cendre").contains(" hard ‹medium› soft"));
+        // Opened elsewhere, the row starts at the configured depth.
+        let t = truecolor(IconSet::Unicode).look(ThemeName::Primer, false);
+        let mut h = opened(t);
+        h.press(KeyCode::Char('G'));
+        assert_eq!(h.app.theme().look_name(), ThemeName::Cendre);
+    }
+
+    /// `b` cycles auto, dark and light; each step shows at once. The
+    /// mode row marks the chosen one and says what auto takes now.
+    #[test]
+    fn b_cycles_the_mode_and_previews_it() {
+        let t = truecolor(IconSet::Unicode)
+            .with_background(Some(Background::Light), None)
+            .look(ThemeName::Catppuccin, false);
+        let mut h = opened(t);
+        let latte = bg_of(ThemeName::Catppuccin, Background::Light);
+        let mocha = bg_of(ThemeName::Catppuccin, Background::Dark);
+        assert_eq!(list_bg(&h), latte, "auto takes the terminal's light");
+        let screen = h.screen(80, 24);
+        assert!(
+            row(&screen, "mode").contains("‹auto› dark  light   auto: light now"),
+            "{screen}"
+        );
+        h.press(KeyCode::Char('b'));
+        assert_eq!(list_bg(&h), mocha);
+        assert!(row(&h.screen(80, 24), "mode").contains(" auto ‹dark› light "));
+        h.press(KeyCode::Char('b'));
+        assert_eq!(list_bg(&h), latte);
+        assert!(row(&h.screen(80, 24), "mode").contains(" auto  dark ‹light›"));
+        h.press(KeyCode::Char('b'));
+        assert_eq!(h.app.theme().mode(), Mode::Auto);
+        // No answer: auto is dark until one comes.
+        let t = Theme::new(IconSet::Unicode, true)
+            .truecolor(true)
+            .look(ThemeName::Catppuccin, false);
+        let screen = opened(t).screen(80, 24);
+        assert!(
+            row(&screen, "mode").contains("auto: dark until the terminal answers"),
+            "{screen}"
+        );
+    }
+
+    /// `t` gives the background to the terminal and back, at once. A
+    /// transparent theme still waits for the background's kind.
+    #[test]
+    fn t_toggles_the_background_and_keeps_the_wait() {
+        let t = truecolor(IconSet::Unicode).look(ThemeName::Primer, false);
+        let mut h = opened(t);
+        assert_eq!(list_bg(&h), bg_of(ThemeName::Primer, Background::Dark));
+        assert!(row(&h.screen(80, 24), "background").contains("‹theme's› terminal's"));
+        h.press(KeyCode::Char('t'));
+        assert_eq!(list_bg(&h), Color::Reset, "the terminal's background");
+        assert!(h.app.painted(), "the theme still draws its text");
+        assert!(row(&h.screen(80, 24), "background").contains(" theme's ‹terminal's›"));
+        h.press(KeyCode::Char('t'));
+        assert_eq!(list_bg(&h), bg_of(ThemeName::Primer, Background::Dark));
+        // No answer yet: a transparent theme does not draw.
+        let t = Theme::new(IconSet::Unicode, true)
+            .truecolor(true)
+            .look(ThemeName::Primer, false);
+        let mut h = opened(t);
+        h.press(KeyCode::Char('t'));
+        assert!(!h.app.painted());
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("draws once the terminal answers"),
+            "{screen}"
+        );
+        assert!(!row(&screen, "dimmed · light").contains('✓'), "{screen}");
+        // A mode says the kind: then it draws.
+        h.press(KeyCode::Char('b'));
+        assert!(h.app.painted());
+    }
+
     /// The picker says why no theme can draw: `NO_COLOR`, or a terminal
-    /// without 24-bit colour; and a transparent theme whose background is
-    /// not known yet shows no theme's colours and names the key.
+    /// without 24-bit colour.
     #[test]
     fn the_picker_says_why_no_theme_draws() {
         let screen = opened(Theme::new(IconSet::Unicode, false).truecolor(true)).screen(80, 24);
         assert!(screen.contains("NO_COLOR is set"), "{screen}");
         let screen = opened(Theme::new(IconSet::Unicode, true)).screen(80, 24);
         assert!(screen.contains("needs 24-bit colour"), "{screen}");
+    }
+
+    /// `:theme <word>` (founder, 2026-11-05): a mode or a theme, shown at
+    /// once and saved; a wrong word says what is allowed.
+    #[test]
+    fn theme_with_a_word_sets_and_saves_it() {
+        let run = |h: &mut Harness, line: &str| {
+            h.press(KeyCode::Char(':'));
+            type_text(h, line);
+            h.press(KeyCode::Enter);
+        };
+        let mut h = Harness::themed(truecolor(IconSet::Unicode).look(ThemeName::Primer, false))
+            .with(normal());
+        run(&mut h, "theme light");
+        assert!(!h.app.bar_open());
+        assert_eq!(list_bg(&h), bg_of(ThemeName::Primer, Background::Light));
+        let mode = ThemeSettings {
+            background: Some(Mode::Light),
+            ..ThemeSettings::default()
+        };
+        assert_eq!(saves(&mut h), [mode]);
+        // The session says it is written: the file holds it now.
+        h.app.update(&Update::ThemeSaved {
+            saved: mode,
+            path: "/tmp/config.toml".into(),
+        });
+        run(&mut h, "theme cendre-soft");
+        assert_eq!(list_bg(&h), bg_of(ThemeName::CendreSoft, Background::Light));
+        let theme = ThemeSettings {
+            theme: Some(ThemeName::CendreSoft),
+            ..ThemeSettings::default()
+        };
+        assert_eq!(saves(&mut h), [theme]);
+        h.app.update(&Update::ThemeSaved {
+            saved: theme,
+            path: "/tmp/config.toml".into(),
+        });
+        run(&mut h, "theme auto");
+        assert_eq!(list_bg(&h), bg_of(ThemeName::CendreSoft, Background::Dark));
+        assert!(!h.app.take_ask_colours(), "the terminal answered before");
+        run(&mut h, "theme solarized");
+        assert!(h.app.bar_open(), "the bar stays open");
+        let screen = h.screen(200, 30);
+        assert!(
+            screen.contains("`solarized` is no mode or theme; use auto, dark"),
+            "{screen}"
+        );
+        assert!(saves(&mut h).iter().all(|s| s.theme.is_none()));
+    }
+
+    /// Auto in a run that set the mode by hand asks the terminal, once.
+    #[test]
+    fn auto_asks_a_terminal_that_was_not_asked() {
         let t = Theme::new(IconSet::Unicode, true)
             .truecolor(true)
-            .look(ThemeName::Primer, true);
-        let h = opened(t);
-        let screen = h.screen(80, 24);
-        assert!(screen.contains("variant    not known yet"), "{screen}");
-        let row = screen
-            .lines()
-            .find(|l| l.contains("dimmed · light"))
-            .unwrap();
-        assert!(!row.contains('✓'), "no colours to show: {row}");
-    }
-
-    /// A short terminal drops the facts first, then scrolls the list so
-    /// the chosen theme stays in the box.
-    #[test]
-    fn the_picker_fits_a_short_terminal() {
-        let mut h = opened(truecolor(IconSet::Unicode));
-        for _ in 0..4 {
-            h.press(KeyCode::Char('j'));
-        }
-        let screen = h.screen(60, 9);
-        assert!(!screen.contains("variant"), "{screen}");
-        assert!(screen.contains("› catppuccin"), "{screen}");
-    }
-
-    /// The picker opens on the theme in use, so Enter at once keeps it.
-    #[test]
-    fn the_picker_opens_at_the_current_theme() {
-        let t = truecolor(IconSet::Unicode).look(ThemeName::Everforest, false);
+            .with_mode(Mode::Dark);
         let mut h = opened(t);
-        h.press(KeyCode::Enter);
-        assert!(commands_of(&mut h).contains(&Command::SaveTheme(ThemeName::Everforest)));
+        h.press(KeyCode::Char('b'));
+        assert!(!h.app.take_ask_colours(), "light: nothing to ask");
+        h.press(KeyCode::Char('b'));
+        assert!(h.app.take_ask_colours(), "auto asks");
+        assert!(!h.app.take_ask_colours(), "once");
+        h.app.colours_asked();
+        h.press(KeyCode::Char('b'));
+        h.press(KeyCode::Char('b'));
+        h.press(KeyCode::Char('b'));
+        assert!(!h.app.take_ask_colours(), "asked already");
+        h.app.set_background(Some(Background::Light), None);
+        assert!(row(&h.screen(80, 24), "mode").contains("auto: light now"));
     }
 
-    /// Every RGB colour in a frame comes from `name`'s dark palette:
+    /// Every RGB colour in a frame comes from `name`'s `kind` palette:
     /// rows built before a theme change are built again with the new
     /// styles (`Theme::stamp`).
-    fn only_colours_of(h: &Harness, w: u16, rows: u16, name: ThemeName) {
-        let s = ngt_tui::themes::scheme(name, Background::Dark).unwrap();
+    fn only_colours_of(h: &Harness, w: u16, rows: u16, name: ThemeName, kind: Background) {
+        let s = ngt_tui::themes::scheme(name, kind).unwrap();
         let mine = [
             s.bg,
             s.fg,
@@ -25890,7 +26325,7 @@ mod theme_picker {
                 if let Color::Rgb(r, g, b) = c {
                     assert!(
                         mine.contains(&[r, g, b]),
-                        "{name:?}: cell {i} has #{r:02x}{g:02x}{b:02x}"
+                        "{name:?} {kind:?}: cell {i} has #{r:02x}{g:02x}{b:02x}"
                     );
                 }
             }
@@ -25899,14 +26334,18 @@ mod theme_picker {
 
     #[test]
     fn a_theme_change_rebuilds_cached_rows() {
+        let dark = Background::Dark;
         // The PR view: its description and threads are cached rows.
         let mut h = Harness::themed(truecolor(IconSet::Unicode).look(ThemeName::Primer, false))
             .with(normal());
         h.press(KeyCode::Enter);
         h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
-        only_colours_of(&h, 120, 35, ThemeName::Primer);
+        only_colours_of(&h, 120, 35, ThemeName::Primer, dark);
         h.app.set_look(ThemeName::Kanagawa);
-        only_colours_of(&h, 120, 35, ThemeName::Kanagawa);
+        only_colours_of(&h, 120, 35, ThemeName::Kanagawa, dark);
+        // A mode change too (founder, 2026-11-05).
+        h.app.set_mode(Mode::Light);
+        only_colours_of(&h, 120, 35, ThemeName::Kanagawa, Background::Light);
         // The list's preview: its description is cached too.
         let mut h = Harness::themed(truecolor(IconSet::Unicode).look(ThemeName::Primer, false))
             .with(normal());
@@ -25919,9 +26358,11 @@ mod theme_picker {
             id: queue()[0].id.clone(),
             pr: Some(Box::new(pr)),
         });
-        only_colours_of(&h, 140, 35, ThemeName::Primer);
+        only_colours_of(&h, 140, 35, ThemeName::Primer, dark);
         h.app.set_look(ThemeName::Kanagawa);
-        only_colours_of(&h, 140, 35, ThemeName::Kanagawa);
+        only_colours_of(&h, 140, 35, ThemeName::Kanagawa, dark);
+        h.app.set_mode(Mode::Light);
+        only_colours_of(&h, 140, 35, ThemeName::Kanagawa, Background::Light);
     }
 }
 

@@ -1,0 +1,13 @@
+---
+source: crates/tui/tests/render.rs
+expression: screen
+---
+" ngt                                                              synced 1m ago "
+" ┌ theme ─────────────────────────────────────────────────────────────────────┐─"
+" │  primer      dimmed · light          ✓ ✗ ◉ ?                               │ "
+"›│  kanagawa    dragon · lotus          ✓ ✗ ◉ ?                               │ "
+" │  everforest  dark · light            ✓ ✗ ◉ ?                               │ "
+" │  catppuccin  mocha · latte           ✓ ✗ ◉ ?                               │ "
+" │› cendre      ‹hard› medium  soft     ✓ ✗ ◉ ?                               │ "
+" └ j/k theme · h/l depth · b mode · t background · enter keep · esc/q restore ┘ "
+"                                                                                "

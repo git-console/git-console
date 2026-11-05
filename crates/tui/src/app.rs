@@ -314,22 +314,71 @@ const COPY_KEYS: &[(&str, &str)] = &[
     ("esc/q", "close"),
 ];
 
-/// `:theme` (NEX-256): the themes, previewed while the cursor moves.
-struct ThemePicker {
-    /// The theme to go back to on Esc.
-    before: ThemeName,
-    choice: Choice,
+/// What `:theme` sets (founder, 2026-11-05): `[ui] theme`, `background`
+/// and `transparent`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ThemeLook {
+    theme: ThemeName,
+    mode: ngt_core::config::Background,
+    transparent: bool,
 }
 
-/// The theme picker's title: its keys.
+impl ThemeLook {
+    /// The keys of `self` that differ from `before`: what a save writes.
+    fn changed_from(self, before: Self) -> ngt_core::config::ThemeSettings {
+        fn differs<T: PartialEq>(now: T, before: T) -> Option<T> {
+            (now != before).then_some(now)
+        }
+        ngt_core::config::ThemeSettings {
+            theme: differs(self.theme, before.theme),
+            background: differs(self.mode, before.mode),
+            transparent: differs(self.transparent, before.transparent),
+        }
+    }
+}
+
+/// `:theme` (NEX-256): one row per theme family, previewed while the
+/// cursor moves; `h`/`l` pick a family's depth, `b` the mode and `t` the
+/// background (founder, 2026-11-05).
+struct ThemePicker {
+    /// What Esc puts back.
+    before: ThemeLook,
+    /// A row of `ThemeName::FAMILIES`.
+    choice: Choice,
+    /// Each row's theme: its last chosen depth, else the configured one.
+    picks: [ThemeName; ThemeName::FAMILIES.len()],
+}
+
+/// The theme picker's title.
 const THEME_TITLE: &str = "theme";
-/// The keys on its bottom border (NEX-259).
+/// The keys on its bottom border (NEX-259); `h/l` only on a row with
+/// depths. `g/G` gives way first where the border is short.
 const THEME_KEYS: &[(&str, &str)] = &[
-    ("j/k", "preview"),
+    ("j/k", "theme"),
     ("g/G", "ends"),
+    ("h/l", "depth"),
+    ("b", "mode"),
+    ("t", "background"),
     ("enter", "keep"),
     ("esc/q", "restore"),
 ];
+
+/// A row of choices with the chosen one marked: `‹hard› medium  soft `.
+/// Each takes the same cells chosen or not, so nothing moves.
+fn chips(t: &Theme, names: &[&str], chosen: usize) -> Vec<Span<'static>> {
+    let [open, close] = t.icons.chosen;
+    let mut out = Vec::new();
+    for (i, name) in names.iter().enumerate() {
+        if i == chosen {
+            out.push(Span::styled(open, t.accent));
+            out.push(Span::styled((*name).to_owned(), t.body));
+            out.push(Span::styled(close, t.accent));
+        } else {
+            out.push(Span::styled(format!(" {name} "), t.muted));
+        }
+    }
+    out
+}
 
 /// One row of the help: an entry of the top view's table or the global one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -442,6 +491,20 @@ pub struct App {
     copy: Option<CopyMenu>,
     /// `:theme` (NEX-256), over the view without dimming it.
     theme_picker: Option<ThemePicker>,
+    /// The mode turned to `auto` before the terminal was asked: the run
+    /// loop asks it (`take_ask_colours`).
+    ask_colours: bool,
+    /// The terminal may be asked for its colours
+    /// (`terminal::may_ask_background`): else auto never hears an answer.
+    may_ask: bool,
+    /// What the config file holds, as far as ngt knows: Enter and
+    /// `:theme <word>` write what differs from it. It changes only when a
+    /// write succeeds, so a failed one can be tried again (review of
+    /// #422). `None` until the first `:theme`: then it is what shows.
+    saved_look: Option<ThemeLook>,
+    /// Each theme family's depth last kept with Enter in `:theme`, for
+    /// the rest of the run (review of #422).
+    theme_picks: Option<[ThemeName; ThemeName::FAMILIES.len()]>,
     /// The row each popup the app owns last had chosen (NEX-246): the
     /// help's and the copy menu's per kind of view (their rows are the
     /// same in each view of a kind), the reviewer per PR. The diff's
@@ -630,6 +693,10 @@ impl App {
             help: None,
             copy: None,
             theme_picker: None,
+            ask_colours: false,
+            may_ask: true,
+            saved_look: None,
+            theme_picks: None,
             help_memory: Memories::new(VIEW_KINDS_KEPT),
             copy_memory: Memories::new(VIEW_KINDS_KEPT),
             reviewer_memory: Memories::new(PRS_KEPT),
@@ -699,6 +766,74 @@ impl App {
     /// Change the theme (NEX-256): views read it at the next frame.
     pub fn set_look(&mut self, name: ngt_core::config::ThemeName) {
         self.theme.set_look(name);
+    }
+
+    /// `[ui] background` (NEX-61): `auto` takes the terminal's answer
+    /// (`set_background`); `dark` and `light` say the kind.
+    pub fn set_mode(&mut self, mode: ngt_core::config::Background) {
+        self.theme.set_mode(mode);
+    }
+
+    /// The mode turned to `auto` in a run that has not asked the terminal
+    /// yet: the run loop asks it now, where it may (founder, 2026-11-05).
+    /// The answer comes as `set_background`.
+    /// Whether the terminal may be asked for its colours at all.
+    pub fn set_may_ask(&mut self, may: bool) {
+        self.may_ask = may;
+    }
+
+    pub fn take_ask_colours(&mut self) -> bool {
+        std::mem::take(&mut self.ask_colours)
+    }
+
+    /// The run loop asked the terminal for its colours: no answer yet.
+    pub fn colours_asked(&mut self) {
+        if self.theme.heard() == crate::theme::Heard::NotAsked {
+            self.theme.set_background(None, None);
+        }
+    }
+
+    /// The theme, the mode and the background in use.
+    fn look(&self) -> ThemeLook {
+        ThemeLook {
+            theme: self.theme.look_name(),
+            mode: self.theme.mode(),
+            transparent: self.theme.transparent(),
+        }
+    }
+
+    /// Draw with `look` from the next frame on.
+    fn show_look(&mut self, look: ThemeLook) {
+        self.theme.set_look(look.theme);
+        self.theme.set_transparent(look.transparent);
+        if look.mode != self.theme.mode() {
+            self.theme.set_mode(look.mode);
+            let auto = look.mode == ngt_core::config::Background::Auto;
+            self.ask_colours = auto && self.theme.heard() == crate::theme::Heard::NotAsked;
+        }
+    }
+
+    /// What the config file holds: what shows, until `:theme` changes
+    /// it the first time.
+    fn note_saved_look(&mut self) -> ThemeLook {
+        *self.saved_look.get_or_insert(self.look())
+    }
+
+    /// Keep what `:theme` shows now: write the keys that differ from what
+    /// the file holds, in one write; nothing when none does.
+    fn keep_look(&mut self) {
+        let saved = self.note_saved_look();
+        let changed = self.look().changed_from(saved);
+        if changed.is_empty() {
+            self.say(Message::info("theme: nothing changed, nothing to save"));
+        } else {
+            self.send(Command::SaveTheme(changed));
+        }
+    }
+
+    /// The styles and the facts they come from.
+    pub fn theme(&self) -> &Theme {
+        &self.theme
     }
 
     /// The theme the config or the picker chose (NEX-256).
@@ -1361,12 +1496,53 @@ impl App {
             }
             "theme" => {
                 self.bar = None;
-                let before = self.theme.look_name();
-                let at = ThemeName::ALL.iter().position(|n| *n == before);
+                self.note_saved_look();
+                let before = self.look();
+                let row = ThemeName::FAMILIES.map(|f| f == before.theme.family());
+                let kept = self.theme_picks.unwrap_or(ThemeName::FAMILIES);
+                let picks = std::array::from_fn(|i| {
+                    if ThemeName::FAMILIES[i] == before.theme.family() {
+                        before.theme
+                    } else {
+                        kept[i]
+                    }
+                });
                 self.theme_picker = Some(ThemePicker {
                     before,
-                    choice: Choice::at(at.unwrap_or(0)),
+                    choice: Choice::at(row.iter().position(|r| *r).unwrap_or(0)),
+                    picks,
                 });
+                return;
+            }
+            // `:theme dark`, `:theme cendre-soft` (founder, 2026-11-05):
+            // shown and saved at once.
+            said if said.split_whitespace().next() == Some("theme") => {
+                let words: Vec<&str> = said.split_whitespace().skip(1).collect();
+                let word = match words[..] {
+                    [word] => ngt_core::config::ThemeWord::parse(word),
+                    _ => ngt_core::config::ThemeWord::parse(&words.join(" ")),
+                };
+                match word {
+                    Ok(word) => {
+                        self.bar = None;
+                        self.note_saved_look();
+                        let before = self.look();
+                        let after = match word {
+                            ngt_core::config::ThemeWord::Mode(mode) => ThemeLook { mode, ..before },
+                            ngt_core::config::ThemeWord::Theme(theme) => {
+                                ThemeLook { theme, ..before }
+                            }
+                        };
+                        self.show_look(after);
+                        self.keep_look();
+                        self.remember(line);
+                    }
+                    Err(message) => {
+                        if let Some(bar) = self.bar.as_mut() {
+                            bar.show_error(message);
+                        }
+                    }
+                }
                 return;
             }
             _ => {}
@@ -1964,8 +2140,10 @@ impl App {
         self.copy = Some(menu);
     }
 
-    /// `:theme` (NEX-256): j/k show the next theme at once, Enter keeps
-    /// it and writes it to the config, Esc puts the old one back.
+    /// `:theme` (NEX-256): j/k show the next family at once, h/l its
+    /// depth, b the next mode, t the other background (founder,
+    /// 2026-11-05). Enter keeps them and writes what changed to the
+    /// config; Esc puts all three back.
     fn theme_key(&mut self, key: KeyEvent) {
         let Some(mut picker) = self.theme_picker.take() else {
             return;
@@ -1973,33 +2151,54 @@ impl App {
         let ctrl = key
             .modifiers
             .contains(crossterm::event::KeyModifiers::CONTROL);
-        let n = ThemeName::ALL.len();
+        let n = ThemeName::FAMILIES.len();
         let was = picker.choice.get();
+        let row = picker.choice.of(n).unwrap_or(0);
+        let mut look = self.look();
         match key.code {
             _ if picker.choice.key(&key, n) => {}
             KeyCode::Enter => {
-                let name = ThemeName::ALL[picker.choice.get()];
-                self.theme.set_look(name);
-                self.send(Command::SaveTheme(name));
+                self.theme_picks = Some(picker.picks);
+                self.keep_look();
                 return;
             }
             KeyCode::Esc => {
-                self.theme.set_look(picker.before);
+                self.show_look(picker.before);
                 return;
             }
             KeyCode::Char('q') if !ctrl => {
-                self.theme.set_look(picker.before);
+                self.show_look(picker.before);
                 return;
             }
             KeyCode::Char('c') if ctrl => {
-                self.theme.set_look(picker.before);
+                self.show_look(picker.before);
                 return;
             }
+            KeyCode::Char('h' | 'l') | KeyCode::Left | KeyCode::Right if !ctrl => {
+                let depths = picker.picks[row].depths();
+                if let Some(at) = depths.iter().position(|d| *d == picker.picks[row]) {
+                    let next = match key.code {
+                        KeyCode::Char('h') | KeyCode::Left => at.saturating_sub(1),
+                        _ => (at + 1).min(depths.len() - 1),
+                    };
+                    picker.picks[row] = depths[next];
+                    look.theme = depths[next];
+                }
+            }
+            KeyCode::Char('b') if !ctrl => {
+                let modes = ngt_core::config::Background::ALL;
+                let at = modes.iter().position(|m| *m == look.mode).unwrap_or(0);
+                look.mode = modes[(at + 1) % modes.len()];
+            }
+            KeyCode::Char('t') if !ctrl => look.transparent = !look.transparent,
             _ => {}
         }
-        // Rows built with the old styles are built again: only on a move.
         if picker.choice.get() != was {
-            self.theme.set_look(ThemeName::ALL[picker.choice.get()]);
+            look.theme = picker.picks[picker.choice.of(n).unwrap_or(0)];
+        }
+        // Rows built with the old styles are built again: only on a change.
+        if look != self.look() {
+            self.show_look(look);
         }
         self.theme_picker = Some(picker);
     }
@@ -2630,7 +2829,7 @@ impl App {
                 self.help = None;
                 self.copy = None;
                 if let Some(picker) = self.theme_picker.take() {
-                    self.theme.set_look(picker.before);
+                    self.show_look(picker.before);
                 }
                 // What their popups last chose (NEX-246).
                 self.help_memory.clear();
@@ -2855,11 +3054,18 @@ impl App {
                 self.say(Message::success(words));
             }
             Update::CopyFailed { message } => self.say(Message::failure(message.clone())),
-            Update::ThemeSaved { name, path } => self.say(Message::success(format!(
-                "theme {} saved to {}",
-                name.name(),
-                home_short(path)
-            ))),
+            Update::ThemeSaved { saved, path } => {
+                if let Some(look) = self.saved_look.as_mut() {
+                    look.theme = saved.theme.unwrap_or(look.theme);
+                    look.mode = saved.background.unwrap_or(look.mode);
+                    look.transparent = saved.transparent.unwrap_or(look.transparent);
+                }
+                self.say(Message::success(format!(
+                    "{} saved to {}",
+                    saved.words(),
+                    home_short(path)
+                )));
+            }
             Update::ThemeNotSaved { message } => self.say(Message::failure(message.clone())),
             // The session sends it only while the user is away (NEX-132).
             Update::Alert { text } => self.alerts.push_back(text.clone()),
@@ -3296,10 +3502,11 @@ impl App {
     }
 
     /// `:theme` (NEX-256): a box at the lower right of the view, which
-    /// it does not dim, so the theme shows on the real rows. Each row
-    /// shows its theme's pass, fail, running and unknown glyphs in that
-    /// theme's colours; the last rows say where the variant and the
-    /// background come from.
+    /// it does not dim, so the theme shows on the real rows. One row per
+    /// family (founder, 2026-11-05); each shows its pass, fail, running
+    /// and unknown glyphs in that theme's colours, and a family with
+    /// depths shows them as chips. The last rows show the mode and the
+    /// background, each chosen one marked.
     fn render_theme_picker(&self, frame: &mut Frame, area: Rect, picker: &ThemePicker) {
         let t = &self.theme;
         let kind = t.background().unwrap_or(crate::theme::Background::Dark);
@@ -3308,29 +3515,38 @@ impl App {
         let waits = t.transparent() && t.background().is_none();
         let shows = t.can_paint() && !waits;
         let rgb = |c: [u8; 3]| Style::new().fg(ratatui::style::Color::Rgb(c[0], c[1], c[2]));
-        let mut lines: Vec<Line<'static>> = ThemeName::ALL
+        let row = picker.choice.of(ThemeName::FAMILIES.len()).unwrap_or(0);
+        let mut lines: Vec<Line<'static>> = ThemeName::FAMILIES
             .iter()
+            .zip(picker.picks)
             .enumerate()
-            .map(|(i, name)| {
-                let chosen = i == picker.choice.get();
-                let pair = match name {
-                    ThemeName::Terminal => "your terminal's colours",
-                    ThemeName::Primer => "dimmed · light",
-                    ThemeName::Kanagawa => "dragon · lotus",
-                    ThemeName::Everforest => "dark · light",
-                    ThemeName::Catppuccin => "mocha · latte",
-                    ThemeName::Cendre => "hard · light",
-                    ThemeName::CendreMedium => "medium · light",
-                    ThemeName::CendreSoft => "soft · light",
-                };
+            .map(|(i, (family, pick))| {
+                let chosen = i == row;
                 let cursor = format!("{} ", if chosen { t.icons.cursor } else { " " });
                 let title = if chosen { t.title } else { t.body };
                 let mut spans = vec![
                     Span::styled(cursor, t.accent),
-                    Span::styled(format!("{:<14}", name.name()), title),
-                    Span::styled(format!("{pair:<24}"), t.muted),
+                    Span::styled(format!("{:<12}", family.name()), title),
                 ];
-                if shows && let Some(s) = crate::themes::scheme(*name, kind) {
+                let depths = family.depths();
+                let middle = if depths.is_empty() {
+                    let pair = match family {
+                        ThemeName::Primer => "dimmed · light",
+                        ThemeName::Kanagawa => "dragon · lotus",
+                        ThemeName::Everforest => "dark · light",
+                        ThemeName::Catppuccin => "mocha · latte",
+                        _ => "your terminal's colours",
+                    };
+                    vec![Span::styled(pair, t.muted)]
+                } else {
+                    let names: Vec<&str> = depths.iter().filter_map(|d| d.depth()).collect();
+                    let at = depths.iter().position(|d| *d == pick).unwrap_or(0);
+                    chips(t, &names, at)
+                };
+                let used: usize = middle.iter().map(Span::width).sum();
+                spans.extend(middle);
+                spans.push(Span::raw(" ".repeat(24usize.saturating_sub(used))));
+                if shows && let Some(s) = crate::themes::scheme(pick, kind) {
                     let i = &t.icons;
                     for (glyph, c) in [
                         (i.ok, s.good),
@@ -3346,13 +3562,6 @@ impl App {
             })
             .collect();
         let mut facts = vec![Line::raw("")];
-        let fact = |label: &str, value: String, key: &str| {
-            Line::from(vec![
-                Span::styled(format!("  {label:<11}"), t.faint),
-                Span::raw(value),
-                Span::styled(format!(" · {key}"), t.faint),
-            ])
-        };
         let why = if !t.has_colour() {
             Some("  NO_COLOR is set: no theme draws")
         } else if !t.can_paint() {
@@ -3360,37 +3569,55 @@ impl App {
         } else {
             None
         };
-        match why {
-            Some(why) => {
-                facts.push(Line::styled(why, t.warn));
-                facts.push(Line::styled(
-                    "  enter still saves it for a terminal that has it",
-                    t.muted,
-                ));
-            }
-            None => {
-                let variant = if waits {
-                    "not known yet".to_owned()
-                } else {
-                    kind.name().to_owned()
-                };
-                facts.push(fact("variant", variant, "[ui] background"));
-                let bg = if t.transparent() {
-                    "the terminal's"
-                } else {
-                    "the theme's"
-                };
-                facts.push(fact("background", bg.to_owned(), "[ui] transparent"));
-            }
+        if let Some(why) = why {
+            facts.push(Line::styled(why, t.warn));
+            facts.push(Line::styled(
+                "  enter still saves it for a terminal that has it",
+                t.muted,
+            ));
         }
+        let label = |label: &str| Span::styled(format!("  {label:<12}"), t.faint);
+        // What auto takes now: the terminal's answer, or what draws
+        // until it comes.
+        // A terminal that may not be asked never answers (review of
+        // #422): say so, not "until".
+        let draws_dark = t.look_name() != ThemeName::Terminal && !t.transparent();
+        let auto = match t.heard() {
+            crate::theme::Heard::Answered(kind) => format!("auto: {} now", kind.name()),
+            crate::theme::Heard::NotAsked if !self.may_ask && draws_dark => {
+                "auto: dark, this terminal is not asked".to_owned()
+            }
+            crate::theme::Heard::NotAsked if !self.may_ask => {
+                "auto: unknown, this terminal is not asked".to_owned()
+            }
+            _ if draws_dark => "auto: dark until the terminal answers".to_owned(),
+            _ => "auto: unknown until the terminal answers".to_owned(),
+        };
+        let modes = ngt_core::config::Background::ALL;
+        let names = modes.map(ngt_core::config::Background::name);
+        let at = modes.iter().position(|m| *m == t.mode()).unwrap_or(0);
+        let mut mode = vec![label("mode")];
+        mode.extend(chips(t, &names, at));
+        mode.push(Span::styled(format!("  {auto}"), t.muted));
+        facts.push(Line::from(mode));
+        let mut background = vec![label("background")];
+        background.extend(chips(
+            t,
+            &["theme's", "terminal's"],
+            usize::from(t.transparent()),
+        ));
+        if waits {
+            background.push(Span::styled("  draws once the terminal answers", t.muted));
+        }
+        facts.push(Line::from(background));
         // A short terminal drops the facts first, then scrolls the list.
         let room = usize::from(area.height.saturating_sub(2));
         if lines.len() + facts.len() <= room {
             lines.extend(facts);
         }
-        let skip = skip_to(picker.choice.get(), room.max(1));
+        let skip = skip_to(row, room.max(1));
         let lines: Vec<Line<'static>> = lines.into_iter().skip(skip).collect();
-        let width = area.width.saturating_sub(2).min(58);
+        let width = area.width.saturating_sub(2).min(78);
         let height = u16::try_from(lines.len() + 2)
             .unwrap_or(u16::MAX)
             .min(area.height);
@@ -3401,15 +3628,29 @@ impl App {
             width,
             height,
         };
+        // `h/l` only where the row has depths; `g/G` gives way first
+        // where the border is short.
+        let mut keys: Vec<(&str, &str)> = THEME_KEYS
+            .iter()
+            .copied()
+            .filter(|(key, _)| *key != "h/l" || !ThemeName::FAMILIES[row].depths().is_empty())
+            .collect();
+        let long = |keys: &[(&str, &str)]| {
+            let words: usize = keys.iter().map(|(k, d)| k.len() + 1 + d.len()).sum();
+            words + 3 * keys.len().saturating_sub(1) + 2
+        };
+        if long(&keys) > usize::from(width.saturating_sub(2)) {
+            keys.retain(|(key, _)| *key != "g/G");
+        }
         // No backdrop: the view behind is the preview.
         frame.render_widget(Clear, rect);
         frame.render_widget(
-            Paragraph::new(lines).block(t.popup(THEME_TITLE, THEME_KEYS)),
+            Paragraph::new(lines).block(t.popup(THEME_TITLE, &keys)),
             rect,
         );
         // The chosen row, for screen readers (NEX-85).
         let inner = rect.inner(ratatui::layout::Margin::new(1, 1));
-        if let Ok(row) = u16::try_from(picker.choice.get().saturating_sub(skip))
+        if let Ok(row) = u16::try_from(row.saturating_sub(skip))
             && row < inner.height
         {
             self.selection.set(Some(Rect {
