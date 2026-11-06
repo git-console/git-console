@@ -19,7 +19,7 @@ from the types that build the records; this page explains the values.
 | Record | Fields |
 |---|---|
 | `meta` | `schema`, `command`, `account`, `read_at_ms`, `repos` (repos with an event sync), `failing_repos`, `unsynced_repos` (repos of my world that never synced, as in `landed`), `synced_at_ms` (the stalest repo's last sync; `null` if one never synced), `complete_since_ms` (the history is complete from here on), `untrusted_fields` |
-| `event` | `id` (stable, `activity:<n>`), `seq` (insertion order), `repo`, `kind` (`push`, `force_push`, `pr_merge`, `merge_queue_merge`, `branch_creation`, `branch_deletion`), `ref`, `before`, `after`, `actor`, `at` (host time, verbatim: display only), `at_ms`, `pr` (its PR: a landing's, or the one cached PR whose head or commits hold `after`; `null`: none known), `commits` (commits a landing put on its default branch; `null` otherwise) |
+| `event` | `id` (stable, `activity:<n>`), `seq` (insertion order), `repo`, `kind` (`push`, `force_push`, `pr_merge`, `merge_queue_merge`, `branch_creation`, `branch_deletion`), `ref`, `before`, `after`, `actor`, `at` (host time, verbatim: display only), `at_ms`, `pr` (its PR: a landing's; for a push to a branch, first the PR from the pushed branch that holds `after`, as the events sync read it, else the one cached PR whose head or commits hold `after`; `null`: none known, or not read yet), `commits` (commits a landing put on its default branch; `null` otherwise) |
 | `end` | `count`, `more` (more rows match: call again), `next` (the cursor for `--after`) |
 
 ## `ngt pr status <PR>` (NEX-101)

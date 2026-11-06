@@ -2874,6 +2874,293 @@ mod landed {
         );
     }
 
+    /// Real answers (cli/cli, 2026-11-06), founder report 2026-11-06: a
+    /// commit in a stack is in five open PRs; the pushed branch picks
+    /// #14953, at the pushed head. An older push of a merged PR gives the
+    /// PR at its later head. A force-pushed-away commit has no PR, and a
+    /// commit GitHub does not know is `null`: both none. A push to a
+    /// branch no PR of this repo comes from has none either.
+    #[tokio::test]
+    async fn push_prs_come_from_real_answers() {
+        use ngt_core::events::{PrRead, PushPr, PushToRead};
+        let (server, gh) = setup().await;
+        let answer: Value =
+            serde_json::from_str(include_str!("fixtures/push_prs_cli.json")).unwrap();
+        Mock::given(method("POST"))
+            .and(body_partial_json(json!({ "variables": {
+                "o0": "7ab99285057425a0b4bd3838dbea45f5cb2ad0e4",
+                "o3": "0000000000000000000000000000000000000001",
+            } })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let push = |id: u64, oid: &str, branch: &str| PushToRead {
+            event_key: format!("activity:{id}"),
+            oid: oid.into(),
+            branch: branch.into(),
+        };
+        let pushes = [
+            push(
+                1,
+                "7ab99285057425a0b4bd3838dbea45f5cb2ad0e4",
+                "bagtoad/triage-ghmock-scaffolding",
+            ),
+            push(
+                2,
+                "287907632527bf0a138569cb0eaa8f744d6f336d",
+                "tidy-dev-merge-blocker",
+            ),
+            push(
+                3,
+                "62fc54050596d4eb9dc37559786268fabec93a54",
+                "williammartin-git-real-repo-test-harness",
+            ),
+            push(4, "0000000000000000000000000000000000000001", "gone"),
+        ];
+        let got = gh.push_prs("R_1", &pushes).await.unwrap();
+        assert!(got.failed.is_empty() && got.error.is_none(), "{got:?}");
+        let got = got.reads;
+        let read = |number, head: &str, size: (u64, u64, u64)| {
+            Some(PrRead {
+                number,
+                head_oid: head.into(),
+                size: Some(ngt_core::cache::Size {
+                    additions: size.0,
+                    deletions: size.1,
+                    changed_files: size.2,
+                }),
+            })
+        };
+        let none = |id: u64| PushPr {
+            event_key: format!("activity:{id}"),
+            pr: None,
+        };
+        assert_eq!(
+            got,
+            [
+                PushPr {
+                    event_key: "activity:1".into(),
+                    pr: read(
+                        14953,
+                        "7ab99285057425a0b4bd3838dbea45f5cb2ad0e4",
+                        (3624, 227, 27)
+                    ),
+                },
+                PushPr {
+                    event_key: "activity:2".into(),
+                    pr: read(
+                        14910,
+                        "6a79004e03cf5efc85a8d27dca55937e745f8b20",
+                        (1005, 459, 5)
+                    ),
+                },
+                none(3),
+                none(4),
+            ]
+        );
+        // The same commit pushed to another branch: no PR from there.
+        let other = [push(
+            5,
+            "7ab99285057425a0b4bd3838dbea45f5cb2ad0e4",
+            "someone-elses-branch",
+        )];
+        server.reset().await;
+        let one: Value = serde_json::from_str(include_str!("fixtures/push_prs_cli.json")).unwrap();
+        let c0 = json!({ "data": { "node": { "c0": one["data"]["node"]["c0"] } } });
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(c0))
+            .expect(1)
+            .mount(&server)
+            .await;
+        assert_eq!(gh.push_prs("R_1", &other).await.unwrap().reads, [none(5)]);
+    }
+
+    /// Review of #430: what was read stays, whatever fails after it. A
+    /// batch that fails after another is read in halves, and its one
+    /// push fails alone. A repo the host no longer shows holds what is
+    /// left, at no fault of its own (second review of #430). A rate limit
+    /// ends the read and holds or fails no push.
+    #[tokio::test]
+    async fn a_failed_push_pr_batch_keeps_the_reads_before_it() {
+        use ngt_core::events::PushToRead;
+        let (server, gh) = setup().await;
+        let per = ngt_github::landed::PUSHES_PER_QUERY;
+        let pushes: Vec<PushToRead> = (1..=per as u64 + 1)
+            .map(|id| PushToRead {
+                event_key: format!("activity:{id}"),
+                oid: format!("{id:040x}"),
+                branch: "b".into(),
+            })
+            .collect();
+        let first: serde_json::Map<String, Value> = (0..per)
+            .map(|i| {
+                let none = json!({ "associatedPullRequests": { "nodes": [] } });
+                (format!("c{i}"), none)
+            })
+            .collect();
+        let last = format!("activity:{}", per + 1);
+        let mount = |second: ResponseTemplate| {
+            let server = &server;
+            let first = first.clone();
+            async move {
+                server.reset().await;
+                Mock::given(method("POST"))
+                    .and(body_partial_json(
+                        json!({ "variables": { "o0": format!("{:040x}", 1) } }),
+                    ))
+                    .respond_with(
+                        ResponseTemplate::new(200)
+                            .set_body_json(json!({ "data": { "node": first } })),
+                    )
+                    .mount(server)
+                    .await;
+                Mock::given(method("POST"))
+                    .and(body_partial_json(
+                        json!({ "variables": { "o0": format!("{:040x}", per + 1) } }),
+                    ))
+                    .respond_with(second)
+                    .mount(server)
+                    .await;
+            }
+        };
+        mount(ResponseTemplate::new(200).set_body_json(json!({
+            "data": null,
+            "errors": [{ "message": "Something went wrong while executing your query." }]
+        })))
+        .await;
+        let got = gh.push_prs("R_1", &pushes).await.unwrap();
+        assert_eq!(got.reads.len(), per, "the first batch stays");
+        assert!(got.reads.iter().all(|p| p.pr.is_none()));
+        assert_eq!(got.failed, std::slice::from_ref(&last));
+        assert!(got.held.is_empty());
+        assert!(got.error.is_some());
+
+        mount(ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": null } }))).await;
+        let got = gh.push_prs("R_1", &pushes).await.unwrap();
+        assert_eq!(got.reads.len(), per, "the first batch stays");
+        assert!(got.failed.is_empty(), "the repo is gone");
+        assert_eq!(got.held, std::slice::from_ref(&last));
+        assert!(
+            matches!(got.error, Some(ngt_core::Error::NotFound { .. })),
+            "{:?}",
+            got.error
+        );
+
+        let reset = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 1_800;
+        mount(
+            ResponseTemplate::new(200)
+                .insert_header("x-ratelimit-remaining", "0")
+                .insert_header("x-ratelimit-reset", reset.to_string().as_str())
+                .set_body_json(json!({ "errors": [ { "type": "RATE_LIMITED", "message": "API rate limit exceeded" } ] })),
+        )
+        .await;
+        let got = gh.push_prs("R_1", &pushes).await.unwrap();
+        assert_eq!(got.reads.len(), per, "the first batch stays");
+        assert!(
+            got.failed.is_empty() && got.held.is_empty(),
+            "no push is at fault"
+        );
+        assert!(
+            matches!(got.error, Some(ngt_core::Error::RateLimited { .. })),
+            "{:?}",
+            got.error
+        );
+    }
+
+    /// Review of #430: one push that fails each query it is in does not
+    /// keep the others unread. The halves cut it out in 7 queries, and it
+    /// alone takes a strike. A host that fails each query costs at most
+    /// 8: only the 2 pushes that failed alone take a strike, the rest are
+    /// held (second review of #430). A server failure the client already
+    /// tried again holds every push at once.
+    #[tokio::test]
+    async fn one_bad_push_is_cut_out_of_its_batch() {
+        use ngt_core::events::PushToRead;
+        let (server, gh) = setup().await;
+        let pushes: Vec<PushToRead> = (1..=8u64)
+            .map(|id| PushToRead {
+                event_key: format!("activity:{id}"),
+                oid: format!("{id:040x}"),
+                branch: "b".into(),
+            })
+            .collect();
+        let bad = format!("{:040x}", 6);
+        Mock::given(method("POST"))
+            .and(body_string_contains(bad.as_str()))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": null,
+                "errors": [{ "message": "Something went wrong while executing your query." }]
+            })))
+            .with_priority(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .respond_with(|req: &wiremock::Request| {
+                let body: Value = serde_json::from_slice(&req.body).unwrap();
+                let n = body["variables"].as_object().unwrap().len() - 1;
+                let node: serde_json::Map<String, Value> = (0..n)
+                    .map(|i| {
+                        let none = json!({ "associatedPullRequests": { "nodes": [] } });
+                        (format!("c{i}"), none)
+                    })
+                    .collect();
+                ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": node } }))
+            })
+            .with_priority(2)
+            .mount(&server)
+            .await;
+        let got = gh.push_prs("R_1", &pushes).await.unwrap();
+        let mut read: Vec<_> = got.reads.iter().map(|p| p.event_key.clone()).collect();
+        read.sort();
+        let others: Vec<String> = [1, 2, 3, 4, 5, 7, 8]
+            .iter()
+            .map(|i| format!("activity:{i}"))
+            .collect();
+        assert_eq!(read, others);
+        assert_eq!(got.failed, ["activity:6"]);
+        assert_eq!(server.received_requests().await.unwrap().len(), 7);
+
+        let many: Vec<PushToRead> = (1..=100u64)
+            .map(|id| PushToRead {
+                event_key: format!("activity:{id}"),
+                oid: format!("{id:040x}"),
+                branch: "b".into(),
+            })
+            .collect();
+        let fail_all = |answer: ResponseTemplate| {
+            let server = &server;
+            let many = &many;
+            let gh = &gh;
+            async move {
+                server.reset().await;
+                Mock::given(method("POST"))
+                    .respond_with(answer)
+                    .mount(server)
+                    .await;
+                let got = gh.push_prs("R_1", many).await.unwrap();
+                assert!(got.reads.is_empty());
+                assert_eq!(got.failed.len() + got.held.len(), 100);
+                let n = server.received_requests().await.unwrap().len();
+                (n, got.failed.len())
+            }
+        };
+        let query_error = ResponseTemplate::new(200).set_body_json(json!({
+            "data": null,
+            "errors": [{ "message": "Something went wrong while executing your query." }]
+        }));
+        assert_eq!(fail_all(query_error).await, (8, 2), "the cap");
+        assert_eq!(
+            fail_all(ResponseTemplate::new(502)).await,
+            (3, 0),
+            "one query, which the client sends 3 times"
+        );
+    }
+
     /// The query filters on the host; runs of other branches are dropped;
     /// merge-queue runs of the branch are kept.
     #[tokio::test]
@@ -3435,6 +3722,31 @@ mod query_timeouts {
         ResponseTemplate::new(502)
             .set_body_string("<html>502 Bad Gateway</html>")
             .set_delay(Duration::from_millis(delay_ms))
+    }
+
+    /// Second review of #430: a read of push PRs whose queries GitHub
+    /// stops as too slow gives up after 3, not 8: each takes 10 s. No
+    /// push failed alone, so none takes a strike; all are held.
+    #[tokio::test]
+    async fn push_pr_reads_give_up_after_three_timeouts() {
+        let (server, gh) = slow_setup().await;
+        Mock::given(method("POST"))
+            .respond_with(gateway(150))
+            .expect(3) // 50, 25 and 12 pushes, each once
+            .mount(&server)
+            .await;
+        let pushes: Vec<ngt_core::events::PushToRead> = (1..=100u64)
+            .map(|id| ngt_core::events::PushToRead {
+                event_key: format!("activity:{id}"),
+                oid: format!("{id:040x}"),
+                branch: "b".into(),
+            })
+            .collect();
+        let got = gh.push_prs("R_1", &pushes).await.unwrap();
+        assert!(got.reads.is_empty() && got.failed.is_empty());
+        assert_eq!(got.held.len(), 100);
+        let err = got.error.expect("the last timeout");
+        assert!(err.to_string().contains("took too long"), "{err}");
     }
 
     #[tokio::test]

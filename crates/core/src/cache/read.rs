@@ -2000,6 +2000,7 @@ pub(super) fn event_feed(
             pr: None,
             commits: None,
             pr_size: None,
+            pr_size_later: false,
         });
     }
     drop(stmt);
@@ -2346,6 +2347,7 @@ pub(super) fn event_page(
                     pr: None,
                     commits: None,
                     pr_size: None,
+                    pr_size_later: false,
                 })
             },
         )
@@ -2462,6 +2464,36 @@ fn link_events(conn: &Connection, rows: &mut [crate::events::FeedRow]) -> Result
     if ask.is_empty() {
         return Ok(());
     }
+    // A push the events sync read: the PR from its branch that holds its
+    // commit, as the host said (founder report 2026-11-06).
+    let keys: Vec<&str> = ask.iter().map(|&i| rows[i].event.key.as_str()).collect();
+    let mut read: HashMap<String, i64> = HashMap::new();
+    {
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT event_key, pr_number FROM event_pr_reads
+                 WHERE event_key IN (SELECT value FROM json_each(?1)) AND pr_number IS NOT NULL",
+            )
+            .map_err(|e| Error::cache("prepare event PR reads", e))?;
+        let found = stmt
+            .query_map([json(&keys)?], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(|e| Error::cache("read event PR reads", e))?;
+        for row in found {
+            let (key, number) = row.map_err(|e| Error::cache("read event PR reads", e))?;
+            read.insert(key, number);
+        }
+    }
+    let mut left = Vec::new();
+    for i in ask {
+        match read.get(&rows[i].event.key) {
+            Some(n) => rows[i].pr = Some(positive(*n, "PR number")?),
+            None => left.push(i),
+        }
+    }
+    let ask = left;
+    if ask.is_empty() {
+        return Ok(());
+    }
     let commit_of = |row: &crate::events::FeedRow| -> Result<(i64, String)> {
         Ok((
             to_i64(row.event.repo_db_id, "repo ID")?,
@@ -2532,9 +2564,17 @@ fn link_events(conn: &Connection, rows: &mut [crate::events::FeedRow]) -> Result
     Ok(())
 }
 
-/// Read PR sizes in one batch, in the feed's read transaction. A stored
-/// commit can link an old push to a PR, but cannot give it today's size.
+/// Read PR sizes in a few batches, in the feed's read transaction. A
+/// stored commit can link an old push to a PR, but cannot give it
+/// today's size. The size at the event's head, first:
+/// - a landing's merged PR, as the landed sync read it (rule 56);
+/// - the PR list's cache, at the event's head or for its landing;
+/// - a push's PR read at the event's head (rule 57).
+///
+/// Else a push that is no landing takes the newest size read after it:
+/// the PR's size at a later head (`pr_size_later`).
 fn event_sizes(conn: &Connection, rows: &mut [crate::events::FeedRow]) -> Result<()> {
+    use crate::events::FeedRow;
     let wanted: Vec<_> = rows
         .iter()
         .enumerate()
@@ -2552,9 +2592,49 @@ fn event_sizes(conn: &Connection, rows: &mut [crate::events::FeedRow]) -> Result
         return Ok(());
     }
     let json = serde_json::to_string(&wanted).map_err(|e| Error::Internal(e.to_string()))?;
-    let mut stmt = conn
-        .prepare_cached(
-            "SELECT j.value ->> 0, p.additions, p.deletions, p.changed_files
+    // Each statement gives the row, its counts and when they were read.
+    let sized = |sql: &str| -> Result<Vec<(usize, Option<super::Size>, i64)>> {
+        let mut stmt = conn
+            .prepare_cached(sql)
+            .map_err(|e| Error::cache("prepare event sizes", e))?;
+        let found = stmt
+            .query_map([&json], |r| {
+                Ok((
+                    r.get::<_, i64>(0)? as usize,
+                    r.get::<_, Option<i64>>(1)?,
+                    r.get::<_, Option<i64>>(2)?,
+                    r.get::<_, Option<i64>>(3)?,
+                    r.get::<_, Option<i64>>(4)?.unwrap_or(0),
+                ))
+            })
+            .map_err(|e| Error::cache("read event sizes", e))?;
+        let mut out = Vec::new();
+        for row in found {
+            let (i, additions, deletions, files, at) =
+                row.map_err(|e| Error::cache("read event size row", e))?;
+            let size = match (additions, deletions, files) {
+                (Some(a), Some(d), Some(f)) => Some(super::Size {
+                    additions: size_part(a)?,
+                    deletions: size_part(d)?,
+                    changed_files: size_part(f)?,
+                }),
+                _ => None,
+            };
+            out.push((i, size, at));
+        }
+        Ok(out)
+    };
+    let landed = sized(
+        "SELECT j.value ->> 0, c.pr_additions, c.pr_deletions, c.pr_changed_files, 0
+         FROM json_each(?1) j
+         CROSS JOIN landed_commits c ON c.event_key = j.value ->> 3 AND c.position = 0
+         JOIN landed_events l ON l.event_key = c.event_key AND l.state = 'done'
+         WHERE c.repo_db_id = j.value ->> 1 AND c.pr_state = 'pr'
+           AND c.pr_number = j.value ->> 2 AND c.oid = j.value ->> 4
+           AND c.pr_additions IS NOT NULL",
+    )?;
+    let cached = sized(
+        "SELECT j.value ->> 0, p.additions, p.deletions, p.changed_files, 0
          FROM json_each(?1) j
          CROSS JOIN pull_requests p
            ON p.repo_db_id = j.value ->> 1 AND p.number = j.value ->> 2
@@ -2565,29 +2645,60 @@ fn event_sizes(conn: &Connection, rows: &mut [crate::events::FeedRow]) -> Result
              WHERE c.event_key = j.value ->> 3 AND c.position = 0
                AND c.repo_db_id = p.repo_db_id AND c.pr_state = 'pr'
                AND c.pr_number = p.number AND c.oid = j.value ->> 4))",
-        )
-        .map_err(|e| Error::cache("prepare event sizes", e))?;
-    let found = stmt
-        .query_map([json], |r| {
-            Ok((
-                r.get::<_, i64>(0)? as usize,
-                r.get::<_, Option<i64>>(1)?,
-                r.get::<_, Option<i64>>(2)?,
-                r.get::<_, Option<i64>>(3)?,
-            ))
-        })
-        .map_err(|e| Error::cache("read event sizes", e))?;
-    for row in found {
-        let (i, additions, deletions, files) =
-            row.map_err(|e| Error::cache("read event size row", e))?;
-        rows[i].pr_size = match (additions, deletions, files) {
-            (Some(a), Some(d), Some(f)) => Some(super::Size {
-                additions: size_part(a)?,
-                deletions: size_part(d)?,
-                changed_files: size_part(f)?,
-            }),
-            _ => None,
-        };
+    )?;
+    let read = sized(
+        "SELECT j.value ->> 0, r.additions, r.deletions, r.changed_files, max(r.read_at_ms)
+         FROM json_each(?1) j
+         CROSS JOIN event_pr_reads r
+           ON r.repo_db_id = j.value ->> 1 AND r.pr_number = j.value ->> 2
+         WHERE r.head_oid = j.value ->> 4 AND r.additions IS NOT NULL
+         GROUP BY 1",
+    )?;
+    let set = |rows: &mut [FeedRow], found: Vec<(usize, Option<super::Size>, i64)>| {
+        for (i, size, _) in found {
+            if rows[i].pr_size.is_none() {
+                rows[i].pr_size = size;
+            }
+        }
+    };
+    set(rows, landed);
+    set(rows, cached);
+    set(rows, read);
+    // The newest size read after the push, by the events sync or for the
+    // PR list. Not for a landing: its size is its merged PR's. "After" is
+    // on ngt's clock, as the reads are: a read after ngt stored the event
+    // came after the push. GitHub's event time is on another clock (review
+    // of #430).
+    let mut newest: std::collections::HashMap<usize, (super::Size, i64)> =
+        std::collections::HashMap::new();
+    for (i, size, at) in sized(
+        "SELECT j.value ->> 0, r.additions, r.deletions, r.changed_files, max(r.read_at_ms)
+         FROM json_each(?1) j
+         CROSS JOIN event_pr_reads r
+           ON r.repo_db_id = j.value ->> 1 AND r.pr_number = j.value ->> 2
+         JOIN events e ON e.event_key = j.value ->> 3
+         WHERE r.additions IS NOT NULL AND r.read_at_ms > e.fetched_at_ms
+           AND NOT EXISTS (SELECT 1 FROM landed_events l WHERE l.event_key = j.value ->> 3)
+         GROUP BY 1",
+    )?
+    .into_iter()
+    .chain(sized(
+        "SELECT j.value ->> 0, p.additions, p.deletions, p.changed_files, p.size_at_ms
+         FROM json_each(?1) j
+         CROSS JOIN pull_requests p
+           ON p.repo_db_id = j.value ->> 1 AND p.number = j.value ->> 2
+         JOIN events e ON e.event_key = j.value ->> 3
+         WHERE p.size_head = p.head_sha AND p.size_at_ms > e.fetched_at_ms
+           AND NOT EXISTS (SELECT 1 FROM landed_events l WHERE l.event_key = j.value ->> 3)",
+    )?) {
+        let Some(size) = size else { continue };
+        if rows[i].pr_size.is_none() && newest.get(&i).is_none_or(|(_, t)| at > *t) {
+            newest.insert(i, (size, at));
+        }
+    }
+    for (i, (size, _)) in newest {
+        rows[i].pr_size = Some(size);
+        rows[i].pr_size_later = true;
     }
     Ok(())
 }
@@ -3730,6 +3841,103 @@ pub(super) fn landed_work(
         runs_full_ms,
         no_size,
     })
+}
+
+/// A repo's node ID and its pushes to a branch from `from_ms` on whose
+/// PR is to be read (founder report 2026-11-06), at most `limit`. Due,
+/// in this order:
+/// - never read, newest first;
+/// - then, oldest read first: a read with no PR that a later read on its
+///   branch marked due; a failed read whose backoff ended
+///   (`events::FAILED_AGAIN`); a read with no PR of a push younger than
+///   `events::NO_PR_FOR`, all together once the oldest such read is
+///   `events::NO_PR_AGAIN` old, so a repo costs at most one such query an
+///   hour (review of #430).
+///
+/// None of them while its strikes' wait or its hold lasts: a hold
+/// (`held_until_ms`) and the strikes wait apart (second review of #430).
+///
+/// A push to the default branch is a landing: the landed sync gives its
+/// PR. A push to a merge queue's ref has no PR of its own.
+pub(super) fn pushes_to_read(
+    conn: &Connection,
+    repo_db_id: u64,
+    from_ms: i64,
+    now_ms: i64,
+    limit: usize,
+) -> Result<(String, Vec<crate::events::PushToRead>)> {
+    use crate::events::{FAILED_AGAIN, MERGE_QUEUE_REFS, NO_PR_AGAIN, NO_PR_FOR};
+    let repo = to_i64(repo_db_id, "repo ID")?;
+    let ms = |d: std::time::Duration| d.as_millis() as i64;
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let node_id: String = tx
+        .query_row(
+            "SELECT node_id FROM repos WHERE repo_db_id = ?1",
+            [repo],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::cache("read the repo's node ID", e))?;
+    let pushes = tx
+        .prepare(
+            "WITH pushes AS (
+               SELECT e.event_key, e.after_oid, e.git_ref, e.occurred_at_ms, e.seq,
+                      (r.read_at_ms IS NOT NULL OR coalesce(r.failures, 0) > 0) AS was_read,
+                      r.read_at_ms, r.pr_number, coalesce(r.due, 0) AS due,
+                      coalesce(r.failures, 0) AS failures, r.failed_at_ms, r.held_until_ms
+               FROM events e
+               LEFT JOIN event_pr_reads r ON r.event_key = e.event_key
+               WHERE e.repo_db_id = ?1 AND e.occurred_at_ms >= ?2
+                 AND e.kind IN ('push', 'force_push')
+                 AND e.git_ref GLOB 'refs/heads/?*' AND e.after_oid GLOB '*[^0]*'
+                 AND substr(e.git_ref, 1, length(?8)) IS NOT ?8
+                 AND e.git_ref IS NOT (SELECT 'refs/heads/' || branch FROM landed_sync
+                                       WHERE repo_db_id = ?1)
+                 AND NOT EXISTS (SELECT 1 FROM landed_events l WHERE l.event_key = e.event_key)
+             ),
+             young AS (
+               SELECT * FROM pushes
+               WHERE read_at_ms IS NOT NULL AND pr_number IS NULL AND failures = 0
+                 AND occurred_at_ms >= ?5
+             )
+             SELECT event_key, after_oid, substr(git_ref, 12) FROM pushes
+             WHERE (held_until_ms IS NULL OR held_until_ms <= ?9)
+               AND (failures = 0 OR (failures = 1 AND failed_at_ms <= ?6)
+                    OR (failures = 2 AND failed_at_ms <= ?7))
+               AND (read_at_ms IS NULL OR due = 1 OR failures > 0
+                    OR (event_key IN (SELECT event_key FROM young)
+                        AND (SELECT min(read_at_ms) FROM young) <= ?4))
+             ORDER BY was_read, coalesce(read_at_ms, failed_at_ms),
+                      occurred_at_ms DESC, seq DESC
+             LIMIT ?3",
+        )
+        .and_then(|mut s| {
+            s.query_map(
+                params![
+                    repo,
+                    from_ms,
+                    i64::try_from(limit).unwrap_or(i64::MAX),
+                    now_ms - ms(NO_PR_AGAIN),
+                    now_ms - ms(NO_PR_FOR),
+                    now_ms - ms(FAILED_AGAIN[0]),
+                    now_ms - ms(FAILED_AGAIN[1]),
+                    MERGE_QUEUE_REFS,
+                    now_ms,
+                ],
+                |r| {
+                    Ok(crate::events::PushToRead {
+                        event_key: r.get(0)?,
+                        oid: r.get(1)?,
+                        branch: r.get(2)?,
+                    })
+                },
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| Error::cache("read pushes without a PR read", e))?;
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    Ok((node_id, pushes))
 }
 
 /// Landed commits with their CI and release, newest landing first

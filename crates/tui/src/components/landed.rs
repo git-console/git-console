@@ -1246,6 +1246,7 @@ impl LandedView {
             title: Some(title.to_owned()),
             lines,
             size: row.size,
+            size_later: false,
         }
     }
 
@@ -1711,7 +1712,7 @@ impl LandedView {
                     t.faint,
                 ));
             } else {
-                spans.extend(super::feed::size(r.size, t));
+                spans.extend(super::feed::size(r.size, false, t));
             }
         }
         Line::from(spans)

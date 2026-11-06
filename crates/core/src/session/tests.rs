@@ -170,6 +170,11 @@ struct State {
     /// for; with none queued, the host gives no size.
     sizes: Mutex<VecDeque<Result<Vec<crate::landed::PrSize>>>>,
     size_calls: Mutex<Vec<Vec<u64>>>,
+    /// Answers for `push_prs`, and the events each asked for; with none
+    /// queued, the host gives no PR.
+    push_prs: Mutex<VecDeque<Result<Vec<crate::events::PushPr>>>>,
+    push_pr_calls: Mutex<Vec<Vec<String>>>,
+    push_prs_gate: Mutex<Option<oneshot::Receiver<()>>>,
     runs: Mutex<VecDeque<Result<crate::landed::RunsPage>>>,
     runs_calls: Mutex<Vec<RunsCall>>,
     /// Answers for `tags` (NEX-65); with none queued, a repo with no
@@ -727,6 +732,36 @@ impl Provider for Fake {
                 .iter()
                 .map(|&number| crate::landed::PrSize { number, size: None })
                 .collect())
+        })
+    }
+
+    async fn push_prs(
+        &self,
+        _repo_node_id: &str,
+        pushes: &[crate::events::PushToRead],
+    ) -> Result<crate::events::PushPrs> {
+        self.0
+            .push_pr_calls
+            .lock()
+            .unwrap()
+            .push(pushes.iter().map(|p| p.event_key.clone()).collect());
+        let gate = self.0.push_prs_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
+        let next = self.0.push_prs.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| {
+            Ok(pushes
+                .iter()
+                .map(|p| crate::events::PushPr {
+                    event_key: p.event_key.clone(),
+                    pr: None,
+                })
+                .collect())
+        })
+        .map(|reads| crate::events::PushPrs {
+            reads,
+            ..Default::default()
         })
     }
 
@@ -6725,6 +6760,117 @@ mod events {
         assert_eq!(stored.etag.as_deref(), Some("E"));
     }
 
+    /// Founder report 2026-11-06: one sync reads the PRs of at most
+    /// `PUSHES_PER_SYNC` pushes, newest first; the next sync reads the
+    /// rest. A push read with no PR is not asked again within the hour,
+    /// and once more after it: a PR is often opened after its first push.
+    #[tokio::test(start_paused = true)]
+    async fn push_pr_reads_are_capped_and_no_pr_is_asked_again_hourly() {
+        use crate::events::PUSHES_PER_SYNC;
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("events-push-cap").await;
+        let n = PUSHES_PER_SYNC as u64 + 1;
+        let events: Vec<EventRecord> = (1..=n)
+            .map(|id| EventRecord {
+                git_ref: format!("refs/heads/f{id}"),
+                after_oid: Some(format!("{id:040x}")),
+                occurred_at_ms: clock() - id as i64 * 1_000,
+                ..ev(id)
+            })
+            .collect();
+        state.activity.lock().unwrap().extend([
+            Ok(ActivityPage::Page {
+                events,
+                next: None,
+                etag: Some("E".into()),
+            }),
+            Ok(ActivityPage::NotModified),
+            Ok(ActivityPage::NotModified),
+            Ok(ActivityPage::NotModified),
+        ]);
+        let key = |id: u64| format!("activity:{id}");
+        let calls = || state.push_pr_calls.lock().unwrap().clone();
+        feed_after_sync(&mut run).await;
+        assert_eq!(
+            calls(),
+            [(1..n).map(key).collect::<Vec<_>>()],
+            "newest first, at most the cap"
+        );
+        feed_after_sync(&mut run).await;
+        assert_eq!(calls()[1], [key(n)], "the rest");
+        feed_after_sync(&mut run).await;
+        assert_eq!(calls().len(), 2, "no PR: not again within the hour");
+        tokio::time::advance(crate::events::NO_PR_AGAIN).await;
+        feed_after_sync(&mut run).await;
+        assert_eq!(calls()[2], (1..n).map(key).collect::<Vec<_>>());
+    }
+
+    /// Review of #430: a read that finds what the last one found tells
+    /// no feed. Push 1 is read with no PR; push 2 on its branch finds
+    /// PR #9 and so makes push 1 due again; its read again finds no PR.
+    /// That sync sends as many `EventsChanged` as a sync that reads
+    /// nothing.
+    #[tokio::test(start_paused = true)]
+    async fn an_unchanged_push_read_tells_no_feed() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("events-push-unchanged").await;
+        let push = |id: u64, after: char| EventRecord {
+            git_ref: "refs/heads/f".into(),
+            after_oid: Some(after.to_string().repeat(40)),
+            occurred_at_ms: clock() - 60_000 + id as i64,
+            ..ev(id)
+        };
+        let page = |id: u64, after: char| {
+            Ok(ActivityPage::Page {
+                events: vec![push(id, after)],
+                next: None,
+                etag: Some(format!("E{id}")),
+            })
+        };
+        state.activity.lock().unwrap().extend([
+            page(1, '1'),
+            page(2, '2'),
+            Ok(ActivityPage::NotModified),
+            Ok(ActivityPage::NotModified),
+        ]);
+        state.push_prs.lock().unwrap().extend([
+            Ok(vec![crate::events::PushPr {
+                event_key: "activity:1".into(),
+                pr: None,
+            }]),
+            Ok(vec![crate::events::PushPr {
+                event_key: "activity:2".into(),
+                pr: Some(crate::events::PrRead {
+                    number: 9,
+                    head_oid: "2".repeat(40),
+                    size: None,
+                }),
+            }]),
+        ]);
+        feed_after_sync(&mut run).await;
+        feed_after_sync(&mut run).await;
+        let told = |run: &Run| {
+            run.seen
+                .iter()
+                .filter(|u| matches!(u, Update::EventsChanged))
+                .count()
+        };
+        run.seen.clear();
+        feed_after_sync(&mut run).await;
+        let again = told(&run);
+        run.seen.clear();
+        feed_after_sync(&mut run).await;
+        let nothing = told(&run);
+        let keys =
+            |ids: &[u64]| -> Vec<String> { ids.iter().map(|i| format!("activity:{i}")).collect() };
+        assert_eq!(
+            *state.push_pr_calls.lock().unwrap(),
+            [keys(&[1]), keys(&[2]), keys(&[1])],
+            "push 1 is read again once"
+        );
+        assert_eq!(again, nothing, "the same answer tells no feed");
+    }
+
     fn all() -> crate::events::Filter {
         crate::events::Filter {
             limit: crate::events::FEED_LIMIT,
@@ -7742,6 +7888,176 @@ mod events {
         }
     }
 
+    /// A session whose world is repos 7 and 8.
+    async fn open_two(name: &str) -> (Run, Arc<State>, Dir) {
+        let dir = Dir::new(name);
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let prs = vec![pr(1), pr_in(8, 2)];
+        seed(&cache, prs.clone(), 10 * MIN).await;
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(prs);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+        run.sync_done().await;
+        (run, state, dir)
+    }
+
+    /// The first world sync of repos 7 and 8: each reads 10 pages to the
+    /// cap, the first with a push to a branch (`activity:71`, `:81`), then
+    /// its last, older page.
+    fn two_repos_with_pushes(state: &State) {
+        let mut queue = state.activity.lock().unwrap();
+        for repo in [7, 8] {
+            let mut pages = half_days(repo, 1, 11);
+            if let Some(Ok(ActivityPage::Page { events, .. })) = pages.first_mut() {
+                let id = repo * 10 + 1;
+                events.insert(
+                    0,
+                    EventRecord {
+                        repo_db_id: repo,
+                        git_ref: format!("refs/heads/f{id}"),
+                        after_oid: Some(format!("{id:040x}")),
+                        occurred_at_ms: clock() - ms_of(MIN),
+                        ..ev(id)
+                    },
+                );
+            }
+            queue.extend(pages);
+        }
+        let last = || {
+            Ok(ActivityPage::Page {
+                events: Vec::new(),
+                next: None,
+                etag: None,
+            })
+        };
+        queue.extend([last(), last()]);
+    }
+
+    fn told(seen: &[Update]) -> usize {
+        seen.iter()
+            .filter(|u| matches!(u, Update::EventsChanged))
+            .count()
+    }
+
+    /// Second review of #430: a server failure on repo 7's push read
+    /// (the client already sent it 3 times) ends the push reads: repo 8's
+    /// are not sent. The sync goes on: it reads each repo's older events,
+    /// tells the feeds and fails no repo. Repo 8's push is read at the
+    /// next sync; repo 7's waits its hour, with no strike.
+    #[tokio::test(start_paused = true)]
+    async fn a_host_down_ends_the_push_reads_not_the_sync() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_two("events-push-host-down").await;
+        two_repos_with_pushes(&state);
+        state.push_prs.lock().unwrap().push_back(Err(Error::Host {
+            host: "github.com".into(),
+            message: "HTTP 502".into(),
+        }));
+        run.seen.clear();
+        let feed = feed_after_sync(&mut run).await;
+        let keys =
+            |ids: &[u64]| -> Vec<String> { ids.iter().map(|i| format!("activity:{i}")).collect() };
+        assert_eq!(*state.push_pr_calls.lock().unwrap(), [keys(&[71])]);
+        let older: Vec<u64> = state
+            .activity_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c.1.as_deref() == Some("c11"))
+            .map(|c| c.0)
+            .collect();
+        assert_eq!(older, [7, 8], "each repo's older events are read");
+        assert!(told(&run.seen) > 0);
+        assert_eq!(feed.failing, 0, "{feed:?}");
+
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .extend([Ok(ActivityPage::NotModified), Ok(ActivityPage::NotModified)]);
+        feed_after_sync(&mut run).await;
+        assert_eq!(
+            *state.push_pr_calls.lock().unwrap(),
+            [keys(&[71]), keys(&[81])]
+        );
+    }
+
+    /// Review of #430: push reads wait for every repo's new events. Repo
+    /// 7's push read waits; repo 8's new events reach the feed before it
+    /// ends. Each repo whose reads change a row tells the feeds once: a
+    /// sync that finds both PRs sends 2 `EventsChanged` more than the same
+    /// sync that finds none.
+    #[tokio::test(start_paused = true)]
+    async fn push_reads_wait_for_every_repos_new_events() {
+        use crate::events::{PrRead, PushPr};
+        fresh_clock();
+        let none = {
+            let (mut run, state, _dir) = open_two("events-push-order-none").await;
+            two_repos_with_pushes(&state);
+            run.seen.clear();
+            feed_after_sync(&mut run).await;
+            told(&run.seen)
+        };
+
+        let (mut run, state, _dir) = open_two("events-push-order").await;
+        two_repos_with_pushes(&state);
+        let found = |id: u64| {
+            Ok(vec![PushPr {
+                event_key: format!("activity:{id}"),
+                pr: Some(PrRead {
+                    number: id,
+                    head_oid: format!("{id:040x}"),
+                    size: None,
+                }),
+            }])
+        };
+        state
+            .push_prs
+            .lock()
+            .unwrap()
+            .extend([found(71), found(81)]);
+        let (open, held) = oneshot::channel();
+        *state.push_prs_gate.lock().unwrap() = Some(held);
+        run.seen.clear();
+        run.send(Command::Active).await;
+        // Without it the session stalls here.
+        loop {
+            run.until(|u| matches!(u, Update::EventsChanged)).await;
+            let feed = read_feed(&mut run).await;
+            if feed.rows.iter().any(|r| r.event.key == "activity:81") {
+                break;
+            }
+        }
+        assert!(
+            !run.seen
+                .iter()
+                .any(|u| matches!(u, Update::Reading(r) if !r.feeds)),
+            "the sync has not ended"
+        );
+        open.send(()).unwrap();
+        run.until(|u| matches!(u, Update::Reading(r) if !r.feeds))
+            .await;
+        let feed = read_feed(&mut run).await;
+        let pr_of = |id: u64| {
+            let key = format!("activity:{id}");
+            feed.rows
+                .iter()
+                .find(|r| r.event.key == key)
+                .and_then(|r| r.pr)
+        };
+        assert_eq!((pr_of(71), pr_of(81)), (Some(71), Some(81)));
+        assert_eq!(
+            *state.push_pr_calls.lock().unwrap(),
+            [["activity:71"], ["activity:81"]]
+        );
+        assert_eq!(
+            told(&run.seen),
+            none + 2,
+            "once per repo whose reads changed a row"
+        );
+    }
+
     /// NEX-162: a failed older page keeps every stored event and where
     /// the history stands; the failure is recorded. A rate limit stops
     /// the run: the next repo's older page is not asked for.
@@ -8418,6 +8734,228 @@ mod landed {
             *state.size_calls.lock().unwrap(),
             [vec![42], vec![42]],
             "read once it holds; no PR, nothing to ask"
+        );
+    }
+
+    /// Founder report 2026-11-06 ("Landed showed the sizes only after I
+    /// opened a PR and came back"): a landed sync that stores only sizes
+    /// tells the open feeds at once, not only when the sync of every repo
+    /// of my world ends. Here the push read after it waits.
+    #[tokio::test(start_paused = true)]
+    async fn stored_sizes_reach_the_feeds_before_the_sync_ends() {
+        use crate::landed::PrSize;
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-sizes-told").await;
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        first_sync(&state);
+        let size = crate::cache::Size {
+            additions: 120,
+            deletions: 30,
+            changed_files: 4,
+        };
+        let failed = || Error::Host {
+            host: "github.com".into(),
+            message: "HTTP 502".into(),
+        };
+        state.sizes.lock().unwrap().extend([
+            Err(failed()),
+            Ok(vec![PrSize {
+                number: 42,
+                size: Some(size),
+            }]),
+        ]);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut s = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        s.sync_done().await;
+        let tip = |feed: &crate::landed::Feed| {
+            feed.rows
+                .iter()
+                .find(|r| r.oid == o('c'))
+                .unwrap_or_else(|| panic!("no tip in {:?}", feed.rows))
+                .size
+        };
+        assert_eq!(tip(&landed_after_sync(&mut s).await), None);
+
+        // A new push, whose read waits.
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::Page {
+                events: vec![ev(4, "push", "refs/heads/feature", 'w', 'z', MIN)],
+                next: None,
+                etag: Some("E2".into()),
+            }));
+        state
+            .runs
+            .lock()
+            .unwrap()
+            .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+        let (open, held) = oneshot::channel();
+        *state.push_prs_gate.lock().unwrap() = Some(held);
+        s.seen.clear();
+        s.send(Command::Active).await;
+        // The new push is told first, then the stored size. Without it
+        // the session stalls here.
+        loop {
+            s.until(|u| matches!(u, Update::EventsChanged)).await;
+            s.send(Command::Landed(Filter {
+                limit: crate::landed::FEED_LIMIT,
+                repo: None,
+                since: Duration::from_secs(24 * 3600),
+            }))
+            .await;
+            let Update::Landed(feed) = s.until(|u| matches!(u, Update::Landed(_))).await else {
+                unreachable!()
+            };
+            if tip(&feed) == Some(size) {
+                break;
+            }
+        }
+        assert!(
+            !s.seen
+                .iter()
+                .any(|u| matches!(u, Update::Reading(r) if !r.feeds)),
+            "the sync has not ended"
+        );
+        open.send(()).unwrap();
+        s.until(|u| matches!(u, Update::Reading(r) if !r.feeds))
+            .await;
+    }
+
+    /// The feed after the next world sync told it to read again, as the
+    /// TUI's Activity does on `EventsChanged`.
+    async fn activity_after_sync(run: &mut Run) -> crate::events::Feed {
+        run.send(Command::Active).await;
+        run.until(|u| matches!(u, Update::Reading(r) if r.feeds))
+            .await;
+        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        run.until(|u| matches!(u, Update::Reading(r) if !r.feeds))
+            .await;
+        run.send(Command::Activity {
+            filter: crate::events::Filter::default(),
+            pinned: Some(None),
+        })
+        .await;
+        let Update::Activity(feed) = run.until(|u| matches!(u, Update::Activity(_))).await else {
+            unreachable!()
+        };
+        *feed
+    }
+
+    /// Founder report 2026-11-06 ("Activity rows still show `?`"): the
+    /// world sync reads the PR of each push to a branch after the
+    /// landings, and the feed read after it shows the size. A landing
+    /// shows its merged PR's size. A failed read keeps the push unknown
+    /// and is asked again after an hour; a push read with its PR is
+    /// not asked again. A new push on the PR is, and its read gives an
+    /// older push of the PR the newer size, as later.
+    #[tokio::test(start_paused = true)]
+    async fn activity_rows_get_their_pr_size_from_the_world_sync() {
+        use crate::events::{PrRead, PushPr};
+        use crate::landed::PrSize;
+        fresh_clock();
+        let (_dir, cache, state) = setup("activity-push-sizes").await;
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        first_sync(&state);
+        let size = |additions| crate::cache::Size {
+            additions,
+            deletions: 3,
+            changed_files: 2,
+        };
+        state.sizes.lock().unwrap().push_back(Ok(vec![PrSize {
+            number: 42,
+            size: Some(size(120)),
+        }]));
+        // The read of push 2 finds the PR at a later head, `7`: its push
+        // is not in the activity feed yet.
+        let read = |id: u64, head: char, additions| PushPr {
+            event_key: format!("activity:{id}"),
+            pr: Some(PrRead {
+                number: 60,
+                head_oid: o(head),
+                size: Some(size(additions)),
+            }),
+        };
+        state.push_prs.lock().unwrap().extend([
+            Err(Error::Host {
+                host: "github.com".into(),
+                message: "HTTP 502".into(),
+            }),
+            Ok(vec![read(2, '7', 12)]),
+            Ok(vec![read(4, '8', 20)]),
+        ]);
+        let runs = || {
+            state
+                .runs
+                .lock()
+                .unwrap()
+                .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+        };
+        let quiet = || {
+            state
+                .activity
+                .lock()
+                .unwrap()
+                .push_back(Ok(ActivityPage::NotModified));
+            runs();
+        };
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut s = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        s.sync_done().await;
+        let row = |feed: &crate::events::Feed, id: u64| {
+            let key = format!("activity:{id}");
+            feed.rows
+                .iter()
+                .find(|r| r.event.key == key)
+                .map(|r| (r.pr, r.pr_size, r.pr_size_later))
+                .unwrap_or_else(|| panic!("no {key} in {:?}", feed.rows))
+        };
+
+        let failed = activity_after_sync(&mut s).await;
+        assert_eq!(
+            row(&failed, 3),
+            (Some(42), Some(size(120)), false),
+            "a landing: its merged PR's size"
+        );
+        assert_eq!(row(&failed, 2), (None, None, false), "the read failed");
+
+        // A failed read waits an hour (review of #430).
+        quiet();
+        tokio::time::advance(crate::events::FAILED_AGAIN[0]).await;
+        let read_now = activity_after_sync(&mut s).await;
+        assert_eq!(row(&read_now, 2), (Some(60), Some(size(12)), true));
+
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::Page {
+                events: vec![ev(4, "push", "refs/heads/feature", '7', '8', MIN)],
+                next: None,
+                etag: Some("E2".into()),
+            }));
+        runs();
+        let moved = activity_after_sync(&mut s).await;
+        assert_eq!(
+            row(&moved, 4),
+            (Some(60), Some(size(20)), false),
+            "its head"
+        );
+        assert_eq!(
+            row(&moved, 2),
+            (Some(60), Some(size(20)), true),
+            "the newest"
+        );
+
+        quiet();
+        activity_after_sync(&mut s).await;
+        let keys =
+            |ids: &[u64]| -> Vec<String> { ids.iter().map(|i| format!("activity:{i}")).collect() };
+        assert_eq!(
+            *state.push_pr_calls.lock().unwrap(),
+            [keys(&[2]), keys(&[2]), keys(&[4])],
+            "a failed read is asked again; a read one is not"
         );
     }
 

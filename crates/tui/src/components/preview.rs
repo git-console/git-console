@@ -189,6 +189,9 @@ pub struct Top {
     /// the PR is read, so the pane says it offline and before the dwell.
     /// The PR's own Size fact takes over once it is read.
     pub size: Option<Size>,
+    /// `size` is the PR's at a later head than the row's: muted, and
+    /// says `later` (founder report 2026-11-06), as the detail does.
+    pub size_later: bool,
 }
 
 /// What the last read said.
@@ -482,7 +485,7 @@ impl Preview {
         };
         lines.extend(top.lines);
         if let Some(size) = top.size.filter(|_| !matches!(read, Some(Read::Stored(_)))) {
-            lines.extend(fact("Size", size_spans(size, t), cols, t));
+            lines.extend(fact("Size", size_spans(size, top.size_later, t), cols, t));
         }
         lines
     }
@@ -1091,18 +1094,29 @@ pub(crate) fn fact(
         .collect()
 }
 
-/// `+8 −5 · 2 files` in the diff's tones.
-fn size_spans(size: Size, t: &Theme) -> Vec<Span<'static>> {
+/// `+8 −5 · 2 files` in the diff's tones. `later`: `later +8 −5 ·
+/// 2 files`, muted: the PR's size at a later head than the row's.
+fn size_spans(size: Size, later: bool, t: &Theme) -> Vec<Span<'static>> {
     let files = if size.changed_files == 1 {
         "file"
     } else {
         "files"
     };
-    vec![
-        Span::styled(format!("+{}", size.additions), t.added),
-        Span::styled(format!(" {}{}", t.icons.minus, size.deletions), t.removed),
+    let (added, removed) = if later {
+        (t.muted, t.muted)
+    } else {
+        (t.added, t.removed)
+    };
+    let mut spans = Vec::with_capacity(4);
+    if later {
+        spans.push(Span::styled("later ", t.muted));
+    }
+    spans.extend([
+        Span::styled(format!("+{}", size.additions), added),
+        Span::styled(format!(" {}{}", t.icons.minus, size.deletions), removed),
         Span::styled(format!(" · {} {files}", size.changed_files), t.muted),
-    ]
+    ]);
+    spans
 }
 
 /// The detail, when its checks are for the row's head and at least as

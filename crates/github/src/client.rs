@@ -830,8 +830,12 @@ pub const TOO_MUCH: &str = "GitHub stopped the query: it reads too much at once"
 /// long, or reached the resource limits (NEX-99). The same query would
 /// stop again; ask for less.
 pub fn asked_too_much(e: &Error) -> bool {
-    matches!(e, Error::Host { message, .. }
-        if message.starts_with(TIMED_OUT) || message.starts_with(TOO_MUCH))
+    timed_out(e) || matches!(e, Error::Host { message, .. } if message.starts_with(TOO_MUCH))
+}
+
+/// GitHub stopped the query because it ran too long (NEX-99).
+pub fn timed_out(e: &Error) -> bool {
+    matches!(e, Error::Host { message, .. } if message.starts_with(TIMED_OUT))
 }
 
 /// HTTP 422 on a write: the host refused it as it is (NEX-196). Sending
@@ -845,12 +849,8 @@ fn refused_write(e: Error) -> Error {
     }
 }
 
-fn retryable(e: &Error) -> bool {
-    match e {
-        Error::Network { .. } => true,
-        Error::Host { message, .. } => message.starts_with("HTTP 5"),
-        _ => false,
-    }
+pub(crate) fn retryable(e: &Error) -> bool {
+    e.is_transient()
 }
 
 #[derive(serde::Deserialize)]

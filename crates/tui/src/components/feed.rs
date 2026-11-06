@@ -78,24 +78,35 @@ pub fn header_lines(frame: &mut Frame, area: Rect, head: Vec<Line<'static>>, t: 
 
 pub const SIZE_W: usize = 12;
 
-pub fn size_detail(size: Size, t: &Theme) -> String {
+/// The detail's PR size: `PR +8 −5 · 2 files`. `later`: the PR's size
+/// at a later head than the event's, `PR later +8 −5 · 2 files`
+/// (founder report 2026-11-06): the newest size read, not a live one.
+pub fn size_detail(size: Size, later: bool, t: &Theme) -> String {
     let files = if size.changed_files == 1 {
         "file"
     } else {
         "files"
     };
+    let later = if later { "later " } else { "" };
     format!(
-        "PR +{} {}{} · {} {files}",
+        "PR {later}+{} {}{} · {} {files}",
         size.additions, t.icons.minus, size.deletions, size.changed_files
     )
 }
 
-pub fn size(size: Option<Size>, t: &Theme) -> Vec<Span<'static>> {
+/// The SIZE cell. `later`: the PR's size at a later head than the row's,
+/// muted, as it is not the size at this row (founder report 2026-11-06).
+pub fn size(size: Option<Size>, later: bool, t: &Theme) -> Vec<Span<'static>> {
+    let (added, removed) = if later {
+        (t.muted, t.muted)
+    } else {
+        (t.added, t.removed)
+    };
     match size {
         Some(s) => vec![
             Span::styled(
                 right(&format!("+{}", compact(s.additions)), 6, t.icons.ellipsis),
-                t.added,
+                added,
             ),
             Span::raw(" "),
             Span::styled(
@@ -104,7 +115,7 @@ pub fn size(size: Option<Size>, t: &Theme) -> Vec<Span<'static>> {
                     5,
                     t.icons.ellipsis,
                 ),
-                t.removed,
+                removed,
             ),
         ],
         None => vec![Span::styled(right("?", SIZE_W, t.icons.ellipsis), t.muted)],

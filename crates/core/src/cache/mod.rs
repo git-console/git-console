@@ -706,7 +706,8 @@ impl Cache {
             .await
     }
 
-    /// Store one repo's landed sync. Returns the commit and run rows written.
+    /// Store one repo's landed sync. Returns the commit, size and run rows
+    /// written.
     pub async fn record_landed(
         &self,
         landed: crate::landed::RepoLanded,
@@ -715,6 +716,38 @@ impl Cache {
     ) -> Result<usize> {
         self.call(move |conn| write::record_landed(conn, &landed, started_ms, now_ms))
             .await
+    }
+
+    /// A repo's node ID and its pushes to a branch from `from_ms` on whose
+    /// PR is to be read, newest first, at most `limit` (founder report
+    /// 2026-11-06).
+    pub async fn pushes_to_read(
+        &self,
+        repo_db_id: u64,
+        from_ms: i64,
+        now_ms: i64,
+        limit: usize,
+    ) -> Result<(String, Vec<crate::events::PushToRead>)> {
+        self.read(move |conn| read::pushes_to_read(conn, repo_db_id, from_ms, now_ms, limit))
+            .await
+    }
+
+    /// Store what the events sync read of each push's PR, the pushes
+    /// that failed alone (a strike each) and the pushes held for others'
+    /// failure (no strike). Returns the rows that changed what a feed
+    /// shows.
+    pub async fn record_push_prs(
+        &self,
+        repo_db_id: u64,
+        reads: Vec<crate::events::PushPr>,
+        failed: Vec<String>,
+        held: Vec<String>,
+        read_at_ms: i64,
+    ) -> Result<usize> {
+        self.call(move |conn| {
+            write::record_push_prs(conn, repo_db_id, &reads, &failed, &held, read_at_ms)
+        })
+        .await
     }
 
     /// A failed landed sync of one repo; what it stored stays.

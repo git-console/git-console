@@ -346,6 +346,7 @@ impl SearchView {
                     title: None,
                     lines,
                     size: None,
+                    size_later: false,
                 }
             }
             Item::Commit(c) => {
@@ -367,6 +368,7 @@ impl SearchView {
                     title: Some(c.headline.clone()),
                     lines,
                     size: None,
+                    size_later: false,
                 }
             }
         }

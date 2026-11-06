@@ -978,6 +978,7 @@ impl NextView {
             title: None,
             lines,
             size: None,
+            size_later: false,
         }
     }
 

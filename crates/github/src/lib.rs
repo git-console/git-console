@@ -423,6 +423,14 @@ impl Provider for GitHub {
         landed::merged_pr_sizes(&self.client, repo_node_id, numbers).await
     }
 
+    async fn push_prs(
+        &self,
+        repo_node_id: &str,
+        pushes: &[ngt_core::events::PushToRead],
+    ) -> Result<ngt_core::events::PushPrs> {
+        landed::push_prs(&self.client, repo_node_id, pushes).await
+    }
+
     async fn workflow_runs(
         &self,
         repo_db_id: u64,

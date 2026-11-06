@@ -458,6 +458,7 @@ impl ActivityView {
             title,
             lines,
             size: row.pr.and(row.pr_size),
+            size_later: row.pr_size_later,
         }
     }
 
@@ -777,7 +778,7 @@ impl ActivityView {
             }
         }
         match row.pr_size {
-            Some(size) => parts.push(super::feed::size_detail(size, ctx.theme)),
+            Some(size) => parts.push(super::feed::size_detail(size, row.pr_size_later, ctx.theme)),
             None if row.pr.is_some() => parts.push("PR size not known".into()),
             None => {}
         }
@@ -966,7 +967,7 @@ impl ActivityView {
         // known, as Enter says (NEX-280): `None` is not "no PR".
         if size_w > 0 {
             spans.push(Span::raw("    "));
-            spans.extend(super::feed::size(r.pr.and(r.pr_size), t));
+            spans.extend(super::feed::size(r.pr.and(r.pr_size), r.pr_size_later, t));
             spans.push(Span::raw(" "));
         }
         Line::from(spans)

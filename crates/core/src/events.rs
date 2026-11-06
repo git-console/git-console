@@ -68,6 +68,81 @@ pub struct EventRecord {
     pub occurred_at_ms: i64,
 }
 
+/// A push to a branch whose PR ngt reads (founder report 2026-11-06):
+/// the event, its pushed commit, and its branch without `refs/heads/`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushToRead {
+    pub event_key: String,
+    pub oid: String,
+    pub branch: String,
+}
+
+/// What the host said of a push's PR when ngt read it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PushPr {
+    pub event_key: String,
+    /// The one PR from the pushed branch that holds the commit. `None`:
+    /// no such PR, more than one, or the host does not know the commit.
+    pub pr: Option<PrRead>,
+}
+
+/// A PR as one read found it: its head then, and its size at that head.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrRead {
+    pub number: u64,
+    pub head_oid: String,
+    /// `None`: the host gave no size.
+    pub size: Option<crate::cache::Size>,
+}
+
+/// What one read of the pushes' PRs gave (review of #430). What was read
+/// stays, also when a later batch fails.
+#[derive(Debug, Default)]
+pub struct PushPrs {
+    /// One answer per push that was read.
+    pub reads: Vec<PushPr>,
+    /// Pushes that failed alone, in a query of their own, for a reason
+    /// the same query meets again: a strike each (`FAILED_AGAIN`).
+    pub failed: Vec<String>,
+    /// Pushes not read for no fault of their own: in a query that failed
+    /// with others, or left when the read gave up. Held an hour, with no
+    /// strike (second review of #430).
+    pub held: Vec<String>,
+    /// The last error met. A rate limit or a refused token ended the
+    /// read: the sync stores what was read, then stops. A transient one
+    /// (`Error::is_transient`) ended it too: the sync reads no more
+    /// pushes, and goes on.
+    pub error: Option<crate::Error>,
+}
+
+/// The most pushes one repo's sync reads the PR of: 2 queries of 50,
+/// 1 point each, as `landed::SIZES_PER_SYNC`. Older pushes get theirs
+/// over the next syncs, newest first.
+pub const PUSHES_PER_SYNC: usize = crate::landed::SIZES_PER_SYNC;
+
+/// Pushes read with no PR are read again together, once an hour per
+/// repo, while they are younger than `NO_PR_FOR`: a PR is often opened
+/// after its first push. The host gives no PR for a commit of a
+/// squash-merged or closed PR, so an older push is not asked again,
+/// unless a later read on its branch finds a PR.
+pub const NO_PR_AGAIN: Duration = Duration::from_secs(3600);
+pub const NO_PR_FOR: Duration = Duration::from_secs(24 * 3600);
+
+/// A push whose read failed is read again after 1 hour, then after
+/// 6 hours, then never (review of #430): one bad push must not cost a
+/// query each sync. Only a push that fails alone takes a strike. A PR
+/// first found on its branch reads it again.
+pub const FAILED_AGAIN: [Duration; 2] = [Duration::from_secs(3600), Duration::from_secs(6 * 3600)];
+
+/// A push held for others' failure waits this long, apart from its
+/// strikes: a hold neither adds a strike nor restarts a strike's wait
+/// (second review of #430).
+pub const HELD_FOR: Duration = Duration::from_secs(3600);
+
+/// Refs GitHub's merge queue makes for its own checks. They have no PR
+/// of their own, so their pushes are not read.
+pub const MERGE_QUEUE_REFS: &str = "refs/heads/gh-readonly-queue/";
+
 /// One answer of the activity feed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ActivityPage {
@@ -326,7 +401,7 @@ pub fn interval(presence: crate::session::schedule::Presence) -> Option<Duration
 pub struct WorldSync {
     pub repos: usize,
     pub new_events: usize,
-    /// Landed commits and runs written (NEX-50).
+    /// Landed commits, PR sizes and runs written (NEX-50).
     pub landed: usize,
     /// Repos whose sync failed, with the error; their stored events stay.
     pub failed: Vec<(u64, String)>,
@@ -522,6 +597,20 @@ async fn world<P: crate::provider::Provider>(
             }
         }
     }
+    // The PRs of pushes, once every repo has its new events and landings
+    // (review of #430): a slow read must not hold up the next repo's new
+    // events, and a push a landing maps is not read here. The feeds hear
+    // of each repo whose reads changed a row. A host that is down ends
+    // the pass, not the sync (second review of #430): the next repo's
+    // reads would fail too, after the client's tries.
+    for &repo in &read {
+        let pass = push_prs_of(provider, cache, repo, clock).await?;
+        untold |= pass.changed > 0;
+        tell(&mut untold);
+        if pass.host_down {
+            break;
+        }
+    }
     // Older events, once every repo has its new ones (NEX-162).
     for repo in read {
         let state = cache.event_state(repo).await?;
@@ -600,6 +689,76 @@ async fn landed_of<P: crate::provider::Provider>(
             out.failed.push((repo, e.to_string()));
             Ok(0)
         }
+    }
+}
+
+/// What one repo's push PR reads did.
+struct PushPass {
+    /// Rows that changed what a feed shows.
+    changed: usize,
+    /// A transient failure ended the read: no next repo is read now.
+    host_down: bool,
+}
+
+/// Read the PR of each push to a branch in `HISTORY` that is due
+/// (founder report 2026-11-06), newest first, at most `PUSHES_PER_SYNC`:
+/// the PR list's cache holds only the PRs of my sections. What was read
+/// is stored, also when a batch fails. A push that failed alone takes a
+/// strike; one held for others' failure waits with none (`FAILED_AGAIN`).
+/// A rate limit or a refused token stops the run after that, as the
+/// other reads do.
+async fn push_prs_of<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    repo: u64,
+    clock: crate::session::Clock,
+) -> crate::Result<PushPass> {
+    let started = clock();
+    let from = started - HISTORY.as_millis() as i64;
+    let (node_id, pushes) = cache
+        .pushes_to_read(repo, from, started, PUSHES_PER_SYNC)
+        .await?;
+    if pushes.is_empty() {
+        return Ok(PushPass {
+            changed: 0,
+            host_down: false,
+        });
+    }
+    let got = match provider.push_prs(&node_id, &pushes).await {
+        Ok(got) => got,
+        // A rate limit or a refused token is no fault of the pushes: they
+        // are asked again when the sync can run.
+        Err(e) if e.stops_all() => PushPrs {
+            error: Some(e),
+            ..PushPrs::default()
+        },
+        // Nothing was read: no push failed alone.
+        Err(e) => PushPrs {
+            held: pushes.into_iter().map(|p| p.event_key).collect(),
+            error: Some(e),
+            ..PushPrs::default()
+        },
+    };
+    let host_down = got.error.as_ref().is_some_and(crate::Error::is_transient);
+    let stop = match got.error {
+        Some(e) if e.stops_all() => Some(e),
+        Some(e) => {
+            tracing::warn!(
+                code = e.code().as_str(),
+                "PRs of the pushes of repo {repo}: {}",
+                e.log_text()
+            );
+            None
+        }
+        None => None,
+    };
+    // The read's time is its start: a push after it may not show.
+    let changed = cache
+        .record_push_prs(repo, got.reads, got.failed, got.held, started)
+        .await?;
+    match stop {
+        Some(e) => Err(e),
+        None => Ok(PushPass { changed, host_down }),
     }
 }
 
@@ -1162,6 +1321,10 @@ pub struct FeedRow {
     /// The linked PR's line counts, for this event's head or mapped landing.
     /// These describe the whole PR, not the lines changed by this push.
     pub pr_size: Option<crate::cache::Size>,
+    /// `pr_size` is the PR's size at a later head than this push's: the
+    /// newest size ngt read after the push (founder report 2026-11-06).
+    /// `false`: the size at this event's head, or no size.
+    pub pr_size_later: bool,
 }
 
 /// One look at the feed: when, and the store's insertion cursor then.

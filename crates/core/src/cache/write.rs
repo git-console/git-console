@@ -3193,7 +3193,8 @@ pub(super) fn to_i64(value: u64, what: &str) -> Result<i64> {
 
 /// Store one repo's landed sync in one transaction (NEX-50): the mapped
 /// events, the landed commits, the runs, and where the runs lists stand.
-/// Runs older than the reach go. Returns the commit and run rows written.
+/// Runs older than the reach go. Returns the commit, size and run rows
+/// written.
 pub(super) fn record_landed(
     conn: &mut Connection,
     l: &crate::landed::RepoLanded,
@@ -3278,17 +3279,23 @@ pub(super) fn record_landed(
             .map_err(|e| Error::cache("prepare landed PR sizes", e))?;
         for s in &l.sizes {
             let n = |v: u64, what: &str| to_i64(v, what);
-            size.execute(params![
-                repo,
-                to_i64(s.number, "PR number")?,
-                started_ms,
-                s.size.map(|s| n(s.additions, "additions")).transpose()?,
-                s.size.map(|s| n(s.deletions, "deletions")).transpose()?,
-                s.size
-                    .map(|s| n(s.changed_files, "changed files"))
-                    .transpose()?,
-            ])
-            .map_err(|e| Error::cache(format!("store the size of PR {}", s.number), e))?;
+            // A size stored counts as written: the feeds read again at once
+            // (founder report 2026-11-06). A read without counts shows nothing new.
+            let stored = size
+                .execute(params![
+                    repo,
+                    to_i64(s.number, "PR number")?,
+                    started_ms,
+                    s.size.map(|s| n(s.additions, "additions")).transpose()?,
+                    s.size.map(|s| n(s.deletions, "deletions")).transpose()?,
+                    s.size
+                        .map(|s| n(s.changed_files, "changed files"))
+                        .transpose()?,
+                ])
+                .map_err(|e| Error::cache(format!("store the size of PR {}", s.number), e))?;
+            if s.size.is_some() {
+                added += stored;
+            }
         }
         let mut event = tx
             .prepare_cached(
@@ -3650,6 +3657,179 @@ fn record_chain_below(
     )
     .map_err(|e| Error::cache("reset release places below the chain", e))?;
     Ok(())
+}
+
+/// Store what the events sync read of each push's PR (founder report
+/// 2026-11-06), and the pushes whose read failed, in one transaction. A
+/// read of an event that is gone meanwhile is dropped. Returns the rows
+/// that changed what a feed shows: a read that finds what the last one
+/// found changes nothing, and the feeds need not read again (review of
+/// #430).
+///
+/// The first read of a PR on a branch marks the earlier pushes on that
+/// branch as due when their read found no PR, or failed: the PR was
+/// often opened after them, and it is new evidence (second review of
+/// #430): their strikes and holds go. A push in `failed` failed alone
+/// and takes a strike towards its backoff. One in `held` failed with
+/// others, or was not read: it waits `events::HELD_FOR` from now, apart
+/// from its strikes, which it keeps as they are.
+pub(super) fn record_push_prs(
+    conn: &mut Connection,
+    repo_db_id: u64,
+    reads: &[crate::events::PushPr],
+    failed: &[String],
+    held: &[String],
+    read_at_ms: i64,
+) -> Result<usize> {
+    let repo = to_i64(repo_db_id, "repo ID")?;
+    let n = |v: u64, what: &str| to_i64(v, what);
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin PR reads", e))?;
+    // Before the reads are stored: a PR is new when no read found it yet.
+    {
+        let mut new_pr = tx
+            .prepare_cached(
+                "SELECT e.git_ref, e.occurred_at_ms FROM events e
+                 WHERE e.event_key = ?1 AND NOT EXISTS (
+                   SELECT 1 FROM event_pr_reads r WHERE r.repo_db_id = ?2 AND r.pr_number = ?3)",
+            )
+            .map_err(|e| Error::cache("prepare new PRs", e))?;
+        let mut first = Vec::new();
+        for read in reads {
+            let Some(pr) = &read.pr else { continue };
+            let found = new_pr
+                .query_row(
+                    params![read.event_key, repo, n(pr.number, "PR number")?],
+                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
+                )
+                .optional()
+                .map_err(|e| Error::cache("read new PRs", e))?;
+            first.extend(found);
+        }
+        const EARLIER: &str = "event_key IN (SELECT event_key FROM events
+                                 WHERE repo_db_id = ?1 AND git_ref = ?2
+                                   AND occurred_at_ms < ?3 AND occurred_at_ms >= ?4)";
+        // A push read before is due again, its strikes and hold gone.
+        let mut mark = tx
+            .prepare_cached(&format!(
+                "UPDATE event_pr_reads
+                 SET due = 1, failures = 0, failed_at_ms = NULL, held_until_ms = NULL
+                 WHERE repo_db_id = ?1 AND pr_number IS NULL AND read_at_ms IS NOT NULL
+                   AND {EARLIER}"
+            ))
+            .map_err(|e| Error::cache("prepare due PR reads", e))?;
+        // A push whose only reads failed is read as a new one.
+        let mut revive = tx
+            .prepare_cached(&format!(
+                "DELETE FROM event_pr_reads
+                 WHERE repo_db_id = ?1 AND read_at_ms IS NULL AND {EARLIER}"
+            ))
+            .map_err(|e| Error::cache("prepare failed PR reads due", e))?;
+        let window = read_at_ms - crate::events::HISTORY.as_millis() as i64;
+        for (git_ref, at) in first {
+            mark.execute(params![repo, git_ref, at, window])
+                .map_err(|e| Error::cache("mark PR reads due", e))?;
+            revive
+                .execute(params![repo, git_ref, at, window])
+                .map_err(|e| Error::cache("mark failed PR reads due", e))?;
+        }
+    }
+    let mut changed = 0;
+    {
+        type Shown = (
+            Option<i64>,
+            Option<String>,
+            Option<i64>,
+            Option<i64>,
+            Option<i64>,
+        );
+        let mut before = tx
+            .prepare_cached(
+                "SELECT pr_number, head_oid, additions, deletions, changed_files
+                 FROM event_pr_reads WHERE event_key = ?1",
+            )
+            .map_err(|e| Error::cache("prepare PR reads before", e))?;
+        let mut stmt = tx
+            .prepare_cached(
+                "INSERT INTO event_pr_reads (event_key, repo_db_id, read_at_ms, pr_number,
+                                             head_oid, additions, deletions, changed_files)
+                 SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+                 WHERE EXISTS (SELECT 1 FROM events WHERE event_key = ?1)
+                 ON CONFLICT (event_key) DO UPDATE SET
+                   read_at_ms = excluded.read_at_ms, pr_number = excluded.pr_number,
+                   head_oid = excluded.head_oid, additions = excluded.additions,
+                   deletions = excluded.deletions, changed_files = excluded.changed_files,
+                   due = 0, failures = 0, failed_at_ms = NULL, held_until_ms = NULL",
+            )
+            .map_err(|e| Error::cache("prepare PR reads", e))?;
+        for read in reads {
+            let pr = read.pr.as_ref();
+            let size = pr.and_then(|p| p.size);
+            let shown: Shown = (
+                pr.map(|p| n(p.number, "PR number")).transpose()?,
+                pr.map(|p| p.head_oid.clone()),
+                size.map(|s| n(s.additions, "additions")).transpose()?,
+                size.map(|s| n(s.deletions, "deletions")).transpose()?,
+                size.map(|s| n(s.changed_files, "changed files"))
+                    .transpose()?,
+            );
+            let was: Shown = before
+                .query_row([&read.event_key], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                })
+                .optional()
+                .map_err(|e| Error::cache("read the PR read before", e))?
+                .unwrap_or_default();
+            let stored = stmt
+                .execute(params![
+                    read.event_key,
+                    repo,
+                    read_at_ms,
+                    shown.0,
+                    shown.1,
+                    shown.2,
+                    shown.3,
+                    shown.4,
+                ])
+                .map_err(|e| Error::cache(format!("store the PR read of {}", read.event_key), e))?;
+            if stored > 0 && shown != was {
+                changed += 1;
+            }
+        }
+        let mut fail = tx
+            .prepare_cached(
+                "INSERT INTO event_pr_reads (event_key, repo_db_id, failures, failed_at_ms)
+                 SELECT ?1, ?2, 1, ?3
+                 WHERE EXISTS (SELECT 1 FROM events WHERE event_key = ?1)
+                 ON CONFLICT (event_key) DO UPDATE SET
+                   failures = failures + 1, failed_at_ms = excluded.failed_at_ms, due = 0",
+            )
+            .map_err(|e| Error::cache("prepare failed PR reads", e))?;
+        for key in failed {
+            fail.execute(params![key, repo, read_at_ms])
+                .map_err(|e| Error::cache(format!("store the failed PR read of {key}"), e))?;
+        }
+        // A hold neither adds a strike nor restarts a strike's wait. A
+        // due mark stays: the push is read once the hold ends.
+        let mut hold = tx
+            .prepare_cached(
+                "INSERT INTO event_pr_reads (event_key, repo_db_id, held_until_ms)
+                 SELECT ?1, ?2, ?3
+                 WHERE EXISTS (SELECT 1 FROM events WHERE event_key = ?1)
+                 ON CONFLICT (event_key) DO UPDATE SET
+                   held_until_ms = max(coalesce(held_until_ms, 0), excluded.held_until_ms)",
+            )
+            .map_err(|e| Error::cache("prepare held PR reads", e))?;
+        let until = read_at_ms + crate::events::HELD_FOR.as_millis() as i64;
+        for key in held {
+            hold.execute(params![key, repo, until])
+                .map_err(|e| Error::cache(format!("store the held PR read of {key}"), e))?;
+        }
+    }
+    tx.commit()
+        .map_err(|e| Error::cache("commit PR reads", e))?;
+    Ok(changed)
 }
 
 /// A failed landed sync of one repo; what it stored stays.

@@ -704,6 +704,22 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   KIND, REF, WHO, COMMITS, PR, SIZE) and faint day heads, as landed;
   SIZE says `?` for a size not known, also when the event's PR is not
   known (NEX-280: activity cannot tell "no PR" from "not known");
+  SIZE is the whole PR's size at the event (founder report 2026-11-06):
+  a landing's merged PR, as the landed sync reads it; a push's PR at
+  the push's head, as the PR list or the events sync read it. When ngt
+  read the PR only at a later head, SIZE gives that size muted and the
+  detail says `PR later +12 −3 · 2 files`: the newest size ngt read,
+  not a live one; the preview's Size fact says `later` and is muted
+  too. GitHub's size is a three-dot diff from the base: at
+  one head it stays while the base branch moves on, but it changes when
+  the PR gets another base (a stack's parent is squash-merged and the
+  child moves to main). A size at a push's head is the size under the
+  base the PR had at the read. `?` stays only while the read is not done
+  or failed, or when GitHub gives no PR or no size. A read that failed
+  for GitHub's fault (down, slow, or another push in the same query) is
+  tried again an hour later, also through a long outage, and counts
+  nothing against the push; only a push that fails alone three times
+  is not read again, until a PR on its branch is first found;
   `9999999..aaaaaaa` between commits (git's notation; `›` reads as the
   cursor). Activity's detail is muted and names the day as landed's
   does (`Today 11:51`, the year when it is not this year's; NEX-286).

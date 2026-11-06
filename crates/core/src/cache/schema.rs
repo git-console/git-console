@@ -1588,6 +1588,46 @@ ALTER TABLE landed_commits ADD COLUMN pr_changed_files INTEGER
   CHECK ((pr_changed_files IS NULL) = (pr_additions IS NULL)
          AND (pr_changed_files IS NULL OR pr_changed_files >= 0));
 "#,
+    // Step 57 (founder report 2026-11-06): the PR of a push to a branch,
+    // as the events sync read it by the pushed commit, with the PR's head
+    // and size at that read. One row per event: an open PR's size
+    // changes with each push, and each new push is read again. NULL PR:
+    // the host gave none from the branch, or more than one. `due`: a later
+    // read on the push's branch found a PR, so this no-PR read is asked
+    // again. `failures`: strikes, reads that failed alone since the last
+    // good one; a backoff holds the push (review of #430).
+    // `held_until_ms`: a read that failed for others' fault holds the
+    // push until then, with no strike (second review of #430).
+    r#"
+CREATE TABLE event_pr_reads (
+  event_key     TEXT PRIMARY KEY REFERENCES events ON DELETE CASCADE,
+  repo_db_id    INTEGER NOT NULL REFERENCES repos ON DELETE CASCADE,
+  read_at_ms    INTEGER,
+  pr_number     INTEGER CHECK (pr_number IS NULL OR pr_number > 0),
+  head_oid      TEXT CHECK (head_oid IS NULL OR (length(head_oid) IN (40, 64)
+                                                 AND head_oid NOT GLOB '*[^0-9a-f]*')),
+  additions     INTEGER CHECK (additions IS NULL OR additions >= 0),
+  deletions     INTEGER CHECK (deletions IS NULL OR deletions >= 0),
+  changed_files INTEGER CHECK (changed_files IS NULL OR changed_files >= 0),
+  due           INTEGER NOT NULL DEFAULT 0 CHECK (due IN (0, 1)),
+  failures      INTEGER NOT NULL DEFAULT 0 CHECK (failures >= 0),
+  failed_at_ms  INTEGER,
+  held_until_ms INTEGER,
+  CHECK ((pr_number IS NULL) = (head_oid IS NULL)
+         AND (pr_number IS NULL OR read_at_ms IS NOT NULL)),
+  CHECK ((additions IS NULL) = (deletions IS NULL)
+         AND (additions IS NULL) = (changed_files IS NULL)
+         AND (additions IS NULL OR pr_number IS NOT NULL)),
+  CHECK ((failures = 0) = (failed_at_ms IS NULL)
+         AND (read_at_ms IS NOT NULL OR failures > 0 OR held_until_ms IS NOT NULL)),
+  CHECK (held_until_ms IS NULL OR pr_number IS NULL),
+  CHECK (due = 0 OR (pr_number IS NULL AND read_at_ms IS NOT NULL AND failures = 0))
+) STRICT;
+CREATE INDEX event_pr_reads_by_pr ON event_pr_reads (repo_db_id, pr_number, read_at_ms);
+CREATE TRIGGER event_pr_reads_repo BEFORE INSERT ON event_pr_reads
+  WHEN NEW.repo_db_id IS NOT (SELECT repo_db_id FROM events WHERE event_key = NEW.event_key)
+  BEGIN SELECT RAISE(ABORT, 'a PR read in another repo than its event'); END;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

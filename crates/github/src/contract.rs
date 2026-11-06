@@ -335,6 +335,21 @@ fn cases() -> Vec<Case> {
                 json!({ "id": CLI_REPO, "n0": 999_999 }),
             ),
         },
+        // The PRs of pushed commits (founder report 2026-11-06): a stack,
+        // a merged PR at a later head, none, and an unknown commit.
+        Case {
+            fixtures: &["push_prs_cli.json"],
+            replay: Replay::Graphql(
+                crate::landed::push_prs_query(4),
+                json!({
+                    "id": CLI_REPO,
+                    "o0": "7ab99285057425a0b4bd3838dbea45f5cb2ad0e4",
+                    "o1": "287907632527bf0a138569cb0eaa8f744d6f336d",
+                    "o2": "62fc54050596d4eb9dc37559786268fabec93a54",
+                    "o3": "0000000000000000000000000000000000000001",
+                }),
+            ),
+        },
         // NEX-162: merged PRs with their title and author, cut to 5.
         Case {
             fixtures: &["merged_cli_trunk.json"],

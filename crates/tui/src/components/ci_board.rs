@@ -635,6 +635,7 @@ impl CiBoardView {
                     title: None,
                     lines,
                     size: None,
+                    size_later: false,
                 }
             }
             Row::Queue(i) => {
@@ -655,6 +656,7 @@ impl CiBoardView {
                     title: None,
                     lines,
                     size: None,
+                    size_later: false,
                 }
             }
             Row::Red(_) | Row::Retried(_) => {
@@ -731,6 +733,7 @@ impl CiBoardView {
                     title: Some(title),
                     lines,
                     size: tip.size,
+                    size_later: false,
                 }
             }
             _ => Top::default(),

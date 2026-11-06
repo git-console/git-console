@@ -1417,6 +1417,26 @@ tool copies the matching section into the GitHub release notes.
   size once, after the landings (1 point per 50 PRs). Rows stored before
   get their size over the next syncs, at most 100 PRs per repo each.
   `?` stays only until that read is done, or when GitHub gives no size.
+- Activity shows each PR's size (founder report 2026-11-06). Before, the
+  SIZE column said `?`, and the detail "PR size not known", for most
+  rows: as Landed, it took sizes only from the PR list's cache. A merge
+  now shows its merged PR's size from the landed sync. For each push to
+  a branch, the events sync reads the PR from that branch, with its head
+  and size, after every repo has its new events. A push shows the PR's
+  size at its own head. When ngt read the PR only at a later head, SIZE
+  shows that size muted and the detail says `PR later +12 −3`. Landed
+  and Activity also show sizes as soon as a repo's sync stores them.
+  Before, a sync that stored only sizes told the views at its end, after
+  every repo. GitHub cost per repo: 1 point per 50 new pushes to a
+  branch (at most 100 each sync). Pushes read with no PR are read again
+  together once an hour while they are younger than a day (1 point per
+  50), and once more when a PR on their branch is first found. A push
+  whose read fails alone is tried again after 1 hour, then after
+  6 hours, then not again, until a PR on its branch is first found. A
+  push held up by GitHub (down, slow, or another push's failure) is
+  tried again after an hour, with no count against it; a GitHub outage
+  ends the sync's push reads at once. A repo with none of these costs
+  nothing.
 - Below 100 columns the file tree in place of the diff takes the keys
   (NEX-298). `j` and `k` scrolled a diff you could not see.
 - Replacing a version diff stops its obsolete syntax-colour work between

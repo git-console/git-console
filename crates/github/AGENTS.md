@@ -306,3 +306,22 @@ actionable.
   is no PR fails the whole query with `NOT_FOUND` (HTTP 200, `data` has
   `null` there): read such a batch in halves. Keep a size only for a
   merged PR: an open PR's size still changes.
+
+- The PR of a pushed commit (founder report 2026-11-06, cli/cli):
+  `object(oid:) { ... on Commit { associatedPullRequests } }` gives
+  every PR that holds the commit. In a stack, a commit is in each PR
+  above it (5 on cli/cli), so pick the PR whose `headRefName` is the
+  pushed branch and that is not cross-repository. A commit of a merged
+  PR gives the PR at its final head. A force-pushed-away commit gives
+  no PR; an unknown OID gives `null`. 50 aliases cost 1 point and take
+  about 1.7 s.
+- A batch read that halves on each failure must tell a failure of the
+  batch's contents from a failure of the host. The client already sends
+  a network or HTTP 5xx failure 3 times (`client::retryable`): halving
+  after it costs about 2 queries per push, each sent 3 times. Halve only
+  on other errors, and cap the failed queries (`landed::push_prs`,
+  review of #430). Cap GitHub's own timeouts lower (3): each takes
+  about 10 s. Blame a row only when it failed in a query of its own;
+  the rows of a failed group, or left when the read gave up, are held
+  with no strike (`PushPrs::held`, second review of #430). The cache
+  keeps the hold apart from the strikes (`held_until_ms`).

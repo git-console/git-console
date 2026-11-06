@@ -25,8 +25,9 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes steps 56 to 45, as a cache from an older release holds them.
-/// Step 56 (founder report 2026-11-05): no landed PR sizes. Step 55
+/// Undoes steps 57 to 45, as a cache from an older release holds them.
+/// Step 57 (founder report 2026-11-06): no PR reads of pushes. Step 56
+/// (founder report 2026-11-05): no landed PR sizes. Step 55
 /// (NEX-258): no commit patches. Step 54 (NEX-261): no issue
 /// links. Step 53 (NEX-261): no changes since
 /// my review. Step 52 (NEX-263): no life line. Step 51 (NEX-261): no review request
@@ -37,7 +38,8 @@ impl Drop for Dir {
 /// commit files with counts always (0 for none), and compared files
 /// without `not_utf8`. Step 45 (NEX-237): `author_is_bot` flags and
 /// `bot` in stored reviews and comments.
-const UNDO_56: &str = "
+const UNDO_57: &str = "
+DROP TABLE event_pr_reads;
 ALTER TABLE landed_commits DROP COLUMN pr_changed_files;
 ALTER TABLE landed_commits DROP COLUMN pr_deletions;
 ALTER TABLE landed_commits DROP COLUMN pr_additions;
@@ -3001,7 +3003,7 @@ async fn unreached_events_are_mapped_again_after_the_upgrade() {
         .to_owned();
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_56).unwrap();
+    conn.execute_batch(UNDO_57).unwrap();
     conn.execute_batch(&format!(
         "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
            VALUES (7, 'R_7', 'o/r', 0, 1);
@@ -3057,7 +3059,8 @@ async fn landed_rows_from_before_the_step_are_sized_again() {
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
     conn.execute_batch(&format!(
-        "ALTER TABLE landed_commits DROP COLUMN pr_changed_files;
+        "DROP TABLE event_pr_reads;
+         ALTER TABLE landed_commits DROP COLUMN pr_changed_files;
          ALTER TABLE landed_commits DROP COLUMN pr_deletions;
          ALTER TABLE landed_commits DROP COLUMN pr_additions;
          ALTER TABLE landed_commits DROP COLUMN pr_size_at_ms;
@@ -3079,6 +3082,65 @@ async fn landed_rows_from_before_the_step_are_sized_again() {
     drop(conn);
     let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     assert_eq!(cache.landed_work(7, 0).await.unwrap().no_size, [42]);
+}
+
+/// Founder report 2026-11-06: a push stored before step 57 has no PR
+/// read. After the upgrade the next events sync asks for it. The schema
+/// refuses a read in another repo than its event.
+#[tokio::test]
+async fn pushes_from_before_the_step_are_read_after_the_upgrade() {
+    let dir = Dir::new("push-pr-upgrade");
+    let path = Cache::open(&dir.0, &owner(1, "repo"))
+        .unwrap()
+        .path()
+        .to_owned();
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(&format!(
+        "DROP TABLE event_pr_reads;
+         INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
+           VALUES (7, 'R_7', 'o/r', 0, 1), (8, 'R_8', 'o/s', 0, 1);
+         INSERT INTO events (event_key, repo_db_id, kind, git_ref, after_oid, occurred_at,
+                             occurred_at_ms, fetched_at_ms, seq)
+           VALUES ('activity:1', 7, 'push', 'refs/heads/feature', '{a}', 't', 1, 1, 1);
+         PRAGMA user_version = 56;",
+        a = "a".repeat(40),
+    ))
+    .unwrap();
+    drop(conn);
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let (node, pushes) = cache.pushes_to_read(7, 0, 2, 10).await.unwrap();
+    assert_eq!(node, "R_7");
+    assert_eq!(
+        pushes,
+        [crate::events::PushToRead {
+            event_key: "activity:1".into(),
+            oid: "a".repeat(40),
+            branch: "feature".into(),
+        }]
+    );
+    drop(cache);
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    let insert = |repo: i64| {
+        conn.execute(
+            "INSERT INTO event_pr_reads (event_key, repo_db_id, read_at_ms) VALUES ('activity:1', ?1, 2)",
+            [repo],
+        )
+    };
+    assert!(insert(8).is_err(), "a read in another repo");
+    let head = |oid: &str| {
+        conn.execute(
+            "INSERT INTO event_pr_reads (event_key, repo_db_id, read_at_ms, pr_number, head_oid)
+             VALUES ('activity:1', 7, 2, 5, ?1)",
+            [oid],
+        )
+    };
+    assert!(
+        head(&"A".repeat(40)).is_err(),
+        "a head that is not lower hex"
+    );
+    assert!(insert(7).is_ok());
 }
 
 /// NEX-59: a failed sync of a section changes its members and PR rows in
@@ -3134,7 +3196,7 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
     wait_until_closed(&path);
     // Undo steps 46 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_56).unwrap();
+    conn.execute_batch(UNDO_57).unwrap();
     conn.execute_batch(
         "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -3384,7 +3446,7 @@ async fn step_45_keeps_who_wrote_each_row() {
     };
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_56).unwrap();
+    conn.execute_batch(UNDO_57).unwrap();
     let flags: Vec<(i64, bool)> = conn
         .prepare("SELECT number, author_is_bot FROM pull_requests ORDER BY number")
         .unwrap()
@@ -9247,6 +9309,582 @@ mod flow_rows {
         assert_eq!(paged, want);
     }
 
+    /// The keys of repo 1's pushes whose PR is to be read at `now`.
+    async fn due(cache: &Cache, now: i64, limit: usize) -> Vec<String> {
+        let (_, pushes) = cache
+            .pushes_to_read(1, T - 86_400_000, now, limit)
+            .await
+            .unwrap();
+        pushes.into_iter().map(|p| p.event_key).collect()
+    }
+
+    /// Founder report 2026-11-06 ("Activity rows still show `?`"): the
+    /// events sync reads the PR of each push to a branch, newest first,
+    /// at most `limit`; a landing, a tag and a push read with a PR are
+    /// not asked. A push read with no PR is asked again after an hour
+    /// while it is younger than a day. A read links the push and gives
+    /// the PR's size at its head. An older push of the PR shows the newest
+    /// size read after it, as later. A new push shows none until it is
+    /// read. A landing shows its merged PR's size from the landed sync.
+    #[tokio::test]
+    async fn a_pushs_pr_read_gives_its_size_at_its_head_or_later() {
+        use crate::events::{PrRead, PushPr};
+        use crate::landed::PrSize;
+        let main = "refs/heads/main";
+        let feature = "refs/heads/feature";
+        let (_dir, cache) = setup(
+            "push-pr-reads",
+            vec![
+                ev(1, "pr_merge", main, 'd'),
+                ev(2, "push", feature, 'e'),
+                ev(3, "push", feature, 'b'),
+                ev(4, "force_push", "refs/heads/solo", 'f'),
+                ev(5, "push", main, '9'),
+                ev(6, "push", "refs/tags/v1", '8'),
+                ev(8, "push", "refs/heads/stored", '5'),
+            ],
+        )
+        .await;
+        // #43, stored at head `7` with its size after ngt stored the
+        // pushes (at T), holds `5`: its push shows that size as later.
+        let mut d = detail(vec![], vec![]);
+        d.pr = with_shape(
+            with_ci(pr(1, 43, "Stored title", 10), Some(CiState::Success), None),
+            Some(Some(SIZE)),
+            None,
+        );
+        d.pr.details.as_mut().unwrap().head_sha = Some(oid('7'));
+        d.commits = Some(PrCommits {
+            messages: vec![CommitMessage {
+                oid: oid('5'),
+                message: "Stored".into(),
+            }],
+            total: 1,
+        });
+        cache.record_pr_detail(T + 1, d).await.unwrap();
+        cache
+            .record_landed(
+                landed(
+                    vec![
+                        commit(1, 'd', 0, PrLink::Pr(42), None),
+                        commit(5, '9', 0, PrLink::None, None),
+                    ],
+                    &[1, 5],
+                    vec![],
+                ),
+                T,
+                T,
+            )
+            .await
+            .unwrap();
+        let keys =
+            |ids: &[u64]| -> Vec<String> { ids.iter().map(|i| format!("activity:{i}")).collect() };
+        assert_eq!(
+            due(&cache, T, 10).await,
+            keys(&[2, 3, 4, 8]),
+            "newest first"
+        );
+        assert_eq!(due(&cache, T, 2).await, keys(&[2, 3]), "the cap");
+        let size = |additions| crate::cache::Size {
+            additions,
+            deletions: 3,
+            changed_files: 2,
+        };
+        let read = |id: u64, head: char, additions| PushPr {
+            event_key: format!("activity:{id}"),
+            pr: Some(PrRead {
+                number: 60,
+                head_oid: oid(head),
+                size: Some(size(additions)),
+            }),
+        };
+        // Read 30 s after ngt stored the pushes, at T.
+        let at = T + 30_000;
+        let reads = vec![
+            read(2, 'e', 12),
+            read(3, 'e', 12),
+            PushPr {
+                event_key: "activity:4".into(),
+                pr: None,
+            },
+        ];
+        assert_eq!(
+            cache
+                .record_push_prs(1, reads, vec![], vec![], at)
+                .await
+                .unwrap(),
+            2,
+            "a read with no PR shows nothing new"
+        );
+        assert_eq!(due(&cache, at, 10).await, keys(&[8]), "read once");
+        assert_eq!(
+            due(&cache, at + 3_600_001, 10).await,
+            keys(&[8, 4]),
+            "no PR: asked again after an hour, after the pushes never read"
+        );
+        assert_eq!(
+            due(&cache, T + 86_400_000, 10).await,
+            keys(&[8]),
+            "no PR: not past a day"
+        );
+
+        let rows = || async {
+            let filter = crate::events::Filter::default();
+            let window = read::Window {
+                since_ms: Some(T - 86_400_000),
+                after: None,
+                mark_after: None,
+                now_ms: 0,
+            };
+            let feed = cache
+                .event_feed(filter.clone(), window, vec![1])
+                .await
+                .unwrap();
+            let page = cache
+                .event_page(filter, None, None, vec![1], 50)
+                .await
+                .unwrap();
+            let of = |rows: &[crate::events::FeedRow]| {
+                let mut out: Vec<_> = rows
+                    .iter()
+                    .map(|r| (r.event.key.clone(), r.pr, r.pr_size, r.pr_size_later))
+                    .collect();
+                out.sort_by(|a, b| a.0.cmp(&b.0));
+                out
+            };
+            assert_eq!(of(&feed.rows), of(&page.rows), "the agent page agrees");
+            of(&feed.rows)
+        };
+        let row = |rows: &[(String, Option<u64>, Option<crate::cache::Size>, bool)], id: u64| {
+            let key = format!("activity:{id}");
+            let r = rows.iter().find(|r| r.0 == key).unwrap();
+            (r.1, r.2, r.3)
+        };
+        let now = rows().await;
+        assert_eq!(
+            row(&now, 2),
+            (Some(60), Some(size(12)), false),
+            "at its head"
+        );
+        assert_eq!(row(&now, 3), (Some(60), Some(size(12)), true), "later");
+        assert_eq!(row(&now, 4), (None, None, false), "no PR");
+        assert_eq!(row(&now, 1), (Some(42), None, false), "not read yet");
+        assert_eq!(
+            row(&now, 8),
+            (Some(43), Some(SIZE), true),
+            "the PR list's size, read after the push"
+        );
+
+        // A merged PR's size from the landed sync; a new push on the PR.
+        let mut sized = landed(vec![], &[], vec![]);
+        sized.sizes = vec![PrSize {
+            number: 42,
+            size: Some(size(120)),
+        }];
+        cache.record_landed(sized, T, T).await.unwrap();
+        cache
+            .record_repo_events(
+                RepoEvents {
+                    repo_db_id: 1,
+                    events: vec![EventRecord {
+                        occurred_at_ms: T,
+                        ..ev(7, "push", feature, '6')
+                    }],
+                    etag: None,
+                    complete_since_ms: None,
+                    not_modified: false,
+                    older_cursor: None,
+                },
+                at + 1,
+                at + 1,
+            )
+            .await
+            .unwrap();
+        let moved = rows().await;
+        assert_eq!(row(&moved, 1), (Some(42), Some(size(120)), false), "merged");
+        assert_eq!(row(&moved, 7), (None, None, false), "not read yet");
+        assert_eq!(due(&cache, at + 2, 10).await, keys(&[7, 8]));
+        cache
+            .record_push_prs(1, vec![read(7, '6', 20)], vec![], vec![], at + 2)
+            .await
+            .unwrap();
+        let read_again = rows().await;
+        assert_eq!(row(&read_again, 7), (Some(60), Some(size(20)), false));
+        assert_eq!(
+            row(&read_again, 2),
+            (Some(60), Some(size(12)), false),
+            "its own head's size stays"
+        );
+        assert_eq!(
+            row(&read_again, 3),
+            (Some(60), Some(size(20)), true),
+            "the newest"
+        );
+    }
+
+    fn no_pr(id: u64) -> crate::events::PushPr {
+        crate::events::PushPr {
+            event_key: format!("activity:{id}"),
+            pr: None,
+        }
+    }
+
+    fn pr_read(id: u64, number: u64, head: char) -> crate::events::PushPr {
+        crate::events::PushPr {
+            event_key: format!("activity:{id}"),
+            pr: Some(crate::events::PrRead {
+                number,
+                head_oid: oid(head),
+                size: Some(SIZE),
+            }),
+        }
+    }
+
+    fn keys(ids: &[u64]) -> Vec<String> {
+        ids.iter().map(|i| format!("activity:{i}")).collect()
+    }
+
+    const HOUR: i64 = 3_600_000;
+
+    /// Review of #430: pushes read with no PR are read again together,
+    /// once an hour per repo, not each an hour after its own read. A read
+    /// that finds what the last one found changes no row. A merge queue's
+    /// ref has no PR of its own and is never read.
+    #[tokio::test]
+    async fn no_pr_pushes_are_read_again_together_once_an_hour() {
+        let (_dir, cache) = setup(
+            "push-pr-hourly",
+            vec![
+                ev(1, "push", "refs/heads/a", '1'),
+                ev(2, "push", "refs/heads/b", '2'),
+                ev(3, "push", "refs/heads/gh-readonly-queue/main/pr-5-abc", '3'),
+            ],
+        )
+        .await;
+        assert_eq!(due(&cache, T, 10).await, keys(&[1, 2]), "not the queue");
+        let half = HOUR / 2;
+        assert_eq!(
+            cache
+                .record_push_prs(1, vec![no_pr(1)], vec![], vec![], T)
+                .await
+                .unwrap(),
+            0,
+            "no PR shows nothing new"
+        );
+        cache
+            .record_push_prs(1, vec![no_pr(2)], vec![], vec![], T + half)
+            .await
+            .unwrap();
+        assert!(due(&cache, T + HOUR - 1, 10).await.is_empty());
+        assert_eq!(
+            due(&cache, T + HOUR, 10).await,
+            keys(&[1, 2]),
+            "both, when the oldest is due"
+        );
+        assert_eq!(
+            cache
+                .record_push_prs(1, vec![no_pr(1), no_pr(2)], vec![], vec![], T + HOUR)
+                .await
+                .unwrap(),
+            0,
+            "the same answer again changes nothing"
+        );
+        assert!(due(&cache, T + 2 * HOUR - 1, 10).await.is_empty());
+        assert_eq!(due(&cache, T + 2 * HOUR, 10).await, keys(&[1, 2]));
+    }
+
+    /// Review of #430: a push whose read failed is read again after an
+    /// hour, then after 6 hours, then never. Other pushes are not held.
+    #[tokio::test]
+    async fn a_failed_push_read_backs_off_then_stops() {
+        let (_dir, cache) = setup(
+            "push-pr-backoff",
+            vec![
+                ev(1, "push", "refs/heads/a", '1'),
+                ev(2, "push", "refs/heads/b", '2'),
+            ],
+        )
+        .await;
+        let fail = |at: i64| {
+            let cache = cache.clone();
+            async move {
+                cache
+                    .record_push_prs(1, vec![], keys(&[1]), vec![], at)
+                    .await
+                    .unwrap()
+            }
+        };
+        assert_eq!(
+            cache
+                .record_push_prs(1, vec![pr_read(2, 9, '2')], keys(&[1]), vec![], T)
+                .await
+                .unwrap(),
+            1
+        );
+        assert!(due(&cache, T + HOUR - 1, 10).await.is_empty());
+        assert_eq!(due(&cache, T + HOUR, 10).await, keys(&[1]));
+        assert_eq!(fail(T + HOUR).await, 0, "a failure shows nothing new");
+        assert!(due(&cache, T + 7 * HOUR - 1, 10).await.is_empty());
+        assert_eq!(due(&cache, T + 7 * HOUR, 10).await, keys(&[1]));
+        fail(T + 7 * HOUR).await;
+        assert!(
+            due(&cache, T + 20 * 24 * HOUR, 10).await.is_empty(),
+            "never after the third"
+        );
+    }
+
+    /// Second review of #430: a push held for others' failure takes no
+    /// strike. An outage over three syncs (T, T+1h, T+7h) leaves the
+    /// push due an hour after each, never stopped. A read after it
+    /// clears the hold.
+    #[tokio::test]
+    async fn an_outage_holds_pushes_with_no_strike() {
+        let (_dir, cache) = setup("push-pr-held", vec![ev(1, "push", "refs/heads/a", '1')]).await;
+        for at in [T, T + HOUR, T + 7 * HOUR] {
+            assert_eq!(
+                cache
+                    .record_push_prs(1, vec![], vec![], keys(&[1]), at)
+                    .await
+                    .unwrap(),
+                0,
+                "a hold shows nothing new"
+            );
+            assert!(due(&cache, at + HOUR - 1, 10).await.is_empty());
+            assert_eq!(due(&cache, at + HOUR, 10).await, keys(&[1]), "held an hour");
+        }
+        cache
+            .record_push_prs(1, vec![pr_read(1, 9, '1')], vec![], vec![], T + 8 * HOUR)
+            .await
+            .unwrap();
+        assert!(due(&cache, T + 20 * HOUR, 10).await.is_empty(), "read");
+    }
+
+    /// Second review of #430: a hold and the strikes wait apart. Push 1,
+    /// held, then failing alone, has 1 strike: due again an hour later,
+    /// not 6. Push 2 has 2 strikes whose 6 hours are over: a hold makes
+    /// it due an hour later, not 6 hours later, and its third failure
+    /// stops it.
+    #[tokio::test]
+    async fn a_hold_keeps_a_pushs_strikes_as_they_are() {
+        let (_dir, cache) = setup(
+            "push-pr-held-strikes",
+            vec![
+                ev(1, "push", "refs/heads/a", '1'),
+                ev(2, "push", "refs/heads/b", '2'),
+            ],
+        )
+        .await;
+        let record = |failed: &[u64], held: &[u64], at: i64| {
+            let (cache, failed, held) = (cache.clone(), keys(failed), keys(held));
+            async move {
+                cache
+                    .record_push_prs(1, vec![], failed, held, at)
+                    .await
+                    .unwrap()
+            }
+        };
+        let has = |due: Vec<String>, id: u64| due.contains(&format!("activity:{id}"));
+        record(&[2], &[], T - 13 * HOUR).await;
+        record(&[2], &[], T - 12 * HOUR).await;
+        record(&[], &[1, 2], T).await;
+        assert!(due(&cache, T + HOUR - 1, 10).await.is_empty());
+        let after_hold = due(&cache, T + HOUR, 10).await;
+        assert!(has(after_hold.clone(), 1), "{after_hold:?}");
+        assert!(has(after_hold.clone(), 2), "an hour, not 6: {after_hold:?}");
+
+        record(&[1, 2], &[], T + HOUR).await;
+        assert!(!has(due(&cache, T + 2 * HOUR - 1, 10).await, 1));
+        assert!(has(due(&cache, T + 2 * HOUR, 10).await, 1), "1 strike");
+        assert!(
+            !has(due(&cache, T + 30 * 24 * HOUR, 10).await, 2),
+            "the third strike stops 2"
+        );
+    }
+
+    /// Second review of #430: a PR first found on a branch is new
+    /// evidence. The earlier pushes on that branch whose reads failed are
+    /// read again, also at "never" or held: one read before with no PR,
+    /// one never read. Another branch's are not.
+    #[tokio::test]
+    async fn a_pr_found_on_a_branch_revives_its_failed_pushes() {
+        let (_dir, cache) = setup(
+            "push-pr-revive",
+            vec![
+                ev(1, "push", "refs/heads/f", '1'),
+                ev(2, "push", "refs/heads/f", '2'),
+                ev(3, "push", "refs/heads/f", '3'),
+                ev(4, "push", "refs/heads/g", '4'),
+            ],
+        )
+        .await;
+        cache
+            .record_push_prs(1, vec![no_pr(2)], vec![], vec![], T)
+            .await
+            .unwrap();
+        for at in [T, T + HOUR, T + 7 * HOUR] {
+            cache
+                .record_push_prs(1, vec![], keys(&[2, 3, 4]), vec![], at)
+                .await
+                .unwrap();
+        }
+        let later = T + 2 * 24 * HOUR;
+        assert_eq!(due(&cache, later, 10).await, keys(&[1]), "2, 3, 4: never");
+        // 2 is also held: the PR found lifts the hold too.
+        cache
+            .record_push_prs(1, vec![], vec![], keys(&[2]), later - 1)
+            .await
+            .unwrap();
+        cache
+            .record_push_prs(1, vec![pr_read(1, 9, '1')], vec![], vec![], later)
+            .await
+            .unwrap();
+        assert_eq!(
+            due(&cache, later, 10).await,
+            keys(&[3, 2]),
+            "never read first, then read; 4 is on another branch"
+        );
+    }
+
+    /// Review of #430: the first read that finds a PR on a branch marks
+    /// the earlier pushes on that branch read with no PR as due, also
+    /// past a day: the PR was opened after them. Another branch's pushes
+    /// are not marked, and a later read of the same PR marks none again.
+    #[tokio::test]
+    async fn a_pr_found_on_a_branch_marks_its_earlier_no_pr_pushes_due() {
+        let (_dir, cache) = setup(
+            "push-pr-branch",
+            vec![
+                ev(1, "push", "refs/heads/f", '1'),
+                ev(2, "push", "refs/heads/f", '2'),
+                ev(3, "push", "refs/heads/f", '3'),
+                ev(4, "push", "refs/heads/g", '4'),
+            ],
+        )
+        .await;
+        cache
+            .record_push_prs(1, vec![no_pr(3), no_pr(4)], vec![], vec![], T)
+            .await
+            .unwrap();
+        let later = T + 2 * 24 * HOUR;
+        assert_eq!(due(&cache, later, 10).await, keys(&[1, 2]));
+        cache
+            .record_push_prs(1, vec![pr_read(2, 9, '2')], vec![], vec![], later)
+            .await
+            .unwrap();
+        assert_eq!(due(&cache, later, 10).await, keys(&[1, 3]), "3, not 4");
+        cache
+            .record_push_prs(1, vec![no_pr(3), pr_read(1, 9, '1')], vec![], vec![], later)
+            .await
+            .unwrap();
+        assert!(
+            due(&cache, later, 10).await.is_empty(),
+            "read again once; #9 is no longer new"
+        );
+    }
+
+    /// Review of #430: "later" is on ngt's clock. GitHub's event times
+    /// are on GitHub's: here one is 10 minutes ahead of ngt, and one
+    /// 30 minutes behind. A read after ngt stored the push is later; a
+    /// read before it is not, whatever GitHub's time says.
+    #[tokio::test]
+    async fn a_later_size_is_later_on_ngts_clock() {
+        let (_dir, cache) = setup(
+            "push-pr-clock",
+            vec![
+                EventRecord {
+                    occurred_at_ms: T + 10 * 60_000,
+                    ..ev(1, "push", "refs/heads/f", 'e')
+                },
+                EventRecord {
+                    occurred_at_ms: T - 30 * 60_000,
+                    ..ev(2, "push", "refs/heads/stored", '5')
+                },
+            ],
+        )
+        .await;
+        // #43 at head `7`, read by the PR list before ngt stored the
+        // pushes (at T), holds `5`.
+        let mut d = detail(vec![], vec![]);
+        d.pr = with_shape(
+            with_ci(pr(1, 43, "Stored title", 10), Some(CiState::Success), None),
+            Some(Some(SIZE)),
+            None,
+        );
+        d.pr.details.as_mut().unwrap().head_sha = Some(oid('7'));
+        d.commits = Some(PrCommits {
+            messages: vec![CommitMessage {
+                oid: oid('5'),
+                message: "Stored".into(),
+            }],
+            total: 1,
+        });
+        cache.record_pr_detail(T - 60_000, d).await.unwrap();
+        // Push 1's PR, read 1 minute after ngt stored it, at a later head.
+        cache
+            .record_push_prs(1, vec![pr_read(1, 60, '9')], vec![], vec![], T + 60_000)
+            .await
+            .unwrap();
+        let page = cache
+            .event_page(crate::events::Filter::default(), None, None, vec![1], 50)
+            .await
+            .unwrap();
+        let row = |id: u64| {
+            let r = page
+                .rows
+                .iter()
+                .find(|r| r.event.key == format!("activity:{id}"))
+                .unwrap();
+            (r.pr, r.pr_size, r.pr_size_later)
+        };
+        assert_eq!(row(1), (Some(60), Some(SIZE), true), "read after it");
+        assert_eq!(row(2), (Some(43), None, false), "read before it");
+    }
+
+    /// Review of #430: removing an old event removes its PR read too.
+    #[tokio::test]
+    async fn pruned_events_take_their_pr_reads() {
+        let (dir, cache) = setup(
+            "push-pr-prune",
+            vec![
+                ev(1, "push", "refs/heads/a", '1'),
+                EventRecord {
+                    occurred_at_ms: T + 60 * 24 * HOUR,
+                    ..ev(2, "push", "refs/heads/b", '2')
+                },
+            ],
+        )
+        .await;
+        cache
+            .record_push_prs(1, vec![pr_read(1, 9, '1'), no_pr(2)], vec![], vec![], T)
+            .await
+            .unwrap();
+        let stored = |path: &std::path::Path| -> Vec<String> {
+            wait_until_closed(path);
+            let conn = Connection::open(path).unwrap();
+            let mut stmt = conn
+                .prepare("SELECT event_key FROM event_pr_reads ORDER BY event_key")
+                .unwrap();
+            stmt.query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<rusqlite::Result<_>>()
+                .unwrap()
+        };
+        let path = cache.path().to_owned();
+        let quiet = RepoEvents {
+            repo_db_id: 1,
+            events: vec![],
+            etag: None,
+            complete_since_ms: None,
+            not_modified: true,
+            older_cursor: None,
+        };
+        let later = T + 91 * 24 * HOUR;
+        cache.record_repo_events(quiet, later, later).await.unwrap();
+        drop(cache);
+        assert_eq!(stored(&path), keys(&[2]), "event 1 is past the retention");
+        drop(dir);
+    }
+
     #[tokio::test]
     async fn activity_pr_sizes_belong_to_the_event_head_or_its_landing() {
         let main = "refs/heads/main";
@@ -9301,9 +9939,15 @@ mod flow_rows {
             .event_feed(filter.clone(), window, vec![1])
             .await
             .unwrap();
-        let expected = [Some(SIZE), Some(SIZE), None, None];
+        // `c` is in #5 and #43: the push links to neither.
+        let expected = [
+            (Some(SIZE), false),
+            (Some(SIZE), false),
+            (None, false),
+            (None, false),
+        ];
         for (row, size) in feed.rows.iter().zip(expected) {
-            assert_eq!(row.pr_size, size, "{}", row.event.key);
+            assert_eq!((row.pr_size, row.pr_size_later), size, "{}", row.event.key);
         }
         let page = cache
             .event_page(filter, None, None, vec![1], 50)
@@ -9316,6 +9960,7 @@ mod flow_rows {
                 .find(|f| f.event.key == row.event.key)
                 .unwrap();
             assert_eq!(row.pr_size, same.pr_size);
+            assert_eq!(row.pr_size_later, same.pr_size_later);
         }
         // A new PR head must not lend its size to an old push.
         let mut moved = with_ci(pr(1, 43, "Stored title", 11), Some(CiState::Success), None);
@@ -10130,7 +10775,7 @@ mod xray {
         drop(cache);
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_56).unwrap();
+        conn.execute_batch(UNDO_57).unwrap();
         conn.execute_batch(
             "UPDATE commit_files SET additions = 0, deletions = 0 WHERE path <> 'lib.rs';
              UPDATE commit_files SET status = 'renamed' WHERE path = 'moved.rs';
@@ -10295,7 +10940,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_56).unwrap();
+        conn.execute_batch(UNDO_57).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -10516,7 +11161,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_56).unwrap();
+        conn.execute_batch(UNDO_57).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;

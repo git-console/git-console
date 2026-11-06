@@ -8764,6 +8764,7 @@ mod activity_view {
             pr: None,
             commits: None,
             pr_size: None,
+            pr_size_later: false,
             // Stored after my last look: the newest ones, and event 3,
             // which GitHub timed earlier but ngt stored late.
             new: id >= 7 || id == 3,
@@ -8881,6 +8882,90 @@ mod activity_view {
         }
         h.press(KeyCode::Char('j'));
         assert!(h.screen(80, 24).contains("PR size not known"));
+    }
+
+    /// Founder report 2026-11-06: SIZE gives the PR's size at the row's
+    /// head in its tones: a merged PR's, and an open PR's read at this
+    /// push. An open PR read only at a later head gives that size muted,
+    /// and the detail says `PR later`. A PR with no size read says `?` and
+    /// "PR size not known"; a row with no PR known says `?` too.
+    #[test]
+    fn activity_sizes_say_how_they_relate_to_the_push() {
+        let t = Theme::new(IconSet::Unicode, true);
+        let size = |additions, deletions, changed_files| ngt_core::cache::Size {
+            additions,
+            deletions,
+            changed_files,
+        };
+        let mut f = feed();
+        f.rows[2].pr_size = Some(size(12, 3, 2));
+        f.rows[3].pr_size = Some(size(40, 9, 5));
+        f.rows[3].pr_size_later = true;
+        f.rows[4].pr = Some(77);
+        let mut h = in_theme(t, || opened(IconSet::Unicode));
+        h.app.update(&Update::Activity(Box::new(f)));
+        // Below 120 columns: no preview beside the rows (#424).
+        let buf = h.drawn(110, 50).buffer().clone();
+        let lines: Vec<String> = (0..buf.area.height)
+            .map(|y| {
+                (0..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol().to_owned())
+                    .collect()
+            })
+            .collect();
+        // The row of `pr`, the fg of `text` in it, and the row's end.
+        let cell = |pr: &str, text: &str| {
+            let y = lines
+                .iter()
+                .position(|l| l.contains(pr))
+                .unwrap_or_else(|| panic!("no {pr} in {lines:#?}"));
+            let line = &lines[y];
+            let byte = line
+                .rfind(text)
+                .unwrap_or_else(|| panic!("no {text} in {line}"));
+            let x = line[..byte].chars().count() as u16;
+            let s = buf[(x, y as u16)].style();
+            ((s.fg, s.add_modifier), line.trim_end().to_owned())
+        };
+        // A tone as a cell shows it: its colour, or none, and its modifiers
+        // (the terminal look's muted is dim, with no colour).
+        let tone = |s: ratatui::style::Style| {
+            (
+                Some(s.fg.unwrap_or(ratatui::style::Color::Reset)),
+                s.add_modifier,
+            )
+        };
+        let added = tone(t.added);
+        let muted = tone(t.muted);
+        assert_eq!(cell("#14437", "+120").0, added, "merged");
+        assert_eq!(cell("#14437", "−30").0, tone(t.removed), "merged");
+        assert_eq!(cell("#4812", "+12").0, added, "open, read at this push");
+        assert_eq!(cell("#4790", "+40").0, muted, "open, read at a later head");
+        assert_eq!(cell("#4790", "−9").0, muted, "open, read at a later head");
+        assert!(cell("#77", "?").1.ends_with('?'), "a PR with no size");
+        let detail = |h: &mut Harness| h.screen(110, 50);
+        h.press(KeyCode::Char('j'));
+        assert!(detail(&mut h).contains("· PR +120 −30 · 4 files"));
+        h.press(KeyCode::Char('j'));
+        assert!(detail(&mut h).contains("· PR +12 −3 · 2 files"));
+        h.press(KeyCode::Char('j'));
+        let later = detail(&mut h);
+        assert!(later.contains("· PR later +40 −9 · 5 files"), "{later}");
+        // The preview beside the rows says it too, muted (#424).
+        let pane = h.screen(200, 50);
+        assert!(pane.contains("later +40 −9 · 5 files"), "{pane}");
+        let buf = h.drawn(200, 50).buffer().clone();
+        let at = (0..buf.area.height).find_map(|y| {
+            let line: String = (0..buf.area.width)
+                .map(|x| buf[(x, y)].symbol().to_owned())
+                .collect();
+            let byte = line.find("later +40")?;
+            Some((line[..byte].chars().count() as u16 + 6, y))
+        });
+        let (x, y) = at.expect("the preview's size");
+        assert_eq!(tone(buf[(x, y)].style()), muted, "the preview's +40");
+        h.press(KeyCode::Char('j'));
+        assert!(detail(&mut h).contains("PR size not known"));
     }
 
     /// Older reads keep good data and selection, also across a failed read.

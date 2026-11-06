@@ -2038,6 +2038,7 @@ mod tests {
             pr: None,
             commits: None,
             pr_size: None,
+            pr_size_later: false,
         }
     }
 

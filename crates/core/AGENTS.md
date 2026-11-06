@@ -457,3 +457,35 @@ actionable.
   needs a read for every row the view lists, not only for rows another
   view stored. `landed_commits.pr_size_at_ms` marks a read: a read
   without counts is "not known", and is not read again.
+
+- Activity sizes (founder report 2026-11-06): the fix for Landed did not
+  reach Activity, which also took sizes only from `pull_requests`. A
+  push often has no PR in the cache, so the PR comes from a read by the
+  pushed commit and branch (`event_pr_reads`), not by number. Store an
+  open PR's size with the head it was read at: a size is true only for
+  that head. Show it at another push only as later (`pr_size_later`).
+- A write that changes what a feed shows must count as written, or the
+  feeds hear of it only at the end of the whole world sync. #423 stored
+  landed sizes without counting them: Landed showed them only when the
+  sync of every repo ended, or after Back. The reverse also holds: count
+  a write only when it changes what a feed shows. An upsert that stores
+  the same answer again is not a change, or each 15 s poll repaints the
+  feeds (review of #430).
+- A read that runs on every poll needs a schedule per repo, not per
+  row: "each row an hour after its own read" spreads the reads over the
+  hour, one query each. Read the due rows of a repo together when the
+  oldest is due. A failed read needs a backoff, or it costs a query each
+  sync (review of #430). Count strikes only for a row's own failure:
+  an outage, a cap or a gone repo struck every row and stopped them for
+  good after three syncs. Hold those rows for an hour with no strike,
+  stop the pass on a transient error (`Error::is_transient`), and let
+  new evidence (a PR found on the branch) lift a row's strikes (second
+  review of #430). Keep a hold in its own column
+  (`event_pr_reads.held_until_ms`): folding it into the strike count
+  (`max(failures, 1)`) made a held row that then failed alone count 2
+  strikes, and restarted a 6 h wait.
+- Compare times on one clock. `read_at_ms` and `size_at_ms` are ngt's;
+  `occurred_at_ms` is GitHub's. To ask "read after the event", compare
+  with `events.fetched_at_ms` (review of #430).
+- `event_pr_reads.head_oid` refuses an oid that is not lower-case hex.
+  Test oids such as `o('w')` fail there: use hex digits.

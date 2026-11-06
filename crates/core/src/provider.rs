@@ -493,6 +493,17 @@ pub trait Provider {
         numbers: &[u64],
     ) -> impl Future<Output = Result<Vec<crate::landed::PrSize>>> + Send;
 
+    /// The PR of each push, in a repo by its node ID: the one PR from
+    /// the pushed branch that holds the pushed commit, with its head and
+    /// size now (founder report 2026-11-06). One answer per push that was
+    /// read. A failure keeps what was read, and names the pushes that
+    /// failed (review of #430). `Err`: nothing was read.
+    fn push_prs(
+        &self,
+        repo_node_id: &str,
+        pushes: &[crate::events::PushToRead],
+    ) -> impl Future<Output = Result<crate::events::PushPrs>> + Send;
+
     /// One page (from 1) of a repo's Actions runs of `event` created from
     /// `from_day` (`YYYY-MM-DD`, UTC) on; `push` runs of `branch` only.
     /// `etag` for the first page only.
@@ -887,6 +898,14 @@ impl<P: Provider> Provider for Guarded<P> {
         numbers: &[u64],
     ) -> impl Future<Output = Result<Vec<crate::landed::PrSize>>> + Send {
         self.inner.merged_pr_sizes(repo_node_id, numbers)
+    }
+
+    fn push_prs(
+        &self,
+        repo_node_id: &str,
+        pushes: &[crate::events::PushToRead],
+    ) -> impl Future<Output = Result<crate::events::PushPrs>> + Send {
+        self.inner.push_prs(repo_node_id, pushes)
     }
 
     fn workflow_runs(

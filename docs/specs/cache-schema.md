@@ -493,6 +493,21 @@ ALTER TABLE landed_commits ADD COLUMN pr_size_at_ms INTEGER      -- rule 56: whe
 ALTER TABLE landed_commits ADD COLUMN pr_additions INTEGER ...;  -- rule 56: the merged PR's size;
 ALTER TABLE landed_commits ADD COLUMN pr_deletions INTEGER ...;  --   all three or none, none
 ALTER TABLE landed_commits ADD COLUMN pr_changed_files INTEGER ...; -- before the read
+CREATE TABLE event_pr_reads (            -- rule 57: the PR of a push, as the events sync read it
+  event_key TEXT PRIMARY KEY REFERENCES events ON DELETE CASCADE,
+  repo_db_id INTEGER NOT NULL REFERENCES repos ON DELETE CASCADE,
+  read_at_ms INTEGER,                                -- the last read that ended well; NULL: none yet
+  pr_number INTEGER,                                 -- NULL: no PR from the branch, or two
+  head_oid TEXT,                                     -- the PR's head at the read (lower-case hex)
+  additions INTEGER, deletions INTEGER, changed_files INTEGER, -- its size at that head;
+                                                     --   all three or none
+  due INTEGER NOT NULL DEFAULT 0,                    -- 1: no PR or failed, but a later read on its branch found one
+  failures INTEGER NOT NULL DEFAULT 0,               -- strikes: reads that failed alone since the last good one
+  failed_at_ms INTEGER,                              -- the last strike
+  held_until_ms INTEGER,                             -- a hold for others' failure ends then; no strike
+  CHECK (...)) STRICT;
+CREATE INDEX event_pr_reads_by_pr ON event_pr_reads (repo_db_id, pr_number, read_at_ms);
+CREATE TRIGGER event_pr_reads_repo ...;              -- rule 57: the read's repo is its event's
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -1533,6 +1548,87 @@ only when the stored field of its own direction is 0.
       patches from the cache or else the host (user lane), and builds its
       rows as the PR's diff does. A merge commit is not read: its step
       says why.
+57. The PR of a push (schema step 57; founder report 2026-11-06:
+    "Activity rows still show `?`"; review of #430).
+    - Before this step, an activity row took its PR and size only from
+      the PR list's cache. That cache holds the PRs of my sections, so
+      most pushes had no size.
+    - The events sync reads the PR of each push to a branch
+      (`Provider::push_prs`): by the pushed commit, the one PR from the
+      pushed branch in this repo that holds it, with the PR's head and
+      size at that read. These reads run after every repo of the sync has
+      its new events and landings, before older events: a slow read does
+      not hold up the next repo's new events. The feeds are told after
+      each repo whose reads changed a row. A push to the default branch,
+      a tag, a landing and a push to a merge queue's ref
+      (`refs/heads/gh-readonly-queue/`) are not read: the landed sync
+      gives a landing's PR, and the merge queue's refs have no PR of
+      their own. At most `events::PUSHES_PER_SYNC` (100) pushes per repo
+      and sync, from the last 30 days: those never read first, newest
+      first; then those read again, oldest read first. That is 2 queries
+      of 50, 1 point each.
+    - A push read with its PR is not read again: an open PR's size
+      changes with each push, and each new push is a new event.
+    - Pushes read with no PR are read again together, once an hour per
+      repo, while they are younger than a day: a PR is often opened after
+      its first push. When the oldest such read is an hour old, all of
+      them are read together (1 point per 50). A repo with such pushes
+      costs at most that once an hour.
+    - The first read that finds a PR on a branch marks the earlier
+      pushes on that branch, in the last 30 days, as due (`due`) when
+      their read found no PR or failed, also after the third failure:
+      the new PR is new evidence. Their strikes and holds go (a push
+      never read well loses its row, and is read as new). They are read again at
+      the next sync, also when they are older than a day. ngt does not
+      guess their size.
+    - A failed read stores no PR. Strikes and holds (second review of
+      #430):
+      - A strike is a push's own failure: it failed alone, in a query of
+        its own, for a reason the same query meets again (a GraphQL
+        error, a timeout, a bad answer, an OID that is no commit). It
+        adds 1 to `failures`: the push is read again an hour after the
+        first strike, 6 hours after the second, and never after the
+        third.
+      - A hold is no fault of the push: its query failed with other
+        pushes in it, or the read gave up before it. It sets
+        `held_until_ms` to an hour from now (`events::HELD_FOR`), or
+        keeps a later one, and leaves `failures` and `failed_at_ms` as
+        they are: it never adds a strike or restarts a strike's wait. A
+        push is due only when both have passed: its strikes' wait and its
+        hold. An outage over many syncs leaves every push due again an
+        hour later. A held push that then fails alone has 1 strike. A
+        good read clears the strikes and the hold.
+      - One bad push does not hold the others: a batch that fails is
+        read in halves, down to one push, at most 8 failed queries per
+        read, and at most 3 that GitHub stopped as too slow (about 10 s
+        each). The read gives up then, and holds the rest.
+      - A network failure or an HTTP 5xx, which the client already sent
+        3 times, is the host's, not the batch's: it is not halved. It
+        holds the rest of the repo's pushes and ends the push reads of
+        the sync; the sync goes on with older events, and fails no
+        repo. Other repos' pushes stay due for the next sync. GitHub's
+        own timeout (`TIMED_OUT`, a 502 or 504 after 10 s) is not one:
+        it is halved.
+      - A repo the host no longer shows holds its pushes. A rate limit or
+        a refused token holds nothing and stops the sync. What was read
+        stays on every failure.
+    - A read counts as written, and tells the feeds, only when it changes
+      the PR, the head or the size of the push. The same answer again
+      tells no one.
+    - A row's size, in this order: a landing's merged PR size (rule 56);
+      the PR list's cache at the event's head; a read of the PR at the
+      event's head, by any push of the PR. Else a push that is no landing
+      takes the newest size read after ngt stored the push, by this table
+      or the PR list, and says it is later (`FeedRow::pr_size_later`).
+      "After" compares ngt's own times: GitHub's event time is on another
+      clock. Else not known.
+    - GitHub's size is a three-dot diff from the base. At one head it
+      stays while the base branch moves on, but it changes when the PR
+      gets another base (a stack's parent is squash-merged and the child
+      moves to main). A read at a push's head gives the size under the
+      base the PR had then.
+    - A row's PR: a landing's PR; else the PR this table read for the
+      push; else the one cached PR whose head or commits hold the commit.
 56. A landed PR's size (schema step 56; founder report 2026-11-05: "on
     Landed I only see `?`").
     - Before this step, a landed row took its size only from the PR
@@ -1726,5 +1822,10 @@ only when the stored field of its own direction is 0.
 - An outdated fetch changes no membership; a failure keeps data and age.
 - A landed PR's size stays with its PR, goes with a new PR link, and is
   read once; a failed size read keeps the landings (rule 56).
+- A push's PR read is stored at the PR's head then; a push shows it
+  only at its own head, else as a later size; a failed read stores no
+  PR and backs off, with a strike only for a push that failed alone; a
+  PR first found on a branch revives its failed pushes; an unchanged read tells no feed; removing an event
+  removes its read (rule 57).
 - Opening a 2,000-PR cache and listing 50 rows: median 2.75 ms (measured
   2026-09-24, M3 Pro); the test asserts under 10 ms.

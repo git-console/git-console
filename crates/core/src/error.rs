@@ -252,6 +252,19 @@ impl Error {
         }
     }
 
+    /// A network failure or a server error (HTTP 5xx): the host may
+    /// answer the same request later, and the client sends it again
+    /// (ADR 0008). Once it gave up, the next request likely fails too.
+    /// GitHub stopping a slow query (`TIMED_OUT`) is not one: the same
+    /// query would stop again.
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Self::Network { .. } => true,
+            Self::Host { message, .. } => message.starts_with("HTTP 5"),
+            _ => false,
+        }
+    }
+
     /// The error for the log file (ADR 0008, NEX-52): our own text and the
     /// HTTP status, never the host's message, which can hold private repo
     /// data. The screen and JSON errors keep the full text.

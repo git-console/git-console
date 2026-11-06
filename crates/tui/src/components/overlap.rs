@@ -326,6 +326,7 @@ impl OverlapView {
             title: None,
             lines,
             size: None,
+            size_later: false,
         }
     }
 

@@ -13,6 +13,7 @@
 //! `tip...tag`: the reverse order (`tag...tip`) lists the files of every
 //! change since the tag (835 KB on cli/cli against 10 KB).
 
+use ngt_core::events::{PrRead, PushPr, PushPrs, PushToRead};
 use ngt_core::landed::{
     CommitPr, HistoryPage, MainCommit, MainHistory, MergedPr, MergedPrs, PrFacts, PrLink, PrSize,
     RunsPage, Tag, TagList, TagSource, WorkflowRun, reverted_oid,
@@ -725,6 +726,197 @@ pub async fn merged_pr_sizes(
         }
     }
     Ok(out)
+}
+
+/// Pushed commits per PR query: 1 point and about 1.7 s for 50
+/// (cli/cli, 2026-11-06).
+pub const PUSHES_PER_QUERY: usize = 50;
+
+/// PRs read per pushed commit. A commit in a stack is in every PR above
+/// it (5 on cli/cli, 2026-11-06).
+const PRS_PER_COMMIT: usize = 10;
+
+/// The query for the PRs of `pushes` pushed commits: commit `i` is `c{i}`.
+pub(crate) fn push_prs_query(pushes: usize) -> String {
+    let mut vars = vec!["$id: ID!".to_owned()];
+    let mut fields = String::new();
+    for i in 0..pushes {
+        vars.push(format!("$o{i}: GitObjectID!"));
+        fields.push_str(&format!(
+            "c{i}: object(oid: $o{i}) {{ ... on Commit {{ associatedPullRequests(first: {PRS_PER_COMMIT}) {{ nodes {{ number headRefName headRefOid isCrossRepository additions deletions changedFiles }} }} }} }}\n"
+        ));
+    }
+    format!(
+        "query ({}) {{ node(id: $id) {{ ... on Repository {{\n{fields}}} }} }}",
+        vars.join(", ")
+    )
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PushAssociated {
+    associated_pull_requests: Option<Nodes<PushPrNode>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PushPrNode {
+    number: u64,
+    head_ref_name: String,
+    head_ref_oid: String,
+    is_cross_repository: bool,
+    additions: Option<u64>,
+    deletions: Option<u64>,
+    changed_files: Option<u64>,
+}
+
+/// Failed queries one read of push PRs spends before it gives up
+/// (review of #430). One bad push in a batch of 50 costs at most 7 while
+/// the halves cut it out.
+const MISSES_PER_READ: usize = 8;
+
+/// Queries GitHub stopped as too slow (`TIMED_OUT`) that one read of
+/// push PRs spends before it gives up (second review of #430): each
+/// takes about 10 s.
+const TIMEOUTS_PER_READ: usize = 3;
+
+/// The PR of each push (founder report 2026-11-06): of the PRs that hold
+/// the pushed commit, the one from the pushed branch in this repo, with
+/// its head and size now. A commit in a stack is in every PR above it:
+/// the branch picks one. No such PR, or two, give none; so does a commit
+/// the host does not find.
+///
+/// What was read stays, whatever fails after it (review of #430). A batch
+/// that fails is read in halves, down to one push, as `merged_pr_sizes`
+/// does. Only a push that fails alone in its own query, for a reason
+/// the same query meets again, is named in `failed` (second review of
+/// #430). A rate limit or a refused token ends the read. So do a
+/// transient failure (`Error::is_transient`) that the client already
+/// tried again, a repo the host no longer shows, `MISSES_PER_READ`
+/// failures and `TIMEOUTS_PER_READ` timeouts: the pushes not read then
+/// are `held`, at no fault of their own.
+pub async fn push_prs(
+    client: &Client,
+    repo_node_id: &str,
+    pushes: &[PushToRead],
+) -> Result<PushPrs> {
+    let mut out = PushPrs::default();
+    let (pushes, bad_oids): (Vec<&PushToRead>, Vec<&PushToRead>) =
+        pushes.iter().partition(|p| is_oid(&p.oid));
+    out.failed
+        .extend(bad_oids.iter().map(|p| p.event_key.clone()));
+    let (mut misses, mut timeouts) = (0, 0);
+    let mut todo: Vec<&[&PushToRead]> = pushes.chunks(PUSHES_PER_QUERY).rev().collect();
+    while let Some(batch) = todo.pop() {
+        let e = match push_prs_batch(client, repo_node_id, batch).await {
+            Ok(Some(reads)) => {
+                out.reads.extend(reads);
+                continue;
+            }
+            // No batch can be read then.
+            Ok(None) => {
+                let left = todo.iter().flat_map(|b| b.iter());
+                out.held
+                    .extend(batch.iter().chain(left).map(|p| p.event_key.clone()));
+                out.error = Some(gone());
+                break;
+            }
+            Err(e) if e.stops_all() => {
+                out.error = Some(e);
+                break;
+            }
+            Err(e) => e,
+        };
+        misses += 1;
+        timeouts += usize::from(crate::client::timed_out(&e));
+        let transient = e.is_transient();
+        // A push alone in its query failed for its own reason.
+        let alone = batch.len() == 1 && !transient;
+        if alone {
+            out.failed.push(batch[0].event_key.clone());
+        }
+        if transient || misses >= MISSES_PER_READ || timeouts >= TIMEOUTS_PER_READ {
+            let this = batch.iter().filter(|_| !alone);
+            let left = todo.iter().flat_map(|b| b.iter());
+            out.held
+                .extend(this.chain(left).map(|p| p.event_key.clone()));
+            out.error = Some(e);
+            break;
+        }
+        if !alone {
+            let (a, b) = batch.split_at(batch.len() / 2);
+            todo.extend([b, a]);
+        }
+        out.error = Some(e);
+    }
+    Ok(out)
+}
+
+/// One query of push PRs. `None`: the host does not show the repo.
+async fn push_prs_batch(
+    client: &Client,
+    repo_node_id: &str,
+    batch: &[&PushToRead],
+) -> Result<Option<Vec<PushPr>>> {
+    let mut values = serde_json::Map::new();
+    values.insert("id".into(), repo_node_id.into());
+    for (i, p) in batch.iter().enumerate() {
+        values.insert(format!("o{i}"), p.oid.as_str().into());
+    }
+    let answer = client
+        .graphql::<NodeData<serde_json::Map<String, serde_json::Value>>>(
+            &push_prs_query(batch.len()),
+            serde_json::Value::Object(values),
+        )
+        .await?;
+    let Some(repo) = answer.data.node else {
+        return Ok(None);
+    };
+    let mut out = Vec::with_capacity(batch.len());
+    for (i, push) in batch.iter().enumerate() {
+        let nodes = match repo.get(&format!("c{i}")) {
+            Some(serde_json::Value::Null) | None => Vec::new(),
+            Some(v) => {
+                let a: PushAssociated =
+                    serde_json::from_value(v.clone()).map_err(|_| bad(client, "push PRs"))?;
+                a.associated_pull_requests
+                    .ok_or_else(|| bad(client, "push PRs"))?
+                    .nodes
+                    .into_iter()
+                    .flatten()
+                    .filter(|p| !p.is_cross_repository && p.head_ref_name == push.branch)
+                    .collect()
+            }
+        };
+        let pr = match <[PushPrNode; 1]>::try_from(nodes) {
+            Ok([p]) => {
+                if !is_oid(&p.head_ref_oid) {
+                    return Err(bad(client, "push PRs"));
+                }
+                let size = match (p.additions, p.deletions, p.changed_files) {
+                    (Some(additions), Some(deletions), Some(changed_files)) => {
+                        Some(ngt_core::cache::Size {
+                            additions,
+                            deletions,
+                            changed_files,
+                        })
+                    }
+                    _ => None,
+                };
+                Some(PrRead {
+                    number: p.number,
+                    head_oid: p.head_ref_oid.to_ascii_lowercase(),
+                    size,
+                })
+            }
+            Err(_) => None,
+        };
+        out.push(PushPr {
+            event_key: push.event_key.clone(),
+            pr,
+        });
+    }
+    Ok(Some(out))
 }
 
 #[derive(Debug, Deserialize)]
