@@ -34,7 +34,7 @@ use crate::format::{age, ago, duration};
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
 use crate::theme::Theme;
 
-const ENTRIES: [Entry; 15] = [
+const ENTRIES: [Entry; 17] = [
     Entry {
         keys: &[
             Key::char('j'),
@@ -160,6 +160,9 @@ const ENTRIES: [Entry; 15] = [
     // NEX-289: the landing's PR's diff and checks, as in the list.
     crate::keys::DIFF,
     crate::keys::CHECKS,
+    // The preview, as the list's (founder, 2026-11-05).
+    crate::keys::PREVIEW,
+    crate::keys::SCROLL_PREVIEW,
 ];
 
 const KEYS: &[Entry] = &ENTRIES;
@@ -333,6 +336,8 @@ const NEXT_RED: usize = 11;
 const TAB: usize = 12;
 const DIFF: usize = 13;
 const CHECKS: usize = 14;
+const PREVIEW: usize = 15;
+const SCROLL_PREVIEW: usize = 16;
 
 /// From this width on, rows show the commit's short ID (NEX-262).
 const OID_FROM: usize = 160;
@@ -411,6 +416,10 @@ pub struct LandedView {
     red_tint: Option<std::cell::Cell<Option<i64>>>,
     /// The time of the last frame: `ci:` filters on the CI shown then.
     now_ms: std::cell::Cell<i64>,
+    /// The chosen landing's preview beside the rows, from 120x30
+    /// (founder, 2026-11-05); `p` hides it for the account.
+    preview: super::preview::Preview,
+    pane: super::preview::Shared,
 }
 
 /// A landed commit's CI as a word (also in the path view, NEX-285). One
@@ -530,7 +539,14 @@ impl LandedView {
             burst: false,
             red_tint: None,
             now_ms: std::cell::Cell::new(0),
+            preview: super::preview::Preview::default(),
+            pane: super::preview::Shared::default(),
         }
+    }
+
+    /// The preview is on screen: switched on, with room for it.
+    fn preview_on(&self) -> bool {
+        self.pane.on()
     }
 
     fn facet_data(&self) -> ngt_core::filter::Facets {
@@ -1100,6 +1116,236 @@ impl LandedView {
         )
     }
 
+    /// What the preview reads for `row`: its PR by number, or, with no
+    /// PR number, its commit's runs (founder, 2026-11-05).
+    fn preview_key(row: &LandedRow) -> Option<super::preview::Key> {
+        use super::preview::Key;
+        match row.pr {
+            PrLink::Pr(number) => Some(Key::Number(ngt_core::session::PrNumber {
+                repo: row.repo.clone(),
+                number,
+            })),
+            PrLink::None | PrLink::Unknown => (!row.oid.is_empty()).then(|| Key::Commit {
+                repo: row.repo.clone(),
+                oid: row.oid.clone(),
+            }),
+        }
+    }
+
+    /// The preview's top block (founder, 2026-11-05): the landing, from
+    /// the row, at `cols`. The facts of the footer, labelled.
+    fn preview_top(&self, row: &LandedRow, ctx: &Ctx<'_>, cols: usize) -> super::preview::Top {
+        use super::preview::{fact, padded};
+        let t = ctx.theme;
+        let short = |s: &str| s.chars().take(7).collect::<String>();
+        let title = row
+            .pr_facts
+            .as_ref()
+            .filter(|_| row.position == 0)
+            .map_or(row.headline.as_str(), |facts| facts.title.as_str());
+        let mut head = vec![match row.pr {
+            PrLink::Pr(n) => format!("{}#{n}", clean(&row.repo)),
+            PrLink::None | PrLink::Unknown => {
+                format!("{} {}", clean(&row.repo), short(&row.oid))
+            }
+        }];
+        let who = row
+            .pr_facts
+            .as_ref()
+            .map_or(row.author_login.as_deref(), |facts| {
+                facts.author_login.as_deref()
+            });
+        if let Some(who) = who {
+            head.push(clean(who));
+        }
+        if let Some(actor) = self.merged_by(row, who) {
+            head.push(format!("merged by {}", clean(actor)));
+        }
+        head.push(super::feed::when(row.landed_at_ms, ctx.now_ms, &self.tz));
+        let mut ref_line = vec![Span::styled(head.join(" · "), t.muted)];
+        if row.kind == "force_push" {
+            ref_line.push(Span::styled(" · ", t.muted));
+            ref_line.push(Span::styled("force push", t.notable));
+        }
+        let mut lines = padded(&Line::from(ref_line), cols);
+        lines.push(Line::raw(""));
+        // The CI on the landing in its tone, its time against the
+        // window's median, the wait to start, a retry.
+        let (ci, ci_style) = ci_label(row.ci_at(ctx.now_ms), t);
+        let mut landed = vec![Span::styled(ci, ci_style)];
+        if let Some(took) = row.timing.took_ms {
+            let mut text = format!(" · CI {}", duration(took));
+            if let Some(median) = self.median_ms() {
+                text.push_str(&format!(" (median {})", duration(median)));
+            }
+            landed.push(Span::styled(text, t.muted));
+        }
+        if let Some(waited) = row.timing.queued_ms.filter(|w| *w >= 60_000) {
+            landed.push(Span::styled(
+                format!(" · waited {}", duration(waited)),
+                t.muted,
+            ));
+        }
+        lines.extend(fact("Landed", landed, cols, t));
+        if !row.passed_on_retry.is_empty() {
+            let names: Vec<String> = row.passed_on_retry.iter().map(|n| clean(n)).collect();
+            lines.extend(fact(
+                "",
+                vec![Span::styled(
+                    format!("passed on retry ({})", names.join(", ")),
+                    t.notable,
+                )],
+                cols,
+                t,
+            ));
+        }
+        let (release, style) = release_label(&row.release, cols, t);
+        lines.extend(fact("Release", vec![Span::styled(release, style)], cols, t));
+        for words in [
+            revert_words("Reverts", &row.reverts),
+            self.reverted_words(row, "Reverted by"),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            lines.extend(padded(&Line::styled(words, t.notable), cols));
+        }
+        let unexplained = self.unexplained(row);
+        if !unexplained.is_empty() {
+            lines.extend(fact(
+                "Failed",
+                vec![Span::styled(unexplained.join(", "), t.alert)],
+                cols,
+                t,
+            ));
+        }
+        for (i, w) in row.red.iter().take(RED_SHOWN).enumerate() {
+            lines.extend(fact(
+                if i == 0 { "Red" } else { "" },
+                vec![
+                    Span::styled(clean(&w.name), t.alert),
+                    Span::raw(self.red_words(w)),
+                ],
+                cols,
+                t,
+            ));
+        }
+        if row.red.len() > RED_SHOWN {
+            lines.extend(fact(
+                "",
+                vec![Span::styled(
+                    format!("and {} more red workflows", row.red.len() - RED_SHOWN),
+                    t.muted,
+                )],
+                cols,
+                t,
+            ));
+        }
+        super::preview::Top {
+            title: Some(title.to_owned()),
+            lines,
+            size: row.size,
+        }
+    }
+
+    /// Who merged `row`, when not its author `who`. The events name a
+    /// bot `renovate[bot]`, the PR `renovate`.
+    fn merged_by<'a>(&self, row: &'a LandedRow, who: Option<&str>) -> Option<&'a str> {
+        let same = |a: &str| who.is_some_and(|w| a.trim_end_matches("[bot]") == w);
+        (row.kind == "pr_merge")
+            .then_some(row.actor_login.as_deref())
+            .flatten()
+            .filter(|a| !same(a))
+    }
+
+    /// How long CI took on the window's landings, at the median (NEX-262).
+    fn median_ms(&self) -> Option<i64> {
+        self.feed
+            .as_ref()
+            .and_then(|f| f.facts.as_ref()?.took.median_ms)
+    }
+
+    /// `what` and the commit that reverts `row`, with when, if it is
+    /// among the rows read.
+    fn reverted_words(&self, row: &LandedRow, what: &str) -> Option<String> {
+        let mut words = revert_words(what, &row.reverted_by)?;
+        let at = match &row.reverted_by {
+            RevertLink::Commit { oid, .. } => self.feed.as_ref().and_then(|f| {
+                f.rows
+                    .iter()
+                    .find(|r| r.repo == row.repo && r.oid == *oid)
+                    .map(|r| r.landed_at_ms)
+            }),
+            _ => None,
+        };
+        if let Some(at) = at.filter(|at| *at >= row.landed_at_ms)
+            && let Some(z) = local(at, &self.tz)
+        {
+            words.push_str(&format!(
+                " at {}, {} later",
+                z.strftime("%H:%M"),
+                duration(at - row.landed_at_ms)
+            ));
+        }
+        Some(words)
+    }
+
+    /// Failed workflows that no red streak explains. CI names can be
+    /// known without streak history, for example after a force push
+    /// removes a commit from the stored main chain.
+    fn unexplained(&self, row: &LandedRow) -> Vec<String> {
+        row.failed
+            .iter()
+            .filter(|name| !row.red.iter().any(|w| w.name == **name))
+            .map(|name| clean(name))
+            .collect()
+    }
+
+    /// Where a red workflow turned red and what changed since it was
+    /// green (NEX-68), after its name.
+    fn red_words(&self, w: &ngt_core::landed::RedWorkflow) -> String {
+        let short = |s: &str| s.chars().take(7).collect::<String>();
+        let mut text = match (&w.last_green, &w.red_since) {
+            (None, _) => match w.runs_from_ms.and_then(|ms| local(ms, &self.tz)) {
+                Some(z) => {
+                    format!(" has no green run stored since {}", z.strftime("%-d %b"))
+                }
+                None => " has no green run stored".into(),
+            },
+            (Some(_), None) => " first failed here".into(),
+            (Some(_), Some(first)) => format!(" red since {}", short(first)),
+        };
+        if let Some(green) = &w.last_green {
+            let n = w.changes_total;
+            let names: Vec<String> = w
+                .changes
+                .iter()
+                .map(|c| match c.pr {
+                    PrLink::Pr(n) => format!("#{n}"),
+                    _ => short(&c.oid),
+                })
+                .collect();
+            let more = n.saturating_sub(w.changes.len() as u64);
+            text.push_str(&format!(
+                " · {n} {} since green at {}: {}{}",
+                if n == 1 { "change" } else { "changes" },
+                short(green),
+                names.join(", "),
+                if more > 0 {
+                    format!(" and {more} more")
+                } else {
+                    String::new()
+                }
+            ));
+        }
+        match (&w.green_again, w.still_red) {
+            (Some(g), _) => text.push_str(&format!(" · green again at {}", short(g))),
+            (None, true) => text.push_str(" · still red at the newest run"),
+            (None, false) => {}
+        }
+        text
+    }
+
     /// Selected commit details. A red commit also explains where each
     /// workflow turned red and the changes since it was green (NEX-68).
     fn footer(&self, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
@@ -1127,11 +1373,7 @@ impl LandedView {
             details.push(format!("by {}", clean(who)));
         }
         // Who merged it, when not the author.
-        // The events name a bot `renovate[bot]`, the PR `renovate`.
-        let same = |a: &str| who.is_some_and(|w| a.trim_end_matches("[bot]") == w);
-        if row.kind == "pr_merge"
-            && let Some(actor) = row.actor_login.as_deref().filter(|a| !same(a))
-        {
+        if let Some(actor) = self.merged_by(row, who) {
             details.push(format!("merged by {}", clean(actor)));
         }
         let (release, _) = release_label(&row.release, 80, t);
@@ -1167,11 +1409,7 @@ impl LandedView {
         if let Some(took) = row.timing.took_ms {
             let mut text = format!("CI took {}", duration(took));
             // Against the window's usual time (NEX-262).
-            let median = self
-                .feed
-                .as_ref()
-                .and_then(|f| f.facts.as_ref()?.took.median_ms);
-            if let Some(median) = median {
+            if let Some(median) = self.median_ms() {
                 text.push_str(&format!(" (median {})", duration(median)));
             }
             if let Some(waited) = row.timing.queued_ms.filter(|w| *w >= 60_000) {
@@ -1196,26 +1434,8 @@ impl LandedView {
             second.push(Span::styled(" · ", t.muted));
             second.push(Span::styled(words, t.notable));
         }
-        if let Some(mut words) = revert_words("reverted by", &row.reverted_by) {
-            // When the revert landed, if it is among the rows read.
-            let at = match &row.reverted_by {
-                RevertLink::Commit { oid, .. } => self.feed.as_ref().and_then(|f| {
-                    f.rows
-                        .iter()
-                        .find(|r| r.repo == row.repo && r.oid == *oid)
-                        .map(|r| r.landed_at_ms)
-                }),
-                _ => None,
-            };
-            if let Some(at) = at.filter(|at| *at >= row.landed_at_ms)
-                && let Some(z) = local(at, &self.tz)
-            {
-                words.push_str(&format!(
-                    " at {}, {} later",
-                    z.strftime("%H:%M"),
-                    duration(at - row.landed_at_ms)
-                ));
-            }
+        // When the revert landed, if it is among the rows read.
+        if let Some(words) = self.reverted_words(row, "reverted by") {
             second.push(Span::styled(" · ", t.muted));
             second.push(Span::styled(words, t.notable));
         }
@@ -1231,14 +1451,7 @@ impl LandedView {
             .trim_end()
         ));
         let mut out = vec![Line::from(first), Line::from(second)];
-        // CI names can be known without streak history, for example after
-        // a force push removes a commit from the stored main chain.
-        let unexplained: Vec<_> = row
-            .failed
-            .iter()
-            .filter(|name| !row.red.iter().any(|w| w.name == **name))
-            .map(|name| clean(name))
-            .collect();
+        let unexplained = self.unexplained(row);
         if !unexplained.is_empty() {
             out.push(Line::styled(
                 format!(" Failed CI: {}", unexplained.join(", ")),
@@ -1250,47 +1463,10 @@ impl LandedView {
             .iter()
             .take(RED_SHOWN)
             .map(|w| {
-                let mut spans = vec![Span::styled(format!(" {}", clean(&w.name)), t.alert)];
-                let mut text = match (&w.last_green, &w.red_since) {
-                    (None, _) => match w.runs_from_ms.and_then(|ms| local(ms, &self.tz)) {
-                        Some(z) => {
-                            format!(" has no green run stored since {}", z.strftime("%-d %b"))
-                        }
-                        None => " has no green run stored".into(),
-                    },
-                    (Some(_), None) => " first failed here".into(),
-                    (Some(_), Some(first)) => format!(" red since {}", short(first)),
-                };
-                if let Some(green) = &w.last_green {
-                    let n = w.changes_total;
-                    let names: Vec<String> = w
-                        .changes
-                        .iter()
-                        .map(|c| match c.pr {
-                            PrLink::Pr(n) => format!("#{n}"),
-                            _ => short(&c.oid),
-                        })
-                        .collect();
-                    let more = n.saturating_sub(w.changes.len() as u64);
-                    text.push_str(&format!(
-                        " · {n} {} since green at {}: {}{}",
-                        if n == 1 { "change" } else { "changes" },
-                        short(green),
-                        names.join(", "),
-                        if more > 0 {
-                            format!(" and {more} more")
-                        } else {
-                            String::new()
-                        }
-                    ));
-                }
-                match (&w.green_again, w.still_red) {
-                    (Some(g), _) => text.push_str(&format!(" · green again at {}", short(g))),
-                    (None, true) => text.push_str(" · still red at the newest run"),
-                    (None, false) => {}
-                }
-                spans.push(Span::raw(text));
-                Line::from(spans)
+                Line::from(vec![
+                    Span::styled(format!(" {}", clean(&w.name)), t.alert),
+                    Span::raw(self.red_words(w)),
+                ])
             })
             .collect();
         out.extend(red);
@@ -1759,6 +1935,9 @@ impl Component for LandedView {
             OPEN | CHECKS => !self.typing() && self.chosen().is_some_and(opens),
             DIFF => !self.typing() && self.chosen().is_some_and(|r| matches!(r.pr, PrLink::Pr(_))),
             CLEAR => self.query.is_some(),
+            // Only where the preview fits (NEX-44, as the list's).
+            PREVIEW => self.pane.room(),
+            SCROLL_PREVIEW => self.preview_on() && self.chosen().is_some(),
             OLDER => self.feed.as_ref().is_some_and(|f| {
                 if f.filter == self.filter {
                     self.filter.older(f.total).is_some()
@@ -1847,7 +2026,33 @@ impl Component for LandedView {
         let wait = (self.feed.is_none() && self.error.is_none())
             .then(|| self.wait.next_frame_ms(now_ms))
             .flatten();
-        rows.chain(red).chain(wait).min()
+        // The preview's wait label, and the end of its dwell.
+        let preview = self
+            .chosen()
+            .filter(|_| self.preview_on())
+            .and_then(Self::preview_key)
+            .and_then(|key| self.preview.next_frame_ms(&key, now_ms));
+        rows.chain(red).chain(wait).chain(preview).min()
+    }
+
+    /// The chosen landing's PR or commit, when the preview shows
+    /// (founder, 2026-11-05).
+    fn wants_preview(&mut self) -> Option<Command> {
+        if !self.preview_on() {
+            return None;
+        }
+        let key = self.chosen().and_then(Self::preview_key);
+        self.preview.wants(key, 0)
+    }
+
+    /// On top again, or a read was lost (NEX-145): the preview reads
+    /// again.
+    fn came_back(&mut self) {
+        self.preview.came_back();
+    }
+
+    fn share_preview(&mut self, pane: &super::preview::Shared) {
+        self.pane = pane.clone();
     }
 
     /// NEX-262: what the list shows, the default branches now, and the
@@ -1963,6 +2168,12 @@ impl Component for LandedView {
                 }
             }
             (NEXT_RED, code) => self.next_red(code == KeyCode::Char('N')),
+            (PREVIEW, _) => {
+                let (note, cmd) = super::preview::toggle(&self.pane);
+                self.note = Some(note);
+                return Action::Send(cmd);
+            }
+            (SCROLL_PREVIEW, code) => self.preview.scroll(code == KeyCode::Char('J')),
             (TAB, code) => {
                 let n = TABS.len();
                 self.tab = match code {
@@ -2013,6 +2224,10 @@ impl Component for LandedView {
                 self.finding = None;
                 self.note = Some(Message::failure(message.clone()));
             }
+            Update::PreviewNumber { .. }
+            | Update::PreviewNumberFailed { .. }
+            | Update::LandingRuns(_)
+            | Update::LandingRunsFailed { .. } => self.preview.update(event),
             _ => {}
         }
         if self.facets.is_open()
@@ -2063,14 +2278,29 @@ impl Component for LandedView {
             }
             _ => body,
         };
+        // The preview beside the rows takes the footer's place (founder,
+        // 2026-11-05); without it, the footer shows.
+        let (body, pane) = match self.chosen() {
+            Some(row) if self.preview_on() => {
+                let (list, pane) = super::preview::split(frame, body, ctx.theme);
+                let top = self.preview_top(row, ctx, usize::from(pane.width));
+                let key = Self::preview_key(row);
+                self.preview.render_top(frame, pane, top, key.as_ref(), ctx);
+                (list, true)
+            }
+            _ => (body, false),
+        };
         // The footer of a red commit (NEX-68), wrapped, at most half the
         // body; the list keeps the rest.
         let cols = usize::from(body.width.max(1));
-        let foot: Vec<Line<'static>> = self
-            .footer(ctx, cols)
-            .iter()
-            .flat_map(|l| wrap_indented(l, cols))
-            .collect();
+        let foot: Vec<Line<'static>> = if pane {
+            Vec::new()
+        } else {
+            self.footer(ctx, cols)
+                .iter()
+                .flat_map(|l| wrap_indented(l, cols))
+                .collect()
+        };
         let foot_h = if foot.is_empty() {
             0
         } else {

@@ -169,7 +169,7 @@ fn may_have_failed(r: &WorkflowRun) -> bool {
 }
 
 /// A run's state in words; an unknown one says what the host sent.
-fn word(r: &WorkflowRun) -> String {
+pub(super) fn word(r: &WorkflowRun) -> String {
     match r.outcome() {
         Outcome::Unknown => {
             let raw = r.conclusion.as_deref().unwrap_or(r.status.as_str());
@@ -396,7 +396,7 @@ impl RunsView {
     }
 
     /// Why no run shows: never "passing" for what is not known.
-    fn empty(d: &LandingRuns, now_ms: i64) -> &'static str {
+    pub(super) fn empty(d: &LandingRuns, now_ms: i64) -> &'static str {
         match (d.ci_at(now_ms), d.ci) {
             (Ci::NoRuns, _) => "   No workflow ran on this commit.",
             (_, Ci::NoRuns) => "   Not known: this commit's CI history may have expired.",

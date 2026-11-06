@@ -185,6 +185,15 @@ pub struct Reading {
     pub connecting: bool,
 }
 
+/// A PR by its repo and number: how a landed or activity row knows it
+/// (founder, 2026-11-05). The preview of such a row reads it by these.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PrNumber {
+    /// `owner/name`.
+    pub repo: String,
+    pub number: u64,
+}
+
 /// What the front-end should show next.
 #[derive(Debug, Clone)]
 pub enum Update {
@@ -216,6 +225,19 @@ pub enum Update {
     PreviewFailed {
         id: PrId,
         message: String,
+    },
+    /// The PR a row's preview asked for by number (founder, 2026-11-05), as stored.
+    /// `None`: it is not in this account's cache.
+    PreviewNumber {
+        pr: PrNumber,
+        view: Option<Box<PrView>>,
+    },
+    /// The PR a row's preview asked for by number could not be read:
+    /// from the cache, or from the host (`from_host`).
+    PreviewNumberFailed {
+        pr: PrNumber,
+        message: String,
+        from_host: bool,
     },
     /// Fetching this PR's detail failed. What the cache holds stays on
     /// screen with its age.
@@ -613,6 +635,8 @@ impl Update {
             Self::PrMissing(_) => "PrMissing",
             Self::Preview { .. } => "Preview",
             Self::PreviewFailed { .. } => "PreviewFailed",
+            Self::PreviewNumber { .. } => "PreviewNumber",
+            Self::PreviewNumberFailed { .. } => "PreviewNumberFailed",
             Self::DetailFailed { .. } => "DetailFailed",
             Self::History(_) => "History",
             Self::Prefs(_) => "Prefs",
@@ -773,6 +797,22 @@ pub enum Command {
     /// `PreviewFailed`; a prefetch of that PR that ends later sends it
     /// again.
     Preview(PrId),
+    /// Read one PR by repo and number from the cache for a row's
+    /// preview (founder, 2026-11-05: landed, activity). Nothing is read from the
+    /// host. Answered with `PreviewNumber` or `PreviewNumberFailed`. It
+    /// replaces a waiting preview read, and a waiting `FetchPreview` of
+    /// another PR.
+    PreviewNumber(PrNumber),
+    /// Read a commit's stored runs for a row's preview (founder, 2026-11-05: a row
+    /// with no PR). Answered with `LandingRuns` or `LandingRunsFailed`,
+    /// as `LandingRuns` is. It replaces a waiting preview read.
+    PreviewCommit { repo: String, oid: String },
+    /// Read one PR from the host, in the user's lane, and store it: a
+    /// preview's PR that the cache does not hold, after the row stayed
+    /// selected (founder, 2026-11-05). Answered with `PreviewNumber` or
+    /// `PreviewNumberFailed`. One read runs at a time; a newer one
+    /// waits, and replaces one that waits.
+    FetchPreview(PrNumber),
     /// The PR list sorts the section with this key so (NEX-159): save it
     /// for the account on screen. The list sorts in memory; nothing is
     /// read again.
@@ -1769,6 +1809,45 @@ fn sane(mut s: ScheduleState, now: i64) -> ScheduleState {
     s
 }
 
+/// What a preview pane shows: a PR by ID (the list), a PR by repo and
+/// number, or a commit with no PR (landed and activity).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Previewing {
+    Id(PrId),
+    Number(PrNumber),
+    Commit { repo: String, oid: String },
+}
+
+/// What the cache said for a `Previewing`.
+enum PreviewRead {
+    Pr(Option<Box<PrView>>),
+    Runs(Box<crate::landed::LandingRuns>),
+}
+
+/// Read PR `number` of `full_name` from the host, store it, and read it
+/// back as stored: `find` and the preview's host read (founder,
+/// 2026-11-05) share it.
+async fn fetch_by_number<P: Provider>(
+    provider: &P,
+    cache: &Cache,
+    clock: Clock,
+    full_name: &str,
+    number: u64,
+) -> Result<PrView> {
+    let started = clock();
+    let detail = provider.pr_by_number(full_name, number).await?;
+    let id = PrId {
+        host: cache.account().host.clone(),
+        repo_db_id: detail.pr.repo.db_id,
+        number: detail.pr.number,
+    };
+    cache.record_pr_detail(started, detail).await?;
+    cache
+        .get_pr(id)
+        .await?
+        .ok_or_else(|| Error::Internal("the fetched PR is not in the cache".into()))
+}
+
 /// Work that runs while the loop serves commands.
 type Pending<'a, P> = Pin<Box<dyn Future<Output = Done<P>> + Send + 'a>>;
 
@@ -1871,7 +1950,9 @@ enum Done<P> {
     /// The diff's `/` (NEX-296), for the search sent as its number.
     DiffSearched(u64, std::result::Result<crate::diff::find::Found, String>),
     /// A cached preview and the account/scopes it was read with.
-    Previewed(PrId, Cache, Result<Option<Box<PrView>>>),
+    Previewed(Previewing, Cache, Result<PreviewRead>),
+    /// A preview's PR read from the host, and the cache it wrote to.
+    PreviewFetched(PrNumber, PathBuf, Result<Box<PrView>>),
     /// `:next`'s sync, and the cache of the account it wrote.
     NextSynced(PathBuf, Result<()>),
     /// A re-run prepared, and the cache of the account it read for.
@@ -2175,8 +2256,13 @@ struct Session<P> {
     merge_unknown: u32,
     /// The PRs to prefetch (NEX-94), from the last `Prefetch`.
     prefetch_wanted: Vec<PrId>,
-    /// The PR the list's preview shows (NEX-254), from the last `Preview`.
-    preview: Option<PrId>,
+    /// What the preview shows (NEX-254), from the last `Preview`,
+    /// `PreviewNumber` or `PreviewCommit`.
+    preview: Option<Previewing>,
+    /// The preview's host read that runs, and the one that waits for it
+    /// (founder, 2026-11-05).
+    preview_fetching: Option<PrNumber>,
+    preview_fetch_next: Option<PrNumber>,
     /// When the next prefetch may look for work; `None` while one runs.
     prefetch_next_ms: Option<i64>,
     /// When each prefetch of the last hour started: the budget.
@@ -2576,6 +2662,8 @@ impl<P: Provider + Send + Sync> Session<P> {
             self.events_manual_ms = None;
             // A round of the old account's sections.
             self.round.clear();
+            // A host read that waits is the old account's (review of #424).
+            self.preview_fetch_next = None;
             self.others_wanted.clear();
         }
         // Alerts read `:next`'s searches on their own: the first read is
@@ -2888,21 +2976,9 @@ impl<P: Provider + Send + Sync> Session<P> {
         let clock = self.clock;
         // A `:` bar read: the user waits for it (NEX-154).
         let fetch = Box::pin(as_user(async move {
-            let started = clock();
-            let result = async {
-                let detail = provider.pr_by_number(&full_name, number).await?;
-                let id = PrId {
-                    host: cache.account().host.clone(),
-                    repo_db_id: detail.pr.repo.db_id,
-                    number: detail.pr.number,
-                };
-                cache.record_pr_detail(started, detail).await?;
-                match cache.get_pr(id).await? {
-                    Some(pr) => Ok(pr.summary),
-                    None => Err(Error::Internal("the fetched PR is not in the cache".into())),
-                }
-            }
-            .await;
+            let result = fetch_by_number(provider.as_ref(), &cache, clock, &full_name, number)
+                .await
+                .map(|pr| pr.summary);
             Done::Found(target, cache.path().to_owned(), Box::new(result))
         }));
         (true, Some(fetch))
@@ -5592,42 +5668,141 @@ impl<P: Provider + Send + Sync> Session<P> {
 
     /// A newer preview drops this read. Queued cache reads then skip work.
     fn read_preview<'a>(&self) -> Option<Pending<'a, P>> {
-        let id = self.preview.clone()?;
+        let what = self.preview.clone()?;
         let cache = self.shown.as_ref()?.0.clone();
         Some(Box::pin(async move {
-            let result = cache.get_pr(id.clone()).await.map(|pr| pr.map(Box::new));
-            Done::Previewed(id, cache, result)
+            let result = match &what {
+                Previewing::Id(id) => cache
+                    .get_pr(id.clone())
+                    .await
+                    .map(|pr| PreviewRead::Pr(pr.map(Box::new))),
+                Previewing::Number(n) => cache
+                    .get_pr_by_number(n.repo.clone(), n.number)
+                    .await
+                    .map(|pr| PreviewRead::Pr(pr.map(Box::new))),
+                Previewing::Commit { repo, oid } => cache
+                    .landing_runs(repo.clone(), oid.clone())
+                    .await
+                    .map(|runs| PreviewRead::Runs(Box::new(runs))),
+            };
+            Done::Previewed(what, cache, result)
         }))
+    }
+
+    /// Ask for a new preview. A host read that waits for another PR is
+    /// dropped: the user moved on (founder, 2026-11-05).
+    fn want_preview(&mut self, what: Previewing) {
+        if self
+            .preview_fetch_next
+            .as_ref()
+            .is_some_and(|n| !matches!(&what, Previewing::Number(w) if w == n))
+        {
+            self.preview_fetch_next = None;
+        }
+        self.preview = Some(what);
     }
 
     async fn preview_done(
         &self,
-        id: PrId,
+        what: Previewing,
         cache: Cache,
-        result: Result<Option<Box<PrView>>>,
+        result: Result<PreviewRead>,
     ) -> bool {
-        if self.preview.as_ref() != Some(&id)
+        if self.preview.as_ref() != Some(&what)
             || self.shown.as_ref().is_none_or(|(current, _)| {
                 current.path() != cache.path() || current.built_for() != cache.built_for()
             })
         {
             return true;
         }
-        match result {
-            Ok(pr) => self.send(Update::Preview { id, pr }).await,
-            Err(e) => {
-                tracing::warn!(
-                    code = e.code().as_str(),
-                    "cannot read the PR to preview: {}",
-                    e.log_text()
-                );
-                self.send(Update::PreviewFailed {
-                    id,
-                    message: e.to_string(),
-                })
-                .await
+        let result = result.inspect_err(|e| {
+            tracing::warn!(
+                code = e.code().as_str(),
+                "cannot read the preview: {}",
+                e.log_text()
+            );
+        });
+        let u = match (what, result) {
+            (Previewing::Id(id), Ok(PreviewRead::Pr(pr))) => Update::Preview { id, pr },
+            (Previewing::Id(id), Err(e)) => Update::PreviewFailed {
+                id,
+                message: e.to_string(),
+            },
+            (Previewing::Number(pr), Ok(PreviewRead::Pr(view))) => {
+                Update::PreviewNumber { pr, view }
             }
+            (Previewing::Number(pr), Err(e)) => Update::PreviewNumberFailed {
+                pr,
+                message: e.to_string(),
+                from_host: false,
+            },
+            (Previewing::Commit { .. }, Ok(PreviewRead::Runs(runs))) => {
+                Update::LandingRuns(Arc::new(*runs))
+            }
+            (Previewing::Commit { repo, oid }, Err(e)) => Update::LandingRunsFailed {
+                repo,
+                oid,
+                message: e.to_string(),
+            },
+            (_, Ok(_)) => unreachable!("each preview reads its own kind"),
+        };
+        self.send(u).await
+    }
+
+    /// Read a preview's PR from the host and store it, as `find` does
+    /// (founder, 2026-11-05). `None`: no account or no host yet; the
+    /// answer says so.
+    async fn fetch_preview<'a>(&mut self, pr: PrNumber) -> Option<Pending<'a, P>>
+    where
+        P: 'a,
+    {
+        let failed = |message: &str| Update::PreviewNumberFailed {
+            pr: pr.clone(),
+            message: message.into(),
+            from_host: true,
+        };
+        let Some((cache, _)) = self.shown.clone() else {
+            self.send(failed("no account yet; try again in a moment"))
+                .await;
+            return None;
+        };
+        let Some(provider) = self.provider.clone() else {
+            self.send(failed("not connected to the host")).await;
+            return None;
+        };
+        self.preview_fetching = Some(pr.clone());
+        let clock = self.clock;
+        // The user waits for it, as for a `:` bar read (NEX-154).
+        Some(Box::pin(as_user(async move {
+            let result = fetch_by_number(provider.as_ref(), &cache, clock, &pr.repo, pr.number)
+                .await
+                .map(Box::new);
+            Done::PreviewFetched(pr, cache.path().to_owned(), result)
+        })))
+    }
+
+    async fn preview_fetched(
+        &mut self,
+        pr: PrNumber,
+        cache: PathBuf,
+        result: Result<Box<PrView>>,
+    ) -> bool {
+        self.preview_fetching = None;
+        if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
+            return true; // for an account no longer on screen
         }
+        let u = match result {
+            Ok(view) => Update::PreviewNumber {
+                pr,
+                view: Some(view),
+            },
+            Err(e) => Update::PreviewNumberFailed {
+                pr,
+                message: logged("cannot read the PR to preview", &e),
+                from_host: true,
+            },
+        };
+        self.send(u).await
     }
 
     /// Send the open PR as stored now.
@@ -5990,6 +6165,8 @@ pub async fn run<P, C, F>(
         last_active_ms: clock(),
         open_pr: None,
         preview: None,
+        preview_fetching: None,
+        preview_fetch_next: None,
         detail_next_ms: None,
         detail_user: None,
         diff_turn: 0,
@@ -6078,6 +6255,8 @@ pub async fn run<P, C, F>(
     let mut path_for: Option<crate::xray::path::Ask> = None;
     let mut context_pending: Option<Pending<'_, P>> = None;
     let mut preview_pending: Option<Pending<'_, P>> = None;
+    // The preview's host read (founder, 2026-11-05): one at a time.
+    let mut preview_fetch_pending: Option<Pending<'_, P>> = None;
     let mut search_pending: Option<Pending<'_, P>> = None;
     let mut diff_search_pending: Option<Pending<'_, P>> = None;
     // One `:next` sync at a time (NEX-64).
@@ -6380,7 +6559,7 @@ pub async fn run<P, C, F>(
                     true
                 }
                 Some(Command::Preview(id)) => {
-                    s.preview = Some(id.clone());
+                    s.want_preview(Previewing::Id(id.clone()));
                     preview_pending = s.read_preview();
                     refresh_due = false;
                     if preview_pending.is_none() {
@@ -6388,6 +6567,46 @@ pub async fn run<P, C, F>(
                     } else {
                         true
                     }
+                }
+                Some(Command::PreviewNumber(pr)) => {
+                    s.want_preview(Previewing::Number(pr.clone()));
+                    preview_pending = s.read_preview();
+                    refresh_due = false;
+                    if preview_pending.is_none() {
+                        s.send(Update::PreviewNumberFailed {
+                            pr,
+                            message: "no account yet".into(),
+                            from_host: false,
+                        })
+                        .await
+                    } else {
+                        true
+                    }
+                }
+                Some(Command::PreviewCommit { repo, oid }) => {
+                    s.want_preview(Previewing::Commit { repo: repo.clone(), oid: oid.clone() });
+                    preview_pending = s.read_preview();
+                    refresh_due = false;
+                    if preview_pending.is_none() {
+                        s.send(Update::LandingRunsFailed {
+                            repo,
+                            oid,
+                            message: "no account yet".into(),
+                        })
+                        .await
+                    } else {
+                        true
+                    }
+                }
+                // One host read at a time: a newer one waits, and
+                // replaces one that waits (founder, 2026-11-05).
+                Some(Command::FetchPreview(pr)) => {
+                    if preview_fetch_pending.is_none() {
+                        preview_fetch_pending = s.fetch_preview(pr).await;
+                    } else if s.preview_fetching.as_ref() != Some(&pr) {
+                        s.preview_fetch_next = Some(pr);
+                    }
+                    true
                 }
                 Some(Command::Sort { section, order }) => {
                     s.save_prefs(move |p| p.set_sort(&section, order)).await;
@@ -6824,6 +7043,7 @@ pub async fn run<P, C, F>(
                     | Done::Jobs(..)
                     | Done::Context(..)
                     | Done::Previewed(..)
+                    | Done::PreviewFetched(..)
                     | Done::Searched(..)
                     | Done::DiffSearched(..)
                     | Done::NextSynced(..)
@@ -6926,9 +7146,20 @@ pub async fn run<P, C, F>(
                 preview_pending = None;
                 refresh_due = false;
                 match done {
-                    Done::Previewed(id, cache, result) => s.preview_done(id, cache, result).await,
+                    Done::Previewed(what, cache, result) => s.preview_done(what, cache, result).await,
                     _ => unreachable!("only previews run here"),
                 }
+            },
+            done = async { preview_fetch_pending.as_mut().expect("guarded").await }, if preview_fetch_pending.is_some() => {
+                preview_fetch_pending = None;
+                let alive = match done {
+                    Done::PreviewFetched(pr, cache, result) => s.preview_fetched(pr, cache, result).await,
+                    _ => unreachable!("only preview reads from the host run here"),
+                };
+                if let Some(pr) = s.preview_fetch_next.take() {
+                    preview_fetch_pending = s.fetch_preview(pr).await;
+                }
+                alive
             },
             done = async { search_pending.as_mut().expect("guarded").await }, if search_pending.is_some() => {
                 search_pending = None;
@@ -7196,7 +7427,7 @@ pub async fn run<P, C, F>(
                         }
                         // The preview shows it: its row first, so the list
                         // and the pane agree on the head (NEX-254).
-                        if result.is_ok() && s.preview.as_ref() == Some(&id) {
+                        if result.is_ok() && s.preview == Some(Previewing::Id(id.clone())) {
                             s.show_section().await;
                             preview_pending = s.read_preview();
                         }

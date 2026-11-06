@@ -201,6 +201,29 @@ pub const CHECKS: Entry = Entry {
     short: "checks",
 };
 
+/// `p`: the preview pane beside the list on wide terminals (NEX-254).
+/// One choice per account, as Ctrl-D is, in every view with a pane
+/// (founder, 2026-11-05).
+pub const PREVIEW: Entry = Entry {
+    keys: &[Key::char('p')],
+    hint: "p",
+    label: "preview",
+    priority: 4,
+    group: Group::View,
+    short: "preview",
+};
+
+/// `J`/`K`: Shift scrolls the preview, as gitui does; the list keeps
+/// j/k (an exception to the Shift rule, keys.md).
+pub const SCROLL_PREVIEW: Entry = Entry {
+    keys: &[Key::char('J'), Key::char('K')],
+    hint: "J/K",
+    label: "scroll preview",
+    priority: 5,
+    group: Group::Navigate,
+    short: "scroll preview",
+};
+
 /// The `o` entry that `COPY` at `i` stands for; `None` for other entries.
 fn copies(entries: &[Entry], i: usize) -> Option<Option<usize>> {
     (entries[i].hint == COPY.hint).then(|| find(entries, &KeyEvent::from(KeyCode::Char('o'))))

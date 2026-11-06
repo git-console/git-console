@@ -12,8 +12,8 @@ same change as a key.
   or off (Ctrl-D drafts). Founder, NEX-158 and NEX-159.
 - Exceptions to the Shift rule: `R`, `X`, `W`, `E`, `N`, `G`, `Y`, `Z`,
   `J` and `K` act and open no view. `N` and `G` go the other way of `n`
-  and `g`; `J` and `K` scroll the list's preview while `j` and `k` move
-  the list (NEX-254); the others came before the rule and stay, as keys
+  and `g`; `J` and `K` scroll the preview while `j` and `k` move the
+  list (NEX-254; landed and activity too, founder 2026-11-05); the others came before the rule and stay, as keys
   are additive.
 - Keys are additive. A key that moves or goes keeps working for one
   release, and its old use prints a deprecation hint.
@@ -136,9 +136,9 @@ each one.
 | Tab, `1`-`5` | landed | quick filter: All, Red, Reverts, Direct, Bots (with the `/` filter on top) |
 | `O` | list | overlap |
 | `O` | diff | file order: path (as GitHub sends the files), largest first, tests last; kept per account (NEX-258) |
-| `p` | list | show or hide the preview beside the list (from 120x30); kept per account |
+| `p` | list, landed, activity | show or hide the preview beside the rows (from 120x30); one choice per account for every view with a preview |
 | `p` | `:ci`, checks | the PR view of the chosen PR; from checks opened in that PR's view, back to it (NEX-271) |
-| `J` `K` | list | scroll the preview |
+| `J` `K` | list, landed, activity | scroll the preview |
 | `r` | list, PR, diff, checks, activity, landed, a landing's runs, `:next`, log | sync |
 | `r` | x-ray | reads the x-ray and the PR's detail from GitHub |
 | `r` | versions compared | compares again from GitHub |

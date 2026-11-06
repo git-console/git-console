@@ -7,53 +7,53 @@ ccccc...........................................................................
 
   CONTEXT                       NAVIGATE              ACT             VIEW             GO TO           MORE
   account  torben@github.com    j/k   move            o browser       r sync           : command
-  showing  7 events                                                   / filter         L landed        ctrl-e header
-  window   last 7 days                                                m older
+  showing  7 events                                                   / filter         L landed        p      preview
+  window   last 7 days          J/K   scroll preview                  m older                          ctrl-e header
   filter   none                 esc   back                            f values         ? all keys
 
  Activity · ◉ 4 new since you looked 3h ago · 5 repos · last 7 days · 7 events
 ..........cccccccccccccccccccccccccccccccccc
  ✗ 1 repo failed to sync · 312 branch events hidden (--type branch)
 .rrrrrrrrrrrrrrrrrrrrrrr
-  Activity by hour · last 4 weeks · your repos · 4 hours not read
-  Mon                ▒▒▒▒████████████████▒▒▒▒▒▒▒▒
+  Activity by hour · last 4 weeks · your repos · 4 hours not read               │
+  Mon                ▒▒▒▒████████████████▒▒▒▒▒▒▒▒                               │ cli/cli · trunk · Today 11:51
 .......cccccccccccccccccccccccccccccccccccccccccccccccc
-  Tue                ▒▒▒▒████████████████▒▒▒▒▒▒▒▒
+  Tue                ▒▒▒▒████████████████▒▒▒▒▒▒▒▒                               │
 .......cccccccccccccccccccccccccccccccccccccccccccccccc
-  Wed        ⋅⋅      ▒▒▒▒████████████████▒▒▒▒▒▒▒▒
+  Wed        ⋅⋅      ▒▒▒▒████████████████▒▒▒▒▒▒▒▒                               │ Event   push · trunk
 .......cccccc..cccccccccccccccccccccccccccccccccccccccc
-  Thu                ▒▒▒▒████████████████▒▒▒▒▒▒▒▒
+  Thu                ▒▒▒▒████████████████▒▒▒▒▒▒▒▒                               │ Before  9999999
 .......cccccccccccccccccccccccccccccccccccccccccccccccc
-  Fri                ▒▒▒▒████████████████▒▒▒▒▒▒▒▒
+  Fri                ▒▒▒▒████████████████▒▒▒▒▒▒▒▒                               │ After   aaaaaaa
 .......cccccccccccccccccccccccccccccccccccccccccccccccc
-  Sat                      ░░░░░░░░░░░░░░░░
+  Sat                      ░░░░░░░░░░░░░░░░                                     │ Actor   BagToad
 .......cccccccccccccccccccccccccccccccccccccccccccccccc
-  Sun                      ░░░░░░░░░░░░░░░░
+  Sun                      ░░░░░░░░░░░░░░░░                                     │
 .......cccccccccccccccccccccccccccccccccccccccccccccccc
-       0           6           12          18   ░ few  █ many  ⋅ not read
-
-   TIME   REPO             KIND           REF                 WHO              PR                                   SIZE
- Today
-›◉ 11:51  cli/cli          push           trunk               BagToad                                                  ?
+       0           6           12          18   ░ few  █ many  ⋅ not read       │ ── COMMIT ────────────────────────────
+                                                                                │
+   TIME   REPO             KIND           REF          PR                   SIZE│
+ Today                                                                          │
+›◉ 11:51  cli/cli          push           trunk                                ?│
 ccc
- ◉ 11:50  cli/cli          merged         trunk               BagToad          #14437 · 3 commits             +120   −30
-.cc........................ggggggggggggggg..................................................................gggggg.rrrrr
- ◉ 10:11  org/api-gateway  force-push     fix-race            lena-s           #4812                                   ?
+ ◉ 11:50  cli/cli          merged         trunk        #14437         +120   −30│
+.cc........................ggggggggggggggg..........................gggggg.rrrrr
+ ◉ 10:11  org/api-gateway  force-push     fix-race     #4812                   ?│
 .cc........................mmmmmmmmmmmmmmm
- ◉ 01:30  org/api-gateway  push           night               lena-s           #4790                                   ?
+ ◉ 01:30  org/api-gateway  push           night        #4790                   ?│
 .cc
- Yesterday
-   19:11  org/web-app      push           main                mkoenig                                                  ?
-   18:11  org/web-app      merged (queue) main                mkoenig                                                  ?
+ Yesterday                                                                      │
+   19:11  org/web-app      push           main                                 ?│
+   18:11  org/web-app      merged (queue) main                                 ?│
 ...........................ggggggggggggggg
- Tue 22 Sep
-   20:11  org/infra        push           tag v1.4.0          jdoe                                                     ?
-
-
-
-
-
-
- ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- Today 11:51 · cli/cli · refs/heads/trunk · by BagToad
- before 9999999 · after aaaaaaa
+ Tue 22 Sep                                                                     │
+   20:11  org/infra        push           tag v1.4.0                           ?│
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │
+                                                                                │

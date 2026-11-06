@@ -3789,6 +3789,134 @@ async fn find_refuses_another_hosts_pr() {
     assert!(state.by_number_calls.lock().unwrap().is_empty());
 }
 
+/// A landed or activity row's PR, by repo and number (founder,
+/// 2026-11-05).
+fn numbered(number: u64) -> PrNumber {
+    PrNumber {
+        repo: "org/app".into(),
+        number,
+    }
+}
+
+/// What a preview by number got: the PR's number, or `None` for a PR
+/// the cache does not hold.
+fn previewed_number(u: &Update) -> Option<(u64, Option<u64>)> {
+    match u {
+        Update::PreviewNumber { pr, view } => {
+            Some((pr.number, view.as_ref().map(|v| v.summary.id.number)))
+        }
+        _ => None,
+    }
+}
+
+/// A row's preview by repo and number reads the cache only: a cached
+/// PR, in any case of its repo's name, and `None` for one it does not
+/// hold. Nothing goes to the host.
+#[tokio::test(start_paused = true)]
+async fn a_preview_by_number_reads_the_cache_only() {
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("preview-number").await;
+    run.send(Command::PreviewNumber(PrNumber {
+        repo: "ORG/app".into(),
+        number: 1,
+    }))
+    .await;
+    let u = run
+        .until(|u| matches!(u, Update::PreviewNumber { .. }))
+        .await;
+    assert_eq!(previewed_number(&u), Some((1, Some(1))), "{u:?}");
+    run.send(Command::PreviewNumber(numbered(9))).await;
+    let u = run
+        .until(|u| matches!(u, Update::PreviewNumber { .. }))
+        .await;
+    assert_eq!(previewed_number(&u), Some((9, None)), "{u:?}");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(state.by_number_calls.lock().unwrap().is_empty());
+}
+
+/// The preview's host read goes in the user's lane, stores the PR, and
+/// sends it as stored; a failed read says why, from the host, and stores
+/// nothing.
+#[tokio::test(start_paused = true)]
+async fn a_previews_host_read_stores_the_pr_or_says_why() {
+    fresh_clock();
+    let (mut run, state, dir) = open_session("preview-fetch").await;
+    state.by_number.lock().unwrap().extend([
+        Ok(detail_of(5, "SUCCESS")),
+        Err(Error::NotFound {
+            what: "Could not resolve to a PullRequest with the number of 6.".into(),
+        }),
+    ]);
+    run.send(Command::FetchPreview(numbered(5))).await;
+    let u = run
+        .until(|u| matches!(u, Update::PreviewNumber { .. }))
+        .await;
+    assert_eq!(previewed_number(&u), Some((5, Some(5))), "{u:?}");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    assert!(cache.get_pr(pr_id(5)).await.unwrap().is_some(), "stored");
+    assert_eq!(
+        state.lanes_of("pr_by_number"),
+        [crate::provider::Lane::User]
+    );
+
+    run.send(Command::FetchPreview(numbered(6))).await;
+    let u = run
+        .until(|u| matches!(u, Update::PreviewNumberFailed { .. }))
+        .await;
+    assert!(
+        matches!(
+            &u,
+            Update::PreviewNumberFailed { pr, message, from_host: true }
+                if pr.number == 6 && message.contains("Could not resolve")
+        ),
+        "{u:?}"
+    );
+    assert!(cache.get_pr(pr_id(6)).await.unwrap().is_none());
+}
+
+/// One host read runs at a time. A newer one waits, and replaces one
+/// that waits; a new selection drops a waiting read of another PR.
+#[tokio::test(start_paused = true)]
+async fn one_preview_host_read_runs_and_the_newest_waits() {
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("preview-fetch-slot").await;
+    *state.serial.lock().unwrap() = Some(Duration::from_secs(10));
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .extend([Ok(detail_of(5, "SUCCESS")), Ok(detail_of(7, "SUCCESS"))]);
+    run.send(Command::FetchPreview(numbered(5))).await;
+    run.send(Command::FetchPreview(numbered(6))).await;
+    run.send(Command::FetchPreview(numbered(7))).await;
+    for want in [5, 7] {
+        let u = run
+            .until(|u| matches!(u, Update::PreviewNumber { view: Some(_), .. }))
+            .await;
+        assert_eq!(previewed_number(&u), Some((want, Some(want))), "{u:?}");
+    }
+    assert_eq!(
+        *state.by_number_calls.lock().unwrap(),
+        [("org/app".to_owned(), 5), ("org/app".to_owned(), 7)]
+    );
+
+    // The user moved on to a cached PR: the waiting read is dropped.
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .push_back(Ok(detail_of(8, "SUCCESS")));
+    run.send(Command::FetchPreview(numbered(8))).await;
+    run.send(Command::FetchPreview(numbered(9))).await;
+    run.send(Command::PreviewNumber(numbered(1))).await;
+    run.until(|u| matches!(u, Update::PreviewNumber { pr, view: Some(_) } if pr.number == 8))
+        .await;
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    assert_eq!(state.by_number_calls.lock().unwrap().len(), 3, "9 dropped");
+}
+
+/// NEX-256: `:theme` writes `[ui] theme` to the config file and says
+/// where; a run without a config file says why nothing was written.
 /// NEX-256: `:theme` writes the `[ui]` keys it names to the config file
 /// in one write and says where; a run without a config file says why
 /// nothing was written.
@@ -11298,6 +11426,27 @@ mod landing_runs {
         assert_eq!((got.repo.as_str(), got.oid.as_str()), ("org/app", &*sha()));
         assert_eq!(got.ci, Ci::Fail);
         assert_eq!(got.runs[0].run_id, 42);
+    }
+
+    /// The preview of a row with no PR (founder, 2026-11-05): the
+    /// commit's stored runs and headline, from the cache only.
+    #[tokio::test(start_paused = true)]
+    async fn a_commit_preview_reads_the_landings_runs() {
+        fresh_clock();
+        let (mut run, state, _dir, _cache) = session("landing-runs-preview").await;
+        let asked = state.lanes.lock().unwrap().len();
+        run.send(Command::PreviewCommit {
+            repo: "org/app".into(),
+            oid: sha(),
+        })
+        .await;
+        let u = run.until(|u| matches!(u, Update::LandingRuns(_))).await;
+        let Update::LandingRuns(got) = u else {
+            panic!("{u:?}");
+        };
+        assert_eq!(got.headline.as_deref(), Some("Fix it"));
+        assert_eq!(got.runs[0].run_id, 42);
+        assert_eq!(state.lanes.lock().unwrap().len(), asked, "no host read");
     }
 
     /// The user waits for the jobs: they go in the user's lane.

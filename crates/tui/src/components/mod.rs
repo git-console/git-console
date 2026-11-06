@@ -26,7 +26,7 @@ pub mod overlap;
 pub mod popup;
 pub mod pr_detail;
 pub mod pr_list;
-mod preview;
+pub(crate) mod preview;
 pub mod runs;
 pub mod search;
 pub mod status;
@@ -411,6 +411,10 @@ pub trait Component {
     /// The app's memory of the diff's files pane, per PR (NEX-246): the
     /// app gives it to each view it opens. Only the diff keeps it.
     fn share_file_picks(&mut self, _picks: &diff::FilePicks) {}
+
+    /// The account's `p` choice for the preview pane and the terminal's
+    /// size: one for every view that has a pane (founder, 2026-11-05).
+    fn share_preview(&mut self, _pane: &preview::Shared) {}
 
     /// The app's memory of this kind of view's `f` picker (NEX-270): a
     /// view opened again reopens the picker on the value chosen before.

@@ -15,6 +15,12 @@ actionable.
   `due_ms` read uses the same cache reader. Keep both reads pending,
   replace schedule reads when local state changes, and keep an earlier
   promised section wake so another process's cached rows still appear.
+- Every preview read shares the one `preview_pending` slot (`Previewing`:
+  a PR by ID, by repo and number, or a commit's runs), so a newer
+  selection of any kind replaces a waiting one. The preview's host read
+  (`FetchPreview`) has its own slot: one runs, one waits. It reads and
+  stores through `fetch_by_number`, the `find` path; never add a second
+  way to fetch a PR by number.
 - Doctor drift checks must exclude native stack membership, as they exclude
   CI: both can change without moving the PR `updatedAt`.
 - Keep a section timer until it runs. Recomputing it after a feed update

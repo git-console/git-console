@@ -1,26 +1,37 @@
-//! The PR list's preview pane (NEX-254): the selected PR's state and the
-//! start of its description, beside the list on wide terminals, as in
-//! gh-dash. The keys stay on the list.
+//! The preview pane (NEX-254): the selected row beside the list on wide
+//! terminals, as in gh-dash. The keys stay on the list. Every view with
+//! a pane uses this one (founder, 2026-11-05): the PR list, landed and
+//! activity; `split` places it the same way in each.
 //!
-//! Its facts come from the list's row, so the pane and the row never
-//! disagree; the description, the checks and the merge state come from
-//! one cache read (`Command::Preview`), never from the host. Until that
-//! read answers, the facts of the row show and the description says it
-//! is being read. Unknown stays unknown, and every part says how old it is.
+//! On the PR list its facts come from the list's row, so the pane and
+//! the row never disagree; the description, the checks and the merge
+//! state come from one cache read (`Command::Preview`), never from the
+//! host. Until that read answers, the facts of the row show and the
+//! description says it is being read. Unknown stays unknown, and every
+//! part says how old it is.
+//!
+//! On landed and activity a top block from the row (the landing or the
+//! event) shows at once; below it the row's PR, read from the cache by
+//! repo and number (`Command::PreviewNumber`). A PR the cache does not
+//! hold is read from the host once the row stayed selected for
+//! `DWELL_MS` (`Command::FetchPreview`): moving through the list costs
+//! no request. A row with no PR shows its commit and its stored runs.
 
-use ngt_core::cache::{PrDetailView as Detail, PrSummary, PrView};
+use ngt_core::cache::{PrDetailView as Detail, PrSummary, PrView, Size};
 use ngt_core::checks::Outcome;
 use ngt_core::ci::CiNow;
+use ngt_core::landed::LandingRuns;
 use ngt_core::merge::Verdict;
 use ngt_core::review::ReviewNow;
-use ngt_core::session::Update;
+use ngt_core::session::{Command, PrNumber, Update};
 use ngt_proto::{PrId, PrState};
 use ratatui::Frame;
-use ratatui::layout::Rect;
+use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use super::Ctx;
 use super::checks;
@@ -28,7 +39,20 @@ use super::pr_detail::{by_kind, ci_word, no_decision, review_word};
 use super::status::{Wait, count};
 use super::text::{clean, wrap_line};
 use crate::event::AppEvent;
-use crate::format::ago;
+use crate::format::{ago, duration};
+use crate::theme::Theme;
+
+/// The pane shows from this terminal size (founder, NEX-254), in every
+/// view that has one.
+pub const ROOM: (u16, u16) = (120, 30);
+/// The list beside the pane keeps this many columns.
+const LIST_KEEPS: u16 = 80;
+/// The widest pane.
+const WIDEST: u16 = 100;
+/// A row's PR that the cache does not hold is read from the host once
+/// the row stayed selected this long (founder, 2026-11-05): when its
+/// wait label shows. The label's timer wakes the app for it.
+pub const DWELL_MS: i64 = super::status::QUIET_MS;
 
 /// Cells of the label before each fact (`Review  `).
 const LABEL: usize = 8;
@@ -40,19 +64,150 @@ const BODY_ROWS: usize = 200;
 
 type Rows = Rc<Vec<Line<'static>>>;
 
-/// What the last cache read said about one PR.
+/// The terminal at `size` has room for a pane.
+pub fn room(size: (u16, u16)) -> bool {
+    size.0 >= ROOM.0 && size.1 >= ROOM.1
+}
+
+/// The list's and the pane's places in `body`, with the rule between
+/// them drawn: the list keeps `LIST_KEEPS` columns, the pane takes two
+/// fifths, at most `WIDEST`. Every view with a pane splits here.
+pub fn split(frame: &mut Frame, body: Rect, t: &Theme) -> (Rect, Rect) {
+    let w = (body.width * 2 / 5)
+        .min(body.width.saturating_sub(LIST_KEEPS + 1))
+        .min(WIDEST);
+    let [list, rule, pane] = Layout::horizontal([
+        Constraint::Fill(1),
+        Constraint::Length(1),
+        Constraint::Length(w),
+    ])
+    .areas(body);
+    let bar = vec![Line::styled(t.icons.border.vertical_left, t.rule); usize::from(rule.height)];
+    frame.render_widget(Paragraph::new(bar), rule);
+    (list, pane)
+}
+
+/// What every view with a pane shares (founder, 2026-11-05): `p`'s
+/// choice, one per account, saved by the session
+/// (`Prefs::hide_preview`), and the terminal's size, which the app sets
+/// before each frame, so a view knows from its first frame whether the
+/// pane fits, and its keys do not move after it. The app hands each
+/// view the same one.
+#[derive(Debug, Clone, Default)]
+pub struct Shared(Rc<State>);
+
+#[derive(Debug, Default)]
+struct State {
+    hidden: Cell<bool>,
+    size: Cell<(u16, u16)>,
+}
+
+impl Shared {
+    /// `p` hid the pane.
+    pub fn hidden(&self) -> bool {
+        self.0.hidden.get()
+    }
+
+    pub fn set_hidden(&self, hide: bool) {
+        self.0.hidden.set(hide);
+    }
+
+    /// The terminal's size at this frame.
+    pub fn set_size(&self, size: (u16, u16)) {
+        self.0.size.set(size);
+    }
+
+    /// The terminal has room for the pane: `p` works.
+    pub fn room(&self) -> bool {
+        room(self.0.size.get())
+    }
+
+    /// The pane is on screen: switched on, with room for it.
+    pub fn on(&self) -> bool {
+        !self.hidden() && self.room()
+    }
+}
+
+/// `p`: hide the pane, or show it again. What to say, and the choice
+/// for the session to save.
+pub fn toggle(pane: &Shared) -> (super::status::Message, Command) {
+    let hide = !pane.hidden();
+    pane.set_hidden(hide);
+    let note = super::status::Message::info(if hide {
+        "preview hidden · p shows it"
+    } else {
+        "preview shown · p hides it"
+    });
+    (note, Command::HidePreview(hide))
+}
+
+/// What the pane shows below its top block, and what it reads for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Key {
+    /// The PR list's row: by stable ID, from the cache only.
+    Id(PrId),
+    /// A landed or activity row's PR: from the cache, else from the host
+    /// after `DWELL_MS`.
+    Number(PrNumber),
+    /// A row with no PR: the commit and its stored runs.
+    Commit { repo: String, oid: String },
+}
+
+impl Key {
+    fn command(&self) -> Command {
+        match self {
+            Self::Id(id) => Command::Preview(id.clone()),
+            Self::Number(n) => Command::PreviewNumber(n.clone()),
+            Self::Commit { repo, oid } => Command::PreviewCommit {
+                repo: repo.clone(),
+                oid: oid.clone(),
+            },
+        }
+    }
+}
+
+/// The block above the PR: what the row itself says (a landing, an
+/// event). It shows at once, and stays when a read fails.
+#[derive(Debug, Clone, Default)]
+pub struct Top {
+    /// In bold. `None`: the PR's title once it is read, or the commit's
+    /// headline; a blank row until then, so nothing moves.
+    pub title: Option<String>,
+    /// The muted ref line and the labelled facts, at the pane's width
+    /// (`padded`, `fact`).
+    pub lines: Vec<Line<'static>>,
+    /// The PR's size the row holds: a `Size` fact under the lines until
+    /// the PR is read, so the pane says it offline and before the dwell.
+    /// The PR's own Size fact takes over once it is read.
+    pub size: Option<Size>,
+}
+
+/// What the last read said.
 enum Read {
     Stored(Box<PrView>),
     /// Not in this account's cache.
     Missing,
     /// The cache could not read it: why.
     Failed(String),
+    /// The host read failed: why (founder, 2026-11-05).
+    HostFailed(String),
+    /// A commit's stored runs.
+    Runs(Arc<LandingRuns>),
 }
 
 #[derive(Default)]
 pub struct Preview {
-    /// The last answer, and the PR it is for.
-    read: Option<(PrId, Read)>,
+    /// The last answer, and what it is for.
+    read: Option<(Key, Read)>,
+    /// What the pane last asked for, with its row's fetch time: a newer
+    /// row reads again.
+    sent: Option<(Key, i64)>,
+    /// The host read asked for the selected row (founder, 2026-11-05).
+    fetched: Option<PrNumber>,
+    /// The row drawn, and the first frame that drew it: the dwell.
+    chosen: RefCell<Option<(Key, i64)>>,
+    /// The time of the last frame.
+    now_ms: Cell<i64>,
     /// The first row on screen.
     scroll: Cell<u16>,
     /// The last scroll that still shows content, from the last draw.
@@ -60,50 +215,114 @@ pub struct Preview {
     /// The description's rows for a PR and a width: wrapping a long body
     /// on every frame costs more than the frame budget (NEX-55).
     body: RefCell<Option<(PrId, usize, u32, Rows)>>,
-    /// The selected PR's read on its way, and the PR (NEX-255): each row
-    /// the cursor reaches starts its own wait, so `j` held down shows
-    /// no label.
+    /// The selected row's read on its way, and its key (NEX-255): each
+    /// row the cursor reaches starts its own wait, so `j` held down
+    /// shows no label.
     wait: Wait,
-    waiting: RefCell<Option<PrId>>,
+    waiting: RefCell<Option<Key>>,
 }
 
 impl Preview {
-    /// Take the session's answer to `Command::Preview`.
+    /// Take the session's answer to a preview read.
     pub fn update(&mut self, event: &AppEvent) {
-        let (id, read) = match event {
+        let (key, read) = match event {
             Update::Preview { id, pr } => (
-                id,
+                Key::Id(id.clone()),
                 match pr {
                     Some(pr) => Read::Stored(pr.clone()),
                     None => Read::Missing,
                 },
             ),
-            Update::PreviewFailed { id, message } => (id, Read::Failed(message.clone())),
+            Update::PreviewFailed { id, message } => {
+                (Key::Id(id.clone()), Read::Failed(message.clone()))
+            }
+            // A late answer for a row the user left must not take the
+            // place of the selected row's (review of #424).
+            Update::PreviewNumber { pr, view } => {
+                let key = Key::Number(pr.clone());
+                if !self.asked(&key) {
+                    return;
+                }
+                (
+                    key,
+                    match view {
+                        Some(v) => Read::Stored(v.clone()),
+                        None => Read::Missing,
+                    },
+                )
+            }
+            Update::PreviewNumberFailed {
+                pr,
+                message,
+                from_host,
+            } => {
+                let key = Key::Number(pr.clone());
+                if !self.asked(&key) {
+                    return;
+                }
+                (
+                    key,
+                    if *from_host {
+                        Read::HostFailed(message.clone())
+                    } else {
+                        Read::Failed(message.clone())
+                    },
+                )
+            }
+            // The runs view reads them too: take only the pane's own.
+            Update::LandingRuns(runs) => {
+                let key = Key::Commit {
+                    repo: runs.repo.clone(),
+                    oid: runs.oid.clone(),
+                };
+                if !self.asked(&key) {
+                    return;
+                }
+                (key, Read::Runs(runs.clone()))
+            }
+            Update::LandingRunsFailed { repo, oid, message } => {
+                let key = Key::Commit {
+                    repo: repo.clone(),
+                    oid: oid.clone(),
+                };
+                if !self.asked(&key) {
+                    return;
+                }
+                (key, Read::Failed(message.clone()))
+            }
             _ => return,
         };
-        self.read = Some((id.clone(), read));
+        self.read = Some((key, read));
         self.body.replace(None);
+    }
+
+    fn asked(&self, key: &Key) -> bool {
+        self.sent.as_ref().is_some_and(|(k, _)| k == key)
     }
 
     /// The stored detail of PR `id`, when its read is the last answer
     /// (the palette's merge note, NEX-257).
     pub fn detail_of(&self, id: &PrId) -> Option<&ngt_core::cache::PrDetailView> {
         match &self.read {
-            Some((read_id, Read::Stored(pr))) if read_id == id => pr.detail.as_ref(),
+            Some((Key::Id(read_id), Read::Stored(pr))) if read_id == id => pr.detail.as_ref(),
             _ => None,
         }
     }
 
-    /// Forget every answer: another account's PRs are on screen.
+    /// Forget every answer: another account's rows are on screen.
     pub fn clear(&mut self) {
         self.read = None;
+        self.sent = None;
+        self.fetched = None;
         self.body.replace(None);
         self.scroll.set(0);
     }
 
-    /// Another PR is selected: its preview starts at the top.
-    pub fn to_top(&self) {
-        self.scroll.set(0);
+    /// On top again, or a read was lost (NEX-145): read again, as the
+    /// cache may have changed (NEX-254); a lost host read is asked again.
+    pub fn came_back(&mut self) {
+        self.sent = None;
+        self.fetched = None;
     }
 
     /// `J` and `K`: one row down or up, never past the end.
@@ -116,21 +335,69 @@ impl Preview {
         });
     }
 
-    /// The wait label's next step, while `id`'s read is on its way.
-    pub fn next_frame_ms(&self, id: &PrId, now_ms: i64) -> Option<i64> {
-        (self.stored(id).is_none() && self.waiting.borrow().as_ref() == Some(id))
+    /// The read the pane needs now for the selected row's `key` (`None`:
+    /// no row), when it changed since the last time; `stamp` is the
+    /// row's fetch time, so a newer row reads again. The view calls it
+    /// after each frame, so a burst of keys sends one read. Another row
+    /// starts at the top. A PR the cache does not hold is read from the
+    /// host once its row stayed selected for `DWELL_MS`; never from a
+    /// frame.
+    pub fn wants(&mut self, key: Option<Key>, stamp: i64) -> Option<Command> {
+        let key = key?;
+        let want = (key, stamp);
+        if self.sent.as_ref() != Some(&want) {
+            if self.sent.as_ref().is_none_or(|(k, _)| *k != want.0) {
+                self.scroll.set(0);
+                self.fetched = None;
+            }
+            let cmd = want.0.command();
+            self.sent = Some(want);
+            return Some(cmd);
+        }
+        let Key::Number(n) = &want.0 else {
+            return None;
+        };
+        let due = self.dwell_ends(&want.0)?;
+        (self.missing(&want.0) && self.fetched.as_ref() != Some(n) && self.now_ms.get() >= due)
+            .then(|| {
+                self.fetched = Some(n.clone());
+                Command::FetchPreview(n.clone())
+            })
+    }
+
+    /// The cache's last answer for `key` was that it holds no such PR.
+    fn missing(&self, key: &Key) -> bool {
+        matches!(self.stored(key), Some(Read::Missing))
+    }
+
+    /// When the dwell on `key` ends: `None` before a frame drew it.
+    fn dwell_ends(&self, key: &Key) -> Option<i64> {
+        match &*self.chosen.borrow() {
+            Some((k, at)) if k == key => Some(at + DWELL_MS),
+            _ => None,
+        }
+    }
+
+    /// The next frame the pane needs for the selected row's `key`: the
+    /// wait label's next step, while its read is on its way. Its first
+    /// step is the dwell's end.
+    pub fn next_frame_ms(&self, key: &Key, now_ms: i64) -> Option<i64> {
+        let waits = match self.stored(key) {
+            None => true,
+            Some(Read::Missing) => matches!(key, Key::Number(_)),
+            Some(_) => false,
+        };
+        (waits && self.waiting.borrow().as_ref() == Some(key))
             .then(|| self.wait.next_frame_ms(now_ms))
             .flatten()
     }
 
-    fn stored(&self, id: &PrId) -> Option<&Read> {
-        self.read.as_ref().filter(|(i, _)| i == id).map(|(_, r)| r)
+    fn stored(&self, key: &Key) -> Option<&Read> {
+        self.read.as_ref().filter(|(k, _)| k == key).map(|(_, r)| r)
     }
 
-    /// Draw the preview of `row` in `area`.
-    pub fn render(&self, frame: &mut Frame, area: Rect, row: &PrSummary, ctx: &Ctx<'_>) {
-        let cols = usize::from(area.width);
-        let lines = self.lines(row, ctx, cols);
+    /// Draw `lines` from the pane's scroll on.
+    fn draw(&self, frame: &mut Frame, area: Rect, lines: Vec<Line<'static>>) {
         let height = usize::from(area.height);
         let max = lines.len().saturating_sub(height);
         let max = u16::try_from(max).unwrap_or(u16::MAX);
@@ -145,43 +412,205 @@ impl Preview {
         frame.render_widget(Paragraph::new(shown), area);
     }
 
-    /// Every row of the preview at `cols`.
-    fn lines(&self, row: &PrSummary, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
+    /// Note the row drawn and the frame's time: the dwell starts at the
+    /// first frame that draws a row.
+    fn drawn(&self, key: &Key, now_ms: i64) {
+        self.now_ms.set(now_ms);
+        let mut chosen = self.chosen.borrow_mut();
+        if chosen.as_ref().is_none_or(|(k, _)| k != key) {
+            *chosen = Some((key.clone(), now_ms));
+        }
+    }
+
+    /// Draw the preview of the PR list's `row` in `area`.
+    pub fn render(&self, frame: &mut Frame, area: Rect, row: &PrSummary, ctx: &Ctx<'_>) {
+        let key = Key::Id(row.id.clone());
+        self.drawn(&key, ctx.now_ms);
+        let cols = usize::from(area.width);
+        let mut lines = head(row, ctx, cols);
+        let read = self.stored(&key);
+        lines.extend(self.pr_part(row, read, &key, ctx, cols));
+        self.draw(frame, area, lines);
+    }
+
+    /// Draw `top`, then what `key` names (`None`: nothing more), in
+    /// `area`: landed and activity (founder, 2026-11-05).
+    pub fn render_top(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        top: Top,
+        key: Option<&Key>,
+        ctx: &Ctx<'_>,
+    ) {
+        let t = ctx.theme;
+        let cols = usize::from(area.width);
+        let read = key.and_then(|k| self.stored(k));
+        let title = top.title.or_else(|| match read {
+            Some(Read::Stored(v)) => Some(v.summary.title.clone()),
+            Some(Read::Runs(r)) => r.headline.clone(),
+            _ => None,
+        });
+        let mut lines = match title {
+            Some(title) => padded(&Line::styled(clean(&title), t.title), cols),
+            None => vec![Line::raw("")],
+        };
+        lines.extend(top.lines);
+        if let Some(size) = top.size.filter(|_| !matches!(read, Some(Read::Stored(_)))) {
+            lines.extend(fact("Size", size_spans(size, t), cols, t));
+        }
+        if let Some(key) = key {
+            self.drawn(key, ctx.now_ms);
+            lines.push(Line::raw(""));
+            match (key, read) {
+                (_, Some(Read::Stored(v))) => {
+                    let v = v.as_ref();
+                    lines.extend(self.pr_part(&v.summary, read, key, ctx, cols));
+                }
+                (Key::Commit { .. }, _) => lines.extend(self.commit_part(key, read, ctx, cols)),
+                (_, Some(Read::Failed(why))) => lines.extend(padded(
+                    &Line::styled(
+                        format!("{} cannot read the cache: {}", t.icons.bad, clean(why)),
+                        t.alert,
+                    ),
+                    cols,
+                )),
+                (_, Some(Read::HostFailed(why))) => lines.extend(padded(
+                    &Line::styled(
+                        format!(
+                            "{} cannot read the PR from GitHub: {}",
+                            t.icons.bad,
+                            clean(why)
+                        ),
+                        t.alert,
+                    ),
+                    cols,
+                )),
+                // Not read yet, or not in the cache: the host read
+                // follows after the dwell.
+                _ => lines.push(Line::styled(self.wait_label(key, "the PR", ctx), t.muted)),
+            }
+        }
+        self.draw(frame, area, lines);
+    }
+
+    /// The wait label for `key`'s read: its own clock (NEX-255).
+    fn wait_label(&self, key: &Key, what: &str, ctx: &Ctx<'_>) -> String {
+        if self.waiting.borrow().as_ref() != Some(key) {
+            self.wait.end();
+            self.waiting.replace(Some(key.clone()));
+        }
+        self.wait.label(what, ctx.theme.icons.ellipsis, ctx.now_ms)
+    }
+
+    /// A commit with no PR: its stored runs, worst first, as the runs
+    /// view lists them, or why none show (founder, 2026-11-05). Only the
+    /// first line of a commit is stored, as the top's title.
+    fn commit_part(
+        &self,
+        key: &Key,
+        read: Option<&Read>,
+        ctx: &Ctx<'_>,
+        cols: usize,
+    ) -> Vec<Line<'static>> {
+        let t = ctx.theme;
+        let mut out = vec![section_head("COMMIT", "", cols, t)];
+        let runs = match read {
+            // A commit that did not land, or is not mapped yet: the cache
+            // keeps no message and no runs for it.
+            Some(Read::Runs(r)) if r.landed_at_ms.is_none() => {
+                out.extend(padded(
+                    &Line::styled(
+                        "Not stored as a landed commit: no message or runs.",
+                        t.muted,
+                    ),
+                    cols,
+                ));
+                return out;
+            }
+            Some(Read::Runs(r)) => {
+                // ngt stores a commit's first line only.
+                out.extend(padded(
+                    &Line::styled("Only its first line is stored.", t.muted),
+                    cols,
+                ));
+                out.push(Line::raw(""));
+                r
+            }
+            Some(Read::Failed(why)) => {
+                out.extend(padded(
+                    &Line::styled(
+                        format!("{} cannot read the runs: {}", t.icons.bad, clean(why)),
+                        t.alert,
+                    ),
+                    cols,
+                ));
+                return out;
+            }
+            _ => {
+                out.push(Line::styled(self.wait_label(key, "the runs", ctx), t.muted));
+                return out;
+            }
+        };
+        if runs.runs.is_empty() {
+            let why = super::runs::RunsView::empty(runs, ctx.now_ms).trim();
+            out.extend(fact("Runs", vec![Span::styled(why, t.muted)], cols, t));
+            return out;
+        }
+        for (i, r) in runs.runs.iter().enumerate() {
+            let (glyph, style) = checks::mark(r.outcome(), t);
+            let mut value = vec![
+                Span::styled(glyph, style),
+                Span::raw(format!(" {}", clean(&r.name))),
+                Span::styled(format!(" · {}", super::runs::word(r)), style),
+            ];
+            // Blank when the host gave no times: never a guess.
+            if let Some(took) = r.took_ms(runs.synced_at_ms) {
+                value.push(Span::styled(format!(" · {}", duration(took)), t.muted));
+            }
+            out.extend(fact(if i == 0 { "Runs" } else { "" }, value, cols, t));
+        }
+        if runs.replaced > 0 {
+            out.extend(fact(
+                "",
+                vec![Span::styled(
+                    format!(
+                        "+{} older · C shows all",
+                        count(runs.replaced as u64, "run", "runs")
+                    ),
+                    t.faint,
+                )],
+                cols,
+                t,
+            ));
+        }
+        if let Some(at) = runs.synced_at_ms {
+            out.extend(padded(
+                &Line::styled(format!("runs from {}", ago(ctx.now_ms, at)), t.faint),
+                cols,
+            ));
+        }
+        out
+    }
+
+    /// The PR's own part, as the list's preview shows it: CI, review,
+    /// merge (open PRs), size, labels, how old, then the description.
+    fn pr_part(
+        &self,
+        row: &PrSummary,
+        read: Option<&Read>,
+        key: &Key,
+        ctx: &Ctx<'_>,
+        cols: usize,
+    ) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let now = ctx.now_ms;
-        let read = self.stored(&row.id);
         let view = match read {
             Some(Read::Stored(v)) => Some(v.as_ref()),
             _ => None,
         };
         let detail = view.and_then(|v| v.detail.as_ref());
         let mut out = Vec::new();
-
-        // The title is the one element in focus (NEX-252).
-        let title = Line::styled(clean(&row.title), t.title);
-        out.extend(padded(&title, cols));
-        let state = match (row.state, row.is_draft) {
-            (PrState::Open, true) => "draft",
-            (PrState::Open, false) => "open",
-            (PrState::Closed, _) => "closed",
-            (PrState::Merged, _) => "merged",
-        };
-        let author = match (&row.author_login, row.author_kind) {
-            (None, _) => "unknown author".to_owned(),
-            (Some(a), ngt_proto::AuthorKind::Bot) => format!("{} (bot)", clean(a)),
-            (Some(a), _) => clean(a),
-        };
-        let meta = Line::styled(
-            format!(
-                "{} · {author} · {state} · opened {}",
-                row.pr_ref,
-                ago(now, row.created_at_ms)
-            ),
-            t.muted,
-        );
-        out.extend(padded(&meta, cols));
-        out.push(Line::raw(""));
-
         let checks_now = current(row, detail);
         out.extend(fact("CI", self.ci(row, checks_now, ctx), cols, t));
         if let Some(d) = checks_now {
@@ -224,7 +653,7 @@ impl Preview {
             cols,
         ));
         out.push(Line::raw(""));
-        out.extend(self.description(row, read, ctx, cols));
+        out.extend(self.description(row, read, key, ctx, cols));
         out
     }
 
@@ -290,36 +719,18 @@ impl Preview {
         &self,
         row: &PrSummary,
         read: Option<&Read>,
+        key: &Key,
         ctx: &Ctx<'_>,
         cols: usize,
     ) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let mut out = Vec::new();
-        // The section head in faint capitals, as the PR view's (NEX-285);
-        // `more`: what follows it, muted.
-        let head = |more: &str| {
-            const HEAD: &str = "DESCRIPTION";
-            let used = 4 + HEAD.len() + super::text::width(more);
-            Line::from(vec![
-                Span::styled(format!(" {} ", t.icons.rule.repeat(2)), t.rule),
-                Span::styled(HEAD, t.faint),
-                Span::styled(more.to_owned(), t.muted),
-                Span::styled(
-                    format!(" {}", t.icons.rule.repeat(cols.saturating_sub(used + 1))),
-                    t.rule,
-                ),
-            ])
-        };
+        let head = |more: &str| section_head("DESCRIPTION", more, cols, t);
         let view = match read {
             None => {
-                if self.waiting.borrow().as_ref() != Some(&row.id) {
-                    self.wait.end();
-                    self.waiting.replace(Some(row.id.clone()));
-                }
                 out.push(head(""));
                 out.push(Line::styled(
-                    self.wait
-                        .label("the description", t.icons.ellipsis, ctx.now_ms),
+                    self.wait_label(key, "the description", ctx),
                     t.muted,
                 ));
                 return out;
@@ -332,7 +743,7 @@ impl Preview {
                 ));
                 return out;
             }
-            Some(Read::Failed(why)) => {
+            Some(Read::Failed(why) | Read::HostFailed(why)) => {
                 out.push(head(""));
                 out.extend(padded(
                     &Line::styled(
@@ -344,6 +755,7 @@ impl Preview {
                 return out;
             }
             Some(Read::Stored(v)) => v,
+            Some(Read::Runs(_)) => return out,
         };
         let tasks = match view.doc.tasks {
             Some(tasks) => format!(" · {} of {} tasks done", tasks.done, tasks.total),
@@ -384,8 +796,55 @@ impl Preview {
     }
 }
 
+/// The title, then the ref, author, state and age (muted), of the PR
+/// list's row.
+fn head(row: &PrSummary, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
+    let t = ctx.theme;
+    let mut out = Vec::new();
+    // The title is the one element in focus (NEX-252).
+    let title = Line::styled(clean(&row.title), t.title);
+    out.extend(padded(&title, cols));
+    let state = match (row.state, row.is_draft) {
+        (PrState::Open, true) => "draft",
+        (PrState::Open, false) => "open",
+        (PrState::Closed, _) => "closed",
+        (PrState::Merged, _) => "merged",
+    };
+    let author = match (&row.author_login, row.author_kind) {
+        (None, _) => "unknown author".to_owned(),
+        (Some(a), ngt_proto::AuthorKind::Bot) => format!("{} (bot)", clean(a)),
+        (Some(a), _) => clean(a),
+    };
+    let meta = Line::styled(
+        format!(
+            "{} · {author} · {state} · opened {}",
+            row.pr_ref,
+            ago(ctx.now_ms, row.created_at_ms)
+        ),
+        t.muted,
+    );
+    out.extend(padded(&meta, cols));
+    out.push(Line::raw(""));
+    out
+}
+
+/// A section head in faint capitals, as the PR view's (NEX-285); `more`:
+/// what follows it, muted.
+fn section_head(name: &'static str, more: &str, cols: usize, t: &Theme) -> Line<'static> {
+    let used = 4 + name.len() + super::text::width(more);
+    Line::from(vec![
+        Span::styled(format!(" {} ", t.icons.rule.repeat(2)), t.rule),
+        Span::styled(name, t.faint),
+        Span::styled(more.to_owned(), t.muted),
+        Span::styled(
+            format!(" {}", t.icons.rule.repeat(cols.saturating_sub(used + 1))),
+            t.rule,
+        ),
+    ])
+}
+
 /// `line` wrapped at `cols`, each row one cell in from the edge.
-fn padded(line: &Line<'_>, cols: usize) -> Vec<Line<'static>> {
+pub(crate) fn padded(line: &Line<'_>, cols: usize) -> Vec<Line<'static>> {
     wrap_line(line, cols.saturating_sub(1))
         .into_iter()
         .map(|mut row| {
@@ -395,12 +854,13 @@ fn padded(line: &Line<'_>, cols: usize) -> Vec<Line<'static>> {
         .collect()
 }
 
-/// `label` in its column, then `value`, wrapped under the value.
-fn fact(
+/// `label` in its column, then `value`, wrapped under the value. An
+/// empty label continues the fact above.
+pub(crate) fn fact(
     label: &str,
     value: Vec<Span<'static>>,
     cols: usize,
-    t: &crate::theme::Theme,
+    t: &Theme,
 ) -> Vec<Line<'static>> {
     let lead = LABEL + 1;
     let line = Line::from(value);
@@ -417,6 +877,20 @@ fn fact(
             row
         })
         .collect()
+}
+
+/// `+8 −5 · 2 files` in the diff's tones.
+fn size_spans(size: Size, t: &Theme) -> Vec<Span<'static>> {
+    let files = if size.changed_files == 1 {
+        "file"
+    } else {
+        "files"
+    };
+    vec![
+        Span::styled(format!("+{}", size.additions), t.added),
+        Span::styled(format!(" {}{}", t.icons.minus, size.deletions), t.removed),
+        Span::styled(format!(" · {} {files}", size.changed_files), t.muted),
+    ]
 }
 
 /// The detail, when its checks are for the row's head and at least as

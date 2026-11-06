@@ -242,8 +242,9 @@ impl Harness {
         self
     }
 
-    /// The account hides the list's preview (NEX-254): for tests of the
-    /// list's own columns on wide screens.
+    /// The account hides the preview (NEX-254; landed and activity too,
+    /// founder 2026-11-05): for tests of a list's own columns and of the
+    /// detail lines under it on wide screens.
     fn no_preview(mut self) -> Self {
         self.app.update(&Update::Prefs(ngt_core::prefs::Prefs {
             hide_preview: true,
@@ -9078,7 +9079,7 @@ mod activity_view {
     /// the rest of the row and WHO stays 16.
     #[test]
     fn a_wide_terminal_gives_ref_its_widest_value_and_who_the_rest() {
-        let mut h = opened(IconSet::Unicode);
+        let mut h = opened(IconSet::Unicode).no_preview();
         let who = "copilot-pull-request-reviewer";
         let mut f = feed();
         f.rows[0].event.actor_login = Some(who.into());
@@ -9284,7 +9285,7 @@ mod activity_view {
     /// rule sits between the events after and before the last look.
     #[test]
     fn days_are_local_and_new_rows_are_marked_by_insertion() {
-        let screen = opened(IconSet::Unicode).screen(200, 34);
+        let screen = opened(IconSet::Unicode).no_preview().screen(200, 34);
         let lines: Vec<&str> = screen.lines().collect();
         let at = |needle: &str| {
             lines
@@ -9610,6 +9611,7 @@ mod runs_view {
             replaced: 0,
             ci,
             landed_at_ms: Some(NOW - 3 * HOUR),
+            headline: Some("Hotfix: header height".into()),
             retention: ngt_core::ci::Retention { days: Some(90) },
             synced_at_ms: Some(NOW - 10_000),
             complete: true,
@@ -10916,7 +10918,7 @@ mod landed_view {
     /// "passed on retry", never "flaky".
     #[test]
     fn rows_show_the_pr_title_and_mark_changes_without_a_pr() {
-        let h = opened(IconSet::Unicode);
+        let h = opened(IconSet::Unicode).no_preview();
         let wide = h.screen(200, 50);
         let line = |screen: &str, oid: char| {
             screen
@@ -10967,20 +10969,32 @@ mod landed_view {
         h.app.update(&Update::Landed(Box::new(f)));
         h.press(KeyCode::Char('j'));
         let screen = h.screen(200, 50);
-        let size = |oid: char| {
-            let line = screen
+        let size = |title: &str| {
+            // The list's side of the pane's rule; the screen quotes each
+            // line.
+            let list = screen
                 .lines()
-                .find(|l| l.contains(&oid.to_string().repeat(7)))
-                .unwrap_or_else(|| panic!("no {oid} in\n{screen}"));
-            // The screen quotes each line.
-            let cells: Vec<&str> = line.trim_end_matches('"').split_whitespace().collect();
+                .map(|l| l.split('│').next().unwrap_or(l))
+                .find(|l| l.contains(title))
+                .unwrap_or_else(|| panic!("no {title} in\n{screen}"));
+            let cells: Vec<&str> = list.trim_end_matches('"').split_whitespace().collect();
             cells[cells.len().saturating_sub(2)..].join(" ")
         };
-        assert!(size('a').ends_with("+120 −30"), "{}", size('a'));
-        assert!(size('b').ends_with("+8 −5"), "{}", size('b'));
-        assert!(size('c').ends_with(" -"), "a direct push: {}", size('c'));
-        assert!(size('d').ends_with(" ?"), "PR not known: {}", size('d'));
-        assert!(size('e').ends_with(" -"), "a force push: {}", size('e'));
+        let a = size("Fix the lock in refresh");
+        assert!(a.ends_with("+120 −30"), "{a}");
+        let b = size("Bump the TLS crate");
+        assert!(b.ends_with("+8 −5"), "{b}");
+        let c = size("Hotfix: header height");
+        assert!(c.ends_with(" -"), "a direct push: {c}");
+        let d = size("Prepare the hotfix");
+        assert!(d.ends_with(" ?"), "PR not known: {d}");
+        let e = size("Rewrite the deploy script");
+        assert!(e.ends_with(" -"), "a force push: {e}");
+        // The pane gives the files too, before the PR is read.
+        assert!(screen.contains("│ Size    +8 −5 · 2 files"), "{screen}");
+        // Without the pane, the detail lines do.
+        h.press(KeyCode::Char('p'));
+        let screen = h.screen(200, 50);
         assert!(screen.contains("· PR +8 −5 · 2 files"), "{screen}");
     }
 
@@ -11056,7 +11070,7 @@ mod landed_view {
     /// as a direct push; a failing commit names its workflows.
     #[test]
     fn unknown_states_say_unknown() {
-        let mut h = opened(IconSet::Unicode);
+        let mut h = opened(IconSet::Unicode).no_preview();
         h.press(KeyCode::Char('j'));
         let screen = h.screen(200, 50);
         assert!(
@@ -11293,7 +11307,7 @@ mod landed_view {
     /// was green again. Rows above do not move.
     #[test]
     fn a_red_commit_explains_what_changed_since_green() {
-        let mut h = opened(IconSet::Unicode);
+        let mut h = opened(IconSet::Unicode).no_preview();
         // The red line in the header says "first failed at"; the
         // footer's own words are "failed here" and "red since".
         let footer = |s: &str| s.contains("failed here") || s.contains(" red since ");
@@ -11344,7 +11358,7 @@ mod landed_view {
 
     #[test]
     fn older_landed_keeps_the_filter_and_ignores_a_late_smaller_read() {
-        let mut h = opened(IconSet::Unicode);
+        let mut h = opened(IconSet::Unicode).no_preview();
         h.press(KeyCode::Char('/'));
         type_text(&mut h, "repo:cli/cli");
         h.press(KeyCode::Enter);
@@ -11397,7 +11411,7 @@ mod landed_view {
 
     /// A landing with long values in the columns that grow (NEX-283).
     fn with_long_values() -> Harness {
-        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        let mut h = Harness::new(IconSet::Unicode).with(normal()).no_preview();
         h.press(KeyCode::Char('L'));
         let mut f = feed();
         let long = &mut f.rows[1];
@@ -11460,7 +11474,7 @@ mod landed_view {
     /// PR keeps its size, as only a change with no PR has none.
     #[test]
     fn columns_keep_their_gap_and_a_force_push_keeps_its_size() {
-        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        let mut h = Harness::new(IconSet::Unicode).with(normal()).no_preview();
         h.press(KeyCode::Char('L'));
         let mut f = feed();
         let long = &mut f.rows[1];
@@ -11606,7 +11620,9 @@ mod landed_view {
     /// italic, as in the PR list; `/is:bot` keeps its rows only.
     #[test]
     fn a_bot_author_reads_as_a_bot_and_filters() {
-        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true))
+            .with(normal())
+            .no_preview();
         h.press(KeyCode::Char('L'));
         h.app.update(&Update::Landed(Box::new(feed())));
         let buf = h.drawn(120, 35).buffer().clone();
@@ -11708,7 +11724,7 @@ mod landed_view {
                     bg: [0x15, 0x19, 0x1f],
                 }),
             );
-        let mut h = Harness::themed(toned).with(normal());
+        let mut h = Harness::themed(toned).with(normal()).no_preview();
         h.app
             .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
         h.press(KeyCode::Char('L'));
@@ -11836,9 +11852,11 @@ mod landed_view {
             "{screen}"
         );
         assert!(screen.contains("main     1 red, 2 green, 1 ?"), "{screen}");
+        // The row only: the preview beside it ends the line.
         let push = screen
             .lines()
             .find(|l| l.contains("Hotfix: header"))
+            .and_then(|l| l.split('│').next())
             .unwrap();
         assert!(
             push.trim_end_matches('"').trim_end().ends_with('-'),
@@ -11900,7 +11918,7 @@ mod landed_view {
     /// revert is among the rows read: one line per topic, the title last.
     #[test]
     fn the_detail_says_when_the_revert_came() {
-        let mut h = opened(IconSet::Unicode);
+        let mut h = opened(IconSet::Unicode).no_preview();
         let mut f = feed();
         // The revert landed later, in the same repo.
         f.rows[0].repo = f.rows[1].repo.clone();
@@ -24449,6 +24467,17 @@ mod shots {
                 40,
             ),
             view("activity", &|| activity_view::opened(IconSet::Unicode)),
+            // Founder 2026-11-05: the preview beside landed and activity,
+            // its PR from the cache, and a landing with no PR.
+            view("landed preview", &|| {
+                feed_preview::landed(120, 35, IconSet::Unicode)
+            }),
+            view("activity preview", &|| {
+                feed_preview::activity(120, 35, IconSet::Unicode)
+            }),
+            view("landed commit preview", &|| {
+                feed_preview::commit(IconSet::Unicode)
+            }),
             view(":next", &|| next_view::with_queue(IconSet::Unicode)),
             view("ci board", &|| ci_board::shown(IconSet::Unicode)),
             view("checks", &|| ci_view::shown(IconSet::Unicode)),
@@ -24831,7 +24860,7 @@ mod one_look {
             assert_eq!(cell.fg, rule, "the rule in the description");
         }
 
-        let h = in_theme(t, || activity_view::opened(IconSet::Unicode));
+        let h = in_theme(t, || activity_view::opened(IconSet::Unicode).no_preview());
         let buf = draw(&h, 120, 30);
         let detail = row_of(&buf, "Today 11:51 · cli/cli · refs/heads/trunk");
         for cell in rule_after(&buf, detail - 1, 100) {
@@ -24858,7 +24887,7 @@ mod one_look {
             ),
             (
                 "landed",
-                || landed_view::opened(IconSet::Unicode),
+                || landed_view::opened(IconSet::Unicode).no_preview(),
                 "1 All",
                 " 5",
                 "Reverts",
@@ -25359,6 +25388,607 @@ mod preview {
             screen.contains("✗ cannot read the cache: database is locked"),
             "{screen}"
         );
+    }
+}
+
+/// Founder 2026-11-05: the preview beside landed and activity. A top
+/// block from the row shows at once; below it the row's PR from the
+/// cache by repo and number, read from GitHub only after the row stayed
+/// selected; a row with no PR shows its commit and runs. The same rules
+/// as the list's: from 120x30, `p`, `J`/`K`, the wait label.
+mod feed_preview {
+    use super::*;
+    use ngt_core::session::PrNumber;
+
+    fn number(repo: &str, n: u64) -> PrNumber {
+        PrNumber {
+            repo: repo.into(),
+            number: n,
+        }
+    }
+
+    /// The preview reads the app sent after the last frame.
+    fn asked(h: &mut Harness) -> Vec<Command> {
+        h.app.ask_prefetch();
+        commands_of(h)
+            .into_iter()
+            .filter(|c| {
+                matches!(
+                    c,
+                    Command::Preview(_)
+                        | Command::PreviewNumber(_)
+                        | Command::PreviewCommit { .. }
+                        | Command::FetchPreview(_)
+                )
+            })
+            .collect()
+    }
+
+    /// cli/cli#14437 as the cache holds it: merged, approved, labelled.
+    fn merged() -> PrView {
+        let mut v = with_detail(MIN);
+        let mut s = pr(
+            "cli/cli",
+            14437,
+            "Fix the lock in refresh",
+            Some("sam-k"),
+            3 * HOUR,
+            Some((Some(CiState::Success), Some(ReviewDecision::Approved))),
+        );
+        s.state = PrState::Merged;
+        s.labels = ["bug", "auth"]
+            .map(|name| Label {
+                name: name.into(),
+                color: "d73a4a".into(),
+            })
+            .to_vec();
+        v.summary = s;
+        let body =
+            "The refresh held the lock across the await, so a second refresh waited for the first.";
+        v.body = body.into();
+        v.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(body));
+        v
+    }
+
+    fn answer(h: &mut Harness, pr: PrNumber, view: Option<PrView>) {
+        h.app.update(&Update::PreviewNumber {
+            pr,
+            view: view.map(Box::new),
+        });
+    }
+
+    /// Landed at `w`x`rows`, with the first landing's PR answered from
+    /// the cache.
+    pub(super) fn landed(w: u16, rows: u16, icons: IconSet) -> Harness {
+        let mut h = landed_view::opened(icons);
+        h.screen(w, rows);
+        assert_eq!(
+            asked(&mut h),
+            [Command::PreviewNumber(number("cli/cli", 14437))]
+        );
+        answer(&mut h, number("cli/cli", 14437), Some(merged()));
+        h
+    }
+
+    /// Landed on the direct push, its commit's runs answered.
+    pub(super) fn commit(icons: IconSet) -> Harness {
+        let mut h = landed_view::opened(icons);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        h.screen(120, 35);
+        asked(&mut h);
+        h.app.update(&Update::LandingRuns(super::runs_view::red()));
+        h
+    }
+
+    /// Activity at `w`x`rows` on the merge of #14437, its PR answered.
+    pub(super) fn activity(w: u16, rows: u16, icons: IconSet) -> Harness {
+        let mut h = activity_view::opened(icons);
+        h.screen(w, rows);
+        h.press(KeyCode::Char('j'));
+        h.screen(w, rows);
+        let got = asked(&mut h);
+        assert_eq!(
+            got.last(),
+            Some(&Command::PreviewNumber(number("cli/cli", 14437))),
+            "{got:?}"
+        );
+        answer(&mut h, number("cli/cli", 14437), Some(merged()));
+        h
+    }
+
+    /// The pane's own text: what each row holds right of the rule.
+    fn pane(screen: &str) -> String {
+        screen
+            .lines()
+            .filter_map(|l| {
+                l.split_once('│')
+                    .map(|(_, p)| p.trim_end_matches(['"', ' ']))
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn landed_preview_200x50() {
+        let h = landed(200, 50, IconSet::Unicode);
+        let screen = h.screen(200, 50);
+        let p = pane(&screen);
+        for text in [
+            " Fix the lock in refresh",
+            " cli/cli#14437 · sam-k · merged by lena-s · Today 11:51",
+            " Landed  ✓ passing · CI 12m (median 6m) · waited 2m",
+            "         passed on retry (Tests)",
+            " Release unreleased",
+            " Reverted by #14462",
+            " Review  ✓ approved",
+            " Labels  bug · auth",
+            "── DESCRIPTION",
+            " The refresh held the lock across the await",
+        ] {
+            assert!(p.contains(text), "{text}\n{p}");
+        }
+        // The pane takes the footer's place.
+        assert!(
+            !screen.contains("Today 11:51 · cli/cli · aaaaaaa"),
+            "{screen}"
+        );
+        insta::assert_snapshot!(screen);
+    }
+
+    /// The landing's own size shows in the pane before the PR is read,
+    /// and when no read comes (offline); once the PR is read its own
+    /// Size fact takes over, so the size never shows twice.
+    #[test]
+    fn landed_pane_keeps_the_size_until_the_pr_is_read() {
+        let mut h = landed_view::opened(IconSet::Unicode);
+        let before = pane(&h.screen(200, 50));
+        assert!(before.contains(" Size    +120 −30 · 4 files"), "{before}");
+        asked(&mut h);
+        let mut read = merged();
+        read.summary.details.as_mut().unwrap().size = Some(ngt_core::cache::Size {
+            additions: 120,
+            deletions: 30,
+            changed_files: 4,
+        });
+        answer(&mut h, number("cli/cli", 14437), Some(read));
+        let after = pane(&h.screen(200, 50));
+        let sizes = after.lines().filter(|l| l.starts_with(" Size ")).count();
+        assert_eq!(sizes, 1, "{after}");
+        assert!(after.contains("+120"), "{after}");
+    }
+
+    #[test]
+    fn landed_preview_120x30() {
+        let h = landed(120, 30, IconSet::Unicode);
+        insta::assert_snapshot!(h.screen(120, 30));
+    }
+
+    #[test]
+    fn landed_preview_ascii_120x30() {
+        let h = landed(120, 30, IconSet::Ascii);
+        insta::assert_snapshot!(h.screen(120, 30));
+    }
+
+    #[test]
+    fn landed_preview_painted() {
+        let h = in_colour(|| landed(160, 40, IconSet::Unicode));
+        insta::assert_snapshot!(super::diff_view::painted(&h, 160, 40));
+    }
+
+    #[test]
+    fn activity_preview_200x50() {
+        let h = activity(200, 50, IconSet::Unicode);
+        let screen = h.screen(200, 50);
+        let p = pane(&screen);
+        for text in [
+            " Fix the lock in refresh",
+            " cli/cli#14437 · trunk · Today 11:50",
+            " Event   merged · trunk",
+            " Before  8888888",
+            " After   9999999",
+            " Commits 3",
+            " Actor   BagToad",
+            " Review  ✓ approved",
+            "── DESCRIPTION",
+        ] {
+            assert!(p.contains(text), "{text}\n{p}");
+        }
+        assert!(
+            !screen.contains("refs/heads/trunk · by BagToad"),
+            "{screen}"
+        );
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn activity_preview_120x30() {
+        let h = activity(120, 30, IconSet::Unicode);
+        insta::assert_snapshot!(h.screen(120, 30));
+    }
+
+    #[test]
+    fn activity_preview_ascii_120x30() {
+        let h = activity(120, 30, IconSet::Ascii);
+        insta::assert_snapshot!(h.screen(120, 30));
+    }
+
+    #[test]
+    fn activity_preview_painted() {
+        let h = in_colour(|| activity(160, 40, IconSet::Unicode));
+        insta::assert_snapshot!(super::diff_view::painted(&h, 160, 40));
+    }
+
+    /// Below 120x30 neither the pane nor `p` shows, and the detail
+    /// lines under the rows stay; at 80x24 too.
+    #[test]
+    fn no_pane_below_120x30() {
+        for (w, rows) in [(119, 40), (200, 29), (80, 24)] {
+            let mut h = landed_view::opened(IconSet::Unicode);
+            let screen = h.screen(w, rows);
+            assert!(!screen.contains("Landed  ✓"), "{w}x{rows}\n{screen}");
+            assert!(
+                screen.contains("Today 11:51 · cli/cli · aaaaaaa"),
+                "{screen}"
+            );
+            assert!(!screen.contains("p preview"), "{screen}");
+            assert!(asked(&mut h).is_empty(), "no read without the pane");
+            h.press(KeyCode::Char('p'));
+            assert!(commands_of(&mut h).is_empty(), "nothing saved");
+
+            let mut h = activity_view::opened(IconSet::Unicode);
+            let screen = h.screen(w, rows);
+            assert!(!screen.contains("Event   push"), "{w}x{rows}\n{screen}");
+            assert!(
+                screen.contains("Today 11:51 · cli/cli · refs/heads/trunk"),
+                "{screen}"
+            );
+            assert!(asked(&mut h).is_empty(), "no read without the pane");
+        }
+        let h = landed_view::opened(IconSet::Unicode);
+        insta::assert_snapshot!("landed_no_pane_80x24", h.screen(80, 24));
+    }
+
+    /// The column of the pane's rule on a body row.
+    fn rule_at(screen: &str) -> Option<usize> {
+        let lines: Vec<&str> = screen.lines().collect();
+        lines[lines.len() / 2]
+            .trim_start_matches('"')
+            .chars()
+            .position(|c| c == '│')
+    }
+
+    /// One split for every view (founder, 2026-11-05): the list keeps
+    /// 80 columns, the pane takes two fifths, at most 100.
+    #[test]
+    fn every_view_splits_at_the_same_column() {
+        for (w, rows) in [(120, 30), (160, 40), (200, 50)] {
+            let list = Harness::new(IconSet::Unicode).with(normal());
+            list.screen(w, rows);
+            let at = rule_at(&list.screen(w, rows));
+            let pane = (w * 2 / 5).min(w - 81).min(100);
+            assert_eq!(
+                at,
+                Some(usize::from(w - pane - 1)),
+                "the list at {w}x{rows}"
+            );
+            let landed = landed(w, rows, IconSet::Unicode);
+            assert_eq!(rule_at(&landed.screen(w, rows)), at, "landed at {w}x{rows}");
+            let activity = activity(w, rows, IconSet::Unicode);
+            assert_eq!(
+                rule_at(&activity.screen(w, rows)),
+                at,
+                "activity at {w}x{rows}"
+            );
+        }
+    }
+
+    /// `p` hides the pane in landed and activity, saved per account and
+    /// shared with the list; the detail lines come back. `p` again
+    /// shows it and hides them.
+    #[test]
+    fn p_hides_the_pane_and_brings_the_footer_back() {
+        let mut h = landed(200, 50, IconSet::Unicode);
+        assert!(h.screen(200, 50).contains("p      preview"));
+        h.press(KeyCode::Char('p'));
+        assert!(commands_of(&mut h).contains(&Command::HidePreview(true)));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("preview hidden · p shows it"), "{screen}");
+        assert!(!screen.contains("Landed  ✓"), "{screen}");
+        assert!(
+            screen.contains("Today 11:51 · cli/cli · aaaaaaa"),
+            "{screen}"
+        );
+        assert!(asked(&mut h).is_empty(), "no reads while hidden");
+        // One choice for the account: activity and the list hide it too.
+        h.press(KeyCode::Char('A'));
+        h.app
+            .update(&Update::Activity(Box::new(activity_view::feed())));
+        let screen = h.screen(200, 50);
+        assert!(!screen.contains("Event   push"), "{screen}");
+        assert!(
+            screen.contains("Today 11:51 · cli/cli · refs/heads/trunk"),
+            "{screen}"
+        );
+        h.press(KeyCode::Char('p'));
+        assert!(commands_of(&mut h).contains(&Command::HidePreview(false)));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("Event   push"), "{screen}");
+        assert!(
+            !screen.contains("refs/heads/trunk · by BagToad"),
+            "{screen}"
+        );
+        h.press(KeyCode::Char('p'));
+        h.press(KeyCode::Char('-'));
+        h.press(KeyCode::Esc);
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("Fix token refresh race"),
+            "the list: {screen}"
+        );
+        assert!(!screen.contains("── DESCRIPTION"), "{screen}");
+    }
+
+    fn long() -> PrView {
+        let mut v = merged();
+        let text: String = (1..=60).map(|n| format!("line {n}\n\n")).collect();
+        v.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&text));
+        v
+    }
+
+    /// `J` and `K` scroll the pane, not the rows; another row's pane
+    /// starts at its top.
+    #[test]
+    fn shift_j_and_k_scroll_the_pane() {
+        let mut h = landed(200, 34, IconSet::Unicode);
+        answer(&mut h, number("cli/cli", 14437), Some(long()));
+        let title_row = |s: &str| {
+            s.lines()
+                .position(|l| l.contains("│ Fix the lock in refresh"))
+        };
+        assert!(title_row(&h.screen(200, 34)).is_some());
+        for _ in 0..3 {
+            h.press(KeyCode::Char('J'));
+        }
+        let moved = h.screen(200, 34);
+        assert!(title_row(&moved).is_none(), "scrolled: {moved}");
+        assert!(moved.contains("› ✓ passing"), "the rows keep their cursor");
+        for _ in 0..500 {
+            h.press(KeyCode::Char('J'));
+        }
+        h.press(KeyCode::Char('K'));
+        let up = h.screen(200, 34);
+        assert!(!up.contains("line 60") && up.contains("line 59"), "{up}");
+        // Another row's pane starts at its top, long as it is; its
+        // answer comes before its first frame.
+        h.press(KeyCode::Char('j'));
+        assert_eq!(
+            asked(&mut h),
+            [Command::PreviewNumber(number("org/api-gateway", 4812))]
+        );
+        answer(&mut h, number("org/api-gateway", 4812), Some(long()));
+        let next = h.screen(200, 34);
+        assert!(next.contains("│ Bump the TLS crate to 0.24"), "{next}");
+    }
+
+    /// The pane follows the row: each new row asks once, the latest of
+    /// a burst only, and a row asks again when it comes back on top.
+    #[test]
+    fn the_pane_follows_the_row() {
+        let mut h = landed(200, 50, IconSet::Unicode);
+        assert!(asked(&mut h).is_empty(), "nothing new");
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        h.screen(200, 50);
+        assert_eq!(
+            asked(&mut h),
+            [Command::PreviewCommit {
+                repo: "org/web-app".into(),
+                oid: "c".repeat(40),
+            }],
+            "the latest only"
+        );
+        h.press(KeyCode::Char('k'));
+        h.screen(200, 50);
+        assert_eq!(
+            asked(&mut h),
+            [Command::PreviewNumber(number("org/api-gateway", 4812))]
+        );
+        let screen = h.screen(200, 50);
+        assert!(
+            pane(&screen).contains(" Bump the TLS crate to 0.24"),
+            "{screen}"
+        );
+        assert!(!screen.contains("Fix the lock in refresh\n"), "{screen}");
+    }
+
+    /// A PR the cache does not hold is read from GitHub only once its
+    /// row stayed selected for 300 ms: moving on costs no request, the
+    /// app wakes for the dwell's end, and one read goes out.
+    #[test]
+    fn a_missing_pr_is_read_from_github_after_the_dwell() {
+        let mut h = landed_view::opened(IconSet::Unicode);
+        h.screen(200, 50);
+        asked(&mut h);
+        answer(&mut h, number("cli/cli", 14437), None);
+        assert_eq!(h.app.next_frame_ms(), Some(NOW + 300), "the dwell's end");
+        h.app.set_now(NOW + 299);
+        h.screen(200, 50);
+        assert!(asked(&mut h).is_empty(), "not yet");
+        // Moving on: the next row starts its own dwell.
+        h.press(KeyCode::Char('j'));
+        h.screen(200, 50);
+        assert_eq!(
+            asked(&mut h),
+            [Command::PreviewNumber(number("org/api-gateway", 4812))]
+        );
+        answer(&mut h, number("org/api-gateway", 4812), None);
+        h.app.set_now(NOW + 500);
+        h.screen(200, 50);
+        assert!(asked(&mut h).is_empty(), "moving fast costs no request");
+        h.app.set_now(NOW + 600);
+        h.screen(200, 50);
+        assert_eq!(
+            asked(&mut h),
+            [Command::FetchPreview(number("org/api-gateway", 4812))]
+        );
+        h.app.set_now(NOW + 2_000);
+        h.screen(200, 50);
+        assert!(asked(&mut h).is_empty(), "one read");
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("Reading the PR"), "{screen}");
+        let mut pr = merged();
+        pr.summary.title = "Bump the TLS crate to 0.24".into();
+        answer(&mut h, number("org/api-gateway", 4812), Some(pr));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("── DESCRIPTION"), "{screen}");
+        assert_eq!(h.app.next_frame_ms(), None, "the answer came: no timer");
+    }
+
+    /// A late answer from GitHub for a row the user left does not take
+    /// the selected row's place: its preview stays, with no wait label
+    /// (review of #424). A late failure does not either.
+    #[test]
+    fn a_late_answer_for_the_row_left_keeps_the_selected_rows() {
+        for fails in [false, true] {
+            let mut h = landed_view::opened(IconSet::Unicode);
+            h.screen(200, 50);
+            asked(&mut h);
+            answer(&mut h, number("cli/cli", 14437), None);
+            h.app.set_now(NOW + 300);
+            h.screen(200, 50);
+            assert_eq!(
+                asked(&mut h),
+                [Command::FetchPreview(number("cli/cli", 14437))]
+            );
+            h.press(KeyCode::Char('j'));
+            h.screen(200, 50);
+            asked(&mut h);
+            let mut pr = merged();
+            pr.summary.title = "Bump the TLS crate to 0.24".into();
+            answer(&mut h, number("org/api-gateway", 4812), Some(pr));
+            if fails {
+                h.app.update(&Update::PreviewNumberFailed {
+                    pr: number("cli/cli", 14437),
+                    message: "GitHub answered 502".into(),
+                    from_host: true,
+                });
+            } else {
+                answer(&mut h, number("cli/cli", 14437), Some(merged()));
+            }
+            let screen = h.screen(200, 50);
+            assert!(screen.contains("── DESCRIPTION"), "{fails}: {screen}");
+            assert!(!screen.contains("Reading the PR"), "{fails}: {screen}");
+            assert!(!screen.contains("502"), "{fails}: {screen}");
+            assert_eq!(h.app.next_frame_ms(), None, "{fails}: no wait label");
+        }
+    }
+
+    /// A PR the cache holds is never read from GitHub.
+    #[test]
+    fn a_cached_pr_is_not_read_from_github() {
+        let mut h = landed(200, 50, IconSet::Unicode);
+        h.app.set_now(NOW + 5_000);
+        h.screen(200, 50);
+        assert!(asked(&mut h).is_empty());
+        assert_eq!(h.app.next_frame_ms(), None);
+    }
+
+    /// A failed read says why in the pane; the landing stays.
+    #[test]
+    fn a_failed_read_says_why_and_keeps_the_landing() {
+        let mut h = landed(200, 50, IconSet::Unicode);
+        h.app.update(&Update::PreviewNumberFailed {
+            pr: number("cli/cli", 14437),
+            message: "GitHub answered 502".into(),
+            from_host: true,
+        });
+        let p = pane(&h.screen(200, 50));
+        assert!(
+            p.contains("✗ cannot read the PR from GitHub: GitHub answered 502"),
+            "{p}"
+        );
+        assert!(p.contains(" Fix the lock in refresh"), "{p}");
+        assert!(p.contains(" Landed  ✓ passing"), "{p}");
+        h.app.update(&Update::PreviewNumberFailed {
+            pr: number("cli/cli", 14437),
+            message: "database is locked".into(),
+            from_host: false,
+        });
+        let p = pane(&h.screen(200, 50));
+        assert!(
+            p.contains("✗ cannot read the cache: database is locked"),
+            "{p}"
+        );
+    }
+
+    /// A row with no PR shows its commit: the headline, its stored
+    /// runs, never a guess. An answer for another commit is not taken.
+    #[test]
+    fn a_row_with_no_pr_shows_its_commit_and_runs() {
+        let mut h = landed(200, 50, IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        h.screen(200, 50);
+        asked(&mut h);
+        let p = pane(&h.waited(200, 50));
+        assert!(p.contains("Reading the runs"), "{p}");
+        h.app.update(&Update::LandingRuns(super::runs_view::red()));
+        // The runs view's answer for another commit changes nothing.
+        let other = ngt_core::landed::LandingRuns {
+            oid: "d".repeat(40),
+            ..(*super::runs_view::red()).clone()
+        };
+        h.app
+            .update(&Update::LandingRuns(std::sync::Arc::new(other)));
+        let screen = h.screen(200, 50);
+        let p = pane(&screen);
+        for text in [
+            " Hotfix: header height",
+            " org/web-app ccccccc · lena-s · Today 09:11",
+            " Landed  ◉ running",
+            "── COMMIT",
+            " Only its first line is stored.",
+            " Runs    ✗ Tests · failing · 12m",
+        ] {
+            assert!(p.contains(text), "{text}\n{p}");
+        }
+        assert!(!p.contains("DESCRIPTION"), "{p}");
+        insta::assert_snapshot!(screen);
+
+        // Activity: the push's commit, its headline as the title.
+        let mut h = activity_view::opened(IconSet::Unicode);
+        h.screen(200, 50);
+        let commit = Command::PreviewCommit {
+            repo: "cli/cli".into(),
+            oid: "a".repeat(40),
+        };
+        assert_eq!(asked(&mut h), [commit]);
+        let runs = ngt_core::landed::LandingRuns {
+            repo: "cli/cli".into(),
+            oid: "a".repeat(40),
+            headline: Some("Release the lock before the await".into()),
+            ..(*super::runs_view::red()).clone()
+        };
+        h.app
+            .update(&Update::LandingRuns(std::sync::Arc::new(runs)));
+        let p = pane(&h.screen(200, 50));
+        assert!(p.contains(" Release the lock before the await"), "{p}");
+        assert!(p.contains(" Runs    ✗ Tests · failing"), "{p}");
+    }
+
+    /// The PR's read says so after 300 ms; before, its row is blank.
+    /// The first frame already has the pane and offers `p`: the view
+    /// knows the terminal's size before it draws, so no key moves.
+    #[test]
+    fn the_wait_label_shows_after_300_ms() {
+        let mut h = landed_view::opened(IconSet::Unicode);
+        let quiet = h.screen(200, 50);
+        assert!(quiet.contains("│ Fix the lock in refresh"), "{quiet}");
+        assert!(quiet.contains("p      preview"), "{quiet}");
+        assert!(!quiet.contains("Reading the PR"), "{quiet}");
+        let screen = h.waited(200, 50);
+        assert!(pane(&screen).contains("Reading the PR"), "{screen}");
     }
 }
 

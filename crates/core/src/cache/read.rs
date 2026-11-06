@@ -4270,11 +4270,13 @@ pub(super) fn landing_runs(
         Option<i64>,
         Option<i64>,
         Option<bool>,
+        String,
     );
     let head: Option<Head> = tx
         .query_row(
             "SELECT c.repo_db_id, e.occurred_at_ms, s.push_since_ms, s.queue_since_ms,
-                    s.last_success_ms, r.ci_retention_days, s.last_error IS NOT NULL
+                    s.last_success_ms, r.ci_retention_days, s.last_error IS NOT NULL,
+                    c.headline
              FROM landed_commits c
              JOIN events e ON e.event_key = c.event_key
              JOIN repos r ON r.repo_db_id = c.repo_db_id
@@ -4290,12 +4292,13 @@ pub(super) fn landing_runs(
                     r.get(4)?,
                     r.get(5)?,
                     r.get(6)?,
+                    r.get(7)?,
                 ))
             },
         )
         .optional()
         .map_err(|e| Error::cache("read the landing", e))?;
-    let Some((repo_id, at, push, queue, synced_at_ms, days, failed)) = head else {
+    let Some((repo_id, at, push, queue, synced_at_ms, days, failed, headline)) = head else {
         return Ok(LandingRuns {
             repo,
             oid,
@@ -4303,6 +4306,7 @@ pub(super) fn landing_runs(
             replaced: 0,
             ci: Ci::Unknown,
             landed_at_ms: None,
+            headline: None,
             retention: crate::ci::Retention::default(),
             synced_at_ms: None,
             complete: false,
@@ -4352,6 +4356,7 @@ pub(super) fn landing_runs(
         runs,
         ci,
         landed_at_ms: Some(at),
+        headline: Some(headline),
         retention: crate::ci::Retention {
             days: days.and_then(|d| u32::try_from(d).ok()),
         },

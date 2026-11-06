@@ -442,6 +442,54 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   description says it is being read. Focus stays on the list: `J` `K`
   scroll the pane, `p` hides it (kept per account), Enter opens the PR.
   Below 120x30 neither the pane nor `p` shows.
+- The preview in other views (founder, 2026-11-05: landed and activity
+  now; `:next`, search, overlap and the CI board next). One pane for all
+  (`components/preview.rs`), with the list's rules: from 120x30, the
+  same split (the rows keep 80 columns, the pane takes two fifths, at
+  most 100, after a rule), `p` (one choice per account for every view),
+  `J` `K`, it follows the selected row and starts at its top, and the
+  wait label. While it shows, it takes the place of the detail lines
+  under the rows; below 120x30, or with `p` off, they come back. The
+  pane has two parts:
+  ```
+  │ Fix the lock in refresh
+  │ cli/cli#14437 · sam-k · merged by lena-s · Today 11:51
+  │
+  │ Landed  ✓ passing · CI 12m (median 6m) · waited 2m
+  │         passed on retry (Tests)
+  │ Release unreleased
+  │ Reverted by #14462
+  │
+  │ CI      ✓ passing · 2m ago
+  │ Review  ✓ approved
+  │ Size    +120 −30 · 4 files
+  │ Labels  bug · auth
+  │ updated 3h ago · 3 comments · data from 2m ago
+  │
+  │ ── DESCRIPTION ────────────────
+  │ The refresh held the lock across the await …
+  ```
+  The top block comes from the row and shows at once: the title in
+  bold, a muted ref line, then facts with faint labels. Below it, the
+  row's PR as the list's preview shows it (CI, review, merge for open
+  PRs, size, labels, age, the description). The PR is read from the
+  cache by repo and number. A PR the cache does not hold is read from
+  GitHub once the row stayed selected for 300 ms, when the wait label
+  shows (`Reading the PR⋯`): in the user's lane, through the same fetch
+  as `:pr show`, which stores it. One such read runs at a time; a newer
+  one waits, and replaces one that waits; a new selection drops a
+  waiting read of another PR. Moving through the rows reads nothing
+  from GitHub, and a frame never reads. A failed read says why in the
+  pane (`✗ cannot read the PR from GitHub: …`) and the top block stays.
+  Until the PR is read, and when its read fails, the top block ends with
+  the size the row holds (`Size  +8 −5 · 2 files`), so the pane gives it
+  at once and offline. Once the PR is read, the PR's own Size fact
+  replaces it, so the size shows once.
+  A row with no PR shows its commit below the top block: `── COMMIT`,
+  `Only its first line is stored.` (ngt stores no commit message), and
+  the commit's stored runs, worst first, as the runs view lists them, or
+  why none show. A commit that is not stored as a landing says `Not
+  stored as a landed commit: no message or runs.`
 - A landing's runs (NEX-290, founder 2026-11-03: "runs, then logs"):
   Enter or `C` on a landed commit with no PR number, or `C` on a red
   landing with a PR, whose failing `push` run sits on the merge commit.
@@ -526,7 +574,16 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   its time against the median, the wait, a retry, and the revert links
   in the notable tone (`reverted by #14462 at 10:15, 1h 36m later` when
   the revert is among the rows read); then why a red commit is red;
-  the title last, as the row shows it too. Above the column heads, the quick filters as tabs, as the PR
+  the title last, as the row shows it too. From 120x30 the preview
+  takes the detail's place (founder, 2026-11-05): its top block is the
+  landing. The title (the PR's, else the headline), the ref line
+  (`cli/cli#14437 · sam-k · merged by lena-s · Today 11:51`; the short
+  commit for a change with no PR; `force push` in the notable tone),
+  then Landed (the CI state in its tone, `CI 12m (median 6m)`, `waited
+  2m`, and `passed on retry (Tests)` under it), Release, `Reverts` and
+  `Reverted by` in the notable tone, Failed (failed workflows no red
+  streak explains) and Red (each red workflow, as the detail says it).
+  Above the column heads, the quick filters as tabs, as the PR
   list's sections: All, Red (`ci:fail`), Reverts (`is:revert|reverted`),
   Direct (`is:direct`), Bots (`is:bot`), each with how many rows it
   shows with the `/` filter on top; Red's count in alert; Tab and
@@ -571,6 +628,15 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   `9999999..aaaaaaa` between commits (git's notation; `›` reads as the
   cursor). Activity's detail is muted and names the day as landed's
   does (`Today 11:51`, the year when it is not this year's; NEX-286).
+  From 120x30 the preview takes the detail's place (founder,
+  2026-11-05): the top block is the event. Its title is the PR's, or
+  the commit's headline, once read; with neither to read, the event
+  (`deleted branch · fix-race`). The ref line holds the repo and PR, the
+  ref and when; the facts are Event (the kind as the row says it, and
+  the ref), Before and After (`none` for all zeros), Commits (when
+  known) and Actor. The heatmap keeps its rule: it shows when the body
+  has its rows with the detail there, so the pane does not bring it to
+  a 30-row terminal.
   Overlap's NOT KNOWN head is faint capitals with its count; a failed
   read while the map stays is in warn. Landed says passing,
   failing and not known; its `ci:` filter keeps its values

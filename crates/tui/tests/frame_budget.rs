@@ -1712,8 +1712,62 @@ fn facet_budget(app: &mut ngt_tui::app::App, term: &mut queue::Sink) {
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
     let _serial = serial();
-    use ngt_core::events::{EventRecord, Feed, FeedRow, MAX_FEED_LIMIT};
     let (mut app, mut term) = queue::app_with_full_list();
+    let built = open_full_activity(&mut app, |_| None);
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    assert!(check.backend().to_string().contains("org/repo-0"));
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::PageDown,
+        KeyCode::Char('G'),
+        KeyCode::Char('g'),
+    ];
+    let mut times: Vec<Duration> = (0..400)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    let median = times[times.len() / 2];
+    let p99 = times[times.len() * 99 / 100];
+    eprintln!("activity: built in {built:?}; key to frame: median {median:?}, p99 {p99:?}");
+    assert!(built < BUDGET, "building took {built:?}");
+    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
+    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    facet_budget(&mut app, &mut term);
+    // Reopening on a remembered value far down the picker must also
+    // fit, and the selected value must remain visible after scrolling.
+    let last_ref = format!("feature-{}", ngt_core::events::MAX_FEED_LIMIT - 1);
+    app.handle_key(KeyEvent::from(KeyCode::Char('f')));
+    for c in last_ref.chars() {
+        app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+    }
+    app.handle_key(KeyEvent::from(KeyCode::Esc));
+    facet_budget(&mut app, &mut term);
+    app.handle_key(KeyEvent::from(KeyCode::Char('f')));
+    check.draw(|f| app.render(f)).unwrap();
+    assert!(check.backend().to_string().contains(&last_ref));
+    app.handle_key(KeyEvent::from(KeyCode::Esc));
+    // NEX-159: `/` with the view's own fields, typed at the list limit.
+    within_budget(
+        "activity filter key to frame",
+        typed_filter(
+            &mut app,
+            &mut term,
+            "org:org -kind:push|merge @user1 is:new ref:feature-1",
+        ),
+    );
+}
+
+/// Open activity with its feed at its expanded limit (5,000 rows over
+/// 90 days); `pr` links an event to a PR. Returns how long the feed's
+/// arrival took.
+fn open_full_activity(app: &mut ngt_tui::app::App, pr: impl Fn(usize) -> Option<u64>) -> Duration {
+    use ngt_core::events::{EventRecord, Feed, FeedRow, MAX_FEED_LIMIT};
     app.set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
     app.handle_key(KeyEvent::from(KeyCode::Char('A')));
     let step = 90 * 24 * 3_600_000 / MAX_FEED_LIMIT as i64;
@@ -1733,7 +1787,7 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
             },
             repo: format!("org/repo-{}", i % 23),
             seq: i as i64,
-            pr: None,
+            pr: pr(i),
             commits: None,
             pr_size: None,
             new: i % 5 == 0,
@@ -1766,7 +1820,17 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
     };
     let start = Instant::now();
     app.update(&ngt_core::session::Update::Activity(Box::new(feed)));
-    let built = start.elapsed();
+    start.elapsed()
+}
+
+/// NEX-50: the landed list at its expanded limit (2,000 commits over 30 days):
+/// building the rows on arrival and every keystroke fit the frame budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    let built = open_full_landed(&mut app);
     let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
     check.draw(|f| app.render(f)).unwrap();
     assert!(check.backend().to_string().contains("org/repo-0"));
@@ -1787,43 +1851,33 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
     times.sort();
     let median = times[times.len() / 2];
     let p99 = times[times.len() * 99 / 100];
-    eprintln!("activity: built in {built:?}; key to frame: median {median:?}, p99 {p99:?}");
+    eprintln!("landed: built in {built:?}; key to frame: median {median:?}, p99 {p99:?}");
     assert!(built < BUDGET, "building took {built:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
     facet_budget(&mut app, &mut term);
-    // Reopening on a remembered value far down the picker must also
-    // fit, and the selected value must remain visible after scrolling.
-    let last_ref = format!("feature-{}", MAX_FEED_LIMIT - 1);
-    app.handle_key(KeyEvent::from(KeyCode::Char('f')));
-    for c in last_ref.chars() {
-        app.handle_key(KeyEvent::from(KeyCode::Char(c)));
-    }
-    app.handle_key(KeyEvent::from(KeyCode::Esc));
-    facet_budget(&mut app, &mut term);
-    app.handle_key(KeyEvent::from(KeyCode::Char('f')));
-    check.draw(|f| app.render(f)).unwrap();
-    assert!(check.backend().to_string().contains(&last_ref));
-    app.handle_key(KeyEvent::from(KeyCode::Esc));
     // NEX-159: `/` with the view's own fields, typed at the list limit.
     within_budget(
-        "activity filter key to frame",
+        "landed filter key to frame",
         typed_filter(
             &mut app,
             &mut term,
-            "org:org -kind:push|merge @user1 is:new ref:feature-1",
+            "-ci:fail|unknown @user1 -is:direct kind:merge repo:repo-1",
         ),
     );
 }
 
-/// NEX-50: the landed list at its expanded limit (2,000 commits over 30 days):
-/// building the rows on arrival and every keystroke fit the frame budget.
-#[test]
-#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
-fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
-    let _serial = serial();
+/// The landed row `i` of `open_full_landed`: every third has a PR, the
+/// others none or one not known.
+fn full_landed_pr(i: usize) -> ngt_core::landed::PrLink {
+    use ngt_core::landed::PrLink;
+    [PrLink::Pr(i as u64 + 1), PrLink::None, PrLink::Unknown][i % 3]
+}
+
+/// Open landed with its list at its expanded limit (2,000 commits over
+/// 30 days). Returns how long the feed's arrival took.
+fn open_full_landed(app: &mut ngt_tui::app::App) -> Duration {
     use ngt_core::landed::{Ci, Feed, LandedRow, MAX_FEED_LIMIT, PrLink, Release};
-    let (mut app, mut term) = queue::app_with_full_list();
     app.set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
     app.handle_key(KeyEvent::from(KeyCode::Char('L')));
     let step = 30 * 24 * 3_600_000 / MAX_FEED_LIMIT as i64;
@@ -1837,7 +1891,7 @@ fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
             kind: ["push", "pr_merge", "merge_queue_merge"][i % 3].into(),
             actor_login: Some(format!("user{}", i % 17)),
             position: (i % 2) as u32,
-            pr: [PrLink::Pr(i as u64 + 1), PrLink::None, PrLink::Unknown][i % 3],
+            pr: full_landed_pr(i),
             ci: [Ci::Pass, Ci::Fail, Ci::Running, Ci::Unknown][i % 4],
             failed: if i % 4 == 1 {
                 vec!["Lint".into(), "Tests".into()]
@@ -1924,41 +1978,7 @@ fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
     };
     let start = Instant::now();
     app.update(&ngt_core::session::Update::Landed(Box::new(feed)));
-    let built = start.elapsed();
-    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
-    check.draw(|f| app.render(f)).unwrap();
-    assert!(check.backend().to_string().contains("org/repo-0"));
-    let keys = [
-        KeyCode::Char('j'),
-        KeyCode::PageDown,
-        KeyCode::Char('G'),
-        KeyCode::Char('g'),
-    ];
-    let mut times: Vec<Duration> = (0..400)
-        .map(|i| {
-            let start = Instant::now();
-            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
-            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-            start.elapsed()
-        })
-        .collect();
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    eprintln!("landed: built in {built:?}; key to frame: median {median:?}, p99 {p99:?}");
-    assert!(built < BUDGET, "building took {built:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
-    facet_budget(&mut app, &mut term);
-    // NEX-159: `/` with the view's own fields, typed at the list limit.
-    within_budget(
-        "landed filter key to frame",
-        typed_filter(
-            &mut app,
-            &mut term,
-            "-ci:fail|unknown @user1 -is:direct kind:merge repo:repo-1",
-        ),
-    );
+    start.elapsed()
 }
 
 /// NEX-290: a landing's runs. A commit holds few runs; 2,000 is the
@@ -2040,6 +2060,7 @@ fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
         replaced: 0,
         ci: Ci::Fail,
         landed_at_ms: Some(queue::NOW),
+        headline: None,
         retention: ngt_core::ci::Retention::default(),
         synced_at_ms: Some(queue::NOW),
         complete: true,
@@ -3723,6 +3744,179 @@ fn the_preview_of_a_long_pr_repaints_within_budget() {
     eprintln!("preview: key to frame: median {median:?}, p99 {p99:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+}
+
+/// A PR with a 2,000-line description and 100 checks: the preview's
+/// largest answer.
+fn long_pr(summary: ngt_core::cache::PrSummary) -> ngt_core::cache::PrView {
+    use ngt_core::cache::{CheckKind, CheckRecord, PrDetailView, PrView};
+    let word = "w".repeat(30);
+    let body: Vec<String> = (0..2_000)
+        .map(|i| format!("line {i}: {word} {word} {word} {word} {word} {word} {word} {word}"))
+        .collect();
+    let body = body.join("\n");
+    let doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&body));
+    let checks: Vec<CheckRecord> = (0..100)
+        .map(|i| CheckRecord {
+            key: format!("run:{}", i + 1),
+            kind: CheckKind::Run,
+            name: format!("job {i}"),
+            workflow: Some("CI".into()),
+            event: None,
+            status: Some("COMPLETED".into()),
+            conclusion: Some(if i % 10 == 0 { "FAILURE" } else { "SUCCESS" }.into()),
+            started_at_ms: Some(queue::NOW - 600_000),
+            completed_at_ms: Some(queue::NOW - 300_000),
+            url: None,
+        })
+        .collect();
+    PrView {
+        node_id: format!("PR_{}", summary.id.number),
+        summary,
+        body,
+        code: Default::default(),
+        doc,
+        detail: Some(PrDetailView {
+            life: None,
+            stack_layers: None,
+            pr_updated_at_ms: None,
+            fetched_at_ms: queue::NOW,
+            head_sha: None,
+            checks,
+            checks_total: 100,
+            check_medians: Vec::new(),
+            events_known: true,
+            merge: None,
+            reviews: vec![],
+            requested_reviewers: vec![],
+            requested_total: 0,
+            threads: vec![],
+            threads_total: 0,
+            thread_commits: Default::default(),
+            merge_oid: Some(None),
+            checks_at_ms: queue::NOW,
+            opinions: None,
+            conversation: None,
+        }),
+        since_review: None,
+        landing: None,
+        files: None,
+        overlap: None,
+    }
+}
+
+/// Key to frame through `keys`, with the preview's read asked after each
+/// frame and `answer` (the selected row's index) sent at once.
+fn preview_times(
+    app: &mut ngt_tui::app::App,
+    term: &mut queue::Sink,
+    keys: &[KeyCode],
+    mut answer: impl FnMut(&mut ngt_tui::app::App, usize),
+) -> Vec<Duration> {
+    let mut selected = 0;
+    let mut times: Vec<Duration> = (0..300)
+        .map(|i| {
+            let start = Instant::now();
+            let key = keys[i % keys.len()];
+            app.handle_key(KeyEvent::from(key));
+            if key == KeyCode::Char('j') {
+                selected += 1;
+                app.ask_prefetch();
+                answer(app, selected);
+            }
+            draw_synced(term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    times
+}
+
+/// Founder 2026-11-05: landed and activity at their row limits with the
+/// preview at 200x50. Each `j` selects the next row, and its PR arrives
+/// with a 2,000-line description, or its commit's runs; `J` scrolls.
+/// Key, answer and frame stay within the budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn the_feed_previews_repaint_within_budget() {
+    use ngt_core::landed::{LandingRuns, PrLink, WorkflowRun};
+    use ngt_core::session::{PrNumber, Update};
+    let _serial = serial();
+    let keys = [KeyCode::Char('j'), KeyCode::Char('j'), KeyCode::Char('J')];
+    let runs = |repo: String, oid: String| LandingRuns {
+        runs: (0..20)
+            .map(|k| WorkflowRun {
+                run_id: k + 1,
+                workflow_id: k + 1,
+                name: format!("workflow {k}"),
+                event: "push".into(),
+                head_sha: oid.clone(),
+                status: "completed".into(),
+                conclusion: Some(if k % 4 == 0 { "failure" } else { "success" }.into()),
+                attempt: 1,
+                created_at_ms: queue::NOW - 600_000,
+                started_at_ms: Some(queue::NOW - 600_000),
+                updated_at_ms: Some(queue::NOW - 60_000),
+            })
+            .collect(),
+        repo,
+        oid,
+        replaced: 3,
+        ci: ngt_core::landed::Ci::Fail,
+        landed_at_ms: Some(queue::NOW - 3_600_000),
+        headline: Some("Change the service layer".into()),
+        retention: Default::default(),
+        synced_at_ms: Some(queue::NOW),
+        complete: true,
+        sync_failed: false,
+    };
+
+    let (mut app, mut term) = queue::app_with_full_list();
+    open_full_landed(&mut app);
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    let times = preview_times(&mut app, &mut term, &keys, |app, i| {
+        // The rows are newest first, as `open_full_landed` built them.
+        let repo = format!("org/repo-{}", i % 23);
+        match full_landed_pr(i) {
+            PrLink::Pr(number) => app.update(&Update::PreviewNumber {
+                pr: PrNumber { repo, number },
+                view: Some(Box::new(long_pr(queue::pr(number)))),
+            }),
+            PrLink::None | PrLink::Unknown => app.update(&Update::LandingRuns(
+                std::sync::Arc::new(runs(repo, format!("{:040x}", i))),
+            )),
+        }
+    });
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    let screen = check.backend().to_string();
+    assert!(
+        screen.contains("line 1: ") || screen.contains("Runs    "),
+        "the pane holds an answer: {screen}"
+    );
+    within_budget("landed preview key to frame", times);
+
+    let (mut app, mut term) = queue::app_with_full_list();
+    open_full_activity(&mut app, |i| (i % 2 == 0).then_some(i as u64 + 1));
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    let times = preview_times(&mut app, &mut term, &keys, |app, i| {
+        let repo = format!("org/repo-{}", i % 23);
+        if i % 2 == 0 {
+            app.update(&Update::PreviewNumber {
+                pr: PrNumber {
+                    repo,
+                    number: i as u64 + 1,
+                },
+                view: Some(Box::new(long_pr(queue::pr(i as u64 + 1)))),
+            });
+        } else {
+            app.update(&Update::LandingRuns(std::sync::Arc::new(runs(
+                repo,
+                "b".repeat(40),
+            ))));
+        }
+    });
+    within_budget("activity preview key to frame", times);
 }
 
 /// NEX-255: a full list while 8 changed rows fade, in the full colour

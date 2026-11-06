@@ -1,0 +1,54 @@
+---
+source: crates/tui/tests/render.rs
+expression: "super::diff_view::painted(&h, 160, 40)"
+---
+ ngt · activity                                                                                                                ✗ data from 2m ago · sync failed
+ccccc.........................................................................................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+
+  CONTEXT                               NAVIGATE                ACT                     VIEW                    GO TO                   MORE
+  account  torben@github.com            j/k   move              o open in browser       r sync                  : command               C      checks
+  showing  7 events                     enter open PR                                   / filter                L landed                p      preview
+  window   last 7 days                  J/K   scroll preview                            m older                 d diff                  ctrl-e header
+  filter   none                         esc   back                                      f filter by value       ? all keys
+
+ Activity · ◉ 4 new since you looked 3h ago · 5 repos · last 7 days · 7 events
+..........cccccccccccccccccccccccccccccccccc
+ ✗ 1 repo failed to sync · 312 branch events hidden (--type branch)
+.rrrrrrrrrrrrrrrrrrrrrrr
+   TIME   REPO             KIND           REF                         PR                   SIZE│ Fix the lock in refresh
+ Today                                                                                         │ cli/cli#14437 · trunk · Today 11:50
+ ◉ 11:51  cli/cli          push           trunk                                               ?│
+.cc
+›◉ 11:50  cli/cli          merged         trunk                       #14437         +120   −30│ Event   merged · trunk
+ccc........................ggggggggggggggg.........................................gggggg.rrrrr..........gggggg
+ ◉ 10:11  org/api-gateway  force-push     fix-race                    #4812                   ?│ Before  8888888
+.cc........................mmmmmmmmmmmmmmm
+ ◉ 01:30  org/api-gateway  push           night                       #4790                   ?│ After   9999999
+.cc
+ Yesterday                                                                                     │ Commits 3
+   19:11  org/web-app      push           main                                                ?│ Actor   BagToad
+   18:11  org/web-app      merged (queue) main                                                ?│
+...........................ggggggggggggggg
+ Tue 22 Sep                                                                                    │ CI      ✓ passing · 2m ago
+.........................................................................................................g
+   20:11  org/infra        push           tag v1.4.0                                          ?│ Review  ✓ approved · asked: org/platform
+.........................................................................................................g
+                                                                                               │ Size    not known (not read for this head yet) · 1 open thread
+                                                                                               │ Labels  bug · auth
+                                                                                               │ updated 3h ago · 3 comments · data from 2m ago · detail from 1m
+                                                                                               │ ago
+                                                                                               │
+                                                                                               │ ── DESCRIPTION ────────────────────────────────────────────────
+                                                                                               │ The refresh held the lock across the await, so a second refresh
+                                                                                               │ waited for the first.
+                                                                                               │
+                                                                                               │
+                                                                                               │
+                                                                                               │
+                                                                                               │
+                                                                                               │
+                                                                                               │
+                                                                                               │
+                                                                                               │
+                                                                                               │
+                                                                                               │

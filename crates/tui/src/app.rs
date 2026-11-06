@@ -529,6 +529,9 @@ pub struct App {
     /// The account's view choices, as the session last sent them: a view
     /// opened later gets them too (NEX-177).
     prefs: Option<ngt_core::prefs::Prefs>,
+    /// `p`'s choice for the preview pane and the terminal's size: one
+    /// that every view with a pane shares (founder, 2026-11-05).
+    pane: crate::components::preview::Shared,
     flow: Option<Flow>,
     /// The PR a view asked to open (Enter in `:landed`), and which of
     /// its views (`d` opens the diff, NEX-289), until it is found or
@@ -675,8 +678,12 @@ impl App {
     /// `sections` in the order the session got them; the first is shown.
     pub fn new(theme: Theme, sections: Vec<Section>, commands: mpsc::Sender<Command>) -> Self {
         let section_titles = sections.iter().map(|s| s.title.clone()).collect();
+        let pane = crate::components::preview::Shared::default();
+        let mut list = PrListView::new(sections.clone());
+        list.share_preview(&pane);
         Self {
-            stack: vec![Box::new(PrListView::new(sections.clone()))],
+            stack: vec![Box::new(list)],
+            pane,
             forward: Vec::new(),
             last_went_back: false,
             left: Vec::new(),
@@ -2478,6 +2485,7 @@ impl App {
                     view.update(&Update::Prefs(prefs.clone()));
                 }
                 view.share_file_picks(&self.file_picks);
+                view.share_preview(&self.pane);
                 let facets = self.facet_memory.entry(view.name()).or_default();
                 view.share_facet_memory(facets);
                 self.stack.push(view);
@@ -2614,6 +2622,7 @@ impl App {
                         Command::HideDiffFiles(hide) => p.hide_diff_files = *hide,
                         Command::DiffHideSpace(hide) => p.diff_hide_space = *hide,
                         Command::DiffWrap(wrap) => p.diff_no_wrap = !*wrap,
+                        Command::HidePreview(hide) => p.hide_preview = *hide,
                         _ => {}
                     }
                 }
@@ -3022,6 +3031,7 @@ impl App {
             Update::Values(values) => self.values = values.clone(),
             Update::Prefs(prefs) => {
                 self.small_header = prefs.small_header;
+                self.pane.set_hidden(prefs.hide_preview);
                 self.prefs = Some(prefs.clone());
             }
             // What `o` did (NEX-70): the view on top asked.
@@ -3137,6 +3147,8 @@ impl App {
     fn render_views(&self, frame: &mut Frame) {
         let area = frame.area();
         self.size.set((area.width, area.height));
+        // Before the header: it asks the views which keys work (`p`).
+        self.pane.set_size((area.width, area.height));
         let large = self.large_header(area);
         let (header, body, below) = if large {
             let [header, body] =
@@ -5557,6 +5569,7 @@ mod tests {
             replaced: 0,
             ci: Ci::Fail,
             landed_at_ms: Some(1),
+            headline: None,
             retention: Default::default(),
             synced_at_ms: Some(1),
             complete: true,

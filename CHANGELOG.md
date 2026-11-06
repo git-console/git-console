@@ -12,6 +12,19 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Added
+- Landed and activity show a preview beside the rows from 120x30, as
+  the PR list does (founder, 2026-11-05). On top, the landing or the
+  event from the row: the title, a ref line, and labelled facts (CI on
+  the landing against the median, the wait, a retry, the release, the
+  reverts, red workflows; or the event, before and after, the commits
+  and who pushed). Below, the row's PR as the list's preview shows it,
+  from the cache. A PR the cache does not hold is read from GitHub only
+  after the row stayed selected for 300 ms, one read at a time; moving
+  through the rows reads nothing. Until the PR is read, the top block
+  gives the PR's size the row holds. A row with no PR shows its commit's
+  stored runs. The preview takes the place of the detail lines under
+  the rows; `p` hides it, for every view with a preview, and `J` `K`
+  scroll it.
 - `:theme` sets the mode and the background too (NEX-306). `b` cycles
   the mode, auto, dark and light (`[ui] background`), and `t` gives the
   background to the theme or the terminal (`[ui] transparent`); each

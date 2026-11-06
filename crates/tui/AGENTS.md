@@ -170,8 +170,29 @@ actionable.
   the list: a test of the list's own columns at 200 columns uses
   `Harness::no_preview()`, and a test that reads a whole row cuts it at
   the `│` (the pane's text beside the row changes when the row moves).
-  The view learns the terminal size only at its first frame: draw once
+  The list learns the terminal size only at its first frame: draw once
   before `p` in a test.
+- Every view with a preview (founder, 2026-11-05: the list, landed,
+  activity; part 2 adds `:next`, search, overlap, the CI board) uses
+  `preview::Preview` and splits with `preview::split`. A view gives
+  `render_top` a `Top` (its title and lines, built with `preview::fact`
+  and `padded` at the pane's width) and a `Key`: `Number` (a PR by
+  repo and number), `Commit` (no PR: its stored runs) or none. It calls
+  `Preview::wants` from `wants_preview`, `next_frame_ms` and
+  `came_back`, and passes `PreviewNumber*` and `LandingRuns*` answers
+  to `Preview::update`. `p` and the size come from `preview::Shared`,
+  which the app hands to each view (`share_preview`) and sizes before
+  each frame; the list keeps its own size so its snapshots stay. The
+  host read (`FetchPreview`) goes out from `wants` once the row stayed
+  `DWELL_MS` (the wait label's 300 ms; its timer wakes the app), never
+  from a frame. A test of a feed's columns or detail lines at 120x30 or
+  more uses `Harness::no_preview()`; a test that reads a whole row cuts
+  it at the `│`. The pane's `draw` clamps the scroll to the content: a
+  test of "a new row starts at the top" answers the new row before its
+  first frame, or the clamp resets the scroll and the test proves
+  nothing. Landed and activity drop the footer while the pane shows;
+  activity's heatmap still measures its rows as if the footer were
+  there.
 - Built-in themes (NEX-256) are `themes.rs`. `App::render` ends with
   `Theme::paint`, which fills cells a view left at `Color::Reset` with
   the theme's text and background colours: a test that reads RGB

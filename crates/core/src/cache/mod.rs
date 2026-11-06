@@ -1223,6 +1223,20 @@ impl Cache {
             .await
     }
 
+    /// One PR by `owner/repo` and number, or `None` if it is not cached:
+    /// the preview of a landed or activity row. One read job, so a
+    /// newer selection can skip it while it waits.
+    pub async fn get_pr_by_number(&self, full_name: String, number: u64) -> Result<Option<PrView>> {
+        let host = self.account.host.clone();
+        self.read(
+            move |conn| match read::find_pr(conn, &host, &full_name, number)? {
+                Some(id) => read::get_pr(conn, &host, &id),
+                None => Ok(None),
+            },
+        )
+        .await
+    }
+
     /// Record that the user opened a PR; retention keeps it longer.
     pub async fn mark_opened(&self, id: PrId, now_ms: i64) -> Result<()> {
         let host = self.account.host.clone();

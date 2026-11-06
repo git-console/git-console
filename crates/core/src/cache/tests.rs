@@ -8216,6 +8216,7 @@ mod flow_rows {
         assert_eq!(got.ci, Ci::Fail);
         assert_eq!(got.ci, feed.rows[0].ci);
         assert_eq!(got.landed_at_ms, Some(feed.rows[0].landed_at_ms));
+        assert_eq!(got.headline, Some(feed.rows[0].headline.clone()));
     }
 
     /// NEX-290: no stored run says what is known. A runs list that does

@@ -132,6 +132,9 @@ const KEYS: &[Entry] = &[
     // NEX-289: the event's PR's diff and checks, as in the list.
     crate::keys::DIFF,
     crate::keys::CHECKS,
+    // The preview, as the list's (founder, 2026-11-05).
+    crate::keys::PREVIEW,
+    crate::keys::SCROLL_PREVIEW,
 ];
 
 const MOVE: usize = 0;
@@ -146,6 +149,8 @@ const FACETS: usize = 8;
 const OLDER: usize = 9;
 const DIFF: usize = 11;
 const CHECKS: usize = 12;
+const PREVIEW: usize = 13;
+const SCROLL_PREVIEW: usize = 14;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Row {
@@ -194,6 +199,10 @@ pub struct ActivityView {
     /// The feed's heat by weekday and local hour (NEX-263), built when
     /// a feed arrives, never in a frame.
     heat: Option<HeatGrid>,
+    /// The chosen event's preview beside the rows, from 120x30
+    /// (founder, 2026-11-05); `p` hides it for the account.
+    preview: super::preview::Preview,
+    pane: super::preview::Shared,
 }
 
 /// Body rows the activity view needs before it shows the heatmap
@@ -373,6 +382,82 @@ impl ActivityView {
             any_pr: false,
             any_page: false,
             heat: None,
+            preview: super::preview::Preview::default(),
+            pane: super::preview::Shared::default(),
+        }
+    }
+
+    /// The preview is on screen: switched on, with room for it.
+    fn preview_on(&self) -> bool {
+        self.pane.on()
+    }
+
+    /// What the preview reads for `row`: its PR by number, or the commit
+    /// it put on the branch (founder, 2026-11-05). A deleted branch
+    /// names none.
+    fn preview_key(row: &FeedRow) -> Option<super::preview::Key> {
+        use super::preview::Key;
+        if let Some(number) = row.pr {
+            return Some(Key::Number(ngt_core::session::PrNumber {
+                repo: row.repo.clone(),
+                number,
+            }));
+        }
+        let oid = row.event.after_oid.as_deref()?;
+        (row.event.kind != "branch_deletion" && oid.bytes().any(|b| b != b'0')).then(|| {
+            Key::Commit {
+                repo: row.repo.clone(),
+                oid: oid.to_owned(),
+            }
+        })
+    }
+
+    /// The preview's top block (founder, 2026-11-05): the event, from
+    /// the row, at `cols`. Its title is the PR's, or the commit's, once
+    /// read.
+    fn preview_top(&self, row: &FeedRow, ctx: &Ctx<'_>, cols: usize) -> super::preview::Top {
+        use super::preview::{fact, padded};
+        let t = ctx.theme;
+        let e = &row.event;
+        let git_ref = ref_name(&e.git_ref);
+        let mut head = vec![match row.pr {
+            Some(n) => format!("{}#{n}", clean(&row.repo)),
+            None => clean(&row.repo),
+        }];
+        head.push(clean(&git_ref));
+        head.push(super::feed::when(e.occurred_at_ms, ctx.now_ms, &self.tz));
+        let mut lines = padded(&Line::styled(head.join(" · "), t.muted), cols);
+        lines.push(Line::raw(""));
+        let (word, style) = kind_word(&e.kind, t);
+        lines.extend(fact(
+            "Event",
+            vec![
+                Span::styled(word.clone(), style),
+                Span::styled(format!(" · {}", clean(&git_ref)), t.muted),
+            ],
+            cols,
+            t,
+        ));
+        for (label, oid) in [("Before", &e.before_oid), ("After", &e.after_oid)] {
+            let value = match oid.as_deref() {
+                Some(o) if o.bytes().all(|b| b == b'0') => Span::styled("none", t.muted),
+                Some(o) => Span::raw(o.chars().take(7).collect::<String>()),
+                None => Span::styled(NOT_KNOWN, t.muted),
+            };
+            lines.extend(fact(label, vec![value], cols, t));
+        }
+        if let Some(n) = row.commits {
+            lines.extend(fact("Commits", vec![Span::raw(n.to_string())], cols, t));
+        }
+        lines.extend(fact("Actor", vec![Span::raw(who_of(e))], cols, t));
+        // With nothing to read, the event itself is the title.
+        let title = Self::preview_key(row)
+            .is_none()
+            .then(|| format!("{word} · {}", clean(&git_ref)));
+        super::preview::Top {
+            title,
+            lines,
+            size: row.pr.and(row.pr_size),
         }
     }
 
@@ -794,15 +879,7 @@ impl ActivityView {
         let e = &r.event;
         let time = local(e.occurred_at_ms, tz)
             .map_or_else(|| "--:--".into(), |z| z.strftime("%H:%M").to_string());
-        let (word, style) = match e.kind.as_str() {
-            "push" => ("push", Style::new()),
-            "force_push" => ("force-push", t.notable),
-            "pr_merge" => ("merged", t.good),
-            "merge_queue_merge" => ("merged (queue)", t.good),
-            "branch_creation" => ("new branch", t.muted),
-            "branch_deletion" => ("deleted branch", t.muted),
-            other => (other, t.muted),
-        };
+        let (word, style) = kind_word(&e.kind, t);
         let git_ref = ref_name(&e.git_ref);
         let short = |oid: &Option<String>| {
             oid.as_deref()
@@ -852,7 +929,7 @@ impl ActivityView {
         }
         if kind_w > 0 {
             spans.push(Span::styled(
-                format!("{} ", fit(word, kind_w - 1, t.icons.ellipsis)),
+                format!("{} ", fit(&word, kind_w - 1, t.icons.ellipsis)),
                 style,
             ));
         }
@@ -915,6 +992,20 @@ impl Widest {
         }
         w
     }
+}
+
+/// An event's kind as its row says it, in its tone.
+fn kind_word(kind: &str, t: &crate::theme::Theme) -> (String, Style) {
+    let (word, style) = match kind {
+        "push" => ("push", Style::new()),
+        "force_push" => ("force-push", t.notable),
+        "pr_merge" => ("merged", t.good),
+        "merge_queue_merge" => ("merged (queue)", t.good),
+        "branch_creation" => ("new branch", t.muted),
+        "branch_deletion" => ("deleted branch", t.muted),
+        other => (other, t.muted),
+    };
+    (clean(word), style)
 }
 
 /// A ref as its row says it: a branch's name, `tag v1.4.0`.
@@ -1003,9 +1094,36 @@ impl Component for ActivityView {
     /// The wait label's next step, while the first read is on its way
     /// (NEX-255).
     fn next_frame_ms(&self, now_ms: i64, _theme: &crate::theme::Theme) -> Option<i64> {
-        (self.feed.is_none() && self.error.is_none())
+        let first = (self.feed.is_none() && self.error.is_none())
             .then(|| self.wait.next_frame_ms(now_ms))
-            .flatten()
+            .flatten();
+        // The preview's wait label, and the end of its dwell.
+        let preview = self
+            .chosen()
+            .filter(|_| self.preview_on())
+            .and_then(Self::preview_key)
+            .and_then(|key| self.preview.next_frame_ms(&key, now_ms));
+        first.into_iter().chain(preview).min()
+    }
+
+    /// The chosen event's PR or commit, when the preview shows (founder,
+    /// 2026-11-05).
+    fn wants_preview(&mut self) -> Option<Command> {
+        if !self.preview_on() {
+            return None;
+        }
+        let key = self.chosen().and_then(Self::preview_key);
+        self.preview.wants(key, 0)
+    }
+
+    /// On top again, or a read was lost (NEX-145): the preview reads
+    /// again.
+    fn came_back(&mut self) {
+        self.preview.came_back();
+    }
+
+    fn share_preview(&mut self, pane: &super::preview::Shared) {
+        self.pane = pane.clone();
     }
 
     fn available(&self, index: usize) -> bool {
@@ -1020,6 +1138,9 @@ impl Component for ActivityView {
             // An event with nothing to open on GitHub (NEX-280).
             BROWSE => self.chosen().is_some_and(Self::has_page),
             CLEAR => self.query.is_some(),
+            // Only where the preview fits (NEX-44, as the list's).
+            PREVIEW => self.pane.room(),
+            SCROLL_PREVIEW => self.preview_on() && self.chosen().is_some(),
             OLDER => self.feed.as_ref().is_some_and(|f| {
                 if f.filter == self.filter {
                     self.filter.older(f.total).is_some()
@@ -1218,6 +1339,12 @@ impl Component for ActivityView {
                 self.query = None;
                 self.build();
             }
+            (PREVIEW, _) => {
+                let (note, cmd) = super::preview::toggle(&self.pane);
+                self.note = Some(note);
+                return Action::Send(cmd);
+            }
+            (SCROLL_PREVIEW, code) => self.preview.scroll(code == KeyCode::Char('J')),
             _ => return Action::None,
         }
         Action::Consumed
@@ -1254,6 +1381,10 @@ impl Component for ActivityView {
                 self.finding = None;
                 self.note = Some(Message::failure(message.clone()));
             }
+            Update::PreviewNumber { .. }
+            | Update::PreviewNumberFailed { .. }
+            | Update::LandingRuns(_)
+            | Update::LandingRunsFailed { .. } => self.preview.update(event),
             _ => {}
         }
         if self.facets.is_open()
@@ -1299,6 +1430,18 @@ impl Component for ActivityView {
             }
             _ => body,
         };
+        // The preview beside the rows takes the footer's place (founder,
+        // 2026-11-05); without it, the footer shows.
+        let (body, pane) = match self.chosen() {
+            Some(row) if self.preview_on() => {
+                let (list, pane) = super::preview::split(frame, body, ctx.theme);
+                let top = self.preview_top(row, ctx, usize::from(pane.width));
+                let key = Self::preview_key(row);
+                self.preview.render_top(frame, pane, top, key.as_ref(), ctx);
+                (list, true)
+            }
+            _ => (body, false),
+        };
         let cols = usize::from(body.width.max(1));
         let foot: Vec<_> = self
             .footer(ctx)
@@ -1310,6 +1453,10 @@ impl Component for ActivityView {
         } else {
             (foot.len() + 1).min(usize::from(body.height) / 3)
         };
+        // The heat needs its rows as if the detail were there: the pane
+        // gives the detail's rows to the events, not to the heat.
+        let heat_room = body.height.saturating_sub(foot_h as u16) >= HEAT_FROM;
+        let foot_h = if pane { 0 } else { foot_h };
         let [body, foot_area] =
             Layout::vertical([Constraint::Fill(1), Constraint::Length(foot_h as u16)]).areas(body);
         if foot_h > 0 {
@@ -1322,7 +1469,7 @@ impl Component for ActivityView {
         }
         // The heatmap above the events on a tall screen (NEX-263).
         let body = match (&self.heat, &self.feed) {
-            (Some(heat), Some(feed)) if body.height >= HEAT_FROM && heat.hours > 0 => {
+            (Some(heat), Some(feed)) if heat_room && heat.hours > 0 => {
                 let [top, rest] =
                     Layout::vertical([Constraint::Length(HEAT_ROWS), Constraint::Fill(1)])
                         .areas(body);
