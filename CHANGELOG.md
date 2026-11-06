@@ -6,11 +6,6 @@ tool copies the matching section into the GitHub release notes.
 
 ## Unreleased
 
-### Deprecated
-- `f` in the diff goes in the next release (NEX-298). It now does what
-  Tab and `/` do, and it says so. It opens no popup: the names filter in
-  the files pane.
-
 ### Added
 - Landed and activity show a preview beside the rows from 120x30, as
   the PR list does (founder, 2026-11-05). On top, the landing or the
@@ -554,14 +549,345 @@ tool copies the matching section into the GitHub release notes.
 - `:search` and `ngt search` take qualifiers: `author:`, `repo:`,
   `org:`, `is:pr|commit|open|closed|merged|draft`, `#123` and
   `since:7d`, alone or with terms (NEX-159).
-
-### Security
-- Update the Markdown parser to 0.13.6 for RUSTSEC-2026-0433 (quadratic
-  parsing of nested image wikilinks). ngt keeps the wikilink option off,
-  so it was not exposed.
-- Update the Markdown parser to 0.13.5 and require that patch version.
-  It fixes RUSTSEC-2026-0414 and malformed Markdown panics. The wikilink
-  option affected by the advisory is off in ngt.
+- Diff navigation (NEX-156). The file in view keeps its header on the
+  first line, with its place ("file 3/8"). `]` and `[` go to the next and
+  the previous hunk; `}` and `{` go to the next and the previous file,
+  also from inside a file. At the last or the first one nothing moves and
+  the header says so. In the diff, `[` and `]` no longer go back and
+  forward; `esc` still goes back.
+- `t` in the diff shows the file tree: folders first, with line and
+  thread counts, and GitHub's Viewed marks (✓ viewed, ↻ changed since
+  viewed, ? not known). The diff header says "12/40 viewed"; `n` goes to
+  the next file not viewed. ngt reads the marks and never sets them.
+- Generated files (lock files and other names GitHub Linguist marks
+  generated) are folded in the diff, with a line that counts them. `z`
+  shows or folds them.
+- `d` in the PR list opens the chosen PR's diff. Thread marks show when
+  the PR's detail arrives, also after the diff (NEX-158).
+- Size and conflicts (NEX-160). The PR view shows "+120 −30 in 8 files"
+  and a Base line: "conflicts with main", "no conflicts with main", or
+  "GitHub is still checking for conflicts". From 140 columns the list
+  has a SIZE column (`+1.2k −340`) and a conflict column (`↯`, ascii
+  `X`; `?` while GitHub still checks or ngt has not read it; nothing for
+  "no conflicts"); from 200 columns also FILES, and the title stops at
+  80 cells. Narrower lists tag a conflict `[conflict]`, and leave the
+  repo column out when every row on screen is in one repo. `ngt next`
+  and `ngt pr status` records have `size` and `mergeable`. A list page
+  takes about 0.45 s longer to read.
+- `scripts/run-ngt` builds and runs a checkout with normal files (`cached`),
+  an empty cache and state (`cold`), or no saved ngt setup (`fresh`). Test
+  folders stay separate from normal files and remain available after exit.
+- `:next` marks a PR with activity you have not read, as GitHub says
+  at the last sync: `[new activity]` before its title, `(new activity)`
+  in `ngt next`, and `read_by_viewer` in its record. GitHub's flag
+  follows the notification thread, so ngt claims nothing when it says
+  read (NEX-119).
+- Accessibility: `[ui] palette = "colorblind"` draws passing CI and added
+  diff lines in blue, not green. `[ui] cursor = "selection"` puts the
+  terminal's cursor on the selected row, so screen readers and magnifiers
+  follow it (NEX-85).
+- Alerts: while you are away, ngt tells the terminal when a PR newly
+  asks for your review, CI newly fails on one of your PRs, or a default
+  branch in your world turns red. OSC 9 desktop notifications in
+  Ghostty, iTerm2, kitty and WezTerm; a bell elsewhere and in tmux. On
+  by default; `[alerts] on = []` turns them off. To see new review
+  requests, ngt reads `:next`'s searches every 10 minutes (three search
+  points) and keeps syncing for up to 8 idle hours (NEX-132).
+- Refs are links in terminals that show them (OSC 8): a PR's number in
+  the list, its ref in the PR view and in `:next`, a commit's short ID in
+  `:landed`. The URL is the one `o` opens (NEX-84).
+- `y` copies the URL of what `o` opens, `Y` its ref (`owner/name#123`,
+  or `owner/name@` and a short commit ID), in every view with `o`. On this
+  machine a clipboard tool takes it; in tmux, tmux's buffer; over SSH the
+  terminal, by OSC 52. The status line says which (NEX-84).
+- Native stacked PRs (a GitHub public preview), read-only. The list tags
+  a stacked PR `[stack 3/7]`. The PR view says its layer, the stack and
+  its base, and counts the layers below by state ("1 merged, 1 draft
+  below"), or says what it does not know (NEX-39).
+- Review writes in the grammar: `ngt pr approve`, `request-changes`,
+  `comment`, `reply <PR> <THREAD>`, `resolve`, `unresolve`, `ready`,
+  `draft` and `request-review <PR> <LOGIN>`. In a shell, each prints a
+  dry run with a `plan_id` and exits 6; `--confirm <plan_id>` sends it
+  once, and a changed PR or text sends nothing (exit 11). Text comes from
+  `--body` or `--body-file` (`-` reads stdin). In the TUI's `:` bar they
+  open the PR and the same confirmation dialog as the keys (NEX-45).
+- `ngt next` marks each PR the user snoozed in the TUI and that has not
+  changed since (`snoozed: true`, and a count in `meta`). It hides
+  nothing and never changes the snoozes (NEX-120).
+- The agent skill has a recipe to take a PR to green or to merge
+  (`skills/ngt/references/babysit.md`): status, CI failures, review
+  threads, fix, then wait with `ngt watch pr`; with permission rules
+  that let an agent read and ask before it writes (NEX-81).
+- `ngt watch pr <PR> --until checks|failure|ready|merged|review` waits
+  for a PR's state and prints one record per change, for agents'
+  background monitors: no heartbeat, every end printed, exit 0 when the
+  state came, 9 when the PR closed or merged first, 10 at the timeout
+  (NEX-81).
+- `ngt pr threads <PR>` lists a PR's review threads for agents: each
+  with the ID to resolve it, its file, line and diff end, and its
+  comments with each author's tie to the repo. Pending comments are left
+  out; bodies are cut at 4 KB and marked when they hide markup; the
+  output fits `--max-bytes` and pages with `--after` (NEX-81).
+- `ngt ci failures <PR>` says why a PR's CI failed: each failed check,
+  its annotations on code, and the log lines around each error, then the
+  failing step's end, inside `--max-bytes` (32 KB by default). At most
+  10 failed jobs are read (NEX-81).
+- Trust labels: every agent record row has `trust: {integrity,
+  confidentiality}`, and `meta.trust` is the strictest of the result.
+  Host text is always `untrusted`; confidentiality comes from the repo's
+  stored visibility, or `unknown` (NEX-82).
+- `ngt schema [COMMAND]` prints the JSON Schema of the records each
+  command prints, the error line and each error code's exit status, with
+  no account and no network. The records are now built from types the
+  schema comes from, and CI fails when a field is removed or renamed
+  (NEX-82).
+- Agent mode: when a variable that only AI coding agents set is present
+  (`CLAUDECODE`, `CODEX_SANDBOX`, `GEMINI_CLI`, `AI_AGENT`, …), ngt prints
+  JSON also on a terminal, refuses to start the TUI, and puts the
+  command's full help in a usage error. Nothing is recorded or sent
+  (NEX-82).
+- Read-only mode: `NGT_READ_ONLY=1` or `[safety] read_only = true`
+  refuses every write (review actions and CI re-runs) before it is sent,
+  in the CLI (exit 8, `read_only`) and the TUI. The variable cannot turn
+  off a lock the config sets. `ngt doctor` shows it (NEX-82).
+- `:next` shows the same queue in the TUI, with each PR's reasons in
+  words and how old the data is. It syncs in the background when the data
+  is older than 5 minutes, and on `r`. `z` snoozes a PR until its head,
+  CI or review decision changes; `Z` shows the snoozed PRs (NEX-64).
+- `ngt next --json|--ndjson [--sync]` lists the PRs that wait on you,
+  each with its reasons: review requested, new commits since your
+  review, your PRs with changes requested or failing CI, your PRs blocked
+  by something you can act on, and your PRs ready to merge or in the
+  merge queue. Others' PRs come first. Only stored facts: what ngt could
+  not tell is counted, never guessed (NEX-64).
+- `:search <terms>` finds cached PRs by the words in their title, body,
+  review comments or commit messages, and landed commits by their
+  headline, as you type: words, word starts, parts of names such as
+  `refresh_token`, and text inside words. Enter opens a PR, or the landed
+  view at a commit.
+  `ngt search <terms> --json` prints the same for scripts and agents
+  (NEX-32).
+- `:ci` alone opens the CI board: the PRs of the section on screen whose
+  CI fails or runs, failing first, each with the checks that fail or run.
+  It reads only the cache, again after each sync, and says how old it
+  is; Enter opens a PR's checks (NEX-31).
+- `ngt ci rerun <pr>` lists the failed workflow runs of a PR's head and
+  re-runs their failed jobs with `--confirm`, one run at a time, each
+  sent once; without it nothing is sent and it exits 6 (NEX-31).
+- `R` in the CI view re-runs the failed jobs of the chosen job's workflow
+  run. ngt shows the run, its attempt and the jobs, asks (default No),
+  sends once, and says when the new attempt started (NEX-31, ADR 0024).
+- `l` in the CI view opens a GitHub Actions job's log: a failed job's at
+  its first error, with `n`/`N` between errors and `t` for times. A big
+  log is read from its end; the token never goes to the log's storage
+  (NEX-31).
+- `:ci owner/repo#123`, or `C` in the list and the PR view, shows a PR's
+  checks grouped by workflow, worst first, with state, run time and age.
+  `o` opens the chosen check run on GitHub (NEX-31).
+- The log says where a slow frame spent its time: drawing or waiting for
+  the terminal, with the bytes written. Slow key handling, slow session
+  updates and slow keys to frame get their own lines (NEX-116).
+- `ngt sync --full [--repo owner/name]`, and `:resync` (or `:sync --full`)
+  in the TUI, read my world's events and landings again and replace them,
+  one repo at a time, in one transaction each. Use it when `ngt doctor
+  --verify` finds drift. Agent cursors answer `cursor_gone` once after it.
+- `ngt sync` syncs every section and my world once, for scripts and
+  agents: a record per section and one for my world, with any error. A
+  failed part keeps the others; the exit status names the first failure.
+- `ngt doctor --verify` compares a sample of the cache with GitHub now:
+  20 recent PRs, the first section and 20 landed commits. It reports which
+  fields differ on PRs GitHub says did not change, and how many rows, in
+  counts and field names only. About 3 GraphQL points.
+- `ngt doctor` checks each cache file: SQLite's quick check (`--full`:
+  the full integrity check), references to rows that are gone, and stored
+  times in the future. A damaged cache says how to rebuild it; other cache
+  errors no longer suggest deleting the cache.
+- Opening a PR shows fresh detail at once more often: ngt fetches in the
+  background the detail of the PRs you are likely to open next (the
+  selected row, the 5 below it and the top 5 of the section) when they
+  changed since their stored detail. At most 300 such fetches an hour
+  (about 6% of the GraphQL budget), paused while you are away. Opening a
+  PR no longer waits behind the fetch of the PR opened before.
+- ngt measures its own speed, locally: the log gets each startup phase
+  (config, cache open, cached rows, first frame, fresh data), each frame
+  over 16 ms with its view and size, and the run's frame and key-to-frame
+  times at exit. `ngt doctor` shows the last TUI run. Nothing leaves the
+  machine.
+- The mouse wheel scrolls inside tmux with `mouse on`, the default from
+  tmux 3.8. ngt asks the terminal for mouse buttons and the wheel (no
+  motion); the wheel moves as the up and down keys do, and clicks do
+  nothing. To select text, hold Shift (Option in iTerm2).
+  `[ui] mouse = false` leaves the mouse to the terminal.
+- `ngt pr status <PR> [--sync] [--json|--ndjson]` says why a PR waits,
+  for agents and scripts: a `pr_status` record with the verdict (ready,
+  blocked, in the merge queue, unknown), the blockers as fixed codes in
+  the order to act on them, and the facts they come from. It reads the
+  cache; `--sync` reads the PR from GitHub first. In the TUI, `:pr status`
+  opens the PR.
+- The PR view says why a PR waits, on a "Merge" line: "ready to merge",
+  "in merge queue: 3rd, awaiting checks, about 43 min", or "blocked:" with
+  what blocks it in the order to act on it (draft, conflicts, behind the
+  base branch, required checks failing, not reported yet or running,
+  workflows waiting for approval, changes requested, review required
+  with the approvals the rules ask for, unresolved threads when the rules
+  require resolving them). GitHub names no reason for a blocked PR; what
+  ngt cannot explain says "reason unknown", and a state GitHub has not
+  computed yet says "unknown" and is read again after 5 s.
+- `[ui] kitty_keyboard = false` and `NGT_KITTY_KEYBOARD=0` turn off the
+  kitty keyboard protocol. It is off by default in VS Code's terminal on
+  WSL, where it breaks dead keys. `docs/specs/terminals.md` says what ngt
+  needs from a terminal and what it sends.
+- When SAML single sign-on or an organization's OAuth-app restrictions
+  hide PRs from a section, the list keeps the other PRs and says how many
+  are hidden, why, and what to do (the authorize link, or "ask an org
+  owner"). Before, the whole section stopped updating. `ngt doctor` shows
+  the same for the review queue. A request refused for either reason says
+  so instead of "HTTP 403".
+- REST calls ask for API version `2022-11-28`, the shapes ngt reads.
+- `:landed` links a revert to the change it reverts: the revert row says
+  "reverts #14437", the reverted row "reverted by #14462", and the PR view
+  of a reverted PR says so on its "Landed into" line. The link comes from
+  git's "This reverts commit <oid>" in the commit, or in a merge's merged
+  branch tip, and only to a commit on the default branch. `ngt landed`
+  rows gain `reverts` and `reverted_by`.
+- `o` opens the item in the browser: the PR in the list and the PR view,
+  the PR's Files tab in the diff, the commit's PR (or the commit) in
+  `:landed`. In `:activity`, a push opens what it changed (a compare), a
+  merge or new branch the commit; `:activity` now has a cursor (`j/k`
+  move). The browser starts as `gh` starts it: `GH_BROWSER`, then
+  `BROWSER`, then the system's opener, without a shell. On Linux with no
+  display (SSH), nothing starts and the view shows the URL. URLs are built
+  only from stored IDs, never from host text.
+- The diff shows syntax colour in the terminal's own 16 colours. Each file
+  is coloured from its first line, so a hunk that starts inside a comment
+  or a string is right. The `+` and `-` signs keep green and red; changed
+  words stay in reverse video. Only files that come on screen are read,
+  one GraphQL query for up to 10 files, and the text is kept in the cache
+  while a stored diff needs it. No syntax colour with `NO_COLOR` or the
+  ascii icon set. A failed read leaves the diff plain and says so in its
+  header.
+- The diff marks the words that changed in a line in reverse video, when a
+  run of removed lines is followed by as many added lines. It works
+  without colour and in ascii.
+- For agents and scripts: `ngt activity` and `ngt landed` print records
+  (`--json`, or `--ndjson`, one per line): `meta`, the rows, and `end`.
+  They read the cache only, fast and with no network call; `--sync` reads
+  GitHub first. `activity` pages follow the store's insertion order, and
+  `--after <cursor>` resumes without losing an event GitHub listed late.
+  `landed` adds a `branch` record per repo ("is main green"). A stale
+  cursor exits with the new status 7 (`cursor_gone`). An agent skill
+  (`skills/ngt/SKILL.md`) says how to use them; host text is named as
+  untrusted.
+- `?` help has a Symbols section: what each glyph means, and that `-`
+  (none) is not `?` (unknown).
+- `:landed` (or `L`): what landed on your repos' default branches, newest
+  first, by local day. Each commit shows its PR (or "direct") and the CI
+  that ran on it after the merge: pass, fail with the failing workflows,
+  running, no runs, or unknown. `--repo`, `--since 12h|7d` (up to 30 days).
+  The header says how far to trust it: sync age, failed repos, landings
+  not read yet or removed by a force push.
+- `:landed` explains a red commit: a footer under the list says, per red
+  workflow, whether it first failed on this commit or was red since an
+  earlier one, the changes since it was last green (with their PRs), and
+  whether it was green again. It names changes, never people, and makes no
+  flake claim. Cancelled and skipped runs are not results; those commits
+  join the range.
+- `:landed` has a cursor: Enter opens the commit's PR on top, and `esc`
+  comes back. A direct push or an unknown PR says why nothing opens.
+- The PR view of a merged PR says where it landed: the branch, when, as
+  which commit (and how many more for a rebase merge), the CI on that
+  commit and the first release that holds it. If the landing is not in
+  ngt's 30 days of history, it says why.
+- `:landed` shows the first release that holds each commit: its tag
+  (`ᵖ` marks a pre-release), `unreleased`, `no releases`, or `? release`
+  when it is not known. A release is a published GitHub Release, or a tag
+  in a repo without releases. Tags that move, such as `nightly` or
+  `stable`, never count. A cherry-picked backport does not count either.
+- `:activity` (or `a`): what happened in your repos, newest first, grouped
+  by local day. Events stored since you last looked are marked, and the
+  header counts them. Pushes, force pushes
+  and merges; branch events with `--type branch`. Filters `--repo`,
+  `--actor`, `--type`, `--since 12h|7d|last`. The header says how far to
+  trust it: sync age, failed repos, incomplete history, hidden events.
+- The event store behind the change flow: ngt keeps the pushes, force
+  pushes, merges and branch events of the repos in your sections (and
+  `[changes] repos`) for 90 days, read every few minutes at no rate-limit
+  cost when nothing changed. Views on it follow (`:activity`, `:landed`).
+- The diff: `d` in the PR view shows every file in one scroll, with line
+  numbers, `+`/`-` colour and a mark on lines with a review thread. `}` and
+  `{` jump between files, `f` picks a file by name. Renames, binary files
+  and files too large to show say so. A diff is fetched once per head and
+  kept; after a push, the old one shows until the new one arrives.
+- Changes since your last review: the PR view shows the new commits, the
+  force pushes since, the exact files that differ (also after a force
+  push), and the threads and replies others wrote. The list marks PRs
+  whose head moved since your review with `[re-review]`, never your own.
+- Review writes in the PR view: `v` approve, `X` request changes, `c`
+  comment, `W` ready for review or back to draft, `R` re-request a review;
+  `n`/`N` choose a thread, `e` replies, `s` resolves or unresolves it.
+  Each write shows the exact action, PR and head commit and sends only on
+  `y`. Texts are written in `$VISUAL`, `$EDITOR` or `vi` and kept if the
+  write fails. Writes are never retried; the PR is fetched again after
+  each one. A pending review from the web is submitted, not duplicated.
+- Back and forward: `[` and Esc go back, `]` goes forward, `-` toggles the
+  last two views. Back keeps the list's filter and selection; forward shows
+  the PR as it was (scroll too) and fetches it again. The header shows where
+  you are (`Needs my review › owner/repo#123`), cut in the middle when
+  narrow. If the selected PR leaves the list in a sync, the nearest row is
+  selected and the status line says so.
+- `:` opens the command bar: the CLI's grammar in the TUI. `:pr show
+  owner/repo#123` (or a PR URL) opens any PR, fetching it if it is not
+  cached; `:pr list --section <title>` switches sections; `:sync` syncs.
+  Completion from the grammar (ghost text, Tab accepts, Ctrl-N/P choose),
+  history per account on ↑/↓ with prefix match, `[aliases]` in the config,
+  errors inline with the text kept. `ngt sync` and `ngt pr list --section`
+  exist in the CLI grammar, not implemented yet.
+- `?` shows every key that works now, grouped by view and global; typing
+  filters it and Enter runs the chosen action. The header always shows
+  `? help` and `q quit`; other hints give way on narrow terminals.
+- `/` filters the list as you type: terms ANDed, smart case, `author:`/`@`,
+  `repo:`, `label:`, `is:draft` and more, `-` to exclude. Matches are
+  underlined; the selection stays on the same PR; Esc clears. Readline keys
+  and bracketed paste in the input.
+- Sections: "Needs my review", "My PRs", "Failing checks" and "Involved" by
+  default, switched with `1`-`9` and `Tab`. `[[sections]]` in `config.toml`
+  replaces them (`docs/specs/config.md`). A section's rows never show under
+  another section's title.
+- Project skeleton: Cargo workspace, CI, docs and ADRs.
+- One `ngt` binary: headless commands, or the TUI on a terminal.
+- TUI app shell: a placeholder list view, Enter to open, Esc to go back, `q` or
+  Ctrl-C to quit. The header shows the active keys. `icons = "ascii"` also
+  draws ASCII borders. SIGTERM, SIGHUP and SIGINT quit and restore the terminal.
+- JSON errors with stable codes and exit statuses; XDG paths; `config.toml` with
+  unknown-key warnings; daily log files; crash handling that points to the log.
+- Local cache per account (SQLite): stable PR IDs, section membership, review
+  and CI details with their age, full-text index, 30-day retention.
+- GitHub client: token from GH_TOKEN or the gh CLI, one GraphQL search per
+  section page with review and CI state, strict mapping, rate-limit waits,
+  retries on server errors, never follows redirects.
+- The review queue: `ngt` on a terminal lists the pull requests that request
+  your review, with CI and review state, ages and sync freshness. Enter opens
+  one, Esc goes back, r syncs. The cached list paints before any network call;
+  a failed sync keeps the data on screen, marked stale, with its age.
+- `ngt doctor [--online]`: checks the config, token source, gh, and every
+  cached account with its sync age; runs even with a broken config. JSON when
+  piped. Never prints a token and never changes a cache.
+- A section larger than the list shows "1000 of 2000", not "1000".
+- Speed gates in CI: cold start, keystroke to repaint (instruction caps and
+  wall time), sync markers, and a terminal smoke test, also inside tmux.
+- The review queue syncs every 60 s while you are here, every 10 min while
+  the terminal is unfocused or idle, and not at all after 30 min idle; it
+  syncs at once when you come back. `r` syncs now (at most every 5 s) and
+  retries a failed connect.
+- After a failure the list waits as GitHub says, or backs off up to 15 min,
+  and shows when the next try is. The wait survives a restart.
+- Several ngt processes on one account share one schedule: one sync per
+  interval between them.
+- Opening a PR no longer waits for a running sync.
+- Ctrl-Z suspends the TUI; `fg` brings it back (Unix).
+- The PR view shows checks (failed and running first, the rest counted),
+  reviews, requested reviewers and review threads with their code. It loads
+  on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
 - `:next` and the lists read the cache faster when PRs have long
@@ -1044,346 +1370,10 @@ tool copies the matching section into the GitHub release notes.
   runs changed since, it sends nothing and exits 11 (`plan_stale`). A
   bare `--confirm` is now a usage error (NEX-45).
 
-### Added
-- Diff navigation (NEX-156). The file in view keeps its header on the
-  first line, with its place ("file 3/8"). `]` and `[` go to the next and
-  the previous hunk; `}` and `{` go to the next and the previous file,
-  also from inside a file. At the last or the first one nothing moves and
-  the header says so. In the diff, `[` and `]` no longer go back and
-  forward; `esc` still goes back.
-- `t` in the diff shows the file tree: folders first, with line and
-  thread counts, and GitHub's Viewed marks (✓ viewed, ↻ changed since
-  viewed, ? not known). The diff header says "12/40 viewed"; `n` goes to
-  the next file not viewed. ngt reads the marks and never sets them.
-- Generated files (lock files and other names GitHub Linguist marks
-  generated) are folded in the diff, with a line that counts them. `z`
-  shows or folds them.
-- `d` in the PR list opens the chosen PR's diff. Thread marks show when
-  the PR's detail arrives, also after the diff (NEX-158).
-- Size and conflicts (NEX-160). The PR view shows "+120 −30 in 8 files"
-  and a Base line: "conflicts with main", "no conflicts with main", or
-  "GitHub is still checking for conflicts". From 140 columns the list
-  has a SIZE column (`+1.2k −340`) and a conflict column (`↯`, ascii
-  `X`; `?` while GitHub still checks or ngt has not read it; nothing for
-  "no conflicts"); from 200 columns also FILES, and the title stops at
-  80 cells. Narrower lists tag a conflict `[conflict]`, and leave the
-  repo column out when every row on screen is in one repo. `ngt next`
-  and `ngt pr status` records have `size` and `mergeable`. A list page
-  takes about 0.45 s longer to read.
-- `scripts/run-ngt` builds and runs a checkout with normal files (`cached`),
-  an empty cache and state (`cold`), or no saved ngt setup (`fresh`). Test
-  folders stay separate from normal files and remain available after exit.
-- `:next` marks a PR with activity you have not read, as GitHub says
-  at the last sync: `[new activity]` before its title, `(new activity)`
-  in `ngt next`, and `read_by_viewer` in its record. GitHub's flag
-  follows the notification thread, so ngt claims nothing when it says
-  read (NEX-119).
-- Accessibility: `[ui] palette = "colorblind"` draws passing CI and added
-  diff lines in blue, not green. `[ui] cursor = "selection"` puts the
-  terminal's cursor on the selected row, so screen readers and magnifiers
-  follow it (NEX-85).
-- Alerts: while you are away, ngt tells the terminal when a PR newly
-  asks for your review, CI newly fails on one of your PRs, or a default
-  branch in your world turns red. OSC 9 desktop notifications in
-  Ghostty, iTerm2, kitty and WezTerm; a bell elsewhere and in tmux. On
-  by default; `[alerts] on = []` turns them off. To see new review
-  requests, ngt reads `:next`'s searches every 10 minutes (three search
-  points) and keeps syncing for up to 8 idle hours (NEX-132).
-- Refs are links in terminals that show them (OSC 8): a PR's number in
-  the list, its ref in the PR view and in `:next`, a commit's short ID in
-  `:landed`. The URL is the one `o` opens (NEX-84).
-- `y` copies the URL of what `o` opens, `Y` its ref (`owner/name#123`,
-  or `owner/name@` and a short commit ID), in every view with `o`. On this
-  machine a clipboard tool takes it; in tmux, tmux's buffer; over SSH the
-  terminal, by OSC 52. The status line says which (NEX-84).
-- Native stacked PRs (a GitHub public preview), read-only. The list tags
-  a stacked PR `[stack 3/7]`. The PR view says its layer, the stack and
-  its base, and counts the layers below by state ("1 merged, 1 draft
-  below"), or says what it does not know (NEX-39).
-- Review writes in the grammar: `ngt pr approve`, `request-changes`,
-  `comment`, `reply <PR> <THREAD>`, `resolve`, `unresolve`, `ready`,
-  `draft` and `request-review <PR> <LOGIN>`. In a shell, each prints a
-  dry run with a `plan_id` and exits 6; `--confirm <plan_id>` sends it
-  once, and a changed PR or text sends nothing (exit 11). Text comes from
-  `--body` or `--body-file` (`-` reads stdin). In the TUI's `:` bar they
-  open the PR and the same confirmation dialog as the keys (NEX-45).
-- `ngt next` marks each PR the user snoozed in the TUI and that has not
-  changed since (`snoozed: true`, and a count in `meta`). It hides
-  nothing and never changes the snoozes (NEX-120).
-- The agent skill has a recipe to take a PR to green or to merge
-  (`skills/ngt/references/babysit.md`): status, CI failures, review
-  threads, fix, then wait with `ngt watch pr`; with permission rules
-  that let an agent read and ask before it writes (NEX-81).
-- `ngt watch pr <PR> --until checks|failure|ready|merged|review` waits
-  for a PR's state and prints one record per change, for agents'
-  background monitors: no heartbeat, every end printed, exit 0 when the
-  state came, 9 when the PR closed or merged first, 10 at the timeout
-  (NEX-81).
-- `ngt pr threads <PR>` lists a PR's review threads for agents: each
-  with the ID to resolve it, its file, line and diff end, and its
-  comments with each author's tie to the repo. Pending comments are left
-  out; bodies are cut at 4 KB and marked when they hide markup; the
-  output fits `--max-bytes` and pages with `--after` (NEX-81).
-- `ngt ci failures <PR>` says why a PR's CI failed: each failed check,
-  its annotations on code, and the log lines around each error, then the
-  failing step's end, inside `--max-bytes` (32 KB by default). At most
-  10 failed jobs are read (NEX-81).
-- Trust labels: every agent record row has `trust: {integrity,
-  confidentiality}`, and `meta.trust` is the strictest of the result.
-  Host text is always `untrusted`; confidentiality comes from the repo's
-  stored visibility, or `unknown` (NEX-82).
-- `ngt schema [COMMAND]` prints the JSON Schema of the records each
-  command prints, the error line and each error code's exit status, with
-  no account and no network. The records are now built from types the
-  schema comes from, and CI fails when a field is removed or renamed
-  (NEX-82).
-- Agent mode: when a variable that only AI coding agents set is present
-  (`CLAUDECODE`, `CODEX_SANDBOX`, `GEMINI_CLI`, `AI_AGENT`, …), ngt prints
-  JSON also on a terminal, refuses to start the TUI, and puts the
-  command's full help in a usage error. Nothing is recorded or sent
-  (NEX-82).
-- Read-only mode: `NGT_READ_ONLY=1` or `[safety] read_only = true`
-  refuses every write (review actions and CI re-runs) before it is sent,
-  in the CLI (exit 8, `read_only`) and the TUI. The variable cannot turn
-  off a lock the config sets. `ngt doctor` shows it (NEX-82).
-- `:next` shows the same queue in the TUI, with each PR's reasons in
-  words and how old the data is. It syncs in the background when the data
-  is older than 5 minutes, and on `r`. `z` snoozes a PR until its head,
-  CI or review decision changes; `Z` shows the snoozed PRs (NEX-64).
-- `ngt next --json|--ndjson [--sync]` lists the PRs that wait on you,
-  each with its reasons: review requested, new commits since your
-  review, your PRs with changes requested or failing CI, your PRs blocked
-  by something you can act on, and your PRs ready to merge or in the
-  merge queue. Others' PRs come first. Only stored facts: what ngt could
-  not tell is counted, never guessed (NEX-64).
-- `:search <terms>` finds cached PRs by the words in their title, body,
-  review comments or commit messages, and landed commits by their
-  headline, as you type: words, word starts, parts of names such as
-  `refresh_token`, and text inside words. Enter opens a PR, or the landed
-  view at a commit.
-  `ngt search <terms> --json` prints the same for scripts and agents
-  (NEX-32).
-- `:ci` alone opens the CI board: the PRs of the section on screen whose
-  CI fails or runs, failing first, each with the checks that fail or run.
-  It reads only the cache, again after each sync, and says how old it
-  is; Enter opens a PR's checks (NEX-31).
-- `ngt ci rerun <pr>` lists the failed workflow runs of a PR's head and
-  re-runs their failed jobs with `--confirm`, one run at a time, each
-  sent once; without it nothing is sent and it exits 6 (NEX-31).
-- `R` in the CI view re-runs the failed jobs of the chosen job's workflow
-  run. ngt shows the run, its attempt and the jobs, asks (default No),
-  sends once, and says when the new attempt started (NEX-31, ADR 0024).
-- `l` in the CI view opens a GitHub Actions job's log: a failed job's at
-  its first error, with `n`/`N` between errors and `t` for times. A big
-  log is read from its end; the token never goes to the log's storage
-  (NEX-31).
-- `:ci owner/repo#123`, or `C` in the list and the PR view, shows a PR's
-  checks grouped by workflow, worst first, with state, run time and age.
-  `o` opens the chosen check run on GitHub (NEX-31).
-- The log says where a slow frame spent its time: drawing or waiting for
-  the terminal, with the bytes written. Slow key handling, slow session
-  updates and slow keys to frame get their own lines (NEX-116).
-- `ngt sync --full [--repo owner/name]`, and `:resync` (or `:sync --full`)
-  in the TUI, read my world's events and landings again and replace them,
-  one repo at a time, in one transaction each. Use it when `ngt doctor
-  --verify` finds drift. Agent cursors answer `cursor_gone` once after it.
-- `ngt sync` syncs every section and my world once, for scripts and
-  agents: a record per section and one for my world, with any error. A
-  failed part keeps the others; the exit status names the first failure.
-- `ngt doctor --verify` compares a sample of the cache with GitHub now:
-  20 recent PRs, the first section and 20 landed commits. It reports which
-  fields differ on PRs GitHub says did not change, and how many rows, in
-  counts and field names only. About 3 GraphQL points.
-- `ngt doctor` checks each cache file: SQLite's quick check (`--full`:
-  the full integrity check), references to rows that are gone, and stored
-  times in the future. A damaged cache says how to rebuild it; other cache
-  errors no longer suggest deleting the cache.
-- Opening a PR shows fresh detail at once more often: ngt fetches in the
-  background the detail of the PRs you are likely to open next (the
-  selected row, the 5 below it and the top 5 of the section) when they
-  changed since their stored detail. At most 300 such fetches an hour
-  (about 6% of the GraphQL budget), paused while you are away. Opening a
-  PR no longer waits behind the fetch of the PR opened before.
-- ngt measures its own speed, locally: the log gets each startup phase
-  (config, cache open, cached rows, first frame, fresh data), each frame
-  over 16 ms with its view and size, and the run's frame and key-to-frame
-  times at exit. `ngt doctor` shows the last TUI run. Nothing leaves the
-  machine.
-- The mouse wheel scrolls inside tmux with `mouse on`, the default from
-  tmux 3.8. ngt asks the terminal for mouse buttons and the wheel (no
-  motion); the wheel moves as the up and down keys do, and clicks do
-  nothing. To select text, hold Shift (Option in iTerm2).
-  `[ui] mouse = false` leaves the mouse to the terminal.
-- `ngt pr status <PR> [--sync] [--json|--ndjson]` says why a PR waits,
-  for agents and scripts: a `pr_status` record with the verdict (ready,
-  blocked, in the merge queue, unknown), the blockers as fixed codes in
-  the order to act on them, and the facts they come from. It reads the
-  cache; `--sync` reads the PR from GitHub first. In the TUI, `:pr status`
-  opens the PR.
-- The PR view says why a PR waits, on a "Merge" line: "ready to merge",
-  "in merge queue: 3rd, awaiting checks, about 43 min", or "blocked:" with
-  what blocks it in the order to act on it (draft, conflicts, behind the
-  base branch, required checks failing, not reported yet or running,
-  workflows waiting for approval, changes requested, review required
-  with the approvals the rules ask for, unresolved threads when the rules
-  require resolving them). GitHub names no reason for a blocked PR; what
-  ngt cannot explain says "reason unknown", and a state GitHub has not
-  computed yet says "unknown" and is read again after 5 s.
-- `[ui] kitty_keyboard = false` and `NGT_KITTY_KEYBOARD=0` turn off the
-  kitty keyboard protocol. It is off by default in VS Code's terminal on
-  WSL, where it breaks dead keys. `docs/specs/terminals.md` says what ngt
-  needs from a terminal and what it sends.
-- When SAML single sign-on or an organization's OAuth-app restrictions
-  hide PRs from a section, the list keeps the other PRs and says how many
-  are hidden, why, and what to do (the authorize link, or "ask an org
-  owner"). Before, the whole section stopped updating. `ngt doctor` shows
-  the same for the review queue. A request refused for either reason says
-  so instead of "HTTP 403".
-- REST calls ask for API version `2022-11-28`, the shapes ngt reads.
-- `:landed` links a revert to the change it reverts: the revert row says
-  "reverts #14437", the reverted row "reverted by #14462", and the PR view
-  of a reverted PR says so on its "Landed into" line. The link comes from
-  git's "This reverts commit <oid>" in the commit, or in a merge's merged
-  branch tip, and only to a commit on the default branch. `ngt landed`
-  rows gain `reverts` and `reverted_by`.
-- `o` opens the item in the browser: the PR in the list and the PR view,
-  the PR's Files tab in the diff, the commit's PR (or the commit) in
-  `:landed`. In `:activity`, a push opens what it changed (a compare), a
-  merge or new branch the commit; `:activity` now has a cursor (`j/k`
-  move). The browser starts as `gh` starts it: `GH_BROWSER`, then
-  `BROWSER`, then the system's opener, without a shell. On Linux with no
-  display (SSH), nothing starts and the view shows the URL. URLs are built
-  only from stored IDs, never from host text.
-- The diff shows syntax colour in the terminal's own 16 colours. Each file
-  is coloured from its first line, so a hunk that starts inside a comment
-  or a string is right. The `+` and `-` signs keep green and red; changed
-  words stay in reverse video. Only files that come on screen are read,
-  one GraphQL query for up to 10 files, and the text is kept in the cache
-  while a stored diff needs it. No syntax colour with `NO_COLOR` or the
-  ascii icon set. A failed read leaves the diff plain and says so in its
-  header.
-- The diff marks the words that changed in a line in reverse video, when a
-  run of removed lines is followed by as many added lines. It works
-  without colour and in ascii.
-- For agents and scripts: `ngt activity` and `ngt landed` print records
-  (`--json`, or `--ndjson`, one per line): `meta`, the rows, and `end`.
-  They read the cache only, fast and with no network call; `--sync` reads
-  GitHub first. `activity` pages follow the store's insertion order, and
-  `--after <cursor>` resumes without losing an event GitHub listed late.
-  `landed` adds a `branch` record per repo ("is main green"). A stale
-  cursor exits with the new status 7 (`cursor_gone`). An agent skill
-  (`skills/ngt/SKILL.md`) says how to use them; host text is named as
-  untrusted.
-- `?` help has a Symbols section: what each glyph means, and that `-`
-  (none) is not `?` (unknown).
-- `:landed` (or `L`): what landed on your repos' default branches, newest
-  first, by local day. Each commit shows its PR (or "direct") and the CI
-  that ran on it after the merge: pass, fail with the failing workflows,
-  running, no runs, or unknown. `--repo`, `--since 12h|7d` (up to 30 days).
-  The header says how far to trust it: sync age, failed repos, landings
-  not read yet or removed by a force push.
-- `:landed` explains a red commit: a footer under the list says, per red
-  workflow, whether it first failed on this commit or was red since an
-  earlier one, the changes since it was last green (with their PRs), and
-  whether it was green again. It names changes, never people, and makes no
-  flake claim. Cancelled and skipped runs are not results; those commits
-  join the range.
-- `:landed` has a cursor: Enter opens the commit's PR on top, and `esc`
-  comes back. A direct push or an unknown PR says why nothing opens.
-- The PR view of a merged PR says where it landed: the branch, when, as
-  which commit (and how many more for a rebase merge), the CI on that
-  commit and the first release that holds it. If the landing is not in
-  ngt's 30 days of history, it says why.
-- `:landed` shows the first release that holds each commit: its tag
-  (`ᵖ` marks a pre-release), `unreleased`, `no releases`, or `? release`
-  when it is not known. A release is a published GitHub Release, or a tag
-  in a repo without releases. Tags that move, such as `nightly` or
-  `stable`, never count. A cherry-picked backport does not count either.
-- `:activity` (or `a`): what happened in your repos, newest first, grouped
-  by local day. Events stored since you last looked are marked, and the
-  header counts them. Pushes, force pushes
-  and merges; branch events with `--type branch`. Filters `--repo`,
-  `--actor`, `--type`, `--since 12h|7d|last`. The header says how far to
-  trust it: sync age, failed repos, incomplete history, hidden events.
-- The event store behind the change flow: ngt keeps the pushes, force
-  pushes, merges and branch events of the repos in your sections (and
-  `[changes] repos`) for 90 days, read every few minutes at no rate-limit
-  cost when nothing changed. Views on it follow (`:activity`, `:landed`).
-- The diff: `d` in the PR view shows every file in one scroll, with line
-  numbers, `+`/`-` colour and a mark on lines with a review thread. `}` and
-  `{` jump between files, `f` picks a file by name. Renames, binary files
-  and files too large to show say so. A diff is fetched once per head and
-  kept; after a push, the old one shows until the new one arrives.
-- Changes since your last review: the PR view shows the new commits, the
-  force pushes since, the exact files that differ (also after a force
-  push), and the threads and replies others wrote. The list marks PRs
-  whose head moved since your review with `[re-review]`, never your own.
-- Review writes in the PR view: `v` approve, `X` request changes, `c`
-  comment, `W` ready for review or back to draft, `R` re-request a review;
-  `n`/`N` choose a thread, `e` replies, `s` resolves or unresolves it.
-  Each write shows the exact action, PR and head commit and sends only on
-  `y`. Texts are written in `$VISUAL`, `$EDITOR` or `vi` and kept if the
-  write fails. Writes are never retried; the PR is fetched again after
-  each one. A pending review from the web is submitted, not duplicated.
-- Back and forward: `[` and Esc go back, `]` goes forward, `-` toggles the
-  last two views. Back keeps the list's filter and selection; forward shows
-  the PR as it was (scroll too) and fetches it again. The header shows where
-  you are (`Needs my review › owner/repo#123`), cut in the middle when
-  narrow. If the selected PR leaves the list in a sync, the nearest row is
-  selected and the status line says so.
-- `:` opens the command bar: the CLI's grammar in the TUI. `:pr show
-  owner/repo#123` (or a PR URL) opens any PR, fetching it if it is not
-  cached; `:pr list --section <title>` switches sections; `:sync` syncs.
-  Completion from the grammar (ghost text, Tab accepts, Ctrl-N/P choose),
-  history per account on ↑/↓ with prefix match, `[aliases]` in the config,
-  errors inline with the text kept. `ngt sync` and `ngt pr list --section`
-  exist in the CLI grammar, not implemented yet.
-- `?` shows every key that works now, grouped by view and global; typing
-  filters it and Enter runs the chosen action. The header always shows
-  `? help` and `q quit`; other hints give way on narrow terminals.
-- `/` filters the list as you type: terms ANDed, smart case, `author:`/`@`,
-  `repo:`, `label:`, `is:draft` and more, `-` to exclude. Matches are
-  underlined; the selection stays on the same PR; Esc clears. Readline keys
-  and bracketed paste in the input.
-- Sections: "Needs my review", "My PRs", "Failing checks" and "Involved" by
-  default, switched with `1`-`9` and `Tab`. `[[sections]]` in `config.toml`
-  replaces them (`docs/specs/config.md`). A section's rows never show under
-  another section's title.
-- Project skeleton: Cargo workspace, CI, docs and ADRs.
-- One `ngt` binary: headless commands, or the TUI on a terminal.
-- TUI app shell: a placeholder list view, Enter to open, Esc to go back, `q` or
-  Ctrl-C to quit. The header shows the active keys. `icons = "ascii"` also
-  draws ASCII borders. SIGTERM, SIGHUP and SIGINT quit and restore the terminal.
-- JSON errors with stable codes and exit statuses; XDG paths; `config.toml` with
-  unknown-key warnings; daily log files; crash handling that points to the log.
-- Local cache per account (SQLite): stable PR IDs, section membership, review
-  and CI details with their age, full-text index, 30-day retention.
-- GitHub client: token from GH_TOKEN or the gh CLI, one GraphQL search per
-  section page with review and CI state, strict mapping, rate-limit waits,
-  retries on server errors, never follows redirects.
-- The review queue: `ngt` on a terminal lists the pull requests that request
-  your review, with CI and review state, ages and sync freshness. Enter opens
-  one, Esc goes back, r syncs. The cached list paints before any network call;
-  a failed sync keeps the data on screen, marked stale, with its age.
-- `ngt doctor [--online]`: checks the config, token source, gh, and every
-  cached account with its sync age; runs even with a broken config. JSON when
-  piped. Never prints a token and never changes a cache.
-- A section larger than the list shows "1000 of 2000", not "1000".
-- Speed gates in CI: cold start, keystroke to repaint (instruction caps and
-  wall time), sync markers, and a terminal smoke test, also inside tmux.
-- The review queue syncs every 60 s while you are here, every 10 min while
-  the terminal is unfocused or idle, and not at all after 30 min idle; it
-  syncs at once when you come back. `r` syncs now (at most every 5 s) and
-  retries a failed connect.
-- After a failure the list waits as GitHub says, or backs off up to 15 min,
-  and shows when the next try is. The wait survives a restart.
-- Several ngt processes on one account share one schedule: one sync per
-  interval between them.
-- Opening a PR no longer waits for a running sync.
-- Ctrl-Z suspends the TUI; `fg` brings it back (Unix).
-- The PR view shows checks (failed and running first, the rest counted),
-  reviews, requested reviewers and review threads with their code. It loads
-  on open, refreshes every 15 s while focused, and says when a fetch failed.
+### Deprecated
+- `f` in the diff goes in the next release (NEX-298). It now does what
+  Tab and `/` do, and it says so. It opens no popup: the names filter in
+  the files pane.
 
 ### Fixed
 - Back to the checks, an x-ray or a compare keeps the PR fresh. Before,
@@ -2058,6 +2048,12 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Security
+- Update the Markdown parser to 0.13.6 for RUSTSEC-2026-0433 (quadratic
+  parsing of nested image wikilinks). ngt keeps the wikilink option off,
+  so it was not exposed.
+- Update the Markdown parser to 0.13.5 and require that patch version.
+  It fixes RUSTSEC-2026-0414 and malformed Markdown panics. The wikilink
+  option affected by the advisory is off in ngt.
 - TLS uses rustls's aws-lc-rs provider instead of ring and offers the
   post-quantum hybrid key exchange X25519MLKEM768 first (ADR 0008). A
   host that takes it keeps recorded traffic safe from a future quantum

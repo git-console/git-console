@@ -294,6 +294,9 @@ refactor, test, perf, build, ci, chore. Reference the Linear issue.
 2. One PR per issue. Title `feat(tui): add PR list view (NEX-12)`. The body
    starts with `Fixes NEX-12`.
 3. Add a line under `## Unreleased` in `CHANGELOG.md` when behaviour changes.
+   Put it under the existing heading of its kind, at the top. The headings
+   come once each, in this order: Added, Changed, Deprecated, Removed,
+   Fixed, Security. Never add a second heading of a kind.
 4. CI must be green. Squash merge. Linear moves the issue to Done on merge.
 5. Direct pushes to `main` only for typo-sized doc fixes, with `Refs NEX-n`.
    A PR body that says `Refs NEX-n` moves that issue to "In Progress": move
