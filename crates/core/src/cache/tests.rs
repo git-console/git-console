@@ -7995,6 +7995,216 @@ async fn an_old_busy_cache_reads_fast() {
     assert!(slow.is_empty(), "over 100 ms at p95: {slow:?}");
 }
 
+/// A cache like an agent user's: `prs` open PRs over 10 repos in section
+/// `s`, each with a body of `body_kb` KB and a whole file list of 8 of
+/// its repo's 200 paths: the next PR of its repo shares 5 of them. The
+/// first `mine` are mine (`:next`), each with a stored detail: 10
+/// checks, 5 threads of 3 comments, a review.
+async fn agent_cache(dir: &Dir, prs: u64, mine: u64, body_kb: usize) -> Cache {
+    use crate::next::Source;
+    const REPOS: u64 = 10;
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    // Markdown with a code block, as agents write; the same paragraph
+    // again keeps the FTS indexes small.
+    let para = "## Summary\n\nThis change moves the session token refresh \
+                into the worker and adds `retry` with a backoff.\n\n```rust\n\
+                fn refresh(t: &Token) -> Result<()> { t.renew() }\n```\n\n";
+    let body = para.repeat(body_kb * 1024 / para.len() + 1);
+    let head = |n: u64| format!("{n:040x}");
+    let record = |n: u64| {
+        let mut p = on_base(1 + n % REPOS, n, &head(n), "main", n as i64 * 1_000);
+        p.title = format!("Fix the session token refresh, part {n}");
+        p.body = body.clone();
+        p
+    };
+    let all: Vec<PrRecord> = (1..=prs).map(record).collect();
+    let my: Vec<PrRecord> = all.iter().take(mine as usize).cloned().collect();
+    cache
+        .record_section_fetch(fetch("s", 100, true, all))
+        .await
+        .unwrap();
+    cache
+        .record_section_fetch(fetch(&Source::Mine.section().key, 100, true, my.clone()))
+        .await
+        .unwrap();
+    for p in my {
+        let n = p.number;
+        let mut d = detail(
+            (0..10)
+                .map(|c| check(&format!("run:{n}{c:02}"), "SUCCESS"))
+                .collect(),
+            (0..5)
+                .map(|t| {
+                    let ids: Vec<u64> = (0..3).map(|c| n * 100 + t * 3 + c).collect();
+                    thread(&format!("T_{n}_{t}"), t % 2 == 0, &ids)
+                })
+                .collect(),
+        );
+        d.pr = p;
+        cache.record_pr_detail(200, d).await.unwrap();
+    }
+    let lists: Vec<(String, crate::files::FileList)> = (1..=prs)
+        .map(|n| {
+            let paths: Vec<String> = (0..8)
+                .map(|k| {
+                    let f = (n / REPOS * 3 + k) % 200;
+                    format!("src/m{}/f{f}.rs", f / 20)
+                })
+                .collect();
+            let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+            (
+                format!("PR_{}_{n}", 1 + n % REPOS),
+                file_list(&head(n), "main", &refs, 8, 300),
+            )
+        })
+        .collect();
+    assert_eq!(cache.record_pr_files(lists).await.unwrap(), prs as usize);
+    cache
+}
+
+/// Wall clock: the list and `:next` reads of a cache with agent PRs:
+/// 1,000 PRs with 30 KB bodies, 50 of them mine. Prints each read's
+/// median and p95. Run it alone, before and after a change:
+/// `cargo test --release -p ngt-core --lib -- --ignored --exact cache::tests::agent_bodies_stay_out_of_list_reads --nocapture`
+#[tokio::test]
+#[ignore = "wall clock: run by hand"]
+async fn agent_bodies_stay_out_of_list_reads() {
+    let dir = Dir::new("agent-bodies");
+    let cache = agent_cache(&dir, 1_000, 50, 30).await;
+    let db = cache.path().to_owned();
+    eprintln!(
+        "file: {:.1} MB",
+        std::fs::metadata(&db).map_or(0, |m| m.len()) as f64 / 1e6
+    );
+    // Read as after a restart, with the planner's statistics (NEX-219).
+    drop(cache);
+    wait_until_closed(&db);
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    macro_rules! time {
+        ($name:expr, $read:expr) => {{
+            let mut t = Vec::new();
+            for _ in 0..40 {
+                let start = Instant::now();
+                let _ = $read.await.unwrap();
+                t.push(start.elapsed());
+            }
+            t.sort();
+            eprintln!("{:<28} median {:>8.2?}  p95 {:>8.2?}", $name, t[20], t[37]);
+        }};
+    }
+    let limit = crate::session::LIST_LIMIT;
+    time!("section, 1,000 rows", cache.section("s".into(), limit));
+    time!("next inputs", cache.next_inputs(limit));
+    time!("overlap map", cache.overlap(None, 0));
+    time!("PR view", cache.get_pr(id(2, 1)));
+}
+
+/// The PR as the PR view reads it, whole row with its body, against a
+/// summary from a read that leaves the body out. Only a list's own
+/// fields may differ.
+async fn assert_same_as_view(cache: &Cache, listed: &PrSummary) {
+    let mut full = cache
+        .get_pr(listed.id.clone())
+        .await
+        .unwrap()
+        .expect("a stored PR")
+        .summary;
+    full.seen_ms = listed.seen_ms;
+    if let (Some(f), Some(l)) = (full.details.as_mut(), listed.details.as_ref()) {
+        f.checking_waiting = l.checking_waiting;
+    }
+    assert_eq!(&full, listed, "{:?}", listed.id);
+}
+
+/// The reads without the body give what the whole row gives: the list's
+/// summaries, `:next`'s rows and details, a PR's overlap, and the
+/// `doctor --verify` sample.
+#[tokio::test]
+async fn reads_without_the_body_give_the_same_prs() {
+    use crate::next::Source;
+    let dir = Dir::new("lean-same");
+    let cache = agent_cache(&dir, 40, 12, 4).await;
+    let limit = crate::session::LIST_LIMIT;
+    let list = cache.section("s".into(), limit).await.unwrap().prs;
+    assert_eq!(list.len(), 40);
+    for pr in &list {
+        assert_same_as_view(&cache, pr).await;
+    }
+    let next = cache.next_inputs(limit).await.unwrap();
+    assert_eq!(next.mine.len(), 12);
+    assert_eq!(
+        next.mine,
+        cache
+            .section(Source::Mine.section().key, limit)
+            .await
+            .unwrap()
+            .prs
+    );
+    assert_eq!(next.details.len(), 12);
+    for pr in &next.mine {
+        let view = cache.get_pr(pr.id.clone()).await.unwrap().unwrap();
+        assert_eq!(
+            next.details.get(&pr.id),
+            view.detail.as_ref(),
+            "{:?}",
+            pr.id
+        );
+    }
+    let overlap = cache.get_pr(id(2, 1)).await.unwrap().unwrap().overlap;
+    let with = overlap.expect("an open PR with files").with;
+    assert!(!with.is_empty());
+    for (pr, _) in &with {
+        assert_same_as_view(&cache, pr).await;
+    }
+    let conn = Connection::open(cache.path()).unwrap();
+    let recent = read::recent_prs(&conn, &Host::github_com(), 100).unwrap();
+    assert_eq!(recent.len(), 40);
+    for (_, pr) in &recent {
+        assert_same_as_view(&cache, pr).await;
+    }
+}
+
+/// The list reads never take `p.body`: agent PR bodies of 10 to 60 KB
+/// made each list read megabytes of overflow pages. A body that is not
+/// text breaks each read that takes it; the PR view's read must break.
+#[tokio::test]
+async fn list_reads_do_not_take_the_body() {
+    let dir = Dir::new("lean-guard");
+    let cache = agent_cache(&dir, 20, 5, 1).await;
+    let conn = Connection::open(cache.path()).unwrap();
+    // Every body but repo 2's #1 cannot be read, so the PR view of #1
+    // reads its overlap with #11, whose body is broken.
+    conn.execute(
+        "UPDATE pull_requests SET body = CAST(X'FF00' AS TEXT)
+         WHERE NOT (repo_db_id = 2 AND number = 1)",
+        [],
+    )
+    .unwrap();
+    let limit = crate::session::LIST_LIMIT;
+    assert!(
+        cache.get_pr(id(2, 11)).await.is_err(),
+        "the probe must break a read of the body"
+    );
+    let overlap = cache.get_pr(id(2, 1)).await.unwrap().unwrap().overlap;
+    assert!(
+        overlap.is_some_and(|o| !o.with.is_empty()),
+        "the overlap read takes no body"
+    );
+    assert_eq!(
+        cache.section("s".into(), limit).await.unwrap().prs.len(),
+        20
+    );
+    let next = cache.next_inputs(limit).await.unwrap();
+    assert_eq!((next.mine.len(), next.details.len()), (5, 5));
+    assert_eq!(cache.overlap(None, 0).await.unwrap().prs, 20);
+    assert_eq!(
+        read::recent_prs(&conn, &Host::github_com(), 100)
+            .unwrap()
+            .len(),
+        20
+    );
+}
+
 /// NEX-162: richer landed and activity rows, from stored facts only.
 mod flow_rows {
     use super::*;

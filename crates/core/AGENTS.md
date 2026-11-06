@@ -341,6 +341,19 @@ actionable.
   changes `PrView::body` must set `doc` too, or the view shows the old
   text. Hidden text (HTML comments, `<details>`) stays in the doc as
   folds; never drop it.
+- A read that shows no body takes `LIST_COLUMNS`, not `COLUMNS`: the
+  list, `:next`, the overlap map and a PR's overlap. Agent PR bodies are
+  10 to 60 KB. `into_summary_and_body` is for `COLUMNS` reads only
+  (the PR view, search). `list_reads_do_not_take_the_body` breaks every
+  body and reads the lists. A read that needs one field of the PR view
+  reads that field (`next_inputs` reads `pr_detail`), not `get_pr_in`:
+  that also parses the body and reads the files and their overlap.
+- A big column costs a read that does not select it. `body` comes early
+  in `pull_requests`, and SQLite walks a row's overflow pages to reach
+  each later column. The list read of 1,000 PRs takes 11 to 13 ms with
+  30 KB bodies (`agent_bodies_stay_out_of_list_reads`), and 3 ms with
+  empty ones and the same columns selected (a one-off probe, PR #429).
+  Put a new big column in its own table, not in a hot row.
 - The world sync's claim (`sync_state` scope `events`) is the shared
   schedule. To sync sooner, move this process's own claim
   (`Cache::move_events_claim`, only if it is still the one it wrote);

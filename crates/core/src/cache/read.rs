@@ -426,10 +426,17 @@ pub struct PrDetailView {
     pub life: Option<crate::life::Life>,
 }
 
-const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_login,
+/// A PR row as the reads take it. `$body` is `p.body`, or `NULL` for a
+/// read that drops the body: a list of agent PRs holds megabytes of it.
+macro_rules! pr_columns {
+    ($body:literal) => {
+        concat!(
+            "p.repo_db_id, p.number, r.full_name, p.title, p.author_login,
     p.author_kind, p.state, p.is_draft, p.labels_json, p.comments_count,
     p.created_at_ms, p.updated_at_ms, p.fetched_at_ms, p.review_decision, p.ci_state,
-    p.head_sha, p.detail_fetched_at_ms, p.body, p.my_review_known, p.my_review_oid,
+    p.head_sha, p.detail_fetched_at_ms, ",
+            $body,
+            ", p.my_review_known, p.my_review_oid,
     p.my_review_at_ms, p.base_ref, p.ci_known, coalesce(p.ci_at_ms, p.detail_fetched_at_ms),
     p.head_at_ms, r.ci_retention_days, p.review_known,
     CASE WHEN p.waiting_head IS p.head_sha THEN p.waiting_count END,
@@ -449,8 +456,15 @@ const COLUMNS: &str = "p.repo_db_id, p.number, r.full_name, p.title, p.author_lo
       WHERE s.pr_pk = p.pk AND s.head_oid = p.head_sha AND s.review_oid = p.my_review_oid
         AND s.updated_ms = p.updated_at_ms),
     (SELECT json_array(l.read_ms, json(l.links_json)) FROM issue_links l
-      WHERE l.pr_pk = p.pk AND l.updated_ms = p.updated_at_ms)";
-/// How many columns `COLUMNS` holds: the list's extra column comes next.
+      WHERE l.pr_pk = p.pk AND l.updated_ms = p.updated_at_ms)"
+        )
+    };
+}
+const COLUMNS: &str = pr_columns!("p.body");
+/// `COLUMNS` without the body (always `NULL`), for reads that drop it.
+const LIST_COLUMNS: &str = pr_columns!("NULL");
+/// How many columns `COLUMNS` and `LIST_COLUMNS` hold: a read's extra
+/// column comes next.
 const COLUMN_COUNT: usize = 48;
 
 pub(super) fn section(
@@ -768,7 +782,7 @@ fn list_section(
 ) -> Result<Vec<PrSummary>> {
     // `pk` breaks ties so the order is the same on every read.
     let sql = format!(
-        "SELECT {COLUMNS}, m.last_seen_ms FROM section_members m
+        "SELECT {LIST_COLUMNS}, m.last_seen_ms FROM section_members m
          JOIN pull_requests p ON p.pk = m.pr_pk
          JOIN repos r ON r.repo_db_id = p.repo_db_id
          WHERE m.section_key = ?1
@@ -787,7 +801,7 @@ fn list_section(
     let mut out = Vec::new();
     for row in rows {
         let (raw, seen) = row.map_err(|e| Error::cache("read section row", e))?;
-        let mut pr = raw?.into_summary(host)?.0;
+        let mut pr = raw?.into_summary(host)?;
         pr.seen_ms = Some(seen);
         out.push(pr);
     }
@@ -1036,7 +1050,7 @@ fn search_prs(
     for row in rows {
         let (raw, words, pk, all) = row.map_err(fail)?;
         total = all;
-        let (pr, body) = raw?.into_summary(host)?;
+        let (pr, body) = raw?.into_summary_and_body(host)?;
         let (field, snippet) = search::snippet(&pr.title, &body, terms);
         hits.push(Hit {
             pr,
@@ -1228,11 +1242,27 @@ pub(super) fn next_inputs(
             Source::Reviewed => inputs.reviewed = rows,
         }
     }
+    // Only the detail: the PR view's read also parses the body and reads
+    // the files and their overlap, which `:next` drops.
+    let mut pk_of = tx
+        .prepare_cached("SELECT pk FROM pull_requests WHERE repo_db_id = ?1 AND number = ?2")
+        .map_err(|e| Error::cache("prepare a PR's key", e))?;
     for pr in &inputs.mine {
-        if let Some(detail) = get_pr_in(&tx, host, &pr.id)?.and_then(|v| v.detail) {
+        let pk: Option<i64> = pk_of
+            .query_row(
+                params![
+                    to_i64(pr.id.repo_db_id, "repo ID")?,
+                    to_i64(pr.id.number, "PR number")?
+                ],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| Error::cache("read a PR's key", e))?;
+        if let Some(detail) = pk.map(|pk| pr_detail(&tx, pk)).transpose()?.flatten() {
             inputs.details.insert(pr.id.clone(), detail);
         }
     }
+    drop(pk_of);
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     Ok(inputs)
 }
@@ -1245,7 +1275,7 @@ pub(super) fn recent_prs(
     limit: usize,
 ) -> Result<Vec<(String, PrSummary)>> {
     let sql = format!(
-        "SELECT {COLUMNS}, p.node_id FROM pull_requests p
+        "SELECT {LIST_COLUMNS}, p.node_id FROM pull_requests p
          JOIN repos r ON r.repo_db_id = p.repo_db_id
          ORDER BY p.fetched_at_ms DESC, p.pk DESC
          LIMIT ?1"
@@ -1262,7 +1292,7 @@ pub(super) fn recent_prs(
     let mut out = Vec::new();
     for row in rows {
         let (raw, node_id) = row.map_err(|e| Error::cache("read recent PR", e))?;
-        out.push((node_id, raw?.into_summary(host)?.0));
+        out.push((node_id, raw?.into_summary(host)?));
     }
     Ok(out)
 }
@@ -1332,7 +1362,7 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>
     match raw {
         None => Ok(None),
         Some(raw) => {
-            let (summary, body) = raw?.into_summary(host)?;
+            let (summary, body) = raw?.into_summary_and_body(host)?;
             let (pk, node_id): (i64, String) = conn
                 .query_row(
                     "SELECT pk, node_id FROM pull_requests WHERE repo_db_id = ?1 AND number = ?2",
@@ -3093,7 +3123,8 @@ struct Raw {
     ci_state: Option<String>,
     head_sha: Option<String>,
     detail_fetched_at_ms: Option<i64>,
-    body: String,
+    /// `None` from `LIST_COLUMNS`.
+    body: Option<String>,
     my_review_known: bool,
     my_review_oid: Option<String>,
     my_review_at_ms: Option<i64>,
@@ -3370,7 +3401,16 @@ impl Raw {
         }))
     }
 
-    fn into_summary(self, host: &Host) -> Result<(PrSummary, String)> {
+    /// The summary and the body; the read must take `COLUMNS`.
+    fn into_summary_and_body(mut self, host: &Host) -> Result<(PrSummary, String)> {
+        let body = self
+            .body
+            .take()
+            .ok_or_else(|| Error::Internal("a PR read without its body".into()))?;
+        Ok((self.into_summary(host)?, body))
+    }
+
+    fn into_summary(self, host: &Host) -> Result<PrSummary> {
         let repo_db_id = positive(self.repo_db_id, "repo ID")?;
         let number = positive(self.number, "PR number")?;
         let state = PrState::parse(&self.state).ok_or_else(|| corrupt("state", &self.state))?;
@@ -3487,7 +3527,7 @@ impl Raw {
             details,
             seen_ms: None,
         };
-        Ok((summary, self.body))
+        Ok(summary)
     }
 }
 
@@ -5348,7 +5388,7 @@ fn pr_overlap(
     }
     drop(stmt);
     let sql = format!(
-        "SELECT {COLUMNS} FROM pull_requests p
+        "SELECT {LIST_COLUMNS} FROM pull_requests p
          JOIN repos r ON r.repo_db_id = p.repo_db_id
          WHERE p.pk = ?1"
     );
@@ -5358,7 +5398,7 @@ fn pr_overlap(
             .prepare_cached(&sql)
             .and_then(|mut s| s.query_row([other], |row| Ok(raw(row))))
             .map_err(|e| Error::cache("read an overlapping PR", e))?;
-        with.push((raw?.into_summary(host)?.0, paths));
+        with.push((raw?.into_summary(host)?, paths));
     }
     with.sort_by(|a, b| {
         b.1.len()
@@ -5404,7 +5444,7 @@ fn open_inputs(
     use crate::overlap::{Files, Input, Why};
     let repo = repo.map(|r| to_i64(r, "repo ID")).transpose()?;
     let sql = format!(
-        "SELECT {COLUMNS}, o.pk,
+        "SELECT {LIST_COLUMNS}, o.pk,
                 l.pr_pk IS NOT NULL AND l.head_oid = o.head_sha AND l.base_ref = o.base_ref,
                 l.listed, l.total, l.fetched_at_ms
          FROM pull_requests o
@@ -5440,7 +5480,7 @@ fn open_inputs(
         .map_err(|e| Error::cache("prepare changed files", e))?;
     let mut inputs = Vec::with_capacity(read.len());
     for (raw, pk, holds, listed, total, fetched) in read {
-        let pr = raw?.into_summary(host)?.0;
+        let pr = raw?.into_summary(host)?;
         let base = pr.details.as_ref().and_then(|d| d.base_ref.clone());
         let head = pr.details.as_ref().and_then(|d| d.head_sha.as_ref());
         let files = match (holds, listed, total, fetched) {

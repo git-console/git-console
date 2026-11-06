@@ -551,6 +551,13 @@ tool copies the matching section into the GitHub release notes.
   option affected by the advisory is off in ngt.
 
 ### Changed
+- `:next` and the lists read the cache faster when PRs have long
+  descriptions, as agent PRs do. `:next` reads only the stored details
+  of your PRs, not each whole PR view. The lists and the overlap map do
+  not read the PR descriptions. With 1,000 PRs of 30 KB and 50 of
+  yours, the `:next` read was 113 ms (median) and is now 7 ms; a list
+  of 1,000 PRs 14 ms and now 11 ms; the overlap map 26 ms and now 19 ms.
+  Other reads wait less on these reads.
 - The PR view draws faster when a PR has many reviews or a long
   conversation. With 100 approvals of the longest text, key to frame
   was 5.6 ms (median) and is now 0.6 ms. Each second, the view builds
