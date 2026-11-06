@@ -455,8 +455,8 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   description says it is being read. Focus stays on the list: `J` `K`
   scroll the pane, `p` hides it (kept per account), Enter opens the PR.
   Below 120x30 neither the pane nor `p` shows.
-- The preview in other views (founder, 2026-11-05: landed and activity
-  now; `:next`, search, overlap and the CI board next). One pane for all
+- The preview in other views (founder, 2026-11-05: landed and activity,
+  then `:next`, search, overlap and the CI board). One pane for all
   (`components/preview.rs`), with the list's rules: from 120x30, the
   same split (the rows keep 80 columns, the pane takes two fifths, at
   most 100, after a rule), `p` (one choice per account for every view),
@@ -503,6 +503,72 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   the commit's stored runs, worst first, as the runs view lists them, or
   why none show. A commit that is not stored as a landing says `Not
   stored as a landed commit: no message or runs.`
+- The preview in `:next`, search, overlap and the CI board (founder,
+  2026-11-05, part 2). Their rows hold their PR, read from the cache:
+  the pane shows the top block, then the PR as the list's pane shows
+  it, its facts from the row at once (so pane and row agree) and its
+  description, checks and merge state from one cache read by ID. GitHub
+  is never read for such a row. These views have no detail lines under
+  the rows: the rows give the pane its room, and take the whole width
+  again with `p` off. The ref line is the list pane's (`org/api-gateway#4812
+  · mkoenig · open · opened 5d ago`).
+  ```
+  │ Fix token refresh race in session middleware
+  │ org/api-gateway#4812 · mkoenig · open · opened 5d ago
+  │
+  │ Why     2 workflows wait for approval · re-review asked
+  │ Lane    waiting on you · your review asked 17h ago
+  │ New     activity you have not read
+  │
+  │ CI      ✗ failing · 2m ago
+  │ Review  ◦ review required
+  │ Merge   ✗ blocked: …
+  │ Size    +120 −30 · 4 files · 1 open thread
+  │ updated 12m ago · 3 comments · data from 2m ago
+  │
+  │ ── DESCRIPTION ────────────────
+  ```
+  - `:next`: the top block says why the row is next. Why: its reasons
+    and gates, whole, in their tones (the row's column cuts them). Lane:
+    the lane, and when my review was asked. Snoozed (in the snoozed
+    tab): until its head, CI or review changes, `z` wakes it. Seen: the
+    last sync did not see it, in warn. Facts: merge facts older than a
+    refresh, in warn. New: activity not read. Looked: when I opened its
+    diff, and `changed since · i shows what` in the `new` tone.
+  - Search: Match says where the terms are (`in the title`, `in the
+    description`, `in a comment`, `in a commit`) and the whole snippet,
+    wrapped, with who wrote a comment and the terms marked as the hit's
+    line marks them. A landed commit's hit has its headline as the
+    title, `org/api-gateway c0ffeec · mkoenig · landed 3d ago · #4790`,
+    its Match, then its PR by number as landed shows it (from GitHub
+    after the dwell when the cache does not hold it), or with no PR its
+    commit and runs. While the input has the keys, the pane reads
+    nothing until the selected hit stayed 300 ms: typing never reads.
+  - Overlap: Base, GitHub's conflict state against the base and its
+    age, in the PR view's words (`↯ conflicts with main · 2m ago`,
+    `✓ no conflicts with main`, `? GitHub is still checking for
+    conflicts`, `? not known (not read for this head yet)`; the stored
+    detail of the row's head answers when the row holds no state; ngt
+    does not guess a conflict between two PRs); With, the other PRs of the row's group (three,
+    then a count); Shared, how many files and the first three, then a
+    count; then when the files were read. A PR whose files are not
+    known says why, and that it may overlap.
+  - The CI board: a PR says Board (its state on the board, from the
+    row's own CI facts as the CI line below reads them, so the two
+    agree; none when those facts no longer put it on the board), Checks (the
+    failing and running checks with their workflow and since when, five,
+    then a count; then how old they are, that they are for an older
+    commit, or that they were not read) and Waits (workflows that wait
+    for approval). A PR in a merge queue says Queue (its place, state,
+    estimate and when it was read). A branch shows its landing: the
+    PR's title or the headline, `org/infra#1 · sam-k · landed 16h ago`,
+    Branch (since when it is red, or that it passed on a retry), Failing
+    or Retried (the names), After (landings whose CI is not settled
+    yet), and the size the landing holds; then its PR by number as
+    landed shows it (from GitHub after the dwell), or its commit's
+    runs. `p` stays the PR on the board (NEX-271; keys are additive):
+    `P` shows or hides the pane there (founder, 2026-11-06), the same
+    choice as `p` in the other views, and `J` `K` scroll.
 - A landing's runs (NEX-290, founder 2026-11-03: "runs, then logs"):
   Enter or `C` on a landed commit with no PR number, or `C` on a red
   landing with a PR, whose failing `push` run sits on the merge commit.

@@ -1537,7 +1537,7 @@ impl Component for PrListView {
                 });
             }
             PREVIEW => {
-                let (note, cmd) = super::preview::toggle(&self.pane);
+                let (note, cmd) = super::preview::toggle(&self.pane, 'p');
                 self.note = Some(note);
                 return Action::Send(cmd);
             }

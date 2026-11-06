@@ -3393,6 +3393,65 @@ async fn a_pr_of_the_old_account_is_not_fetched_after_a_switch() {
     );
 }
 
+/// Review of #431: the old account's preview read that ends after a
+/// switch never reaches the UI. Once the new account's list asks for
+/// the same PR, the UI cannot tell the two answers apart: the session
+/// drops the old cache's answer.
+#[tokio::test]
+async fn the_old_accounts_preview_is_dropped_after_a_switch() {
+    fresh_clock();
+    let dir = Dir::new("switch-preview");
+    let alice = Cache::open(&dir.0, &owner_of(1, "alice")).unwrap();
+    let mut hers = pr(1);
+    hers.title = "alice's PR".into();
+    seed(&alice, vec![hers], 10 * MIN).await;
+    let bob = Cache::open(&dir.0, &owner_of(2, "bob")).unwrap();
+    seed(&bob, vec![pr(1)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    // Connecting to bob waits until alice's preview read waits.
+    let (go, gate) = oneshot::channel::<()>();
+    let gate = Arc::new(Mutex::new(Some(gate)));
+    let make = ok(&state, &bob, "bob@github.com");
+    let make = Arc::new(Mutex::new(Some(make)));
+    let connect = move || {
+        let (gate, make) = (gate.clone(), make.clone());
+        async move {
+            let wait = gate.lock().unwrap().take();
+            if let Some(wait) = wait {
+                let _ = wait.await;
+            }
+            let make = make.lock().unwrap().take();
+            match make {
+                Some(make) => make(),
+                None => Err(Error::Internal("connected twice".into())),
+            }
+        }
+    };
+    let mut run = Run::start_with(Some((alice.clone(), "alice@github.com".into())), connect);
+    let (release, held) = std::sync::mpsc::channel();
+    let (started, ready) = oneshot::channel();
+    let holder = alice.clone();
+    let reader = tokio::spawn(async move { holder.hold_reader(started, held).await });
+    ready.await.unwrap();
+    run.send(Command::Preview(pr_id(1))).await;
+    go.send(()).unwrap();
+    run.until(|u| matches!(u, Update::Account { .. })).await;
+    // Alice's read ends after the switch.
+    release.send(()).unwrap();
+    reader.await.unwrap().unwrap();
+    let late = tokio::time::timeout(SEC, run.until(|u| matches!(u, Update::Preview { .. }))).await;
+    assert!(late.is_err(), "the old account's answer: {late:?}");
+    // Bob's list asks for the same PR: bob's answer.
+    run.send(Command::Preview(pr_id(1))).await;
+    let u = run.until(|u| matches!(u, Update::Preview { .. })).await;
+    assert!(
+        matches!(&u, Update::Preview { id, pr: Some(p) } if *id == pr_id(1) && p.summary.title == "PR 1"),
+        "{u:?}"
+    );
+    run.quit().await;
+}
+
 /// NEX-35 (review 2, finding 3): `r` in an open PR fetches its detail now,
 /// so a failed fetch can be retried at once.
 #[tokio::test(start_paused = true)]

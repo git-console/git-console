@@ -98,6 +98,9 @@ const KEYS: &[Entry] = &[
     // NEX-289: a PR's diff and checks, as in the list.
     crate::keys::DIFF,
     crate::keys::CHECKS,
+    // The preview, as the list's (founder, 2026-11-05).
+    crate::keys::PREVIEW,
+    crate::keys::SCROLL_PREVIEW,
 ];
 
 const MOVE: usize = 0;
@@ -108,6 +111,8 @@ const SYNC: usize = 4;
 const BROWSE: usize = 5;
 const DIFF: usize = 7;
 const CHECKS: usize = 8;
+const PREVIEW: usize = 9;
+const SCROLL_PREVIEW: usize = 10;
 
 /// The author's cells in a PR row.
 const AUTHOR_CELLS: usize = 16;
@@ -118,6 +123,8 @@ const ROW_MOST: usize = 4 + 7 + 2 + TITLE_CAP + 24 + 2 + AUTHOR_CELLS + 2 + AGO_
 
 /// Shared files shown under a group; the rest are counted.
 const PATHS_SHOWN: usize = 3;
+/// The other PRs of a group the preview names; the rest are counted.
+const OTHERS_SHOWN: usize = 3;
 
 /// One row of the view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,6 +164,9 @@ pub struct OverlapView {
     /// The map's PRs in some group, and the files its groups share
     /// (NEX-291): counted once per map, not at each frame.
     counts: (usize, usize),
+    /// The chosen PR's preview beside the rows, from 120x30 (founder,
+    /// 2026-11-05).
+    pane: super::preview::Pane,
 }
 
 impl OverlapView {
@@ -173,6 +183,149 @@ impl OverlapView {
             page: Cell::new(20),
             wait: super::status::Wait::default(),
             counts: (0, 0),
+            pane: super::preview::Pane::default(),
+        }
+    }
+
+    /// The chosen item's row: a group's PR, or one not known.
+    fn chosen_row(&self) -> Option<Row> {
+        self.items
+            .get(self.sel)
+            .and_then(|r| self.rows.get(*r))
+            .copied()
+    }
+
+    /// The preview's top block (founder, 2026-11-05): the overlap facts
+    /// of `row`, at `cols`: GitHub's conflict state, the other PRs of
+    /// its group and the files they share; for a PR not known, why.
+    /// Below it, the PR.
+    fn preview_top(&self, row: Row, ctx: &Ctx<'_>, cols: usize) -> super::preview::Top {
+        use super::preview::{Top, fact};
+        let t = ctx.theme;
+        let (Some(map), Some(pr)) = (&self.map, self.chosen()) else {
+            return Top::default();
+        };
+        let mut lines = super::preview::ref_line(pr, ctx, cols);
+        lines.push(Line::raw(""));
+        let (base, files_at) = match row {
+            Row::Member(g, m) => (
+                Some(map.groups[g].base.as_str()),
+                Some(map.groups[g].prs[m].files_at_ms),
+            ),
+            Row::NotKnown(i) => (map.not_known[i].base.as_deref(), None),
+            _ => (None, None),
+        };
+        // GitHub's own state against the base, in the PR view's words:
+        // ngt does not guess one between two PRs. The stored detail
+        // answers when the row holds none.
+        let onto = base.map_or_else(|| "its base".to_owned(), clean);
+        let mergeable = ngt_core::merge::mergeable(pr, self.pane.detail_of(&pr.id));
+        let (glyph, style, words) = match mergeable {
+            None => (
+                t.icons.unknown,
+                t.muted,
+                "not known (not read for this head yet)".to_owned(),
+            ),
+            Some((Mergeable::Unknown, _)) => (
+                t.icons.unknown,
+                t.muted,
+                "GitHub is still checking for conflicts".to_owned(),
+            ),
+            Some((Mergeable::Conflicting, _)) => {
+                (t.icons.conflict, t.alert, format!("conflicts with {onto}"))
+            }
+            Some((Mergeable::Mergeable, _)) => {
+                (t.icons.ok, t.good, format!("no conflicts with {onto}"))
+            }
+        };
+        let mut value = vec![Span::styled(glyph, style), Span::raw(format!(" {words}"))];
+        if let Some((_, at)) = mergeable {
+            value.push(Span::styled(format!(" · {}", ago(ctx.now_ms, at)), t.muted));
+        }
+        lines.extend(fact("Base", value, cols, t));
+        match row {
+            Row::Member(g, _) => {
+                let group = &map.groups[g];
+                let others: Vec<&PrSummary> = group
+                    .prs
+                    .iter()
+                    .map(|m| &m.pr)
+                    .filter(|p| p.id != pr.id)
+                    .collect();
+                for (i, other) in others.iter().take(OTHERS_SHOWN).enumerate() {
+                    lines.extend(fact(
+                        if i == 0 { "With" } else { "" },
+                        vec![
+                            Span::styled(format!("#{} ", other.pr_ref.number), t.body),
+                            Span::styled(clean(&other.title), t.muted),
+                        ],
+                        cols,
+                        t,
+                    ));
+                }
+                if others.len() > OTHERS_SHOWN {
+                    lines.extend(fact(
+                        "",
+                        vec![Span::styled(
+                            format!("and {} more", others.len() - OTHERS_SHOWN),
+                            t.muted,
+                        )],
+                        cols,
+                        t,
+                    ));
+                }
+                lines.extend(fact(
+                    "Shared",
+                    vec![Span::raw(match group.paths.len() {
+                        1 => "1 file".to_owned(),
+                        n => format!("{n} files"),
+                    })],
+                    cols,
+                    t,
+                ));
+                for p in group.paths.iter().take(PATHS_SHOWN) {
+                    lines.extend(fact("", vec![Span::styled(clean(p), t.muted)], cols, t));
+                }
+                if group.paths.len() > PATHS_SHOWN {
+                    lines.extend(fact(
+                        "",
+                        vec![Span::styled(
+                            format!("and {} more", group.paths.len() - PATHS_SHOWN),
+                            t.muted,
+                        )],
+                        cols,
+                        t,
+                    ));
+                }
+            }
+            Row::NotKnown(i) => {
+                let words = match map.not_known[i].why {
+                    Why::NotRead => "not read yet".to_owned(),
+                    Why::Cut { listed, total } => format!("{listed} of {total} files read"),
+                    Why::NoBase => "base not known".to_owned(),
+                };
+                lines.extend(fact(
+                    "Files",
+                    vec![Span::styled(
+                        format!("not known: {words} · it may overlap"),
+                        t.warn,
+                    )],
+                    cols,
+                    t,
+                ));
+            }
+            _ => {}
+        }
+        if let Some(at) = files_at {
+            lines.extend(super::preview::padded(
+                &Line::styled(format!("files read {}", ago(ctx.now_ms, at)), t.faint),
+                cols,
+            ));
+        }
+        Top {
+            title: None,
+            lines,
+            size: None,
         }
     }
 
@@ -422,11 +575,37 @@ impl OverlapView {
 }
 
 impl Component for OverlapView {
-    /// The first read on its way: its wait label's next step (NEX-259).
+    /// The first read on its way: its wait label's next step (NEX-259);
+    /// the preview's wait label, and the end of its dwell.
     fn next_frame_ms(&self, now_ms: i64, _theme: &crate::theme::Theme) -> Option<i64> {
-        (self.map.is_none() && self.error.is_none())
+        let first = (self.map.is_none() && self.error.is_none())
             .then(|| self.wait.next_frame_ms(now_ms))
-            .flatten()
+            .flatten();
+        let preview = self
+            .pane
+            .next_frame_ms(self.chosen().map(super::preview::Below::Row), now_ms);
+        first.into_iter().chain(preview).min()
+    }
+
+    fn take_message(&mut self) -> Option<super::status::Message> {
+        self.pane.take_note()
+    }
+
+    /// The chosen PR from the cache, when the preview shows (founder,
+    /// 2026-11-05).
+    fn wants_preview(&mut self) -> Option<Command> {
+        let want = self.chosen().map(|p| super::preview::Below::Row(p).want());
+        self.pane.wants(want)
+    }
+
+    /// On top again, or a read was lost (NEX-145): the preview reads
+    /// again.
+    fn came_back(&mut self) {
+        self.pane.came_back();
+    }
+
+    fn share_preview(&mut self, pane: &super::preview::Shared) {
+        self.pane.share(pane);
     }
 
     fn name(&self) -> &'static str {
@@ -485,7 +664,13 @@ impl Component for OverlapView {
     }
 
     fn available(&self, index: usize) -> bool {
-        index == SYNC || self.chosen().is_some()
+        match index {
+            SYNC => true,
+            // Only where the preview fits (NEX-44, as the list's).
+            PREVIEW => self.pane.room(),
+            SCROLL_PREVIEW => self.pane.on() && self.chosen().is_some(),
+            _ => self.chosen().is_some(),
+        }
     }
 
     /// As old as the oldest PR row it groups (NEX-157): heads and states
@@ -536,6 +721,8 @@ impl Component for OverlapView {
                     .map_or(Action::Consumed, |p| Action::Ci(Box::new(p.clone())));
             }
             (SYNC, _) => return Action::Send(Command::SyncSections),
+            (PREVIEW, _) => return Action::Send(self.pane.toggle('p')),
+            (SCROLL_PREVIEW, code) => self.pane.scroll(code == KeyCode::Char('J')),
             (BROWSE, _) => {
                 return self.chosen().map_or(Action::Consumed, |p| {
                     Action::Send(Command::Browse(Page::Pr {
@@ -561,6 +748,7 @@ impl Component for OverlapView {
             Update::Syncing(on) => self.syncing = *on,
             _ => {}
         }
+        self.pane.update(event);
     }
 
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
@@ -578,6 +766,18 @@ impl Component for OverlapView {
             return;
         }
         let t = ctx.theme;
+        // The preview beside the rows (founder, 2026-11-05).
+        let body = match (self.chosen_row(), self.chosen()) {
+            (Some(row), Some(pr)) if self.pane.on() => self.pane.render(
+                frame,
+                body,
+                |w| self.preview_top(row, ctx, w),
+                super::preview::Below::Row(pr),
+                ctx,
+            ),
+            _ => body,
+        };
+        let cols = usize::from(body.width.max(1));
         let height = usize::from(body.height);
         self.page.set(height.saturating_sub(1).max(1));
         if height == 0 || self.rows.is_empty() {

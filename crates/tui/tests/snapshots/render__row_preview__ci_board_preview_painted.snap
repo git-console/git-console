@@ -1,0 +1,63 @@
+---
+source: crates/tui/tests/render.rs
+expression: "super::diff_view::painted(&h, 160, 40)"
+---
+ ngt · ci                                                                                                                              STALE · data from 2m ago
+ccccc.................................................................................................................................yyyyyyyyyyyyyyyyyyyyyyyyy
+
+  CONTEXT                               NAVIGATE                ACT                     VIEW                    GO TO                   MORE
+  account  torben@github.com            j/k   move              o open in browser       r sync                  : command               p      the PR
+  main     2 red, 2 green, 1 ?          enter checks / landed                           / filter                A activity              d      diff
+  my PRs   2 of 7 failing, 2 ?          J/K   scroll preview                            f filter by value       L landed                ctrl-e header
+  filter   none                         esc   back                                      P preview               ? all keys
+
+ CI · 2 of 5 branches red, 1 not known · my PRs: 2 failing, 1 running, 1 waiting, 2 not known · 1 in a merge queue
+......rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
+
+   REPO        REF     TITLE                                   STATE                  WHEN     │ Fix token refresh race in session middleware
+  MY PRS · updated                                                                             │ org/api-gateway#4812 · mkoenig · open · opened 5d ago
+›✗ org/api-ga⋯ #4812   Fix token refresh race in session midd⋯ failing                12m ago  │
+cr.............................................................rrrrrrrrrrrrrrrrrrrrrrr
+      ✗ test (linux) · CI failing 2m ago                                                       │ Board   ✗ failing
+......r..................................................................................................rrrrrrrrr
+      ◉ test (macos) · CI running, started 2m ago                                              │ Checks  ✗ test (linux) · CI failing 2m ago
+......c..................................................................................................r
+ ✗ org/billing #1204   Handle Stripe webhook retries idempote⋯ failing                23h ago  │         ◉ test (macos) · CI running, started 2m ago
+.r.............................................................rrrrrrrrrrrrrrrrrrrrrrr...................c
+      its checks were not read yet; enter reads them                                           │         read 1m ago
+ ◉ org/web-app #9921   Migrate settings page to the new router running                1h ago   │
+.c.............................................................ccccccccccccccccccccccc
+      ✗ test (linux) · CI failing 2m ago                                                       │ CI      ✗ failing · 2m ago
+......r..................................................................................................r
+      ◉ test (macos) · CI running, started 2m ago                                              │ Review  ◦ review required · asked: org/platform
+......c
+      these checks are for an older commit; enter reads them again                             │ Merge   ? not known (not read for this head yet)
+yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+ ◦ org/infra-⋯ #311    Bump aws provider to 6.14               waiting                5h ago   │ Size    not known (not read for this head yet) · 1 open thread
+.c.............................................................ccccccccccccccccccccccc
+      ◦ 2 workflows wait for approval by a maintainer                                          │ updated 12m ago · 3 comments · data from 2m ago · detail from
+......c
+  DEFAULT BRANCHES · landed                                                                    │ 1m ago
+ ✗ org/infra   eeeeeee Rewrite the deploy script               no green run stored s⋯ 16h ago  │
+.r.............................................................rrrrrrrrrrrrrrrrrrrrrrr
+      failing: Lint, Tests                                                                     │ ── DESCRIPTION ────────────────────────────────────────────────
+rrrrrrrrrrrrrrrrrrrrrrrrrr
+ ✗ org/api-ga⋯ bbbbbbb Bump the TLS crate                      red since 3h ago at 7⋯ 2h ago   │ The refresh held the lock across the await, so a second refresh
+.r.............................................................rrrrrrrrrrrrrrrrrrrrrrr
+      failing: Lint, Tests                                                                     │ waited for the first.
+rrrrrrrrrrrrrrrrrrrrrrrrrr
+      1 landing after it, CI not settled yet                                                   │
+ ✓ cli/cli     aaaaaaa Fix the lock in refresh                 passed on retry        20m ago  │
+.g.............................................................mmmmmmmmmmmmmmmmmmmmmmm
+      passed on retry: Tests                                                                   │
+mmmmmmmmmmmmmmmmmmmmmmmmmmmm
+  MERGE QUEUE · read                                                                           │
+ ◉ org/api-ga⋯ #4807   Add rate-limit headers to public endpo⋯ #2 in queue · awaitin⋯ 3m ago   │
+.c.............................................................ccccccccccccccccccccccc
+                                                                                               │
+                                                                                               │
+                                                                                               │
+                                                                                               │
+                                                                                               │
+                                                                                               │
+                                                                                               │

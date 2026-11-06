@@ -12814,6 +12814,7 @@ mod merge_line {
         // The list: the selected row's verdict, from its preview's read.
         let mut h = Harness::new(IconSet::Unicode).with(normal());
         let _ = h.screen(140, 35);
+        h.app.ask_prefetch();
         let mut pr = view(state("CLEAN"));
         pr.summary = queue()[0].clone();
         let head = pr.summary.details.as_ref().unwrap().head_sha.clone();
@@ -13780,7 +13781,7 @@ mod ci_board {
     /// for approval; two with unknown CI. Two red default branches (one
     /// red since an older commit, one with no green run stored), one that
     /// passed on a retry, one not known. One PR in a merge queue.
-    fn board() -> CiBoard {
+    pub(super) fn board() -> CiBoard {
         let q = queue();
         let mut older = with_detail(MIN).detail.unwrap();
         older.head_sha = Some("0ld".into());
@@ -13889,7 +13890,8 @@ mod ci_board {
     /// the ellipsis, and REPO takes its cells past a fifth of the width.
     #[test]
     fn a_wide_board_caps_the_title_and_widens_the_repo() {
-        let mut h = asked(IconSet::Unicode);
+        // The board's own columns: no pane beside them.
+        let mut h = asked(IconSet::Unicode).no_preview();
         let repo = "kubernetes-sigs/cluster-api-provider-azure-ops";
         let mut b = board();
         b.mine[0].pr.pr_ref.full_name = repo.into();
@@ -14045,7 +14047,7 @@ mod ci_board {
     /// is nowhere on it. Unknown CI is counted, never green.
     #[test]
     fn the_board_shows_my_prs_red_branches_and_the_queue() {
-        let screen = shown(IconSet::Unicode).screen(200, 50);
+        let screen = shown(IconSet::Unicode).no_preview().screen(200, 50);
         for want in [
             "2 of 5 branches red, 1 not known",
             "my PRs: 2 failing, 1 running, 1 waiting, 2 not known",
@@ -14072,7 +14074,7 @@ mod ci_board {
     /// names it (founder, 2026-11-04); from 120 the value names it.
     #[test]
     fn every_item_says_when_at_80_columns() {
-        let mut h = shown(IconSet::Unicode);
+        let mut h = shown(IconSet::Unicode).no_preview();
         let screen = h.screen(80, 24);
         let heads = screen.lines().find(|l| l.contains("REF")).unwrap();
         assert!(heads.contains("WHEN"), "{screen}");
@@ -14097,7 +14099,7 @@ mod ci_board {
             col(&screen, "REF", "WHEN"),
             "{screen}"
         );
-        let wide = shown(IconSet::Unicode).screen(120, 50);
+        let wide = shown(IconSet::Unicode).no_preview().screen(120, 50);
         for value in ["updated 12m ago", "landed 16h ago", "read 3m ago"] {
             assert!(wide.contains(value), "{value}\n{wide}");
         }
@@ -14166,7 +14168,7 @@ mod ci_board {
     /// states start in one column at every width, under their heads.
     #[test]
     fn titles_and_states_line_up() {
-        let h = shown(IconSet::Unicode);
+        let h = shown(IconSet::Unicode).no_preview();
         for (w, rows) in [(80, 40), (120, 50), (200, 50)] {
             let screen = h.screen(w, rows);
             let at = |row: &str, word: &str| col(&screen, row, word);
@@ -14335,7 +14337,7 @@ mod search_view {
 
     /// A title hit, a body hit, and one whose terms matched in different
     /// ways (no snippet); 42 PRs in all.
-    fn found() -> Found {
+    pub(super) fn found() -> Found {
         let q = queue();
         Found {
             hits: vec![
@@ -14454,14 +14456,14 @@ mod search_view {
         }
     }
 
-    fn search_for(h: &mut Harness, text: &str) {
+    pub(super) fn search_for(h: &mut Harness, text: &str) {
         let _ = commands_of(h);
         h.press(KeyCode::Char(':'));
         type_text(h, &format!("search {text}"));
         h.press(KeyCode::Enter);
     }
 
-    fn searches(h: &mut Harness) -> Vec<(u64, String)> {
+    pub(super) fn searches(h: &mut Harness) -> Vec<(u64, String)> {
         commands_of(h)
             .into_iter()
             .filter_map(|c| match c {
@@ -14471,7 +14473,7 @@ mod search_view {
             .collect()
     }
 
-    fn answered(h: &mut Harness, seq: u64, found: Found) {
+    pub(super) fn answered(h: &mut Harness, seq: u64, found: Found) {
         h.app.update(&Update::Searched {
             seq,
             found: std::sync::Arc::new(found),
@@ -14490,7 +14492,7 @@ mod search_view {
     /// the ellipsis, so STATE and WHEN stay near it.
     #[test]
     fn a_wide_search_caps_the_title() {
-        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        let mut h = Harness::new(IconSet::Unicode).with(normal()).no_preview();
         search_for(&mut h, "token refresh");
         let mut f = found();
         f.hits[0].pr.title = long_title();
@@ -14997,7 +14999,7 @@ mod next_view {
     /// value. Below 160 both stay as they were.
     #[test]
     fn a_wide_queue_caps_the_title_and_widens_the_pr_and_who() {
-        let mut h = opened(IconSet::Unicode);
+        let mut h = opened(IconSet::Unicode).no_preview();
         let mut s = shown();
         let first = &mut s.queue.rows[0].pr;
         first.pr_ref.full_name = "org/cluster-api-provider-azure".into();
@@ -15050,7 +15052,9 @@ mod next_view {
     fn gates_say_what_else_the_host_said() {
         let mut s = shown();
         s.queue.rows[1].gates = vec![Gate::ApprovedByBotsOnly];
-        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true))
+            .with(normal())
+            .no_preview();
         h.press(KeyCode::Char(':'));
         type_text(&mut h, "next");
         h.press(KeyCode::Enter);
@@ -15106,7 +15110,9 @@ mod next_view {
                 more: true,
             },
         ];
-        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true))
+            .with(normal())
+            .no_preview();
         h.press(KeyCode::Char(':'));
         type_text(&mut h, "next");
         h.press(KeyCode::Enter);
@@ -15215,7 +15221,7 @@ mod next_view {
             let d = s.queue.rows[k].pr.details.as_mut().expect("details");
             d.asked_at_ms = Some(NOW - 17 * HOUR);
         }
-        let mut h = opened(IconSet::Unicode);
+        let mut h = opened(IconSet::Unicode).no_preview();
         answered(&mut h, s, false, None);
         let screen = h.screen(120, 30);
         let line = |needle: &str| {
@@ -15510,7 +15516,9 @@ mod next_view {
             head: "0ld".into(),
             at_ms: NOW - 2 * HOUR,
         });
-        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true))
+            .with(normal())
+            .no_preview();
         h.press(KeyCode::Char(':'));
         type_text(&mut h, "next");
         h.press(KeyCode::Enter);
@@ -15673,7 +15681,7 @@ mod next_view {
 
     #[test]
     fn a_row_not_seen_is_dim() {
-        let h = with_not_seen();
+        let h = with_not_seen().no_preview();
         let mut terminal = Terminal::new(TestBackend::new(160, 30)).unwrap();
         terminal.draw(|f| h.app.render(f)).unwrap();
         let buf = terminal.backend().buffer();
@@ -19464,7 +19472,8 @@ mod change_areas {
     /// moves no column.
     #[test]
     fn a_wide_overlap_caps_the_title_and_keeps_the_columns() {
-        let mut h = asked(IconSet::Unicode);
+        // The map's own columns: no pane beside them.
+        let mut h = asked(IconSet::Unicode).no_preview();
         let mut m = map();
         m.groups[0].prs[0].pr.title = long_title();
         h.app.update(&Update::Overlap(std::sync::Arc::new(m)));
@@ -20175,7 +20184,8 @@ mod feed_filters {
 
     #[test]
     fn next_filters_by_reason_new_and_ci() {
-        let open = super::next_view::with_queue;
+        // The queue's own rows: no pane beside them.
+        let open = |icons| super::next_view::with_queue(icons).no_preview();
         let s = filtered(open, "reason:re-review");
         assert_eq!(count(&s), "(2 of 6)", "{s}");
         assert_eq!(numbers_on(&s), [4812, 1204], "{s}");
@@ -22392,7 +22402,9 @@ mod review_fixes {
         }
         // `:ci` pages by lines: a PR row takes its line and its checks.
         // The whole board, top to bottom, gives each row's line.
-        let all = ci_board::shown(IconSet::Unicode).screen(120, 60);
+        let all = ci_board::shown(IconSet::Unicode)
+            .no_preview()
+            .screen(120, 60);
         // The chosen row has the cursor in its first cell (NEX-259).
         let tail = |l: &str| l.chars().skip(1).collect::<String>();
         let line_of = |row: &Option<String>| {
@@ -24697,6 +24709,20 @@ mod shots {
             view("landed commit preview", &|| {
                 feed_preview::commit(IconSet::Unicode)
             }),
+            // Founder 2026-11-05, part 2: the preview beside `:next`,
+            // search, overlap and the CI board, its PR from the cache.
+            view(":next preview", &|| {
+                row_preview::answered(next_view::with_queue, 120, 35, IconSet::Unicode)
+            }),
+            view("search preview", &|| {
+                row_preview::answered(row_preview::searching, 120, 35, IconSet::Unicode)
+            }),
+            view("overlap preview", &|| {
+                row_preview::answered(change_areas::shown, 120, 35, IconSet::Unicode)
+            }),
+            view("ci board preview", &|| {
+                row_preview::answered(ci_board::shown, 120, 35, IconSet::Unicode)
+            }),
             view(":next", &|| next_view::with_queue(IconSet::Unicode)),
             view("ci board", &|| ci_board::shown(IconSet::Unicode)),
             view("checks", &|| ci_view::shown(IconSet::Unicode)),
@@ -25589,6 +25615,8 @@ mod preview {
     fn a_missing_pr_and_a_failed_read_say_so() {
         let mut h = Harness::new(IconSet::Unicode).with(normal());
         h.screen(200, 50);
+        // The main loop asks after each frame: only an asked read is taken.
+        h.app.ask_prefetch();
         h.app.update(&Update::Preview {
             id: queue()[0].id.clone(),
             pr: None,
@@ -25627,7 +25655,7 @@ mod feed_preview {
     }
 
     /// The preview reads the app sent after the last frame.
-    fn asked(h: &mut Harness) -> Vec<Command> {
+    pub(super) fn asked(h: &mut Harness) -> Vec<Command> {
         h.app.ask_prefetch();
         commands_of(h)
             .into_iter()
@@ -25717,7 +25745,7 @@ mod feed_preview {
     }
 
     /// The pane's own text: what each row holds right of the rule.
-    fn pane(screen: &str) -> String {
+    pub(super) fn pane(screen: &str) -> String {
         screen
             .lines()
             .filter_map(|l| {
@@ -25869,7 +25897,7 @@ mod feed_preview {
     }
 
     /// The column of the pane's rule on a body row.
-    fn rule_at(screen: &str) -> Option<usize> {
+    pub(super) fn rule_at(screen: &str) -> Option<usize> {
         let lines: Vec<&str> = screen.lines().collect();
         lines[lines.len() / 2]
             .trim_start_matches('"')
@@ -26211,6 +26239,877 @@ mod feed_preview {
     }
 }
 
+/// Founder 2026-11-05, part 2: the preview beside `:next`, search,
+/// overlap and the CI board. A top block from the row, then the row's
+/// PR as the list's preview shows it: its facts from the row, the rest
+/// from the cache by ID, never from the host. A landed commit in search
+/// and a branch on the CI board read their PR by number, from GitHub
+/// only after the dwell, as landed does.
+mod row_preview {
+    use super::feed_preview::{asked, pane, rule_at};
+    use super::*;
+    use ngt_core::session::PrNumber;
+
+    /// A view with rows that hold their PR, its open helper, and the
+    /// title of its second row.
+    struct View {
+        name: &'static str,
+        open: fn(IconSet) -> Harness,
+        second: &'static str,
+    }
+
+    /// Search with the input left, so `j` moves.
+    pub(super) fn searching(icons: IconSet) -> Harness {
+        let mut h = super::search_view::shown(icons);
+        h.press(KeyCode::Esc);
+        h
+    }
+
+    fn views() -> [View; 4] {
+        [
+            View {
+                name: ":next",
+                open: super::next_view::with_queue,
+                second: "Handle Stripe webhook retries idempotently",
+            },
+            View {
+                name: "search",
+                open: searching,
+                second: "Add rate-limit headers to public endpoints",
+            },
+            View {
+                name: "overlap",
+                open: super::change_areas::shown,
+                second: "Move the session store to redis",
+            },
+            View {
+                name: ":ci",
+                open: super::ci_board::shown,
+                second: "Handle Stripe webhook retries idempotently",
+            },
+        ]
+    }
+
+    /// The PR the one read asks for.
+    fn id_of(name: &str, asked: &[Command]) -> PrId {
+        match asked {
+            [Command::Preview(id)] => id.clone(),
+            other => panic!("{name}: {other:?}"),
+        }
+    }
+
+    /// The cache's PR with `text` as its description.
+    fn read(text: &str) -> Box<PrView> {
+        let mut v = with_detail(MIN);
+        v.body = text.into();
+        v.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(text));
+        Box::new(v)
+    }
+
+    fn answer(h: &mut Harness, id: PrId, text: &str) {
+        h.app.update(&Update::Preview {
+            id,
+            pr: Some(read(text)),
+        });
+    }
+
+    const BODY: &str =
+        "The refresh held the lock across the await, so a second refresh waited for the first.";
+
+    /// `open` at `w`x`rows`, its first row's PR answered from the cache.
+    pub(super) fn answered(
+        open: fn(IconSet) -> Harness,
+        w: u16,
+        rows: u16,
+        icons: IconSet,
+    ) -> Harness {
+        let mut h = open(icons);
+        h.screen(w, rows);
+        let id = id_of("open", &asked(&mut h));
+        answer(&mut h, id, BODY);
+        h
+    }
+
+    fn long() -> String {
+        (1..=60).map(|n| format!("line {n}\n\n")).collect()
+    }
+
+    #[test]
+    fn next_preview_200x50() {
+        let screen =
+            answered(super::next_view::with_queue, 200, 50, IconSet::Unicode).screen(200, 50);
+        let p = pane(&screen);
+        for text in [
+            " Fix token refresh race in session middleware",
+            " org/api-gateway#4812 · mkoenig · open · opened 5d ago",
+            " Why     2 workflows wait for approval · re-review asked",
+            " Lane    waiting on you",
+            " New     activity you have not read",
+            " CI      ✗ failing",
+            "── DESCRIPTION",
+            " The refresh held the lock across the await",
+        ] {
+            assert!(p.contains(text), "{text}\n{p}");
+        }
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn next_preview_120x30() {
+        let h = answered(super::next_view::with_queue, 120, 30, IconSet::Unicode);
+        insta::assert_snapshot!(h.screen(120, 30));
+    }
+
+    #[test]
+    fn next_preview_ascii_120x30() {
+        let h = answered(super::next_view::with_queue, 120, 30, IconSet::Ascii);
+        insta::assert_snapshot!(h.screen(120, 30));
+    }
+
+    #[test]
+    fn next_preview_painted() {
+        let h = in_colour(|| answered(super::next_view::with_queue, 160, 40, IconSet::Unicode));
+        insta::assert_snapshot!(super::diff_view::painted(&h, 160, 40));
+    }
+
+    /// The facts of a row that waits: when my review was asked, a sync
+    /// that did not see it, old merge facts, the snoozed tab, and the
+    /// diff I opened.
+    #[test]
+    fn next_says_why_the_row_is_next() {
+        let mut s = super::next_view::shown();
+        let first = &mut s.queue.rows[0];
+        first.pr.details.as_mut().expect("details").asked_at_ms = Some(NOW - 17 * HOUR);
+        first.not_seen_since_ms = Some(NOW - 3 * HOUR);
+        first.facts_at_ms = Some(NOW - 3 * DAY);
+        first.looked = Some(ngt_core::seen::Looked {
+            head: "0ld".into(),
+            at_ms: NOW - 2 * DAY,
+        });
+        let mut h = super::next_view::opened(IconSet::Unicode);
+        super::next_view::answered(&mut h, s, false, None);
+        let p = pane(&h.screen(200, 50));
+        for text in [
+            " Lane    waiting on you · your review asked 17h ago",
+            " Seen    not by the last sync; last seen 3h ago, its reason may be gone",
+            " Facts   read 3d ago: the merge state may have changed",
+            " Looked  you opened its diff 2d ago",
+        ] {
+            assert!(p.contains(text), "{text}\n{p}");
+        }
+        h.press(KeyCode::Tab);
+        let p = pane(&h.screen(200, 50));
+        assert!(
+            p.contains(" Snoozed until its head, CI or review changes · z wakes it"),
+            "{p}"
+        );
+    }
+
+    #[test]
+    fn search_preview_200x50() {
+        let screen = answered(searching, 200, 50, IconSet::Unicode).screen(200, 50);
+        let p = pane(&screen);
+        for text in [
+            " Fix token refresh race in session middleware",
+            " org/api-gateway#4812 · mkoenig · open · opened 5d ago",
+            " Match   in the title · Fix token refresh race in session middleware",
+            " CI      ✗ failing",
+            "── DESCRIPTION",
+            " The refresh held the lock across the await",
+        ] {
+            assert!(p.contains(text), "{text}\n{p}");
+        }
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn search_preview_120x30() {
+        let h = answered(searching, 120, 30, IconSet::Unicode);
+        insta::assert_snapshot!(h.screen(120, 30));
+    }
+
+    #[test]
+    fn search_preview_ascii_120x30() {
+        let h = answered(searching, 120, 30, IconSet::Ascii);
+        insta::assert_snapshot!(h.screen(120, 30));
+    }
+
+    /// The terms are marked in the pane as in the hit's line.
+    #[test]
+    fn search_preview_painted() {
+        let h = in_colour(|| answered(searching, 160, 40, IconSet::Unicode));
+        let painted = super::diff_view::painted(&h, 160, 40);
+        insta::assert_snapshot!(painted);
+    }
+
+    /// The match is whole in the pane, the terms marked, where the hit's
+    /// line cuts it; a comment names its author.
+    #[test]
+    fn search_shows_the_whole_match() {
+        let mut h = searching(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        let p = pane(&h.screen(200, 50));
+        for text in [
+            " Match   in the description · ⋯a new token on each refresh of the public",
+            "         endpoints and a much longer line of text after it⋯",
+        ] {
+            assert!(p.contains(text), "{text}\n{p}");
+        }
+        h.press(KeyCode::Char('j'));
+        let screen = h.screen(200, 50);
+        assert!(
+            pane(&screen)
+                .contains(" Match   in a comment · lena-s: the token expires before the refresh"),
+            "{screen}"
+        );
+        // The terms in the matched style: the cells of `token` in the pane.
+        let h = in_colour(|| {
+            let mut h = searching(IconSet::Unicode);
+            h.press(KeyCode::Char('j'));
+            h.press(KeyCode::Char('j'));
+            h
+        });
+        let buf = h.drawn(200, 50).buffer().clone();
+        let t = Theme::new(IconSet::Unicode, true);
+        let row = (0..50)
+            .find(|&y| {
+                let line: String = (0..200).map(|x| buf[(x, y)].symbol().to_owned()).collect();
+                line.contains("│ Match   in a comment")
+            })
+            .expect("the match row");
+        let line: String = (0..200)
+            .map(|x| buf[(x, row)].symbol().to_owned())
+            .collect();
+        let at = line.rfind("token").expect("token");
+        let x = u16::try_from(line[..at].chars().count()).unwrap();
+        assert_eq!(buf[(x, row)].fg, t.matched.fg.unwrap_or_default(), "{line}");
+    }
+
+    /// A landed commit's PR, by number; a commit with no PR, its runs.
+    #[test]
+    fn search_shows_a_landed_commit_and_its_pr() {
+        let mut h = searching(IconSet::Unicode);
+        h.screen(200, 50);
+        asked(&mut h);
+        for _ in 0..4 {
+            h.press(KeyCode::Char('j'));
+        }
+        h.screen(200, 50);
+        let pr = PrNumber {
+            repo: "org/api-gateway".into(),
+            number: 4790,
+        };
+        assert_eq!(asked(&mut h), [Command::PreviewNumber(pr.clone())]);
+        h.app.update(&Update::PreviewNumber {
+            pr,
+            view: Some(read(BODY)),
+        });
+        let screen = h.screen(200, 50);
+        let p = pane(&screen);
+        for text in [
+            " Retry the token refresh once (#4790)",
+            " org/api-gateway c0ffeec · mkoenig · landed 3d ago · #4790",
+            " Match   in the commit's first line · Retry the token refresh once (#4790)",
+            " The refresh held the lock across the await",
+        ] {
+            assert!(p.contains(text), "{text}\n{p}");
+        }
+        insta::assert_snapshot!(screen);
+        h.press(KeyCode::Char('j'));
+        h.screen(200, 50);
+        assert_eq!(
+            asked(&mut h),
+            [Command::PreviewCommit {
+                repo: "org/billing".into(),
+                oid: "beef01".repeat(7)[..40].to_owned(),
+            }]
+        );
+        assert!(pane(&h.screen(200, 50)).contains("── COMMIT"));
+    }
+
+    #[test]
+    fn overlap_preview_200x50() {
+        let screen =
+            answered(super::change_areas::shown, 200, 50, IconSet::Unicode).screen(200, 50);
+        let p = pane(&screen);
+        for text in [
+            " Fix token refresh race",
+            " org/api-gateway#11 · mkoenig · open · opened 5d ago",
+            " Base    ↯ conflicts with main · 2m ago",
+            " With    #12 Move the session store to redis",
+            "         #13 Log session renewals",
+            " Shared  4 files",
+            "         src/session/middleware.rs",
+            "         and 1 more",
+            " files read 3m ago",
+            "── DESCRIPTION",
+        ] {
+            assert!(p.contains(text), "{text}\n{p}");
+        }
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn overlap_preview_120x30() {
+        let h = answered(super::change_areas::shown, 120, 30, IconSet::Unicode);
+        insta::assert_snapshot!(h.screen(120, 30));
+    }
+
+    #[test]
+    fn overlap_preview_ascii_120x30() {
+        let h = answered(super::change_areas::shown, 120, 30, IconSet::Ascii);
+        insta::assert_snapshot!(h.screen(120, 30));
+    }
+
+    #[test]
+    fn overlap_preview_painted() {
+        let h = in_colour(|| answered(super::change_areas::shown, 160, 40, IconSet::Unicode));
+        insta::assert_snapshot!(super::diff_view::painted(&h, 160, 40));
+    }
+
+    /// A PR whose files are not known says why, and that it may overlap;
+    /// GitHub's unknown conflict state stays unknown.
+    #[test]
+    fn overlap_says_why_files_are_not_known() {
+        let mut h = super::change_areas::shown(IconSet::Unicode);
+        h.press(KeyCode::Char('G'));
+        h.press(KeyCode::Char('k'));
+        let p = pane(&h.screen(200, 50));
+        for text in [
+            " Rename the crate",
+            " Base    ? not known (not read for this head yet)",
+            " Files   not known: 100 of 412 files read · it may overlap",
+        ] {
+            assert!(p.contains(text), "{text}\n{p}");
+        }
+        assert!(!p.contains("With"), "{p}");
+    }
+
+    /// The Base fact says GitHub's conflict state in the PR view's
+    /// words, for each state; the stored detail answers when the row
+    /// holds none.
+    #[test]
+    fn overlap_says_each_conflict_state_as_the_pr_view_does() {
+        let base = |h: &mut Harness| {
+            pane(&h.screen(200, 50))
+                .lines()
+                .find(|l| l.starts_with(" Base"))
+                .unwrap_or_default()
+                .trim_end()
+                .to_owned()
+        };
+        let mut h = super::change_areas::shown(IconSet::Unicode);
+        assert_eq!(base(&mut h), " Base    ↯ conflicts with main · 2m ago");
+        h.press(KeyCode::Char('j'));
+        assert_eq!(base(&mut h), " Base    ✓ no conflicts with main · 2m ago");
+        h.press(KeyCode::Char('j'));
+        // #13: the row holds no state, and the pane has no answer yet.
+        assert_eq!(
+            base(&mut h),
+            " Base    ? not known (not read for this head yet)"
+        );
+        // The stored detail of the row's head answers.
+        let id = id_of("#13", &asked(&mut h));
+        let mut v = read(BODY);
+        let d = v.detail.as_mut().unwrap();
+        d.head_sha = Some("abc".into());
+        d.merge = Some(ngt_core::merge::MergeFacts {
+            below: None,
+            state: Some("DIRTY".into()),
+            mergeable: Some("CONFLICTING".into()),
+            queue: None,
+            rules: None,
+        });
+        h.app.update(&Update::Preview { id, pr: Some(v) });
+        assert_eq!(base(&mut h), " Base    ↯ conflicts with main · 1m ago");
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        assert_eq!(
+            base(&mut h),
+            " Base    ? GitHub is still checking for conflicts · 2m ago"
+        );
+    }
+
+    #[test]
+    fn ci_board_preview_200x50() {
+        let screen = answered(super::ci_board::shown, 200, 50, IconSet::Unicode).screen(200, 50);
+        let p = pane(&screen);
+        for text in [
+            " Fix token refresh race in session middleware",
+            " Board   ✗ failing",
+            " Checks  ✗ test (linux) · CI failing 2m ago",
+            "         ◉ test (macos) · CI running, started 2m ago",
+            "         read 1m ago",
+            " CI      ✗ failing",
+            "── DESCRIPTION",
+        ] {
+            assert!(p.contains(text), "{text}\n{p}");
+        }
+        // Checks of the head: never "older".
+        assert!(!p.contains("older commit"), "{p}");
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn ci_board_preview_120x30() {
+        let h = answered(super::ci_board::shown, 120, 30, IconSet::Unicode);
+        insta::assert_snapshot!(h.screen(120, 30));
+    }
+
+    #[test]
+    fn ci_board_preview_ascii_120x30() {
+        let h = answered(super::ci_board::shown, 120, 30, IconSet::Ascii);
+        insta::assert_snapshot!(h.screen(120, 30));
+    }
+
+    #[test]
+    fn ci_board_preview_painted() {
+        let h = in_colour(|| answered(super::ci_board::shown, 160, 40, IconSet::Unicode));
+        insta::assert_snapshot!(super::diff_view::painted(&h, 160, 40));
+    }
+
+    /// Each kind of item says its own CI facts: checks of an older
+    /// commit, workflows that wait, a red branch, a retry, a merge queue.
+    #[test]
+    fn ci_board_says_each_items_ci_facts() {
+        let mut h = super::ci_board::shown(IconSet::Unicode);
+        let mut seen = String::new();
+        for _ in 0..8 {
+            seen.push_str(&pane(&h.screen(200, 50)));
+            h.press(KeyCode::Char('j'));
+        }
+        for text in [
+            " Checks  not read yet; enter reads them",
+            "         for an older commit; enter reads them again",
+            " Waits   ◦ 2 workflows wait for approval by a maintainer",
+            " Rewrite the deploy script",
+            " org/infra#1 · sam-k · landed 16h ago",
+            " Branch  ✗ no green run stored since 4w ago",
+            " Failing Lint, Tests",
+            " Branch  ✗ red since 3h ago at 7777777",
+            " After   1 landing, CI not settled yet",
+            " Branch  ✓ passed on retry",
+            " Retried Tests",
+            " Queue   ◉ #2 in queue · awaiting checks · about 10m · read 3m ago",
+        ] {
+            assert!(seen.contains(text), "{text}\n{seen}");
+        }
+    }
+
+    /// The Board fact and the CI line read the row's own facts: they
+    /// agree, and a board row whose facts no longer say failing shows no
+    /// "failing" above "not known".
+    #[test]
+    fn the_board_fact_and_the_ci_line_never_disagree() {
+        let lines = |h: &Harness| -> Vec<String> {
+            pane(&h.screen(200, 50))
+                .lines()
+                .filter(|l| l.starts_with(" Board") || l.starts_with(" CI "))
+                .map(|l| l.trim_end().to_owned())
+                .collect()
+        };
+        let h = super::ci_board::shown(IconSet::Unicode);
+        assert_eq!(
+            lines(&h),
+            [" Board   ✗ failing", " CI      ✗ failing · 2m ago"]
+        );
+        let mut b = super::ci_board::board();
+        b.mine[0].pr.details.as_mut().unwrap().ci_known = false;
+        let mut h = super::ci_board::asked(IconSet::Unicode);
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(b)));
+        assert_eq!(
+            lines(&h),
+            [" CI      ? not known (the host's answer did not say) · 2m ago"]
+        );
+    }
+
+    /// Moving through rows that hold their PR reads each from the cache
+    /// once, the latest of a burst only; GitHub is never read for them,
+    /// not even after the dwell, and no timer waits for one.
+    #[test]
+    fn rows_read_their_pr_from_the_cache_only() {
+        for v in views() {
+            let mut h = (v.open)(IconSet::Unicode);
+            h.screen(200, 50);
+            let first = id_of(v.name, &asked(&mut h));
+            assert!(asked(&mut h).is_empty(), "{}: nothing new", v.name);
+            h.press(KeyCode::Char('j'));
+            h.press(KeyCode::Char('j'));
+            h.screen(200, 50);
+            let got = asked(&mut h);
+            assert_eq!(got.len(), 1, "{}: the latest only: {got:?}", v.name);
+            h.press(KeyCode::Char('k'));
+            h.screen(200, 50);
+            let second = id_of(v.name, &asked(&mut h));
+            assert_ne!(first, second, "{}", v.name);
+            // The wait label's first step, while the read is out.
+            assert_eq!(h.app.next_frame_ms(), Some(NOW + 300), "{}", v.name);
+            answer(&mut h, second.clone(), BODY);
+            h.app.set_now(NOW + 5_000);
+            h.screen(200, 50);
+            assert!(asked(&mut h).is_empty(), "{}: no host read", v.name);
+            assert_eq!(h.app.next_frame_ms(), None, "{}: no timer", v.name);
+            // On top again, it reads again: the cache may have changed.
+            h.press(KeyCode::Enter);
+            h.press(KeyCode::Esc);
+            h.screen(200, 50);
+            assert_eq!(id_of(v.name, &asked(&mut h)), second, "{}", v.name);
+        }
+    }
+
+    /// A late answer for the row the user left does not take the
+    /// selected row's place; a late failure does not either.
+    #[test]
+    fn a_late_answer_for_the_row_left_keeps_the_selected_rows() {
+        for v in views() {
+            let mut h = (v.open)(IconSet::Unicode);
+            h.screen(200, 50);
+            let first = id_of(v.name, &asked(&mut h));
+            h.press(KeyCode::Char('j'));
+            h.screen(200, 50);
+            let second = id_of(v.name, &asked(&mut h));
+            answer(&mut h, second, "The selected row's description.");
+            answer(&mut h, first.clone(), "The row left's description.");
+            h.app.update(&Update::PreviewFailed {
+                id: first,
+                message: "database is locked".into(),
+            });
+            let screen = h.screen(200, 50);
+            let p = pane(&screen);
+            assert!(
+                p.contains("The selected row's description."),
+                "{}: {p}",
+                v.name
+            );
+            assert!(!p.contains("The row left's"), "{}: {p}", v.name);
+            assert!(!p.contains("database is locked"), "{}: {p}", v.name);
+            assert!(!p.contains("reading the cache"), "{}: {p}", v.name);
+        }
+    }
+
+    /// A branch on the CI board reads its PR from GitHub only once its
+    /// row stayed selected for 300 ms: moving on costs no request, the
+    /// app wakes for the dwell's end, and one read goes out.
+    #[test]
+    fn a_branchs_pr_is_read_from_github_after_the_dwell() {
+        let number = |repo: &str| PrNumber {
+            repo: repo.into(),
+            number: 1,
+        };
+        let mut h = super::ci_board::shown(IconSet::Unicode);
+        for _ in 0..4 {
+            h.press(KeyCode::Char('j'));
+        }
+        h.screen(200, 50);
+        assert_eq!(asked(&mut h), [Command::PreviewNumber(number("org/infra"))]);
+        h.app.update(&Update::PreviewNumber {
+            pr: number("org/infra"),
+            view: None,
+        });
+        assert_eq!(h.app.next_frame_ms(), Some(NOW + 300), "the dwell's end");
+        h.app.set_now(NOW + 200);
+        h.screen(200, 50);
+        assert!(asked(&mut h).is_empty(), "not yet");
+        // Moving on: the next branch starts its own dwell.
+        h.press(KeyCode::Char('j'));
+        h.screen(200, 50);
+        assert_eq!(
+            asked(&mut h),
+            [Command::PreviewNumber(number("org/api-gateway"))]
+        );
+        h.app.update(&Update::PreviewNumber {
+            pr: number("org/api-gateway"),
+            view: None,
+        });
+        h.app.set_now(NOW + 450);
+        h.screen(200, 50);
+        assert!(asked(&mut h).is_empty(), "moving fast costs no request");
+        h.app.set_now(NOW + 500);
+        h.screen(200, 50);
+        assert_eq!(
+            asked(&mut h),
+            [Command::FetchPreview(number("org/api-gateway"))]
+        );
+        h.app.set_now(NOW + 2_000);
+        h.screen(200, 50);
+        assert!(asked(&mut h).is_empty(), "one read");
+        assert!(h.screen(200, 50).contains("Reading the PR"));
+    }
+
+    /// Search's landed commit reads its PR from GitHub after the dwell
+    /// too.
+    #[test]
+    fn a_landed_commits_pr_is_read_from_github_after_the_dwell() {
+        let pr = PrNumber {
+            repo: "org/api-gateway".into(),
+            number: 4790,
+        };
+        let mut h = searching(IconSet::Unicode);
+        for _ in 0..4 {
+            h.press(KeyCode::Char('j'));
+        }
+        h.screen(200, 50);
+        assert_eq!(asked(&mut h), [Command::PreviewNumber(pr.clone())]);
+        h.app.update(&Update::PreviewNumber {
+            pr: pr.clone(),
+            view: None,
+        });
+        h.app.set_now(NOW + 299);
+        h.screen(200, 50);
+        assert!(asked(&mut h).is_empty(), "not yet");
+        h.app.set_now(NOW + 300);
+        h.screen(200, 50);
+        assert_eq!(asked(&mut h), [Command::FetchPreview(pr)]);
+    }
+
+    /// Typing in the search box reads nothing: while the input has the
+    /// keys, the selected hit is read only once it stayed selected for
+    /// 300 ms, and the app wakes for that. Out of the input, a move
+    /// reads at once.
+    #[test]
+    fn typing_in_search_reads_nothing_until_the_dwell() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        super::search_view::search_for(&mut h, "token");
+        assert_eq!(
+            super::search_view::searches(&mut h),
+            [(1, "token".to_owned())]
+        );
+        super::search_view::answered(&mut h, 1, super::search_view::found());
+        h.screen(200, 50);
+        assert!(asked(&mut h).is_empty(), "the first hit, not yet");
+        h.app.set_now(NOW + 100);
+        type_text(&mut h, " refresh");
+        let seqs = super::search_view::searches(&mut h);
+        let (seq, _) = seqs.last().expect("a search per key").clone();
+        // The first hit no longer matches: the cursor goes to the next.
+        let mut found = super::search_view::found();
+        found.hits.remove(0);
+        super::search_view::answered(&mut h, seq, found);
+        h.screen(200, 50);
+        assert!(asked(&mut h).is_empty(), "typing reads nothing");
+        assert_eq!(h.app.next_frame_ms(), Some(NOW + 400), "the dwell's end");
+        h.app.set_now(NOW + 399);
+        h.screen(200, 50);
+        assert!(asked(&mut h).is_empty(), "not yet");
+        h.app.set_now(NOW + 400);
+        h.screen(200, 50);
+        assert_eq!(asked(&mut h), [Command::Preview(queue()[2].id.clone())]);
+        // Out of the input, a move reads at once.
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('j'));
+        h.screen(200, 50);
+        assert_eq!(asked(&mut h), [Command::Preview(queue()[1].id.clone())]);
+    }
+
+    /// `p` hides the pane, saved for the account and shared with every
+    /// view: the rows take the whole width again. `p` again shows it. In
+    /// search's input `p` is a letter of the query.
+    #[test]
+    fn p_hides_the_pane_and_the_rows_take_the_width() {
+        for v in views().into_iter().take(3) {
+            let mut h = (v.open)(IconSet::Unicode);
+            let screen = h.screen(200, 50);
+            assert!(rule_at(&screen).is_some(), "{}: {screen}", v.name);
+            assert!(screen.contains("preview"), "{}: {screen}", v.name);
+            asked(&mut h);
+            h.press(KeyCode::Char('p'));
+            assert!(
+                commands_of(&mut h).contains(&Command::HidePreview(true)),
+                "{}",
+                v.name
+            );
+            let screen = h.screen(200, 50);
+            assert!(
+                screen.contains("preview hidden · p shows it"),
+                "{}: {screen}",
+                v.name
+            );
+            assert_eq!(rule_at(&screen), None, "{}: {screen}", v.name);
+            assert!(!screen.contains("── DESCRIPTION"), "{}: {screen}", v.name);
+            // Another row while hidden: still no read.
+            h.press(KeyCode::Char('j'));
+            h.screen(200, 50);
+            assert!(
+                asked(&mut h).is_empty(),
+                "{}: no reads while hidden",
+                v.name
+            );
+            h.press(KeyCode::Char('p'));
+            assert!(
+                commands_of(&mut h).contains(&Command::HidePreview(false)),
+                "{}",
+                v.name
+            );
+            assert!(rule_at(&h.screen(200, 50)).is_some(), "{}", v.name);
+        }
+        let mut h = super::search_view::shown(IconSet::Unicode);
+        h.screen(200, 50);
+        h.press(KeyCode::Char('p'));
+        let sent = commands_of(&mut h);
+        assert!(!sent.contains(&Command::HidePreview(true)), "{sent:?}");
+        assert!(
+            sent.iter()
+                .any(|c| matches!(c, Command::Search { query, .. } if query == "token refreshp")),
+            "{sent:?}"
+        );
+        assert!(rule_at(&h.screen(200, 50)).is_some());
+    }
+
+    /// The CI board keeps `p` for the PR (NEX-271): the pane follows
+    /// the choice `p` made in another view.
+    #[test]
+    fn the_ci_board_keeps_p_for_the_pr_and_follows_the_choice() {
+        let mut h = super::ci_board::shown(IconSet::Unicode);
+        let screen = h.screen(200, 50);
+        assert!(rule_at(&screen).is_some(), "{screen}");
+        assert!(screen.contains("p the PR"), "{screen}");
+        h.press(KeyCode::Char('p'));
+        assert_eq!(h.opened_id(), Some(queue()[0].id.clone()));
+        // `p` in `:next` hides it on the board too.
+        let mut h = super::ci_board::shown(IconSet::Unicode);
+        h.screen(200, 50);
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "next");
+        h.press(KeyCode::Enter);
+        super::next_view::answered(&mut h, super::next_view::shown(), false, None);
+        h.press(KeyCode::Char('p'));
+        assert!(commands_of(&mut h).contains(&Command::HidePreview(true)));
+        h.press(KeyCode::Char('-'));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("MY PRS"), "the board: {screen}");
+        assert_eq!(rule_at(&screen), None, "{screen}");
+        assert!(!screen.contains("J/K"), "{screen}");
+    }
+
+    /// `P` hides the CI board's pane and shows it again (founder,
+    /// 2026-11-06): the same choice, saved for the account, as `p` in
+    /// the other views, so it carries to them both ways.
+    #[test]
+    fn shift_p_hides_the_ci_boards_pane_for_every_view() {
+        let mut h = super::ci_board::shown(IconSet::Unicode);
+        let screen = h.screen(200, 50);
+        assert!(rule_at(&screen).is_some(), "{screen}");
+        assert!(screen.contains("P preview"), "{screen}");
+        asked(&mut h);
+        h.press(KeyCode::Char('P'));
+        assert!(commands_of(&mut h).contains(&Command::HidePreview(true)));
+        assert_eq!(h.opened_id(), None, "P opens nothing");
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("preview hidden · P shows it"), "{screen}");
+        assert_eq!(rule_at(&screen), None, "{screen}");
+        assert!(!screen.contains("J/K"), "{screen}");
+        h.press(KeyCode::Char('P'));
+        assert!(commands_of(&mut h).contains(&Command::HidePreview(false)));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("preview shown · P hides it"), "{screen}");
+        assert!(rule_at(&screen).is_some(), "{screen}");
+        // Hidden on the board, hidden in `:next`; `p` there shows it on
+        // the board again.
+        h.press(KeyCode::Char('P'));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "next");
+        h.press(KeyCode::Enter);
+        super::next_view::answered(&mut h, super::next_view::shown(), false, None);
+        let screen = h.screen(200, 50);
+        assert_eq!(rule_at(&screen), None, ":next: {screen}");
+        h.press(KeyCode::Char('p'));
+        assert!(commands_of(&mut h).contains(&Command::HidePreview(false)));
+        h.press(KeyCode::Char('-'));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("MY PRS"), "the board: {screen}");
+        assert!(rule_at(&screen).is_some(), "{screen}");
+    }
+
+    /// The board's help lists `P` with `J`/`K`.
+    #[test]
+    fn the_ci_boards_help_lists_shift_p() {
+        let mut h = super::ci_board::shown(IconSet::Unicode);
+        h.screen(200, 50);
+        h.press(KeyCode::Char('?'));
+        let screen = h.screen(200, 50);
+        let line = |has: &str| {
+            screen
+                .lines()
+                .find(|l| l.contains(has))
+                .unwrap_or_else(|| panic!("{has}: {screen}"))
+                .to_owned()
+        };
+        assert!(line("scroll preview").contains("J/K"), "{screen}");
+        assert!(
+            screen
+                .lines()
+                .any(|l| l.contains(" P ") && l.contains("preview")),
+            "{screen}"
+        );
+    }
+
+    /// `J` and `K` scroll the pane, not the rows; another row's pane
+    /// starts at its top.
+    #[test]
+    fn shift_j_and_k_scroll_the_pane() {
+        for v in views() {
+            let mut h = (v.open)(IconSet::Unicode);
+            h.screen(200, 34);
+            let first = id_of(v.name, &asked(&mut h));
+            answer(&mut h, first, &long());
+            let head = |s: &str| s.lines().position(|l| l.contains("── DESCRIPTION"));
+            let cursor = |s: &str| s.lines().position(|l| l.contains('›'));
+            let before = h.screen(200, 34);
+            let at = head(&before).expect("the head");
+            for _ in 0..3 {
+                h.press(KeyCode::Char('J'));
+            }
+            let moved = h.screen(200, 34);
+            assert_eq!(head(&moved), Some(at - 3), "{}: {moved}", v.name);
+            assert_eq!(cursor(&moved), cursor(&before), "{}: the rows stay", v.name);
+            h.press(KeyCode::Char('K'));
+            assert_eq!(head(&h.screen(200, 34)), Some(at - 2), "{}", v.name);
+            // Another row's pane starts at its top, long as it is; its
+            // answer comes before its first frame.
+            h.press(KeyCode::Char('j'));
+            let second = id_of(v.name, &asked(&mut h));
+            answer(&mut h, second, &long());
+            let next = pane(&h.screen(200, 34));
+            assert!(
+                next.lines().next().is_some_and(|l| l.contains(v.second)),
+                "{}: {next}",
+                v.name
+            );
+        }
+    }
+
+    /// Another account's late answer never shows while the new
+    /// account's list has not asked for it: the app drops it. Once the
+    /// new list asks for the same PR, the app cannot tell the two
+    /// answers apart; the session drops the old cache's answer
+    /// (`the_old_accounts_preview_is_dropped_after_a_switch` in core).
+    #[test]
+    fn an_account_switch_drops_the_old_accounts_answer() {
+        let mut h = super::next_view::with_queue(IconSet::Unicode);
+        h.screen(200, 50);
+        let id = id_of(":next", &asked(&mut h));
+        h.app.update(&Update::Account {
+            label: "other@github.com".into(),
+            previous: Some("torben@github.com".into()),
+        });
+        h.app.update(&Update::Section(normal()));
+        answer(&mut h, id.clone(), "The old account's description.");
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("Fix token refresh race"),
+            "the list: {screen}"
+        );
+        assert!(!screen.contains("The old account's"), "{screen}");
+        // The new list reads its row from the new account's cache.
+        assert_eq!(id_of("the list", &asked(&mut h)), id);
+        answer(&mut h, id, "The new account's description.");
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("The new account's"), "{screen}");
+        assert!(!screen.contains("The old account's"), "{screen}");
+    }
+}
+
 /// NEX-255: change marks and fades in the PR list.
 mod change_marks {
     use super::*;
@@ -26488,6 +27387,7 @@ mod wait_label {
         h.press(KeyCode::Char('j'));
         assert!(!h.screen(200, 50).contains(LABEL), "a new row is quiet");
         assert_eq!(h.app.next_frame_ms(), Some(NOW + 2 * QUIET_MS));
+        h.app.ask_prefetch();
         let mut second = with_detail(MIN);
         second.summary = queue()[1].clone();
         h.app.update(&Update::Preview {

@@ -166,6 +166,9 @@ const KEYS: &[Entry] = &[
     // NEX-289: the row's diff and checks in one step, as in the list.
     crate::keys::DIFF,
     crate::keys::CHECKS,
+    // The preview, as the list's (founder, 2026-11-05).
+    crate::keys::PREVIEW,
+    crate::keys::SCROLL_PREVIEW,
 ];
 
 const MOVE: usize = 0;
@@ -183,6 +186,8 @@ const FACETS: usize = 11;
 const LOOKED: usize = 13;
 const DIFF: usize = 14;
 const CHECKS: usize = 15;
+const PREVIEW: usize = 16;
+const SCROLL_PREVIEW: usize = 17;
 
 /// Older than two missed alert rounds, `:next`'s data is stale.
 const STALE_AFTER_MS: i64 = 2 * ngt_core::alert::EVERY.as_millis() as i64;
@@ -480,6 +485,9 @@ pub struct NextView {
     /// have a known time, and when the oldest known one was asked
     /// (NEX-291): measured when a queue comes, not at each frame.
     asks: (usize, usize, Option<i64>),
+    /// The chosen row's preview beside the rows, from 120x30 (founder,
+    /// 2026-11-05).
+    pane: super::preview::Pane,
 }
 
 /// More changed rows than this at once: no tints, a count (doc 39 §10),
@@ -697,6 +705,7 @@ impl NextView {
             burst: false,
             wait: super::status::Wait::default(),
             asks: (0, 0, None),
+            pane: super::preview::Pane::default(),
         }
     }
 
@@ -862,6 +871,114 @@ impl NextView {
             }
         }
         out
+    }
+
+    /// The preview's top block (founder, 2026-11-05): why the row is
+    /// next, from the row, at `cols`. Below it, the row's PR.
+    fn preview_top(&self, row: &NextRow, ctx: &Ctx<'_>, cols: usize) -> super::preview::Top {
+        use super::preview::fact;
+        let t = ctx.theme;
+        let now = ctx.now_ms;
+        let lane = Lane::of(row);
+        let mut lines = super::preview::ref_line(&row.pr, ctx, cols);
+        lines.push(Line::raw(""));
+        let lane_style = match lane {
+            Lane::Waiting => t.body,
+            Lane::Failing if row.group() == 3 => t.alert,
+            Lane::Failing => t.notable,
+            Lane::Working => t.muted,
+            Lane::Ready => t.good,
+        };
+        let mut why: Vec<Span<'static>> = Vec::new();
+        for (i, (text, tone)) in Self::why(row).into_iter().enumerate() {
+            if i > 0 {
+                why.push(Span::styled(" · ", t.faint));
+            }
+            let style = match tone {
+                Tone::Lane => lane_style,
+                Tone::Warn => t.warn,
+                Tone::Notable => t.notable,
+                Tone::New => t.new,
+            };
+            why.push(Span::styled(clean(&text), style));
+        }
+        lines.extend(fact("Why", why, cols, t));
+        let mut queue = vec![Span::styled(lane.name().to_lowercase(), t.muted)];
+        if let Some(at) = asked_at(row) {
+            queue.push(Span::styled(
+                format!(" · your review asked {}", crate::format::ago(now, at)),
+                t.muted,
+            ));
+        }
+        lines.extend(fact("Lane", queue, cols, t));
+        if self.snoozed {
+            lines.extend(fact(
+                "Snoozed",
+                vec![Span::styled(
+                    "until its head, CI or review changes · z wakes it",
+                    t.muted,
+                )],
+                cols,
+                t,
+            ));
+        }
+        // The last sync of its search did not see it (NEX-140).
+        if let Some(at) = row.not_seen_since_ms {
+            lines.extend(fact(
+                "Seen",
+                vec![Span::styled(
+                    format!(
+                        "not by the last sync; last seen {}, its reason may be gone",
+                        crate::format::ago(now, at)
+                    ),
+                    t.warn,
+                )],
+                cols,
+                t,
+            ));
+        }
+        // Merge facts older than a refresh (NEX-126).
+        if let Some(at) = row.old_facts(now) {
+            lines.extend(fact(
+                "Facts",
+                vec![Span::styled(
+                    format!(
+                        "read {}: the merge state may have changed",
+                        crate::format::ago(now, at)
+                    ),
+                    t.warn,
+                )],
+                cols,
+                t,
+            ));
+        }
+        if row.new_activity() {
+            lines.extend(fact(
+                "New",
+                vec![Span::styled("activity you have not read", t.new)],
+                cols,
+                t,
+            ));
+        }
+        // NEX-261: what changed since I opened its diff.
+        if let Some(looked) = &row.looked {
+            let mut spans = vec![Span::styled(
+                format!(
+                    "you opened its diff {}",
+                    crate::format::ago(now, looked.at_ms)
+                ),
+                t.muted,
+            )];
+            if row.changed_since_looked() == Some(true) {
+                spans.push(Span::styled(" · changed since · i shows what", t.new));
+            }
+            lines.extend(fact("Looked", spans, cols, t));
+        }
+        super::preview::Top {
+            title: None,
+            lines,
+            size: None,
+        }
     }
 
     /// `why`'s width, with ` · ` between its parts.
@@ -1348,6 +1465,29 @@ impl Component for NextView {
         Some(super::Crumb::new("next"))
     }
 
+    fn take_message(&mut self) -> Option<super::status::Message> {
+        self.pane.take_note()
+    }
+
+    /// The chosen row's PR from the cache, when the preview shows
+    /// (founder, 2026-11-05).
+    fn wants_preview(&mut self) -> Option<Command> {
+        let want = self
+            .chosen()
+            .map(|r| super::preview::Below::Row(&r.pr).want());
+        self.pane.wants(want)
+    }
+
+    /// On top again, or a read was lost (NEX-145): the preview reads
+    /// again.
+    fn came_back(&mut self) {
+        self.pane.came_back();
+    }
+
+    fn share_preview(&mut self, pane: &super::preview::Shared) {
+        self.pane.share(pane);
+    }
+
     /// NEX-291 (founder's mockup): what waits and what is snoozed, how
     /// long the oldest review request waits, and the filter. A search
     /// never synced may hold more: its count is `?`, its wait not known.
@@ -1421,6 +1561,9 @@ impl Component for NextView {
         match index {
             SYNC | TABS | SWITCH | FILTER | FACETS => true,
             CLEAR => self.query.is_some(),
+            // Only where the preview fits (NEX-44, as the list's).
+            PREVIEW => self.pane.room(),
+            SCROLL_PREVIEW => self.pane.on() && self.chosen().is_some(),
             LOOKED => self
                 .chosen()
                 .is_some_and(|r| r.changed_since_looked() == Some(true)),
@@ -1459,11 +1602,17 @@ impl Component for NextView {
         if self.shown.is_none() && self.problem.is_none() {
             return self.wait.next_frame_ms(now_ms);
         }
+        // The preview's wait label, and the end of its dwell.
+        let preview = self.pane.next_frame_ms(
+            self.chosen().map(|r| super::preview::Below::Row(&r.pr)),
+            now_ms,
+        );
         self.tints
             .values()
             .filter_map(|(change, since)| {
                 crate::fx::tint(*change, since.get()?, now_ms, None, t).next_ms
             })
+            .chain(preview)
             .min()
     }
 
@@ -1561,6 +1710,8 @@ impl Component for NextView {
                 }
             }
             (SYNC, _) => return Action::Send(Command::Next { sync: true }),
+            (PREVIEW, _) => return Action::Send(self.pane.toggle('p')),
+            (SCROLL_PREVIEW, code) => self.pane.scroll(code == KeyCode::Char('J')),
             (FACETS, _) => self.facets.open(self.facet_data()),
             (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
             (CLEAR, _) => {
@@ -1632,6 +1783,7 @@ impl Component for NextView {
         if self.facets.is_open() && matches!(event, Update::Next { .. }) {
             self.facets.refresh(self.facet_data());
         }
+        self.pane.update(event);
     }
 
     fn render_over(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
@@ -1722,6 +1874,18 @@ impl Component for NextView {
             frame.render_widget(Line::styled(text, t.muted), body);
             return;
         }
+        // The preview beside the rows (founder, 2026-11-05).
+        let body = match self.chosen() {
+            Some(row) if self.pane.on() => self.pane.render(
+                frame,
+                body,
+                |w| self.preview_top(row, ctx, w),
+                super::preview::Below::Row(&row.pr),
+                ctx,
+            ),
+            _ => body,
+        };
+        let cols = usize::from(body.width.max(1));
         let widest = (self.why_widest, self.who_widest);
         let c = Columns::new(cols, &rows, widest, ctx.now_ms);
         let [heads, body] =

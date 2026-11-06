@@ -11,10 +11,13 @@ same change as a key.
   view (`A`, `L`, `C`, `T`, `O`). Ctrl and a letter switches something on
   or off (Ctrl-D drafts). Founder, NEX-158 and NEX-159.
 - Exceptions to the Shift rule: `R`, `X`, `W`, `E`, `N`, `G`, `Y`, `Z`,
-  `J` and `K` act and open no view. `N` and `G` go the other way of `n`
+  `J`, `K` and `P` act and open no view. `N` and `G` go the other way of `n`
   and `g`; `J` and `K` scroll the preview while `j` and `k` move the
-  list (NEX-254; landed and activity too, founder 2026-11-05); the others came before the rule and stay, as keys
-  are additive.
+  list (NEX-254; landed and activity too, founder 2026-11-05; `:next`,
+  search, overlap and the CI board too); `P` shows or hides the CI
+  board's preview, as `p` does elsewhere, because `p` there is the PR
+  (founder 2026-11-06); the others came before the rule and stay, as
+  keys are additive.
 - Keys are additive. A key that moves or goes keeps working for one
   release, and its old use prints a deprecation hint.
 - Every write asks first: the dialog shows what goes to GitHub, and only
@@ -136,9 +139,10 @@ each one.
 | Tab, `1`-`5` | landed | quick filter: All, Red, Reverts, Direct, Bots (with the `/` filter on top) |
 | `O` | list | overlap |
 | `O` | diff | file order: path (as GitHub sends the files), largest first, tests last; kept per account (NEX-258) |
-| `p` | list, landed, activity | show or hide the preview beside the rows (from 120x30); one choice per account for every view with a preview |
-| `p` | `:ci`, checks | the PR view of the chosen PR; from checks opened in that PR's view, back to it (NEX-271) |
-| `J` `K` | list, landed, activity | scroll the preview |
+| `p` | list, landed, activity, `:next`, search, overlap | show or hide the preview beside the rows (from 120x30); one choice per account for every view with a preview, the CI board too; in search's input, a letter of the query |
+| `p` | `:ci`, checks | the PR view of the chosen PR; from checks opened in that PR's view, back to it (NEX-271). On `:ci` it stays so (keys are additive) |
+| `P` | `:ci` | show or hide the preview beside the rows (from 120x30): the same choice as `p` in the other views |
+| `J` `K` | list, landed, activity, `:next`, search, overlap, `:ci` | scroll the preview |
 | `r` | list, PR, diff, checks, activity, landed, a landing's runs, `:next`, log | sync |
 | `r` | x-ray | reads the x-ray and the PR's detail from GitHub |
 | `r` | versions compared | compares again from GitHub |

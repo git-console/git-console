@@ -1117,8 +1117,9 @@ impl LandedView {
     }
 
     /// What the preview reads for `row`: its PR by number, or, with no
-    /// PR number, its commit's runs (founder, 2026-11-05).
-    fn preview_key(row: &LandedRow) -> Option<super::preview::Key> {
+    /// PR number, its commit's runs (founder, 2026-11-05). The CI
+    /// board's branches read theirs so too.
+    pub(crate) fn preview_key(row: &LandedRow) -> Option<super::preview::Key> {
         use super::preview::Key;
         match row.pr {
             PrLink::Pr(number) => Some(Key::Number(ngt_core::session::PrNumber {
@@ -2169,7 +2170,7 @@ impl Component for LandedView {
             }
             (NEXT_RED, code) => self.next_red(code == KeyCode::Char('N')),
             (PREVIEW, _) => {
-                let (note, cmd) = super::preview::toggle(&self.pane);
+                let (note, cmd) = super::preview::toggle(&self.pane, 'p');
                 self.note = Some(note);
                 return Action::Send(cmd);
             }

@@ -108,6 +108,9 @@ const KEYS: &[Entry] = &[
     // NEX-289: a PR hit's diff and checks, as in the list.
     crate::keys::DIFF,
     crate::keys::CHECKS,
+    // The preview, as the list's (founder, 2026-11-05).
+    crate::keys::PREVIEW,
+    crate::keys::SCROLL_PREVIEW,
 ];
 
 const MOVE: usize = 0;
@@ -119,6 +122,8 @@ const BROWSE: usize = 5;
 const LEAVE: usize = 6;
 const DIFF: usize = 8;
 const CHECKS: usize = 9;
+const PREVIEW: usize = 10;
+const SCROLL_PREVIEW: usize = 11;
 
 /// Lines each hit takes: the PR, then where the terms show.
 const HIT_LINES: usize = 2;
@@ -248,6 +253,9 @@ pub struct SearchView {
     tz: TimeZone,
     /// The columns' widest values, from the last answer (NEX-288).
     widths: Widths,
+    /// The chosen hit's preview beside the hits, from 120x30 (founder,
+    /// 2026-11-05).
+    pane: super::preview::Pane,
 }
 
 /// One row of the list: PRs first, then landed commits.
@@ -282,7 +290,115 @@ impl SearchView {
             now_ms: Cell::new(0),
             tz,
             widths: Widths::default(),
+            pane: super::preview::Pane::default(),
         }
+    }
+
+    /// What the preview shows under the hit's top block: a PR hit's PR,
+    /// from the hit; a landed commit's PR by number, else the commit, as
+    /// landed shows a landing.
+    fn below<'a>(item: &Item<'a>) -> super::preview::Below<'a> {
+        use super::preview::{Below, Key};
+        match item {
+            Item::Pr(h) => Below::Row(&h.pr),
+            Item::Commit(c) => Below::Key(Some(match c.pr {
+                Some(number) => Key::Number(ngt_core::session::PrNumber {
+                    repo: c.repo.clone(),
+                    number,
+                }),
+                None => Key::Commit {
+                    repo: c.repo.clone(),
+                    oid: c.oid.clone(),
+                },
+            })),
+        }
+    }
+
+    /// The preview's top block (founder, 2026-11-05): the match, with
+    /// the terms marked as the hit's line marks them, at `cols`.
+    fn preview_top(&self, item: &Item<'_>, ctx: &Ctx<'_>, cols: usize) -> super::preview::Top {
+        use super::preview::{fact, padded};
+        let t = ctx.theme;
+        match item {
+            Item::Pr(h) => {
+                let mut lines = super::preview::ref_line(&h.pr, ctx, cols);
+                lines.push(Line::raw(""));
+                let label = match h.field {
+                    Some(Field::Title) => "in the title",
+                    Some(Field::Body) => "in the description",
+                    Some(Field::Comment) => "in a comment",
+                    Some(Field::Commit) => "in a commit",
+                    // No index holds every term: the title stands in.
+                    None => "each term in another place",
+                };
+                let short = h
+                    .oid
+                    .as_deref()
+                    .map(|o| o.chars().take(7).collect::<String>());
+                let by = h.by.as_deref().or(short.as_deref());
+                lines.extend(fact(
+                    "Match",
+                    Self::snippet_spans(label, by, &h.snippet, t),
+                    cols,
+                    t,
+                ));
+                super::preview::Top {
+                    title: None,
+                    lines,
+                    size: None,
+                }
+            }
+            Item::Commit(c) => {
+                let mut head = vec![Self::commit_ref(c)];
+                if let Some(a) = &c.author {
+                    head.push(clean(a));
+                }
+                head.push(format!("landed {}", ago(ctx.now_ms, c.landed_at_ms)));
+                head.push(Self::commit_pr(c));
+                let mut lines = padded(&Line::styled(head.join(" · "), t.muted), cols);
+                lines.push(Line::raw(""));
+                lines.extend(fact(
+                    "Match",
+                    Self::snippet_spans("in the commit's first line", None, &c.snippet, t),
+                    cols,
+                    t,
+                ));
+                super::preview::Top {
+                    title: Some(c.headline.clone()),
+                    lines,
+                    size: None,
+                }
+            }
+        }
+    }
+
+    /// Where the match is (`label`, muted), who wrote it, then the whole
+    /// snippet with the terms marked: the pane wraps it, never cuts it.
+    fn snippet_spans(
+        label: &str,
+        by: Option<&str>,
+        s: &Snippet,
+        t: &crate::theme::Theme,
+    ) -> Vec<Span<'static>> {
+        let mut spans = vec![Span::styled(label.to_owned(), t.muted)];
+        if s.parts.is_empty() {
+            return spans;
+        }
+        spans.push(Span::styled(" · ", t.muted));
+        if let Some(by) = by {
+            spans.push(Span::styled(format!("{}: ", clean(by)), t.muted));
+        }
+        if s.cut_start {
+            spans.push(Span::raw(t.icons.ellipsis));
+        }
+        spans.extend(s.parts.iter().map(|p| {
+            let style = if p.hit { t.matched } else { Style::new() };
+            Span::styled(clean(&p.text), style)
+        }));
+        if s.cut_end {
+            spans.push(Span::raw(t.icons.ellipsis));
+        }
+        spans
     }
 
     /// The search for the text in the input, with the next number.
@@ -560,6 +676,38 @@ impl Component for SearchView {
         Some(super::Crumb::new("search"))
     }
 
+    fn take_message(&mut self) -> Option<super::status::Message> {
+        self.pane.take_note()
+    }
+
+    /// The preview's wait label, and the end of its dwell.
+    fn next_frame_ms(&self, now_ms: i64, _t: &crate::theme::Theme) -> Option<i64> {
+        let item = self.chosen();
+        self.pane
+            .next_frame_ms(item.as_ref().map(Self::below), now_ms)
+    }
+
+    /// The chosen hit's PR or commit, when the preview shows (founder,
+    /// 2026-11-05). Typing reads nothing: while the input has the keys,
+    /// only a hit that stayed selected for the dwell is read.
+    fn wants_preview(&mut self) -> Option<Command> {
+        let want = self
+            .chosen()
+            .map(|i| Self::below(&i).want())
+            .filter(|w| !self.editing || self.pane.settled(w));
+        self.pane.wants(want)
+    }
+
+    /// On top again, or a read was lost (NEX-145): the preview reads
+    /// again.
+    fn came_back(&mut self) {
+        self.pane.came_back();
+    }
+
+    fn share_preview(&mut self, pane: &super::preview::Shared) {
+        self.pane.share(pane);
+    }
+
     /// NEX-291: the query of the results on screen, and how many cached
     /// PRs and landed commits match it. No answer yet: not known.
     fn facts(&self, _ctx: &Ctx<'_>) -> Vec<Fact> {
@@ -611,6 +759,9 @@ impl Component for SearchView {
             EDIT => true,
             LEAVE => self.editing,
             DIFF | CHECKS => self.chosen_pr().is_some(),
+            // Only where the preview fits (NEX-44, as the list's).
+            PREVIEW => self.pane.room(),
+            SCROLL_PREVIEW => self.pane.on() && self.chosen().is_some(),
             _ => self.chosen().is_some(),
         }
     }
@@ -663,6 +814,8 @@ impl Component for SearchView {
                     .map_or(Action::Consumed, |p| Action::Ci(Box::new(p.clone())));
             }
             (EDIT, _) => self.editing = true,
+            (PREVIEW, _) => return Action::Send(self.pane.toggle('p')),
+            (SCROLL_PREVIEW, code) => self.pane.scroll(code == KeyCode::Char('J')),
             (BROWSE, _) => {
                 return match self.chosen() {
                     Some(Item::Pr(h)) => Action::Send(Command::Browse(Page::Pr {
@@ -703,12 +856,12 @@ impl Component for SearchView {
             }
             _ => {}
         }
+        self.pane.update(event);
     }
 
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
         let t = ctx.theme;
         self.now_ms.set(ctx.now_ms);
-        let cols = usize::from(area.width.max(1));
         let [query, status, _, body] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(1),
@@ -726,6 +879,18 @@ impl Component for SearchView {
             );
         }
         frame.render_widget(self.status(ctx), status);
+        // The preview beside the hits (founder, 2026-11-05).
+        let body = match self.chosen() {
+            Some(item) if self.pane.on() => self.pane.render(
+                frame,
+                body,
+                |w| self.preview_top(&item, ctx, w),
+                Self::below(&item),
+                ctx,
+            ),
+            _ => body,
+        };
+        let cols = usize::from(body.width.max(1));
         let len = self.len();
         let c = Columns::new(cols, self.widths);
         // The column heads over the hits, as landed's (NEX-288).

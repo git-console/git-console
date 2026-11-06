@@ -173,7 +173,7 @@ actionable.
   The list learns the terminal size only at its first frame: draw once
   before `p` in a test.
 - Every view with a preview (founder, 2026-11-05: the list, landed,
-  activity; part 2 adds `:next`, search, overlap, the CI board) uses
+  activity, `:next`, search, overlap, the CI board) uses
   `preview::Preview` and splits with `preview::split`. A view gives
   `render_top` a `Top` (its title and lines, built with `preview::fact`
   and `padded` at the pane's width) and a `Key`: `Number` (a PR by
@@ -193,6 +193,29 @@ actionable.
   nothing. Landed and activity drop the footer while the pane shows;
   activity's heatmap still measures its rows as if the footer were
   there.
+- `:next`, search, overlap and the CI board hold a `preview::Pane`
+  (the preview, the shared `p` choice and `p`'s note). A row that holds
+  its PR gives `Below::Row`: its facts from the row, the rest from the
+  cache by ID (`Key::Id`), never from the host. A row without one gives
+  `Below::Key`, as landed does. A view takes `Below::want()` while it
+  borrows its row, then calls `Pane::wants`: no `PrSummary` clone per
+  frame. Search reads nothing while its input has the keys until the
+  hit stayed `DWELL_MS` (`Pane::settled`). The CI board keeps `p` for
+  the PR (NEX-271): `P` toggles its pane (`Pane::toggle('P')`, so the
+  note names the key), with `J`/`K`.
+- `Preview::update` takes an answer only for the key it asked for, also
+  `Update::Preview` (every view on the stack gets every answer). The
+  harness does not call `ask_prefetch`: a test that answers a preview
+  read calls `h.app.ask_prefetch()` after the frame first, as the main
+  loop does, or the answer is dropped and the test proves nothing. A
+  frame-budget test that answers does the same, builds the answer
+  before the clock starts (`preview_times`), and asserts after the run
+  that the pane shows the answer (`line 1: `): a dropped answer makes
+  every frame cheap.
+- The asked check cannot tell two accounts apart: after a switch the
+  new list asks for the same IDs. The session drops the old cache's
+  preview answer (`preview_done` compares the shown cache); test that
+  in core, not in `render.rs`.
 - Built-in themes (NEX-256) are `themes.rs`. `App::render` ends with
   `Theme::paint`, which fills cells a view left at `Color::Reset` with
   the theme's text and background colours: a test that reads RGB

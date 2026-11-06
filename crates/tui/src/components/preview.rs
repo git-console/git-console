@@ -1,7 +1,8 @@
 //! The preview pane (NEX-254): the selected row beside the list on wide
 //! terminals, as in gh-dash. The keys stay on the list. Every view with
-//! a pane uses this one (founder, 2026-11-05): the PR list, landed and
-//! activity; `split` places it the same way in each.
+//! a pane uses this one (founder, 2026-11-05): the PR list, landed,
+//! activity, `:next`, search, overlap and the CI board; `split` places
+//! it the same way in each.
 //!
 //! On the PR list its facts come from the list's row, so the pane and
 //! the row never disagree; the description, the checks and the merge
@@ -16,6 +17,14 @@
 //! hold is read from the host once the row stayed selected for
 //! `DWELL_MS` (`Command::FetchPreview`): moving through the list costs
 //! no request. A row with no PR shows its commit and its stored runs.
+//!
+//! On `:next`, search, overlap and the CI board (founder, 2026-11-05) a
+//! row that holds its PR shows the top block, then the PR as the list
+//! shows it: its facts from the row, the rest from the cache by ID
+//! (`render_row`). Their rows came from the cache, so the host is never
+//! read for them. A search hit for a landed commit and a CI board
+//! branch show their PR by number, or their commit, as landed does.
+//! `Pane` holds what each of these views needs.
 
 use ngt_core::cache::{PrDetailView as Detail, PrSummary, PrView, Size};
 use ngt_core::checks::Outcome;
@@ -128,15 +137,15 @@ impl Shared {
     }
 }
 
-/// `p`: hide the pane, or show it again. What to say, and the choice
-/// for the session to save.
-pub fn toggle(pane: &Shared) -> (super::status::Message, Command) {
+/// `p` (`P` on the CI board): hide the pane, or show it again. What to
+/// say, with the `key` pressed, and the choice for the session to save.
+pub fn toggle(pane: &Shared, key: char) -> (super::status::Message, Command) {
     let hide = !pane.hidden();
     pane.set_hidden(hide);
     let note = super::status::Message::info(if hide {
-        "preview hidden · p shows it"
+        format!("preview hidden · {key} shows it")
     } else {
-        "preview shown · p hides it"
+        format!("preview shown · {key} hides it")
     });
     (note, Command::HidePreview(hide))
 }
@@ -226,18 +235,29 @@ impl Preview {
     /// Take the session's answer to a preview read.
     pub fn update(&mut self, event: &AppEvent) {
         let (key, read) = match event {
-            Update::Preview { id, pr } => (
-                Key::Id(id.clone()),
-                match pr {
-                    Some(pr) => Read::Stored(pr.clone()),
-                    None => Read::Missing,
-                },
-            ),
-            Update::PreviewFailed { id, message } => {
-                (Key::Id(id.clone()), Read::Failed(message.clone()))
-            }
             // A late answer for a row the user left must not take the
-            // place of the selected row's (review of #424).
+            // place of the selected row's (review of #424). Each view on
+            // the stack gets every answer: each takes only its own.
+            Update::Preview { id, pr } => {
+                let key = Key::Id(id.clone());
+                if !self.asked(&key) {
+                    return;
+                }
+                (
+                    key,
+                    match pr {
+                        Some(pr) => Read::Stored(pr.clone()),
+                        None => Read::Missing,
+                    },
+                )
+            }
+            Update::PreviewFailed { id, message } => {
+                let key = Key::Id(id.clone());
+                if !self.asked(&key) {
+                    return;
+                }
+                (key, Read::Failed(message.clone()))
+            }
             Update::PreviewNumber { pr, view } => {
                 let key = Key::Number(pr.clone());
                 if !self.asked(&key) {
@@ -378,6 +398,14 @@ impl Preview {
         }
     }
 
+    /// The row of `key` stayed selected for `DWELL_MS`, as the last
+    /// frame saw it: search reads nothing while the user types until
+    /// then (founder, 2026-11-05).
+    pub fn settled(&self, key: &Key) -> bool {
+        self.dwell_ends(key)
+            .is_some_and(|end| self.now_ms.get() >= end)
+    }
+
     /// The next frame the pane needs for the selected row's `key`: the
     /// wait label's next step, while its read is on its way. Its first
     /// step is the dwell's end.
@@ -433,19 +461,16 @@ impl Preview {
         self.draw(frame, area, lines);
     }
 
-    /// Draw `top`, then what `key` names (`None`: nothing more), in
-    /// `area`: landed and activity (founder, 2026-11-05).
-    pub fn render_top(
+    /// The top block's lines: its title (else the read's), its lines,
+    /// and the row's size until the PR is read.
+    fn top_lines(
         &self,
-        frame: &mut Frame,
-        area: Rect,
         top: Top,
-        key: Option<&Key>,
+        read: Option<&Read>,
+        cols: usize,
         ctx: &Ctx<'_>,
-    ) {
+    ) -> Vec<Line<'static>> {
         let t = ctx.theme;
-        let cols = usize::from(area.width);
-        let read = key.and_then(|k| self.stored(k));
         let title = top.title.or_else(|| match read {
             Some(Read::Stored(v)) => Some(v.summary.title.clone()),
             Some(Read::Runs(r)) => r.headline.clone(),
@@ -459,6 +484,48 @@ impl Preview {
         if let Some(size) = top.size.filter(|_| !matches!(read, Some(Read::Stored(_)))) {
             lines.extend(fact("Size", size_spans(size, t), cols, t));
         }
+        lines
+    }
+
+    /// Draw `top`, then the PR `row` as the list's preview shows it, in
+    /// `area`: a row that holds its PR (founder, 2026-11-05: `:next`,
+    /// search, overlap, the CI board). Its facts come from the row, so
+    /// pane and row agree and show at once; the description, checks and
+    /// merge state come from the cache by ID (`Key::Id`), never from the
+    /// host. `top.title` `None`: the row's title.
+    pub fn render_row(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        mut top: Top,
+        row: &PrSummary,
+        ctx: &Ctx<'_>,
+    ) {
+        let key = Key::Id(row.id.clone());
+        self.drawn(&key, ctx.now_ms);
+        let cols = usize::from(area.width);
+        let read = self.stored(&key);
+        top.title.get_or_insert_with(|| row.title.clone());
+        let mut lines = self.top_lines(top, read, cols, ctx);
+        lines.push(Line::raw(""));
+        lines.extend(self.pr_part(row, read, &key, ctx, cols));
+        self.draw(frame, area, lines);
+    }
+
+    /// Draw `top`, then what `key` names (`None`: nothing more), in
+    /// `area`: landed and activity (founder, 2026-11-05).
+    pub fn render_top(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        top: Top,
+        key: Option<&Key>,
+        ctx: &Ctx<'_>,
+    ) {
+        let t = ctx.theme;
+        let cols = usize::from(area.width);
+        let read = key.and_then(|k| self.stored(k));
+        let mut lines = self.top_lines(top, read, cols, ctx);
         if let Some(key) = key {
             self.drawn(key, ctx.now_ms);
             lines.push(Line::raw(""));
@@ -796,6 +863,144 @@ impl Preview {
     }
 }
 
+/// What the pane shows under a view's top block.
+pub enum Below<'a> {
+    /// The row's own PR, as the list's preview shows it (`render_row`).
+    Row(&'a PrSummary),
+    /// What a key names (`render_top`): a PR by number, a commit, or
+    /// nothing more.
+    Key(Option<Key>),
+}
+
+impl Below<'_> {
+    /// What the pane reads for it.
+    pub fn want(&self) -> Want {
+        match self {
+            Self::Row(pr) => Want {
+                key: Some(Key::Id(pr.id.clone())),
+                stamp: pr.fetched_at_ms,
+            },
+            Self::Key(key) => Want {
+                key: key.clone(),
+                stamp: 0,
+            },
+        }
+    }
+}
+
+/// What the pane reads for the selected row, and the row's fetch time:
+/// a newer row reads again. A view takes it from `Below::want` while it
+/// borrows its row, then gives it to `Pane::wants`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Want {
+    key: Option<Key>,
+    stamp: i64,
+}
+
+/// A view's pane (founder, 2026-11-05: `:next`, search, overlap and the
+/// CI board): the preview, `p`'s choice shared with every view, and
+/// what `p` last said. The view gives the selected row's top block and
+/// what is below it; the pane splits, reads and draws.
+#[derive(Default)]
+pub struct Pane {
+    preview: Preview,
+    shared: Shared,
+    note: Option<super::status::Message>,
+}
+
+impl Pane {
+    /// The app's shared choice and size (`Component::share_preview`).
+    pub fn share(&mut self, shared: &Shared) {
+        self.shared = shared.clone();
+    }
+
+    /// The pane is on screen: switched on, with room for it.
+    pub fn on(&self) -> bool {
+        self.shared.on()
+    }
+
+    /// The terminal has room for the pane: `p` works.
+    pub fn room(&self) -> bool {
+        self.shared.room()
+    }
+
+    /// `key` (`p`, or `P` on the CI board): hide the pane, or show it
+    /// again; the choice to save.
+    pub fn toggle(&mut self, key: char) -> Command {
+        let (note, cmd) = toggle(&self.shared, key);
+        self.note = Some(note);
+        cmd
+    }
+
+    /// What `p` said, once (`Component::take_message`).
+    pub fn take_note(&mut self) -> Option<super::status::Message> {
+        self.note.take()
+    }
+
+    /// `J` and `K`.
+    pub fn scroll(&self, down: bool) {
+        self.preview.scroll(down);
+    }
+
+    /// The stored detail of PR `id`, when the pane read it last.
+    pub fn detail_of(&self, id: &PrId) -> Option<&ngt_core::cache::PrDetailView> {
+        self.preview.detail_of(id)
+    }
+
+    /// Every update: the preview takes only the answers it asked for.
+    pub fn update(&mut self, event: &AppEvent) {
+        self.preview.update(event);
+    }
+
+    /// On top again, or a read was lost (NEX-145): read again.
+    pub fn came_back(&mut self) {
+        self.preview.came_back();
+    }
+
+    /// The read the pane needs now for the selected row (`None`: no
+    /// row), when it shows: see `Preview::wants`.
+    pub fn wants(&mut self, want: Option<Want>) -> Option<Command> {
+        if !self.on() {
+            return None;
+        }
+        let want = want?;
+        self.preview.wants(want.key, want.stamp)
+    }
+
+    /// The selected row stayed `DWELL_MS`, as the last frame saw it.
+    pub fn settled(&self, want: &Want) -> bool {
+        want.key
+            .as_ref()
+            .is_some_and(|key| self.preview.settled(key))
+    }
+
+    /// The pane's next frame for the selected row, when it shows: its
+    /// wait label's next step, the first at the dwell's end.
+    pub fn next_frame_ms(&self, below: Option<Below<'_>>, now_ms: i64) -> Option<i64> {
+        let key = below.filter(|_| self.on())?.want().key?;
+        self.preview.next_frame_ms(&key, now_ms)
+    }
+
+    /// Split `body` (`split`) and draw the selected row's pane: `top`
+    /// builds its top block at the pane's width. The rows' area.
+    pub fn render(
+        &self,
+        frame: &mut Frame,
+        body: Rect,
+        top: impl FnOnce(usize) -> Top,
+        below: Below<'_>,
+        ctx: &Ctx<'_>,
+    ) -> Rect {
+        let (list, area) = split(frame, body, ctx.theme);
+        let top = top(usize::from(area.width));
+        match below {
+            Below::Row(pr) => self.preview.render_row(frame, area, top, pr, ctx),
+            Below::Key(key) => self.preview.render_top(frame, area, top, key.as_ref(), ctx),
+        }
+        list
+    }
+}
+
 /// The title, then the ref, author, state and age (muted), of the PR
 /// list's row.
 fn head(row: &PrSummary, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
@@ -804,6 +1009,15 @@ fn head(row: &PrSummary, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
     // The title is the one element in focus (NEX-252).
     let title = Line::styled(clean(&row.title), t.title);
     out.extend(padded(&title, cols));
+    out.extend(ref_line(row, ctx, cols));
+    out.push(Line::raw(""));
+    out
+}
+
+/// The ref, author, state and age of PR `row`, muted, at `cols`: the
+/// ref line of the list's pane, and of a top block over a row's PR.
+pub(crate) fn ref_line(row: &PrSummary, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
+    let t = ctx.theme;
     let state = match (row.state, row.is_draft) {
         (PrState::Open, true) => "draft",
         (PrState::Open, false) => "open",
@@ -823,9 +1037,7 @@ fn head(row: &PrSummary, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
         ),
         t.muted,
     );
-    out.extend(padded(&meta, cols));
-    out.push(Line::raw(""));
-    out
+    padded(&meta, cols)
 }
 
 /// A section head in faint capitals, as the PR view's (NEX-285); `more`:

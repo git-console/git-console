@@ -25,6 +25,19 @@ tool copies the matching section into the GitHub release notes.
   stored runs. The preview takes the place of the detail lines under
   the rows; `p` hides it, for every view with a preview, and `J` `K`
   scroll it.
+- `:next`, search, overlap and the CI board show the same preview
+  (founder, 2026-11-05). On top, the row's own facts: in `:next`, why
+  the PR is next (its reasons, the wait, the snooze, a sync that did
+  not see it, old facts); in search, the whole match with the terms
+  marked; in overlap, GitHub's conflict state, the other PRs and the
+  files they share; on the CI board, the failing and running checks
+  with since when, or a branch's red streak and a retry. Below, the
+  PR as the list's preview shows it, from the cache. Typing in search
+  reads nothing: the selected hit is read once it stayed 300 ms. A
+  landed commit in search and a branch on the CI board show their PR
+  as landed does, or their commit's runs. On the CI board `p` still
+  opens the PR; `P` shows or hides the preview there, the same choice
+  as `p` in the other views.
 - `:theme` sets the mode and the background too (NEX-306). `b` cycles
   the mode, auto, dark and light (`[ui] background`), and `t` gives the
   background to the theme or the terminal (`[ui] transparent`); each

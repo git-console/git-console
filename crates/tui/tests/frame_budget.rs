@@ -2797,43 +2797,9 @@ fn with_groups(mut pr: ngt_core::cache::PrSummary) -> ngt_core::cache::PrSummary
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_full_next_view_repaints_within_budget() {
-    use ngt_core::merge::Blocker;
-    use ngt_core::next::{NextQueue, NextRow, Reason, Shown, Source, Unknown};
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
-    for c in ":next".chars() {
-        app.handle_key(KeyEvent::from(KeyCode::Char(c)));
-    }
-    app.handle_key(KeyEvent::from(KeyCode::Enter));
-    let limit = 3 * ngt_core::session::LIST_LIMIT as u64;
-    let rows: Vec<NextRow> = (0..limit)
-        .map(|i| NextRow {
-            // Every row measures its gates for the reasons' width (NEX-261).
-            gates: vec![
-                ngt_core::next::Gate::WorkflowsWaiting(2),
-                ngt_core::next::Gate::ApprovedByBotsOnly,
-                ngt_core::next::Gate::ReReviewAsked,
-            ],
-            pr: with_groups(queue::pr(i)),
-            reasons: vec![
-                Reason::ChangesRequestedOnMine,
-                Reason::Blocked(vec![Blocker::Conflicts, Blocker::BehindBase]),
-            ],
-            // Old facts: the longest age column (NEX-126); not seen by
-            // the last sync: the longest tag (NEX-140).
-            facts_at_ms: Some(0),
-            not_seen_since_ms: Some(0),
-            looked: None,
-        })
-        .collect();
-    let shown = std::sync::Arc::new(Shown {
-        queue: NextQueue {
-            rows: rows[..rows.len() - 100].to_vec(),
-            unknown: Unknown::default(),
-            sources: Source::ALL.iter().map(|s| (*s, None)).collect(),
-        },
-        snoozed: rows[rows.len() - 100..].to_vec(),
-    });
+    let shown = open_full_next(&mut app, true);
     let mut arrivals: Vec<Duration> = (0..20)
         .map(|_| {
             let update = ngt_core::session::Update::Next {
@@ -2885,6 +2851,54 @@ fn a_keystroke_in_a_full_next_view_repaints_within_budget() {
             "reason:review-requested|re-review -is:new ci:fail org:example",
         ),
     );
+}
+
+/// `:next` opened, and its queue at its limit, not sent yet: three
+/// searches of `LIST_LIMIT` PRs each with two reasons, and with `groups`
+/// 3 groups each (NEX-261). Every row is in one lane, in this order.
+fn open_full_next(
+    app: &mut ngt_tui::app::App,
+    groups: bool,
+) -> std::sync::Arc<ngt_core::next::Shown> {
+    use ngt_core::merge::Blocker;
+    use ngt_core::next::{NextQueue, NextRow, Reason, Shown, Source, Unknown};
+    for c in ":next".chars() {
+        app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+    }
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    let limit = 3 * ngt_core::session::LIST_LIMIT as u64;
+    let rows: Vec<NextRow> = (0..limit)
+        .map(|i| NextRow {
+            // Every row measures its gates for the reasons' width (NEX-261).
+            gates: vec![
+                ngt_core::next::Gate::WorkflowsWaiting(2),
+                ngt_core::next::Gate::ApprovedByBotsOnly,
+                ngt_core::next::Gate::ReReviewAsked,
+            ],
+            pr: if groups {
+                with_groups(queue::pr(i))
+            } else {
+                queue::pr(i)
+            },
+            reasons: vec![
+                Reason::ChangesRequestedOnMine,
+                Reason::Blocked(vec![Blocker::Conflicts, Blocker::BehindBase]),
+            ],
+            // Old facts: the longest age column (NEX-126); not seen by
+            // the last sync: the longest tag (NEX-140).
+            facts_at_ms: Some(0),
+            not_seen_since_ms: Some(0),
+            looked: None,
+        })
+        .collect();
+    std::sync::Arc::new(Shown {
+        queue: NextQueue {
+            rows: rows[..rows.len() - 100].to_vec(),
+            unknown: Unknown::default(),
+            sources: Source::ALL.iter().map(|s| (*s, None)).collect(),
+        },
+        snoozed: rows[rows.len() - 100..].to_vec(),
+    })
 }
 
 /// NEX-153: the doctor view at its limit: 100 cached accounts, each with
@@ -3729,6 +3743,9 @@ fn the_preview_of_a_long_pr_repaints_within_budget() {
             } else {
                 app.handle_key(KeyEvent::from(KeyCode::Char('j')));
                 selected += 1;
+                // The main loop asks after each key: only an asked read
+                // is taken.
+                app.ask_prefetch();
                 app.update(&ngt_core::session::Update::Preview {
                     id: queue::pr(selected).id,
                     pr: Some(answer),
@@ -3738,6 +3755,14 @@ fn the_preview_of_a_long_pr_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
+    // An answer the pane dropped would make every frame cheap.
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    let screen = check.backend().to_string();
+    assert!(
+        screen.contains("line 1: "),
+        "the pane holds an answer: {screen}"
+    );
     times.sort();
     let median = times[times.len() / 2];
     let p99 = times[times.len() * 99 / 100];
@@ -3806,23 +3831,28 @@ fn long_pr(summary: ngt_core::cache::PrSummary) -> ngt_core::cache::PrView {
 }
 
 /// Key to frame through `keys`, with the preview's read asked after each
-/// frame and `answer` (the selected row's index) sent at once.
+/// frame and `answer` (for the selected row's index) sent at once. The
+/// answer is built before the clock starts: the session builds it, not
+/// the frame.
 fn preview_times(
     app: &mut ngt_tui::app::App,
     term: &mut queue::Sink,
     keys: &[KeyCode],
-    mut answer: impl FnMut(&mut ngt_tui::app::App, usize),
+    mut answer: impl FnMut(usize) -> ngt_core::session::Update,
 ) -> Vec<Duration> {
     let mut selected = 0;
     let mut times: Vec<Duration> = (0..300)
         .map(|i| {
-            let start = Instant::now();
             let key = keys[i % keys.len()];
-            app.handle_key(KeyEvent::from(key));
-            if key == KeyCode::Char('j') {
+            let update = (key == KeyCode::Char('j')).then(|| {
                 selected += 1;
+                answer(selected)
+            });
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(key));
+            if let Some(update) = update {
                 app.ask_prefetch();
-                answer(app, selected);
+                app.update(&update);
             }
             draw_synced(term, |f| app.render_linked(f)).unwrap();
             start.elapsed()
@@ -3874,17 +3904,17 @@ fn the_feed_previews_repaint_within_budget() {
     let (mut app, mut term) = queue::app_with_full_list();
     open_full_landed(&mut app);
     draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-    let times = preview_times(&mut app, &mut term, &keys, |app, i| {
+    let times = preview_times(&mut app, &mut term, &keys, |i| {
         // The rows are newest first, as `open_full_landed` built them.
         let repo = format!("org/repo-{}", i % 23);
         match full_landed_pr(i) {
-            PrLink::Pr(number) => app.update(&Update::PreviewNumber {
+            PrLink::Pr(number) => Update::PreviewNumber {
                 pr: PrNumber { repo, number },
                 view: Some(Box::new(long_pr(queue::pr(number)))),
-            }),
-            PrLink::None | PrLink::Unknown => app.update(&Update::LandingRuns(
-                std::sync::Arc::new(runs(repo, format!("{:040x}", i))),
-            )),
+            },
+            PrLink::None | PrLink::Unknown => {
+                Update::LandingRuns(std::sync::Arc::new(runs(repo, format!("{:040x}", i))))
+            }
         }
     });
     let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
@@ -3899,24 +3929,57 @@ fn the_feed_previews_repaint_within_budget() {
     let (mut app, mut term) = queue::app_with_full_list();
     open_full_activity(&mut app, |i| (i % 2 == 0).then_some(i as u64 + 1));
     draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-    let times = preview_times(&mut app, &mut term, &keys, |app, i| {
+    let times = preview_times(&mut app, &mut term, &keys, |i| {
         let repo = format!("org/repo-{}", i % 23);
         if i % 2 == 0 {
-            app.update(&Update::PreviewNumber {
+            Update::PreviewNumber {
                 pr: PrNumber {
                     repo,
                     number: i as u64 + 1,
                 },
                 view: Some(Box::new(long_pr(queue::pr(i as u64 + 1)))),
-            });
+            }
         } else {
-            app.update(&Update::LandingRuns(std::sync::Arc::new(runs(
-                repo,
-                "b".repeat(40),
-            ))));
+            Update::LandingRuns(std::sync::Arc::new(runs(repo, "b".repeat(40))))
         }
     });
     within_budget("activity preview key to frame", times);
+}
+
+/// Founder 2026-11-05, part 2: `:next` at its limit with the preview at
+/// 200x50. Each `j` selects the next row, and its PR arrives from the
+/// cache with a 2,000-line description; `J` scrolls. Key, answer and
+/// frame stay within the budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn the_next_preview_repaints_within_budget() {
+    use ngt_core::session::Update;
+    let _serial = serial();
+    let keys = [KeyCode::Char('j'), KeyCode::Char('j'), KeyCode::Char('J')];
+    let (mut app, mut term) = queue::app_with_full_list();
+    // No groups: each `j` is a row.
+    let shown = open_full_next(&mut app, false);
+    app.update(&Update::Next {
+        shown: std::sync::Arc::clone(&shown),
+        syncing: false,
+        problem: None,
+    });
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    let times = preview_times(&mut app, &mut term, &keys, |i| {
+        let pr = &shown.queue.rows[i].pr;
+        Update::Preview {
+            id: pr.id.clone(),
+            pr: Some(Box::new(long_pr(pr.clone()))),
+        }
+    });
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    let screen = check.backend().to_string();
+    assert!(
+        screen.contains("line 1: "),
+        "the pane holds an answer: {screen}"
+    );
+    within_budget("next preview key to frame", times);
 }
 
 /// NEX-255: a full list while 8 changed rows fade, in the full colour

@@ -144,6 +144,18 @@ const KEYS: &[Entry] = &[
     // NEX-289: a PR's diff, as in the list. `C` stays what it was here:
     // Enter's other key, which also opens a branch's red commit.
     crate::keys::DIFF,
+    // The preview's scroll, as the list's (founder, 2026-11-05).
+    crate::keys::SCROLL_PREVIEW,
+    // `p` stays the PR here (NEX-271; keys are additive-only): `P`
+    // hides the pane or shows it, the same choice as `p` elsewhere.
+    Entry {
+        keys: &[Key::char('P')],
+        hint: "P",
+        label: "preview",
+        priority: 4,
+        group: Group::View,
+        short: "preview",
+    },
 ];
 
 const MOVE: usize = 0;
@@ -157,6 +169,8 @@ const CLEAR: usize = 7;
 const FACETS: usize = 8;
 const PR: usize = 10;
 const DIFF: usize = 11;
+const SCROLL_PREVIEW: usize = 12;
+const PREVIEW: usize = 13;
 
 /// Checks shown under one PR; the rest are counted.
 const CHECKS_SHOWN: usize = 5;
@@ -369,6 +383,9 @@ pub struct CiBoardView {
     wait: super::status::Wait,
     /// The columns' widest values, from the last board (NEX-288).
     widths: Widths,
+    /// The chosen item's preview beside the rows, from 120x30 (founder,
+    /// 2026-11-05).
+    pane: super::preview::Pane,
 }
 
 /// More changed items than this at once: no tints, a count (doc 39 §10).
@@ -508,6 +525,215 @@ impl CiBoardView {
             burst: false,
             wait: super::status::Wait::default(),
             widths: Widths::default(),
+            pane: super::preview::Pane::default(),
+        }
+    }
+
+    /// What the preview shows under the item's top block: a PR's own
+    /// row; a branch's PR by number, else its commit's runs, as landed.
+    fn below(&self, row: Row) -> Option<super::preview::Below<'_>> {
+        use super::preview::Below;
+        if let Some(pr) = self.pr_of(row) {
+            return Some(Below::Row(pr));
+        }
+        let b = self.branch_of(row)?;
+        Some(Below::Key(super::landed::LandedView::preview_key(&b.tip)))
+    }
+
+    /// The preview's top block (founder, 2026-11-05): the CI facts the
+    /// item holds, at `cols`. A PR: its state on the board, the checks
+    /// that fail or run with since when, workflows that wait. A branch:
+    /// since when it is red or that it passed on a retry, what fails,
+    /// and landings not settled yet. In a merge queue: its place.
+    fn preview_top(&self, row: Row, ctx: &Ctx<'_>, cols: usize) -> super::preview::Top {
+        use super::preview::{Top, fact, padded};
+        let t = ctx.theme;
+        let now = ctx.now_ms;
+        let Some(b) = &self.board else {
+            return Top::default();
+        };
+        let mut lines = Vec::new();
+        match row {
+            Row::Mine(i) => {
+                let r = &b.mine[i];
+                lines.extend(super::preview::ref_line(&r.pr, ctx, cols));
+                lines.push(Line::raw(""));
+                // From the row's own facts, as the pane's CI line below
+                // reads them, so the two never disagree; none when they
+                // no longer put the PR on the board.
+                let ci = r.pr.details.as_ref().map(|d| d.ci(now));
+                if let Some((_, ci)) = ci.and_then(ngt_core::ci::board_rank) {
+                    let (failing, word) = Self::pr_state(ci);
+                    let (mark, style) = match (failing, ci) {
+                        (true, _) => (t.icons.bad, t.alert),
+                        (_, CiState::Expected) => (t.icons.expected, t.pending),
+                        _ => (t.icons.pending, t.pending),
+                    };
+                    lines.extend(fact(
+                        "Board",
+                        vec![Span::styled(format!("{mark} {word}"), style)],
+                        cols,
+                        t,
+                    ));
+                }
+                if let Some(d) = &r.detail {
+                    let (sorted, _) = checks::newest_sorted(d);
+                    let bad: Vec<_> = sorted
+                        .iter()
+                        .filter(|(o, _)| matches!(o, Outcome::Failed | Outcome::Running))
+                        .collect();
+                    for (k, (o, c)) in bad.iter().take(CHECKS_SHOWN).enumerate() {
+                        let (mark, style) = checks::mark(*o, t);
+                        let workflow = c
+                            .workflow
+                            .as_deref()
+                            .map_or(String::new(), |w| format!(" · {}", clean(w)));
+                        lines.extend(fact(
+                            if k == 0 { "Checks" } else { "" },
+                            vec![
+                                Span::styled(mark, style),
+                                Span::raw(format!(" {}{workflow} ", clean(&c.name))),
+                                Span::styled(Self::status(*o, c, now), t.muted),
+                            ],
+                            cols,
+                            t,
+                        ));
+                    }
+                    if bad.len() > CHECKS_SHOWN {
+                        lines.extend(fact(
+                            "",
+                            vec![Span::styled(
+                                format!("and {} more", bad.len() - CHECKS_SHOWN),
+                                t.muted,
+                            )],
+                            cols,
+                            t,
+                        ));
+                    }
+                }
+                // The row knows this without a detail read (NEX-89).
+                if let Some(line) = checks::waiting_note(r.pr.details.as_ref(), t) {
+                    let spans = line.spans.into_iter().skip(1).collect();
+                    lines.extend(fact("Waits", spans, cols, t));
+                }
+                // How old the checks are, as the row's notes say it.
+                let (label, words, style) = match &r.detail {
+                    Some(_) if Self::older(r) => (
+                        "",
+                        "for an older commit; enter reads them again".to_owned(),
+                        t.warn,
+                    ),
+                    Some(d) => ("", format!("read {}", ago(now, d.checks_at_ms)), t.faint),
+                    None => (
+                        "Checks",
+                        "not read yet; enter reads them".to_owned(),
+                        t.muted,
+                    ),
+                };
+                lines.extend(fact(label, vec![Span::styled(words, style)], cols, t));
+                Top {
+                    title: None,
+                    lines,
+                    size: None,
+                }
+            }
+            Row::Queue(i) => {
+                let q = &b.queue[i];
+                lines.extend(super::preview::ref_line(&q.pr, ctx, cols));
+                lines.push(Line::raw(""));
+                lines.extend(fact(
+                    "Queue",
+                    vec![
+                        Span::styled(t.icons.pending, t.pending),
+                        Span::styled(format!(" {}", Self::queue_state(q)), t.pending),
+                        Span::styled(format!(" · read {}", ago(now, q.read_at_ms)), t.muted),
+                    ],
+                    cols,
+                    t,
+                ));
+                Top {
+                    title: None,
+                    lines,
+                    size: None,
+                }
+            }
+            Row::Red(_) | Row::Retried(_) => {
+                let red = matches!(row, Row::Red(_));
+                let Some(br) = self.branch_of(row) else {
+                    return Top::default();
+                };
+                let tip = &br.tip;
+                let short: String = tip.oid.chars().take(7).collect();
+                let mut head = vec![match tip.pr {
+                    ngt_core::landed::PrLink::Pr(n) => format!("{}#{n}", clean(&tip.repo)),
+                    _ => format!("{} {short}", clean(&tip.repo)),
+                }];
+                let who = tip
+                    .pr_facts
+                    .as_ref()
+                    .map_or(tip.author_login.as_deref(), |f| f.author_login.as_deref());
+                if let Some(who) = who {
+                    head.push(clean(who));
+                }
+                head.push(format!("landed {}", ago(now, tip.landed_at_ms)));
+                lines.extend(padded(&Line::styled(head.join(" · "), t.muted), cols));
+                lines.push(Line::raw(""));
+                let (mark, mark_style, style) = if red {
+                    (t.icons.bad, t.alert, t.alert)
+                } else {
+                    (t.icons.ok, t.good, t.notable)
+                };
+                lines.extend(fact(
+                    "Branch",
+                    vec![
+                        Span::styled(mark, mark_style),
+                        Span::styled(
+                            format!(" {}", Self::branch_state(br, red, &|at| ago(now, at))),
+                            style,
+                        ),
+                    ],
+                    cols,
+                    t,
+                ));
+                let (label, names, style) = if red {
+                    ("Failing", &tip.failed, t.alert)
+                } else {
+                    ("Retried", &tip.passed_on_retry, t.notable)
+                };
+                if !names.is_empty() {
+                    let names: Vec<String> = names.iter().map(|n| clean(n)).collect();
+                    lines.extend(fact(
+                        label,
+                        vec![Span::styled(names.join(", "), style)],
+                        cols,
+                        t,
+                    ));
+                }
+                if br.newer > 0 {
+                    lines.extend(fact(
+                        "After",
+                        vec![Span::styled(
+                            format!(
+                                "{}, CI not settled yet",
+                                plural(br.newer as u64, "landing", "landings")
+                            ),
+                            t.muted,
+                        )],
+                        cols,
+                        t,
+                    ));
+                }
+                let title = tip
+                    .pr_facts
+                    .as_ref()
+                    .map_or_else(|| tip.headline.clone(), |f| f.title.clone());
+                Top {
+                    title: Some(title),
+                    lines,
+                    size: tip.size,
+                }
+            }
+            _ => Top::default(),
         }
     }
 
@@ -867,12 +1093,8 @@ impl CiBoardView {
             line.spans.insert(0, Span::raw("   "));
             out.push(line);
         }
-        let head = row.pr.details.as_ref().and_then(|x| x.head_sha.as_deref());
         match &row.detail {
-            Some(d)
-                if d.head_sha.as_deref().is_some_and(|snap| Some(snap) != head)
-                    && head.is_some() =>
-            {
+            Some(_) if Self::older(row) => {
                 out.push(Line::styled(
                     "      these checks are for an older commit; enter reads them again",
                     t.warn,
@@ -892,6 +1114,14 @@ impl CiBoardView {
             )),
         }
         out
+    }
+
+    /// The row's stored checks are for another commit than its head:
+    /// both heads known and not the same.
+    fn older(row: &BoardRow) -> bool {
+        let head = row.pr.details.as_ref().and_then(|x| x.head_sha.as_deref());
+        let snap = row.detail.as_ref().and_then(|d| d.head_sha.as_deref());
+        head.is_some() && snap.is_some() && snap != head
     }
 
     /// `failed 2m ago`, `running, started 2m ago`.
@@ -1197,10 +1427,33 @@ impl Component for CiBoardView {
         KEYS
     }
 
+    fn take_message(&mut self) -> Option<super::status::Message> {
+        self.pane.take_note()
+    }
+
+    /// The chosen item's PR or commit, when the preview shows (founder,
+    /// 2026-11-05).
+    fn wants_preview(&mut self) -> Option<Command> {
+        let want = self.chosen().and_then(|r| self.below(r)).map(|b| b.want());
+        self.pane.wants(want)
+    }
+
+    /// On top again, or a read was lost (NEX-145): the preview reads
+    /// again.
+    fn came_back(&mut self) {
+        self.pane.came_back();
+    }
+
+    fn share_preview(&mut self, pane: &super::preview::Shared) {
+        self.pane.share(pane);
+    }
+
     fn available(&self, index: usize) -> bool {
         match index {
             SYNC | FILTER | FACETS => true,
             CLEAR => self.query.is_some(),
+            PREVIEW => self.pane.room(),
+            SCROLL_PREVIEW => self.pane.on() && self.chosen().is_some(),
             PR | DIFF => self.chosen_pr().is_some(),
             _ => self.chosen().is_some(),
         }
@@ -1236,11 +1489,16 @@ impl Component for CiBoardView {
         if self.board.is_none() && self.error.is_none() {
             return self.wait.next_frame_ms(now_ms);
         }
+        // The preview's wait label, and the end of its dwell.
+        let preview = self
+            .pane
+            .next_frame_ms(self.chosen().and_then(|r| self.below(r)), now_ms);
         self.tints
             .values()
             .filter_map(|(change, since)| {
                 crate::fx::tint(*change, since.get()?, now_ms, None, t).next_ms
             })
+            .chain(preview)
             .min()
     }
 
@@ -1329,6 +1587,8 @@ impl Component for CiBoardView {
                 }
             }
             (SYNC, _) => return Action::Send(Command::SyncBoard),
+            (PREVIEW, _) => return Action::Send(self.pane.toggle('P')),
+            (SCROLL_PREVIEW, code) => self.pane.scroll(code == KeyCode::Char('J')),
             (FACETS, _) => self.facets.open(self.facet_data()),
             (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
             (CLEAR, _) => {
@@ -1380,6 +1640,7 @@ impl Component for CiBoardView {
         if self.facets.is_open() && matches!(event, Update::CiBoard(_)) {
             self.facets.refresh(self.facet_data());
         }
+        self.pane.update(event);
     }
 
     fn render_over(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
@@ -1421,6 +1682,19 @@ impl Component for CiBoardView {
             }
             _ => body,
         };
+        // The preview beside the rows (founder, 2026-11-05); the column
+        // heads stay over the rows.
+        let body = match self.chosen() {
+            Some(row) if self.pane.on() => match self.below(row) {
+                Some(below) => {
+                    self.pane
+                        .render(frame, body, |w| self.preview_top(row, ctx, w), below, ctx)
+                }
+                None => body,
+            },
+            _ => body,
+        };
+        let cols = usize::from(body.width.max(1));
         // The column heads over the parts, as landed's (NEX-288).
         let body = if self.board.is_some() && self.rows.iter().any(|r| r.item()) {
             let [heads, body] =
