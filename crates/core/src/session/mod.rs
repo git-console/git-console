@@ -5363,14 +5363,15 @@ impl<P: Provider + Send + Sync> Session<P> {
             return true;
         };
         // Taken here, on the loop, so the writes keep the order of the
-        // commands; the lock is fair. The writer holds it to the end.
+        // commands; the lock is fair. The writer holds it until its answer
+        // is sent, so the answers keep that order too: the app keeps what
+        // the file holds from them (CI on #423).
         let turn = std::sync::Arc::clone(&self.theme_writes).lock_owned().await;
         tokio::spawn(async move {
             let written = tokio::task::spawn_blocking({
                 let path = path.clone();
                 // The user's words, and the log's (no paths, no text).
                 move || {
-                    let _turn = turn;
                     crate::config::set_theme(&path, saved)
                         .map_err(|e| (e.to_string(), format!("{:?}", e.code())))
                 }
@@ -5390,6 +5391,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 }
             };
             let _ = updates.send(u).await;
+            drop(turn);
         });
         true
     }
