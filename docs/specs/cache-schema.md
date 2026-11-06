@@ -433,6 +433,11 @@ ALTER TABLE commit_file_lists ADD COLUMN patches INTEGER NOT NULL DEFAULT 0
   CHECK (patches IN (0, 1));                         -- rule 55: read with patches
 ALTER TABLE commit_files ADD COLUMN patch TEXT;      -- rule 55: the file's patch in that commit
 CREATE TRIGGER commit_files_patch_insert ...;        -- rule 55: no patch in a list without patches
+ALTER TABLE landed_commits ADD COLUMN pr_size_at_ms INTEGER      -- rule 56: when the size was read
+  CHECK (pr_size_at_ms IS NULL OR pr_state = 'pr');
+ALTER TABLE landed_commits ADD COLUMN pr_additions INTEGER ...;  -- rule 56: the merged PR's size;
+ALTER TABLE landed_commits ADD COLUMN pr_deletions INTEGER ...;  --   all three or none, none
+ALTER TABLE landed_commits ADD COLUMN pr_changed_files INTEGER ...; -- before the read
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -1473,6 +1478,30 @@ only when the stored field of its own direction is 0.
       patches from the cache or else the host (user lane), and builds its
       rows as the PR's diff does. A merge commit is not read: its step
       says why.
+56. A landed PR's size (schema step 56; founder report 2026-11-05: "on
+    Landed I only see `?`").
+    - Before this step, a landed row took its size only from the PR
+      list's cache (`pull_requests`, for the PR's head). That cache holds
+      the PRs of my sections. Most landed PRs are not there.
+    - The landed sync now reads the size of each merged PR by number
+      (`Provider::merged_pr_sizes`), after the landings: new landings
+      first, then stored rows with no read, at most
+      `landed::SIZES_PER_SYNC` (100) per repo and sync. That is 2 queries
+      of 50, 1 point each. A merged PR's size does not change, so it is
+      read once.
+    - The size goes on each commit of the PR (a rebase merge lands many).
+      `pr_size_at_ms` says it was read. Counts NULL with it: GitHub gave
+      none, or the PR is not merged; the row then says `?` and is not
+      read again. The schema refuses counts without a read time, and a
+      read time without a PR.
+    - A commit stored again with the same PR keeps its size; with another
+      PR, it loses it and is read again.
+    - The landed read takes this size first, else the cached PR's size at
+      its head.
+    - A failed size read keeps the landings and logs; the next sync asks
+      again. A rate limit or a refused token stops the sync, as the other
+      landed reads do. A batch with a number GitHub cannot find
+      (`NOT_FOUND`) is read in halves.
 52. A PR's life (schema step 52, NEX-263 part 4; founder 2026-11-02:
     the life line under the PR view's facts, bots' reviews too).
     - The detail read asks `mergedAt`, `closedAt` and the PR's first 50
@@ -1640,5 +1669,7 @@ only when the stored field of its own direction is 0.
 - A rejected record rolls back the whole fetch.
 - An earlier-started fetch written later never overwrites newer details.
 - An outdated fetch changes no membership; a failure keeps data and age.
+- A landed PR's size stays with its PR, goes with a new PR link, and is
+  read once; a failed size read keeps the landings (rule 56).
 - Opening a 2,000-PR cache and listing 50 rows: median 2.75 ms (measured
   2026-09-24, M3 Pro); the test asserts under 10 ms.

@@ -516,7 +516,10 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   in the PR list; day heads faint; tags (`retry`, `force push`, `reverts`,
   `reverted`) in their own tone after the title, which gives way so the
   tags stay; a change without a PR has no size (`-`), not an unknown one
-  (`?`). `n`/`N` go to the next and previous failed landing. The
+  (`?`). The size is the merged PR's, as the landed sync reads it
+  (founder report 2026-11-05), or the cached PR's at its head. `?`
+  stays only while the read is not done or failed, or when GitHub gives
+  no size. `n`/`N` go to the next and previous failed landing. The
   detail below (part 4, from the mockup): when (`Today 11:51`, as the
   day heads), repo, commit, author, who merged it when not the author,
   release, and the size in its tones; then the CI state in its tone,

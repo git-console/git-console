@@ -166,6 +166,10 @@ struct State {
     between_calls: Mutex<Vec<(String, String, i64, i64)>>,
     commit_prs: Mutex<VecDeque<Result<CommitLinks>>>,
     commit_pr_calls: Mutex<Vec<Vec<String>>>,
+    /// Answers for `merged_pr_sizes`, and the PRs each asked
+    /// for; with none queued, the host gives no size.
+    sizes: Mutex<VecDeque<Result<Vec<crate::landed::PrSize>>>>,
+    size_calls: Mutex<Vec<Vec<u64>>>,
     runs: Mutex<VecDeque<Result<crate::landed::RunsPage>>>,
     runs_calls: Mutex<Vec<RunsCall>>,
     /// Answers for `tags` (NEX-65); with none queued, a repo with no
@@ -709,6 +713,21 @@ impl Provider for Fake {
                     })
                     .collect()
             })
+    }
+
+    async fn merged_pr_sizes(
+        &self,
+        _repo_node_id: &str,
+        numbers: &[u64],
+    ) -> Result<Vec<crate::landed::PrSize>> {
+        self.0.size_calls.lock().unwrap().push(numbers.to_vec());
+        let next = self.0.sizes.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| {
+            Ok(numbers
+                .iter()
+                .map(|&number| crate::landed::PrSize { number, size: None })
+                .collect())
+        })
     }
 
     async fn workflow_runs(
@@ -8144,6 +8163,77 @@ mod landed {
         }
     }
 
+    /// Founder report 2026-11-05 ("on Landed I only see `?`"):
+    /// a landed PR that is not in the PR list's cache gets its size from
+    /// the landed sync. A failed size read keeps the landing and its size
+    /// unknown; the next sync reads it again. A size read once is not read
+    /// again, and a direct push has none to read.
+    #[tokio::test(start_paused = true)]
+    async fn landed_prs_get_their_size_from_the_landed_sync() {
+        use crate::landed::PrSize;
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-pr-sizes").await;
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        first_sync(&state);
+        let size = crate::cache::Size {
+            additions: 120,
+            deletions: 30,
+            changed_files: 4,
+        };
+        state.sizes.lock().unwrap().extend([
+            Err(Error::Host {
+                host: "github.com".into(),
+                message: "HTTP 502".into(),
+            }),
+            Ok(vec![PrSize {
+                number: 42,
+                size: Some(size),
+            }]),
+        ]);
+        let quiet = || {
+            state
+                .activity
+                .lock()
+                .unwrap()
+                .push_back(Ok(ActivityPage::NotModified));
+            state
+                .runs
+                .lock()
+                .unwrap()
+                .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+        };
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut s = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        s.sync_done().await;
+        let row = |feed: &crate::landed::Feed, oid: char| {
+            feed.rows
+                .iter()
+                .find(|r| r.oid == o(oid))
+                .unwrap_or_else(|| panic!("no {oid} in {:?}", feed.rows))
+                .clone()
+        };
+
+        let failed = landed_after_sync(&mut s).await;
+        assert_eq!(failed.failing, 0, "a failed size read fails no landing");
+        assert_eq!(row(&failed, 'c').pr, PrLink::Pr(42));
+        assert_eq!(row(&failed, 'c').size, None, "not known yet");
+        assert_eq!(row(&failed, 'b').pr, PrLink::None);
+
+        quiet();
+        let read = landed_after_sync(&mut s).await;
+        assert_eq!(row(&read, 'c').size, Some(size));
+        assert_eq!(row(&read, 'b').size, None, "a direct push has no PR size");
+
+        quiet();
+        let again = landed_after_sync(&mut s).await;
+        assert_eq!(row(&again, 'c').size, Some(size));
+        assert_eq!(
+            *state.size_calls.lock().unwrap(),
+            [vec![42], vec![42]],
+            "read once it holds; no PR, nothing to ask"
+        );
+    }
+
     const HOUR_AGO: Duration = Duration::from_secs(3_600);
 
     /// What the top line got so far (NEX-292).
@@ -8345,6 +8435,7 @@ mod landed {
                     releases: None,
                     frontier: crate::landed::Frontier::Keep,
                     chain_below: None,
+                    sizes: Vec::new(),
                 },
                 at,
                 at,
@@ -11176,6 +11267,7 @@ mod landing_runs {
                     releases: None,
                     frontier: Frontier::Keep,
                     chain_below: None,
+                    sizes: Vec::new(),
                 },
                 clock(),
                 clock(),

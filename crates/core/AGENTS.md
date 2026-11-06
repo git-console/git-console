@@ -420,3 +420,12 @@ actionable.
   is the head just shown. `CommitDiff` and `SinceDiff` share one
   session slot: the diff shows one scope at a time, and a newer read of
   either replaces the other.
+
+- Landed sizes (founder report 2026-11-05): a landed row took its size
+  only from `pull_requests`, the PR list's cache. That holds the PRs of
+  my sections, not the PRs others merged, so almost every row said `?`.
+  The tests seeded the PRs they sized, and one asserted `None` for a
+  PR not in the cache as if that were rare. A size that a view shows
+  needs a read for every row the view lists, not only for rows another
+  view stored. `landed_commits.pr_size_at_ms` marks a read: a read
+  without counts is "not known", and is not read again.

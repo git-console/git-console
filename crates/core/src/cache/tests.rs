@@ -25,8 +25,9 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes steps 55 to 45, as a cache from an older release holds them.
-/// Step 55 (NEX-258): no commit patches. Step 54 (NEX-261): no issue
+/// Undoes steps 56 to 45, as a cache from an older release holds them.
+/// Step 56 (founder report 2026-11-05): no landed PR sizes. Step 55
+/// (NEX-258): no commit patches. Step 54 (NEX-261): no issue
 /// links. Step 53 (NEX-261): no changes since
 /// my review. Step 52 (NEX-263): no life line. Step 51 (NEX-261): no review request
 /// times. Step 50 (NEX-263): no
@@ -36,7 +37,11 @@ impl Drop for Dir {
 /// commit files with counts always (0 for none), and compared files
 /// without `not_utf8`. Step 45 (NEX-237): `author_is_bot` flags and
 /// `bot` in stored reviews and comments.
-const UNDO_55: &str = "
+const UNDO_56: &str = "
+ALTER TABLE landed_commits DROP COLUMN pr_changed_files;
+ALTER TABLE landed_commits DROP COLUMN pr_deletions;
+ALTER TABLE landed_commits DROP COLUMN pr_additions;
+ALTER TABLE landed_commits DROP COLUMN pr_size_at_ms;
 DROP TRIGGER commit_files_patch_insert;
 ALTER TABLE commit_files DROP COLUMN patch;
 ALTER TABLE commit_file_lists DROP COLUMN patches;
@@ -2925,6 +2930,7 @@ async fn a_chain_read_below_goes_under_the_lowest_row() {
             bottom: o(bottom),
             rows: rows.iter().map(|c| o(*c)).collect(),
         }),
+        sizes: Vec::new(),
     };
     let state = || {
         let chain: Vec<(char, i64)> = conn
@@ -2995,7 +3001,7 @@ async fn unreached_events_are_mapped_again_after_the_upgrade() {
         .to_owned();
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_55).unwrap();
+    conn.execute_batch(UNDO_56).unwrap();
     conn.execute_batch(&format!(
         "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
            VALUES (7, 'R_7', 'o/r', 0, 1);
@@ -3036,6 +3042,43 @@ async fn unreached_events_are_mapped_again_after_the_upgrade() {
         .query_row("SELECT count(*) FROM events", [], |r| r.get(0))
         .unwrap();
     assert_eq!(events, 2, "the events stay");
+}
+
+/// Founder report 2026-11-05: a landed row stored before step 56 has no
+/// size read. After the upgrade the next landed sync asks for its PR's
+/// size; a direct push has none to ask for.
+#[tokio::test]
+async fn landed_rows_from_before_the_step_are_sized_again() {
+    let dir = Dir::new("landed-size-upgrade");
+    let path = Cache::open(&dir.0, &owner(1, "repo"))
+        .unwrap()
+        .path()
+        .to_owned();
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(&format!(
+        "ALTER TABLE landed_commits DROP COLUMN pr_changed_files;
+         ALTER TABLE landed_commits DROP COLUMN pr_deletions;
+         ALTER TABLE landed_commits DROP COLUMN pr_additions;
+         ALTER TABLE landed_commits DROP COLUMN pr_size_at_ms;
+         INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
+           VALUES (7, 'R_7', 'o/r', 0, 1);
+         INSERT INTO events (event_key, repo_db_id, kind, git_ref, after_oid, occurred_at,
+                             occurred_at_ms, fetched_at_ms, seq)
+           VALUES ('activity:1', 7, 'pr_merge', 'refs/heads/main', '{a}', 't', 1, 1, 1),
+                  ('activity:2', 7, 'push', 'refs/heads/main', '{b}', 't', 2, 2, 2);
+         INSERT INTO landed_commits (repo_db_id, oid, event_key, position, headline,
+                                     pr_state, pr_number)
+           VALUES (7, '{a}', 'activity:1', 0, 'Merge', 'pr', 42),
+                  (7, '{b}', 'activity:2', 0, 'Push', 'none', NULL);
+         PRAGMA user_version = 55;",
+        a = "a".repeat(40),
+        b = "b".repeat(40)
+    ))
+    .unwrap();
+    drop(conn);
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    assert_eq!(cache.landed_work(7, 0).await.unwrap().no_size, [42]);
 }
 
 /// NEX-59: a failed sync of a section changes its members and PR rows in
@@ -3091,7 +3134,7 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
     wait_until_closed(&path);
     // Undo steps 46 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_55).unwrap();
+    conn.execute_batch(UNDO_56).unwrap();
     conn.execute_batch(
         "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -3341,7 +3384,7 @@ async fn step_45_keeps_who_wrote_each_row() {
     };
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
-    conn.execute_batch(UNDO_55).unwrap();
+    conn.execute_batch(UNDO_56).unwrap();
     let flags: Vec<(i64, bool)> = conn
         .prepare("SELECT number, author_is_bot FROM pull_requests ORDER BY number")
         .unwrap()
@@ -5580,6 +5623,7 @@ async fn after_a_clock_step_a_rename_and_a_rerun_still_land() {
         releases: None,
         frontier: crate::landed::Frontier::Keep,
         chain_below: None,
+        sizes: Vec::new(),
     };
     cache
         .record_landed(landed("completed", 1), t, t)
@@ -5647,6 +5691,7 @@ fn runs_landed(runs: Vec<crate::landed::WorkflowRun>, etag: &str) -> crate::land
         releases: None,
         frontier: crate::landed::Frontier::Keep,
         chain_below: None,
+        sizes: Vec::new(),
     }
 }
 
@@ -6250,6 +6295,7 @@ async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
                 releases: None,
                 frontier: crate::landed::Frontier::Keep,
                 chain_below: None,
+                sizes: Vec::new(),
             },
             at + 10,
             at + 10,
@@ -6574,6 +6620,7 @@ mod search_more {
             releases: None,
             frontier: crate::landed::Frontier::Keep,
             chain_below: None,
+            sizes: Vec::new(),
         };
         cache.record_landed(landed, now, now).await.unwrap();
     }
@@ -7857,6 +7904,7 @@ async fn an_old_busy_cache_reads_fast() {
                     releases: None,
                     frontier: crate::landed::Frontier::Keep,
                     chain_below: None,
+                    sizes: Vec::new(),
                 },
                 NOW,
                 NOW,
@@ -8031,6 +8079,7 @@ mod flow_rows {
             releases: None,
             frontier: crate::landed::Frontier::Keep,
             chain_below: None,
+            sizes: Vec::new(),
         }
     }
 
@@ -8806,10 +8855,111 @@ mod flow_rows {
             Some("Stored title")
         );
         assert_eq!(stored.size, Some(SIZE));
-        assert_eq!(merged.size, None, "PR #42 is not in the cache");
+        assert_eq!(
+            merged.size, None,
+            "PR #42 is not in the cache, and the landed sync read no size"
+        );
         assert!(by('e').no_pr(), "a direct push");
         assert_eq!(by('e').pr_facts, None);
         assert!(by('f').no_pr(), "a force push");
+    }
+
+    /// A merged PR's size from the landed sync goes on each of
+    /// its commits and wins over a stored PR's. It stays when a commit is
+    /// stored again with the same PR, and goes with a new PR. A size read
+    /// with no answer is read, but not known.
+    #[tokio::test]
+    async fn a_landed_prs_size_stays_with_its_pr() {
+        use crate::landed::PrSize;
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup(
+            "landed-pr-size",
+            vec![ev(1, "pr_merge", main, 'd'), ev(2, "pr_merge", main, 'b')],
+        )
+        .await;
+        let read = crate::cache::Size {
+            additions: 8,
+            deletions: 5,
+            changed_files: 2,
+        };
+        let commits = || {
+            vec![
+                commit(1, 'd', 0, PrLink::Pr(42), Some("Fix the race")),
+                commit(1, '8', 1, PrLink::Pr(42), Some("Fix the race")),
+                commit(2, 'b', 0, PrLink::Pr(43), None),
+            ]
+        };
+        let no_size = || async { cache.landed_work(1, T - 86_400_000).await.unwrap().no_size };
+        cache
+            .record_landed(landed(commits(), &[1, 2], vec![]), T, T)
+            .await
+            .unwrap();
+        assert_eq!(no_size().await, [42, 43], "newest landing first");
+        let mut sized = landed(commits(), &[], vec![]);
+        sized.sizes = vec![
+            PrSize {
+                number: 42,
+                size: Some(read),
+            },
+            PrSize {
+                number: 43,
+                size: Some(read),
+            },
+        ];
+        cache.record_landed(sized, T, T).await.unwrap();
+        let sizes = || async {
+            let filter = crate::landed::Filter {
+                limit: crate::landed::FEED_LIMIT,
+                repo: None,
+                since: crate::landed::REACH,
+            };
+            let feed = cache
+                .landed_feed(filter, T - 86_400_000, T, vec![1], true)
+                .await
+                .unwrap();
+            let mut rows: Vec<(char, Option<crate::cache::Size>)> = feed
+                .rows
+                .iter()
+                .map(|r| (r.oid.chars().next().unwrap(), r.size))
+                .collect();
+            rows.sort_by_key(|r| r.0);
+            rows
+        };
+        assert_eq!(
+            sizes().await,
+            [('8', Some(read)), ('b', Some(read)), ('d', Some(read))],
+            "#43's read size wins over its stored one"
+        );
+        assert!(no_size().await.is_empty());
+
+        let mut moved = commits();
+        moved[0].pr = PrLink::Pr(44);
+        cache
+            .record_landed(landed(moved, &[], vec![]), T, T)
+            .await
+            .unwrap();
+        assert_eq!(
+            sizes().await,
+            [('8', Some(read)), ('b', Some(read)), ('d', None)]
+        );
+        assert_eq!(no_size().await, [44]);
+        let mut none = landed(vec![], &[], vec![]);
+        none.sizes = vec![PrSize {
+            number: 44,
+            size: None,
+        }];
+        cache.record_landed(none, T, T).await.unwrap();
+        assert_eq!(sizes().await[2], ('d', None));
+        assert!(no_size().await.is_empty(), "asked once");
+        // A later "no size" for a PR that has one keeps it (review of
+        // #423): the host said it once, and a merged PR's size stays.
+        let mut late = landed(vec![], &[], vec![]);
+        late.sizes = vec![PrSize {
+            number: 42,
+            size: None,
+        }];
+        cache.record_landed(late, T, T).await.unwrap();
+        assert_eq!(sizes().await[..2], [('8', Some(read)), ('b', Some(read))]);
     }
 
     /// An event links to its PR: a landing by the landed sync's PR, with
@@ -9769,7 +9919,7 @@ mod xray {
         drop(cache);
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_55).unwrap();
+        conn.execute_batch(UNDO_56).unwrap();
         conn.execute_batch(
             "UPDATE commit_files SET additions = 0, deletions = 0 WHERE path <> 'lib.rs';
              UPDATE commit_files SET status = 'renamed' WHERE path = 'moved.rs';
@@ -9934,7 +10084,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_55).unwrap();
+        conn.execute_batch(UNDO_56).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;
@@ -10155,7 +10305,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(UNDO_55).unwrap();
+        conn.execute_batch(UNDO_56).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
          DROP TABLE pr_version_reviews; DROP TABLE pr_timeline_events;

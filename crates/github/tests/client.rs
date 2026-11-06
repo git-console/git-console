@@ -2750,6 +2750,130 @@ mod landed {
         assert_eq!(err.code(), ErrorCode::Internal);
     }
 
+    /// Real answers (cli/cli, 2026-11-05): a merged PR has its
+    /// size; an open PR has none, as its size can still change. A number
+    /// that is no PR fails the whole batch (`NOT_FOUND`): the batch is
+    /// read in halves, and that number alone has none.
+    #[tokio::test]
+    async fn merged_pr_sizes_come_from_real_answers() {
+        use ngt_core::landed::PrSize;
+        let (server, gh) = setup().await;
+        let sizes: Value =
+            serde_json::from_str(include_str!("fixtures/landed_pr_sizes_cli.json")).unwrap();
+        let missing: Value =
+            serde_json::from_str(include_str!("fixtures/landed_pr_sizes_missing_cli.json"))
+                .unwrap();
+        Mock::given(method("POST"))
+            .and(body_partial_json(
+                json!({ "variables": { "n0": 14918, "n1": 9847 } }),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(sizes.clone()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let got = gh.merged_pr_sizes("R_1", &[14918, 9847]).await.unwrap();
+        let size = ngt_core::cache::Size {
+            additions: 8,
+            deletions: 5,
+            changed_files: 2,
+        };
+        assert_eq!(
+            got,
+            [
+                PrSize {
+                    number: 14918,
+                    size: Some(size),
+                },
+                PrSize {
+                    number: 9847,
+                    size: None,
+                },
+            ]
+        );
+        server.reset().await;
+        Mock::given(method("POST"))
+            .and(body_string_contains("p1:"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(missing.clone()))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(body_partial_json(json!({ "variables": { "n0": 999_999 } })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(missing))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(body_partial_json(json!({ "variables": { "n0": 14918 } })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(sizes))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let got = gh.merged_pr_sizes("R_1", &[14918, 999_999]).await.unwrap();
+        assert_eq!(
+            got,
+            [
+                PrSize {
+                    number: 14918,
+                    size: Some(size),
+                },
+                PrSize {
+                    number: 999_999,
+                    size: None,
+                },
+            ]
+        );
+    }
+
+    /// A batch that fails for another reason than `NOT_FOUND` keeps the
+    /// sizes the batches before it read (review of #423); a rate limit
+    /// still stops the read.
+    #[tokio::test]
+    async fn a_failed_batch_keeps_the_sizes_read_before_it() {
+        use ngt_core::landed::PrSize;
+        let (server, gh) = setup().await;
+        let per = ngt_github::landed::PRS_PER_QUERY;
+        let numbers: Vec<u64> = (1..=per as u64 + 1).collect();
+        let first: serde_json::Map<String, Value> = (0..per)
+            .map(|i| {
+                let p = json!({"merged": true, "additions": 1, "deletions": 1, "changedFiles": 1});
+                (format!("p{i}"), p)
+            })
+            .collect();
+        Mock::given(method("POST"))
+            .and(body_partial_json(json!({ "variables": { "n0": 1 } })))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": first } })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(body_partial_json(
+                json!({ "variables": { "n0": per as u64 + 1 } }),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": null,
+                "errors": [{ "message": "Something went wrong while executing your query." }]
+            })))
+            .mount(&server)
+            .await;
+        let got = gh.merged_pr_sizes("R_1", &numbers).await.unwrap();
+        assert_eq!(got.len(), per);
+        let one = ngt_core::cache::Size {
+            additions: 1,
+            deletions: 1,
+            changed_files: 1,
+        };
+        assert_eq!(
+            got[0],
+            PrSize {
+                number: 1,
+                size: Some(one)
+            }
+        );
+    }
+
     /// The query filters on the host; runs of other branches are dropped;
     /// merge-queue runs of the branch are kept.
     #[tokio::test]
@@ -2952,6 +3076,7 @@ mod landed {
                 releases: None,
                 frontier: ngt_core::landed::Frontier::Keep,
                 chain_below: None,
+                sizes: Vec::new(),
             };
             cache.record_landed(landed, at, at).await.unwrap();
         }

@@ -1353,6 +1353,13 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Fixed
+- Landed shows each PR's size (founder report 2026-11-05). Before, the
+  SIZE column said `?` for almost every row: it took the size only from
+  the PR list's cache, which holds the PRs of your sections, not the
+  PRs that others merged. The landed sync now reads each merged PR's
+  size once, after the landings (1 point per 50 PRs). Rows stored before
+  get their size over the next syncs, at most 100 PRs per repo each.
+  `?` stays only until that read is done, or when GitHub gives no size.
 - Below 100 columns the file tree in place of the diff takes the keys
   (NEX-298). `j` and `k` scrolled a diff you could not see.
 - Replacing a version diff stops its obsolete syntax-colour work between

@@ -3648,6 +3648,27 @@ pub(super) fn landed_work(
             |r| r.get(0),
         )
         .map_err(|e| Error::cache("read unsettled runs", e))?;
+    // Merged PRs in reach whose size was not read yet.
+    let no_size = tx
+        .prepare(
+            "SELECT c.pr_number FROM landed_commits c JOIN events e ON e.event_key = c.event_key
+             WHERE c.repo_db_id = ?1 AND e.occurred_at_ms >= ?2
+               AND c.pr_number IS NOT NULL AND c.pr_size_at_ms IS NULL
+             GROUP BY c.pr_number
+             ORDER BY max(e.occurred_at_ms) DESC, c.pr_number DESC
+             LIMIT ?3",
+        )
+        .and_then(|mut s| {
+            s.query_map(
+                params![repo, from_ms, crate::landed::SIZES_PER_SYNC as i64],
+                |r| r.get::<_, i64>(0),
+            )?
+            .collect::<rusqlite::Result<Vec<i64>>>()
+        })
+        .map_err(|e| Error::cache("read landed PRs without a size", e))?
+        .into_iter()
+        .map(|n| positive(n, "PR number"))
+        .collect::<Result<Vec<u64>>>()?;
     Ok(LandedWork {
         node_id,
         full_name,
@@ -3667,6 +3688,7 @@ pub(super) fn landed_work(
         tags_attempt_ms,
         runs_unsettled,
         runs_full_ms,
+        no_size,
     })
 }
 
@@ -3687,9 +3709,14 @@ fn landed_rows<P: rusqlite::Params>(
                     s.push_since_ms, s.queue_since_ms, mc.seq, r.ci_retention_days,
                     coalesce(c.pr_title, p.title),
                     CASE WHEN c.pr_title IS NOT NULL THEN c.pr_author ELSE p.author_login END,
-                    CASE WHEN p.size_head = p.head_sha THEN p.additions END,
-                    CASE WHEN p.size_head = p.head_sha THEN p.deletions END,
-                    CASE WHEN p.size_head = p.head_sha THEN p.changed_files END,
+                    -- The size the landed sync read, else the
+                    -- stored PR's at its head. All three or none.
+                    CASE WHEN c.pr_additions IS NOT NULL THEN c.pr_additions
+                         WHEN p.size_head = p.head_sha THEN p.additions END,
+                    CASE WHEN c.pr_additions IS NOT NULL THEN c.pr_deletions
+                         WHEN p.size_head = p.head_sha THEN p.deletions END,
+                    CASE WHEN c.pr_additions IS NOT NULL THEN c.pr_changed_files
+                         WHEN p.size_head = p.head_sha THEN p.changed_files END,
                     c.reverts_known, c.reverts_oid, t.pr_state, t.pr_number,
                     t.oid IS NOT NULL OR tm.oid IS NOT NULL,
                     CASE WHEN c.pr_title IS NOT NULL THEN c.pr_author_kind ELSE p.author_kind END

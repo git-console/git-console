@@ -415,6 +415,14 @@ impl Provider for GitHub {
         landed::commit_prs(&self.client, repo_node_id, branch, oids).await
     }
 
+    async fn merged_pr_sizes(
+        &self,
+        repo_node_id: &str,
+        numbers: &[u64],
+    ) -> Result<Vec<ngt_core::landed::PrSize>> {
+        landed::merged_pr_sizes(&self.client, repo_node_id, numbers).await
+    }
+
     async fn workflow_runs(
         &self,
         repo_db_id: u64,

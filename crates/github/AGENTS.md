@@ -299,3 +299,10 @@ actionable.
   answers `{"total_count":0,"jobs":[]}` (microsoft/vscode 39774020435):
   that is an answer, not a failed read. git/git's 47 jobs are 118 KB and
   took GitHub 2.4 to 5.1 s, with `gh api` too: the wait is the host's.
+
+- Merged PR sizes by number (founder report 2026-11-05, cli/cli):
+  `pullRequest(number:) { merged additions deletions changedFiles }`,
+  50 aliases in one query, costs 1 point and about 1 s. A number that
+  is no PR fails the whole query with `NOT_FOUND` (HTTP 200, `data` has
+  `null` there): read such a batch in halves. Keep a size only for a
+  merged PR: an open PR's size still changes.

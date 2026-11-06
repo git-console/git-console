@@ -10950,6 +10950,40 @@ mod landed_view {
         assert!(!narrow.contains("sam-k"), "{narrow}");
     }
 
+    /// Founder report 2026-11-05: a landed PR shows the size
+    /// the landed sync read, also when the PR list never held it; a PR
+    /// whose size is not known says `?`, a change with no PR `-`. The
+    /// detail gives the files too.
+    #[test]
+    fn landed_rows_show_each_prs_size() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('L'));
+        let mut f = feed();
+        f.rows[1].size = Some(ngt_core::cache::Size {
+            additions: 8,
+            deletions: 5,
+            changed_files: 2,
+        });
+        h.app.update(&Update::Landed(Box::new(f)));
+        h.press(KeyCode::Char('j'));
+        let screen = h.screen(200, 50);
+        let size = |oid: char| {
+            let line = screen
+                .lines()
+                .find(|l| l.contains(&oid.to_string().repeat(7)))
+                .unwrap_or_else(|| panic!("no {oid} in\n{screen}"));
+            // The screen quotes each line.
+            let cells: Vec<&str> = line.trim_end_matches('"').split_whitespace().collect();
+            cells[cells.len().saturating_sub(2)..].join(" ")
+        };
+        assert!(size('a').ends_with("+120 −30"), "{}", size('a'));
+        assert!(size('b').ends_with("+8 −5"), "{}", size('b'));
+        assert!(size('c').ends_with(" -"), "a direct push: {}", size('c'));
+        assert!(size('d').ends_with(" ?"), "PR not known: {}", size('d'));
+        assert!(size('e').ends_with(" -"), "a force push: {}", size('e'));
+        assert!(screen.contains("· PR +8 −5 · 2 files"), "{screen}");
+    }
+
     #[test]
     fn landed_200x50() {
         insta::assert_snapshot!(opened(IconSet::Unicode).screen(200, 50));

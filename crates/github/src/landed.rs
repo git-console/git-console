@@ -14,8 +14,8 @@
 //! change since the tag (835 KB on cli/cli against 10 KB).
 
 use ngt_core::landed::{
-    CommitPr, HistoryPage, MainCommit, MainHistory, MergedPr, MergedPrs, PrFacts, PrLink, RunsPage,
-    Tag, TagList, TagSource, WorkflowRun, reverted_oid,
+    CommitPr, HistoryPage, MainCommit, MainHistory, MergedPr, MergedPrs, PrFacts, PrLink, PrSize,
+    RunsPage, Tag, TagList, TagSource, WorkflowRun, reverted_oid,
 };
 use ngt_core::{Error, Result};
 use serde::Deserialize;
@@ -89,7 +89,7 @@ pub const MERGED_SEARCH: &str = "query ($q: String!, $after: String) {
 
 /// 1 point per page. Title and author cost no point and no time
 /// (NEX-162, cli/cli, 2026-10-06); the size fields cost no point but up
-/// to 2 s a page, so landed rows take a size only from a stored PR.
+/// to 2 s a page, so `merged_pr_sizes` reads them after the landings.
 pub const MERGED: &str = "query ($id: ID!, $branch: String!, $after: String) {
   node(id: $id) {
     __typename
@@ -626,6 +626,102 @@ pub async fn commit_prs(
                 link,
                 facts,
             });
+        }
+    }
+    Ok(out)
+}
+
+/// PRs per size query: 1 point and about 1 s for 50 merged
+/// PRs (cli/cli, 2026-11-05).
+pub const PRS_PER_QUERY: usize = 50;
+
+/// The query for the sizes of `prs` PRs: PR `i` is `p{i}`.
+pub(crate) fn pr_sizes_query(prs: usize) -> String {
+    let mut vars = vec!["$id: ID!".to_owned()];
+    let mut fields = String::new();
+    for i in 0..prs {
+        vars.push(format!("$n{i}: Int!"));
+        fields.push_str(&format!(
+            "p{i}: pullRequest(number: $n{i}) {{ merged additions deletions changedFiles }}\n"
+        ));
+    }
+    format!(
+        "query ({}) {{ node(id: $id) {{ ... on Repository {{\n{fields}}} }} }}",
+        vars.join(", ")
+    )
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SizeNode {
+    merged: bool,
+    additions: Option<u64>,
+    deletions: Option<u64>,
+    changed_files: Option<u64>,
+}
+
+/// The size of each merged PR in `numbers`. A PR that is not
+/// merged has none: its size can still change. GitHub fails a whole
+/// batch when one number is not a PR (`NOT_FOUND`, HTTP 200): such a
+/// batch is read in halves, and a single number it cannot find has none.
+pub async fn merged_pr_sizes(
+    client: &Client,
+    repo_node_id: &str,
+    numbers: &[u64],
+) -> Result<Vec<PrSize>> {
+    let mut out = Vec::new();
+    let mut todo: Vec<&[u64]> = numbers.chunks(PRS_PER_QUERY).rev().collect();
+    while let Some(batch) = todo.pop() {
+        let mut values = serde_json::Map::new();
+        values.insert("id".into(), repo_node_id.into());
+        for (i, n) in batch.iter().enumerate() {
+            values.insert(format!("n{i}"), (*n).into());
+        }
+        let answer = client
+            .graphql::<NodeData<serde_json::Map<String, serde_json::Value>>>(
+                &pr_sizes_query(batch.len()),
+                serde_json::Value::Object(values),
+            )
+            .await;
+        let repo = match answer {
+            Ok(a) => a.data.node.ok_or_else(gone)?,
+            Err(Error::NotFound { .. }) if batch.len() > 1 => {
+                let (a, b) = batch.split_at(batch.len() / 2);
+                todo.extend([b, a]);
+                continue;
+            }
+            Err(Error::NotFound { .. }) => {
+                out.push(PrSize {
+                    number: batch[0],
+                    size: None,
+                });
+                continue;
+            }
+            // What was read stays: one batch that fails again and
+            // again must not keep every other PR of the repo without a
+            // size (review of #423). Its PRs are asked at the next sync.
+            Err(e) if !e.stops_all() && !out.is_empty() => return Ok(out),
+            Err(e) => return Err(e),
+        };
+        for (i, n) in batch.iter().enumerate() {
+            let size = match repo.get(&format!("p{i}")) {
+                Some(serde_json::Value::Null) | None => None,
+                Some(v) => {
+                    let p: SizeNode =
+                        serde_json::from_value(v.clone()).map_err(|_| bad(client, "PR sizes"))?;
+                    match (p.merged, p.additions, p.deletions, p.changed_files) {
+                        (true, Some(additions), Some(deletions), Some(changed_files)) => {
+                            Some(ngt_core::cache::Size {
+                                additions,
+                                deletions,
+                                changed_files,
+                            })
+                        }
+                        _ => None,
+                    }
+                }
+            };
+            out.push(PrSize { number: *n, size });
         }
     }
     Ok(out)

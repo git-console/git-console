@@ -1571,6 +1571,23 @@ CREATE TRIGGER commit_files_patch_insert BEFORE INSERT ON commit_files
     WHERE repo_db_id = NEW.repo_db_id AND oid = NEW.oid) IS NOT 1
   BEGIN SELECT RAISE(ABORT, 'a patch in a list read without patches'); END;
 "#,
+    // Step 56 (founder report 2026-11-05): a landed commit's merged PR
+    // size, as the landed sync reads it. A merged PR's size does not
+    // change. `pr_size_at_ms` says it was read: NULL counts with it mean
+    // the host gave none. NULL: not read, also for every row stored
+    // before.
+    r#"
+ALTER TABLE landed_commits ADD COLUMN pr_size_at_ms INTEGER
+  CHECK (pr_size_at_ms IS NULL OR pr_state = 'pr');
+ALTER TABLE landed_commits ADD COLUMN pr_additions INTEGER
+  CHECK (pr_additions IS NULL OR (pr_additions >= 0 AND pr_size_at_ms IS NOT NULL));
+ALTER TABLE landed_commits ADD COLUMN pr_deletions INTEGER
+  CHECK ((pr_deletions IS NULL) = (pr_additions IS NULL)
+         AND (pr_deletions IS NULL OR pr_deletions >= 0));
+ALTER TABLE landed_commits ADD COLUMN pr_changed_files INTEGER
+  CHECK ((pr_changed_files IS NULL) = (pr_additions IS NULL)
+         AND (pr_changed_files IS NULL OR pr_changed_files >= 0));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

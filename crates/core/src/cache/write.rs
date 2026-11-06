@@ -3230,7 +3230,16 @@ pub(super) fn record_landed(
                    pr_state = excluded.pr_state, pr_number = excluded.pr_number,
                    reverts_known = 1, reverts_oid = excluded.reverts_oid,
                    pr_title = excluded.pr_title, pr_author = excluded.pr_author,
-                   pr_author_kind = excluded.pr_author_kind",
+                   pr_author_kind = excluded.pr_author_kind,
+                   -- A size read stays with its PR.
+                   pr_size_at_ms = CASE WHEN excluded.pr_number IS landed_commits.pr_number
+                                   THEN landed_commits.pr_size_at_ms END,
+                   pr_additions = CASE WHEN excluded.pr_number IS landed_commits.pr_number
+                                  THEN landed_commits.pr_additions END,
+                   pr_deletions = CASE WHEN excluded.pr_number IS landed_commits.pr_number
+                                  THEN landed_commits.pr_deletions END,
+                   pr_changed_files = CASE WHEN excluded.pr_number IS landed_commits.pr_number
+                                      THEN landed_commits.pr_changed_files END",
             )
             .map_err(|e| Error::cache("prepare landed commits", e))?;
         for c in &l.commits {
@@ -3257,6 +3266,29 @@ pub(super) fn record_landed(
                     facts.and_then(|f| kind_param(f.author_login.as_deref(), f.author_kind))
                 ])
                 .map_err(|e| Error::cache(format!("store landed commit {}", c.oid), e))?;
+        }
+        // Each merged PR's size, on every commit of the PR.
+        let mut size = tx
+            .prepare_cached(
+                "UPDATE landed_commits SET pr_size_at_ms = ?3, pr_additions = ?4,
+                   pr_deletions = ?5, pr_changed_files = ?6
+                 WHERE repo_db_id = ?1 AND pr_number = ?2
+                   AND (?4 IS NOT NULL OR pr_additions IS NULL)",
+            )
+            .map_err(|e| Error::cache("prepare landed PR sizes", e))?;
+        for s in &l.sizes {
+            let n = |v: u64, what: &str| to_i64(v, what);
+            size.execute(params![
+                repo,
+                to_i64(s.number, "PR number")?,
+                started_ms,
+                s.size.map(|s| n(s.additions, "additions")).transpose()?,
+                s.size.map(|s| n(s.deletions, "deletions")).transpose()?,
+                s.size
+                    .map(|s| n(s.changed_files, "changed files"))
+                    .transpose()?,
+            ])
+            .map_err(|e| Error::cache(format!("store the size of PR {}", s.number), e))?;
         }
         let mut event = tx
             .prepare_cached(

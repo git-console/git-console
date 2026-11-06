@@ -484,6 +484,15 @@ pub trait Provider {
         oids: &[String],
     ) -> impl Future<Output = Result<Vec<crate::landed::CommitPr>>> + Send;
 
+    /// The size of each merged PR `numbers` names, in a repo by its node
+    /// ID: one answer per number. The size of a PR that is not
+    /// merged can still change: it has none.
+    fn merged_pr_sizes(
+        &self,
+        repo_node_id: &str,
+        numbers: &[u64],
+    ) -> impl Future<Output = Result<Vec<crate::landed::PrSize>>> + Send;
+
     /// One page (from 1) of a repo's Actions runs of `event` created from
     /// `from_day` (`YYYY-MM-DD`, UTC) on; `push` runs of `branch` only.
     /// `etag` for the first page only.
@@ -870,6 +879,14 @@ impl<P: Provider> Provider for Guarded<P> {
         oids: &[String],
     ) -> impl Future<Output = Result<Vec<crate::landed::CommitPr>>> + Send {
         self.inner.commit_prs(repo_node_id, branch, oids)
+    }
+
+    fn merged_pr_sizes(
+        &self,
+        repo_node_id: &str,
+        numbers: &[u64],
+    ) -> impl Future<Output = Result<Vec<crate::landed::PrSize>>> + Send {
+        self.inner.merged_pr_sizes(repo_node_id, numbers)
     }
 
     fn workflow_runs(

@@ -129,6 +129,15 @@ pub struct CommitPr {
     pub facts: Option<PrFacts>,
 }
 
+/// A merged PR's size, as the host counts it. A merged PR's size does
+/// not change, so it is read once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PrSize {
+    pub number: u64,
+    /// `None`: the host gave no size, or the PR is not merged.
+    pub size: Option<crate::cache::Size>,
+}
+
 /// Merged PRs into the default branch, newest updated first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergedPrs {
@@ -444,7 +453,8 @@ pub struct LandedRow {
     /// Its PR's title and author: from the landed sync, or from the PR
     /// when the cache holds it (NEX-162). `None`: no PR, or not read.
     pub pr_facts: Option<PrFacts>,
-    /// Its PR's size, when the cache holds it for the PR's head (NEX-160).
+    /// Its merged PR's size, as the landed sync read it, or as
+    /// the cache holds it for the PR's head (NEX-160).
     pub size: Option<crate::cache::Size>,
     /// Workflows whose newest run passed after ngt saw an earlier attempt
     /// of the same run fail: "passed on retry" (NEX-162). The only
@@ -945,6 +955,9 @@ pub struct LandedWork {
     pub runs_unsettled: bool,
     /// When both runs lists were last read to the end.
     pub runs_full_ms: Option<i64>,
+    /// PRs of landed commits in reach whose size was not read yet, newest
+    /// landing first, at most `SIZES_PER_SYNC`.
+    pub no_size: Vec<u64>,
 }
 
 /// One repo's landed sync, to store in one transaction.
@@ -968,6 +981,8 @@ pub struct RepoLanded {
     pub frontier: Frontier,
     /// The chain read below the stored chain, if any (NEX-175).
     pub chain_below: Option<ChainBelow>,
+    /// The merged PR sizes read in this sync.
+    pub sizes: Vec<PrSize>,
 }
 
 /// The commit a later sync reads the history on from, below the commits
@@ -1025,6 +1040,11 @@ pub const RERUN_EVERY: Duration = Duration::from_secs(15 * 60);
 /// Tags and releases are read again this often while commits landed in
 /// reach, and after every sync that lands new commits.
 pub const TAGS_EVERY: Duration = Duration::from_secs(15 * 60);
+
+/// The most merged PR sizes one repo's sync reads: 2 queries
+/// of 50, 1 point and about 1 s each (cli/cli, 2026-11-05). PRs stored
+/// before get theirs over the next syncs.
+pub const SIZES_PER_SYNC: usize = 100;
 
 /// Where a repo's releases come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1315,6 +1335,7 @@ pub async fn sync_repo<P: crate::provider::Provider>(
         releases: None,
         frontier: Frontier::Keep,
         chain_below: None,
+        sizes: Vec::new(),
     };
     // No landing in reach waits below it: rows above it need not stay.
     if work.frontier.is_some() && work.unreached.is_empty() {
@@ -1482,6 +1503,33 @@ pub async fn sync_repo<P: crate::provider::Provider>(
         out.events.extend(b.events);
         out.frontier = b.frontier;
         out.chain_below = b.chain_below;
+    }
+    // The size of each merged PR, new landings first. The merged
+    // lists do not carry it (up to 2 s more a page, NEX-162), and most
+    // landed PRs are not in the PR list's cache.
+    let mut seen = HashSet::new();
+    let numbers: Vec<u64> = out
+        .commits
+        .iter()
+        .filter_map(|c| match c.pr {
+            PrLink::Pr(n) => Some(n),
+            _ => None,
+        })
+        .chain(work.no_size.iter().copied())
+        .filter(|n| seen.insert(*n))
+        .take(SIZES_PER_SYNC)
+        .collect();
+    if !numbers.is_empty() {
+        match provider.merged_pr_sizes(&work.node_id, &numbers).await {
+            Ok(sizes) => out.sizes = sizes,
+            Err(e) if e.stops_all() => return Err(e),
+            // The sizes stay unknown; the next sync asks again.
+            Err(e) => tracing::warn!(
+                code = e.code().as_str(),
+                "PR sizes of repo {repo_db_id}: {}",
+                e.log_text()
+            ),
+        }
     }
     Ok(out)
 }

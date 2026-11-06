@@ -319,6 +319,22 @@ fn cases() -> Vec<Case> {
                 }),
             ),
         },
+        // The size of a merged PR and of an open one, and of a
+        // number that is no PR.
+        Case {
+            fixtures: &["landed_pr_sizes_cli.json"],
+            replay: Replay::Graphql(
+                crate::landed::pr_sizes_query(2),
+                json!({ "id": CLI_REPO, "n0": 14918, "n1": 9847 }),
+            ),
+        },
+        Case {
+            fixtures: &["landed_pr_sizes_missing_cli.json"],
+            replay: Replay::Graphql(
+                crate::landed::pr_sizes_query(1),
+                json!({ "id": CLI_REPO, "n0": 999_999 }),
+            ),
+        },
         // NEX-162: merged PRs with their title and author, cut to 5.
         Case {
             fixtures: &["merged_cli_trunk.json"],
