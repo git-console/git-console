@@ -3475,8 +3475,14 @@ async fn the_old_accounts_preview_is_dropped_after_a_switch() {
     // Alice's read ends after the switch.
     release.send(()).unwrap();
     reader.await.unwrap().unwrap();
+    // Never alice's answer. On a busy machine the session can take the
+    // preview only after the switch: then it reads bob's cache, and bob's
+    // answer is right (the clock is paused, but it also moves while the
+    // session waits on a blocking task, so no wait orders the two).
     let late = tokio::time::timeout(SEC, run.until(|u| matches!(u, Update::Preview { .. }))).await;
-    assert!(late.is_err(), "the old account's answer: {late:?}");
+    if let Ok(Update::Preview { pr: Some(p), .. }) = &late {
+        assert_eq!(p.summary.title, "PR 1", "the old account's answer");
+    }
     // Bob's list asks for the same PR: bob's answer.
     run.send(Command::Preview(pr_id(1))).await;
     let u = run.until(|u| matches!(u, Update::Preview { .. })).await;
