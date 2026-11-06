@@ -890,6 +890,20 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- `:next`, the lists, the overlap map and search read the cache faster
+  when PRs have long descriptions, as agent PRs do. `:next` reads only
+  the stored details of your PRs, not each whole PR view. The lists and
+  the overlap map do not read the PR descriptions, and the cache keeps
+  each description in its own table, so a read of a PR's other facts
+  does not read past it. With 1,000 PRs of 30 KB and 50 of yours (median):
+  the `:next` read was 113 ms and is now 6 ms; a list of 1,000 PRs was
+  14 ms and is now 2.8 ms on a new cache, about 4 ms on an upgraded one
+  (3.2 ms with empty descriptions); the overlap map was 26 ms and is now
+  11 ms; a search was 32 ms and is now 22 ms. A sync that changes only
+  the facts of 1,000 PRs does not write their descriptions again: 78 ms
+  and now 28 ms. Other reads wait less on these reads. The first start
+  after the update moves the descriptions once, before the first frame
+  (1.7 s for 1,000 PRs of 30 KB). Search finds the same PRs.
 - The preview pane draws less on each frame. It copies only the rows
   on screen, shares the description's stored rows instead of copying
   them, and sorts a PR's checks once instead of twice. With a PR of

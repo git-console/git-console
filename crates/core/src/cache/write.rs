@@ -468,6 +468,24 @@ fn execute_cached(
     conn.prepare_cached(sql)?.execute(values)
 }
 
+/// A PR's body, in its own table (step 58): in the PR row it made each
+/// read of the row's later columns walk the body's pages. No row: the
+/// body is empty. An unchanged body is not written again, so a sync that
+/// changes only facts does not rewrite it or its search terms.
+fn record_body(tx: &Connection, pk: i64, body: &str) -> rusqlite::Result<usize> {
+    if body.is_empty() {
+        execute_cached(tx, "DELETE FROM pr_bodies WHERE pr_pk = ?1", [pk])
+    } else {
+        execute_cached(
+            tx,
+            "INSERT INTO pr_bodies (pr_pk, body) VALUES (?1, ?2)
+             ON CONFLICT (pr_pk) DO UPDATE SET body = excluded.body
+             WHERE body IS NOT excluded.body",
+            params![pk, body],
+        )
+    }
+}
+
 fn add_member(tx: &Connection, section_key: &str, pk: i64, started: i64) -> Result<()> {
     execute_cached(
         tx,
@@ -1218,21 +1236,20 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
         execute_cached(
             tx,
             "INSERT INTO pull_requests (
-               repo_db_id, number, node_id, title, body, author_login, author_kind,
+               repo_db_id, number, node_id, title, author_login, author_kind,
                state, is_draft, labels_json, comments_count, created_at_ms, updated_at_ms,
                host_updated_at, fetched_at_ms, review_decision, ci_state, head_sha,
                detail_fetched_at_ms, my_review_known, my_review_oid, my_review_at_ms,
                base_ref, ci_known, ci_at_ms, head_at_ms, review_known, approvals,
                changes_requested, head_ref, bot_approvals, bot_changes_requested)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15,
-                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?19, ?25, ?26, ?27, ?28,
-                     ?29, ?30, ?31)",
+                     ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?18, ?24, ?25, ?26, ?27,
+                     ?28, ?29, ?30)",
             params![
                 repo_id,
                 number,
                 pr.node_id,
                 pr.title,
-                pr.body,
                 pr.author_login,
                 kind_param(pr.author_login.as_deref(), pr.author_kind),
                 pr.state.as_str(),
@@ -1263,6 +1280,8 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
         )
         .map_err(|e| Error::cache(format!("insert {}", what()), e))?;
         let pk = tx.last_insert_rowid();
+        record_body(tx, pk, &pr.body)
+            .map_err(|e| Error::cache(format!("store body of {}", what()), e))?;
         record_stack(tx, pk, pr.details.as_ref())?;
         record_size(tx, pk, pr.details.as_ref(), started)?;
         record_read(tx, pk, pr.details.as_ref(), started)?;
@@ -1279,16 +1298,15 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
         execute_cached(
             tx,
             "UPDATE pull_requests SET
-               node_id = ?2, title = ?3, body = ?4, author_login = ?5, author_kind = ?6,
-               state = ?7, is_draft = ?8, labels_json = ?9, comments_count = ?10,
-               created_at_ms = ?11, updated_at_ms = ?12, host_updated_at = ?13,
-               fetched_at_ms = ?14
+               node_id = ?2, title = ?3, author_login = ?4, author_kind = ?5,
+               state = ?6, is_draft = ?7, labels_json = ?8, comments_count = ?9,
+               created_at_ms = ?10, updated_at_ms = ?11, host_updated_at = ?12,
+               fetched_at_ms = ?13
              WHERE pk = ?1",
             params![
                 pk,
                 pr.node_id,
                 pr.title,
-                pr.body,
                 pr.author_login,
                 kind_param(pr.author_login.as_deref(), pr.author_kind),
                 pr.state.as_str(),
@@ -1302,6 +1320,8 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
             ],
         )
         .map_err(|e| Error::cache(format!("update {}", what()), e))?;
+        record_body(tx, pk, &pr.body)
+            .map_err(|e| Error::cache(format!("store body of {}", what()), e))?;
     }
 
     // Details: ordered by fetch start only; `updatedAt` does not move for CI.

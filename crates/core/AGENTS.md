@@ -89,7 +89,7 @@ actionable.
 - Never use SQLite `rowid` as a cursor: it restarts in a rebuilt cache and
   can be reused after a delete. Events have `seq` and the cache has
   `cache_id` (NEX-66).
-- SQLite 3.53.0 (we bundle 3.53.2) adds `ALTER TABLE … ADD CONSTRAINT …
+- SQLite 3.53.0 (we bundle 3.54.1) adds `ALTER TABLE … ADD CONSTRAINT …
   CHECK (…)` and `DROP CONSTRAINT`; the ADD fails if a stored row breaks
   the rule. Use it for new rules; schema step 10 used triggers with
   `RAISE(ABORT, …)` because older SQLite could not (doc 25).
@@ -354,15 +354,21 @@ actionable.
   list, `:next`, the overlap map and a PR's overlap. Agent PR bodies are
   10 to 60 KB. `into_summary_and_body` is for `COLUMNS` reads only
   (the PR view, search). `list_reads_do_not_take_the_body` breaks every
-  body and reads the lists. A read that needs one field of the PR view
-  reads that field (`next_inputs` reads `pr_detail`), not `get_pr_in`:
-  that also parses the body and reads the files and their overlap.
-- A big column costs a read that does not select it. `body` comes early
-  in `pull_requests`, and SQLite walks a row's overflow pages to reach
-  each later column. The list read of 1,000 PRs takes 11 to 13 ms with
-  30 KB bodies (`agent_bodies_stay_out_of_list_reads`), and 3 ms with
-  empty ones and the same columns selected (a one-off probe, PR #429).
-  Put a new big column in its own table, not in a hot row.
+  body, then drops `pr_bodies`, and reads the lists. A read that needs
+  one field of the PR view reads that field (`next_inputs` reads
+  `pr_detail`), not `get_pr_in`: that also parses the body and reads the
+  files and their overlap.
+- A big column costs a read that does not select it: SQLite walks a
+  row's overflow pages to reach each later column. So a PR's body lives
+  in `pr_bodies` (step 58), not in `pull_requests`; the list read of
+  1,000 PRs with 30 KB bodies went from 11 ms to 2.8 ms on a new cache,
+  about 4 ms on an upgraded one (`agent_bodies_stay_out_of_list_reads`).
+  `DROP COLUMN` leaves the upgraded rows on sparse pages. Do not VACUUM
+  to pack them: it renumbers `landed_commits` rowids, which
+  `landed_fts` keys on. Put a new big column in its
+  own table, not in a hot row. A trigger that must see a child row on a
+  parent's delete is `BEFORE DELETE`: `ON DELETE CASCADE` runs before
+  the parent's AFTER triggers (`pr_bd`).
 - The world sync's claim (`sync_state` scope `events`) is the shared
   schedule. To sync sooner, move this process's own claim
   (`Cache::move_events_claim`, only if it is still the one it wrote);

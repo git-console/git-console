@@ -426,8 +426,9 @@ pub struct PrDetailView {
     pub life: Option<crate::life::Life>,
 }
 
-/// A PR row as the reads take it. `$body` is `p.body`, or `NULL` for a
-/// read that drops the body: a list of agent PRs holds megabytes of it.
+/// A PR row as the reads take it. `$body` is the PR's body from
+/// `pr_bodies` (no row: empty), or `NULL` for a read that drops the
+/// body: a list of agent PRs holds megabytes of it.
 macro_rules! pr_columns {
     ($body:literal) => {
         concat!(
@@ -460,7 +461,8 @@ macro_rules! pr_columns {
         )
     };
 }
-const COLUMNS: &str = pr_columns!("p.body");
+const COLUMNS: &str =
+    pr_columns!("coalesce((SELECT b.body FROM pr_bodies b WHERE b.pr_pk = p.pk), '')");
 /// `COLUMNS` without the body (always `NULL`), for reads that drop it.
 const LIST_COLUMNS: &str = pr_columns!("NULL");
 /// How many columns `COLUMNS` and `LIST_COLUMNS` hold: a read's extra

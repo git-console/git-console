@@ -1628,6 +1628,95 @@ CREATE TRIGGER event_pr_reads_repo BEFORE INSERT ON event_pr_reads
   WHEN NEW.repo_db_id IS NOT (SELECT repo_db_id FROM events WHERE event_key = NEW.event_key)
   BEGIN SELECT RAISE(ABORT, 'a PR read in another repo than its event'); END;
 "#,
+    // Step 58 (PR #429 follow-up): a PR's body lives in `pr_bodies`, not in
+    // the PR row. A body of 30 KB early in the row made each read of a
+    // later column walk the body's overflow pages: the list read of 1,000
+    // agent PRs took 11.35 ms against 3.57 ms with empty bodies. No row: the
+    // body is empty. The search indexes read title and body through the
+    // `pr_text` view; triggers on both tables keep them, and they are
+    // built again from the moved rows. `pull_requests` deletes its index
+    // entry before the delete (`pr_bd`): the cascade removes the body
+    // before an AFTER trigger runs.
+    r#"
+DROP TRIGGER pr_ai; DROP TRIGGER pr_ad; DROP TRIGGER pr_au;
+DROP TABLE pr_fts; DROP TABLE pr_trigram;
+CREATE TABLE pr_bodies (
+  pr_pk INTEGER PRIMARY KEY REFERENCES pull_requests ON DELETE CASCADE,
+  body  TEXT NOT NULL CHECK (body <> '')
+) STRICT;
+INSERT INTO pr_bodies (pr_pk, body) SELECT pk, body FROM pull_requests WHERE body <> '';
+ALTER TABLE pull_requests DROP COLUMN body;
+CREATE TRIGGER pr_body_stays BEFORE UPDATE OF pr_pk ON pr_bodies
+  WHEN NEW.pr_pk IS NOT OLD.pr_pk
+  BEGIN SELECT RAISE(ABORT, 'a body moves to another PR'); END;
+CREATE VIEW pr_text (pk, title, body) AS
+  SELECT p.pk, p.title, coalesce(b.body, '') FROM pull_requests p
+  LEFT JOIN pr_bodies b ON b.pr_pk = p.pk;
+CREATE VIRTUAL TABLE pr_fts USING fts5 (
+  title, body,
+  content = 'pr_text', content_rowid = 'pk',
+  tokenize = "unicode61 remove_diacritics 2",
+  prefix = '2 3'
+);
+CREATE VIRTUAL TABLE pr_trigram USING fts5 (
+  title, body,
+  content = 'pr_text', content_rowid = 'pk',
+  tokenize = "trigram remove_diacritics 1"
+);
+CREATE TRIGGER pr_ai AFTER INSERT ON pull_requests BEGIN
+  INSERT INTO pr_fts (rowid, title, body) SELECT pk, title, body FROM pr_text WHERE pk = new.pk;
+  INSERT INTO pr_trigram (rowid, title, body) SELECT pk, title, body FROM pr_text WHERE pk = new.pk;
+END;
+CREATE TRIGGER pr_bd BEFORE DELETE ON pull_requests BEGIN
+  INSERT INTO pr_fts (pr_fts, rowid, title, body)
+    SELECT 'delete', pk, title, body FROM pr_text WHERE pk = old.pk;
+  INSERT INTO pr_trigram (pr_trigram, rowid, title, body)
+    SELECT 'delete', pk, title, body FROM pr_text WHERE pk = old.pk;
+END;
+CREATE TRIGGER pr_au AFTER UPDATE OF title ON pull_requests
+  WHEN old.title IS NOT new.title BEGIN
+  INSERT INTO pr_fts (pr_fts, rowid, title, body)
+    SELECT 'delete', pk, old.title, body FROM pr_text WHERE pk = old.pk;
+  INSERT INTO pr_fts (rowid, title, body) SELECT pk, title, body FROM pr_text WHERE pk = new.pk;
+  INSERT INTO pr_trigram (pr_trigram, rowid, title, body)
+    SELECT 'delete', pk, old.title, body FROM pr_text WHERE pk = old.pk;
+  INSERT INTO pr_trigram (rowid, title, body) SELECT pk, title, body FROM pr_text WHERE pk = new.pk;
+END;
+CREATE TRIGGER pr_body_ai AFTER INSERT ON pr_bodies BEGIN
+  INSERT INTO pr_fts (pr_fts, rowid, title, body)
+    SELECT 'delete', pk, title, '' FROM pull_requests WHERE pk = new.pr_pk;
+  INSERT INTO pr_fts (rowid, title, body)
+    SELECT pk, title, new.body FROM pull_requests WHERE pk = new.pr_pk;
+  INSERT INTO pr_trigram (pr_trigram, rowid, title, body)
+    SELECT 'delete', pk, title, '' FROM pull_requests WHERE pk = new.pr_pk;
+  INSERT INTO pr_trigram (rowid, title, body)
+    SELECT pk, title, new.body FROM pull_requests WHERE pk = new.pr_pk;
+END;
+CREATE TRIGGER pr_body_au AFTER UPDATE OF body ON pr_bodies
+  WHEN old.body IS NOT new.body BEGIN
+  INSERT INTO pr_fts (pr_fts, rowid, title, body)
+    SELECT 'delete', pk, title, old.body FROM pull_requests WHERE pk = old.pr_pk;
+  INSERT INTO pr_fts (rowid, title, body)
+    SELECT pk, title, new.body FROM pull_requests WHERE pk = new.pr_pk;
+  INSERT INTO pr_trigram (pr_trigram, rowid, title, body)
+    SELECT 'delete', pk, title, old.body FROM pull_requests WHERE pk = old.pr_pk;
+  INSERT INTO pr_trigram (rowid, title, body)
+    SELECT pk, title, new.body FROM pull_requests WHERE pk = new.pr_pk;
+END;
+-- A body deleted by its PR's delete finds no PR: `pr_bd` took its terms.
+CREATE TRIGGER pr_body_ad AFTER DELETE ON pr_bodies BEGIN
+  INSERT INTO pr_fts (pr_fts, rowid, title, body)
+    SELECT 'delete', pk, title, old.body FROM pull_requests WHERE pk = old.pr_pk;
+  INSERT INTO pr_fts (rowid, title, body)
+    SELECT pk, title, '' FROM pull_requests WHERE pk = old.pr_pk;
+  INSERT INTO pr_trigram (pr_trigram, rowid, title, body)
+    SELECT 'delete', pk, title, old.body FROM pull_requests WHERE pk = old.pr_pk;
+  INSERT INTO pr_trigram (rowid, title, body)
+    SELECT pk, title, '' FROM pull_requests WHERE pk = old.pr_pk;
+END;
+INSERT INTO pr_fts (pr_fts) VALUES ('rebuild');
+INSERT INTO pr_trigram (pr_trigram) VALUES ('rebuild');
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.
@@ -1669,15 +1758,32 @@ pub fn is_current(conn: &Connection) -> Result<bool> {
 
 /// Apply pending steps and check foreign keys, in one transaction: a
 /// broken reference rolls the steps back, so the next open tries again
-/// (an open skips a current cache, NEX-216).
+/// (an open skips a current cache, NEX-216). The applied steps are read
+/// inside the write lock: another process can migrate the file while
+/// this one waits for the lock, and a step must not run twice. Nothing
+/// else writes the file until this transaction ends.
 pub fn migrate(conn: &mut Connection) -> Result<()> {
-    let applied = user_version(conn)?;
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin migration", e))?;
+    let applied = user_version(&tx)?;
+    if applied >= STEPS.len() {
+        return tx.commit().map_err(|e| Error::cache("end migration", e));
+    }
+    // An upgrade blocks the start once: step 58 took 1.7 s for 1,000
+    // PRs of 30 KB.
+    tracing::info!(from = applied, to = STEPS.len(), "upgrading the cache");
+    let start = std::time::Instant::now();
     apply(&tx, applied)?;
     check_foreign_keys(&tx)?;
-    tx.commit().map_err(|e| Error::cache("commit migration", e))
+    tx.commit()
+        .map_err(|e| Error::cache("commit migration", e))?;
+    tracing::info!(
+        to = STEPS.len(),
+        ms = start.elapsed().as_millis() as u64,
+        "upgraded the cache"
+    );
+    Ok(())
 }
 
 /// Empty the file in place and create this version's schema, in one

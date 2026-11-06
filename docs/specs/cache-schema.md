@@ -135,6 +135,10 @@ Design rules that keep the later step open:
   closes last, after the reader: the last close folds the WAL into the
   file. Opening a PR marks it opened in a write of its own, not awaited:
   the PR shows from the reader at once.
+- A migration reads the applied steps (`user_version`) inside its
+  `BEGIN IMMEDIATE` transaction. Two processes can open an old cache at
+  once: the second waits for the first one's lock, then finds the steps
+  applied and runs none again (review of #434).
 - Pragmas on open: `journal_mode=WAL`, `synchronous=NORMAL`, `foreign_keys=ON`,
   `busy_timeout=5000`, `temp_store=MEMORY`. After the version and owner
   check, `optimize=0x10002` runs only when the statistics are due: after
@@ -242,7 +246,7 @@ CREATE TABLE pull_requests (
   number           INTEGER NOT NULL,
   node_id          TEXT NOT NULL UNIQUE,
   title            TEXT NOT NULL,
-  body             TEXT NOT NULL DEFAULT '',
+  body             TEXT NOT NULL DEFAULT '',  -- step 58: in pr_bodies
   author_login     TEXT,                  -- NULL: GitHub gave no account
   author_is_bot    INTEGER NOT NULL DEFAULT 0 CHECK (author_is_bot IN (0, 1)),  -- step 45: author_kind
   state            TEXT NOT NULL CHECK (state IN ('open', 'closed', 'merged')),
@@ -284,23 +288,19 @@ CREATE TABLE sync_state (              -- ADR 0007, 0015
   last_error         TEXT
 ) STRICT, WITHOUT ROWID;
 
--- Schema step 25 (NEX-32): words, and text inside words.
+-- Schema step 25 (NEX-32): words, and text inside words. Step 58 reads
+-- them from `pr_text`, not from `pull_requests`.
 CREATE VIRTUAL TABLE pr_fts USING fts5 (
   title, body,
-  content = 'pull_requests', content_rowid = 'pk',
+  content = 'pr_text', content_rowid = 'pk',
   tokenize = "unicode61 remove_diacritics 2",
   prefix = '2 3'
 );
 CREATE VIRTUAL TABLE pr_trigram USING fts5 (
   title, body,
-  content = 'pull_requests', content_rowid = 'pk',
+  content = 'pr_text', content_rowid = 'pk',
   tokenize = "trigram remove_diacritics 1"
 );
-CREATE TRIGGER pr_ai AFTER INSERT ON pull_requests BEGIN
-  INSERT INTO pr_fts (rowid, title, body) VALUES (new.pk, new.title, new.body);
-  INSERT INTO pr_trigram (rowid, title, body) VALUES (new.pk, new.title, new.body);
-END;
--- pr_ad and pr_au delete from and write to both indexes the same way.
 
 -- Schema step 42 (NEX-33): `:xray pr`. CHECKs as in `schema.rs`.
 ALTER TABLE review_threads ADD COLUMN commit_known INTEGER NOT NULL DEFAULT 0;
@@ -508,6 +508,17 @@ CREATE TABLE event_pr_reads (            -- rule 57: the PR of a push, as the ev
   CHECK (...)) STRICT;
 CREATE INDEX event_pr_reads_by_pr ON event_pr_reads (repo_db_id, pr_number, read_at_ms);
 CREATE TRIGGER event_pr_reads_repo ...;              -- rule 57: the read's repo is its event's
+CREATE TABLE pr_bodies (                 -- rule 58: a PR's body; no row: the body is empty
+  pr_pk INTEGER PRIMARY KEY REFERENCES pull_requests ON DELETE CASCADE,
+  body  TEXT NOT NULL CHECK (body <> '')) STRICT;
+ALTER TABLE pull_requests DROP COLUMN body;          -- rule 58: moved to pr_bodies
+CREATE TRIGGER pr_body_stays ...;                    -- rule 58: a body never moves to another PR
+CREATE VIEW pr_text (pk, title, body) AS             -- rule 58: what the search indexes hold
+  SELECT p.pk, p.title, coalesce(b.body, '') FROM pull_requests p
+  LEFT JOIN pr_bodies b ON b.pr_pk = p.pk;
+CREATE TRIGGER pr_ai ...; CREATE TRIGGER pr_bd ...; CREATE TRIGGER pr_au ...;  -- rule 58: keep
+CREATE TRIGGER pr_body_ai ...; CREATE TRIGGER pr_body_au ...;                  --   both search
+CREATE TRIGGER pr_body_ad ...;                                                 --   indexes
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -1548,6 +1559,44 @@ only when the stored field of its own direction is 0.
       patches from the cache or else the host (user lane), and builds its
       rows as the PR's diff does. A merge commit is not read: its step
       says why.
+58. A PR's body in its own table (schema step 58; PR #429 follow-up).
+    - Before this step, `body` was the 6th column of `pull_requests`.
+      SQLite walks a row's overflow pages to reach a column after a big
+      value, also when the query does not take that value. Agent PRs have
+      bodies of 10 to 60 KB. The list read of 1,000 PRs took 11.35 ms
+      with 30 KB bodies and 3.57 ms with empty ones, with the same
+      columns. Now it takes 2.8 ms on a new cache and about 4 ms on an
+      upgraded one: `DROP COLUMN` leaves the moved rows on sparse pages.
+      ngt does not VACUUM to pack them: that renumbers `landed_commits`
+      rowids, which `landed_fts` keys on.
+    - The body is in `pr_bodies`, one row per PR with a body. No row: the
+      body is empty (`CHECK (body <> '')`). Not a column at the end of
+      the PR row: a later `ADD COLUMN` comes after it again, and an update
+      of the PR's facts rewrites the row with its body.
+    - A PR write that changes the PR's fields (newer `updatedAt`, or the
+      same with a later fetch start) writes its body in the same
+      transaction: an upsert that writes only a changed body, or a delete
+      for an empty one. Writes of facts only (details, CI, size, stack,
+      mergeable, read state) do not touch the body.
+    - The PR view and search take the body (`COLUMNS`). The lists,
+      `:next`, the overlap map and `doctor --verify`'s sample take no
+      column and no page of `pr_bodies` (`LIST_COLUMNS`).
+    - `pr_fts` and `pr_trigram` read title and body through the view
+      `pr_text`. Triggers on both tables keep them: on a PR's insert, a
+      title change and a delete, and on a body's insert, change and
+      delete. The PR's delete takes its terms out before the delete
+      (`pr_bd`): the cascade removes the body before an AFTER trigger
+      runs, and the body's own trigger then finds no PR.
+    - The step moves each non-empty body, drops the column
+      (`ALTER TABLE DROP COLUMN`) and builds both indexes again from the
+      rows. A prune removes a PR's body by the cascade, also when its
+      repo goes.
+    - The step blocks the first start after the update once, before the
+      first frame: 1.7 s for 1,000 PRs of 30 KB. The log says when an
+      upgrade starts and how long it took.
+    - The step is one transaction, so the WAL grows by about the copied
+      bodies plus both rebuilt indexes. On a full disk it rolls back,
+      and the next start tries it again.
 57. The PR of a push (schema step 57; founder report 2026-11-06:
     "Activity rows still show `?`"; review of #430).
     - Before this step, an activity row took its PR and size only from
@@ -1809,6 +1858,12 @@ only when the stored field of its own direction is 0.
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.
+- A write of facts or of an older PR does not write the body; a newer
+  body replaces it, and search finds the new text only. A cache from
+  before step 58 upgrades with the same PR views, search hits and list
+  rows. The list reads work without `pr_bodies`. A deleted PR or repo
+  takes its bodies and search terms (rule 58). A migration that waited
+  for another one's lock runs no step again.
 - A partial section fetch never removes members.
 - Retention keeps a PR that is in a section or was opened recently.
 - Two account directories never see each other's rows.

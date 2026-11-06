@@ -25,7 +25,50 @@ impl Drop for Dir {
     }
 }
 
+/// Undoes step 58, as a cache from an older release holds it: the body
+/// in the PR row (here last), and the search indexes read it there.
+const UNDO_58: &str = "
+DROP TRIGGER pr_ai; DROP TRIGGER pr_bd; DROP TRIGGER pr_au;
+DROP TRIGGER pr_body_ai; DROP TRIGGER pr_body_au; DROP TRIGGER pr_body_ad;
+DROP TRIGGER pr_body_stays;
+DROP TABLE pr_fts; DROP TABLE pr_trigram; DROP VIEW pr_text;
+ALTER TABLE pull_requests ADD COLUMN body TEXT NOT NULL DEFAULT '';
+UPDATE pull_requests SET body = (SELECT b.body FROM pr_bodies b WHERE b.pr_pk = pk)
+  WHERE pk IN (SELECT pr_pk FROM pr_bodies);
+DROP TABLE pr_bodies;
+CREATE VIRTUAL TABLE pr_fts USING fts5 (
+  title, body,
+  content = 'pull_requests', content_rowid = 'pk',
+  tokenize = \"unicode61 remove_diacritics 2\",
+  prefix = '2 3'
+);
+CREATE VIRTUAL TABLE pr_trigram USING fts5 (
+  title, body,
+  content = 'pull_requests', content_rowid = 'pk',
+  tokenize = \"trigram remove_diacritics 1\"
+);
+CREATE TRIGGER pr_ai AFTER INSERT ON pull_requests BEGIN
+  INSERT INTO pr_fts (rowid, title, body) VALUES (new.pk, new.title, new.body);
+  INSERT INTO pr_trigram (rowid, title, body) VALUES (new.pk, new.title, new.body);
+END;
+CREATE TRIGGER pr_ad AFTER DELETE ON pull_requests BEGIN
+  INSERT INTO pr_fts (pr_fts, rowid, title, body) VALUES ('delete', old.pk, old.title, old.body);
+  INSERT INTO pr_trigram (pr_trigram, rowid, title, body) VALUES ('delete', old.pk, old.title, old.body);
+END;
+CREATE TRIGGER pr_au AFTER UPDATE OF title, body ON pull_requests
+  WHEN old.title IS NOT new.title OR old.body IS NOT new.body BEGIN
+  INSERT INTO pr_fts (pr_fts, rowid, title, body) VALUES ('delete', old.pk, old.title, old.body);
+  INSERT INTO pr_fts (rowid, title, body) VALUES (new.pk, new.title, new.body);
+  INSERT INTO pr_trigram (pr_trigram, rowid, title, body) VALUES ('delete', old.pk, old.title, old.body);
+  INSERT INTO pr_trigram (rowid, title, body) VALUES (new.pk, new.title, new.body);
+END;
+INSERT INTO pr_fts (pr_fts) VALUES ('rebuild');
+INSERT INTO pr_trigram (pr_trigram) VALUES ('rebuild');
+PRAGMA user_version = 57;
+";
+
 /// Undoes steps 57 to 45, as a cache from an older release holds them.
+/// Run `UNDO_58` first.
 /// Step 57 (founder report 2026-11-06): no PR reads of pushes. Step 56
 /// (founder report 2026-11-05): no landed PR sizes. Step 55
 /// (NEX-258): no commit patches. Step 54 (NEX-261): no issue
@@ -3003,6 +3046,7 @@ async fn unreached_events_are_mapped_again_after_the_upgrade() {
         .to_owned();
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_58).unwrap();
     conn.execute_batch(UNDO_57).unwrap();
     conn.execute_batch(&format!(
         "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
@@ -3058,6 +3102,7 @@ async fn landed_rows_from_before_the_step_are_sized_again() {
         .to_owned();
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_58).unwrap();
     conn.execute_batch(&format!(
         "DROP TABLE event_pr_reads;
          ALTER TABLE landed_commits DROP COLUMN pr_changed_files;
@@ -3096,6 +3141,7 @@ async fn pushes_from_before_the_step_are_read_after_the_upgrade() {
         .to_owned();
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_58).unwrap();
     conn.execute_batch(&format!(
         "DROP TABLE event_pr_reads;
          INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
@@ -3194,8 +3240,9 @@ async fn a_step_two_cache_upgrades_and_keeps_its_data() {
         c.path().to_owned()
     };
     wait_until_closed(&path);
-    // Undo steps 46 to 3, as a cache from an older release would be.
+    // Undo steps 58 to 3, as a cache from an older release would be.
     let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_58).unwrap();
     conn.execute_batch(UNDO_57).unwrap();
     conn.execute_batch(
         "DROP TABLE version_compare_files; DROP TABLE version_compares;
@@ -3446,6 +3493,7 @@ async fn step_45_keeps_who_wrote_each_row() {
     };
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_58).unwrap();
     conn.execute_batch(UNDO_57).unwrap();
     let flags: Vec<(i64, bool)> = conn
         .prepare("SELECT number, author_is_bot FROM pull_requests ORDER BY number")
@@ -8071,7 +8119,11 @@ async fn agent_cache(dir: &Dir, prs: u64, mine: u64, body_kb: usize) -> Cache {
     let para = "## Summary\n\nThis change moves the session token refresh \
                 into the worker and adds `retry` with a backoff.\n\n```rust\n\
                 fn refresh(t: &Token) -> Result<()> { t.renew() }\n```\n\n";
-    let body = para.repeat(body_kb * 1024 / para.len() + 1);
+    let body = if body_kb == 0 {
+        String::new()
+    } else {
+        para.repeat(body_kb * 1024 / para.len() + 1)
+    };
     let head = |n: u64| format!("{n:040x}");
     let record = |n: u64| {
         let mut p = on_base(1 + n % REPOS, n, &head(n), "main", n as i64 * 1_000);
@@ -8125,40 +8177,85 @@ async fn agent_cache(dir: &Dir, prs: u64, mine: u64, body_kb: usize) -> Cache {
 }
 
 /// Wall clock: the list and `:next` reads of a cache with agent PRs:
-/// 1,000 PRs with 30 KB bodies, 50 of them mine. Prints each read's
-/// median and p95. Run it alone, before and after a change:
+/// 1,000 PRs with 30 KB bodies, 50 of them mine, and the same with
+/// empty bodies. Prints each read's median and p95, and the median of a
+/// sync that changes each PR's facts but not its body. Run it alone,
+/// before and after a change:
 /// `cargo test --release -p ngt-core --lib -- --ignored --exact cache::tests::agent_bodies_stay_out_of_list_reads --nocapture`
 #[tokio::test]
 #[ignore = "wall clock: run by hand"]
 async fn agent_bodies_stay_out_of_list_reads() {
-    let dir = Dir::new("agent-bodies");
-    let cache = agent_cache(&dir, 1_000, 50, 30).await;
-    let db = cache.path().to_owned();
-    eprintln!(
-        "file: {:.1} MB",
-        std::fs::metadata(&db).map_or(0, |m| m.len()) as f64 / 1e6
-    );
-    // Read as after a restart, with the planner's statistics (NEX-219).
-    drop(cache);
-    wait_until_closed(&db);
-    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
-    macro_rules! time {
-        ($name:expr, $read:expr) => {{
-            let mut t = Vec::new();
-            for _ in 0..40 {
-                let start = Instant::now();
-                let _ = $read.await.unwrap();
-                t.push(start.elapsed());
-            }
-            t.sort();
-            eprintln!("{:<28} median {:>8.2?}  p95 {:>8.2?}", $name, t[20], t[37]);
-        }};
+    for body_kb in [30, 0] {
+        let dir = Dir::new(&format!("agent-bodies-{body_kb}"));
+        let cache = agent_cache(&dir, 1_000, 50, body_kb).await;
+        let db = cache.path().to_owned();
+        eprintln!(
+            "bodies {body_kb} KB, file: {:.1} MB",
+            std::fs::metadata(&db).map_or(0, |m| m.len()) as f64 / 1e6
+        );
+        // Read as after a restart, with the planner's statistics (NEX-219).
+        drop(cache);
+        wait_until_closed(&db);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        macro_rules! time {
+            ($name:expr, $read:expr) => {{
+                let mut t = Vec::new();
+                for _ in 0..40 {
+                    let start = Instant::now();
+                    let _ = $read.await.unwrap();
+                    t.push(start.elapsed());
+                }
+                t.sort();
+                eprintln!(
+                    "  {:<26} median {:>8.2?}  p95 {:>8.2?}",
+                    $name, t[20], t[37]
+                );
+            }};
+        }
+        let limit = crate::session::LIST_LIMIT;
+        time!("section, 1,000 rows", cache.section("s".into(), limit));
+        time!("next inputs", cache.next_inputs(limit));
+        time!("overlap map", cache.overlap(None, 0));
+        time!("PR view", cache.get_pr(id(2, 1)));
+        time!("search, 200 hits", cache.search("token".into(), 200));
+        // A sync that moves each PR's `updatedAt` and keeps its body.
+        let listed = cache.section("s".into(), limit).await.unwrap().prs;
+        let body = cache.get_pr(id(2, 1)).await.unwrap().unwrap().body;
+        let mut t = Vec::new();
+        for round in 1..=9 {
+            let prs: Vec<PrRecord> = listed
+                .iter()
+                .map(|s| {
+                    let n = s.id.number;
+                    let mut p = on_base(s.id.repo_db_id, n, &format!("{n:040x}"), "main", 0);
+                    p.updated_at_ms = n as i64 * 1_000 + round;
+                    p.title = format!("Fix the session token refresh, part {n}");
+                    p.body = body.clone();
+                    p
+                })
+                .collect();
+            let start = Instant::now();
+            cache
+                .record_section_fetch(fetch("s", 100 + round, true, prs))
+                .await
+                .unwrap();
+            t.push(start.elapsed());
+        }
+        t.sort();
+        eprintln!("  {:<26} median {:>8.2?}", "sync, facts only", t[4]);
+        // The upgrade from step 57 moves every body once, and the list
+        // read after it.
+        drop(cache);
+        wait_until_closed(&db);
+        Connection::open(&db)
+            .unwrap()
+            .execute_batch(UNDO_58)
+            .unwrap();
+        let start = Instant::now();
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        eprintln!("  {:<26} {:>8.2?}", "upgrade from step 57", start.elapsed());
+        time!("section after upgrade", cache.section("s".into(), limit));
     }
-    let limit = crate::session::LIST_LIMIT;
-    time!("section, 1,000 rows", cache.section("s".into(), limit));
-    time!("next inputs", cache.next_inputs(limit));
-    time!("overlap map", cache.overlap(None, 0));
-    time!("PR view", cache.get_pr(id(2, 1)));
 }
 
 /// The PR as the PR view reads it, whole row with its body, against a
@@ -8226,20 +8323,22 @@ async fn reads_without_the_body_give_the_same_prs() {
     }
 }
 
-/// The list reads never take `p.body`: agent PR bodies of 10 to 60 KB
+/// The list reads never take the body: agent PR bodies of 10 to 60 KB
 /// made each list read megabytes of overflow pages. A body that is not
 /// text breaks each read that takes it; the PR view's read must break.
+/// The list reads take no page of `pr_bodies` either (step 58).
 #[tokio::test]
 async fn list_reads_do_not_take_the_body() {
     let dir = Dir::new("lean-guard");
     let cache = agent_cache(&dir, 20, 5, 1).await;
     let conn = Connection::open(cache.path()).unwrap();
     // Every body but repo 2's #1 cannot be read, so the PR view of #1
-    // reads its overlap with #11, whose body is broken.
-    conn.execute(
-        "UPDATE pull_requests SET body = CAST(X'FF00' AS TEXT)
-         WHERE NOT (repo_db_id = 2 AND number = 1)",
-        [],
+    // reads its overlap with #11, whose body is broken. The search
+    // indexes keep the old text: this connection writes without them.
+    conn.execute_batch(
+        "DROP TRIGGER pr_body_au;
+         UPDATE pr_bodies SET body = CAST(X'FF00' AS TEXT)
+         WHERE pr_pk NOT IN (SELECT pk FROM pull_requests WHERE repo_db_id = 2 AND number = 1);",
     )
     .unwrap();
     let limit = crate::session::LIST_LIMIT;
@@ -8265,6 +8364,369 @@ async fn list_reads_do_not_take_the_body() {
             .len(),
         20
     );
+    // Without the body's table, every list read still works.
+    conn.execute_batch("DROP TRIGGER pr_body_ai; DROP TRIGGER pr_body_ad; DROP TABLE pr_bodies;")
+        .unwrap();
+    assert!(
+        cache.get_pr(id(2, 1)).await.is_err(),
+        "the probe must break a read of the body's table"
+    );
+    assert_eq!(
+        cache.section("s".into(), limit).await.unwrap().prs.len(),
+        20
+    );
+    let next = cache.next_inputs(limit).await.unwrap();
+    assert_eq!((next.mine.len(), next.details.len()), (5, 5));
+    assert_eq!(cache.overlap(None, 0).await.unwrap().prs, 20);
+    assert_eq!(
+        read::recent_prs(&conn, &Host::github_com(), 100)
+            .unwrap()
+            .len(),
+        20
+    );
+}
+
+/// Two processes open a cache from before step 58 at once. The second
+/// waits for the first one's write lock; once it has the lock it sees
+/// the step applied and runs it not again (review of #434: it failed
+/// with "no such trigger").
+#[test]
+fn a_migration_that_waited_for_the_lock_does_not_run_a_step_again() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static WAITING: AtomicBool = AtomicBool::new(false);
+    fn wait(_: i32) -> bool {
+        WAITING.store(true, Ordering::SeqCst);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        true
+    }
+    let dir = Dir::new("migrate-race");
+    let path = Cache::open(&dir.0, &owner(1, "repo"))
+        .unwrap()
+        .path()
+        .to_owned();
+    wait_until_closed(&path);
+    let first = Connection::open(&path).unwrap();
+    first.execute_batch(UNDO_58).unwrap();
+    first.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let second = std::thread::spawn({
+        let path = path.clone();
+        move || {
+            let mut conn = Connection::open(&path).unwrap();
+            conn.busy_handler(Some(wait)).unwrap();
+            schema::migrate(&mut conn)
+        }
+    });
+    let end = Instant::now() + std::time::Duration::from_secs(30);
+    while !WAITING.load(Ordering::SeqCst) {
+        assert!(Instant::now() < end, "the second migration never waited");
+        std::thread::yield_now();
+    }
+    first.execute_batch(schema::STEPS[57]).unwrap();
+    first
+        .execute_batch(&format!(
+            "PRAGMA user_version = {}; COMMIT;",
+            schema::STEPS.len()
+        ))
+        .unwrap();
+    second
+        .join()
+        .unwrap()
+        .expect("the second migration sees the step applied");
+    let version: i64 = first
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, schema::STEPS.len() as i64);
+}
+
+/// What a reader sees of each PR: the PR views, search hits and list
+/// rows, before and after an upgrade.
+async fn body_views(
+    cache: &Cache,
+    queries: &[&str],
+) -> (Vec<PrView>, Vec<crate::search::Found>, Vec<PrSummary>) {
+    let limit = crate::session::LIST_LIMIT;
+    let mut list = cache.section("s".into(), limit).await.unwrap().prs;
+    list.extend(cache.next_inputs(limit).await.unwrap().mine);
+    let mut views = Vec::new();
+    for pr in &list {
+        views.push(cache.get_pr(pr.id.clone()).await.unwrap().unwrap());
+    }
+    let mut found = Vec::new();
+    for q in queries {
+        let f = cache.search((*q).into(), 200).await.unwrap();
+        assert!(f.total > 0, "{q} finds a PR");
+        found.push(f);
+    }
+    (views, found, list)
+}
+
+/// Step 58 moves each body out of the PR row into `pr_bodies`. A cache
+/// from before it upgrades with the same PR views, search hits and list
+/// rows, and search follows a body that changes after the upgrade.
+#[tokio::test]
+async fn bodies_move_to_their_own_table_in_the_upgrade() {
+    let dir = Dir::new("body-upgrade");
+    let cache = agent_cache(&dir, 30, 6, 2).await;
+    // Bodies with their own words, none, and accents.
+    let odd: Vec<PrRecord> = [
+        (1u64, "walrus migration notes"),
+        (2, ""),
+        (3, "naïve café refactor"),
+    ]
+    .into_iter()
+    .map(|(n, body)| {
+        let mut p = on_base(
+            1 + n % 10,
+            n,
+            &format!("{n:040x}"),
+            "main",
+            n as i64 * 1_000 + 1,
+        );
+        p.title = format!("Fix the session token refresh, part {n}");
+        p.body = body.into();
+        p
+    })
+    .collect();
+    cache
+        .record_section_fetch(fetch("t", 200, true, odd))
+        .await
+        .unwrap();
+    let queries = [
+        "walrus",
+        "naive cafe",
+        "token",
+        "fresh",
+        "part",
+        "retry backoff",
+    ];
+    let before = body_views(&cache, &queries).await;
+    assert_eq!(before.0.len(), 36);
+    assert!(before.0.iter().any(|v| v.body.is_empty()));
+    let path = cache.path().to_owned();
+    drop(cache);
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_58).unwrap();
+    let old: (i64, i64) = conn
+        .query_row(
+            "SELECT count(*), count(*) FILTER (WHERE body <> '') FROM pull_requests",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(old, (30, 29), "the old shape holds the bodies");
+    drop(conn);
+
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let after = body_views(&cache, &queries).await;
+    assert_eq!(after.0, before.0, "the PR views");
+    assert_eq!(after.1, before.1, "the search hits");
+    assert_eq!(after.2, before.2, "the list rows");
+    let conn = Connection::open(&path).unwrap();
+    let moved: i64 = conn
+        .query_row("SELECT count(*) FROM pr_bodies", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(moved, 29, "an empty body has no row");
+    assert!(
+        conn.prepare("SELECT body FROM pull_requests").is_err(),
+        "the PR row holds no body"
+    );
+    let check: String = conn
+        .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(check, "ok");
+    for index in ["pr_fts", "pr_trigram"] {
+        conn.execute(
+            &format!("INSERT INTO {index} ({index}, rank) VALUES ('integrity-check', 1)"),
+            [],
+        )
+        .unwrap();
+    }
+    // A body that changes after the upgrade.
+    let mut p = on_base(2, 1, &format!("{:040x}", 1), "main", 5_000);
+    p.title = "Fix the session token refresh, part 1".into();
+    p.body = "heron sightings".into();
+    cache
+        .record_section_fetch(fetch("t", 300, true, vec![p]))
+        .await
+        .unwrap();
+    let numbers = |f: crate::search::Found| {
+        f.hits
+            .into_iter()
+            .map(|h| h.pr.id.number)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        numbers(cache.search("heron".into(), 10).await.unwrap()),
+        [1]
+    );
+    assert_eq!(cache.search("walrus".into(), 10).await.unwrap().total, 0);
+    // A pruned PR takes its body and its search terms with it.
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         DELETE FROM pull_requests WHERE repo_db_id = 2 AND number = 1;",
+    )
+    .unwrap();
+    assert_eq!(cache.search("heron".into(), 10).await.unwrap().total, 0);
+    let bodies = || -> i64 {
+        conn.query_row("SELECT count(*) FROM pr_bodies", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(bodies(), moved - 1);
+    let check = || {
+        for index in ["pr_fts", "pr_trigram"] {
+            conn.execute(
+                &format!("INSERT INTO {index} ({index}, rank) VALUES ('integrity-check', 1)"),
+                [],
+            )
+            .unwrap();
+        }
+    };
+    check();
+    // A repo that goes takes its PRs (#3, #13, #23), their bodies and
+    // their search terms.
+    assert_eq!(
+        cache.search("naive cafe".into(), 10).await.unwrap().total,
+        1
+    );
+    conn.execute("DELETE FROM repos WHERE repo_db_id = 4", [])
+        .unwrap();
+    assert_eq!(bodies(), moved - 4);
+    assert_eq!(
+        cache.search("naive cafe".into(), 10).await.unwrap().total,
+        0
+    );
+    check();
+}
+
+/// A body is written only when it changed (step 58): a sync that changes
+/// a PR's facts, or reads an older PR, leaves its body row and search
+/// terms alone. A newer body replaces it, and search finds the new text,
+/// not the old. A newer empty body removes the row.
+#[tokio::test]
+async fn a_body_is_written_only_when_it_changes() {
+    let dir = Dir::new("body-writes");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let with_body = |n: u64, updated: i64, body: &str| {
+        let mut p = with_ci(
+            pr(1, n, "Fix the parser", updated),
+            Some(CiState::Success),
+            None,
+        );
+        p.body = body.into();
+        p
+    };
+    cache
+        .record_section_fetch(fetch(
+            "s",
+            100,
+            true,
+            vec![with_body(1, 10, "walrus notes"), with_body(2, 10, "")],
+        ))
+        .await
+        .unwrap();
+    // Count each write of a body row from here on.
+    let conn = Connection::open(cache.path()).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE body_writes (pr_pk INTEGER, kind TEXT);
+         CREATE TRIGGER body_w_i AFTER INSERT ON pr_bodies
+           BEGIN INSERT INTO body_writes VALUES (new.pr_pk, 'insert'); END;
+         CREATE TRIGGER body_w_u AFTER UPDATE ON pr_bodies
+           BEGIN INSERT INTO body_writes VALUES (new.pr_pk, 'update'); END;
+         CREATE TRIGGER body_w_d AFTER DELETE ON pr_bodies
+           BEGIN INSERT INTO body_writes VALUES (old.pr_pk, 'delete'); END;",
+    )
+    .unwrap();
+    let writes = || -> i64 {
+        conn.query_row("SELECT count(*) FROM body_writes", [], |r| r.get(0))
+            .unwrap()
+    };
+    let body = |n: u64| {
+        let cache = &cache;
+        async move { cache.get_pr(id(1, n)).await.unwrap().unwrap().body }
+    };
+    let found = |q: &'static str| {
+        let cache = &cache;
+        async move {
+            let hits = cache.search(q.into(), 10).await.unwrap().hits;
+            hits.into_iter().map(|h| h.pr.id.number).collect::<Vec<_>>()
+        }
+    };
+    // Facts change, the bodies do not.
+    let mut facts = with_body(1, 20, "walrus notes");
+    facts.title = "Fix the lexer".into();
+    facts.comments_count = 4;
+    cache
+        .record_section_fetch(fetch(
+            "s",
+            200,
+            true,
+            vec![facts.clone(), with_body(2, 20, "")],
+        ))
+        .await
+        .unwrap();
+    let mut d = detail(vec![check("run:1", "SUCCESS")], vec![]);
+    d.pr = facts;
+    cache.record_pr_detail(300, d).await.unwrap();
+    assert_eq!(writes(), 0, "an unchanged body is not written");
+    assert_eq!(found("lexer").await, [1], "the new title is found");
+    assert_eq!(found("walrus").await, [1], "with the body it keeps");
+    // An older read with another body keeps the stored one.
+    cache
+        .record_section_fetch(fetch("s", 400, true, vec![with_body(1, 5, "otter")]))
+        .await
+        .unwrap();
+    assert_eq!((writes(), body(1).await), (0, "walrus notes".to_owned()));
+    // A newer body replaces it.
+    cache
+        .record_section_fetch(fetch("s", 500, true, vec![with_body(1, 30, "otter notes")]))
+        .await
+        .unwrap();
+    assert_eq!(body(1).await, "otter notes");
+    assert_eq!(found("otter").await, [1]);
+    assert_eq!(
+        found("walrus").await,
+        Vec::<u64>::new(),
+        "the old text left the index"
+    );
+    // A first body inserts a row; a newer empty body removes it.
+    cache
+        .record_section_fetch(fetch(
+            "s",
+            600,
+            true,
+            vec![with_body(1, 40, ""), with_body(2, 40, "heron")],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        (body(1).await, body(2).await),
+        (String::new(), "heron".to_owned())
+    );
+    assert_eq!(found("otter").await, Vec::<u64>::new());
+    assert_eq!(found("heron").await, [2]);
+    let kinds: Vec<(i64, String)> = conn
+        .prepare("SELECT p.number, w.kind FROM body_writes w JOIN pull_requests p ON p.pk = w.pr_pk ORDER BY w.rowid")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            (1, "update".to_owned()),
+            (1, "delete".to_owned()),
+            (2, "insert".to_owned())
+        ]
+    );
+    for index in ["pr_fts", "pr_trigram"] {
+        conn.execute(
+            &format!("INSERT INTO {index} ({index}, rank) VALUES ('integrity-check', 1)"),
+            [],
+        )
+        .unwrap();
+    }
 }
 
 /// NEX-162: richer landed and activity rows, from stored facts only.
@@ -10775,6 +11237,7 @@ mod xray {
         drop(cache);
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(UNDO_58).unwrap();
         conn.execute_batch(UNDO_57).unwrap();
         conn.execute_batch(
             "UPDATE commit_files SET additions = 0, deletions = 0 WHERE path <> 'lib.rs';
@@ -10940,6 +11403,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(UNDO_58).unwrap();
         conn.execute_batch(UNDO_57).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
@@ -11161,6 +11625,7 @@ mod xray {
         };
         wait_until_closed(&path);
         let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(UNDO_58).unwrap();
         conn.execute_batch(UNDO_57).unwrap();
         conn.execute_batch(
             "DROP TABLE version_compare_files; DROP TABLE version_compares;
