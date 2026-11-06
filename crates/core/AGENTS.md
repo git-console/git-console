@@ -71,6 +71,15 @@ actionable.
   log file (ADR 0008).
 - Two `spawn_blocking` tasks that read, change and write one file lose
   updates. Await such writes in order (the session's history save does).
+  Two processes lose them too: read, change and write a state file only
+  inside `paths::locked`, through its module's `update` (seen, prefs,
+  snoozes). Change only the keys of this change; never save a map you
+  read before an await. Read it with `paths::read_to_change`, never a
+  `load` that gives the defaults on an error: a save would wipe every
+  other entry. A set the view holds whole (seen hunks) is merged, not
+  saved over another window's. Name a new state file with
+  `paths::account_name`, never `host.domain()`. `write_private` flushes
+  to the disk: on macOS that costs about 7 ms per write.
 - Read-only mode (NEX-82): the binary wraps every provider in
   `provider::Guarded`, which refuses `write` and `rerun_failed`. A new
   write method on `Provider` must be refused there too, and get a test in

@@ -436,9 +436,25 @@ Controls:
 - The cache file is created 0600 before SQLite opens it, so `-wal` and
   `-shm` get that mode; each open checks it again
   (`crates/core/src/cache/mod.rs:1077-1105`). New directories are 0700
-  (`crates/core/src/paths.rs:88`). Logs (`crates/ngt/src/log.rs:214`),
-  state files (`paths.rs:103`) and the editor's file (`create_new`,
+  (`crates/core/src/paths.rs:95`). Logs (`crates/ngt/src/log.rs:214`),
+  state files (`write_private`, `paths.rs:279`) and the editor's file (`create_new`,
   removed after use; `review.rs:619-640`) are created 0600.
+- A state file's temporary file has a name of its own (pid and a random
+  number, `create_new` and 0600 in `new_temp`, `paths.rs:304-312`), so
+  no other process can place or share it, and a failed write removes
+  it. Each read, change and write holds a lock on `<file>.lock`
+  (`paths.rs:159`): two ngt windows do not lose each other's snoozes,
+  seen hunks or choices (`docs/specs/cache-schema.md`, "State files").
+  A change never writes over a file it could not read: a read error
+  stops it, and a file that does not parse is kept aside as
+  `<file>.bad-<ms>` (`read_to_change`, `paths.rs:246`). Tests
+  `a_change_never_writes_over_a_file_it_could_not_read`,
+  `a_snooze_keeps_a_file_it_could_not_read`.
+- A state file's name comes from `paths::account_name` (`paths.rs:113`):
+  only ASCII letters, digits, `.`, `-` and `_`, no leading `.`. A host
+  cannot put a separator, a parent directory or an NTFS stream (`:`)
+  into a state path. Tests `a_host_cannot_leave_the_state_dir`,
+  `state_file_names_are_safe_and_keep_their_names`.
 - One cache per account (host, numeric user ID); a new owner or new token
   scopes rebuild it (ADR 0010).
 - Error lines in the log hold no host text (T1). ngt keeps 7 daily
@@ -452,10 +468,12 @@ Controls:
   Enter in the picker or on `:theme <word>`. `config::set_theme` changes
   only `[ui] theme`, `background` and `transparent`, to fixed names and
   booleans (no host text), and only the keys that changed; it refuses a result that would
-  not load, a read-only file and a symlink to nothing, writes a
+  not load, a read-only file or folder and a symlink to nothing, writes a
   temporary file and renames it, and writes through a symlink to its
-  target. The file becomes 0600. The log gets the kind of error only. Tests
+  target, under the lock beside that target. The file becomes 0600. The
+  log gets the kind of error only. Tests
   `set_theme_keeps_the_rest_of_the_file`, `set_theme_writes_the_file`,
+  `set_theme_in_a_read_only_folder_is_refused`,
   `set_theme_writes_the_three_keys_at_once`.
 - A commit's file paths (NEX-33, `commit_files`) are kept only while a
   stored commit list of their repo names the commit; the daily prune
@@ -472,7 +490,19 @@ Limits:
 - Power loss: WAL with `synchronous=NORMAL` can lose the last committed
   writes but never corrupts the file. Synced data is fetched again.
   Snoozes are in their own state file. "Opened" marks are in the cache,
-  so the last ones can be lost.
+  so the last ones can be lost. A state file is flushed to the disk
+  before its rename, and the directory after it on Unix, so it is the
+  old file or the new one, never empty. A crash between the two can
+  leave a `<file>.<pid>.<random>.tmp`; ngt does not remove it.
+- The lock is advisory: a process that is not ngt can still write a
+  state file. On a network file system the lock can be weaker. A file
+  system with no locks at all (FUSE, NFS without lockd: `ENOLCK`,
+  `ENOTSUP`, `ENOSYS`) writes without one, logged once per run
+  (`go_unlocked`); two windows there can lose a change.
+- The lock file is opened through a symlink: ngt has no `libc` for
+  `O_NOFOLLOW`. A process of the same user that plants a link at
+  `<file>.lock` can only make ngt create or lock an empty file there
+  (no truncate, no write).
 - Deleted text while another ngt reads is gone only after the next full
   checkpoint completes, not at once (`empty_wal` does not wait for other
   processes).

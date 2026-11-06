@@ -1289,10 +1289,9 @@ pub mod looked {
     use ngt_proto::AccountId;
 
     pub fn file(state_dir: &Path, account: &AccountId) -> PathBuf {
-        let host = account.host.domain().replace(':', "_");
         state_dir
             .join("looked")
-            .join(format!("{host}-{}", account.user_db_id))
+            .join(crate::paths::account_name(account))
     }
 
     /// `None`: never looked, or the file is unreadable (logged). A file
@@ -1318,20 +1317,46 @@ pub mod looked {
         }
     }
 
+    /// Save `look`, under the file's lock (`paths::locked`). A look
+    /// another ngt saved with the same cache and a later cursor stays:
+    /// the user saw those events in that window. Blocks on disk I/O.
     pub fn save(path: &Path, look: &super::Look) -> crate::Result<()> {
-        if let Some(dir) = path.parent() {
-            crate::paths::ensure_private_dir(dir)?;
-        }
-        crate::paths::write_private(
-            path,
-            &format!("{} {} {}\n", look.at_ms, look.cursor, look.cache_id),
-        )
+        crate::paths::locked(path, || {
+            if load(path).is_some_and(|l| l.cache_id == look.cache_id && l.cursor > look.cursor) {
+                return Ok(());
+            }
+            crate::paths::write_private(
+                path,
+                &format!("{} {} {}\n", look.at_ms, look.cursor, look.cache_id),
+            )
+        })
     }
 }
 
 #[cfg(test)]
 mod feed_tests {
     use super::*;
+
+    /// Two windows save "since I last looked": the later cursor of one
+    /// cache stays, and a look in a rebuilt cache replaces it.
+    #[test]
+    fn a_look_never_moves_back_in_one_cache() {
+        let d = std::env::temp_dir().join(format!("ngt-looked-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let path = d.join("looked").join("github.com-1");
+        let look = |at_ms, cursor, cache_id: &str| Look {
+            at_ms,
+            cursor,
+            cache_id: cache_id.to_owned(),
+        };
+        looked::save(&path, &look(1, 100, "a")).unwrap();
+        looked::save(&path, &look(2, 90, "a")).unwrap();
+        assert_eq!(looked::load(&path), Some(look(1, 100, "a")));
+        looked::save(&path, &look(3, 120, "a")).unwrap();
+        looked::save(&path, &look(4, 5, "b")).unwrap();
+        assert_eq!(looked::load(&path), Some(look(4, 5, "b")));
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn older_reads_keep_scopes_and_stop_at_the_history_and_row_bounds() {

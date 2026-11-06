@@ -7,7 +7,7 @@
 //! founder 2026-11-02: "since you looked"): `:next` says when the PR's
 //! head moved since, and `i` compares the two heads.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 
 use ngt_proto::AccountId;
@@ -44,18 +44,26 @@ pub type Seen = BTreeMap<String, Entry>;
 
 /// The seen file of `account` under `state_dir`.
 pub fn file(state_dir: &Path, account: &AccountId) -> PathBuf {
-    // `:` (a port) is not valid in Windows file names.
-    let host = account.host.domain().replace(':', "_");
     state_dir
         .join("seen")
-        .join(format!("{host}-{}.json", account.user_db_id))
+        .join(format!("{}.json", paths::account_name(account)))
 }
 
 /// The seen hunks. A missing file is none; a file that cannot be read is
 /// logged and read as none: every hunk shows as not seen, never the
 /// other way round.
 pub fn load(path: &Path) -> Seen {
-    read(path).unwrap_or_default()
+    match std::fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text).unwrap_or_else(|e| {
+            tracing::warn!("cannot read the seen hunks {}: {e}", path.display());
+            Seen::new()
+        }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Seen::new(),
+        Err(e) => {
+            tracing::warn!("cannot read the seen hunks {}: {e}", path.display());
+            Seen::new()
+        }
+    }
 }
 
 /// [`load`] off the async loop, for a caller that may not block.
@@ -63,21 +71,6 @@ pub async fn load_async(path: PathBuf) -> Seen {
     tokio::task::spawn_blocking(move || load(&path))
         .await
         .unwrap_or_default()
-}
-
-/// The seen hunks, or `None` when the file is there but cannot be read
-/// (logged): a save must not replace it and lose every PR's marks.
-pub fn read(path: &Path) -> Option<Seen> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => serde_json::from_str(&text)
-            .map_err(|e| tracing::warn!("cannot read the seen hunks {}: {e}", path.display()))
-            .ok(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Seen::new()),
-        Err(e) => {
-            tracing::warn!("cannot read the seen hunks {}: {e}", path.display());
-            None
-        }
-    }
 }
 
 /// Save the seen hunks. Blocks on disk I/O: call it from a worker.
@@ -89,19 +82,53 @@ pub fn save(path: &Path, seen: &Seen) -> Result<()> {
     paths::write_private(path, &text)
 }
 
-/// PR `pr`'s seen hunks are `hunks` now, its diff's (a hunk a push
-/// replaced is gone with it), at `now_ms`; keep at most `HUNKS_KEPT` per
-/// PR and `PRS_KEPT` PRs, the ones seen last. None seen removes the PR.
-pub fn put(seen: &mut Seen, pr: &str, hunks: &[u64], now_ms: i64) {
-    let looked = seen.remove(pr).and_then(|e| e.looked);
-    if hunks.is_empty() && looked.is_none() {
+/// Change the stored seen hunks: read, `change`, save, under the file's
+/// lock (`paths::locked`), so another ngt's change in between is kept.
+/// Each change sets one PR's entry, so two windows that change two PRs
+/// both keep theirs; for one PR, [`put`] merges. A file that cannot be
+/// read is not written over: a save would lose every PR's marks
+/// (`paths::read_to_change`). Blocks on disk I/O: call it from a worker.
+pub fn update(path: &Path, change: impl FnOnce(&mut Seen)) -> Result<()> {
+    paths::locked(path, || {
+        let mut seen = paths::read_to_change(path, "seen hunks")?;
+        change(&mut seen);
+        save(path, &seen)
+    })
+}
+
+/// PR `pr`'s diff at `head` shows the hunks `shown`, and the user has
+/// seen `hunks` of them, at `now_ms`. They join the stored marks, so two
+/// windows on one PR keep each other's. A stored hunk the diff does not
+/// show goes (a push replaced it), but only when `head` is the head the
+/// user opened last (`looked`), or none is kept: a window still on an
+/// older head keeps the newer head's marks. That is the only way a mark
+/// goes: the diff has no unmark. Keep at most `HUNKS_KEPT` per PR (this
+/// diff's first) and `PRS_KEPT` PRs, the ones seen last. None left
+/// removes the PR.
+pub fn put(seen: &mut Seen, pr: &str, head: &str, shown: &[u64], hunks: &[u64], now_ms: i64) {
+    let (stored, looked) = seen
+        .remove(pr)
+        .map(|e| (e.hunks, e.looked))
+        .unwrap_or_default();
+    let newest = looked.as_ref().is_none_or(|l| l.head == head);
+    let shown: HashSet<u64> = shown.iter().copied().collect();
+    let mut kept: BTreeSet<u64> = hunks.iter().copied().take(HUNKS_KEPT).collect();
+    for h in stored {
+        if kept.len() >= HUNKS_KEPT {
+            break;
+        }
+        if !newest || shown.contains(&h) {
+            kept.insert(h);
+        }
+    }
+    if kept.is_empty() && looked.is_none() {
         return;
     }
     seen.insert(
         pr.to_owned(),
         Entry {
             at_ms: now_ms,
-            hunks: hunks.iter().copied().take(HUNKS_KEPT).collect(),
+            hunks: kept,
             looked,
         },
     );
@@ -160,6 +187,63 @@ pub fn hunk_hash<'a>(path: &str, lines: impl IntoIterator<Item = (char, &'a str)
 mod tests {
     use super::*;
 
+    /// Two windows on one account mark hunks of different PRs and open
+    /// diffs at once: every window's change stays. Without the lock, the
+    /// last writer saved the file it read before the other's change.
+    #[test]
+    fn windows_at_once_keep_each_others_marks() {
+        let d = std::env::temp_dir().join(format!("ngt-seen-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let path = d.join("seen").join("github.com-1.json");
+        crate::paths::tests::writers_at_once(4, 10, |w, r| {
+            let pr = format!("pr{w}-{r}");
+            update(&path, |s| put(s, &pr, "head", &[r as u64], &[r as u64], 1)).unwrap();
+            update(&path, |s| look(s, &pr, "head", 2)).unwrap();
+        });
+        let seen = load(&path);
+        assert_eq!(seen.len(), 40, "{:?}", seen.keys());
+        assert!(seen.values().all(|e| e.looked.is_some()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Two windows on one PR at one head: each saves the marks it made,
+    /// and both halves stay. Before, each save replaced the PR's entry
+    /// with its window's set, and the last one won.
+    #[test]
+    fn two_windows_on_one_pr_keep_both_halves() {
+        let d = std::env::temp_dir().join(format!("ngt-seen-halves-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let path = d.join("seen").join("github.com-1.json");
+        let shown = [1, 2, 3, 4];
+        update(&path, |s| look(s, "pr", "h1", 1)).unwrap();
+        update(&path, |s| put(s, "pr", "h1", &shown, &[1, 2], 2)).unwrap();
+        update(&path, |s| put(s, "pr", "h1", &shown, &[3], 3)).unwrap();
+        assert_eq!(load(&path)["pr"].hunks, [1, 2, 3].into());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A push replaced hunk 2: the window at the new head drops it. A
+    /// window still on the old head keeps the new head's marks (and adds
+    /// its own), and no mark the user made comes back unasked: the diff
+    /// has no unmark, so a stored mark only goes with its hunk.
+    #[test]
+    fn a_push_drops_replaced_hunks_and_an_old_window_keeps_new_marks() {
+        let mut s = Seen::new();
+        look(&mut s, "pr", "h1", 1);
+        put(&mut s, "pr", "h1", &[1, 2], &[1, 2], 2);
+        // The push: hunk 2 became hunk 5, opened at the new head.
+        look(&mut s, "pr", "h2", 3);
+        put(&mut s, "pr", "h2", &[1, 5, 6], &[1, 5], 4);
+        assert_eq!(s["pr"].hunks, [1, 5].into(), "2 was replaced");
+        // A window still on h1 saves: h2's 5 stays.
+        put(&mut s, "pr", "h1", &[1, 2], &[1, 2], 5);
+        assert_eq!(s["pr"].hunks, [1, 2, 5].into());
+        // The next save at h2 drops 2 again, and keeps 5 without a new
+        // mark: a save never takes back a mark of its own head.
+        put(&mut s, "pr", "h2", &[1, 5, 6], &[6], 6);
+        assert_eq!(s["pr"].hunks, [1, 5, 6].into());
+    }
+
     /// The hash is stable (a value saved by one build is read by the
     /// next), depends on the path and on each line, not on where the
     /// lines sit.
@@ -186,14 +270,14 @@ mod tests {
     fn the_oldest_prs_go_first() {
         let mut s = Seen::new();
         for i in 0..=PRS_KEPT as i64 {
-            put(&mut s, &format!("pr{i}"), &[1], i);
+            put(&mut s, &format!("pr{i}"), "h", &[1], &[1], i);
         }
         assert_eq!(s.len(), PRS_KEPT);
         assert!(!s.contains_key("pr0") && s.contains_key("pr1"));
-        // The diff's set replaces the stored one.
-        put(&mut s, "pr1", &[2, 3], 999);
+        // A hunk the diff no longer shows goes with it.
+        put(&mut s, "pr1", "h", &[2, 3], &[2, 3], 999);
         assert_eq!(s["pr1"].hunks, [2, 3].into());
-        put(&mut s, "pr1", &[], 1000);
+        put(&mut s, "pr1", "h", &[4], &[], 1000);
         assert!(!s.contains_key("pr1"));
     }
 
@@ -203,10 +287,10 @@ mod tests {
     #[test]
     fn a_looked_head_stays_with_the_hunks() {
         let mut s = Seen::new();
-        put(&mut s, "pr", &[1], 1);
+        put(&mut s, "pr", "aaa", &[1], &[1], 1);
         look(&mut s, "pr", "aaa", 2);
         assert_eq!(s["pr"].hunks, [1].into());
-        put(&mut s, "pr", &[], 3);
+        put(&mut s, "pr", "aaa", &[2], &[], 3);
         let looked = s["pr"].looked.clone().expect("kept");
         assert_eq!((looked.head.as_str(), looked.at_ms), ("aaa", 2));
         look(&mut s, "pr", "bbb", 4);

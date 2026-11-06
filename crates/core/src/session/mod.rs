@@ -971,8 +971,15 @@ pub enum Command {
         colour: bool,
     },
     /// Hunks of a PR's diff the user has now seen (NEX-258): saved in the
-    /// local state, never sent to the host.
-    SeenHunks { id: PrId, hunks: Vec<u64> },
+    /// local state, never sent to the host. `head` and `shown`: the PR
+    /// diff's head and all its hunks, so a save drops only the hunks a
+    /// push replaced, and keeps another window's marks (`seen::put`).
+    SeenHunks {
+        id: PrId,
+        head: String,
+        shown: Vec<u64>,
+        hunks: Vec<u64>,
+    },
     /// The PR's diff left the screen (NEX-169): its queued colour jobs
     /// wait for nobody, and would hold the user lane. A job that runs
     /// ends; the view asks again for what never came when it is back.
@@ -2883,17 +2890,13 @@ impl<P: Provider + Send + Sync> Session<P> {
     }
 
     /// Change and save the view choices. Awaited, so two saves never
-    /// read the file at the same time and lose a change.
+    /// read the file at the same time and lose a change; the file's lock
+    /// does the same for another ngt.
     async fn save_prefs(&self, change: impl FnOnce(&mut crate::prefs::Prefs) + Send + 'static) {
         let Some(path) = self.prefs_file() else {
             return;
         };
-        let saved = tokio::task::spawn_blocking(move || {
-            let mut prefs = crate::prefs::load(&path);
-            change(&mut prefs);
-            crate::prefs::save(&path, &prefs)
-        })
-        .await;
+        let saved = tokio::task::spawn_blocking(move || crate::prefs::update(&path, change)).await;
         if let Ok(Err(e)) = saved {
             tracing::warn!("cannot save the view choices: {}", e.log_text());
         }
@@ -4031,22 +4034,17 @@ impl<P: Provider + Send + Sync> Session<P> {
     }
 
     /// A diff's seen hunks into the local state (NEX-258), off the loop.
-    /// They replace the PR's stored ones. A save
-    /// that fails is logged; the marks stay on screen until the diff
-    /// leaves.
-    async fn save_seen(&self, id: PrId, hunks: Vec<u64>) {
+    /// They join the PR's stored ones (`seen::put`). A save that fails
+    /// is logged; the marks stay on screen until the diff leaves.
+    async fn save_seen(&self, id: PrId, head: String, shown: Vec<u64>, hunks: Vec<u64>) {
         let Some(path) = self.seen_file() else {
             return;
         };
         let now = (self.clock)();
         let saved = tokio::task::spawn_blocking(move || {
-            // A file that cannot be read stays as it is: a save would lose
-            // every PR's marks (logged by `read`).
-            let Some(mut seen) = crate::seen::read(&path) else {
-                return Ok(());
-            };
-            crate::seen::put(&mut seen, &id.to_string(), &hunks, now);
-            crate::seen::save(&path, &seen)
+            crate::seen::update(&path, |seen| {
+                crate::seen::put(seen, &id.to_string(), &head, &shown, &hunks, now);
+            })
         })
         .await;
         if let Ok(Err(e)) = saved {
@@ -4063,12 +4061,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         let (key, head, now) = (id.to_string(), head.to_owned(), (self.clock)());
         let saved = tokio::task::spawn_blocking(move || {
-            // A file that cannot be read stays as it is (logged by `read`).
-            let Some(mut seen) = crate::seen::read(&path) else {
-                return Ok(());
-            };
-            crate::seen::look(&mut seen, &key, &head, now);
-            crate::seen::save(&path, &seen)
+            crate::seen::update(&path, |seen| crate::seen::look(seen, &key, &head, now))
         })
         .await;
         if let Ok(Err(e)) = saved {
@@ -4146,12 +4139,16 @@ impl<P: Provider + Send + Sync> Session<P> {
         if !woken.is_empty()
             && let Some(p) = path
         {
-            let mut kept = snoozes;
-            for id in &woken {
-                kept.remove(id);
-            }
-            if let Ok(Err(e)) =
-                tokio::task::spawn_blocking(move || crate::next::snooze::save(&p, &kept)).await
+            // Read again under the lock: another ngt may have snoozed a
+            // PR since this read.
+            let woken: crate::next::snooze::Snoozes = woken
+                .into_iter()
+                .filter_map(|id| snoozes.get(&id).map(|at| (id, at.clone())))
+                .collect();
+            if let Ok(Err(e)) = tokio::task::spawn_blocking(move || {
+                crate::next::snooze::update(&p, |s| crate::next::snooze::wake(s, &woken))
+            })
+            .await
             {
                 tracing::warn!("cannot save the snoozes: {}", e.log_text());
             }
@@ -4191,12 +4188,12 @@ impl<P: Provider + Send + Sync> Session<P> {
             return;
         };
         let saved = tokio::task::spawn_blocking(move || {
-            let mut s = crate::next::snooze::load(&path);
-            match fingerprint {
-                Some(f) => s.insert(id.to_string(), f),
-                None => s.remove(&id.to_string()),
-            };
-            crate::next::snooze::save(&path, &s)
+            crate::next::snooze::update(&path, |s| {
+                match fingerprint {
+                    Some(f) => s.insert(id.to_string(), f),
+                    None => s.remove(&id.to_string()),
+                };
+            })
         })
         .await;
         self.snooze_problem = match saved {
@@ -6802,8 +6799,13 @@ pub async fn run<P, C, F>(
                         && s.stored_viewed(&id).await
                         && s.activity(None).await
                 }
-                Some(Command::SeenHunks { id, hunks }) => {
-                    s.save_seen(id, hunks).await;
+                Some(Command::SeenHunks {
+                    id,
+                    head,
+                    shown,
+                    hunks,
+                }) => {
+                    s.save_seen(id, head, shown, hunks).await;
                     true
                 }
                 Some(Command::Browse(page)) => s.browse(page).await,

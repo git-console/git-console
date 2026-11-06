@@ -5887,21 +5887,30 @@ impl Component for DiffView {
         if !self.fresh.replace(false) {
             return None;
         }
-        // The diff's hunks seen, in their order: they replace what was
-        // stored for the PR, so hunks a push replaced do not pile up.
+        // The diff's hunks seen, in their order, with all its hunks and
+        // its head: a hunk a push replaced goes, another window's marks
+        // stay (`seen::put`).
         let seen = self.seen.borrow();
-        // While a commit shows, the PR's own hunks: a save replaces the
-        // PR's stored marks (NEX-258).
+        // While a commit shows, the PR's own hunks and head: a save
+        // keeps the PR's marks, never the commit's (NEX-258).
         // While the change since my review shows, the PR's own hunks. A
         // range not known, or still on its way, shows the whole PR: its
         // hunks are this diff's (review of #421).
-        let ids = match (&self.commit, &self.since) {
-            (Some(c), _) => &c.pr_hunks,
-            (None, Some(s)) if self.narrowed() => &s.pr_hunks,
-            _ => &self.hunk_ids,
+        let head = |pr: &Option<(Arc<DiffRows>, bool)>| {
+            pr.as_ref()
+                .map(|(d, _)| &d.diff.head_oid)
+                .or(self.diff.as_ref().map(|d| &d.diff.head_oid))
+                .cloned()
+        };
+        let (ids, head) = match (&self.commit, &self.since) {
+            (Some(c), _) => (&c.pr_hunks, head(&c.pr)),
+            (None, Some(s)) if self.narrowed() => (&s.pr_hunks, head(&s.pr)),
+            _ => (&self.hunk_ids, head(&None)),
         };
         Some(Command::SeenHunks {
             id: self.id().clone(),
+            head: head.unwrap_or_default(),
+            shown: ids.iter().map(|h| h.hash).collect(),
             hunks: ids
                 .iter()
                 .map(|h| h.hash)
@@ -7176,10 +7185,15 @@ mod tests {
         // The header and a.rs: its header, its hunk's head and three lines.
         let first = draw(&v, 6);
         assert!(first.contains("not seen"), "{first}");
+        // All the diff's hunks and its head go along (`seen::put`).
+        let shown: Vec<u64> = v.hunk_ids.iter().map(|h| h.hash).collect();
+        assert!(shown.contains(&b), "{shown:?}");
         assert_eq!(
             v.saves(),
             Some(Command::SeenHunks {
                 id: v.id().clone(),
+                head: "a".repeat(40),
+                shown,
                 hunks: vec![a],
             })
         );

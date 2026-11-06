@@ -618,11 +618,9 @@ pub mod snooze {
 
     /// The snooze file of `account` under `state_dir`.
     pub fn file(state_dir: &Path, account: &AccountId) -> PathBuf {
-        // `:` (a port) is not valid in Windows file names.
-        let host = account.host.domain().replace(':', "_");
         state_dir
             .join("snoozes")
-            .join(format!("{host}-{}.json", account.user_db_id))
+            .join(format!("{}.json", paths::account_name(account)))
     }
 
     /// The snoozes. A missing file is none; a file that cannot be read
@@ -655,6 +653,31 @@ pub mod snooze {
         }
         let text = serde_json::to_string_pretty(snoozes).expect("strings serialize");
         paths::write_private(path, &text)
+    }
+
+    /// Change the stored snoozes: read, `change`, save, under the file's
+    /// lock (`paths::locked`). Each change sets or drops single PRs, so
+    /// a snooze another ngt took in between is kept. A file that cannot
+    /// be read is not written over: it may hold every other snooze
+    /// (`paths::read_to_change`). Blocks on disk I/O: call it from a
+    /// worker.
+    pub fn update(path: &Path, change: impl FnOnce(&mut Snoozes)) -> Result<()> {
+        paths::locked(path, || {
+            let mut snoozes = paths::read_to_change(path, "snoozes")?;
+            change(&mut snoozes);
+            save(path, &snoozes)
+        })
+    }
+
+    /// Drop the snoozes of PRs that woke, each only while it holds the
+    /// fingerprint it woke from: another ngt may have snoozed the PR
+    /// again since, at its new state.
+    pub fn wake(snoozes: &mut Snoozes, woken: &Snoozes) {
+        for (id, at) in woken {
+            if snoozes.get(id) == Some(at) {
+                snoozes.remove(id);
+            }
+        }
     }
 
     /// Whether a snooze still holds a PR: it was snoozed at its present
@@ -1313,6 +1336,69 @@ mod tests {
         let (shown, woken) = split(queue(vec![finished], true), &snoozes);
         assert_eq!(shown.queue.rows.len(), 1);
         assert_eq!(woken, [waiting.id.to_string()]);
+    }
+
+    /// Two windows on one account snooze PRs at once: every snooze
+    /// stays. A wake drops a snooze only at the fingerprint it woke
+    /// from: one taken again since, at the PR's new state, stays.
+    #[test]
+    fn windows_at_once_keep_each_others_snoozes() {
+        let dir = std::env::temp_dir().join(format!("ngt-snooze-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("snoozes").join("github.com-1.json");
+        crate::paths::tests::writers_at_once(4, 10, |w, r| {
+            snooze::update(&path, |s| {
+                s.insert(format!("pr{w}-{r}"), "old".into());
+            })
+            .unwrap();
+        });
+        assert_eq!(snooze::load(&path).len(), 40);
+        // One window saw pr0-0 and pr0-1 wake; another snoozed pr0-1
+        // again in between.
+        let woken: snooze::Snoozes = [("pr0-0", "old"), ("pr0-1", "old")]
+            .map(|(k, v)| (k.to_owned(), v.to_owned()))
+            .into();
+        snooze::update(&path, |s| {
+            s.insert("pr0-1".into(), "new".into());
+        })
+        .unwrap();
+        snooze::update(&path, |s| snooze::wake(s, &woken)).unwrap();
+        let s = snooze::load(&path);
+        assert_eq!(
+            (s.len(), s.get("pr0-1").map(String::as_str)),
+            (39, Some("new"))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A snooze never writes over a file it could not read: one that
+    /// cannot be read stops it, and one that does not parse is kept
+    /// aside. Before, `load` read both as no snoozes, and the save wiped
+    /// every other snooze.
+    #[test]
+    fn a_snooze_keeps_a_file_it_could_not_read() {
+        let dir = std::env::temp_dir().join(format!("ngt-snooze-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("snoozes").join("github.com-1.json");
+        let snooze = |s: &mut snooze::Snoozes| {
+            s.insert("pr".into(), "f".into());
+        };
+        // Not a file it can read (as EIO or too many open files would).
+        std::fs::create_dir_all(&path).unwrap();
+        assert!(snooze::update(&path, snooze).is_err());
+        assert!(path.is_dir(), "left as it was");
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, r#"{"other": "#).unwrap();
+        snooze::update(&path, snooze).unwrap();
+        assert_eq!(snooze::load(&path).len(), 1);
+        let aside: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.to_string_lossy().contains(".json.bad-"))
+            .collect();
+        assert_eq!(aside.len(), 1, "{aside:?}");
+        assert_eq!(std::fs::read_to_string(&aside[0]).unwrap(), r#"{"other": "#);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The store is one private file per account; a broken file reads as

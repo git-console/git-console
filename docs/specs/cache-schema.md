@@ -9,9 +9,9 @@ Decisions: ADRs 0004, 0006, 0007, 0010. Research: `docs/research/engineering/10-
   `user_db_id` is the numeric ID from `GET /user`. Logins can change; the ID cannot.
 - Isolation comes from the file layout. No query needs an account filter, so a
   work account's private rows can never appear under a personal account.
-- Local-only state (read markers, snooze, archive) goes into a separate
-  `<state-dir>/ngt/<host>/<user_db_id>/state.db` from P1. Every write stays
-  inside one file.
+- Local-only state (seen hunks, snoozes, view choices) lives in small
+  files in the state directory, one per account and kind, never in the
+  cache ("State files" below). No `state.db` came.
 - Directories: XDG on Linux and macOS, `%LOCALAPPDATA%` on Windows.
 
 | | Linux and macOS | Windows |
@@ -26,6 +26,61 @@ Decisions: ADRs 0004, 0006, 0007, 0010. Research: `docs/research/engineering/10-
   it, so the WAL and SHM files inherit the mode. The mode is checked on every open.
 - No encryption at rest. Anyone who can read the file runs as the user and can
   already run `gh auth token`. Disk encryption covers a lost laptop.
+
+## State files
+
+Local state that the host cannot give back lives in small files in the
+state directory, one per account.
+`crates/core/src/paths.rs` holds the rules for each of them.
+
+- Name: `<kind>/<host>-<user_db_id>` (`.json` for seen, prefs and
+  snoozes), from `paths::account_name`. The cache directory uses
+  `paths::host_name`. Each ASCII letter, digit, `.`, `-` and `_` of the
+  host stays; every other character becomes `_`, and so does a leading
+  `.`. A port's `:` is `_` (`ghe.corp_8443-7.json`): on NTFS, `a:b`
+  names a stream, not a file. Every file has used this name since it
+  came, so no file needs a move. `Host::parse` refuses `/`, `\` and a
+  leading `.`, and the name rule is a second wall: a host never puts a
+  separator or a parent directory into a path.
+- Write: `paths::write_private`. The text goes to a new file beside the
+  target, `<file>.<pid>.<random>.tmp`, created only if no file has the
+  name, 0600 on Unix. ngt flushes it to the disk (`sync_all`), renames
+  it over the target, and flushes the directory on Unix. A reader sees
+  the old file or the new one, never half of one. A failed write removes
+  its temporary file. A directory flush that fails after the rename is
+  logged, and the write counts as done: the text is saved.
+- Lock: every read, change and write of one file holds an advisory lock
+  on `<file>.lock` (0600), never on the data file, so a reader never
+  waits (`paths::locked`, std `File::try_lock`). Two ngt windows on one
+  account take turns. A writer tries again for 2 s (`paths::LOCK_WAIT`),
+  then fails with "another ngt window holds <file>: try again"; the
+  session logs it, and a snooze or theme says it in the view. A file
+  system with no locks (FUSE, NFS without lockd) writes without one,
+  logged once per run.
+- Read: a change reads the file again under the lock
+  (`paths::read_to_change`). A file that cannot be read (`EIO`, too many
+  open files) stops the change, and nothing is written over it. A file
+  that does not parse is kept beside it as `<file>.bad-<ms>`, and the
+  change starts from empty, as every view already read it: no byte is
+  lost, and the feature goes on working. The writes run on the blocking
+  pool, never on the render path. In one process, the session still
+  awaits each write before the next, and keeps its theme-write lock: a
+  held lock can stop the session's other work for 2 s at most.
+- Merge: each change reads the file again under the lock and changes
+  only its own keys, so another window's change in between stays:
+
+| File | Rule |
+|---|---|
+| `seen/` | Per PR, per hunk: a save sends the diff's head, all its hunks and the ones seen, and the file keeps (stored ∩ the diff's hunks) ∪ seen. Two windows on one PR keep both's marks. A hunk a push replaced goes, but only in a save at the head the user opened last (`looked`): a window still on an older head keeps the newer head's marks. The diff has no unmark. Other PRs' entries stay. |
+| `snoozes/` | Per PR: a snooze or a wake sets or drops only its PR. A wake that `:next` found drops a snooze only while it holds the fingerprint it woke from; one taken again since stays. |
+| `prefs/` | Per choice: a change sets one choice (one section's order, one switch). Choices another window set stay. |
+| `history/` | Per line: an added line goes to the end of the file as it is now. |
+| `looked/` | One value: a look with a lower cursor of the same cache does not replace a later one. A look in another cache (a rebuild) replaces it. |
+| `config.toml` | Per key: `:theme` writes only the `[ui]` keys it changed (ADR 0031), under `<file>.lock` beside the file a symlink resolves to, so a link and its target share one lock. A read-only file or folder is refused before the lock. |
+
+  `last_account`, `update-check.json` and `last-run.json` hold one value
+  each and are written whole, the last write wins; they get the same
+  safe write.
 
 ## Accounts
 

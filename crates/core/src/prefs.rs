@@ -86,11 +86,9 @@ impl Prefs {
 
 /// The file of `account` under `state_dir` (`Dirs::state`).
 pub fn file(state_dir: &Path, account: &AccountId) -> PathBuf {
-    // `:` (a port) is not valid in Windows file names.
-    let host = account.host.domain().replace(':', "_");
     state_dir
         .join("prefs")
-        .join(format!("{host}-{}.json", account.user_db_id))
+        .join(format!("{}.json", paths::account_name(account)))
 }
 
 /// The saved choices. A missing file gives the defaults; a file that
@@ -120,11 +118,69 @@ pub fn save(path: &Path, prefs: &Prefs) -> Result<()> {
     paths::write_private(path, &format!("{text}\n"))
 }
 
+/// Change the saved choices: read, `change`, save, under the file's
+/// lock (`paths::locked`). Each change sets one choice, so a choice
+/// another ngt saved in between is kept; for one choice, the last change
+/// wins. A file that cannot be read is not written over: it may hold
+/// every other choice (`paths::read_to_change`). Blocks on disk I/O:
+/// call it from a worker, and await one change before the next.
+pub fn update(path: &Path, change: impl FnOnce(&mut Prefs)) -> Result<()> {
+    paths::locked(path, || {
+        let mut prefs = paths::read_to_change(path, "view choices")?;
+        change(&mut prefs);
+        save(path, &prefs)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::sort::By;
     use ngt_proto::Host;
+
+    /// Two windows on one account sort sections at once: every order
+    /// stays.
+    #[test]
+    fn windows_at_once_keep_each_others_choices() {
+        let d = std::env::temp_dir().join(format!("ngt-prefs-race-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let path = d.join("prefs").join("github.com-1.json");
+        let order = Order {
+            by: By::Created,
+            reverse: false,
+        };
+        crate::paths::tests::writers_at_once(4, 10, |w, r| {
+            update(&path, |p| p.set_sort(&format!("section {w}-{r}"), order)).unwrap();
+        });
+        assert_eq!(load(&path).sorts.len(), 40);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A choice never writes over a file it could not read: the other
+    /// choices in it stay, aside or in place.
+    #[test]
+    fn a_choice_keeps_a_file_it_could_not_read() {
+        let d = std::env::temp_dir().join(format!("ngt-prefs-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let path = d.join("prefs").join("github.com-1.json");
+        std::fs::create_dir_all(&path).unwrap();
+        assert!(update(&path, |p| p.hide_drafts = true).is_err());
+        assert!(path.is_dir(), "left as it was");
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, "[1]").unwrap();
+        update(&path, |p| p.hide_drafts = true).unwrap();
+        assert!(load(&path).hide_drafts);
+        let aside = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .filter(|e| {
+                let e = e.as_ref().unwrap();
+                e.file_name().to_string_lossy().contains(".json.bad-")
+                    && std::fs::read_to_string(e.path()).unwrap() == "[1]"
+            })
+            .count();
+        assert_eq!(aside, 1);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn choices_survive_a_restart_and_bad_files_give_defaults() {

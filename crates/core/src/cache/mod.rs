@@ -82,10 +82,8 @@ pub struct Cache {
 impl Cache {
     /// The file for `account` under `cache_root` (`Dirs::cache`).
     pub fn file_path(cache_root: &Path, account: &AccountId) -> PathBuf {
-        // `:` (a port) is not valid in Windows file names.
-        let host = account.host.domain().replace(':', "_");
         cache_root
-            .join(host)
+            .join(crate::paths::host_name(&account.host))
             .join(account.user_db_id.to_string())
             .join("cache.db")
     }

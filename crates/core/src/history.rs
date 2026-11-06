@@ -19,11 +19,7 @@ pub const MAX_LINES: usize = 500;
 
 /// The history file of `account` under `state_dir` (`Dirs::state`).
 pub fn file(state_dir: &Path, account: &AccountId) -> PathBuf {
-    // `:` (a port) is not valid in Windows file names.
-    let host = account.host.domain().replace(':', "_");
-    state_dir
-        .join("history")
-        .join(format!("{host}-{}", account.user_db_id))
+    state_dir.join("history").join(paths::account_name(account))
 }
 
 /// The history, newest first. A missing file is an empty history; a file
@@ -46,7 +42,9 @@ pub fn load(path: &Path) -> Vec<String> {
 }
 
 /// Add `line` as the newest entry: drop an earlier copy, keep the newest
-/// `MAX_LINES`. Blocks on disk I/O: call it from a worker.
+/// `MAX_LINES`. Under the file's lock (`paths::locked`), so a line
+/// another ngt added in between is kept. Blocks on disk I/O: call it
+/// from a worker.
 pub fn add(path: &Path, line: &str) -> Result<()> {
     // One line per entry: a newline would split it into two.
     let line: String = line
@@ -57,16 +55,15 @@ pub fn add(path: &Path, line: &str) -> Result<()> {
     if line.is_empty() {
         return Ok(());
     }
-    let mut lines = load(path);
-    lines.retain(|l| l != line);
-    lines.insert(0, line.to_owned());
-    lines.truncate(MAX_LINES);
-    if let Some(dir) = path.parent() {
-        paths::ensure_private_dir(dir)?;
-    }
-    let mut text = lines.into_iter().rev().collect::<Vec<_>>().join("\n");
-    text.push('\n');
-    paths::write_private(path, &text)
+    paths::locked(path, || {
+        let mut lines = load(path);
+        lines.retain(|l| l != line);
+        lines.insert(0, line.to_owned());
+        lines.truncate(MAX_LINES);
+        let mut text = lines.into_iter().rev().collect::<Vec<_>>().join("\n");
+        text.push('\n');
+        paths::write_private(path, &text)
+    })
 }
 
 #[cfg(test)]

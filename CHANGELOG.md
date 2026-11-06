@@ -1373,6 +1373,17 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Fixed
+- Two ngt windows on one account no longer lose each other's local
+  state. A read, change and write of a state file (seen hunks, snoozes,
+  view choices, command history, "since I last looked") or of the config
+  holds a lock on a `.lock` file beside it. Each change keeps the other
+  window's keys; two windows on one PR keep both's seen hunks. A change
+  never writes over a file it could not read: a file that does not
+  parse is kept as `<file>.bad-<time>`. Each write uses a temporary file
+  of its own and flushes it to the disk before the rename, so a crash
+  leaves the old file or the new one, never an empty one. One rule
+  names every state file: a host can never put `:`, `/` or `..` into
+  the path.
 - Landed shows each PR's size (founder report 2026-11-05). Before, the
   SIZE column said `?` for almost every row: it took the size only from
   the PR list's cache, which holds the PRs of your sections, not the

@@ -5,7 +5,14 @@
 //! override each one. The environment is passed in so tests stay pure.
 
 use std::ffi::OsString;
+use std::fs::{File, OpenOptions, TryLockError};
+use std::hash::{BuildHasher, RandomState};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use ngt_proto::{AccountId, Host};
 
 use crate::{Error, Result};
 
@@ -98,30 +105,275 @@ pub fn ensure_private_dir(dir: &Path) -> Result<()> {
         .map_err(|e| Error::io(format!("cannot create {}", dir.display()), e))
 }
 
-/// Replace `target` with `text`: written to `<target>.tmp` (0600 on Unix)
-/// and renamed, so a crash never leaves half a file.
-pub fn write_private(target: &Path, text: &str) -> Result<()> {
-    let mut tmp = target.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
-    let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
+/// The name of `account`'s file in a state directory, without an
+/// extension: `<host>-<user_db_id>`, such as `ghe.corp_8443-7`. Every
+/// state file uses it, so a name means the same account everywhere.
+/// The host goes through [`host_name`]: a port's `:` becomes `_`, as it
+/// has since each file came (on NTFS, `a:b` names a stream, not a file).
+pub fn account_name(account: &AccountId) -> String {
+    format!("{}-{}", host_name(&account.host), account.user_db_id)
+}
+
+/// `host` as one safe path component (also the cache's directory): an
+/// ASCII letter, digit, `.`, `-` or `_` stays; every other character
+/// (`:`, `/`, `\`, a Windows reserved character) becomes `_`, and a
+/// leading `.` does too. A Windows reserved device name (`con`, `nul`,
+/// also as `con.corp`) is not mapped yet. So a host can never name a parent directory, a hidden file
+/// or a path with more than one part. `Host::parse` already refuses all
+/// of these but `:`; this is the second wall.
+pub fn host_name(host: &Host) -> String {
+    safe_component(host.domain())
+}
+
+fn safe_component(text: &str) -> String {
+    let mut out: String = text
+        .chars()
+        .map(|c| match c {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | '.' | '-' | '_' => c,
+            _ => '_',
+        })
+        .collect();
+    if out.is_empty() {
+        out.push('_');
+    } else if out.starts_with('.') {
+        out.replace_range(..1, "_");
+    }
+    out
+}
+
+/// How long a writer waits for another ngt to free a state file's lock.
+/// A holder only reads and writes one small file, so a longer wait means
+/// something is wrong: the writer then fails with a clear error and the
+/// session goes on.
+pub const LOCK_WAIT: Duration = Duration::from_secs(2);
+
+/// Run `edit` while this process holds the write lock of `target`: an
+/// advisory lock on the file `<target>.lock` (0600), never on `target`
+/// itself, so a reader never waits. Two ngt processes that read, change
+/// and write one file take turns, and neither loses the other's change.
+/// The lock is tried again every few milliseconds for [`LOCK_WAIT`].
+/// The system frees it when the process ends, also after a crash.
+/// A file system with no locks (FUSE, NFS without lockd) runs `edit`
+/// without one, logged once: two windows there can lose a change, as
+/// before locks came.
+/// Blocks on disk I/O and on the other process: call it from a worker.
+pub fn locked<T>(target: &Path, edit: impl FnOnce() -> Result<T>) -> Result<T> {
+    // The unit tests run dozens of writers at once beside the whole
+    // suite, where one flush to the disk can take 100 ms or more. They
+    // test that no change is lost, not the disk's speed.
+    let wait = if cfg!(test) {
+        LOCK_WAIT * 15
+    } else {
+        LOCK_WAIT
+    };
+    locked_within(target, wait, edit)
+}
+
+fn locked_within<T>(target: &Path, wait: Duration, edit: impl FnOnce() -> Result<T>) -> Result<T> {
+    let mut lock = target.as_os_str().to_owned();
+    lock.push(".lock");
+    let lock = PathBuf::from(lock);
+    if let Some(dir) = lock.parent().filter(|d| !d.as_os_str().is_empty()) {
+        ensure_private_dir(dir)?;
+    }
+    let mut opts = OpenOptions::new();
+    opts.read(true).write(true).create(true).truncate(false);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
-    let write = |f: &mut std::fs::File| std::io::Write::write_all(f, text.as_bytes());
-    opts.open(&tmp)
-        .and_then(|mut f| write(&mut f))
-        .and_then(|()| std::fs::rename(&tmp, target))
-        .map_err(|e| Error::io(format!("cannot write {}", target.display()), e))
+    let file = opts
+        .open(&lock)
+        .map_err(|e| Error::io(format!("cannot lock {}", target.display()), e))?;
+    let start = Instant::now();
+    loop {
+        match file.try_lock() {
+            Ok(()) => break,
+            Err(TryLockError::WouldBlock) if start.elapsed() < wait => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(TryLockError::WouldBlock) => {
+                return Err(Error::io(
+                    format!("another ngt window holds {}", target.display()),
+                    io::Error::new(io::ErrorKind::TimedOut, "try again"),
+                ));
+            }
+            Err(TryLockError::Error(e)) => {
+                go_unlocked(e)
+                    .map_err(|e| Error::io(format!("cannot lock {}", target.display()), e))?;
+                break;
+            }
+        }
+    }
+    // Closing the file frees the lock, also when `edit` panics.
+    edit()
+}
+
+/// A lock that failed with `e`: `Ok` when the file system has no locks
+/// (`Unsupported`: `ENOSYS`, `ENOTSUP`; or `ENOLCK`: NFS without lockd),
+/// so the edit runs without one (logged once per run); else the error.
+fn go_unlocked(e: io::Error) -> io::Result<()> {
+    static TOLD: AtomicBool = AtomicBool::new(false);
+    // `ENOLCK`, which std has no kind for.
+    let no_locks = if cfg!(any(target_os = "linux", target_os = "android")) {
+        Some(37)
+    } else if cfg!(any(target_vendor = "apple", target_os = "freebsd")) {
+        Some(77)
+    } else {
+        None
+    };
+    if e.kind() != io::ErrorKind::Unsupported
+        && (no_locks.is_none() || e.raw_os_error() != no_locks)
+    {
+        return Err(e);
+    }
+    if !TOLD.swap(true, Ordering::Relaxed) {
+        tracing::warn!(
+            "this file system has no file locks ({e}): two ngt windows can lose each \
+             other's changes to a state file"
+        );
+    }
+    Ok(())
+}
+
+/// A state file's contents, read again under its lock ([`locked`]) to
+/// change them. No file gives `T::default()`. A file that does not parse
+/// is kept beside it as `<file>.bad-<ms>` (logged), and the change
+/// starts from `T::default()`: each view already read it as that, and no
+/// byte is lost. A file that cannot be read (`EIO`, too many open
+/// files) is an error, and nothing may be written over it: it may hold
+/// every other entry. `what` names the file in the log.
+pub fn read_to_change<T: serde::de::DeserializeOwned + Default>(
+    path: &Path,
+    what: &str,
+) -> Result<T> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(T::default()),
+        Err(e) => return Err(Error::io(format!("cannot read {}", path.display()), e)),
+    };
+    let e = match serde_json::from_str(&text) {
+        Ok(stored) => return Ok(stored),
+        Err(e) => e,
+    };
+    let mut aside = path.as_os_str().to_owned();
+    aside.push(format!(".bad-{}", crate::time::now_ms()));
+    let aside = PathBuf::from(aside);
+    std::fs::rename(path, &aside)
+        .map_err(|e| Error::io(format!("cannot move {} aside", path.display()), e))?;
+    tracing::warn!(
+        "cannot read the {what} {} ({e}): kept as {}",
+        path.display(),
+        aside.display()
+    );
+    Ok(T::default())
+}
+
+/// Replace `target` with `text`, so a reader or a crash never sees half a
+/// file. The text goes to a new temporary file beside it (0600 on Unix,
+/// a name of its own per process and write, so two writers never share
+/// one), is flushed to the disk, and is renamed over `target`; then the
+/// directory is flushed, so the rename survives a crash too. A failed
+/// write removes its temporary file. Two writers that read the file
+/// first must also hold [`locked`].
+pub fn write_private(target: &Path, text: &str) -> Result<()> {
+    let fail = |e| Error::io(format!("cannot write {}", target.display()), e);
+    let (tmp, mut file) = new_temp(target).map_err(fail)?;
+    let written = file
+        .write_all(text.as_bytes())
+        .and_then(|()| file.sync_all())
+        // Windows cannot rename a file that is still open.
+        .and_then(|()| {
+            drop(file);
+            std::fs::rename(&tmp, target)
+        });
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(fail(e));
+    }
+    // The text is saved: a rename that may not survive a crash is no
+    // reason to report it lost.
+    if let Err(e) = sync_dir(target) {
+        tracing::warn!("cannot flush the folder of {}: {e}", target.display());
+    }
+    Ok(())
+}
+
+/// A new file `<target>.<pid>.<random>.tmp`, created only if no file has
+/// that name.
+fn new_temp(target: &Path) -> io::Result<(PathBuf, File)> {
+    static WRITES: AtomicU64 = AtomicU64::new(0);
+    let mut opts = OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut taken = None;
+    for _ in 0..4 {
+        // `RandomState` keys are random per process; the count makes
+        // each write's key its own.
+        let random = RandomState::new().hash_one(WRITES.fetch_add(1, Ordering::Relaxed));
+        let mut name = target.as_os_str().to_owned();
+        name.push(format!(".{}.{random:016x}.tmp", std::process::id()));
+        let tmp = PathBuf::from(name);
+        match opts.open(&tmp) {
+            Ok(file) => return Ok((tmp, file)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => taken = Some(e),
+            Err(e) => return Err(e),
+        }
+    }
+    Err(taken.unwrap_or_else(|| io::ErrorKind::AlreadyExists.into()))
+}
+
+/// Flush the directory of `target`, so a rename in it is on the disk.
+/// A file system that cannot flush a directory is not an error.
+#[cfg(unix)]
+fn sync_dir(target: &Path) -> io::Result<()> {
+    let dir = match target.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    };
+    match File::open(dir).and_then(|d| d.sync_all()) {
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::InvalidInput | io::ErrorKind::Unsupported
+            ) =>
+        {
+            Ok(())
+        }
+        other => other,
+    }
+}
+
+/// Windows has no handle to flush a directory with; NTFS logs the rename.
+#[cfg(not(unix))]
+fn sync_dir(_target: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    /// Run `change(writer, round)` from `writers` threads at once, as
+    /// that many ngt windows would: the two-writer tests of each file.
+    pub(crate) fn writers_at_once(
+        writers: usize,
+        rounds: usize,
+        change: impl Fn(usize, usize) + Sync,
+    ) {
+        let change = &change;
+        std::thread::scope(|s| {
+            for w in 0..writers {
+                s.spawn(move || (0..rounds).for_each(|r| change(w, r)));
+            }
+        });
+    }
 
     fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
         let map: HashMap<String, OsString> = pairs
@@ -222,6 +474,232 @@ mod tests {
                 d.state,
                 PathBuf::from(r"C:\Users\u\AppData\Local\ngt\state")
             );
+        }
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("ngt-paths-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Writers at once each use a temporary file of their own: every
+    /// write succeeds, the file is one writer's whole text, and no
+    /// temporary file stays. With one shared `<file>.tmp`, a rename
+    /// found its file gone or published another writer's half.
+    #[test]
+    fn writers_at_once_never_share_a_temp_file() {
+        let d = temp("writers");
+        let target = d.join("state.json");
+        let texts: Vec<String> = (0..12u8)
+            .map(|i| char::from(b'a' + i).to_string().repeat(256 * 1024))
+            .collect();
+        std::thread::scope(|s| {
+            for text in &texts {
+                let target = &target;
+                s.spawn(move || {
+                    for _ in 0..5 {
+                        write_private(target, text).unwrap();
+                    }
+                });
+            }
+        });
+        let stored = std::fs::read_to_string(&target).unwrap();
+        assert!(texts.contains(&stored), "a whole text, never a mix");
+        assert_eq!(names(&d), ["state.json"], "no temporary file stays");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&target).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A write that fails removes its temporary file.
+    #[test]
+    fn a_failed_write_leaves_no_temp_file() {
+        let d = temp("failed");
+        // A file cannot be renamed over a directory.
+        std::fs::create_dir(d.join("state.json")).unwrap();
+        assert!(write_private(&d.join("state.json"), "x").is_err());
+        assert_eq!(names(&d), ["state.json"]);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A lock another ngt holds makes a writer wait; one it keeps too
+    /// long is a clear error, and the data file was never locked.
+    #[test]
+    fn a_held_lock_waits_then_fails_clearly() {
+        let d = temp("lock");
+        let target = d.join("state.json");
+        write_private(&target, "before").unwrap();
+        locked(&target, || Ok(())).unwrap();
+        let other = File::options()
+            .write(true)
+            .open(d.join("state.json.lock"))
+            .unwrap();
+        other.lock().unwrap();
+        let err = locked_within(&target, Duration::from_millis(50), || -> Result<()> {
+            panic!("ran without the lock")
+        })
+        .unwrap_err();
+        assert!(
+            err.to_string()
+                .starts_with(&format!("another ngt window holds {}", target.display())),
+            "{err}"
+        );
+        assert!(
+            err.remediation()
+                .is_some_and(|r| r.starts_with("Another ngt window is saving")),
+            "{:?}",
+            err.remediation()
+        );
+        // Readers never wait: the data file itself is not locked.
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "before");
+        let freed = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            drop(other);
+        });
+        locked(&target, || write_private(&target, "after")).unwrap();
+        freed.join().unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "after");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// A file system with no locks (FUSE, NFS without lockd) runs the
+    /// edit without one; any other lock error stops it.
+    #[test]
+    fn a_file_system_without_locks_goes_unlocked() {
+        assert!(go_unlocked(io::ErrorKind::Unsupported.into()).is_ok());
+        #[cfg(any(target_os = "linux", target_vendor = "apple"))]
+        {
+            let enolck = if cfg!(target_os = "linux") { 37 } else { 77 };
+            let e = io::Error::from_raw_os_error(enolck);
+            assert!(e.to_string().contains("lock"), "{e}: ENOLCK");
+            assert!(go_unlocked(e).is_ok());
+        }
+        for kind in [
+            io::ErrorKind::PermissionDenied,
+            io::ErrorKind::Other,
+            io::ErrorKind::InvalidInput,
+        ] {
+            assert_eq!(go_unlocked(kind.into()).unwrap_err().kind(), kind);
+        }
+    }
+
+    /// A change reads the file again under its lock. A file that does not
+    /// parse is kept aside, byte for byte, and the change starts empty; a
+    /// file that cannot be read is an error and stays as it is.
+    #[test]
+    fn a_change_never_writes_over_a_file_it_could_not_read() {
+        type Map = std::collections::BTreeMap<String, String>;
+        let d = temp("change");
+        let path = d.join("snoozes.json");
+        assert_eq!(read_to_change::<Map>(&path, "test").unwrap(), Map::new());
+        std::fs::write(&path, "{not json").unwrap();
+        assert_eq!(read_to_change::<Map>(&path, "test").unwrap(), Map::new());
+        let kept: Vec<String> = names(&d);
+        assert!(
+            matches!(&kept[..], [one] if one.starts_with("snoozes.json.bad-")),
+            "{kept:?}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(d.join(&kept[0])).unwrap(),
+            "{not json"
+        );
+        // A path that cannot be read as a file: an error, and it stays.
+        std::fs::create_dir(&path).unwrap();
+        assert!(read_to_change::<Map>(&path, "test").is_err());
+        assert!(path.is_dir());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// One name per account for every state file, safe on Windows: a
+    /// port's `:` is `_`, as each file has written it since it came, so
+    /// files saved before are still read.
+    #[test]
+    fn state_file_names_are_safe_and_keep_their_names() {
+        let account = AccountId {
+            host: Host::parse("GHE.example:8443").unwrap(),
+            user_db_id: 12,
+        };
+        assert_eq!(account_name(&account), "ghe.example_8443-12");
+        let d = Path::new("state");
+        for (file, want) in [
+            (
+                crate::seen::file(d, &account),
+                "seen/ghe.example_8443-12.json",
+            ),
+            (
+                crate::prefs::file(d, &account),
+                "prefs/ghe.example_8443-12.json",
+            ),
+            (
+                crate::next::snooze::file(d, &account),
+                "snoozes/ghe.example_8443-12.json",
+            ),
+            (
+                crate::history::file(d, &account),
+                "history/ghe.example_8443-12",
+            ),
+            (
+                crate::events::looked::file(d, &account),
+                "looked/ghe.example_8443-12",
+            ),
+            (
+                crate::cache::Cache::file_path(d, &account),
+                "ghe.example_8443/12/cache.db",
+            ),
+        ] {
+            assert_eq!(file, d.join(want), "{want}");
+        }
+    }
+
+    /// No host puts a separator, a parent directory or a Windows stream
+    /// into a state path: `Host::parse` refuses it, and the name maps
+    /// what gets past to one plain component.
+    #[test]
+    fn a_host_cannot_leave_the_state_dir() {
+        for bad in ["..", "../etc", "a/b", r"a\b", ".hidden", "a b", "c:/x"] {
+            assert!(Host::parse(bad).is_err(), "{bad}");
+        }
+        for bad in [
+            "..",
+            ".",
+            "../../etc",
+            "a/b",
+            r"a\b",
+            "c:",
+            "",
+            "a\0b",
+            "x?*|<>\"",
+        ] {
+            let name = safe_component(bad);
+            let parts: Vec<_> = Path::new(&name).components().collect();
+            assert!(
+                matches!(parts[..], [std::path::Component::Normal(_)]),
+                "{bad:?} -> {name:?}"
+            );
+            assert!(
+                !name.starts_with('.')
+                    && name
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_')),
+                "{bad:?} -> {name:?}"
+            );
+            let root = Path::new("state").join("seen");
+            assert_eq!(root.join(&name).parent(), Some(root.as_path()));
         }
     }
 

@@ -7271,15 +7271,29 @@ mod diff_view {
                 let _ = h.screen(120, 60);
             }
             h.press(KeyCode::Char('q'));
-            let saved: Vec<Vec<u64>> = commands_of(&mut h)
+            let saved: Vec<(String, Vec<u64>, Vec<u64>)> = commands_of(&mut h)
                 .into_iter()
                 .filter_map(|c| match c {
-                    Command::SeenHunks { hunks, .. } => Some(hunks),
+                    Command::SeenHunks {
+                        head, shown, hunks, ..
+                    } => Some((head, shown, hunks)),
                     _ => None,
                 })
                 .collect();
             assert!(!saved.is_empty(), "a save");
-            assert!(saved.iter().all(|h| !h.is_empty()), "{arrives}: {saved:?}");
+            assert!(
+                saved.iter().all(|(_, _, h)| !h.is_empty()),
+                "{arrives}: {saved:?}"
+            );
+            // The PR's head and hunks go along, never the commit's: a
+            // save at the commit's head would drop the PR's other marks.
+            let commit = super::xray_view::oid('a');
+            assert!(
+                saved.iter().all(|(head, shown, hunks)| !head.is_empty()
+                    && *head != commit
+                    && hunks.iter().all(|h| shown.contains(h))),
+                "{arrives}: {saved:?}"
+            );
         }
     }
 

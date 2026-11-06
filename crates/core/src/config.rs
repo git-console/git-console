@@ -4,7 +4,7 @@
 //! older binary accepts a newer config. Keys are additive-only.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
@@ -499,39 +499,75 @@ pub fn load(path: &Path) -> Result<Loaded> {
 /// byte-order mark. A symlink stays one: its target is written; a link
 /// to nothing and a read-only file are left alone. A missing file
 /// becomes `[ui]` with the keys. The result must load, or nothing is
-/// written. With no key to write, nothing is read or written.
+/// written. With no key to write, nothing is read or written. Another
+/// ngt's write waits for this one (`paths::locked`, on `<file>.lock`
+/// beside the file a symlink resolves to, so a link and its target share
+/// one lock): neither loses the other's key. The refusals come before
+/// the lock; a folder where the lock cannot be made (read-only, no
+/// access) is refused as a read-only file is.
 pub fn set_theme(path: &Path, set: ThemeSettings) -> Result<()> {
     if set.is_empty() {
         return Ok(());
     }
-    let refuse = |message: &str| Error::Config {
+    let target = theme_target(path)?;
+    crate::paths::locked(&target, || write_theme(path, &target, set)).map_err(|e| match e {
+        Error::Io { source, .. }
+            if matches!(
+                source.kind(),
+                std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem
+            ) =>
+        {
+            refuse_read_only(path)
+        }
+        e => e,
+    })
+}
+
+fn refuse(path: &Path, message: &str) -> Error {
+    Error::Config {
         path: path.to_owned(),
         message: message.to_owned(),
-    };
+    }
+}
+
+fn refuse_read_only(path: &Path) -> Error {
+    refuse(path, "the file is read-only")
+}
+
+/// The file `:theme` writes: `path`, or the file its symlink names. A
+/// link to nothing and a read-only file are refused.
+fn theme_target(path: &Path) -> Result<PathBuf> {
     let target = match std::fs::canonicalize(path) {
         Ok(target) => target,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             // Writing would replace the link with a file.
             if std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink()) {
-                return Err(refuse("it is a symlink to a file that does not exist"));
+                return Err(refuse(
+                    path,
+                    "it is a symlink to a file that does not exist",
+                ));
             }
             path.to_owned()
         }
         Err(e) => return Err(Error::io(format!("cannot read {}", path.display()), e)),
     };
     if std::fs::metadata(&target).is_ok_and(|m| m.permissions().readonly()) {
-        return Err(refuse("the file is read-only"));
+        return Err(refuse_read_only(path));
     }
-    let text = match std::fs::read_to_string(&target) {
+    Ok(target)
+}
+
+fn write_theme(path: &Path, target: &Path, set: ThemeSettings) -> Result<()> {
+    let text = match std::fs::read_to_string(target) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(Error::io(format!("cannot read {}", path.display()), e)),
     };
-    let edited = with_theme(&text, set).map_err(|message| refuse(&message))?;
+    let edited = with_theme(&text, set).map_err(|message| refuse(path, &message))?;
     if let Some(dir) = target.parent().filter(|d| !d.as_os_str().is_empty()) {
         crate::paths::ensure_private_dir(dir)?;
     }
-    crate::paths::write_private(&target, &edited)
+    crate::paths::write_private(target, &edited)
 }
 
 /// `text` with the keys of `set` under `[ui]`, checked by the config
@@ -859,6 +895,14 @@ mod tests {
             assert!(set_theme(&locked, only(ThemeName::Primer)).is_err());
             assert_eq!(std::fs::read_to_string(&locked).unwrap(), "# locked\n");
         }
+        #[cfg(unix)]
+        {
+            // A link and its target share one lock, beside the target.
+            let _ = std::fs::remove_file(dir.join("dotfiles.toml.lock"));
+            set_theme(&dir.join("link.toml"), only(ThemeName::Primer)).unwrap();
+            assert!(dir.join("dotfiles.toml.lock").exists());
+            assert!(!dir.join("link.toml.lock").exists());
+        }
         // A broken file stays as it was.
         let bad = dir.join("bad.toml");
         std::fs::write(&bad, "[ui]\nicons = \"emoji\"\n").unwrap();
@@ -867,6 +911,30 @@ mod tests {
             std::fs::read_to_string(&bad).unwrap(),
             "[ui]\nicons = \"emoji\"\n"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A config in a read-only folder: no lock can be made there, and
+    /// `:theme` says the file is read-only, as for a read-only file,
+    /// not "cannot lock".
+    #[cfg(unix)]
+    #[test]
+    fn set_theme_in_a_read_only_folder_is_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ngt-theme-ro-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let folder = dir.join("ro");
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("config.toml");
+        std::fs::write(&path, "# mine\n").unwrap();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let err = set_theme(&path, only(ThemeName::Primer)).unwrap_err();
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(
+            matches!(&err, Error::Config { message, .. } if message == "the file is read-only"),
+            "{err}"
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# mine\n");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

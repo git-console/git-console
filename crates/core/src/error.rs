@@ -351,6 +351,12 @@ impl Error {
                  Or the user runs the command with --confirm in a terminal."
                     .into(),
             ),
+            // A state file's lock that another ngt kept (`paths::locked`).
+            Self::Io { source, .. } if source.kind() == std::io::ErrorKind::TimedOut => Some(
+                "Another ngt window is saving the same file. Try again in a moment; if it \
+                 stays, close the other ngt windows."
+                    .into(),
+            ),
             Self::Io { .. } => Some(
                 "Check the path in the message: it must be a plain file or directory you can \
                  write, on a disk with room. Then run the command again."

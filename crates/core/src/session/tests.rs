@@ -12574,6 +12574,8 @@ async fn seen_hunks_are_saved_and_come_back_with_the_diff() {
     let (mut run, _state, _dir) = open_session("seen-hunks").await;
     run.send(Command::SeenHunks {
         id: pr_id(1),
+        head: "abc".into(),
+        shown: vec![3, 7, 9],
         hunks: vec![7, 3],
     })
     .await;
