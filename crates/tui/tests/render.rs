@@ -25695,6 +25695,38 @@ mod preview {
         assert!(!short.contains("p preview"), "{short}");
     }
 
+    /// Review of #431: the pane keeps its lines while hidden, and `p`
+    /// shows what came meanwhile: an answer, and ages that stepped.
+    #[test]
+    fn p_shows_what_came_while_the_pane_was_hidden() {
+        // Each key's command is taken: a lost one reads the pane again
+        // (`came_back`), and the test would prove nothing.
+        let p = |h: &mut Harness| {
+            h.press(KeyCode::Char('p'));
+            assert_eq!(commands_of(h).len(), 1, "p: one choice to save");
+        };
+        let mut h = answered(200, 50, IconSet::Unicode);
+        assert!(h.screen(200, 50).contains("comments · data from 2m ago"));
+        p(&mut h);
+        assert!(!h.screen(200, 50).contains("── DESCRIPTION"));
+        let mut pr = for_the_head();
+        pr.body = "Came while hidden.".into();
+        pr.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&pr.body));
+        h.app.update(&Update::Preview {
+            id: queue()[0].id.clone(),
+            pr: Some(Box::new(pr)),
+        });
+        p(&mut h);
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("Came while hidden."), "{screen}");
+        p(&mut h);
+        h.app.set_now(NOW + HOUR);
+        p(&mut h);
+        let screen = h.screen(200, 50);
+        // The pane's age line, not the list's.
+        assert!(screen.contains("comments · data from 1h ago"), "{screen}");
+    }
+
     /// A PR the cache does not hold, and a read that failed, say so.
     #[test]
     fn a_missing_pr_and_a_failed_read_say_so() {

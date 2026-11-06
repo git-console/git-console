@@ -212,6 +212,11 @@ actionable.
   before the clock starts (`preview_times`), and asserts after the run
   that the pane shows the answer (`line 1: `): a dropped answer makes
   every frame cheap.
+- The pane copies only the rows on screen (`Preview::draw` over
+  `Parts`), shares the description's cached rows instead of copying
+  them (`Parts::share`), and sorts the checks once per frame for the CI
+  counts and the failing names (review of #433). It keeps no lines
+  across frames: every input it shows is read again each frame.
 - The asked check cannot tell two accounts apart: after a switch the
   new list asks for the same IDs. The session drops the old cache's
   preview answer (`preview_done` compares the shown cache); test that

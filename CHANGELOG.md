@@ -890,6 +890,11 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The preview pane draws less on each frame. It copies only the rows
+  on screen, shares the description's stored rows instead of copying
+  them, and sorts a PR's checks once instead of twice. With a PR of
+  2,000 description lines and 100 checks, the list's pane alone took
+  133 µs (median) per frame and now takes 108 µs.
 - `:next` and the lists read the cache faster when PRs have long
   descriptions, as agent PRs do. `:next` reads only the stored details
   of your PRs, not each whole PR view. The lists and the overlap map do

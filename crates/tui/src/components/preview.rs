@@ -26,7 +26,7 @@
 //! branch show their PR by number, or their commit, as landed does.
 //! `Pane` holds what each of these views needs.
 
-use ngt_core::cache::{PrDetailView as Detail, PrSummary, PrView, Size};
+use ngt_core::cache::{CheckRecord, PrDetailView as Detail, PrSummary, PrView, Size};
 use ngt_core::checks::Outcome;
 use ngt_core::ci::CiNow;
 use ngt_core::landed::LandingRuns;
@@ -205,6 +205,41 @@ enum Read {
     HostFailed(String),
     /// A commit's stored runs.
     Runs(Arc<LandingRuns>),
+}
+
+/// The pane's lines as a frame builds them: lines, and rows shared with
+/// a cache (the description's), never copied (review of #433).
+#[derive(Default)]
+struct Parts {
+    done: Vec<Rows>,
+    open: Vec<Line<'static>>,
+}
+
+impl Parts {
+    fn push(&mut self, line: Line<'static>) {
+        self.open.push(line);
+    }
+
+    fn extend(&mut self, lines: impl IntoIterator<Item = Line<'static>>) {
+        self.open.extend(lines);
+    }
+
+    /// `rows` after the lines so far, without a copy.
+    fn share(&mut self, rows: Rows) {
+        self.close();
+        self.done.push(rows);
+    }
+
+    fn close(&mut self) {
+        if !self.open.is_empty() {
+            self.done.push(Rc::new(std::mem::take(&mut self.open)));
+        }
+    }
+
+    fn finish(mut self) -> Vec<Rows> {
+        self.close();
+        self.done
+    }
 }
 
 #[derive(Default)]
@@ -427,18 +462,22 @@ impl Preview {
         self.read.as_ref().filter(|(k, _)| k == key).map(|(_, r)| r)
     }
 
-    /// Draw `lines` from the pane's scroll on.
-    fn draw(&self, frame: &mut Frame, area: Rect, lines: Vec<Line<'static>>) {
+    /// Draw the rows of `parts` on screen from the pane's scroll on: a
+    /// frame copies only those.
+    fn draw(&self, frame: &mut Frame, area: Rect, parts: &[Rows]) {
         let height = usize::from(area.height);
-        let max = lines.len().saturating_sub(height);
+        let len: usize = parts.iter().map(|p| p.len()).sum();
+        let max = len.saturating_sub(height);
         let max = u16::try_from(max).unwrap_or(u16::MAX);
         self.max_scroll.set(max);
         let top = self.scroll.get().min(max);
         self.scroll.set(top);
-        let shown: Vec<Line> = lines
-            .into_iter()
+        let shown: Vec<Line> = parts
+            .iter()
+            .flat_map(|p| p.iter())
             .skip(usize::from(top))
             .take(height)
+            .cloned()
             .collect();
         frame.render_widget(Paragraph::new(shown), area);
     }
@@ -458,10 +497,11 @@ impl Preview {
         let key = Key::Id(row.id.clone());
         self.drawn(&key, ctx.now_ms);
         let cols = usize::from(area.width);
-        let mut lines = head(row, ctx, cols);
+        let mut out = Parts::default();
+        out.extend(head(row, ctx, cols));
         let read = self.stored(&key);
-        lines.extend(self.pr_part(row, read, &key, ctx, cols));
-        self.draw(frame, area, lines);
+        self.pr_part(&mut out, row, read, &key, ctx, cols);
+        self.draw(frame, area, &out.finish());
     }
 
     /// The top block's lines: its title (else the read's), its lines,
@@ -509,10 +549,11 @@ impl Preview {
         let cols = usize::from(area.width);
         let read = self.stored(&key);
         top.title.get_or_insert_with(|| row.title.clone());
-        let mut lines = self.top_lines(top, read, cols, ctx);
-        lines.push(Line::raw(""));
-        lines.extend(self.pr_part(row, read, &key, ctx, cols));
-        self.draw(frame, area, lines);
+        let mut out = Parts::default();
+        out.extend(self.top_lines(top, read, cols, ctx));
+        out.push(Line::raw(""));
+        self.pr_part(&mut out, row, read, &key, ctx, cols);
+        self.draw(frame, area, &out.finish());
     }
 
     /// Draw `top`, then what `key` names (`None`: nothing more), in
@@ -528,24 +569,25 @@ impl Preview {
         let t = ctx.theme;
         let cols = usize::from(area.width);
         let read = key.and_then(|k| self.stored(k));
-        let mut lines = self.top_lines(top, read, cols, ctx);
+        let mut out = Parts::default();
+        out.extend(self.top_lines(top, read, cols, ctx));
         if let Some(key) = key {
             self.drawn(key, ctx.now_ms);
-            lines.push(Line::raw(""));
+            out.push(Line::raw(""));
             match (key, read) {
                 (_, Some(Read::Stored(v))) => {
                     let v = v.as_ref();
-                    lines.extend(self.pr_part(&v.summary, read, key, ctx, cols));
+                    self.pr_part(&mut out, &v.summary, read, key, ctx, cols);
                 }
-                (Key::Commit { .. }, _) => lines.extend(self.commit_part(key, read, ctx, cols)),
-                (_, Some(Read::Failed(why))) => lines.extend(padded(
+                (Key::Commit { .. }, _) => out.extend(self.commit_part(key, read, ctx, cols)),
+                (_, Some(Read::Failed(why))) => out.extend(padded(
                     &Line::styled(
                         format!("{} cannot read the cache: {}", t.icons.bad, clean(why)),
                         t.alert,
                     ),
                     cols,
                 )),
-                (_, Some(Read::HostFailed(why))) => lines.extend(padded(
+                (_, Some(Read::HostFailed(why))) => out.extend(padded(
                     &Line::styled(
                         format!(
                             "{} cannot read the PR from GitHub: {}",
@@ -558,10 +600,10 @@ impl Preview {
                 )),
                 // Not read yet, or not in the cache: the host read
                 // follows after the dwell.
-                _ => lines.push(Line::styled(self.wait_label(key, "the PR", ctx), t.muted)),
+                _ => out.push(Line::styled(self.wait_label(key, "the PR", ctx), t.muted)),
             }
         }
-        self.draw(frame, area, lines);
+        self.draw(frame, area, &out.finish());
     }
 
     /// The wait label for `key`'s read: its own clock (NEX-255).
@@ -667,12 +709,13 @@ impl Preview {
     /// merge (open PRs), size, labels, how old, then the description.
     fn pr_part(
         &self,
+        out: &mut Parts,
         row: &PrSummary,
         read: Option<&Read>,
         key: &Key,
         ctx: &Ctx<'_>,
         cols: usize,
-    ) -> Vec<Line<'static>> {
+    ) {
         let t = ctx.theme;
         let now = ctx.now_ms;
         let view = match read {
@@ -680,11 +723,13 @@ impl Preview {
             _ => None,
         };
         let detail = view.and_then(|v| v.detail.as_ref());
-        let mut out = Vec::new();
         let checks_now = current(row, detail);
-        out.extend(fact("CI", self.ci(row, checks_now, ctx), cols, t));
-        if let Some(d) = checks_now {
-            out.extend(failing(d, cols, t));
+        // Sorted once for the counts and the names (review of #433).
+        let sorted = checks_now.map(|d| (d, checks::newest_sorted(d).0));
+        let sorted = sorted.as_ref().map(|(d, c)| (*d, c.as_slice()));
+        out.extend(fact("CI", self.ci(row, sorted, ctx), cols, t));
+        if let Some((_, checks)) = sorted {
+            out.extend(failing(checks, cols, t));
         }
         out.extend(fact("Review", review(row, detail, ctx), cols, t));
         if row.state == PrState::Open {
@@ -723,14 +768,18 @@ impl Preview {
             cols,
         ));
         out.push(Line::raw(""));
-        out.extend(self.description(row, read, key, ctx, cols));
-        out
+        self.description(out, row, read, key, ctx, cols);
     }
 
     /// The CI line: the row's state, as the list shows it, and when it
     /// was seen; then the counts of `checks`, a detail for that state.
     /// A list the host cut says so.
-    fn ci(&self, row: &PrSummary, detail: Option<&Detail>, ctx: &Ctx<'_>) -> Vec<Span<'static>> {
+    fn ci(
+        &self,
+        row: &PrSummary,
+        detail: Option<(&Detail, &[(Outcome, &CheckRecord)])>,
+        ctx: &Ctx<'_>,
+    ) -> Vec<Span<'static>> {
         let t = ctx.theme;
         let now = ctx.now_ms;
         let Some(d) = &row.details else {
@@ -750,8 +799,7 @@ impl Preview {
             Span::styled(glyph.0, glyph.1),
             Span::raw(format!(" {words}")),
         ];
-        if let Some(det) = detail {
-            let (checks, _) = checks::newest_sorted(det);
+        if let Some((det, checks)) = detail {
             let counts: Vec<String> = [
                 Outcome::Failed,
                 Outcome::Running,
@@ -787,14 +835,14 @@ impl Preview {
     /// not show.
     fn description(
         &self,
+        out: &mut Parts,
         row: &PrSummary,
         read: Option<&Read>,
         key: &Key,
         ctx: &Ctx<'_>,
         cols: usize,
-    ) -> Vec<Line<'static>> {
+    ) {
         let t = ctx.theme;
-        let mut out = Vec::new();
         let head = |more: &str| section_head("DESCRIPTION", more, cols, t);
         let view = match read {
             None => {
@@ -803,7 +851,7 @@ impl Preview {
                     self.wait_label(key, "the description", ctx),
                     t.muted,
                 ));
-                return out;
+                return;
             }
             Some(Read::Missing) => {
                 out.push(head(""));
@@ -811,7 +859,7 @@ impl Preview {
                     &Line::styled("Not in this account's cache. Press r to sync.", t.warn),
                     cols,
                 ));
-                return out;
+                return;
             }
             Some(Read::Failed(why) | Read::HostFailed(why)) => {
                 out.push(head(""));
@@ -822,10 +870,10 @@ impl Preview {
                     ),
                     cols,
                 ));
-                return out;
+                return;
             }
             Some(Read::Stored(v)) => v,
-            Some(Read::Runs(_)) => return out,
+            Some(Read::Runs(_)) => return,
         };
         let tasks = match view.doc.tasks {
             Some(tasks) => format!(" · {} of {} tasks done", tasks.done, tasks.total),
@@ -834,7 +882,7 @@ impl Preview {
         out.push(head(&tasks));
         if view.doc.lines.is_empty() {
             out.push(Line::styled(" No description.", t.muted));
-            return out;
+            return;
         }
         let cached = self
             .body
@@ -861,8 +909,7 @@ impl Preview {
                 .replace(Some((row.id.clone(), cols, t.stamp(), rows.clone())));
             rows
         });
-        out.extend(rows.iter().cloned());
-        out
+        out.share(rows);
     }
 }
 
@@ -1132,8 +1179,7 @@ fn current<'a>(row: &PrSummary, detail: Option<&'a Detail>) -> Option<&'a Detail
 
 /// The failing, running and unknown checks by name, at most
 /// `CHECKS_SHOWN`, the rest counted.
-fn failing(d: &Detail, cols: usize, t: &crate::theme::Theme) -> Vec<Line<'static>> {
-    let (checks, _) = checks::newest_sorted(d);
+fn failing(checks: &[(Outcome, &CheckRecord)], cols: usize, t: &Theme) -> Vec<Line<'static>> {
     let worth: Vec<_> = checks
         .iter()
         .filter(|(o, _)| matches!(o, Outcome::Failed | Outcome::Running | Outcome::Unknown))
@@ -1262,4 +1308,245 @@ fn size(row: &PrSummary, detail: Option<&Detail>, ctx: &Ctx<'_>) -> Vec<Span<'st
         ));
     }
     spans
+}
+
+#[cfg(test)]
+mod tests {
+    //! The pane builds its lines in parts, shares the description's
+    //! cached rows and copies only the rows on screen (review of #433).
+    //! Each test changes one thing the pane shows and checks that it then
+    //! draws what a new pane draws: nothing stale.
+    use super::*;
+    use crate::components::Links;
+    use ngt_core::cache::PrDetailsView;
+    use ngt_core::config::IconSet;
+    use ngt_proto::{CiState, ReviewDecision};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    const NOW: i64 = 1_790_000_000_000;
+    const MIN: i64 = 60_000;
+
+    fn summary(number: u64) -> PrSummary {
+        let host = ngt_proto::Host::github_com();
+        PrSummary {
+            id: PrId {
+                host: host.clone(),
+                repo_db_id: 1,
+                number,
+            },
+            pr_ref: ngt_proto::PrRef {
+                host,
+                full_name: "o/r".into(),
+                number,
+            },
+            title: format!("Title of {number}"),
+            author_login: Some("ann".into()),
+            author_kind: ngt_proto::AuthorKind::User,
+            state: PrState::Open,
+            is_draft: false,
+            labels: vec![],
+            comments_count: 2,
+            // Every age 30 min and 10 s old: a second more changes none.
+            created_at_ms: NOW - 30 * MIN - 10_000,
+            updated_at_ms: NOW - 30 * MIN - 10_000,
+            fetched_at_ms: NOW - 30 * MIN - 10_000,
+            details: Some(details()),
+            seen_ms: None,
+        }
+    }
+
+    fn details() -> PrDetailsView {
+        PrDetailsView {
+            stack: None,
+            read_by_viewer: None,
+            base_ref: None,
+            head_ref: None,
+            my_review: None,
+            review_decision: Some(ReviewDecision::ReviewRequired),
+            ci_state: Some(CiState::Success),
+            head_sha: Some("a".repeat(40)),
+            fetched_at_ms: NOW - 30 * MIN - 10_000,
+            ci_known: true,
+            ci_at_ms: NOW - 30 * MIN - 10_000,
+            waiting: None,
+            checking_waiting: false,
+            asked_at_ms: None,
+            since: None,
+            links: None,
+            head_at_ms: Some(NOW - 30 * MIN - 10_000),
+            retention: Default::default(),
+            review_known: true,
+            opinions: None,
+            size: Some(Size {
+                additions: 8,
+                deletions: 5,
+                changed_files: 2,
+            }),
+            mergeable: None,
+            areas: None,
+        }
+    }
+
+    fn view(row: &PrSummary, body: &str) -> Box<PrView> {
+        Box::new(PrView {
+            summary: row.clone(),
+            body: body.into(),
+            doc: Arc::new(ngt_core::markdown::Doc::parse(body)),
+            code: Default::default(),
+            node_id: "PR_1".into(),
+            detail: None,
+            since_review: None,
+            landing: None,
+            files: None,
+            overlap: None,
+        })
+    }
+
+    /// A long description: more rows than the pane.
+    fn long_body() -> String {
+        (0..40)
+            .map(|i| format!("line {i} of the description"))
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+
+    /// A pane that asked for `row` and got `body` as its answer.
+    fn answered(row: &PrSummary, body: &str) -> Preview {
+        let mut p = Preview::default();
+        p.wants(Some(Key::Id(row.id.clone())), row.fetched_at_ms);
+        p.update(&Update::Preview {
+            id: row.id.clone(),
+            pr: Some(view(row, body)),
+        });
+        p
+    }
+
+    fn theme() -> Theme {
+        Theme::new(IconSet::Unicode, false)
+    }
+
+    /// What the pane draws in `size`.
+    fn screen(size: (u16, u16), t: &Theme, now_ms: i64, draw: impl Fn(&mut Frame, &Ctx)) -> String {
+        let mut term = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
+        let links = Links::default();
+        let selection = Cell::new(None);
+        let ctx = Ctx {
+            theme: t,
+            now_ms,
+            account: None,
+            narrow: false,
+            links: &links,
+            selection: &selection,
+        };
+        term.draw(|f| draw(f, &ctx)).unwrap();
+        term.backend().to_string()
+    }
+
+    /// The list's pane of `row`, at 60x30.
+    fn list(p: &Preview, row: &PrSummary, t: &Theme, now_ms: i64) -> String {
+        screen((60, 30), t, now_ms, |f, ctx| {
+            p.render(f, f.area(), row, ctx)
+        })
+    }
+
+    /// A scroll moves the window over the same lines, across the shared
+    /// description rows.
+    #[test]
+    fn a_scroll_moves_the_window() {
+        let t = theme();
+        let row = summary(1);
+        let p = answered(&row, &long_body());
+        let first = list(&p, &row, &t, NOW);
+        assert_eq!(list(&p, &row, &t, NOW), first, "a frame draws the same");
+        p.scroll(true);
+        let scrolled = list(&p, &row, &t, NOW);
+        let rows: Vec<&str> = first.lines().collect();
+        assert_eq!(scrolled.lines().next(), rows.get(1).copied(), "{scrolled}");
+        p.scroll(false);
+        assert_eq!(list(&p, &row, &t, NOW), first);
+    }
+
+    /// After an answer, another row, a resize and a theme change, the
+    /// pane draws what a new pane draws: the description's rows are
+    /// shared, never kept for another answer, width or theme.
+    #[test]
+    fn an_answer_a_row_a_size_and_a_theme_show_at_once() {
+        let t = theme();
+        let row = summary(1);
+        let mut p = answered(&row, "First answer.");
+        assert!(list(&p, &row, &t, NOW).contains("First answer."));
+        p.update(&Update::Preview {
+            id: row.id.clone(),
+            pr: Some(view(&row, "Second answer.")),
+        });
+        let after = list(&p, &row, &t, NOW);
+        assert!(after.contains("Second answer."), "{after}");
+        assert_eq!(
+            after,
+            list(&answered(&row, "Second answer."), &row, &t, NOW)
+        );
+
+        // Another row, not read yet.
+        let other = summary(2);
+        let drawn = list(&p, &other, &t, NOW);
+        assert!(drawn.contains("Title of 2"), "{drawn}");
+        assert_eq!(drawn, list(&Preview::default(), &other, &t, NOW));
+
+        // A resize.
+        let narrow = |p: &Preview| screen((44, 30), &t, NOW, |f, c| p.render(f, f.area(), &row, c));
+        let fresh = answered(&row, &long_body());
+        let p = answered(&row, &long_body());
+        list(&p, &row, &t, NOW);
+        assert_eq!(narrow(&p), narrow(&fresh));
+
+        // A theme: the ascii set draws other glyphs.
+        let ascii = Theme::new(IconSet::Ascii, false);
+        let drawn = list(&p, &row, &ascii, NOW);
+        assert_eq!(drawn, list(&fresh, &row, &ascii, NOW));
+        assert_ne!(drawn, list(&fresh, &row, &t, NOW), "the sets differ");
+    }
+
+    /// A section refresh that changes the row's CI, review or size, at
+    /// the same fetch time: the facts come from the row, the shared
+    /// description stays.
+    #[test]
+    fn a_section_refresh_shows_at_once() {
+        let t = theme();
+        let row = summary(1);
+        let p = answered(&row, "Text.");
+        list(&p, &row, &t, NOW);
+        let changes: [fn(&mut PrDetailsView); 3] = [
+            |d| d.ci_state = Some(CiState::Failure),
+            |d| d.review_decision = Some(ReviewDecision::Approved),
+            |d| {
+                d.size = Some(Size {
+                    additions: 80,
+                    deletions: 1,
+                    changed_files: 9,
+                });
+            },
+        ];
+        for change in changes {
+            let mut new = row.clone();
+            change(new.details.as_mut().unwrap());
+            let drawn = list(&p, &new, &t, NOW);
+            assert_eq!(drawn, list(&answered(&row, "Text."), &new, &t, NOW));
+            assert_ne!(drawn, list(&answered(&row, "Text."), &row, &t, NOW));
+        }
+    }
+
+    /// Another account's rows: an answer for the same PR ID in the old
+    /// cache does not stay (`clear`).
+    #[test]
+    fn a_clear_shows_no_old_answer() {
+        let t = theme();
+        let row = summary(1);
+        let mut p = answered(&row, "Old account.");
+        assert!(list(&p, &row, &t, NOW).contains("Old account."));
+        p.clear();
+        let drawn = list(&p, &row, &t, NOW);
+        assert!(!drawn.contains("Old account."), "{drawn}");
+        assert_eq!(drawn, list(&Preview::default(), &row, &t, NOW));
+    }
 }
