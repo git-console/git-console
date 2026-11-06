@@ -627,6 +627,11 @@ impl Component for CiView {
         Some(Command::Open(self.pr.id.clone()))
     }
 
+    /// As the PR view: its PR's updates reach it while hidden.
+    fn on_back(&self) -> Option<Command> {
+        None
+    }
+
     fn chosen_pr(&self) -> Option<&ngt_core::cache::PrSummary> {
         Some(&self.pr)
     }

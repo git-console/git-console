@@ -6114,6 +6114,12 @@ impl Component for DiffView {
             .or_else(|| Some(Command::OpenDiff(self.id().clone())))
     }
 
+    /// A diff read again goes to its file's start; its PR's updates
+    /// reach it while hidden.
+    fn on_back(&self) -> Option<Command> {
+        None
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         if self.pane.is_some() { PANE_KEYS } else { KEYS }
     }

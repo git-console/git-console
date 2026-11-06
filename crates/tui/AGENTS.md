@@ -375,6 +375,25 @@ actionable.
   twice. `:next`'s syncs reach other views through `on_next_changed`;
   never route `Update::Next` to `on_section_changed` (`:next` would ask
   again and again).
+- Back (`App::came_back_to`) keeps the PR of the highest view for which
+  `shows_a_pr` is true fresh (`App::kept_pr`). It sends `Close` when
+  no such view stays and either the stack is back at the list or a
+  view that showed a PR just left. It sends the kept PR's read when a
+  view of another PR left, and nothing when only views of the kept PR
+  left: `Open` of the same PR and `OpenDiff` keep the session's x-ray.
+  The kept PR's read is `Open`, or the x-ray's read when an x-ray of
+  that PR is on the stack: another PR's `Open` dropped its head
+  follow-up. So the x-ray reads on Back only after another PR was above
+  it. `resend` sends the same read (`kept_pr`) before the top view's
+  `reopen`. `shows_a_pr` is the one list of views that show a PR. Do
+  not add a second list. When neither `on_section_changed` nor
+  `on_events_changed` asks, Back sends `Component::on_back` (by default
+  `reopen`). Return `None` from `on_back` when the view gets its updates
+  while hidden (the PR view, the checks, the diff, the x-ray, the
+  compare, the list), or when `reopen` asks the host (the job log, the
+  doctor). The compare never reads on Back: its `reopen` starts the
+  count again and drops the budget note. Back never sends a
+  `refresh: true` read.
 - An answer names its request (NEX-149): `Searched` its query number
   (one counter per App, `App::queries`), `Activity`/`Landed` and their
   failures their filter. A view takes only answers for its own query or

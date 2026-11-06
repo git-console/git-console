@@ -278,6 +278,19 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   keeps its number (`#4812 checks › #4812` after `p` in the checks). A
   thread has no step: it opens inline in the diff, so the founder's
   example `diff › thread` does not occur.
+- Back (Esc, `[`; NEX-278) shows the view under as it is now. The PR of
+  the highest view on the stack that shows a PR (the PR view, its
+  checks, its diff, its x-ray, a compare) stays fresh: its 15 s refresh
+  and the x-ray's head follow-up continue. When no such view stays, no
+  PR stays fresh. The path view reads its rows again as stored, and
+  keeps its old rows until the answer comes. GitHub gets a request only
+  under the open rule, when the stored copy is due. The x-ray reads
+  again only after a view of another PR was above it: that PR's open
+  stopped its head follow-up. Else the follow-up shows a new head, and
+  Back costs nothing. A view that gets its PR's updates while hidden
+  (the PR view, the checks, the diff) reads nothing. The compare, the
+  job log and the doctor never read on Back: the compare's read counts
+  again from the start, and the job log and the doctor ask GitHub.
 - The main red badge (NEX-292, founder 2026-11-03) is on the top line
   of every view, beside the freshness. It says that a default branch of
   my world is red now, with the repo and how long. More than one: how

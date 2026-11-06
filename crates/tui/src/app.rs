@@ -662,14 +662,19 @@ const ACTIVE_EVERY_MS: i64 = 10_000;
 /// Top-level views kept after they leave the stack (NEX-278).
 const KEPT_TOPS: usize = 8;
 
-/// The view shows a PR, its checks, its diff or its x-ray: the session
-/// keeps that PR fresh while one is on the stack.
+/// The view shows one PR: the PR view, its checks, its diff, its x-ray or
+/// a compare of its versions. The session keeps the PR of the highest
+/// such view on the stack fresh, and with no such view, none. The one
+/// list for Back and `resend`: a job log, runs and the path view show no
+/// one PR. A diff shows a PR too: `Close` would drop its colours
+/// (NEX-149).
 fn shows_a_pr(view: &dyn Component) -> bool {
     [
         crate::components::pr_detail::NAME,
         crate::components::ci::NAME,
         crate::components::diff::NAME,
         crate::components::xray::NAME,
+        crate::components::compare::NAME,
     ]
     .contains(&view.name())
 }
@@ -1872,9 +1877,9 @@ impl App {
             return false;
         }
         let popped = self.take_above(len, staying);
-        let showed_pr = popped.iter().any(|v| shows_a_pr(v.as_ref()));
+        let read = self.came_back_to(&popped);
         self.forward.extend(popped);
-        self.came_back_to(showed_pr)
+        read
     }
 
     /// Take the views above the first `len` off the stack, the top one
@@ -1903,32 +1908,67 @@ impl App {
         popped
     }
 
-    /// The view now on top is back after views above it left
-    /// (`showed_pr`: one of them showed a PR). Returns whether it was
-    /// asked to read again.
-    fn came_back_to(&mut self, showed_pr: bool) -> bool {
-        // Back on the list, or out of a PR, its checks or its diff to a
-        // view that shows no PR: stop the PR's refresh. A diff shows a PR
-        // too: its colours must not be dropped (NEX-149).
-        let shows_pr = [
-            crate::components::pr_detail::NAME,
-            crate::components::diff::NAME,
-        ]
-        .contains(&self.top().name());
-        if self.stack.len() == 1 || (showed_pr && !shows_pr) {
-            self.send(Command::Close);
-        }
+    /// The PR the session keeps fresh, and the read that keeps it so: the
+    /// PR of the highest view that shows one (`shows_a_pr`). With an
+    /// x-ray of that PR on the stack, the x-ray's read: it opens the PR
+    /// and its head follow-up, which an `Open` of another PR dropped.
+    /// None: no PR stays fresh. Back and `resend` both use it.
+    fn kept_pr(&self) -> Option<(ngt_proto::PrId, Command)> {
+        let id = self
+            .stack
+            .iter()
+            .rev()
+            .find(|v| shows_a_pr(v.as_ref()))?
+            .chosen_pr()?
+            .id
+            .clone();
+        let read = self
+            .stack
+            .iter()
+            .filter(|v| v.name() == crate::components::xray::NAME)
+            .filter(|v| v.chosen_pr().is_some_and(|p| p.id == id))
+            .find_map(|v| v.reopen())
+            .unwrap_or_else(|| Command::Open(id.clone()));
+        Some((id, read))
+    }
+
+    /// The view now on top is back after the views in `left` left it.
+    /// Returns whether it was asked to read again.
+    fn came_back_to(&mut self, left: &[Box<dyn Component>]) -> bool {
+        let left_prs: Vec<_> = left
+            .iter()
+            .filter(|v| shows_a_pr(v.as_ref()))
+            .filter_map(|v| v.chosen_pr())
+            .map(|p| &p.id)
+            .collect();
+        // Back on the list, or out of a PR to views that show none: stop
+        // its refresh. Out of another PR: the kept PR again (a path view
+        // over a diff). Out of views of the kept PR only, nothing: the
+        // session still keeps it fresh (`Open` of the same PR and
+        // `OpenDiff` keep the x-ray's head follow-up).
+        let open = match self.kept_pr() {
+            None => (self.stack.len() == 1 || !left_prs.is_empty()).then_some(Command::Close),
+            Some((id, read)) => left_prs.iter().any(|p| **p != id).then_some(read),
+        };
         self.top_mut().came_back();
         // The cache may have changed while the view was hidden: its
         // section, or the feed's events and sync state (NEX-144).
-        // A view that reads both (the CI board) asks once.
+        // A view that reads both (the CI board) asks once. Else the
+        // view's own read, from the cache (`Component::on_back`).
         let section = self.top().on_section_changed();
         let events = self
             .top()
             .on_events_changed()
             .filter(|e| Some(e) != section.as_ref());
-        let read = section.is_some() || events.is_some();
-        for cmd in section.into_iter().chain(events) {
+        let back = (section.is_none() && events.is_none())
+            .then(|| self.top().on_back())
+            .flatten();
+        // The x-ray's read that keeps its PR fresh reads it too.
+        let read = section.is_some()
+            || events.is_some()
+            || back.is_some()
+            || (open.is_some() && open == self.top().reopen());
+        for cmd in open.into_iter().chain(section).chain(events).chain(back) {
             self.send(cmd);
         }
         read
@@ -1985,12 +2025,11 @@ impl App {
     /// change places, so `-` `-` switches between the two (NEX-278).
     fn swap_left(&mut self) {
         let mut popped = self.take_above(1, None);
-        let showed_pr = popped.iter().any(|v| shows_a_pr(v.as_ref()));
         let back = std::mem::take(&mut self.left);
         if back.is_empty() {
-            self.came_back_to(showed_pr);
+            self.came_back_to(&popped);
         } else {
-            if showed_pr {
+            if popped.iter().any(|v| shows_a_pr(v.as_ref())) {
                 self.send(Command::Close);
             }
             for view in back {
@@ -2739,24 +2778,13 @@ impl App {
         if !self.unsent.replace(false) {
             return self.colour_unsent.get();
         }
-        let mut reads = Vec::new();
-        // No PR on screen: the session must not keep one fresh.
-        let pr_views = [
-            crate::components::pr_detail::NAME,
-            crate::components::ci::NAME,
-            crate::components::diff::NAME,
-        ];
-        if !self.stack.iter().any(|v| pr_views.contains(&v.name())) {
-            reads.push(Command::Close);
-        }
+        // As on Back (`kept_pr`): no PR on screen, the session must not
+        // keep one fresh. Else a dropped read may have been another PR's
+        // `Open`: the kept PR again. The diff's PR brings its thread marks
+        // (`Action::Diff`).
+        let mut reads = vec![self.kept_pr().map_or(Command::Close, |(_, read)| read)];
         let top = self.top();
-        // The diff's PR brings its thread marks (`Action::Diff`).
-        if top.name() == crate::components::diff::NAME
-            && let Some(pr) = top.chosen_pr()
-        {
-            reads.push(Command::Open(pr.id.clone()));
-        }
-        reads.extend(top.reopen());
+        reads.extend(top.reopen().filter(|r| !reads.contains(r)));
         // A PR the bar or a view waits for.
         if let Some(target) = self
             .bar
@@ -5697,6 +5725,162 @@ mod tests {
         app.stack.push(Box::new(view));
         press(&mut app, KeyCode::Char('r'));
         assert!(free(&mut app, &mut rx).contains(&Command::Doctor(args)));
+    }
+
+    /// Back to a doctor view runs no checks: a run's answer reaches the
+    /// hidden view, and Back reads only from the cache.
+    #[test]
+    fn back_to_a_running_doctor_runs_nothing() {
+        let (mut app, mut rx) = app_with_rx();
+        let args = grammar::DoctorArgs {
+            online: false,
+            full: false,
+            verify: false,
+        };
+        app.stack
+            .push(Box::new(crate::components::doctor::DoctorView::new(args)));
+        app.handle_action(Action::Ci(Box::new(fixture_pr())));
+        let _ = sent(&mut rx);
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.top().name(), crate::components::doctor::NAME);
+        assert_eq!(sent(&mut rx), [Command::Close]);
+    }
+
+    /// The checks, a job log, the PR, Esc: the checks under the log show
+    /// the PR, so the session keeps it fresh (before, Back sent `Close`).
+    /// No key opens a PR over a log yet: this guards the rule. The log
+    /// reads nothing: its `reopen` fetches the log from the host, and
+    /// Back reads only from the cache.
+    #[test]
+    fn back_to_a_job_log_keeps_the_checks_pr_and_fetches_nothing() {
+        let (mut app, mut rx) = app_with_rx();
+        app.handle_action(Action::Ci(Box::new(fixture_pr())));
+        app.stack.push(Box::new(log_view(true)));
+        app.handle_action(Action::Open(Box::new(fixture_pr())));
+        let _ = sent(&mut rx);
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.top().name(), crate::components::log::NAME);
+        assert_eq!(sent(&mut rx), []);
+    }
+
+    /// Out of another PR back to an x-ray: the x-ray's read opens its PR
+    /// and keeps its head follow-up, so no `Open` goes before it.
+    #[test]
+    fn back_to_an_xray_opens_its_pr_once() {
+        let (mut app, mut rx) = app_with_rx();
+        let pr = fixture_pr();
+        app.handle_action(Action::Push(Box::new(
+            crate::components::xray::XrayView::new(pr.clone(), None),
+        )));
+        app.handle_action(Action::Open(Box::new(pr_number(2))));
+        let _ = sent(&mut rx);
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.top().name(), crate::components::xray::NAME);
+        assert_eq!(
+            sent(&mut rx),
+            [Command::Xray {
+                id: pr.id,
+                refresh: false
+            }]
+        );
+    }
+
+    fn path_view() -> crate::components::xray_path::PathView {
+        let ask = ngt_core::xray::path::Ask::new("o/r", "src", None).expect("a path");
+        crate::components::xray_path::PathView::new(ask)
+    }
+
+    fn path_read() -> Command {
+        Command::XrayPath {
+            ask: ngt_core::xray::path::Ask::new("o/r", "src", None).expect("a path"),
+            refresh: false,
+        }
+    }
+
+    /// A PR view or a path view, an x-ray of B, the PR C, Esc: the x-ray's
+    /// read keeps B fresh, once, with no `Open` of the view under it.
+    /// Esc again, out of B: the PR view under opens its PR again, and the
+    /// path view stops the refresh and reads its rows again. (In the app
+    /// a path view is the step between an x-ray and another PR: these
+    /// stacks check the rule.)
+    #[test]
+    fn back_over_an_xray_keeps_the_pr_under_it() {
+        let under: [(Box<dyn Component>, Vec<Command>); 2] = [
+            (
+                Box::new(PrDetailView::new(pr_number(1))),
+                vec![Command::Open(pr_number(1).id)],
+            ),
+            (Box::new(path_view()), vec![Command::Close, path_read()]),
+        ];
+        for (view, after) in under {
+            let (mut app, mut rx) = app_with_rx();
+            app.handle_action(Action::Push(view));
+            app.handle_action(Action::Push(Box::new(
+                crate::components::xray::XrayView::new(fixture_pr(), None),
+            )));
+            app.handle_action(Action::Open(Box::new(pr_number(3))));
+            let _ = sent(&mut rx);
+            press(&mut app, KeyCode::Esc);
+            assert_eq!(app.top().name(), crate::components::xray::NAME);
+            assert_eq!(
+                sent(&mut rx),
+                [Command::Xray {
+                    id: fixture_pr().id,
+                    refresh: false
+                }]
+            );
+            press(&mut app, KeyCode::Esc);
+            let mut expected = vec![Command::XrayLeft(fixture_pr().id)];
+            expected.extend(after);
+            assert_eq!(sent(&mut rx), expected);
+        }
+    }
+
+    /// An x-ray of A, its path view, Enter on the PR B, Esc, Esc. The
+    /// first Esc keeps A fresh through the x-ray's read (B's `Open`
+    /// dropped the x-ray's head follow-up), and the path view reads its
+    /// rows again. The second Esc reads nothing: the session keeps A and
+    /// its follow-up already.
+    #[test]
+    fn back_through_a_path_view_to_an_xray() {
+        let (mut app, mut rx) = app_with_rx();
+        app.handle_action(Action::Push(Box::new(
+            crate::components::xray::XrayView::new(fixture_pr(), None),
+        )));
+        app.handle_action(Action::Push(Box::new(path_view())));
+        app.handle_action(Action::Open(Box::new(pr_number(2))));
+        let _ = sent(&mut rx);
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.top().name(), crate::components::xray_path::NAME);
+        let xray = Command::Xray {
+            id: fixture_pr().id,
+            refresh: false,
+        };
+        assert_eq!(sent(&mut rx), [xray, path_read()]);
+        press(&mut app, KeyCode::Esc);
+        assert_eq!(app.top().name(), crate::components::xray::NAME);
+        assert_eq!(sent(&mut rx), []);
+    }
+
+    /// The same Esc while the session's queue is full: `resend` keeps A
+    /// fresh as Back does, not only the path view's read. Before, it sent
+    /// the path view's read alone, and the session kept B fresh.
+    #[test]
+    fn resend_after_back_keeps_the_xrays_pr() {
+        let (mut app, mut rx) = app_with_rx();
+        app.handle_action(Action::Push(Box::new(
+            crate::components::xray::XrayView::new(fixture_pr(), None),
+        )));
+        app.handle_action(Action::Push(Box::new(path_view())));
+        app.handle_action(Action::Open(Box::new(pr_number(2))));
+        let _ = sent(&mut rx);
+        while app.commands.try_send(Command::Active).is_ok() {}
+        press(&mut app, KeyCode::Esc);
+        let xray = Command::Xray {
+            id: fixture_pr().id,
+            refresh: false,
+        };
+        assert_eq!(free(&mut app, &mut rx), [xray, path_read()]);
     }
 
     /// Review of NEX-145: a section switch the session did not take is

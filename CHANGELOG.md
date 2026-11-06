@@ -1373,6 +1373,19 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Fixed
+- Back to the checks, an x-ray or a compare keeps the PR fresh. Before,
+  Back from the PR view to the checks stopped the 15 s refresh, so
+  running checks did not change until `r`. Back to an x-ray also lost
+  its head follow-up, so a force push did not show.
+- Back out of a PR opened from the path view keeps the PR under the path
+  view fresh: its diff, its x-ray or the PR view. Before, Back to the
+  path view stopped all refresh, and it stayed stopped back in the diff,
+  the x-ray or the PR view. Through an x-ray, its head follow-up comes
+  back too.
+- Back to the path view reads it again as stored. Before, a PR that the
+  view above stored as merged stayed in the path view as open until
+  `r`. Back to a compare reads nothing: its count goes on, and the
+  "budget reached" note stays.
 - Two ngt windows on one account no longer lose each other's local
   state. A read, change and write of a state file (seen hunks, snoozes,
   view choices, command history, "since I last looked") or of the config

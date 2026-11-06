@@ -2762,6 +2762,12 @@ impl Component for PrDetailView {
         Some(Command::Open(self.pr.id.clone()))
     }
 
+    /// Its PR's updates reach it while hidden; the app opens the PR
+    /// again when a view of another PR left (`App::came_back_to`).
+    fn on_back(&self) -> Option<Command> {
+        None
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         KEYS
     }

@@ -404,6 +404,16 @@ pub trait Component {
         None
     }
 
+    /// What to ask the session when Back puts this view on top again and
+    /// neither `on_section_changed` nor `on_events_changed` asks: the
+    /// cache may have changed while it was hidden (a PR the view above
+    /// read). By default `reopen`. Override it with `None` when updates
+    /// keep the view fresh while hidden, or when `reopen` asks the host or
+    /// reads the view from its start: Back is a cache read only.
+    fn on_back(&self) -> Option<ngt_core::session::Command> {
+        self.reopen()
+    }
+
     /// The view is on top again after Back: drop what it waits for that
     /// may never come (the diff's colours, NEX-149).
     fn came_back(&mut self) {}

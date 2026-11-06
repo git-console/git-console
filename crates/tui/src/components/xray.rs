@@ -1586,6 +1586,13 @@ impl Component for XrayView {
         })
     }
 
+    /// Its head follow-up keeps it fresh while hidden. The app reads it
+    /// again only when a view of another PR left (`App::kept_pr`): that
+    /// PR's `Open` dropped the follow-up.
+    fn on_back(&self) -> Option<Command> {
+        None
+    }
+
     fn on_leave(&self) -> Option<Command> {
         Some(Command::XrayLeft(self.pr.id.clone()))
     }

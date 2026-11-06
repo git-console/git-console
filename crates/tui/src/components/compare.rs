@@ -734,6 +734,13 @@ impl Component for CompareView {
         })
     }
 
+    /// Its counting answers and its PR's updates reach it while hidden,
+    /// and its data is keyed by two fixed heads. `reopen` would count
+    /// again from the start: Back reads nothing.
+    fn on_back(&self) -> Option<Command> {
+        None
+    }
+
     fn on_leave(&self) -> Option<Command> {
         Some(Command::CompareLeft(self.pr.id.clone()))
     }

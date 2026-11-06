@@ -411,6 +411,11 @@ impl Component for LogView {
         })
     }
 
+    /// `reopen` fetches the log from the host: Back reads nothing.
+    fn on_back(&self) -> Option<Command> {
+        None
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         KEYS
     }

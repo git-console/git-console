@@ -342,6 +342,12 @@ impl Component for DoctorView {
         (self.shown.is_none() || self.running).then(|| Command::Doctor(self.args.clone()))
     }
 
+    /// A run's answer reaches the view while hidden, and `reopen` runs
+    /// the checks again: Back reads nothing.
+    fn on_back(&self) -> Option<Command> {
+        None
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         KEYS
     }

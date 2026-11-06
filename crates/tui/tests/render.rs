@@ -23308,6 +23308,211 @@ mod xray_path_view {
     }
 }
 
+/// Back to a view: the session keeps the PR of the highest view that
+/// shows one fresh, and a view whose rows came from the cache reads them
+/// again, from the cache only.
+mod back_reads_again {
+    use super::*;
+    use ci_view::detail;
+    use xray_path_view::{ask, shown, stored};
+
+    /// The list, `C`, `p`, Esc: the checks show the PR, so its refresh
+    /// goes on; they get its updates while hidden and read nothing.
+    #[test]
+    fn back_to_the_checks_keeps_their_refresh() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('C'));
+        h.press(KeyCode::Char('p'));
+        assert_eq!(h.app.view_name(), "Pull request");
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.view_name(), "CI");
+        assert_eq!(commands_of(&mut h), []);
+        // The list gets the section after each read: only the PR closes.
+        h.press(KeyCode::Esc);
+        assert_eq!(commands_of(&mut h), [Command::Close]);
+    }
+
+    /// The PR view, `C`, Esc: the PR view gets its PR's updates while
+    /// hidden, so it reads nothing.
+    #[test]
+    fn back_to_the_pr_view_reads_nothing() {
+        let mut h = opened_with(detail());
+        h.press(KeyCode::Char('C'));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.view_name(), "Pull request");
+        assert_eq!(commands_of(&mut h), []);
+    }
+
+    /// `:xray pr`, a file's diff, Esc: no PR view is under the x-ray, so
+    /// the x-ray itself keeps its PR open and its head follow-up. The
+    /// diff showed the same PR: the session kept both, so the x-ray reads
+    /// nothing (no commits read, no "reading" flash).
+    #[test]
+    fn back_to_the_xray_keeps_its_pr_and_reads_nothing() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "xray pr org/api-gateway#4812");
+        h.press(KeyCode::Enter);
+        let target = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::Find(t) => Some(t),
+                _ => None,
+            })
+            .expect("the bar finds the PR");
+        h.app.update(&Update::Found {
+            target,
+            pr: Box::new(queue()[0].clone()),
+        });
+        assert_eq!(h.app.depth(), 2);
+        h.app.update(&Update::Pr(Box::new(xray_view::pr())));
+        h.app.update(&Update::Xray {
+            id: xray_view::pr().summary.id,
+            stored: std::sync::Arc::new(xray_view::stored()),
+            reading: false,
+            files_of: None,
+        });
+        for k in "jljjjjjlGl".chars() {
+            h.press(KeyCode::Char(k));
+        }
+        h.press(KeyCode::Char('g'));
+        for _ in 0..3 {
+            h.press(KeyCode::Char('j'));
+        }
+        h.press(KeyCode::Enter);
+        assert_eq!(h.app.view_name(), "Diff");
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.view_name(), "x-ray");
+        let id = xray_view::pr().summary.id;
+        assert_eq!(commands_of(&mut h), [Command::DiffLeft(id)]);
+    }
+
+    /// The x-ray, a compare, Enter on a file to the versions diff, Esc:
+    /// the compare shows the PR, so it stays open. The compare reads
+    /// nothing: a read would count again from the start, retry the slow
+    /// files and drop the budget note. Its counting answers reach it
+    /// while hidden.
+    #[test]
+    fn back_to_the_compare_keeps_its_pr_and_its_counting() {
+        use xray_view::{compare, oid};
+        let mut h = compare::shown(IconSet::Unicode, compare::same_base(), false);
+        h.app.update(&Update::Compare {
+            id: with_detail(MIN).summary.id,
+            a: oid('a'),
+            b: oid('c'),
+            compare: Some(std::sync::Arc::new(compare::same_base())),
+            reading: false,
+            counting: false,
+            slow: Vec::new(),
+            budget_reached: true,
+        });
+        let note = "2 not counted: budget reached; reopen to continue";
+        assert!(h.screen(120, 24).contains(note));
+        h.press(KeyCode::Enter);
+        assert_eq!(h.app.view_name(), "Diff");
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.view_name(), "Versions compared");
+        let sent = commands_of(&mut h);
+        assert!(
+            !sent.iter().any(|c| matches!(
+                c,
+                Command::Compare { .. } | Command::Xray { .. } | Command::Open(_) | Command::Close
+            )),
+            "{sent:?}"
+        );
+        let screen = h.screen(120, 24);
+        assert!(screen.contains(note), "{screen}");
+    }
+
+    /// The path view, Enter on an open PR, Esc: that PR's refresh stops,
+    /// and the path view reads its rows again from the cache. The old
+    /// rows stay until the answer comes: the PR the read stored as
+    /// merged then leaves the open PRs.
+    #[test]
+    fn back_to_the_path_reads_its_rows_again() {
+        let mut h = shown(IconSet::Unicode);
+        let _ = h.screen(120, 40);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Enter);
+        assert_eq!(h.opened_id().map(|id| id.number), Some(21));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Esc);
+        assert_eq!(
+            commands_of(&mut h),
+            [
+                Command::Close,
+                Command::XrayPath {
+                    ask: ask(),
+                    refresh: false
+                }
+            ]
+        );
+        assert!(h.screen(120, 40).contains("Fix token refresh race"));
+        // The read stored #21 as merged: it is not open any more.
+        let mut s = stored();
+        s.open.remove(0);
+        h.app.update(&Update::XrayPath {
+            view: std::sync::Arc::new(ngt_core::xray::path::build(&ask(), &s, NOW)),
+            reading: false,
+        });
+        let screen = h.screen(120, 40);
+        assert!(!screen.contains("Fix token refresh race"), "{screen}");
+    }
+
+    /// A diff, `T`, Enter on another PR, Esc: the path view has the diff
+    /// under it, so the session keeps the diff's PR fresh again, not the
+    /// PR that left. Esc again reads nothing.
+    #[test]
+    fn back_over_a_diff_opens_its_pr_again() {
+        let mut h = diff_view::diff_open(IconSet::Unicode);
+        let shown_pr = queue()[0].id.clone();
+        let _ = h.screen(120, 40);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('T'));
+        let asked = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::XrayPath { ask, .. } => Some(ask),
+                _ => None,
+            })
+            .expect("T asks for the path");
+        let mut s = stored();
+        for input in &mut s.open {
+            if let Ok(files) = &mut input.files {
+                files.paths = vec![asked.path.clone()];
+            }
+        }
+        h.app.update(&Update::XrayPath {
+            view: std::sync::Arc::new(ngt_core::xray::path::build(&asked, &s, NOW)),
+            reading: false,
+        });
+        let _ = h.screen(120, 40);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Enter);
+        let other = h.opened_id().expect("Enter opens the PR");
+        assert_ne!(other, shown_pr);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Esc);
+        assert_eq!(
+            commands_of(&mut h),
+            [
+                Command::Open(shown_pr),
+                Command::XrayPath {
+                    ask: asked,
+                    refresh: false
+                }
+            ]
+        );
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.view_name(), "Diff");
+        assert_eq!(commands_of(&mut h), []);
+    }
+}
+
 /// NEX-252: with 24-bit colour and the terminal's own colours, the list
 /// draws the selected row on a selection tone instead of reverse video,
 /// and the key labels in the muted tone, on dark and on light.

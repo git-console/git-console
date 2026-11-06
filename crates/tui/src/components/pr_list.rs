@@ -1422,6 +1422,11 @@ impl Component for PrListView {
         Some(Command::Show(self.active))
     }
 
+    /// Each read of a PR sends the section again: the list is fresh.
+    fn on_back(&self) -> Option<Command> {
+        None
+    }
+
     fn chosen_pr(&self) -> Option<&PrSummary> {
         self.selected()
     }
