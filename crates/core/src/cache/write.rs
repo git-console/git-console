@@ -2668,6 +2668,12 @@ pub(super) fn record_blobs(
 /// Store one repo's event sync in one transaction: new events (stored
 /// once; a known key changes nothing), where the history stands, and the
 /// removal of events older than the retention limit.
+///
+/// A sync that started before the stored success (`older`; another
+/// process's manual sync may finish first, #417) adds its events but
+/// leaves the state: ETag, newest key, history and cursor describe the
+/// newer read. One older than the last attempt still stores its newer
+/// data, but keeps that attempt's error.
 pub(super) fn record_repo_events(
     conn: &mut Connection,
     r: &crate::events::RepoEvents,
@@ -2679,30 +2685,52 @@ pub(super) fn record_repo_events(
         .map_err(|e| Error::cache("begin write", e))?;
     let repo = to_i64(r.repo_db_id, "repo ID")?;
     let added = insert_events(&tx, r.repo_db_id, &r.events, started_ms)?;
-    let newest = r.events.first().map(|e| e.key.as_str());
-    tx.execute(
-        "INSERT INTO event_sync (repo_db_id, etag, newest_key, complete_since_ms,
-           last_attempt_ms, last_success_ms, last_error, older_cursor)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?5, NULL, ?8)
-         ON CONFLICT (repo_db_id) DO UPDATE SET
-           etag = CASE WHEN ?6 THEN event_sync.etag ELSE excluded.etag END,
-           newest_key = coalesce(excluded.newest_key, event_sync.newest_key),
-           complete_since_ms = coalesce(excluded.complete_since_ms, event_sync.complete_since_ms),
-           last_attempt_ms = max(event_sync.last_attempt_ms, excluded.last_attempt_ms),
-           last_success_ms = excluded.last_success_ms, last_error = NULL,
-           older_cursor = CASE WHEN ?7 THEN excluded.older_cursor ELSE event_sync.older_cursor END",
-        params![
+    let (last_success, last_attempt): (Option<i64>, Option<i64>) = tx
+        .query_row(
+            "SELECT last_success_ms, last_attempt_ms FROM event_sync WHERE repo_db_id = ?1",
+            [repo],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read event sync", e))?
+        .unwrap_or_default();
+    if last_success.is_some_and(|last| clock_stepped(started_ms, last)) {
+        tracing::warn!("the clock stepped back: this event sync counts as the newest");
+    }
+    if last_success.is_some_and(|last| older(started_ms, last)) {
+        tracing::debug!(
             repo,
-            r.etag,
-            newest,
-            r.complete_since_ms,
-            started_ms,
-            r.not_modified,
-            r.older_cursor.is_some(),
-            r.older_cursor.clone().flatten(),
-        ],
-    )
-    .map_err(|e| Error::cache("store event sync", e))?;
+            "an event sync older than the stored one: its events only"
+        );
+    } else {
+        let newest_attempt = last_attempt.is_none_or(|last| !older(started_ms, last));
+        let newest = r.events.first().map(|e| e.key.as_str());
+        tx.execute(
+            "INSERT INTO event_sync (repo_db_id, etag, newest_key, complete_since_ms,
+               last_attempt_ms, last_success_ms, last_error, older_cursor)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?5, NULL, ?8)
+             ON CONFLICT (repo_db_id) DO UPDATE SET
+               etag = CASE WHEN ?6 THEN event_sync.etag ELSE excluded.etag END,
+               newest_key = coalesce(excluded.newest_key, event_sync.newest_key),
+               complete_since_ms = coalesce(excluded.complete_since_ms, event_sync.complete_since_ms),
+               last_attempt_ms = max(event_sync.last_attempt_ms, excluded.last_attempt_ms),
+               last_success_ms = excluded.last_success_ms,
+               last_error = CASE WHEN ?9 THEN NULL ELSE event_sync.last_error END,
+               older_cursor = CASE WHEN ?7 THEN excluded.older_cursor ELSE event_sync.older_cursor END",
+            params![
+                repo,
+                r.etag,
+                newest,
+                r.complete_since_ms,
+                started_ms,
+                r.not_modified,
+                r.older_cursor.is_some(),
+                r.older_cursor.clone().flatten(),
+                newest_attempt,
+            ],
+        )
+        .map_err(|e| Error::cache("store event sync", e))?;
+    }
     let oldest = now_ms - crate::events::RETENTION.as_millis() as i64;
     // An agent's cursor below the highest sequence removed may miss
     // events: it is gone (NEX-62).
@@ -2865,7 +2893,9 @@ pub(super) fn mark_world(conn: &mut Connection, repos: &[u64], now_ms: i64) -> R
     tx.commit().map_err(|e| Error::cache("commit world", e))
 }
 
-/// A failed event sync: the stored events and their state stay.
+/// A failed event sync: the stored events and their state stay. A
+/// failure older than the last success or attempt (`older`) is old news
+/// and changes nothing (#417).
 pub(super) fn record_events_failure(
     conn: &Connection,
     repo_db_id: u64,
@@ -2876,8 +2906,20 @@ pub(super) fn record_events_failure(
         "INSERT INTO event_sync (repo_db_id, last_attempt_ms, last_error) VALUES (?1, ?2, ?3)
          ON CONFLICT (repo_db_id) DO UPDATE SET
            last_attempt_ms = max(event_sync.last_attempt_ms, excluded.last_attempt_ms),
-           last_error = excluded.last_error",
-        params![to_i64(repo_db_id, "repo ID")?, started_ms, error],
+           last_error = excluded.last_error
+         -- A stored time more than a clock step ahead means the clock
+         -- went back, and this failure is the newer news (NEX-117).
+         WHERE NOT (excluded.last_attempt_ms < coalesce(event_sync.last_success_ms, 0)
+                    AND coalesce(event_sync.last_success_ms, 0)
+                        - excluded.last_attempt_ms <= ?4)
+           AND NOT (excluded.last_attempt_ms < event_sync.last_attempt_ms
+                    AND event_sync.last_attempt_ms - excluded.last_attempt_ms <= ?4)",
+        params![
+            to_i64(repo_db_id, "repo ID")?,
+            started_ms,
+            error,
+            CLOCK_STEP_MS
+        ],
     )
     .map_err(|e| Error::cache("store event sync failure", e))?;
     Ok(())

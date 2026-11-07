@@ -1400,6 +1400,16 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Activity's sync state stays with the newest read (#417). With two ngt
+  windows on one account, a manual sync in one can finish before an
+  older sync in the other; the older one then replaced the newer ETag,
+  newest event, history start and cursor, and an older failure marked
+  a newer good read as failed. A late sync now adds only the events it
+  saw first; it stores its data after a newer failure but keeps that
+  error; a late failure changes nothing. A backward clock step still
+  makes the sync that runs now the newest, as for sections. A sync that
+  stops at the stored history no longer undoes older history read while
+  it ran.
 - A job's log never shows its first bytes as its end (#415). ngt took
   the storage's word that a range read sent the bytes it asked for, so
   storage that sent the head again showed it as the tail, hiding the

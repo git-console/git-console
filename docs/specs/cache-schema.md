@@ -790,7 +790,16 @@ only when the stored field of its own direction is 0.
     them after one request; the whole read is stored after it, as above.
     A walk that fails after it keeps those events, and the next sync is
     a first sync again. A failure keeps
-    everything. "My world" is the repos of the PRs in my
+    everything. A sync or failure is stored by its start, like a section
+    (#417; two processes share the cache, and a manual sync can take the
+    claim and finish first): a sync that started before the stored
+    success adds its unseen events but leaves the ETag, newest event,
+    history and cursor of the newer read; one that started before a newer
+    failed attempt stores its data but keeps that error; a failure older
+    than the stored success or attempt changes nothing. The clock-step
+    rule below applies. A sync that stops at the stored history leaves
+    `complete_since_ms` as it stands then: a read of older events may
+    have moved it meanwhile. "My world" is the repos of the PRs in my
     sections, the repos in `world` (schema step 7: in the world within the
     last 14 days, so a PR that leaves a section does not drop its repo at
     once), and `[changes] repos`. Each world sync renews the `world` time
@@ -1009,8 +1018,8 @@ only when the stored field of its own direction is 0.
       `time::CLOCK_STEP_MS` (15 min) after a fetch's start means the clock
       stepped: the fetch counts as the newer news for the section, the
       details, the detail snapshot, the diff, the repo (a rename), the
-      "since your review" result and a workflow run (a re-run's state,
-      NEX-112), and the section's last attempt moves back with it. The session ignores a stored last attempt, claim
+      "since your review" result, a workflow run (a re-run's state,
+      NEX-112) and a repo's event sync and its error (#417), and the section's last attempt moves back with it. The session ignores a stored last attempt, claim
       or wait that lies further ahead than any real one can (`sane`).
       The same rule decides a section's error (NEX-117): a failed sync
       after a step is stored and shown, and a good sync after a step

@@ -4671,6 +4671,274 @@ mod events {
         );
     }
 
+    /// One repo's raw sync row: ETag, newest key, history start, cursor,
+    /// attempt, success and error (#417).
+    type SyncRow = (
+        Option<String>,
+        Option<String>,
+        Option<i64>,
+        Option<String>,
+        i64,
+        Option<i64>,
+        Option<String>,
+    );
+
+    fn sync_row(cache: &Cache) -> SyncRow {
+        Connection::open(cache.path())
+            .unwrap()
+            .query_row(
+                "SELECT etag, newest_key, complete_since_ms, older_cursor, last_attempt_ms,
+                        last_success_ms, last_error
+                 FROM event_sync WHERE repo_db_id = 1",
+                [],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ))
+                },
+            )
+            .unwrap()
+    }
+
+    fn with_cursor(r: RepoEvents, cursor: &str) -> RepoEvents {
+        RepoEvents {
+            older_cursor: Some(Some(cursor.into())),
+            ..r
+        }
+    }
+
+    async fn events_cache(name: &str) -> (Dir, Cache) {
+        let dir = Dir::new(name);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", 10, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        (dir, cache)
+    }
+
+    /// #417: a sync that ends after a newer one (another process's manual
+    /// sync can finish first) adds its unseen events but never replaces
+    /// the newer read's state; an older failure changes nothing.
+    #[tokio::test]
+    async fn a_late_event_sync_never_replaces_a_newer_success() {
+        let (_dir, cache) = events_cache("events-late-success").await;
+        let newer = with_cursor(
+            run(vec![ev(2, NOW - 2)], "new", Some(NOW - 40)),
+            "new-cursor",
+        );
+        cache.record_repo_events(newer, 200, NOW).await.unwrap();
+        let stored = sync_row(&cache);
+        assert_eq!(
+            stored,
+            (
+                Some("new".into()),
+                Some("activity:2".into()),
+                Some(NOW - 40),
+                Some("new-cursor".into()),
+                200,
+                Some(200),
+                None
+            )
+        );
+
+        let older = with_cursor(
+            run(vec![ev(1, NOW - 9)], "old", Some(NOW - 90)),
+            "old-cursor",
+        );
+        cache.record_repo_events(older, 100, NOW).await.unwrap();
+        assert_eq!(sync_row(&cache), stored, "the newer read's state stays");
+        assert_eq!(
+            keys(&cache).await,
+            ["activity:2", "activity:1"],
+            "its unseen event is kept"
+        );
+
+        let unchanged = RepoEvents {
+            not_modified: true,
+            ..run(vec![], "old", None)
+        };
+        cache.record_repo_events(unchanged, 150, NOW).await.unwrap();
+        assert_eq!(sync_row(&cache), stored, "an older 304 changes nothing");
+
+        cache
+            .record_events_failure(1, 100, "old error".into())
+            .await
+            .unwrap();
+        assert_eq!(sync_row(&cache), stored, "an older failure changes nothing");
+    }
+
+    /// #417: after a newer failure, an older success is still the newest
+    /// data and is stored, but the newer attempt's error stays; an older
+    /// failure never replaces it.
+    #[tokio::test]
+    async fn a_late_event_sync_keeps_a_newer_failure() {
+        let (_dir, cache) = events_cache("events-late-failure").await;
+        cache
+            .record_repo_events(run(vec![ev(1, NOW - 9)], "first", Some(NOW - 90)), 50, NOW)
+            .await
+            .unwrap();
+        cache
+            .record_events_failure(1, 200, "new error".into())
+            .await
+            .unwrap();
+        cache
+            .record_events_failure(1, 100, "old error".into())
+            .await
+            .unwrap();
+        let (.., attempt, success, error) = sync_row(&cache);
+        assert_eq!(
+            (attempt, success, error.as_deref()),
+            (200, Some(50), Some("new error"))
+        );
+
+        let older = with_cursor(
+            run(vec![ev(2, NOW - 2)], "old", Some(NOW - 40)),
+            "old-cursor",
+        );
+        cache.record_repo_events(older, 100, NOW).await.unwrap();
+        assert_eq!(
+            sync_row(&cache),
+            (
+                Some("old".into()),
+                Some("activity:2".into()),
+                Some(NOW - 40),
+                Some("old-cursor".into()),
+                200,
+                Some(100),
+                Some("new error".into())
+            )
+        );
+        assert_eq!(keys(&cache).await, ["activity:2", "activity:1"]);
+    }
+
+    /// #417, NEX-91: a stored time more than a clock step ahead means the
+    /// clock went back: the sync that runs now is the newer news. Two
+    /// syncs that started in the same millisecond: the last stored wins.
+    #[tokio::test]
+    async fn a_clock_step_back_or_an_equal_start_counts_as_newest() {
+        use crate::time::CLOCK_STEP_MS;
+        let (_dir, cache) = events_cache("events-clock").await;
+        let ahead = 10 * CLOCK_STEP_MS;
+        cache
+            .record_repo_events(
+                run(vec![ev(1, NOW - 9)], "ahead", Some(NOW - 90)),
+                ahead,
+                NOW,
+            )
+            .await
+            .unwrap();
+        let stepped = ahead - CLOCK_STEP_MS - 1;
+        cache
+            .record_events_failure(1, stepped, "after the step".into())
+            .await
+            .unwrap();
+        let (.., attempt, success, error) = sync_row(&cache);
+        assert_eq!(
+            (attempt, success, error.as_deref()),
+            (ahead, Some(ahead), Some("after the step"))
+        );
+        cache
+            .record_repo_events(
+                run(vec![ev(2, NOW - 2)], "now", Some(NOW - 40)),
+                stepped,
+                NOW,
+            )
+            .await
+            .unwrap();
+        let (etag, newest, .., success, error) = sync_row(&cache);
+        assert_eq!(
+            (etag.as_deref(), newest.as_deref(), success, error),
+            (Some("now"), Some("activity:2"), Some(stepped), None)
+        );
+        // Inside the step: older news.
+        cache
+            .record_repo_events(run(vec![], "inside", None), stepped - 1, NOW)
+            .await
+            .unwrap();
+        assert_eq!(sync_row(&cache).0.as_deref(), Some("now"));
+
+        cache
+            .record_repo_events(run(vec![], "twin", None), stepped, NOW)
+            .await
+            .unwrap();
+        assert_eq!(sync_row(&cache).0.as_deref(), Some("twin"));
+    }
+
+    /// #417: two processes share the cache. A holds the claim and starts;
+    /// B takes it for a manual sync, starts later and stores first; A's
+    /// late result keeps B's state, and A's late failure B's success.
+    #[tokio::test]
+    async fn a_manual_sync_in_another_process_is_not_undone_by_a_late_one() {
+        let (dir, a) = events_cache("events-two-processes").await;
+        let b = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        assert!(a.claim_events(100, 10_000, false).await.unwrap());
+        assert!(!b.claim_events(150, 10_000, false).await.unwrap());
+        assert!(b.claim_events(150, 10_000, true).await.unwrap(), "manual");
+        b.record_repo_events(run(vec![ev(2, NOW - 2)], "B", Some(NOW - 40)), 150, NOW)
+            .await
+            .unwrap();
+        let stored = sync_row(&b);
+        a.record_repo_events(run(vec![ev(1, NOW - 9)], "A", Some(NOW - 90)), 100, NOW)
+            .await
+            .unwrap();
+        assert_eq!(sync_row(&a), stored);
+        a.record_events_failure(1, 100, "A failed".into())
+            .await
+            .unwrap();
+        assert_eq!(sync_row(&a), stored);
+        assert_eq!(keys(&a).await, ["activity:2", "activity:1"]);
+    }
+
+    /// #417: an older-events read that extends the history while a sync
+    /// runs is not undone when the sync ends where the history stood.
+    #[tokio::test]
+    async fn a_sync_keeps_history_read_while_it_ran() {
+        let (_dir, cache) = events_cache("events-history-during-sync").await;
+        cache
+            .record_repo_events(
+                with_cursor(run(vec![ev(3, NOW - 30)], "E1", Some(NOW - 50)), "c1"),
+                50,
+                NOW,
+            )
+            .await
+            .unwrap();
+        // The sync starts at 70 and reads (NOW - 50, "c1"); then the
+        // older read moves the history on.
+        assert!(
+            cache
+                .record_older_events(
+                    OlderEvents {
+                        repo_db_id: 1,
+                        events: vec![ev(1, NOW - 80)],
+                        complete_since_ms: NOW - 80,
+                        cursor: Some("c2".into()),
+                        from_cursor: Some("c1".into()),
+                        from_complete_ms: NOW - 50,
+                    },
+                    60,
+                )
+                .await
+                .unwrap()
+        );
+        // It reached the known part: the history is unchanged.
+        cache
+            .record_repo_events(run(vec![ev(4, NOW - 1)], "E2", None), 70, NOW)
+            .await
+            .unwrap();
+        let (etag, newest, since, cursor, ..) = sync_row(&cache);
+        assert_eq!(
+            (etag.as_deref(), newest.as_deref(), since, cursor.as_deref()),
+            (Some("E2"), Some("activity:4"), Some(NOW - 80), Some("c2"))
+        );
+    }
+
     /// NEX-48: events are stored once; a known event never changes; a 304
     /// keeps the ETag and the history; a failure keeps everything;
     /// events past the retention go.

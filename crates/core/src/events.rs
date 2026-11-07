@@ -166,7 +166,8 @@ pub struct RepoEvents {
     /// The first page's ETag, for the next poll.
     pub etag: Option<String>,
     /// The store holds every event from this time on (when known).
-    /// `None`: unchanged (a 304, or no events at all).
+    /// `None`: unchanged (a 304, a read that reached the stored history,
+    /// or no events at all).
     pub complete_since_ms: Option<i64>,
     pub not_modified: bool,
     /// The cursor of the page after the oldest event read, where a later
@@ -272,20 +273,19 @@ where
         }
         let done = reached_known || reached_old || next.is_none();
         if done {
-            // Complete back to the known part, the retention limit, or the
-            // start of the repo's history.
-            let complete_since_ms = if reached_known {
-                state.complete_since_ms
-            } else if reached_old || next.is_none() {
-                Some(oldest_kept)
-            } else {
-                None
+            // Complete back to the retention limit or the start of the
+            // repo's history; at the known part, unchanged: it goes on
+            // where it stands when this is stored, which an older-events
+            // read may have moved since `state` was read (#417).
+            let complete_since_ms = match (reached_known, state.complete_since_ms) {
+                (true, Some(_)) => None,
+                _ => Some(oldest_kept),
             };
             return Ok(RepoEvents {
                 repo_db_id,
                 events,
                 etag: first_etag,
-                complete_since_ms: complete_since_ms.or(Some(oldest_kept)),
+                complete_since_ms,
                 not_modified: false,
                 // The known part goes on where it stood.
                 older_cursor: (!reached_known).then_some(None),
@@ -1032,9 +1032,8 @@ mod tests {
             ["activity:12", "activity:11", "activity:9", "activity:10"]
         );
         assert_eq!(
-            got.complete_since_ms,
-            Some(NOW - 50),
-            "the old history stays complete"
+            got.complete_since_ms, None,
+            "the old history stays complete, wherever it stands then"
         );
         assert_eq!(*feed.asked.borrow(), [(None, Some("old".into()))]);
     }
