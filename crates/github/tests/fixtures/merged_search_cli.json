@@ -15,6 +15,7 @@
      },
      "title": "Remove host versions from `gh project item-list` help",
      "author": {
+      "__typename": "User",
       "login": "BagToad"
      }
     },
@@ -27,6 +28,7 @@
      },
      "title": "Allow repo set-default --unset without an argument",
      "author": {
+      "__typename": "User",
       "login": "williammartin"
      }
     },
@@ -39,6 +41,7 @@
      },
      "title": "Document search operator support in `gh search` help",
      "author": {
+      "__typename": "User",
       "login": "waldyrious"
      }
     }

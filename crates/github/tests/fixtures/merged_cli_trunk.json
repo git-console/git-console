@@ -16,6 +16,7 @@
             },
             "title": "docs: recommend nix-shell and declarative config for Nix/NixOS",
             "author": {
+              "__typename": "User",
               "login": "reginaldalfret"
             }
           },
@@ -27,6 +28,7 @@
             },
             "title": "Bump go-runewidth to v0.0.30 for faster startup",
             "author": {
+              "__typename": "User",
               "login": "williammartin"
             }
           },
@@ -38,6 +40,7 @@
             },
             "title": "Route release deletions through api.Client",
             "author": {
+              "__typename": "User",
               "login": "williammartin"
             }
           },
@@ -49,6 +52,7 @@
             },
             "title": "Remove host versions from `gh project item-list` help",
             "author": {
+              "__typename": "User",
               "login": "BagToad"
             }
           },
@@ -60,6 +64,7 @@
             },
             "title": "Document search operator support in `gh search` help",
             "author": {
+              "__typename": "User",
               "login": "waldyrious"
             }
           }
