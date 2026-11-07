@@ -3153,7 +3153,7 @@ thread_local! {
     /// On the writer thread: the gate the reader holds for each job
     /// (NEX-187). `empty_wal` takes it whole, so no read of this process
     /// holds a snapshot while the WAL is truncated. `None` elsewhere.
-    pub(super) static WAL_GATE: std::cell::RefCell<Option<std::sync::Arc<std::sync::RwLock<()>>>> =
+    pub(super) static WAL_GATE: std::cell::RefCell<Option<std::sync::Arc<super::WalGate>>> =
         const { std::cell::RefCell::new(None) };
 }
 
@@ -3165,9 +3165,8 @@ thread_local! {
 /// stall.
 pub(super) fn empty_wal(conn: &Connection) {
     let gate = WAL_GATE.with(|g| g.borrow().clone());
-    let _whole = gate
-        .as_ref()
-        .map(|g| g.write().unwrap_or_else(|e| e.into_inner()));
+    // It waits for the read that runs, never for reads that come after.
+    let _whole = gate.as_ref().map(|g| g.blocking_write());
     if let Err(e) = conn.busy_timeout(std::time::Duration::ZERO) {
         tracing::warn!("cannot empty the WAL: {e}");
         return;

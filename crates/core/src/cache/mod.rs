@@ -28,7 +28,7 @@ pub use write::{
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock, mpsc};
+use std::sync::{Arc, mpsc};
 
 use ngt_proto::{AccountId, PrId};
 use rusqlite::{Connection, OptionalExtension};
@@ -117,8 +117,11 @@ impl Cache {
         let thread_replaced = replaced.clone();
         // The reader holds it shared for each job; the writer takes it
         // whole to empty the WAL (`write::empty_wal`, NEX-83): a checkpoint
-        // cannot truncate the WAL while a read holds a snapshot.
-        let gate = Arc::new(RwLock::new(()));
+        // cannot truncate the WAL while a read holds a snapshot. Fair
+        // (first come, first served, #416): with std's lock, the reader
+        // took it back between jobs, and reads one after another kept the
+        // writer, and every write queued behind it, out for seconds.
+        let gate = Arc::new(WalGate::new(()));
         let writer_gate = gate.clone();
         // The writer closes last (NEX-187): the last close folds the WAL
         // into the file. Without this order the WAL stayed after the cache
@@ -166,8 +169,8 @@ impl Cache {
                 Ok(mut conn) => {
                     let _ = read_ready_tx.send(Ok(()));
                     while let Ok(job) = read_rx.recv() {
-                        // A poisoned gate only means a job panicked.
-                        let _shared = gate.read().unwrap_or_else(|e| e.into_inner());
+                        // A plain thread, outside the runtime: it may block.
+                        let _shared = gate.blocking_read();
                         match still_ours(&conn, &read_built, &read_replaced) {
                             Ok(()) => job(Ok(&mut conn)),
                             Err(e) => job(Err(e)),
@@ -1545,6 +1548,10 @@ fn forget_index_statistics(conn: &Connection) -> Result<()> {
     }
     Ok(())
 }
+
+/// The gate between the reader's jobs and emptying the WAL (NEX-83,
+/// #416): fair, so a writer that waits gets it after the read that runs.
+pub(super) type WalGate = tokio::sync::RwLock<()>;
 
 /// The size the WAL shrinks back to after a checkpoint (NEX-83). Without
 /// it the file stays at its largest size: 5 MB beside a 2.3 MB cache after

@@ -6734,6 +6734,33 @@ async fn the_wal_stays_bounded() {
     );
 }
 
+/// #416: the WAL gate is fair. Once the writer waits to empty the WAL, a
+/// read that comes after it waits behind it: with std's lock, the reader
+/// thread took the gate back between jobs and kept the writer, and every
+/// write queued behind it, out for seconds.
+#[test]
+fn a_writer_waiting_for_the_wal_gate_is_not_overtaken_by_reads() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let gate = WalGate::new(());
+    let done = AtomicBool::new(false);
+    let running = gate.blocking_read();
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let _whole = gate.blocking_write();
+            done.store(true, Ordering::SeqCst);
+        });
+        // A read gets in until the writer waits; then none does.
+        let deadline = Instant::now() + std::time::Duration::from_secs(10);
+        while gate.try_read().is_ok() {
+            assert!(Instant::now() < deadline, "the writer never waited");
+            std::thread::yield_now();
+        }
+        drop(running);
+        let _next = gate.blocking_read();
+        assert!(done.load(Ordering::SeqCst), "a read overtook the writer");
+    });
+}
+
 /// NEX-83: SQLite before 3.51.3 can corrupt a WAL database when two
 /// connections write or checkpoint at once, as ngt's processes do.
 #[test]

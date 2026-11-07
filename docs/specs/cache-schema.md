@@ -131,7 +131,11 @@ Design rules that keep the later step open:
   and get replies on a oneshot. In WAL mode a read never waits for a write
   and sees what the last finished write committed. The reader holds a gate
   shared for each job, and emptying the WAL (NEX-83) takes the gate
-  whole, so no read of this process holds a snapshot then. The writer
+  whole, so no read of this process holds a snapshot then. The gate is
+  fair (#416, `WalGate`): the writer waits only for the read that runs,
+  and reads that come after it wait for the checkpoint (under 1 ms
+  median); with std's lock, reads one after another kept it out for
+  seconds. The writer
   closes last, after the reader: the last close folds the WAL into the
   file. Opening a PR marks it opened in a write of its own, not awaited:
   the PR shows from the reader at once.

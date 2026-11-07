@@ -1410,6 +1410,15 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A sync no longer stalls behind the screen's reads (#416). After each
+  section sync ngt empties the cache's write-ahead log, which waits for
+  the read that is running. The lock it waited on let the next read in
+  first, so while reads came one after another (scrolling, the preview
+  pane), the sync, and every cache write queued behind it, waited for
+  seconds: 4 to 8 s median and 25 to 36 s at p95 in a benchmark of 200
+  and 1,000 PR sections. The lock is now first come, first served: the
+  wait is the running read, under 2 ms at p95, and a section sync takes
+  as long as with no reader. Reads take as long as before.
 - Activity's sync state stays with the newest read (#417). With two ngt
   windows on one account, a manual sync in one can finish before an
   older sync in the other; the older one then replaced the newer ETag,
