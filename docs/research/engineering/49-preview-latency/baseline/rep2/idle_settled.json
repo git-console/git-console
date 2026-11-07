@@ -1,0 +1,1 @@
+{"scenario":"idle_settled","input":"Settled { pause: 50ms, count: 120 }","sync":"None","prs":400,"selections":120,"frames":242,"syncs":2,"searches":19,"other_reads":"{\"detail\": 111, \"waiting\": 6}","rereads":0,"refreshes":0,"stale_deliveries":0,"stale_displays":0,"colour_commands":0}

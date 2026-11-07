@@ -22,8 +22,14 @@ tracing-subscriber.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+crossterm.workspace = true
+futures-core.workspace = true
 insta.workspace = true
+jiff.workspace = true
+ratatui.workspace = true
+secrecy.workspace = true
 vt100.workspace = true
+wiremock.workspace = true
 
 # The terminal tests drive a pty (Unix only).
 [target.'cfg(unix)'.dev-dependencies]

@@ -163,6 +163,45 @@ pub enum Key {
 }
 
 impl Key {
+    /// The row a preview read is for.
+    pub fn of_read(cmd: &Command) -> Option<Self> {
+        match cmd {
+            Command::Preview(id) => Some(Self::Id(id.clone())),
+            Command::PreviewNumber(n) => Some(Self::Number(n.clone())),
+            Command::PreviewCommit { repo, oid } => Some(Self::Commit {
+                repo: repo.clone(),
+                oid: oid.clone(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// The row the session's answer to a preview read is for: what it
+    /// read, or why it could not. A host read's failure is not the
+    /// cache's answer.
+    pub fn of_answer(update: &Update) -> Option<Self> {
+        match update {
+            Update::Preview { id, .. } | Update::PreviewFailed { id, .. } => {
+                Some(Self::Id(id.clone()))
+            }
+            Update::PreviewNumber { pr, .. }
+            | Update::PreviewNumberFailed {
+                pr,
+                from_host: false,
+                ..
+            } => Some(Self::Number(pr.clone())),
+            Update::LandingRuns(runs) => Some(Self::Commit {
+                repo: runs.repo.clone(),
+                oid: runs.oid.clone(),
+            }),
+            Update::LandingRunsFailed { repo, oid, .. } => Some(Self::Commit {
+                repo: repo.clone(),
+                oid: oid.clone(),
+            }),
+            _ => None,
+        }
+    }
+
     fn command(&self) -> Command {
         match self {
             Self::Id(id) => Command::Preview(id.clone()),

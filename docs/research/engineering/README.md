@@ -48,6 +48,7 @@ the founder are tracked in Linear, not here.
 | `45-colour-cancellation.md` | Measure and stop obsolete version-diff syntax work | Founder-requested review follow-up |
 | `46-detail-snapshot-contract.md` | Separate failed detail reads from bounded windows; public-host and cache probes | Founder-requested review follow-up |
 | `48-review-thread-pages.md` | A2 not reproduced (threads come oldest first); read threads past the first 100, bounded by comments for the frame budget | #411 |
+| `49-preview-latency.md` | Key to correct preview under syncs and prefetch: the frame limit was 70 % of the median; the preview a key asked for now draws at once; the read of a large PR is the next stage | #412 |
 
 ## Corrections to the handoff brief found by this research
 - Synchronized output is not automatic in ratatui 0.30. We wrap every draw in

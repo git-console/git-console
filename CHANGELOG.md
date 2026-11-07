@@ -890,6 +890,13 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The preview of the row a key selected draws as soon as the cache
+  answers, not at the next update frame (#412). On 400 PRs, measured
+  while syncs and the detail prefetch ran, the wait for the frame
+  limit (8.3 ms) was 70 % of the time from a key to that row's
+  preview. Key to preview went from a median of 10.6 to 5.5 ms, a p95
+  of 13.1 to 10.7 ms and a p99 of 14.1 to 12.4 ms. Other updates, and
+  a second answer for the same row, keep the limit.
 - A PR with more than 100 review threads shows all of them, up to
   1,000 (#411). GitHub lists threads oldest first, so ngt held only the
   oldest 100: on open kubernetes/kubernetes#140629, 54 of 62 unresolved

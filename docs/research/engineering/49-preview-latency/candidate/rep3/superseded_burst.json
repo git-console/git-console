@@ -1,0 +1,1 @@
+{"scenario":"superseded_burst","input":"Pairs { every: 120ms, gap: 4ms, pairs: 100 }","sync":"Some((300ms, 60))","prs":400,"selections":200,"frames":544,"syncs":4,"searches":68,"other_reads":"{\"detail\": 300, \"waiting\": 24}","rereads":3,"refreshes":207,"stale_deliveries":58,"stale_displays":0,"colour_commands":0}

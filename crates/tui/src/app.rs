@@ -474,6 +474,13 @@ pub struct App {
     /// The last session's account, when this session shows another one.
     previous_account: Option<String>,
     commands: mpsc::Sender<Command>,
+    /// The row the last preview read was for.
+    preview_read: Option<crate::components::preview::Key>,
+    /// The new row whose preview the session has not answered yet (#412):
+    /// the answer ends what the key did, so it draws as input does.
+    awaited: Option<crate::components::preview::Key>,
+    /// That answer came: `take_answered`.
+    answered: bool,
     /// The time frames show. The main loop sets it before each draw and
     /// each key.
     now_ms: i64,
@@ -700,6 +707,9 @@ impl App {
             account: None,
             previous_account: None,
             commands,
+            preview_read: None,
+            awaited: None,
+            answered: false,
             now_ms: 0,
             active_sent_ms: None,
             help: None,
@@ -905,6 +915,14 @@ impl App {
         self.top().name()
     }
 
+    /// An update answered the preview read of a new row (#412): the main
+    /// loop draws it at once, as a key's frame, not within the frame
+    /// limit. Measured: that limit was 8 of the 10 ms from a key to the
+    /// selected PR's preview.
+    pub fn take_answered(&mut self) -> bool {
+        std::mem::take(&mut self.answered)
+    }
+
     pub fn should_quit(&self) -> bool {
         self.quit
     }
@@ -977,6 +995,13 @@ impl App {
             self.send(cmd);
         }
         if let Some(cmd) = self.top_mut().wants_preview() {
+            // A new row: its answer is awaited. The same row read again
+            // (a sync changed it) keeps the frame limit.
+            let key = crate::components::preview::Key::of_read(&cmd);
+            if key != self.preview_read {
+                self.awaited.clone_from(&key);
+            }
+            self.preview_read = key;
             self.send(cmd);
         }
         if let Some(cmd) = self.top_mut().wants_search() {
@@ -2844,6 +2869,12 @@ impl App {
 
     /// Give a worker result to every view on the stack.
     pub fn update(&mut self, event: &AppEvent) {
+        if self.awaited.is_some()
+            && crate::components::preview::Key::of_answer(event) == self.awaited
+        {
+            self.awaited = None;
+            self.answered = true;
+        }
         if let Update::Account { label, previous } = event {
             // Another account: close every view of the old one.
             if self.account.as_ref().is_some_and(|a| a != label) {

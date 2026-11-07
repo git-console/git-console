@@ -25476,6 +25476,39 @@ mod preview {
         harness
     }
 
+    /// #412: the answer to a new row's read ends what the key did, so the
+    /// main loop draws it at once (`take_answered`). A second answer for
+    /// the same row, and a late one for a row the cursor left, keep the
+    /// frame limit.
+    #[test]
+    fn only_the_answer_for_a_new_row_draws_at_once() {
+        let answer = |h: &mut Harness, i: usize| {
+            h.app.update(&Update::Preview {
+                id: queue()[i].id.clone(),
+                pr: Some(Box::new(for_the_head())),
+            });
+        };
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.screen(200, 50);
+        assert_eq!(asked(&mut h), [queue()[0].id.clone()]);
+        assert!(!h.app.take_answered(), "not answered yet");
+        answer(&mut h, 0);
+        assert!(h.app.take_answered());
+        assert!(!h.app.take_answered(), "once");
+        answer(&mut h, 0);
+        assert!(!h.app.take_answered(), "the same row again: a sync");
+        h.press(KeyCode::Char('j'));
+        h.screen(200, 50);
+        assert_eq!(asked(&mut h), [queue()[1].id.clone()]);
+        answer(&mut h, 0);
+        assert!(!h.app.take_answered(), "a row the cursor left");
+        h.app.update(&Update::PreviewFailed {
+            id: queue()[1].id.clone(),
+            message: "locked".into(),
+        });
+        assert!(h.app.take_answered(), "a failed read answers too");
+    }
+
     /// Review of #314: check counts and names show only for a detail of
     /// the row's head that is at least as new as the row's CI; a cut list
     /// says so; the detail's own age shows when it differs.

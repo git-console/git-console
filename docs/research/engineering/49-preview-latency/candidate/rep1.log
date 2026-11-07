@@ -1,0 +1,23 @@
+
+running 1 test
+test selection_to_preview_latency ... 2026-11-07T17:53:08.953087Z  WARN ngt_core::events: events of repo 4242: not found code="not_found"
+2026-11-07T17:53:23.956407Z  WARN ngt_core::events: events of repo 4242: not found code="not_found"
+{"scenario":"idle_held","input":"Held { every: 33ms, count: 240 }","sync":"None","prs":400,"selections":240,"frames":482,"syncs":1,"searches":17,"other_reads":"{\"detail\": 202, \"waiting\": 6}","rereads":0,"refreshes":0,"stale_deliveries":0,"stale_displays":0,"colour_commands":0}
+2026-11-07T17:53:40.253096Z  WARN ngt_core::events: events of repo 4242: not found code="not_found"
+2026-11-07T17:53:55.256737Z  WARN ngt_core::events: events of repo 4242: not found code="not_found"
+{"scenario":"idle_settled","input":"Settled { pause: 50ms, count: 120 }","sync":"None","prs":400,"selections":120,"frames":242,"syncs":1,"searches":17,"other_reads":"{\"detail\": 111, \"waiting\": 6}","rereads":0,"refreshes":0,"stale_deliveries":0,"stale_displays":0,"colour_commands":0}
+2026-11-07T17:54:11.600172Z  WARN ngt_core::events: events of repo 4242: not found code="not_found"
+2026-11-07T17:54:26.590050Z  WARN ngt_core::events: events of repo 4242: not found code="not_found"
+{"scenario":"no_change_held","input":"Held { every: 33ms, count: 240 }","sync":"Some((300ms, 0))","prs":400,"selections":240,"frames":503,"syncs":4,"searches":52,"other_reads":"{\"detail\": 202, \"waiting\": 18}","rereads":3,"refreshes":3,"stale_deliveries":0,"stale_displays":0,"colour_commands":0}
+2026-11-07T17:54:38.745481Z  WARN ngt_core::events: events of repo 4242: not found code="not_found"
+{"scenario":"one_update_held","input":"Held { every: 33ms, count: 240 }","sync":"Some((300ms, 1))","prs":400,"selections":240,"frames":508,"syncs":4,"searches":52,"other_reads":"{\"detail\": 300, \"waiting\": 18}","rereads":3,"refreshes":3,"stale_deliveries":8,"stale_displays":0,"colour_commands":0}
+2026-11-07T17:54:51.196456Z  WARN ngt_core::events: events of repo 4242: not found code="not_found"
+{"scenario":"burst_held","input":"Held { every: 33ms, count: 240 }","sync":"Some((300ms, 60))","prs":400,"selections":240,"frames":635,"syncs":4,"searches":52,"other_reads":"{\"detail\": 300, \"waiting\": 18}","rereads":2,"refreshes":151,"stale_deliveries":16,"stale_displays":0,"colour_commands":0}
+2026-11-07T17:55:03.651484Z  WARN ngt_core::events: events of repo 4242: not found code="not_found"
+{"scenario":"burst_settled","input":"Settled { pause: 50ms, count: 120 }","sync":"Some((300ms, 60))","prs":400,"selections":120,"frames":418,"syncs":4,"searches":52,"other_reads":"{\"detail\": 300, \"waiting\": 18}","rereads":2,"refreshes":189,"stale_deliveries":12,"stale_displays":0,"colour_commands":0}
+2026-11-07T17:55:16.094226Z  WARN ngt_core::events: events of repo 4242: not found code="not_found"
+{"scenario":"superseded_burst","input":"Pairs { every: 120ms, gap: 4ms, pairs: 100 }","sync":"Some((300ms, 60))","prs":400,"selections":200,"frames":533,"syncs":4,"searches":68,"other_reads":"{\"detail\": 300, \"waiting\": 24}","rereads":3,"refreshes":206,"stale_deliveries":63,"stale_displays":0,"colour_commands":0}
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 144.10s
+

@@ -199,6 +199,23 @@ pub async fn run(
     result.map_err(|e| Error::io("terminal input or output failed", e))
 }
 
+/// The frame an update asks for, once `app` took it. Before the first
+/// frame, only the section's rows draw at once: the account comes first,
+/// and drawing then would show an empty list for a frame (NEX-111); the
+/// first-frame wait still bounds it. The preview a key asked for ends
+/// that key's work: it draws at once, as the key did (#412). Other
+/// updates keep the frame limit. Public for the latency test.
+pub fn frame_after_update<S>(events: &mut Events<S>, app: &mut App, ev: &AppEvent, drawn: bool)
+where
+    S: futures_core::Stream<Item = io::Result<crossterm::event::Event>> + Unpin,
+{
+    if app.take_answered() && drawn {
+        events.request_input_frame();
+    } else if drawn || matches!(ev, AppEvent::Section(_)) {
+        events.request_frame();
+    }
+}
+
 /// The background the views draw with, and why (NEX-61), and whether
 /// the tones come from the terminal's colours (NEX-252) or a built-in
 /// theme (NEX-256).
@@ -345,13 +362,7 @@ async fn main_loop(
                     let text = edit(tui, &mut events, initial, kitty, mouse).await?;
                     app.edited(text);
                 }
-                // Before the first frame, only the section's rows draw at
-                // once: the account comes first, and drawing then would
-                // show an empty list for a frame (NEX-111). The first-frame
-                // wait still bounds it.
-                if drawn || matches!(&*ev, AppEvent::Section(_)) {
-                    events.request_frame();
-                }
+                frame_after_update(&mut events, app, &ev, drawn);
             }
             Event::FocusGained => {
                 app.focus(true);
