@@ -1104,8 +1104,8 @@ fn build_once(i: &Inputs<'_>, o: &Options) -> crate::Result<Document> {
         verdict: row.verdict,
         ci: row.ci.clone(),
         review: row.review.clone(),
-        // The cache holds at most 100 threads: with more, the count is a
-        // floor, never the number.
+        // A detail holds at most 1,000 threads, fewer with many comments
+        // (#411): with more, the count is a floor, never the number.
         unresolved: detail
             .filter(|d| d.threads.len() as u64 >= d.threads_total)
             .map_or(OrUnknown::UNKNOWN, |d| {

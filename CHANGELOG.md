@@ -890,6 +890,15 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- A PR with more than 100 review threads shows all of them, up to
+  1,000 (#411). GitHub lists threads oldest first, so ngt held only the
+  oldest 100: on open kubernetes/kubernetes#140629, 54 of 62 unresolved
+  threads were past them, and the unresolved count, search and
+  `agent-context` saw only a floor. The PR view reads the rest page by
+  page (about 1 point each). It reads no page after threads that hold
+  2,500 comments, so a detail holds at most 7,500; the view's frame
+  budget is measured there. A page that fails fails the read, and the
+  stored threads stay.
 - A PR view's refresh no longer rewrites its review comments (#418).
   Each refresh deleted every thread and comment and stored them again,
   so both comment search indexes did the work for every comment. Now a

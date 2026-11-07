@@ -73,6 +73,11 @@ pub(crate) fn documents() -> Vec<(Hosts, String, String)> {
         (Cloud, "detail_by_number", WITH_STACKS.by_number.into()),
         (Server, "detail_by_number", NO_STACKS.by_number.into()),
         (Cloud, "detail_stack_base", crate::detail::STACK_BASE.into()),
+        (
+            All,
+            "detail_threads_page",
+            crate::detail::THREADS_PAGE.into(),
+        ),
         (All, "checks_page", crate::checks::PAGE.into()),
         (All, "checks_waiting", crate::checks::WAITING.into()),
         (All, "review_asks", crate::asks::QUERY.into()),
@@ -186,6 +191,7 @@ mod tests {
         // `by_ids` is called only with `self.queries.by_ids`.
         ("search.rs", "query", "search_by_ids"),
         ("detail.rs", "STACK_BASE", "detail_stack_base"),
+        ("detail.rs", "THREADS_PAGE", "detail_threads_page"),
         ("checks.rs", "PAGE", "checks_page"),
         ("checks.rs", "WAITING", "checks_waiting"),
         ("asks.rs", "QUERY", "review_asks"),

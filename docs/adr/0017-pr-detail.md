@@ -38,4 +38,12 @@ counts connection requests (101 here) divided by 100, not nodes.
 ## Consequences
 - Up to 100 checks, 100 threads and 50 comments per thread; beyond that the
   view says "showing N of M". Paging comes when a real PR needs it.
+- Update 2026-11-07 (#411): checks page since NEX-89. Threads page now:
+  open kubernetes/kubernetes#140629 had 183 threads, and 54 of its 62
+  unresolved ones were after the first 100 (GitHub lists threads oldest
+  first). The detail reads up to 9 more pages (1,000 threads), and no
+  page after threads that hold 2,500 comments, so the view holds at
+  most 7,500 comments; its frame budget is measured there. Each page
+  is about 1 point. A page that fails fails the read: the stored
+  snapshot stays. 50 comments per thread stay the limit.
 - Review comments are stored, ready for full-text search (NEX-32).

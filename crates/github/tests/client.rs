@@ -1162,6 +1162,150 @@ async fn a_pr_by_number_is_fetched_and_mapped() {
     assert_eq!(d.pr.details.and_then(|x| x.head_ref), None);
 }
 
+/// #411: a PR with more than 100 review threads. The detail holds the
+/// first 100; the pages after it come by the PR's node ID and cursor.
+mod thread_pages {
+    use super::*;
+
+    const CURSOR: &str = "Y3Vyc29yOnYyOpK0MjAyNi0xMS0wM1QxMzoxMDowM1rOsyKv3Q==";
+
+    fn thread(n: usize) -> Value {
+        thread_of(n, 1)
+    }
+
+    fn thread_of(n: usize, comments: usize) -> Value {
+        let comment = |c: usize| {
+            json!({
+                "databaseId": 100 * n + c + 1, "author": { "login": "octocat", "__typename": "User" },
+                "body": format!("Comment {c} on thread {n}"), "createdAt": "2026-11-01T10:00:00Z",
+                "diffHunk": "@@ -1 +1 @@", "authorAssociation": "MEMBER", "state": "SUBMITTED",
+                "isMinimized": false, "minimizedReason": null,
+                "originalCommit": { "oid": "0123456789abcdef0123456789abcdef01234567" }
+            })
+        };
+        json!({
+            "id": format!("PRRT_t{n}"), "isResolved": false, "isOutdated": false,
+            "path": "src/main.rs", "line": 1, "originalLine": 1, "startLine": null,
+            "diffSide": "RIGHT", "viewerCanResolve": true, "viewerCanUnresolve": false,
+            "comments": {
+                "totalCount": comments,
+                "nodes": (0..comments).map(comment).collect::<Vec<_>>()
+            }
+        })
+    }
+
+    fn threads(total: u64, ids: std::ops::Range<usize>, next: Option<&str>) -> Value {
+        json!({
+            "totalCount": total,
+            "pageInfo": { "hasNextPage": next.is_some(), "endCursor": next },
+            "nodes": ids.map(thread).collect::<Vec<_>>()
+        })
+    }
+
+    /// A real detail answer (cli/cli#13788) with the given threads, and
+    /// the PR's node ID.
+    async fn detail(server: &MockServer, threads: Value) -> String {
+        let mut fixture: Value =
+            serde_json::from_str(include_str!("fixtures/pr_detail_cli_13788.json")).unwrap();
+        fixture["data"]["node"]["reviewThreads"] = threads;
+        let id = fixture["data"]["node"]["id"].as_str().unwrap().to_owned();
+        Mock::given(method("POST"))
+            .and(body_partial_json(json!({ "variables": { "id": "PR_x" } })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(fixture))
+            .expect(1)
+            .mount(server)
+            .await;
+        id
+    }
+
+    fn page(id: &str, after: &str) -> wiremock::MockBuilder {
+        Mock::given(method("POST"))
+            .and(body_string_contains(
+                "reviewThreads(first: 100, after: $after)",
+            ))
+            .and(body_partial_json(
+                json!({ "variables": { "id": id, "after": after } }),
+            ))
+    }
+
+    /// The second page is GitHub's answer for kubernetes/kubernetes#140665
+    /// (115 threads; read 2026-11-07).
+    #[tokio::test]
+    async fn more_than_100_threads_are_read_page_by_page() {
+        let (server, gh) = setup().await;
+        let id = detail(&server, threads(115, 0..100, Some(CURSOR))).await;
+        let second: Value =
+            serde_json::from_str(include_str!("fixtures/threads_page_k8s_140665.json")).unwrap();
+        let last = second["data"]["node"]["reviewThreads"]["nodes"][14]["id"].clone();
+        page(&id, CURSOR)
+            .respond_with(ResponseTemplate::new(200).set_body_json(second))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let d = gh.pr_detail("PR_x").await.unwrap();
+        assert_eq!((d.threads.len(), d.threads_total), (115, 115));
+        assert_eq!(d.threads[0].node_id, "PRRT_t0");
+        assert_eq!(Some(d.threads[114].node_id.as_str()), last.as_str());
+        assert_eq!(d.thread_commits.len(), 115);
+    }
+
+    /// A page that fails fails the read: the cache keeps the threads of
+    /// the read before, never a first page alone.
+    #[tokio::test]
+    async fn a_thread_page_that_fails_fails_the_read() {
+        let (server, gh) = setup().await;
+        let id = detail(&server, threads(115, 0..100, Some(CURSOR))).await;
+        page(&id, CURSOR)
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": null } })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let err = gh.pr_detail("PR_x").await.unwrap_err();
+        assert!(err.to_string().contains("review threads page"), "{err}");
+    }
+
+    /// At most `THREAD_PAGES` pages after the first; a thread a page
+    /// repeats counts once, and the read stays cut against GitHub's total.
+    #[tokio::test]
+    async fn thread_pages_stop_at_the_cap() {
+        let (server, gh) = setup().await;
+        let id = detail(&server, threads(5000, 0..100, Some("c1"))).await;
+        page(&id, "c1")
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": {
+                    "__typename": "PullRequest",
+                    "reviewThreads": threads(5000, 50..150, Some("c1"))
+                } } })),
+            )
+            .expect(ngt_github::detail::THREAD_PAGES as u64)
+            .mount(&server)
+            .await;
+        let d = gh.pr_detail("PR_x").await.unwrap();
+        assert_eq!((d.threads.len(), d.threads_total), (150, 5000));
+    }
+
+    /// No page after threads that hold `MORE_THREADS_BELOW` comments: the
+    /// PR view stays within the size its frame budget is measured at. The
+    /// read stays cut against GitHub's total.
+    #[tokio::test]
+    async fn thread_pages_stop_once_the_comments_fill_the_budget() {
+        let (server, gh) = setup().await;
+        let per = ngt_github::detail::MORE_THREADS_BELOW / 100;
+        let mut first = threads(150, 0..0, Some(CURSOR));
+        first["nodes"] = (0..100).map(|n| thread_of(n, per)).collect();
+        let id = detail(&server, first).await;
+        page(&id, CURSOR)
+            .respond_with(ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let d = gh.pr_detail("PR_x").await.unwrap();
+        assert_eq!((d.threads.len(), d.threads_total), (100, 150));
+    }
+}
+
 /// A repo or PR that does not exist (answers as GitHub sends them).
 #[tokio::test]
 async fn a_missing_pr_by_number_is_not_found() {

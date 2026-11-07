@@ -174,6 +174,19 @@ fn cases() -> Vec<Case> {
             fixtures: &["pr_detail_node_66524_minimized_thread.json"],
             replay: by_number("nodejs", "node", 66524),
         },
+        // #411: the threads after the first 100. The cursor names the
+        // 100th thread by its creation time and ID; it holds while that
+        // thread does.
+        Case {
+            fixtures: &["threads_page_k8s_140665.json"],
+            replay: Replay::Graphql(
+                crate::detail::THREADS_PAGE.into(),
+                json!({
+                    "id": "PR_kwDOAToIks7yyMpU",
+                    "after": "Y3Vyc29yOnYyOpK0MjAyNi0xMS0wM1QxMzoxMDowM1rOsyKv3Q==",
+                }),
+            ),
+        },
         Case {
             fixtures: &["merge_behind_servo_48468.json"],
             replay: by_number("servo", "servo", 48468),

@@ -67,9 +67,9 @@ struct Contexts {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct PageInfo {
-    has_next_page: bool,
-    end_cursor: Option<String>,
+pub(crate) struct PageInfo {
+    pub(crate) has_next_page: bool,
+    pub(crate) end_cursor: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -443,7 +443,8 @@ mod tests {
 
     fn detail(name: &str) -> (ngt_core::cache::PrDetailRecord, Read) {
         let data: crate::detail::ByNumberData = serde_json::from_value(fixture(name)).unwrap();
-        crate::detail::to_record(&Host::github_com(), data.into()).unwrap()
+        let (d, left) = crate::detail::to_record(&Host::github_com(), data.into()).unwrap();
+        (d, left.checks)
     }
 
     fn rollup(d: &ngt_core::cache::PrDetailRecord) -> Option<CiState> {

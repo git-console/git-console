@@ -6460,7 +6460,7 @@
               ]
             },
             "threads_complete": {
-              "description": "Every thread was read (at most 100); `false`: some are missing.",
+              "description": "Every thread was read (at most 1,000, fewer for threads with many\ncomments); `false`: some are missing.",
               "type": "boolean"
             },
             "threads_total": {

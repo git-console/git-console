@@ -1079,7 +1079,7 @@ impl PrDetailView {
     }
 
     /// The rows above the description, wrapped, and the chosen thread's
-    /// first row. At the limit (100 threads of 50 comments) building them
+    /// first row. At the limit (then 100 threads of 50 comments) building them
     /// each frame cost most of the frame (NEX-73), so each part is built
     /// again only when what it shows changes. Above and below the
     /// threads: the width, an update, or the second (for "2m ago"). Each

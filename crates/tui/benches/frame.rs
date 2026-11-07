@@ -75,19 +75,20 @@ fn filter_keystroke(state: (App, queue::Sink)) -> (App, queue::Sink) {
     black_box(key_and_frame(black_box(state), KeyCode::Char('k')))
 }
 
-/// `n` to the next thread in the PR view at its limit (ADR 0017: 100
-/// threads of 50 comments, 100 checks), then a frame (NEX-73). Only the
+/// `n` to the next thread in the PR view with 100 threads of 50 comments
+/// and 100 checks (ADR 0017's limit; since #411 the frame budget tests
+/// measure the larger one), then a frame (NEX-73). Only the
 /// old and the new chosen thread are built again (NEX-88). Measured
 /// 7,024,498 on 2026-10-01. Before NEX-88 the setup drew no frame, so this
 /// measured the first frame too: 68,453,382 on 2026-09-27.
 const THREAD_CAP: u64 = 10_600_000;
 
-/// The PR view's first frame after its detail arrives at the limit: every
+/// The PR view's first frame after its detail arrives with 100 threads: every
 /// thread is built (NEX-88). Measured 68,573,408 on 2026-10-01.
 const ARRIVAL_CAP: u64 = 102_900_000;
 
 #[library_benchmark]
-#[bench::next_thread(args = (), setup = queue::app_with_every_thread, config = cap(THREAD_CAP, "frame::next_thread::__gungraun_wrapper_mod::next_thread"))]
+#[bench::next_thread(args = (), setup = queue::app_with_100_threads, config = cap(THREAD_CAP, "frame::next_thread::__gungraun_wrapper_mod::next_thread"))]
 fn next_thread(state: (App, queue::Sink)) -> (App, queue::Sink) {
     black_box(key_and_frame(black_box(state), KeyCode::Char('n')))
 }
@@ -95,7 +96,7 @@ fn next_thread(state: (App, queue::Sink)) -> (App, queue::Sink) {
 #[library_benchmark]
 #[bench::thread_arrival(
     args = (),
-    setup = queue::app_with_every_thread_arrived,
+    setup = queue::app_with_100_threads_arrived,
     config = cap(ARRIVAL_CAP, "frame::thread_arrival::__gungraun_wrapper_mod::thread_arrival")
 )]
 fn thread_arrival(state: (App, queue::Sink)) -> (App, queue::Sink) {

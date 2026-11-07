@@ -22,6 +22,9 @@ windows are different cases; first-page review-thread loss remains unproved.
 A later CI measurement failure is recorded in
 [report 47](47-instruction-gate-diagnostics.md). The speed job now keeps
 failed benchmark output for diagnosis.
+[Report 48](48-review-thread-pages.md) closes the first-page question:
+GitHub lists threads oldest first, so no stored thread leaves the first
+page without leaving GitHub; the detail now reads threads past it.
 The measurements and findings below describe the original review state.
 
 ## Tracked follow-ups

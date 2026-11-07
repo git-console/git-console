@@ -182,8 +182,8 @@ impl Provider for GitHub {
             )
             .await?;
         let stack = detail::stack_id(&answer.data);
-        let (d, read) = detail::to_record(self.client.host(), answer.data)?;
-        let d = detail::more_checks(&self.client, d, read).await?;
+        let (d, left) = detail::to_record(self.client.host(), answer.data)?;
+        let d = detail::more(&self.client, d, left).await?;
         detail::stack_base(&self.client, d, stack).await
     }
 
@@ -204,8 +204,8 @@ impl Provider for GitHub {
             .await?;
         let data: detail::DetailData = answer.data.into();
         let stack = detail::stack_id(&data);
-        let (d, read) = detail::to_record(self.client.host(), data)?;
-        let d = detail::more_checks(&self.client, d, read).await?;
+        let (d, left) = detail::to_record(self.client.host(), data)?;
+        let d = detail::more(&self.client, d, left).await?;
         detail::stack_base(&self.client, d, stack).await
     }
 

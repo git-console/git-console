@@ -1161,7 +1161,8 @@ pub struct ThreadsMeta {
     pub synced_at_ms: Option<i64>,
     /// The threads the host counts.
     pub threads_total: u64,
-    /// Every thread was read (at most 100); `false`: some are missing.
+    /// Every thread was read (at most 1,000, fewer for threads with many
+    /// comments); `false`: some are missing.
     pub threads_complete: bool,
     /// Only unresolved threads (`--unresolved`).
     pub unresolved: bool,

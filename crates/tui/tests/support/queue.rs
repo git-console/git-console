@@ -178,6 +178,21 @@ pub fn app_with_every_thread() -> (App, Sink) {
     (app, term)
 }
 
+/// `app_with_every_thread` with 100 threads, the limit before #411: the
+/// benchmarks keep the shape their counts were measured at.
+#[allow(dead_code)]
+pub fn app_with_100_threads() -> (App, Sink) {
+    let (app, mut term) = app_with_100_threads_arrived();
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    (app, term)
+}
+
+/// `app_with_every_thread_arrived` with 100 threads (#411).
+#[allow(dead_code)]
+pub fn app_with_100_threads_arrived() -> (App, Sink) {
+    every_thread_of(100, "A body.", None, None)
+}
+
 /// The PR view of the first PR with every review at its limit (NEX-151):
 /// 100 reviewers, each with a comment after their approval, and each
 /// approval with GitHub's longest text (65,536 characters) in long lines.
@@ -284,9 +299,14 @@ pub fn app_with_every_review() -> (App, Sink) {
     (app, term)
 }
 
-/// The PR view of the first PR at its limit (ADR 0017): 100 threads of 50
-/// comments, and 100 checks (NEX-73). Its detail arrived; no frame shows
-/// it yet.
+/// The threads of the PR view at its limit, each of 50 comments: 7,500,
+/// the most a detail holds (`ngt_github::detail::MORE_THREADS_BELOW`, #411).
+#[allow(dead_code)]
+pub const EVERY_THREAD: u64 = 150;
+
+/// The PR view of the first PR at its limit (ADR 0017, #411):
+/// `EVERY_THREAD` threads of 50 comments, and 100 checks (NEX-73). Its
+/// detail arrived; no frame shows it yet.
 #[allow(dead_code)]
 pub fn app_with_every_thread_arrived() -> (App, Sink) {
     app_with_every_thread_and("A body.", None)
@@ -314,6 +334,15 @@ fn every_thread(
     conversation: Option<ngt_core::cache::Conversation>,
     first: Option<&str>,
 ) -> (App, Sink) {
+    every_thread_of(EVERY_THREAD, body, conversation, first)
+}
+
+fn every_thread_of(
+    count: u64,
+    body: &str,
+    conversation: Option<ngt_core::cache::Conversation>,
+    first: Option<&str>,
+) -> (App, Sink) {
     use crossterm::event::{KeyCode, KeyEvent};
     use ngt_core::cache::{
         CheckKind, CheckRecord, CommentRecord, PrDetailView, PrView, ThreadRecord,
@@ -321,7 +350,7 @@ fn every_thread(
     let (mut app, term) = app_with_full_list();
     app.handle_key(KeyEvent::from(KeyCode::Enter));
     let hunk = "@@ -80,6 +80,9 @@ fn refresh() {\n     let token = cache.get();\n+    let _guard = lock.lock();\n+    if token.expired() {";
-    let threads = (0..100)
+    let threads = (0..count)
         .map(|t| ThreadRecord {
             node_id: format!("T_{t}"),
             path: format!("src/module_{}/file_{t}.rs", t % 7),
@@ -391,7 +420,7 @@ fn every_thread(
             requested_reviewers: vec![],
             requested_total: 0,
             threads,
-            threads_total: 100,
+            threads_total: count,
             thread_commits: Default::default(),
             merge_oid: Some(None),
             checks_at_ms: NOW,

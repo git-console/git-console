@@ -66,23 +66,9 @@ fragment Detail on PullRequest {
       }
     }
   }
-  reviewThreads(first: 100) {
-    totalCount
-    nodes {
-      id isResolved isOutdated path line originalLine startLine diffSide viewerCanResolve
-      viewerCanUnresolve
-      # The first comment's commit is the commit the thread was written
-      # on (NEX-33): `:xray pr` puts the thread under it.
-      comments(first: 50) {
-        totalCount
-        nodes {
-          databaseId author { login __typename } body createdAt diffHunk
-          authorAssociation state isMinimized minimizedReason
-          originalCommit { oid }
-        }
-      }
-    }
-  }
+  # The first 100 threads, oldest first; `detail::more` reads the rest
+  # (#411).
+  reviewThreads(first: 100) { ...Threads }
   # Each commit's message, for search (NEX-32): no extra rate-limit point.
   allCommits: commits(first: 100) {
     totalCount

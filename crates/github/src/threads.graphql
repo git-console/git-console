@@ -1,0 +1,21 @@
+# One page of a PR's review threads, oldest first (by each thread's first
+# comment): the detail's first page, and `detail::THREADS_PAGE` for the
+# pages after it (#411).
+fragment Threads on PullRequestReviewThreadConnection {
+  totalCount
+  pageInfo { hasNextPage endCursor }
+  nodes {
+    id isResolved isOutdated path line originalLine startLine diffSide viewerCanResolve
+    viewerCanUnresolve
+    # The first comment's commit is the commit the thread was written
+    # on (NEX-33): `:xray pr` puts the thread under it.
+    comments(first: 50) {
+      totalCount
+      nodes {
+        databaseId author { login __typename } body createdAt diffHunk
+        authorAssociation state isMinimized minimizedReason
+        originalCommit { oid }
+      }
+    }
+  }
+}

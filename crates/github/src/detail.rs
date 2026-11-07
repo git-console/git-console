@@ -25,6 +25,7 @@ macro_rules! detail_fragments {
     () => {
         concat!(
             include_str!("detail.graphql"),
+            include_str!("threads.graphql"),
             include_str!("base_rules.graphql"),
             include_str!("ci.graphql"),
             include_str!("context.graphql"),
@@ -69,6 +70,28 @@ pub const BY_NUMBER_NO_STACK: &str = concat!(
     "}\n",
     detail_fragments!()
 );
+
+/// The next page of a PR's review threads, by the PR's node ID (#411).
+pub const THREADS_PAGE: &str = concat!(
+    "query ($id: ID!, $after: String!) {\n",
+    "  node(id: $id) { __typename ... on PullRequest {\n",
+    "    reviewThreads(first: 100, after: $after) { ...Threads }\n",
+    "  } }\n",
+    "}\n",
+    include_str!("threads.graphql")
+);
+
+/// At most this many pages of threads after the first: 1,000 threads.
+/// A page costs about 1 point; a PR with more than 100 threads is rare
+/// (#411).
+pub const THREAD_PAGES: usize = 9;
+
+/// Another page of threads only while the threads read hold fewer
+/// comments than this. A page adds at most 5,000 (100 threads of 50), so
+/// a detail holds at most 7,500: the PR view's frame budget is measured
+/// there (`queue::every_thread`). Public PRs with 183 to 352 threads held
+/// 265 to 791 comments (#411).
+pub const MORE_THREADS_BELOW: usize = 2_500;
 
 /// For a layer of a native stack above its base (NEX-131): the stack
 /// base's rules, which GitHub applies to every layer, and each layer's
@@ -127,7 +150,7 @@ struct Extra {
     /// NEX-151. Missing: not asked (an answer shape from before).
     latest_opinionated_reviews: Option<Page<GqlReview>>,
     review_requests: Option<Page<GqlRequest>>,
-    review_threads: Option<Page<GqlThread>>,
+    review_threads: Option<ThreadPage>,
     all_commits: Option<Page<GqlCommitNode>>,
     stack: Option<GqlStack>,
     /// NEX-161. Without `nodes`: not asked (an answer shape from before).
@@ -532,6 +555,16 @@ struct Reviewer {
     combined_slug: Option<String>,
 }
 
+/// A page of threads. Without `pageInfo` (an answer shape from before
+/// #411): no page after it.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ThreadPage {
+    total_count: u64,
+    page_info: Option<checks::PageInfo>,
+    nodes: Vec<Option<GqlThread>>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct GqlThread {
@@ -573,9 +606,17 @@ struct GqlOid {
     oid: String,
 }
 
-/// Convert the answer for one PR. The checks hold the first page; `Read`
-/// knows whether more pages are left (`more_checks`).
-pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, checks::Read)> {
+/// What the first answer left to read: more pages of checks and of
+/// threads (`more`).
+pub struct Left {
+    pub checks: checks::Read,
+    /// The cursor after the threads read.
+    threads: Option<String>,
+}
+
+/// Convert the answer for one PR. The checks and the threads hold their
+/// first page; `Left` says what is left (`more`).
+pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, Left)> {
     let bad = |what: &str| Error::Host {
         host: host.to_string(),
         message: format!("PR detail answer is missing or has an invalid {what}"),
@@ -726,28 +767,97 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, check
             .map_err(|what: &str| bad(what))?,
     };
     let mut record = record;
-    for t in threads.nodes.into_iter().flatten() {
-        let (th, commit) = thread(t).map_err(|what| bad(&what))?;
-        if let Some(commit) = commit {
-            record.thread_commits.insert(th.node_id.clone(), commit);
-        }
-        record.threads.push(th);
-    }
-    Ok((record, read))
+    let after = add_threads(&mut record, threads).map_err(|what| bad(&what))?;
+    Ok((
+        record,
+        Left {
+            checks: read,
+            threads: after,
+        },
+    ))
 }
 
-/// Read the pages of checks the first answer left (NEX-89), at most
-/// `checks::DETAIL_PAGES`.
-pub async fn more_checks(
+/// Add one page of threads; a thread a page already gave is not added
+/// twice. The page's count is the total. Gives the cursor of the next
+/// page.
+fn add_threads(d: &mut PrDetailRecord, page: ThreadPage) -> Result<Option<String>, String> {
+    d.threads_total = page.total_count;
+    let mut seen: std::collections::HashSet<String> =
+        d.threads.iter().map(|t| t.node_id.clone()).collect();
+    for t in page.nodes.into_iter().flatten() {
+        let (th, commit) = thread(t)?;
+        if !seen.insert(th.node_id.clone()) {
+            continue;
+        }
+        if let Some(commit) = commit {
+            d.thread_commits.insert(th.node_id.clone(), commit);
+        }
+        d.threads.push(th);
+    }
+    Ok(page
+        .page_info
+        .filter(|p| p.has_next_page)
+        .and_then(|p| p.end_cursor))
+}
+
+/// Read the pages the first answer left: checks (NEX-89), at most
+/// `checks::DETAIL_PAGES`, and threads (#411), at most `THREAD_PAGES`.
+/// Pages are not one snapshot: the count of the last page is the total.
+/// A page that fails fails the read, so it never stores fewer threads
+/// than a whole read before it did.
+pub async fn more(
     client: &crate::Client,
     mut d: PrDetailRecord,
-    mut read: checks::Read,
+    left: Left,
 ) -> Result<PrDetailRecord> {
+    let mut read = left.checks;
     read.checks = std::mem::take(&mut d.checks);
     read.more(client, checks::DETAIL_PAGES).await?;
     d.checks = read.checks;
     d.checks_total = read.total;
+    more_threads(client, &mut d, left.threads).await?;
     Ok(d)
+}
+
+async fn more_threads(
+    client: &crate::Client,
+    d: &mut PrDetailRecord,
+    mut after: Option<String>,
+) -> Result<()> {
+    #[derive(Deserialize)]
+    struct Data {
+        node: Option<PageNode>,
+    }
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct PageNode {
+        review_threads: Option<ThreadPage>,
+    }
+    let comments = |d: &PrDetailRecord| d.threads.iter().map(|t| t.comments.len()).sum::<usize>();
+    let mut used = 0;
+    while used < THREAD_PAGES
+        && comments(d) < MORE_THREADS_BELOW
+        && let Some(cursor) = after.take()
+    {
+        used += 1;
+        let answer = client
+            .graphql::<Data>(
+                THREADS_PAGE,
+                serde_json::json!({ "id": d.pr.node_id, "after": cursor }),
+            )
+            .await?;
+        let bad = |what: &str| Error::Host {
+            host: client.host().to_string(),
+            message: format!("review threads page is missing or has an invalid {what}"),
+        };
+        let page = answer
+            .data
+            .node
+            .and_then(|n| n.review_threads)
+            .ok_or_else(|| bad("page"))?;
+        after = add_threads(d, page).map_err(|what| bad(&what))?;
+    }
+    Ok(())
 }
 
 /// One thread, and the commit its first comment was written on: `None`
@@ -939,6 +1049,53 @@ mod tests {
             layers.below(&place, 13953).unwrap().words(),
             "1 merged below"
         );
+    }
+
+    /// #411: GitHub's second page of kubernetes/kubernetes#140665's 115
+    /// threads (read 2026-11-07). Each thread is added once, with its
+    /// commit; the page's count is the total; the last page leaves no
+    /// cursor.
+    #[test]
+    fn a_page_of_threads_adds_each_thread_once() {
+        let text = include_str!("../tests/fixtures/threads_page_k8s_140665.json");
+        let v: serde_json::Value = serde_json::from_str(text).unwrap();
+        let page = || -> ThreadPage {
+            serde_json::from_value(v["data"]["node"]["reviewThreads"].clone()).unwrap()
+        };
+        let mut d = map(fixture("cli_13788")).unwrap();
+        let first = d.threads.len();
+        assert_eq!(add_threads(&mut d, page()), Ok(None));
+        assert_eq!((d.threads.len(), d.threads_total), (first + 15, 115));
+        assert!(
+            d.threads[first..].iter().all(
+                |t| t.node_id.starts_with("PRRT_") && d.thread_commits.contains_key(&t.node_id)
+            )
+        );
+        // The same page again adds nothing.
+        assert_eq!(add_threads(&mut d, page()), Ok(None));
+        assert_eq!(d.threads.len(), first + 15);
+    }
+
+    /// The first page says where the next starts (#411). An answer
+    /// without `pageInfo` (a shape from before) has no next page.
+    #[test]
+    fn the_first_page_of_threads_says_what_is_left() {
+        let left = |data: &serde_json::Value| {
+            to_record(
+                &Host::github_com(),
+                serde_json::from_value(data.clone()).unwrap(),
+            )
+            .unwrap()
+            .1
+            .threads
+        };
+        let mut data = fixture("cli_13788");
+        assert_eq!(left(&data), None);
+        data["node"]["reviewThreads"]["pageInfo"] =
+            serde_json::json!({ "hasNextPage": true, "endCursor": "Y3Vyc29y" });
+        assert_eq!(left(&data).as_deref(), Some("Y3Vyc29y"));
+        data["node"]["reviewThreads"]["pageInfo"]["hasNextPage"] = false.into();
+        assert_eq!(left(&data), None);
     }
 
     /// NEX-95: GitHub's answer for a head whose CI history it deleted

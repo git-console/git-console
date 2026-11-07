@@ -838,11 +838,13 @@ fn a_search_in_a_diff_of_80000_lines_repaints_within_budget() {
 /// 10 + t of its own file.
 fn every_thread_diff() -> std::sync::Arc<ngt_core::diff::rows::DiffRows> {
     use ngt_core::diff::{FileDiff, FileStatus, PrDiff};
-    let lines: Vec<String> = (1..=120)
+    // Every thread's line, and 10 more.
+    let n = queue::EVERY_THREAD + 20;
+    let lines: Vec<String> = (1..=n)
         .map(|i| format!(" let value_{i} = compute(input, {i}); // a line of ordinary width"))
         .collect();
-    let patch = format!("@@ -1,120 +1,120 @@\n{}", lines.join("\n"));
-    let files = (0..100)
+    let patch = format!("@@ -1,{n} +1,{n} @@\n{}", lines.join("\n"));
+    let files = (0..queue::EVERY_THREAD)
         .map(|t| FileDiff {
             path: format!("src/module_{}/file_{t}.rs", t % 7),
             previous_path: None,
@@ -858,7 +860,7 @@ fn every_thread_diff() -> std::sync::Arc<ngt_core::diff::rows::DiffRows> {
         base_oid: "b".repeat(40),
         base_ref: None,
         files,
-        files_total: 100,
+        files_total: queue::EVERY_THREAD,
         fetched_at_ms: 0,
         blob_oids_known: true,
     }))
@@ -896,8 +898,8 @@ fn a_diff_thread_with_a_huge_first_line_repaints_within_budget() {
     within_budget("diff thread with a huge first line", times);
 }
 
-/// NEX-205: the diff of a PR at the PR view's limit (100 threads of 50
-/// comments, one per file) shows each thread under its line. The diff's
+/// NEX-205: the diff of a PR at the PR view's limit (`EVERY_THREAD`
+/// threads of 50 comments, one per file) shows each thread under its line. The diff's
 /// arrival, `n`, Enter (unfolding 50 comments), scrolls and jumps each
 /// repaint within the frame budget.
 #[test]
@@ -2153,8 +2155,8 @@ fn a_keystroke_in_a_long_pr_view_repaints_within_budget() {
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
 
-/// NEX-73: the PR view at its limit (ADR 0017: 100 threads of 50 comments,
-/// and 100 checks). Moving between threads (`n`), scrolling and jumping
+/// NEX-73: the PR view at its limit (ADR 0017, #411: `EVERY_THREAD`
+/// threads of 50 comments, and 100 checks). Moving between threads (`n`), scrolling and jumping
 /// fit the frame budget.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
