@@ -2353,6 +2353,176 @@ async fn a_pr_detail_round_trips() {
     );
 }
 
+/// #418: a detail read keeps threads and comments by their host IDs. An
+/// unchanged read moves only the freshness, and a change to a thread or
+/// comment that is not a body writes no search index; an edited body
+/// re-indexes that comment alone. Added and gone rows still follow the
+/// read, and both indexes stay true to the comments (FTS5
+/// `integrity-check` with `rank = 1`).
+#[tokio::test]
+async fn a_detail_read_reindexes_only_the_comments_that_changed() {
+    let dir = Dir::new("detail-threads-kept");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    cache
+        .record_section_fetch(fetch("s", 100, true, vec![pr(1, 1, "a", 10)]))
+        .await
+        .unwrap();
+    let mut d = detail(
+        vec![],
+        vec![thread("T_1", false, &[5, 6]), thread("T_2", false, &[7])],
+    );
+    d.threads[0].comments[0].body = "The mutex is held across the await".into();
+    cache.record_pr_detail(200, d.clone()).await.unwrap();
+
+    let conn = Connection::open(cache.path()).unwrap();
+    // Every FTS5 write adds or changes segment rows in its `_data` table.
+    let index = |conn: &Connection| -> Vec<(String, i64, Vec<u8>)> {
+        conn.prepare(
+            "SELECT 'fts', id, block FROM comment_fts_data
+             UNION ALL SELECT 'trigram', id, block FROM comment_trigram_data ORDER BY 1, 2",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+    };
+    let found = |conn: &Connection, term: &str| -> (Vec<i64>, Vec<i64>) {
+        let ids = |sql: &str| -> Vec<i64> {
+            conn.prepare(sql)
+                .unwrap()
+                .query_map([format!("\"{term}\"")], |r| r.get(0))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        (
+            ids("SELECT rowid FROM comment_fts WHERE comment_fts MATCH ?1 ORDER BY rowid"),
+            ids("SELECT rowid FROM comment_trigram WHERE comment_trigram MATCH ?1 ORDER BY rowid"),
+        )
+    };
+    let whole = |conn: &Connection| {
+        for table in ["comment_fts", "comment_trigram"] {
+            conn.execute(
+                &format!("INSERT INTO {table} ({table}, rank) VALUES ('integrity-check', 1)"),
+                [],
+            )
+            .unwrap_or_else(|e| panic!("{table}: {e}"));
+        }
+    };
+    // The upsert writes a row when a column in its list differs: every
+    // stored column must be in it.
+    for (table, key, columns) in [
+        (
+            "review_threads",
+            "thread_node_id",
+            &write::THREAD_COLUMNS[..],
+        ),
+        (
+            "review_comments",
+            "comment_db_id",
+            &write::COMMENT_COLUMNS[..],
+        ),
+    ] {
+        let mut stored: Vec<String> = conn
+            .prepare("SELECT name FROM pragma_table_info(?1) WHERE name <> ?2 ORDER BY name")
+            .unwrap()
+            .query_map([table, key], |r| r.get(0))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        let mut listed = columns.to_vec();
+        listed.sort_unstable();
+        stored.sort_unstable();
+        assert_eq!(stored, listed, "{table}");
+    }
+    let before = index(&conn);
+    assert_eq!(found(&conn, "mutex"), (vec![5], vec![5]));
+
+    cache.record_pr_detail(300, d.clone()).await.unwrap();
+    assert_eq!(
+        stored(&cache).await.fetched_at_ms,
+        300,
+        "the freshness moves"
+    );
+    assert_eq!(index(&conn), before, "an unchanged read writes no index");
+
+    d.threads[0].is_resolved = true;
+    d.threads[0].viewer_can_unresolve = Some(true);
+    d.threads[0].comments[1].minimized = Some(true);
+    d.threads[0].comments[1].minimized_reason = Some("OUTDATED".into());
+    // Every other stored field of a thread and a comment: a field the
+    // write leaves out of its "changed" test would be lost.
+    let t = &mut d.threads[1];
+    t.path = "src/main.rs".into();
+    t.line = Some(3);
+    t.original_line = Some(2);
+    t.start_line = Some(1);
+    t.diff_side = Some("LEFT".into());
+    t.is_outdated = true;
+    t.comments_total = 4;
+    t.viewer_can_resolve = Some(false);
+    let c = &mut t.comments[0];
+    c.author_login = Some("copilot".into());
+    c.author_kind = ngt_proto::AuthorKind::Bot;
+    c.created_at_ms = 70;
+    c.diff_hunk = "@@ -1 +1 @@\n-a\n+b".into();
+    c.author_association = Some("MEMBER".into());
+    c.state = Some("SUBMITTED".into());
+    d.thread_commits.insert("T_2".into(), Some("c".repeat(40)));
+    cache.record_pr_detail(400, d.clone()).await.unwrap();
+    assert_eq!(stored(&cache).await.threads, d.threads);
+    let commit: (i64, Option<String>) = conn
+        .query_row(
+            "SELECT commit_known, commit_oid FROM review_threads WHERE thread_node_id = 'T_2'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(commit, (1, Some("c".repeat(40))));
+    assert_eq!(index(&conn), before, "no body changed");
+
+    d.threads[0].comments[0].body = "The lock is held across the await".into();
+    cache.record_pr_detail(500, d.clone()).await.unwrap();
+    assert_eq!(stored(&cache).await.threads, d.threads);
+    assert_ne!(index(&conn), before, "the edited body is indexed");
+    assert_eq!(found(&conn, "mutex"), (vec![], vec![]));
+    assert_eq!(found(&conn, "lock"), (vec![5], vec![5]));
+    whole(&conn);
+
+    // T_2 is gone, and comment 6 left T_1; T_3 is new.
+    d.threads.remove(1);
+    d.threads[0].comments.pop();
+    d.threads[0].comments_total = 1;
+    let mut new = thread("T_3", false, &[8]);
+    new.comments[0].body = "A new thread about the cache".into();
+    d.threads.push(new);
+    cache.record_pr_detail(600, d.clone()).await.unwrap();
+    assert_eq!(stored(&cache).await.threads, d.threads);
+    let ids: Vec<i64> = conn
+        .prepare("SELECT comment_db_id FROM review_comments ORDER BY 1")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(ids, [5, 8]);
+    assert_eq!(
+        found(&conn, "comment"),
+        (vec![], vec![]),
+        "6 and 7 left the indexes"
+    );
+    assert_eq!(found(&conn, "thread"), (vec![8], vec![8]));
+    whole(&conn);
+
+    // A read with no threads drops them all, and their comments.
+    d.threads.clear();
+    cache.record_pr_detail(700, d.clone()).await.unwrap();
+    assert!(stored(&cache).await.threads.is_empty());
+    assert_eq!(found(&conn, "lock"), (vec![], vec![]));
+    whole(&conn);
+}
+
 /// NEX-212: a stored row ngt cannot read fails the read with an error
 /// that names the part, never its text: `log_text` logs `Internal`
 /// messages whole, and the row holds logins.
@@ -2815,17 +2985,27 @@ async fn a_failed_detail_write_keeps_the_old_snapshot() {
         vec![thread("T_1", false, &[5])],
     );
     cache.record_pr_detail(100, good.clone()).await.unwrap();
-    // Two threads claim the same comment: the second insert fails.
-    let bad = detail(
-        vec![check("run:9", "FAILURE")],
-        vec![thread("T_8", false, &[42]), thread("T_9", false, &[42])],
-    );
-    assert!(cache.record_pr_detail(200, bad).await.is_err());
-    let got = stored(&cache).await;
-    assert_eq!(
-        (got.fetched_at_ms, got.checks, got.threads),
-        (100, good.checks, good.threads)
-    );
+    // Two threads claim the same comment, or a thread comes twice.
+    for (at, threads) in [
+        (
+            200,
+            vec![thread("T_8", false, &[42]), thread("T_9", false, &[42])],
+        ),
+        (
+            300,
+            vec![thread("T_1", false, &[5]), thread("T_1", true, &[6])],
+        ),
+        (400, vec![thread("T_8", false, &[42, 42])]),
+    ] {
+        let bad = detail(vec![check("run:9", "FAILURE")], threads);
+        let err = cache.record_pr_detail(at, bad).await.unwrap_err();
+        assert!(err.to_string().contains("twice"), "{err}");
+        let got = stored(&cache).await;
+        assert_eq!(
+            (got.fetched_at_ms, got.checks, got.threads),
+            (100, good.checks.clone(), good.threads.clone())
+        );
+    }
 }
 
 /// The schema rejects rows the code must never write.

@@ -724,7 +724,11 @@ only when the stored field of its own direction is 0.
     `pr_checks` (key `run:<id>` or `status:<node id>`; status and conclusion
     verbatim), `review_threads` (key: node ID) and `review_comments` (key:
     database ID). One fetch replaces them in one transaction; a fetch that
-    started earlier than the stored one never replaces it. No row means
+    started earlier than the stored one never replaces it. Threads and
+    comments are kept by their keys (#418): a row is written only when a
+    stored column differs (`THREAD_COLUMNS`, `COMMENT_COLUMNS`, each
+    checked against the table), so the comment search indexes change only
+    for a changed body; rows the fetch did not return are removed. No row means
     "never fetched", shown as unknown. A list fetch that did not ask for the
     viewer's review or the base branch keeps the stored values: not asked is
     not "none" (NEX-53).

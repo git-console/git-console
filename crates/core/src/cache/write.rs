@@ -19,6 +19,7 @@
 
 use ngt_proto::{CiState, Host, PrId, PrState, ReviewDecision};
 use std::path::Path;
+use std::sync::LazyLock;
 
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
@@ -460,6 +461,61 @@ pub(super) fn record_section_fetch(
 /// Run a write through the connection's statement cache. A write that
 /// loops over PRs, checks or comments then prepares each statement once,
 /// not once per row (NEX-219).
+/// The columns a detail read stores past each key (#418), in the order
+/// of the upsert's values. The upsert sets them, and writes a row only when
+/// one differs: one list, so no column can be left out of the test.
+pub(super) const THREAD_COLUMNS: [&str; 13] = [
+    "pr_pk",
+    "path",
+    "line",
+    "original_line",
+    "start_line",
+    "diff_side",
+    "is_resolved",
+    "is_outdated",
+    "comments_total",
+    "viewer_can_resolve",
+    "viewer_can_unresolve",
+    "commit_known",
+    "commit_oid",
+];
+pub(super) const COMMENT_COLUMNS: [&str; 10] = [
+    "thread_node_id",
+    "author_login",
+    "author_kind",
+    "body",
+    "created_at_ms",
+    "diff_hunk",
+    "author_association",
+    "state",
+    "is_minimized",
+    "minimized_reason",
+];
+static THREAD_UPSERT: LazyLock<String> =
+    LazyLock::new(|| upsert("review_threads", "thread_node_id", &THREAD_COLUMNS));
+static COMMENT_UPSERT: LazyLock<String> =
+    LazyLock::new(|| upsert("review_comments", "comment_db_id", &COMMENT_COLUMNS));
+
+/// Insert a row, or update the stored one when a column differs: an
+/// unchanged row is not written, and fires no trigger.
+fn upsert(table: &str, key: &str, columns: &[&str]) -> String {
+    let list =
+        |f: &dyn Fn(&str) -> String| columns.iter().map(|c| f(c)).collect::<Vec<_>>().join(", ");
+    let values = (1..=columns.len() + 1)
+        .map(|n| format!("?{n}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "INSERT INTO {table} ({key}, {}) VALUES ({values})
+         ON CONFLICT ({key}) DO UPDATE SET {}
+         WHERE ({}) IS NOT ({})",
+        list(&|c| c.to_owned()),
+        list(&|c| format!("{c} = excluded.{c}")),
+        list(&|c| format!("{table}.{c}")),
+        list(&|c| format!("excluded.{c}")),
+    )
+}
+
 fn execute_cached(
     conn: &Connection,
     sql: &str,
@@ -993,19 +1049,38 @@ pub(super) fn record_pr_detail(
         record_waiting(&tx, pk, started, &read)?;
     }
 
-    // Comments go with their threads (ON DELETE CASCADE).
-    tx.execute("DELETE FROM review_threads WHERE pr_pk = ?1", [pk])
-        .map_err(|e| Error::cache("replace threads", e))?;
+    // Threads and comments are kept by their host IDs (#418): a row the
+    // read returns unchanged is not written, so the comment search indexes
+    // change only for bodies that changed. The stored set is still exactly
+    // what the read returned (#411); comments go with their threads (ON
+    // DELETE CASCADE).
+    // A read names each thread and comment once: one that names one twice
+    // is not stored (an upsert would quietly keep the last).
+    let mut seen_threads = std::collections::HashSet::new();
+    let mut seen_comments = std::collections::HashSet::new();
+    for t in &d.threads {
+        if !seen_threads.insert(t.node_id.as_str())
+            || !t.comments.iter().all(|c| seen_comments.insert(c.db_id))
+        {
+            return Err(Error::Internal(
+                "a PR detail names a review thread or comment twice".into(),
+            ));
+        }
+    }
+    let threads = serde_json::to_string(&d.threads.iter().map(|t| &t.node_id).collect::<Vec<_>>())
+        .expect("strings serialize");
+    tx.execute(
+        "DELETE FROM review_threads
+         WHERE pr_pk = ?1 AND thread_node_id NOT IN (SELECT value FROM json_each(?2))",
+        params![pk, threads],
+    )
+    .map_err(|e| Error::cache("drop gone threads", e))?;
     for t in &d.threads {
         // NEX-33: not asked stays apart from "GitHub named none".
         let commit = d.thread_commits.get(&t.node_id);
         execute_cached(
             &tx,
-            "INSERT INTO review_threads (thread_node_id, pr_pk, path, line, original_line,
-                                         start_line, diff_side, is_resolved, is_outdated,
-                                         comments_total, viewer_can_resolve,
-                                         viewer_can_unresolve, commit_known, commit_oid)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            &THREAD_UPSERT,
             params![
                 t.node_id,
                 pk,
@@ -1024,16 +1099,28 @@ pub(super) fn record_pr_detail(
             ],
         )
         .map_err(|e| Error::cache("store thread", e))?;
-        for c in &t.comments {
+        let comments = t
+            .comments
+            .iter()
+            .map(|c| to_i64(c.db_id, "comment ID"))
+            .collect::<Result<Vec<_>>>()?;
+        execute_cached(
+            &tx,
+            "DELETE FROM review_comments
+             WHERE thread_node_id = ?1 AND comment_db_id NOT IN (SELECT value FROM json_each(?2))",
+            params![
+                t.node_id,
+                serde_json::to_string(&comments).expect("numbers serialize")
+            ],
+        )
+        .map_err(|e| Error::cache("drop gone comments", e))?;
+        for (c, id) in t.comments.iter().zip(comments) {
+            // The body's update trigger re-indexes only a changed body.
             execute_cached(
                 &tx,
-                "INSERT INTO review_comments (comment_db_id, thread_node_id, author_login,
-                                              author_kind, body, created_at_ms, diff_hunk,
-                                              author_association, state, is_minimized,
-                                              minimized_reason)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                &COMMENT_UPSERT,
                 params![
-                    to_i64(c.db_id, "comment ID")?,
+                    id,
                     t.node_id,
                     c.author_login,
                     kind_param(c.author_login.as_deref(), c.author_kind),

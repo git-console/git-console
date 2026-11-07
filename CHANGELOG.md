@@ -890,6 +890,16 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- A PR view's refresh no longer rewrites its review comments (#418).
+  Each refresh deleted every thread and comment and stored them again,
+  so both comment search indexes did the work for every comment. Now a
+  thread or comment is written only when something in it changed, and
+  the search indexes only when its text changed. With 50 threads of 10
+  comments of 2 KB (median of 30): a refresh with no change was 76 ms
+  and is now 1.5 ms, and writes 7 pages, not 1,221; one edited comment
+  or one resolved thread is 1.5 to 1.6 ms. Other cache writes wait that
+  much less behind it. Threads and comments the refresh no longer
+  returns still go, as before.
 - The preview pane says what a release word means: "unreleased: in no
   release yet", "none: the repo has no releases or tags", "? not known
   yet" (founder report 2026-11-06). The PR view reads "· unreleased",
