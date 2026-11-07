@@ -179,7 +179,10 @@ actionable.
   even on a public repo and answers 302 to a signed Azure blob link
   (10 minutes). Read it only through `Client::job_log`: no token, allowed
   hosts, the link never logged. The blob sends no gzip, honours `Range:
-  bytes=a-b` (206, `Content-Range: …/total`) but ignores `bytes=-N`. A
+  bytes=a-b` (206, `Content-Range: …/total`) but ignores `bytes=-N`.
+  `log_part` believes a part only when its `Content-Range` says it starts
+  where it was asked, holds exactly the bytes sent and ends inside a known
+  size; a 200 is the whole log, never the tail asked for (#415). A
   log starts with a BOM; a tail read starts mid-line. A check run's
   `databaseId` is the job ID; the step-log endpoint answers 404.
 - Native stacks (NEX-39): `PullRequest.stack` and `stackEntry` need no

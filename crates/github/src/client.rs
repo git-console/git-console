@@ -612,22 +612,30 @@ impl Client {
             return Err(self.bad("the log is stored on a host ngt does not read from"));
         }
         let window = self.pacing.log_window as u64;
-        let (partial, head, total) = self.log_part(&link, 0, window).await?;
-        match total {
-            Some(total) if partial && total > window => {
-                let start = total - window;
-                let (_, tail, _) = self.log_part(&link, start, window).await?;
+        let (head, total) = match self.log_part(&link, 0, window).await? {
+            Part::Whole(bytes) => return Ok(whole(bytes)),
+            Part::Range { bytes, total } => (bytes, total),
+        };
+        // Bytes 0..len with nothing after them: the whole log.
+        if total == head.len() as u64 {
+            return Ok(whole(head));
+        }
+        // One more read for the end; a log that changes between the two
+        // reads is an error, never a guess at where its bytes go.
+        let start = total.saturating_sub(window);
+        match self.log_part(&link, start, window).await? {
+            Part::Range { bytes, total: now }
+                if now == total && start.checked_add(bytes.len() as u64) == Some(total) =>
+            {
                 Ok(ngt_core::ci::JobLog {
-                    bytes: tail,
+                    bytes,
                     total,
                     start,
                 })
             }
-            _ => Ok(ngt_core::ci::JobLog {
-                total: head.len() as u64,
-                bytes: head,
-                start: 0,
-            }),
+            // The storage ignored the range: what it sent is all of it.
+            Part::Whole(bytes) => Ok(whole(bytes)),
+            Part::Range { .. } => Err(self.bad("the log changed while it was read; open it again")),
         }
     }
 
@@ -645,14 +653,9 @@ impl Client {
                 || host.eq_ignore_ascii_case(self.host.domain()))
     }
 
-    /// `len` bytes of the log from `from`: whether the answer was a part,
-    /// its bytes, and the whole log's size if the storage said it.
-    async fn log_part(
-        &self,
-        link: &reqwest::Url,
-        from: u64,
-        len: u64,
-    ) -> Result<(bool, Vec<u8>, Option<u64>)> {
+    /// Up to `len` bytes of the log from `from`, checked against what the
+    /// storage says it sent (RFC 9110 §14.4, §15.3.7).
+    async fn log_part(&self, link: &reqwest::Url, from: u64, len: u64) -> Result<Part> {
         // Never a default client: it would follow redirects and allow http.
         let blob = match self.blob.get() {
             Some(client) => client,
@@ -678,14 +681,19 @@ impl Client {
             .map_err(|e| self.network(&e))?;
         let status = resp.status();
         tracing::debug!(%status, "GET job log part");
-        let total = resp
+        let range = resp
             .headers()
             .get(CONTENT_RANGE)
             .and_then(|v| v.to_str().ok())
-            .and_then(|v| v.rsplit_once('/'))
-            .and_then(|(_, n)| n.parse::<u64>().ok());
+            .and_then(content_range);
         match status {
             StatusCode::OK | StatusCode::PARTIAL_CONTENT => {}
+            // An empty log has no byte 0 to send (§15.5.17).
+            StatusCode::RANGE_NOT_SATISFIABLE
+                if from == 0 && matches!(range, Some(ContentRange::Unsatisfied(0))) =>
+            {
+                return Ok(Part::Whole(Vec::new()));
+            }
             StatusCode::FORBIDDEN => {
                 return Err(self.bad("the link to the log expired; ask for it again"));
             }
@@ -699,7 +707,25 @@ impl Client {
             )),
             ReadError::Network(e) => self.network(&e),
         })?;
-        Ok((status == StatusCode::PARTIAL_CONTENT, bytes, total))
+        if status == StatusCode::OK {
+            return Ok(Part::Whole(bytes));
+        }
+        // A part must say where its bytes are, start where they were asked
+        // for, hold exactly them, and end inside the log.
+        let placed = match range {
+            Some(ContentRange::Bytes {
+                first,
+                last,
+                total: Some(total),
+            }) if first == from && last < total && last - first + 1 == bytes.len() as u64 => {
+                Some(total)
+            }
+            _ => None,
+        };
+        match placed {
+            Some(total) => Ok(Part::Range { bytes, total }),
+            None => Err(self.bad("the log storage sent a part ngt cannot place")),
+        }
     }
 
     fn bad(&self, message: &str) -> Error {
@@ -741,6 +767,60 @@ async fn read_capped(mut resp: Response, cap: usize) -> std::result::Result<Vec<
         buf.extend_from_slice(&chunk);
     }
     Ok(buf)
+}
+
+/// What the log storage sent for one range request.
+enum Part {
+    /// HTTP 200: the range was ignored and this is the whole log.
+    Whole(Vec<u8>),
+    /// HTTP 206: the bytes from the asked start, inside a log of `total`.
+    Range { bytes: Vec<u8>, total: u64 },
+}
+
+fn whole(bytes: Vec<u8>) -> ngt_core::ci::JobLog {
+    ngt_core::ci::JobLog {
+        total: bytes.len() as u64,
+        bytes,
+        start: 0,
+    }
+}
+
+/// A `Content-Range` header (RFC 9110 §14.4).
+#[derive(Debug, PartialEq, Eq)]
+enum ContentRange {
+    /// `bytes first-last/total`; `total` is `None` for `*`.
+    Bytes {
+        first: u64,
+        last: u64,
+        total: Option<u64>,
+    },
+    /// `bytes */total`, sent with 416.
+    Unsatisfied(u64),
+}
+
+/// `None` for anything but a well-formed byte range.
+fn content_range(value: &str) -> Option<ContentRange> {
+    // Digits only: `u64::from_str` also takes a leading `+`.
+    fn number(s: &str) -> Option<u64> {
+        (!s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| s.parse().ok())
+            .flatten()
+    }
+    let (unit, rest) = value.split_once(' ')?;
+    if !unit.eq_ignore_ascii_case("bytes") {
+        return None;
+    }
+    let (range, total) = rest.split_once('/')?;
+    if range == "*" {
+        return number(total).map(ContentRange::Unsatisfied);
+    }
+    let (first, last) = range.split_once('-')?;
+    let (first, last) = (number(first)?, number(last)?);
+    let total = match total {
+        "*" => None,
+        n => Some(number(n)?),
+    };
+    (first <= last).then_some(ContentRange::Bytes { first, last, total })
 }
 
 /// Map a non-success HTTP answer to an error. `Ok` means status 2xx.
@@ -1277,5 +1357,36 @@ mod tests {
         reset.insert("x-ratelimit-remaining", HeaderValue::from_static("0"));
         reset.insert("x-ratelimit-reset", HeaderValue::from_static("99999999999"));
         assert_eq!(rate_limit_wait(&reset, b""), Some(MAX_WAIT_SECS));
+    }
+
+    #[test]
+    fn a_content_range_is_read_only_when_well_formed() {
+        let bytes = |first, last, total| Some(ContentRange::Bytes { first, last, total });
+        assert_eq!(content_range("bytes 0-63/200"), bytes(0, 63, Some(200)));
+        assert_eq!(
+            content_range("Bytes 136-199/200"),
+            bytes(136, 199, Some(200))
+        );
+        assert_eq!(content_range("bytes 0-63/*"), bytes(0, 63, None));
+        assert_eq!(
+            content_range("bytes */0"),
+            Some(ContentRange::Unsatisfied(0))
+        );
+        for bad in [
+            "",
+            "bytes",
+            "bytes 0-63",
+            "items 0-63/200",
+            "bytes 63-0/200",
+            "bytes +0-63/200",
+            "bytes 0-+63/200",
+            "bytes -63/200",
+            "bytes 0-63/-1",
+            "bytes 0-63/2x",
+            "bytes */*",
+            "bytes 0-18446744073709551616/1",
+        ] {
+            assert_eq!(content_range(bad), None, "{bad:?}");
+        }
     }
 }

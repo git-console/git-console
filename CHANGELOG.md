@@ -1400,6 +1400,15 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A job's log never shows its first bytes as its end (#415). ngt took
+  the storage's word that a range read sent the bytes it asked for, so
+  storage that sent the head again showed it as the tail, hiding the
+  final failure lines. A part is now believed only when its
+  `Content-Range` (RFC 9110) says it starts where it was asked, holds
+  exactly the bytes sent and ends inside the log; a log that changes
+  between its two reads, or a part that does not say where it is, is an
+  error. A short part of a small log is read again, and an empty log
+  (416, `bytes */0`) reads as empty.
 - Landed names the right release on a repo that cuts each release on
   its own line and merges it back, as awlab-io/app does (founder report
   2026-11-06). Such a release is its own merge base with the branch, off

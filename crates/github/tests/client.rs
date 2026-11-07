@@ -4375,6 +4375,152 @@ mod job_logs {
         assert_eq!(got.bytes, log(200)[136..].to_vec());
     }
 
+    /// Log storage that sends these answers in turn (#415).
+    struct Answers(Vec<ResponseTemplate>, std::sync::atomic::AtomicUsize);
+
+    impl Respond for Answers {
+        fn respond(&self, _: &Request) -> ResponseTemplate {
+            let n = self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.0[n.min(self.0.len() - 1)].clone()
+        }
+    }
+
+    fn part(range: &str, bytes: Vec<u8>) -> ResponseTemplate {
+        ResponseTemplate::new(206)
+            .insert_header("content-range", range)
+            .set_body_bytes(bytes)
+    }
+
+    /// The log read through storage that sends `answers` in turn, and the
+    /// ranges ngt asked for.
+    async fn read(
+        window: usize,
+        answers: Vec<ResponseTemplate>,
+    ) -> (ngt_core::Result<ngt_core::ci::JobLog>, Vec<String>) {
+        let (server, client) = client(window).await;
+        link_to(&server, &format!("{}{LINK}", server.uri())).await;
+        Mock::given(method("GET"))
+            .and(path("/blob/job-logs.txt"))
+            .respond_with(Answers(answers, Default::default()))
+            .mount(&server)
+            .await;
+        let got = client.job_log("o/r", 7).await;
+        let asked = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter_map(|r| r.headers.get("range")?.to_str().ok().map(String::from))
+            .collect();
+        (got, asked)
+    }
+
+    /// The tail must be the bytes asked for: storage that sends the head
+    /// again is not believed (#415, RFC 9110 §14.4).
+    #[tokio::test]
+    async fn a_misplaced_log_tail_is_rejected() {
+        let head = part("bytes 0-63/200", log(64));
+        let (got, asked) = read(64, vec![head.clone(), head]).await;
+        let err = got.unwrap_err();
+        assert!(err.to_string().contains("cannot place"), "{err}");
+        assert_eq!(asked, ["bytes=0-63", "bytes=136-199"]);
+    }
+
+    #[tokio::test]
+    async fn a_part_that_does_not_say_where_it_is_is_rejected() {
+        for range in [
+            None,
+            Some("bytes 0-63"),
+            Some("bytes 0-63/2oo"),
+            Some("items 0-63/200"),
+            // More bytes said than sent.
+            Some("bytes 0-99/200"),
+            // Ends past the log.
+            Some("bytes 0-63/60"),
+            // A size ngt cannot place a tail in.
+            Some("bytes 0-63/*"),
+        ] {
+            let answer = match range {
+                Some(range) => part(range, log(64)),
+                None => ResponseTemplate::new(206).set_body_bytes(log(64)),
+            };
+            let (got, _) = read(64, vec![answer]).await;
+            let err = got.unwrap_err();
+            assert!(err.to_string().contains("cannot place"), "{range:?}: {err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_log_that_changes_between_its_reads_is_an_error() {
+        let (got, _) = read(
+            64,
+            vec![
+                part("bytes 0-63/200", log(64)),
+                part("bytes 136-199/300", log(200)[136..].to_vec()),
+            ],
+        )
+        .await;
+        let err = got.unwrap_err();
+        assert!(
+            err.to_string().contains("changed while it was read"),
+            "{err}"
+        );
+    }
+
+    /// Storage that ignores the tail's range sends the whole log: never
+    /// labelled with the asked start. Bigger than the window, it is refused.
+    #[tokio::test]
+    async fn an_ignored_tail_range_is_not_taken_for_the_tail() {
+        let head = part("bytes 0-63/200", log(64));
+        let (got, _) = read(
+            64,
+            vec![
+                head.clone(),
+                ResponseTemplate::new(200).set_body_bytes(log(200)),
+            ],
+        )
+        .await;
+        let err = got.unwrap_err();
+        assert!(err.to_string().contains("more than"), "{err}");
+        let (got, _) = read(
+            64,
+            vec![head, ResponseTemplate::new(200).set_body_bytes(log(50))],
+        )
+        .await;
+        let got = got.unwrap();
+        assert_eq!((got.bytes, got.total, got.start), (log(50), 50, 0));
+    }
+
+    /// RFC 9110 lets storage send less than asked: a short head of a small
+    /// log is not the whole log, and one more read gets the rest.
+    #[tokio::test]
+    async fn a_short_part_of_a_small_log_is_read_again() {
+        let (got, asked) = read(
+            1024,
+            vec![
+                part("bytes 0-49/100", log(50)),
+                part("bytes 0-99/100", log(100)),
+            ],
+        )
+        .await;
+        let got = got.unwrap();
+        assert_eq!((got.bytes, got.total, got.start), (log(100), 100, 0));
+        assert_eq!(asked, ["bytes=0-1023", "bytes=0-1023"]);
+    }
+
+    /// An empty log has no byte 0: storage answers 416 with its size, 0
+    /// (RFC 9110 §15.5.17). Any other 416 is an error.
+    #[tokio::test]
+    async fn an_empty_log_is_read_as_empty() {
+        let unsatisfied =
+            |range: &str| ResponseTemplate::new(416).insert_header("content-range", range);
+        let (got, _) = read(64, vec![unsatisfied("bytes */0")]).await;
+        let got = got.unwrap();
+        assert_eq!((got.bytes.len(), got.total, got.start), (0, 0, 0));
+        let (got, _) = read(64, vec![unsatisfied("bytes */200")]).await;
+        assert!(got.unwrap_err().to_string().contains("416"));
+    }
+
     #[tokio::test]
     async fn a_running_job_has_no_log_yet() {
         let (server, client) = client(1024).await;
