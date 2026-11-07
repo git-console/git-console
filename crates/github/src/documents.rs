@@ -95,6 +95,7 @@ pub(crate) fn documents() -> Vec<(Hosts, String, String)> {
             "landed_history_from",
             crate::landed::HISTORY_FROM.into(),
         ),
+        (All, "landed_ancestors", crate::landed::ANCESTORS.into()),
         (
             All,
             "landed_merged_search",
@@ -203,6 +204,7 @@ mod tests {
         ("compare.rs", "&trees_query(oids.len())", "compare_trees"),
         ("landed.rs", "HISTORY", "landed_history"),
         ("landed.rs", "HISTORY_FROM", "landed_history_from"),
+        ("landed.rs", "ANCESTORS", "landed_ancestors"),
         ("landed.rs", "MERGED_SEARCH", "landed_merged_search"),
         ("landed.rs", "MERGED", "landed_merged"),
         ("landed.rs", "&query", "landed_commit_prs"),

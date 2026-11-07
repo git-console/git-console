@@ -1329,12 +1329,23 @@ mod merged_pr {
         ];
         assert_eq!(
             line(&screen(merged(three, None))),
-            "Landed  into trunk 3h ago as ccccccc and 2 more · CI ✗ failing (Lint) · release unreleased"
+            "Landed  into trunk 3h ago as ccccccc and 2 more · CI ✗ failing (Lint) · unreleased"
         );
         let unknown = vec![landed('a', Ci::Unknown, Release::Unknown)];
         assert!(
-            line(&screen(merged(unknown, None))).ends_with("CI ? not known · release ? release")
+            line(&screen(merged(unknown, None))).ends_with("CI ? not known · release ? not known")
         );
+        let none = vec![landed('a', Ci::Pass, Release::NoReleases)];
+        assert!(line(&screen(merged(none, None))).ends_with("· no releases"));
+        let tagged = vec![landed(
+            'a',
+            Ci::Pass,
+            Release::Tag {
+                name: "v2.1.0".into(),
+                prerelease: false,
+            },
+        )];
+        assert!(line(&screen(merged(tagged, None))).ends_with("· release v2.1.0"));
         assert_eq!(
             line(&screen(merged(vec![], Some(Some("d".repeat(40)))))),
             "Landed  merged as ddddddd · not in :landed, which holds 30 days of your repos"
@@ -25920,6 +25931,29 @@ mod feed_preview {
         let sizes = after.lines().filter(|l| l.starts_with(" Size ")).count();
         assert_eq!(sizes, 1, "{after}");
         assert!(after.contains("+120"), "{after}");
+    }
+
+    /// Founder report 2026-11-06: "unreleased", "no releases" and
+    /// "? release" read alike in the list. The pane says what each means.
+    #[test]
+    fn landed_pane_says_what_each_release_word_means() {
+        let mut h = landed_view::opened(IconSet::Unicode);
+        let mut seen = Vec::new();
+        for _ in 0..12 {
+            let p = pane(&h.screen(200, 50));
+            if let Some(l) = p.lines().find(|l| l.starts_with(" Release ")) {
+                seen.push(l.trim_end().to_owned());
+            }
+            h.press(KeyCode::Down);
+        }
+        for want in [
+            " Release unreleased: in no release yet",
+            " Release none: the repo has no releases or tags",
+            " Release ? not known yet",
+            " Release v2.101.0",
+        ] {
+            assert!(seen.iter().any(|l| l == want), "{want:?} not in {seen:#?}");
+        }
     }
 
     #[test]

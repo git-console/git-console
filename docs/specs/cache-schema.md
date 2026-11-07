@@ -847,10 +847,22 @@ only when the stored field of its own direction is 0.
     sync that reads history numbers the new commits above the commit
     where the read meets the stored chain. A force push drops the rows
     above that commit; a read that meets nothing starts the chain again.
-    Each tag's `base_seq` is the number of its merge base with the branch:
-    its own commit when that is on the chain, else a REST compare
-    `tip...tag`. 0: the base is older than the chain. A commit is in a tag
-    when its number is at or below the tag's `base_seq`. The first release
+    Each tag's `base_seq` is the number of the newest chain commit it
+    holds: its own commit's when that is on the chain, else its merge base
+    with the branch (a REST compare `tip...tag`, read from page 2, which
+    lists no files) when that is on the chain. A merge base off the chain
+    (a release cut on its own line and merged back, as on awlab-io/app;
+    founder report 2026-11-06) is placed from the tag's own newest 100
+    ancestors: the newest chain commit among them, kept only when a
+    compare shows the tag does not hold the next chain commit up (the
+    chain is a line: a tag that holds a chain commit holds every one
+    below it). The tag, not the merge base: with two best merge bases
+    GitHub names one, which may hold less. With none
+    among them, a compare with the lowest chain row tells 0 from not
+    known. 0: it holds no chain commit; NULL: not known yet. One sync
+    places at most 20 tags this way, newest first; the rest are placed by
+    the next reads (step 59 placed the stored 0s again). A commit is in a
+    tag when its number is at or below the tag's `base_seq`. The first release
     is the earliest published tag that holds it. A tag whose name has no
     digit, or that was seen at another commit, is `moving` and never
     counts. A backport (cherry-pick) is "not contained": this goes by
@@ -1877,6 +1889,10 @@ only when the stored field of its own direction is 0.
 - An outdated fetch changes no membership; a failure keeps data and age.
 - A landed PR's size stays with its PR, goes with a new PR link, and is
   read once; a failed size read keeps the landings (rule 56).
+- A release merged back from its own line is placed at the newest chain
+  commit it holds, and only when a compare proves it; a cache from
+  before step 59 places its 0s again and keeps every other placement
+  (rule 20).
 - A push's PR read is stored at the PR's head then; a push shows it
   only at its own head, else as a later size; a failed read stores no
   PR and backs off, with a strike only for a push that failed alone; a

@@ -183,6 +183,10 @@ struct State {
     tags_calls: Mutex<Vec<i64>>,
     bases: Mutex<VecDeque<Result<String>>>,
     base_calls: Mutex<Vec<(String, String)>>,
+    /// Answers for `ancestors`, and the commit each asked for; with none
+    /// queued, an error.
+    ancestors: Mutex<VecDeque<Result<Option<Vec<String>>>>>,
+    ancestor_calls: Mutex<Vec<String>>,
     /// Answers for `waiting_workflows` (NEX-89), and the PRs each asked
     /// for; with none queued, the host returns no PR.
     waiting: Mutex<VecDeque<Result<Vec<crate::provider::Waiting>>>>,
@@ -662,6 +666,12 @@ impl Provider for Fake {
             .push((oid.to_owned(), after));
         let next = self.0.below.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no history below answer".into())))
+    }
+
+    async fn ancestors(&self, _repo_node_id: &str, oid: &str) -> Result<Option<Vec<String>>> {
+        self.0.ancestor_calls.lock().unwrap().push(oid.to_owned());
+        let next = self.0.ancestors.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no ancestors answer".into())))
     }
 
     async fn merged_prs_between(
@@ -10557,6 +10567,217 @@ mod landed {
                 (o('c'), released("v1.1.0-rc.1")),
                 (o('b'), released("v1.1.0-rc.1")),
             ]
+        );
+    }
+
+    /// Founder report 2026-11-06 (awlab-io/app): each release is a merge
+    /// of the last release and a commit of the branch, and the release
+    /// line is merged back. Its merge base with the tip is the release
+    /// itself, off the first-parent chain. Its history places it: the
+    /// newest chain commit in it, proved by one compare with the next one
+    /// up. Before, each such release held nothing, and every commit
+    /// showed "unreleased".
+    #[tokio::test]
+    async fn a_release_merged_back_is_placed_by_its_history() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-release-line").await;
+        first_sync(&state);
+        // c landed 60 minutes ago and b 120; the chain is c, b, a.
+        state.tags.lock().unwrap().push_back(releases(vec![
+            tag("v2", 'r', 20 * MIN),
+            tag("v1", 'q', 90 * MIN),
+        ]));
+        state.bases.lock().unwrap().extend([
+            // v2: merged back, so it is its own merge base. c is the top.
+            Ok(o('r')),
+            // v1: its own merge base too; it does not hold c.
+            Ok(o('q')),
+            Ok(o('b')),
+        ]);
+        state.ancestors.lock().unwrap().extend([
+            Ok(Some(vec![o('r'), o('c'), o('q'), o('b'), o('a')])),
+            Ok(Some(vec![o('q'), o('p'), o('b'), o('a')])),
+        ]);
+        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        assert_eq!(
+            release_of(&feed(&cache).await),
+            [(o('c'), released("v2")), (o('b'), released("v1"))]
+        );
+        assert_eq!(
+            *state.base_calls.lock().unwrap(),
+            [(o('c'), o('r')), (o('c'), o('q')), (o('q'), o('c'))]
+        );
+        assert_eq!(*state.ancestor_calls.lock().unwrap(), [o('r'), o('q')]);
+    }
+
+    /// Each answer `place` can give, and what each costs. The chain is c
+    /// (3), b (2), a (1); 9 is a first parent read below it.
+    #[tokio::test]
+    async fn a_release_off_the_chain_is_placed_only_when_proved() {
+        fresh_clock();
+        let (_dir, _cache, state) = setup("landed-place").await;
+        let (a, b, c, nine) = (o('a'), o('b'), o('c'), o('9'));
+        let seqs: std::collections::HashMap<&str, i64> =
+            [(c.as_str(), 3), (b.as_str(), 2), (a.as_str(), 1)].into();
+        let on = crate::landed::Chain {
+            by_seq: seqs.iter().map(|(o, s)| (*s, *o)).collect(),
+            first: [c.as_str(), b.as_str(), a.as_str(), nine.as_str()].into(),
+            seqs,
+        };
+        let empty = crate::landed::Chain {
+            seqs: Default::default(),
+            by_seq: Default::default(),
+            first: Default::default(),
+        };
+        let fake = Fake(state.clone());
+        let place = async |on: &crate::landed::Chain<'_>| {
+            crate::landed::place(&fake, 7, "R_7", &c, &o('t'), on).await
+        };
+        let answer = |bases: Vec<char>, ancestors: Option<Option<Vec<char>>>| {
+            state.base_calls.lock().unwrap().clear();
+            state.ancestor_calls.lock().unwrap().clear();
+            state
+                .bases
+                .lock()
+                .unwrap()
+                .extend(bases.into_iter().map(|x| Ok(o(x))));
+            if let Some(list) = ancestors {
+                state
+                    .ancestors
+                    .lock()
+                    .unwrap()
+                    .push_back(Ok(list.map(|l| l.into_iter().map(o).collect())));
+            }
+        };
+        let calls = || {
+            (
+                state.base_calls.lock().unwrap().len(),
+                state.ancestor_calls.lock().unwrap().len(),
+            )
+        };
+        // Its merge base is on the chain: one compare.
+        answer(vec!['b'], None);
+        assert_eq!(place(&on).await.unwrap(), Some(2));
+        assert_eq!(calls(), (1, 0));
+        // A first parent below the chain holds nothing in it.
+        answer(vec!['9'], None);
+        assert_eq!(place(&on).await.unwrap(), Some(0));
+        assert_eq!(calls(), (1, 0));
+        // Off the chain: its newest chain commit is b, and it does not
+        // hold c.
+        answer(vec!['t', 'b'], Some(Some(vec!['t', 's', 'b', 'a'])));
+        assert_eq!(place(&on).await.unwrap(), Some(2));
+        assert_eq!(
+            *state.base_calls.lock().unwrap().last().unwrap(),
+            (o('t'), c.clone())
+        );
+        assert_eq!(calls(), (2, 1));
+        // Two best merge bases (a criss-cross merge): GitHub names m, off
+        // the chain, which holds only a. The release itself holds b, so
+        // its own history is read and the proof goes with it.
+        answer(vec!['m', 'b'], Some(Some(vec!['t', 'm', 'b', 'a'])));
+        assert_eq!(place(&on).await.unwrap(), Some(2));
+        assert_eq!(*state.ancestor_calls.lock().unwrap(), [o('t')]);
+        assert_eq!(
+            *state.base_calls.lock().unwrap(),
+            [(c.clone(), o('t')), (o('t'), c.clone())]
+        );
+        // It holds c after all (clock skew hid it): not known.
+        answer(vec!['t', 'c'], Some(Some(vec!['t', 's', 'b', 'a'])));
+        assert_eq!(place(&on).await.unwrap(), None);
+        // The top of the chain needs no proof.
+        answer(vec!['t'], Some(Some(vec!['t', 'c', 'b'])));
+        assert_eq!(place(&on).await.unwrap(), Some(3));
+        assert_eq!(calls(), (1, 1));
+        // No chain commit among its newest ancestors, and it does not hold
+        // the lowest: it holds none.
+        answer(vec!['t', '8'], Some(Some(vec!['t', 's', '8'])));
+        assert_eq!(place(&on).await.unwrap(), Some(0));
+        assert_eq!(
+            *state.base_calls.lock().unwrap().last().unwrap(),
+            (o('t'), a.clone())
+        );
+        // It holds the lowest: its chain commits are further down. Not
+        // known.
+        answer(vec!['t', 'a'], Some(Some(vec!['t', 's'])));
+        assert_eq!(place(&on).await.unwrap(), None);
+        // The host has no such commit.
+        answer(vec!['t'], Some(None));
+        assert_eq!(place(&on).await.unwrap(), None);
+        // No chain stored: nothing it could hold, and no history read.
+        answer(vec!['t'], None);
+        assert_eq!(place(&empty).await.unwrap(), Some(0));
+        assert_eq!(calls(), (1, 0));
+        // A failed read fails the placement, and the list with it.
+        answer(vec!['t'], None);
+        state
+            .ancestors
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::Internal("down".into())));
+        assert!(place(&on).await.is_err());
+    }
+
+    /// One sync places at most `PLACES_PER_SYNC` releases off the chain,
+    /// newest first; the rest stay not known until the next read places
+    /// them. A release on the chain costs nothing and is never held back.
+    #[tokio::test(start_paused = true)]
+    async fn releases_off_the_chain_are_placed_a_few_per_sync() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-place-cap").await;
+        first_sync(&state);
+        let n = crate::landed::PLACES_PER_SYNC;
+        // Releases off the chain that hold b, published after b landed
+        // (120 minutes ago), newest first: the oldest is the last placed.
+        // The newest is on the chain.
+        let list = |ago: u32| {
+            let mut tags = vec![tag("v2.0", 'c', (ago - n as u32 - 1) * MIN)];
+            tags.extend(
+                (0..=n)
+                    .rev()
+                    .map(|i| tag(&format!("v1.{i}"), 'q', (ago - i as u32) * MIN)),
+            );
+            tags
+        };
+        state.tags.lock().unwrap().push_back(releases(list(100)));
+        state
+            .bases
+            .lock()
+            .unwrap()
+            .extend((0..n).map(|_| Ok(o('b'))));
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert_eq!(state.base_calls.lock().unwrap().len(), n);
+        // b: v1.0 (the oldest) is not placed, so the first release that
+        // holds it is not known.
+        assert_eq!(
+            release_of(&feed(&cache).await)[1],
+            (o('b'), crate::landed::Release::Unknown)
+        );
+
+        tokio::time::sleep(crate::landed::TAGS_EVERY).await;
+        quiet_sync(
+            &state,
+            'c',
+            vec![commit('c', 'b'), commit('b', 'a'), commit('a', '9')],
+        );
+        state.tags.lock().unwrap().push_back(releases(list(85)));
+        state.bases.lock().unwrap().push_back(Ok(o('b')));
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert_eq!(state.base_calls.lock().unwrap().len(), n + 1);
+        assert_eq!(
+            *state.base_calls.lock().unwrap().last().unwrap(),
+            (o('c'), o('q'))
+        );
+        assert_eq!(
+            release_of(&feed(&cache).await)[1],
+            (o('b'), released("v1.0"))
         );
     }
 

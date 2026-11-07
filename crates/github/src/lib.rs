@@ -387,6 +387,10 @@ impl Provider for GitHub {
         landed::history_from(&self.client, repo_node_id, oid, after).await
     }
 
+    async fn ancestors(&self, repo_node_id: &str, oid: &str) -> Result<Option<Vec<String>>> {
+        landed::ancestors(&self.client, repo_node_id, oid).await
+    }
+
     async fn merged_prs_between(
         &self,
         full_name: &str,

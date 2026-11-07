@@ -19,7 +19,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::checks;
-use super::landed::{ci_label, release_label};
+use super::landed::{ci_label, release_words};
 use super::popup::{Choice, Filter, Look, Memory, Step};
 use super::status::{Fresh, NOT_KNOWN};
 use super::text::{clean, fit, fit_middle, width, wrap_line};
@@ -1063,8 +1063,8 @@ impl PrDetailView {
             let names: Vec<String> = tip.failed.iter().map(|n| clean(n)).collect();
             spans.push(Span::styled(format!(" ({})", names.join(", ")), t.alert));
         }
-        spans.push(Span::raw(" · release "));
-        let (release, release_style) = release_label(&tip.release, 40, t);
+        spans.push(Span::raw(" · "));
+        let (release, release_style) = release_words(&tip.release, t);
         spans.push(Span::styled(release, release_style));
         // A rebase merge lands several commits; a revert can undo any.
         if let Some(words) = l

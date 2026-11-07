@@ -75,6 +75,21 @@ pub const HISTORY_FROM: &str = "query ($id: ID!, $oid: GitObjectID!, $after: Str
   }
 }";
 
+/// The IDs of a commit's newest 100 ancestors (founder report
+/// 2026-11-06): 1 point, about 0.5 s and 5.5 KB on cli/cli
+/// (2026-11-06).
+pub const ANCESTORS: &str = "query ($id: ID!, $oid: GitObjectID!) {
+  node(id: $id) {
+    __typename
+    ... on Repository {
+      object(oid: $oid) {
+        __typename
+        ... on Commit { history(first: 100) { nodes { oid } } }
+      }
+    }
+  }
+}";
+
 /// PRs merged in a time window (NEX-175): 1 point and about 0.8 s per
 /// page of 50 on microsoft/vscode, where `merged_prs` (newest updated
 /// first) does not reach landings two weeks old.
@@ -191,6 +206,20 @@ struct FromRepo {
     #[serde(rename = "__typename")]
     typename: String,
     object: Option<FromCommit>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AncestorsRepo {
+    #[serde(rename = "__typename")]
+    typename: String,
+    object: Option<AncestorsCommit>,
+}
+
+#[derive(Debug, Deserialize)]
+struct AncestorsCommit {
+    #[serde(rename = "__typename")]
+    typename: String,
+    history: Option<Nodes<Oid>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -333,6 +362,46 @@ pub async fn history_from(
         object.history.ok_or_else(|| bad(client, "history"))?,
     )
     .map(Some)
+}
+
+/// `oid` and its newest ancestors, newest first. `None`: the repo has
+/// no such object.
+pub async fn ancestors(
+    client: &Client,
+    repo_node_id: &str,
+    oid: &str,
+) -> Result<Option<Vec<String>>> {
+    if !is_oid(oid) {
+        return Err(Error::Internal("ancestors of a non-commit".into()));
+    }
+    let answer = client
+        .graphql::<NodeData<AncestorsRepo>>(
+            ANCESTORS,
+            serde_json::json!({ "id": repo_node_id, "oid": oid }),
+        )
+        .await?;
+    let repo = answer.data.node.ok_or_else(gone)?;
+    if repo.typename != "Repository" {
+        return Err(bad(client, "type"));
+    }
+    let Some(object) = repo.object else {
+        return Ok(None);
+    };
+    if object.typename != "Commit" {
+        return Err(bad(client, "commit"));
+    }
+    let oids: Vec<String> = object
+        .history
+        .ok_or_else(|| bad(client, "history"))?
+        .nodes
+        .into_iter()
+        .flatten()
+        .map(|c| c.oid)
+        .collect();
+    if oids.first().map(String::as_str) != Some(oid) || !oids.iter().all(|o| is_oid(o)) {
+        return Err(bad(client, "commit ID"));
+    }
+    Ok(Some(oids))
 }
 
 fn page(client: &Client, h: History) -> Result<HistoryPage> {
@@ -1242,8 +1311,11 @@ struct Sha {
     sha: String,
 }
 
-/// The merge base of `tip` and `other`. `tip...other` lists only the
-/// changes from the base to `other`: none for a tag on the branch.
+/// The merge base of `tip` and `other`, from page 2 of their compare:
+/// GitHub lists the changed files on page 1 only (founder report
+/// 2026-11-06). Page 1 of a release against a chain commit on
+/// awlab-io/app took up to 1 MB; page 2 took 11 to 14 KB, with the same
+/// merge base.
 pub async fn merge_base(
     client: &Client,
     repo_db_id: u64,
@@ -1255,7 +1327,7 @@ pub async fn merge_base(
     }
     let (c, _) = client
         .rest_get::<Compare>(&format!(
-            "/repositories/{repo_db_id}/compare/{tip}...{other}?per_page=1"
+            "/repositories/{repo_db_id}/compare/{tip}...{other}?per_page=1&page=2"
         ))
         .await?;
     if !is_oid(&c.merge_base_commit.sha) {

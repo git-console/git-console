@@ -2535,6 +2535,66 @@ mod landed {
         assert!(gh.history_from("R_1", "trunk", None).await.is_err());
     }
 
+    /// Founder report 2026-11-06: a release off the first-parent chain is
+    /// placed by the IDs of its newest ancestors. The query asks for IDs
+    /// only. A missing commit is `None`; a history that does not begin
+    /// with the commit asked for, or an ID that is not one, is refused.
+    #[tokio::test]
+    async fn ancestors_are_read_as_ids_only() {
+        let (server, gh) = setup().await;
+        let (t, a, b) = ("1".repeat(40), "2".repeat(40), "3".repeat(40));
+        let history = |oids: &[&str]| {
+            json!({ "data": { "node": { "__typename": "Repository", "object": {
+                "__typename": "Commit",
+                "history": { "nodes": oids.iter().map(|o| json!({ "oid": o })).collect::<Vec<_>>() }
+            } } } })
+        };
+        Mock::given(method("POST"))
+            .and(body_partial_json(
+                json!({ "query": ngt_github::landed::ANCESTORS, "variables": { "id": "R_1", "oid": t } }),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(history(&[&t, &a, &b])))
+            .expect(1)
+            .mount(&server)
+            .await;
+        assert_eq!(
+            gh.ancestors("R_1", &t).await.unwrap(),
+            Some(vec![t.clone(), a.clone(), b.clone()])
+        );
+        assert!(!ngt_github::landed::ANCESTORS.contains("message"));
+
+        Mock::given(method("POST"))
+            .and(body_partial_json(json!({ "variables": { "oid": a } })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(history(&[&b, &a])))
+            .expect(1)
+            .mount(&server)
+            .await;
+        assert!(gh.ancestors("R_1", &a).await.is_err(), "begins elsewhere");
+        Mock::given(method("POST"))
+            .and(body_partial_json(json!({ "variables": { "oid": b } })))
+            .respond_with(ResponseTemplate::new(200).set_body_json(history(&[&b, "main"])))
+            .expect(1)
+            .mount(&server)
+            .await;
+        assert!(gh.ancestors("R_1", &b).await.is_err(), "not an ID");
+
+        let missing = "0".repeat(40);
+        Mock::given(method("POST"))
+            .and(body_partial_json(
+                json!({ "variables": { "oid": missing } }),
+            ))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": {
+                "__typename": "Repository", "object": null } } })),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        assert_eq!(gh.ancestors("R_1", &missing).await.unwrap(), None);
+        // Not an object ID: never sent.
+        assert!(gh.ancestors("R_1", "v1.0").await.is_err());
+    }
+
     /// NEX-175: PRs merged in a time window come from one search (cli/cli,
     /// 2026-10-10). The window goes out as UTC times; a PR into another
     /// branch is left out. A name the query cannot hold as it is is not
@@ -3514,8 +3574,8 @@ mod landed {
         assert_eq!((got.source, got.tags.len()), (TagSource::None, 0));
     }
 
-    /// The compare goes tip first, so the answer lists only the changes
-    /// of the tag (none for a tag on the branch). Shape from cli/cli.
+    /// The merge base comes from page 2 of the compare, which lists no
+    /// files, whichever way round the two commits are. Shape from cli/cli.
     #[tokio::test]
     async fn a_merge_base_comes_from_a_compare_from_the_tip() {
         let (server, gh) = setup().await;
@@ -3524,6 +3584,7 @@ mod landed {
                 "/repositories/212613049/compare/{TIP}...{PARENT}"
             )))
             .and(query_param("per_page", "1"))
+            .and(query_param("page", "2"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "status": "behind", "ahead_by": 0, "behind_by": 22, "total_commits": 0,
                 "merge_base_commit": { "sha": PARENT }, "commits": [], "files": [] })))

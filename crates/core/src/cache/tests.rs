@@ -2931,6 +2931,49 @@ async fn the_release_schema_rejects_bad_rows() {
     }
 }
 
+/// Founder report 2026-11-06: a release stored before step 59 as holding
+/// no chain commit is placed again; every other placement stays.
+#[tokio::test]
+async fn releases_placed_below_the_chain_are_placed_again_after_the_step() {
+    let dir = Dir::new("release-replace-upgrade");
+    let path = Cache::open(&dir.0, &owner(1, "repo"))
+        .unwrap()
+        .path()
+        .to_owned();
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(&format!(
+        "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
+           VALUES (7, 'R_7', 'o/r', 0, 1);
+         INSERT INTO release_tags (repo_db_id, name, commit_oid, at_ms, prerelease, moving, base_seq)
+           VALUES (7, 'v1', '{a}', 1, 0, 0, 0), (7, 'v2', '{a}', 2, 0, 0, 5),
+                  (7, 'v3', '{a}', 3, 0, 0, NULL), (7, 'nightly', '{a}', 4, 0, 1, NULL);
+         PRAGMA user_version = 58;",
+        a = "a".repeat(40),
+    ))
+    .unwrap();
+    drop(conn);
+    drop(Cache::open(&dir.0, &owner(1, "repo")).unwrap());
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    let tags: Vec<(String, Option<i64>)> = conn
+        .prepare("SELECT name, base_seq FROM release_tags ORDER BY name")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        tags,
+        [
+            ("nightly".into(), None),
+            ("v1".into(), None),
+            ("v2".into(), Some(5)),
+            ("v3".into(), None),
+        ]
+    );
+}
+
 /// NEX-175: the chain read below goes under the stored chain's lowest
 /// row. When numbers would reach 0, every row and placed tag moves up
 /// first; a tag placed below the chain is placed again. A read that began

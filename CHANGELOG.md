@@ -890,6 +890,11 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The preview pane says what a release word means: "unreleased: in no
+  release yet", "none: the repo has no releases or tags", "? not known
+  yet" (founder report 2026-11-06). The PR view reads "· unreleased",
+  "· no releases" and "· release ? not known", no longer "release ?
+  release".
 - `:next`, the lists, the overlap map and search read the cache faster
   when PRs have long descriptions, as agent PRs do. `:next` reads only
   the stored details of your PRs, not each whole PR view. The lists and
@@ -1395,6 +1400,19 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Landed names the right release on a repo that cuts each release on
+  its own line and merges it back, as awlab-io/app does (founder report
+  2026-11-06). Such a release is its own merge base with the branch, off
+  the first-parent chain, and ngt stored it as holding no commit: rows
+  showed "unreleased", and from the moment one release was placed on
+  the chain, all 1,030 rows in reach named that newest release (988
+  wrongly). A release whose merge base is off the chain is now placed
+  from its own newest 100 ancestors (1 point, about 5.5 KB) and kept
+  only when one compare proves it holds no newer chain commit; else it
+  stays not known. One sync
+  places at most 20, newest first, and the upgrade places the stored
+  ones again. Each merge base is read from page 2 of GitHub's compare,
+  which lists no files: 11 to 14 KB, where page 1 took up to 1 MB.
 - Back to the checks, an x-ray or a compare keeps the PR fresh. Before,
   Back from the PR view to the checks stopped the 15 s refresh, so
   running checks did not change until `r`. Back to an x-ray also lost

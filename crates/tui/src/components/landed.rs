@@ -479,6 +479,30 @@ pub(crate) fn release_label(r: &Release, max: usize, t: &Theme) -> (String, Styl
     }
 }
 
+/// The pane's release fact: a word says what it means (founder report
+/// 2026-11-06). "unreleased" and "no releases" read alike in the list.
+fn release_fact(r: &Release, max: usize, t: &Theme) -> (String, Style) {
+    match r {
+        Release::Tag { .. } => release_label(r, max, t),
+        Release::NotYet => ("unreleased: in no release yet".into(), t.muted),
+        Release::NoReleases => ("none: the repo has no releases or tags".into(), t.muted),
+        Release::Unknown => (format!("{} not known yet", t.icons.unknown), t.muted),
+    }
+}
+
+/// A landed commit's release in a sentence: `release v2.1`,
+/// `unreleased`, `no releases`, `release ? not known`.
+pub(crate) fn release_words(r: &Release, t: &Theme) -> (String, Style) {
+    match r {
+        Release::Tag { .. } => {
+            let (name, style) = release_label(r, 40, t);
+            (format!("release {name}"), style)
+        }
+        Release::NotYet | Release::NoReleases => release_label(r, 40, t),
+        Release::Unknown => (format!("release {} not known", t.icons.unknown), t.muted),
+    }
+}
+
 /// Enter and `C` on this commit open its runs (NEX-290): no PR number is
 /// stored, and runs need only the commit's SHA. A force push that names
 /// a PR keeps opening that PR, as it did.
@@ -1200,7 +1224,7 @@ impl LandedView {
                 t,
             ));
         }
-        let (release, style) = release_label(&row.release, cols, t);
+        let (release, style) = release_fact(&row.release, cols, t);
         lines.extend(fact("Release", vec![Span::styled(release, style)], cols, t));
         for words in [
             revert_words("Reverts", &row.reverts),

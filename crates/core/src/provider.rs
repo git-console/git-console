@@ -457,6 +457,16 @@ pub trait Provider {
         after: Option<String>,
     ) -> impl Future<Output = Result<Option<crate::landed::HistoryPage>>> + Send;
 
+    /// The IDs of `oid` and its newest ancestors, newest first: one page
+    /// of its history and nothing else. It places a release off the
+    /// first-parent chain (founder report 2026-11-06). `None`: the repo
+    /// has no such commit.
+    fn ancestors(
+        &self,
+        repo_node_id: &str,
+        oid: &str,
+    ) -> impl Future<Output = Result<Option<Vec<String>>>> + Send;
+
     /// PRs merged into `branch` from `from_ms` to `to_ms`, by the host's
     /// search (NEX-175). The list may stop before the last match.
     fn merged_prs_between(
@@ -861,6 +871,14 @@ impl<P: Provider> Provider for Guarded<P> {
         after: Option<String>,
     ) -> impl Future<Output = Result<Option<crate::landed::HistoryPage>>> + Send {
         self.inner.history_from(repo_node_id, oid, after)
+    }
+
+    fn ancestors(
+        &self,
+        repo_node_id: &str,
+        oid: &str,
+    ) -> impl Future<Output = Result<Option<Vec<String>>>> + Send {
+        self.inner.ancestors(repo_node_id, oid)
     }
 
     fn merged_prs_between(

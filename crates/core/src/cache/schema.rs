@@ -1717,6 +1717,14 @@ END;
 INSERT INTO pr_fts (pr_fts) VALUES ('rebuild');
 INSERT INTO pr_trigram (pr_trigram) VALUES ('rebuild');
 "#,
+    // Step 59 (founder report 2026-11-06): a release whose merge base was
+    // off the first-parent chain was stored as holding no chain commit. On
+    // a repo that cuts releases on their own line and merges them back,
+    // that was every release, and its commits showed "unreleased". The
+    // next read of releases places each again.
+    r#"
+UPDATE release_tags SET base_seq = NULL WHERE base_seq = 0;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

@@ -15,10 +15,10 @@
 //!   or tags in a repo without releases. The store keeps the branch's
 //!   first-parent chain with a number per commit, older is lower. A tag
 //!   holds a commit when the commit's number is at or below the number of
-//!   the tag's merge base with the branch. A tag that moves is never "the"
-//!   release; backports go by ancestry only.
+//!   the newest chain commit the tag holds. A tag that moves is never
+//!   "the" release; backports go by ancestry only.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
 use crate::events::EventRecord;
@@ -1044,6 +1044,11 @@ pub const RERUN_EVERY: Duration = Duration::from_secs(15 * 60);
 /// reach, and after every sync that lands new commits.
 pub const TAGS_EVERY: Duration = Duration::from_secs(15 * 60);
 
+/// The most releases one repo's sync places off the first-parent chain:
+/// up to 3 reads of about 0.5 s each (founder report 2026-11-06). The
+/// rest are placed over the next syncs, newest first.
+pub const PLACES_PER_SYNC: usize = 20;
+
 /// The most merged PR sizes one repo's sync reads: 2 queries
 /// of 50, 1 point and about 1 s each (cli/cli, 2026-11-05). PRs stored
 /// before get theirs over the next syncs.
@@ -1099,16 +1104,16 @@ pub struct TagList {
     pub complete_from_ms: i64,
 }
 
-/// A tag as stored, with where its merge base sits on the chain.
+/// A tag as stored, with the newest chain commit it holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoredTag {
     pub tag: Tag,
     /// It pointed at another commit before, or its name has no digit
     /// (nightly, stable, latest): never "the" release.
     pub moving: bool,
-    /// The chain number of its merge base with the branch; 0 when the base
-    /// is older than the stored chain. `None`: not placed (not tried yet,
-    /// or the base is off the first-parent chain).
+    /// The chain number of the newest chain commit it holds; 0 when it
+    /// holds none. `None`: not known (not tried yet, held back by
+    /// `PLACES_PER_SYNC`, or not proved).
     pub base_seq: Option<i64>,
 }
 
@@ -1777,8 +1782,13 @@ async fn releases<P: crate::provider::Provider>(
             .collect()
     };
     seqs.extend(update.rows.iter().map(|(o, s)| (o.as_str(), *s)));
-    let first: HashSet<&str> = chain.iter().map(|c| c.oid.as_str()).collect();
-    let seen: HashSet<&str> = r.history.iter().map(|c| c.oid.as_str()).collect();
+    let on = Chain {
+        by_seq: seqs.iter().map(|(o, s)| (*s, *o)).collect(),
+        first: chain.iter().map(|c| c.oid.as_str()).collect(),
+        seqs,
+    };
+    // Newest first: the newest landings wait on the newest releases.
+    let mut places = PLACES_PER_SYNC;
     let mut tags = Vec::with_capacity(list.tags.len());
     for tag in list.tags {
         let moving = moves(&tag);
@@ -1788,26 +1798,28 @@ async fn releases<P: crate::provider::Provider>(
             None
         } else if kept.is_some() {
             kept
-        } else {
+        } else if let Some(s) = on.seqs.get(tag.commit_oid.as_str()) {
             // A tag on the first-parent chain is its own merge base.
-            let base = if first.contains(tag.commit_oid.as_str())
-                || seqs.contains_key(tag.commit_oid.as_str())
-            {
-                tag.commit_oid.clone()
-            } else {
-                provider
-                    .merge_base(repo_db_id, &r.tip, &tag.commit_oid)
-                    .await?
-            };
-            match seqs.get(base.as_str()) {
-                Some(s) => Some(*s),
-                // Read, but not a first parent: which commits it holds is
-                // not known.
-                None if seen.contains(base.as_str()) && !first.contains(base.as_str()) => None,
-                // A first parent below the stored chain, or older than
-                // every commit read: older than the chain.
-                None => Some(0),
-            }
+            Some(*s)
+        } else if on.first.contains(tag.commit_oid.as_str()) {
+            // A first parent below the stored chain: it holds no commit in
+            // reach.
+            Some(0)
+        } else if places == 0 {
+            // Placed by a later sync; until then, what it holds is not
+            // known.
+            None
+        } else {
+            places -= 1;
+            place(
+                provider,
+                repo_db_id,
+                &work.node_id,
+                &r.tip,
+                &tag.commit_oid,
+                &on,
+            )
+            .await?
         };
         tags.push(StoredTag {
             tag,
@@ -1823,6 +1835,71 @@ async fn releases<P: crate::provider::Provider>(
             complete_from_ms: list.complete_from_ms,
         },
     ))
+}
+
+/// The numbered chain both ways, and the first parents read: those below
+/// the stored chain are not numbered.
+pub(crate) struct Chain<'a> {
+    pub seqs: HashMap<&'a str, i64>,
+    pub by_seq: BTreeMap<i64, &'a str>,
+    pub first: HashSet<&'a str>,
+}
+
+/// Where a release's commit sits on the chain: the number of the newest
+/// chain commit it holds, 0 when it holds none, `None` when that is not
+/// known.
+///
+/// Its merge base with the tip is on the chain when the release was cut
+/// from the branch. A release cut on its own line and merged back has its
+/// merge base off the chain: on awlab-io/app every release is a merge of
+/// the last release and a commit of the branch (founder report
+/// 2026-11-06). Then the release's own history is read newest first, and
+/// the newest chain commit in it is the one it holds. The chain is a
+/// line, so a release that holds a chain commit holds every one below it:
+/// one compare of the release with the next commit up proves the answer.
+/// The release, not its merge base: with two best merge bases (a
+/// criss-cross merge) GitHub names one, which may hold less (review of
+/// #436).
+pub(crate) async fn place<P: crate::provider::Provider>(
+    provider: &P,
+    repo_db_id: u64,
+    node_id: &str,
+    tip: &str,
+    oid: &str,
+    on: &Chain<'_>,
+) -> crate::Result<Option<i64>> {
+    let Chain {
+        seqs,
+        by_seq,
+        first,
+    } = on;
+    let base = provider.merge_base(repo_db_id, tip, oid).await?;
+    if let Some(s) = seqs.get(base.as_str()) {
+        return Ok(Some(*s));
+    }
+    // A first parent below the stored chain, or no chain stored: nothing
+    // it could hold.
+    let Some((_, &bottom)) = by_seq
+        .first_key_value()
+        .filter(|_| !first.contains(base.as_str()))
+    else {
+        return Ok(Some(0));
+    };
+    let Some(ancestors) = provider.ancestors(node_id, oid).await? else {
+        return Ok(None);
+    };
+    let newest = ancestors.iter().filter_map(|o| seqs.get(o.as_str())).max();
+    // None among its newest ancestors: it holds a chain commit only if it
+    // holds the lowest. Else it must not hold the next one up.
+    let (check, found) = match newest {
+        None => (Some(bottom), Some(0)),
+        Some(&s) => (by_seq.range(s + 1..).next().map(|(_, o)| *o), Some(s)),
+    };
+    let Some(check) = check else {
+        return Ok(found);
+    };
+    let holds = provider.merge_base(repo_db_id, oid, check).await? == check;
+    Ok(if holds { None } else { found })
 }
 
 /// The PR of each landed commit: `merged` PRs matched on their merge
