@@ -556,7 +556,9 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   - The CI board: a PR says Board (its state on the board, from the
     row's own CI facts as the CI line below reads them, so the two
     agree; none when those facts no longer put it on the board), Checks (the
-    failing and running checks with their workflow and since when, five,
+    checks that need a look, as in the PR view: failing, running, not
+    known and cancelled, since GitHub's rollup can count a cancelled
+    check as failing (NEX-308); with their workflow and since when, five,
     then a count; then how old they are, that they are for an older
     commit, or that they were not read) and Waits (workflows that wait
     for approval). A PR in a merge queue says Queue (its place, state,

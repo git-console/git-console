@@ -1433,6 +1433,12 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- The CI board names a cancelled check under a PR and in its pane, as
+  the PR view does (NEX-308). GitHub's rollup can count a cancelled
+  check as failing: the board showed the PR failing, named no check,
+  and said its last read showed "none failing". The board now lists the
+  checks that need a look (failing, running, not known, cancelled),
+  worst first, at most five, as before.
 - Activity: Enter on a push or force push whose commit no cached PR
   holds opens the cached PR of its branch in the same repo, when exactly
   one PR was open on that branch at the push (NEX-281). Before, a force

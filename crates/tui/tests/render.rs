@@ -14164,6 +14164,31 @@ mod ci_board {
         assert!(!screen.contains("flaky"), "{screen}");
     }
 
+    /// NEX-308: GitHub's rollup can count a cancelled check as failing.
+    /// A PR that fails only for that names the cancelled check, under
+    /// its row and in the pane, as the PR view does (NEX-303); the board
+    /// never says "none failing" beside a failing PR.
+    #[test]
+    fn a_pr_that_fails_only_for_a_cancelled_check_names_it() {
+        let mut b = board();
+        let d = b.mine[0].detail.as_mut().unwrap();
+        d.checks = vec![
+            check("run:c", "deploy", "COMPLETED", Some("CANCELLED"), MIN),
+            check("run:p", "build", "COMPLETED", Some("SUCCESS"), MIN),
+        ];
+        let mut h = asked(IconSet::Unicode).no_preview();
+        h.app
+            .update(&Update::CiBoard(std::sync::Arc::new(b.clone())));
+        let screen = h.screen(200, 34);
+        assert!(screen.contains("- deploy · CI cancelled"), "{screen}");
+        assert!(!screen.contains("none failing"), "{screen}");
+        assert!(!screen.contains("build"), "passing: no row\n{screen}");
+        let mut h = asked(IconSet::Unicode);
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(b)));
+        let pane = super::feed_preview::pane(&h.screen(200, 50));
+        assert!(pane.contains(" Checks  - deploy · CI cancelled"), "{pane}");
+    }
+
     /// Review of #391: every item says how old it is, and the board says
     /// what the time is, at 80x24 too: a queue row's place can be hours
     /// old. Below 120 columns the value is a bare age and the part's head

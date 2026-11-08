@@ -595,3 +595,9 @@ actionable.
   as "not in this commit/range", never in the file's header.
   `Update::DiffLooked` comes once per `OpenDiff`; the view keeps the
   first, since `r` sends the head it shows now.
+
+- A list of a PR's checks that leaves some out (the PR view in one
+  column, the preview, the CI board) keeps those with
+  `Outcome::needs_look`, never its own set of outcomes (NEX-303,
+  NEX-308): a set without cancelled showed a failing PR with no check
+  that said why.

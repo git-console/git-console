@@ -542,7 +542,7 @@ impl CiBoardView {
 
     /// The preview's top block (founder, 2026-11-05): the CI facts the
     /// item holds, at `cols`. A PR: its state on the board, the checks
-    /// that fail or run with since when, workflows that wait. A branch:
+    /// that need a look with since when, workflows that wait. A branch:
     /// since when it is red or that it passed on a retry, what fails,
     /// and landings not settled yet. In a merge queue: its place.
     fn preview_top(&self, row: Row, ctx: &Ctx<'_>, cols: usize) -> super::preview::Top {
@@ -578,10 +578,7 @@ impl CiBoardView {
                 }
                 if let Some(d) = &r.detail {
                     let (sorted, _) = checks::newest_sorted(d);
-                    let bad: Vec<_> = sorted
-                        .iter()
-                        .filter(|(o, _)| matches!(o, Outcome::Failed | Outcome::Running))
-                        .collect();
+                    let bad: Vec<_> = sorted.iter().filter(|(o, _)| o.needs_look()).collect();
                     for (k, (o, c)) in bad.iter().take(CHECKS_SHOWN).enumerate() {
                         let (mark, style) = checks::mark(*o, t);
                         let workflow = c
@@ -1060,17 +1057,16 @@ impl CiBoardView {
         }
     }
 
-    /// The lines under a PR: what fails or runs, workflows that wait for
-    /// approval, or why that is not known.
+    /// The lines under a PR: the checks that need a look
+    /// (`Outcome::needs_look`: a cancelled one can be why CI fails,
+    /// NEX-308), workflows that wait for approval, or why that is not
+    /// known.
     fn notes(row: &BoardRow, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
         let t = ctx.theme;
         let mut out: Vec<Line<'static>> = Vec::new();
         if let Some(d) = &row.detail {
             let (sorted, _) = checks::newest_sorted(d);
-            let bad: Vec<_> = sorted
-                .iter()
-                .filter(|(o, _)| matches!(o, Outcome::Failed | Outcome::Running))
-                .collect();
+            let bad: Vec<_> = sorted.iter().filter(|(o, _)| o.needs_look()).collect();
             out.extend(bad.iter().take(CHECKS_SHOWN).map(|(o, c)| {
                 let (mark, style) = checks::mark(*o, t);
                 let workflow = c

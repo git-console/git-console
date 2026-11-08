@@ -15,6 +15,7 @@ cr..............................................................................
 ......r
       ◉ test (macos) · CI running, started 2m ago
 ......c
+      ? deploy-preview · CI not known (COMPLETED/SOMETHING_NEW) 1m ago
  ✗ org/billing                 #1204   Handle Stripe webhook retries idempotently               failing                              updated 23h ago
 .r..............................................................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
       its checks were not read yet; enter reads them
@@ -24,6 +25,7 @@ cr..............................................................................
 ......r
       ◉ test (macos) · CI running, started 2m ago
 ......c
+      ? deploy-preview · CI not known (COMPLETED/SOMETHING_NEW) 1m ago
       these checks are for an older commit; enter reads them again
 yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
  ◦ org/infra-terraform-modules #311    Bump aws provider to 6.14                                waiting                              updated 5h ago
@@ -42,7 +44,4 @@ rrrrrrrrrrrrrrrrrrrrrrrrrr
       1 landing after it, CI not settled yet
  ✓ cli/cli                     aaaaaaa Fix the lock in refresh                                  passed on retry                      landed 20m ago
 .g..............................................................................................mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm
-      passed on retry: Tests
-mmmmmmmmmmmmmmmmmmmmmmmmmmmm
-  MERGE QUEUE
  j/k move · enter open · : command · r sync · / filter · A activity · L landed · o browser · f values · p PR · d diff · esc back · ? all keys
