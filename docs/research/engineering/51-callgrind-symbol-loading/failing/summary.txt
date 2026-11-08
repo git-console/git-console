@@ -1,0 +1,12 @@
+--7349-- Reading syms from /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
+--7349-- Reading syms from /usr/libexec/valgrind/callgrind-amd64-linux
+--7349-- Reading syms from /usr/libexec/valgrind/vgpreload_core-amd64-linux.so
+--7349-- Reading syms from /usr/lib/x86_64-linux-gnu/libgcc_s.so.1
+--7349-- Reading syms from /usr/lib/x86_64-linux-gnu/libm.so.6
+--7349-- Reading syms from /usr/lib/x86_64-linux-gnu/libc.so.6
+==7349== Collected : 0
+  Instructions:                                          0|N/A                  (*********)
+  Instructions:                                          0|N/A                  (*********)
+  Instructions:                                          0|N/A                  (*********)
+  Instructions:                                          0|N/A                  (*********)
+  Instructions:                                          0|N/A                  (*********)

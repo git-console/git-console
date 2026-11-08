@@ -1,0 +1,13 @@
+--7458-- Reading syms from /home/runner/work/next-gen-tui/next-gen-tui/target/release/deps/frame-b29a75fd66be47f8
+--7458-- Reading syms from /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
+--7458-- Reading syms from /usr/libexec/valgrind/callgrind-amd64-linux
+--7458-- Reading syms from /usr/libexec/valgrind/vgpreload_core-amd64-linux.so
+--7458-- Reading syms from /usr/lib/x86_64-linux-gnu/libgcc_s.so.1
+--7458-- Reading syms from /usr/lib/x86_64-linux-gnu/libm.so.6
+--7458-- Reading syms from /usr/lib/x86_64-linux-gnu/libc.so.6
+==7458== Collected : 7874042
+  Instructions:                                    7900505|N/A                  (*********)
+  Instructions:                                    8208135|N/A                  (*********)
+  Instructions:                                    9533770|N/A                  (*********)
+  Instructions:                                    8182545|N/A                  (*********)
+  Instructions:                                   76035338|N/A                  (*********)

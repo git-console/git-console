@@ -1,0 +1,5 @@
+  [20] .tdata            PROGBITS        00000000004b29f0 4b09f0 000070 00 WAT  0   0  8
+  [23] .data             PROGBITS        00000000004b2a60 4b0a60 000f20 00  WA  0   0  8
+  [28] .got              PROGBITS        00000000004daa08 4d8a08 002470 00  WA  0   0  8
+  [29] .got.plt          PROGBITS        00000000004dce78 4dae78 000028 00  WA  0   0  8
+  [30] .bss              NOBITS          00000000004dcea0 4daea0 0001d0 00  WA  0   0  8

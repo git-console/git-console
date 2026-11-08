@@ -102,3 +102,13 @@ The founder chose to gate the median at the budget (100 ms) and keep the
 p95 as a coarse stall gate at 500 ms. A real regression moves the median;
 a stall of the app still fails. Precision stays with the instruction
 counts of the frame bench.
+
+## Amended 2026-11-08 (#410): one RW segment for the bench
+
+The bench binary links with `-z norelro` (`crates/tui/build.rs`), and the
+speed job checks that it has exactly one RW segment. Ubuntu 24.04's
+Valgrind 3.22 loads no symbols for a PIE whose two RW segments it maps as
+one (KDE bug 492663, fixed in 3.24). lld makes those two segments, and
+they lie end to end whenever RELRO ends on a page. #402 hit that, and
+all five counts were 0. Report 51 has the evidence. The caps do not
+change.

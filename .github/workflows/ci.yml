@@ -93,50 +93,42 @@ jobs:
         env:
           GUNGRAUN_COLOR: never
           GUNGRAUN_LOG: warn,gungraun_runner::runner::tool::run=debug
-        # A count of 0 means Valgrind measured nothing (for example, stripped
-        # symbols); the caps would pass it, so fail here.
+        # One RW segment (`-z norelro`, crates/tui/build.rs): with two,
+        # Valgrind 3.22 can load no symbols for the bench (#410, report
+        # 51). A count of 0 means Valgrind measured nothing; the caps
+        # would pass it, so fail here.
         run: |
           set -o pipefail
+          bin=$(cargo bench --locked -p ngt-tui --bench frame --no-run --message-format=json \
+            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "frame") | .executable // empty' \
+            | tail -1)
+          rw=$(readelf -lW "$bin" | grep -cE '^ +LOAD .* RW ' || true)
+          if [[ "$rw" != 1 ]]; then
+            echo "::error::the bench binary has $rw RW segments, not 1 (#410)"
+            exit 1
+          fi
           cargo bench --locked -p ngt-tui --bench frame 2>&1 | tee bench.txt
           if grep -E 'Instructions: +0\|' bench.txt; then
             echo "::error::a benchmark measured 0 instructions"
             exit 1
           fi
-      - name: Inspect failed benchmark symbols
-        if: ${{ failure() && steps.instructions.outcome == 'failure' }}
-        timeout-minutes: 1
-        run: |
-          for binary in target/release/deps/frame-*; do
-            if [[ -f "$binary" && -x "$binary" ]]; then
-              file "$binary"
-              readelf --sections --segments "$binary"
-              nm --defined-only --demangle "$binary"
-            fi
-          done > bench-symbols.txt 2>&1
-      - name: Probe failed Callgrind collection
+      # Whether Valgrind read the bench's own symbols: without them no
+      # entry point matches and every count is 0 (#410). The arguments
+      # run the first case, as gungraun-runner 0.20.0 dispatches it.
+      - name: Diagnose failed instruction counts
         if: ${{ failure() && steps.instructions.outcome == 'failure' }}
         timeout-minutes: 2
-        # Same first case and dispatch arguments as the pinned runner. These
-        # profiles diagnose collection only; they never replace the gate.
         run: |
-          mkdir -p collection-probes
+          mkdir -p diagnosis
           for binary in target/release/deps/frame-*; do
             if [[ -f "$binary" && -x "$binary" ]]; then
-              valgrind --tool=callgrind --collect-atstart=yes --trace-symtab=yes \
-                '--trace-symtab-patt=*frame*' --log-file=collection-probes/symbol-loading.log \
-                --callgrind-out-file=collection-probes/all.out \
-                "$binary" --gungraun-run d:d:000000 00000 00000 00000
-              valgrind --tool=callgrind --demangle=no \
-                '--toggle-collect=*__gungraun_wrapper_mod*' \
-                --callgrind-out-file=collection-probes/raw.out \
-                "$binary" --gungraun-run d:d:000000 00000 00000 00000
-              valgrind --tool=callgrind --read-inline-info=no \
-                '--toggle-collect=*::__gungraun_wrapper_mod::*' \
-                --callgrind-out-file=collection-probes/no-inline.out \
-                "$binary" --gungraun-run d:d:000000 00000 00000 00000
-              break
+              echo "== $binary"
+              file "$binary"
+              readelf -lW "$binary"
+              valgrind -v --tool=none "$binary" --gungraun-run d:d:000000 00000 00000 00000 \
+                2>&1 >/dev/null | grep -E 'Reading syms' || true
             fi
-          done
+          done > diagnosis/elf.txt 2>&1
       - name: Keep failed instruction measurements
         if: ${{ failure() && steps.instructions.outcome == 'failure' }}
         timeout-minutes: 2
@@ -146,8 +138,7 @@ jobs:
           retention-days: 7
           path: |
             bench.txt
-            bench-symbols.txt
-            collection-probes/
+            diagnosis/
             target/gungraun/
       # One release build for both (NEX-147): key to screen in the real
       # binary is gated at 16 ms. The check job runs `terminal` in debug.

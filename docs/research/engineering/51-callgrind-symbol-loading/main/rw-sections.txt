@@ -1,0 +1,6 @@
+  [20] .tdata            PROGBITS        00000000004e76b0 4e56b0 000070 00 WAT  0   0  8
+  [26] .got              PROGBITS        000000000050f228 50d228 002520 00  WA  0   0  8
+  [27] .got.plt          PROGBITS        0000000000511748 50f748 000028 00  WA  0   0  8
+  [28] .relro_padding    NOBITS          0000000000511770 50f770 000890 00  WA  0   0  1
+  [30] .data             PROGBITS        0000000000512770 50f770 0014e0 00  WA  0   0  8
+  [31] .bss              NOBITS          0000000000513c50 510c50 0001d0 00  WA  0   0  8

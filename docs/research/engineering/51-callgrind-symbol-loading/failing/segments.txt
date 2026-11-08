@@ -1,0 +1,35 @@
+
+Elf file type is DYN (Position-Independent Executable file)
+Entry point 0xe8e80
+There are 12 program headers, starting at offset 64
+
+Program Headers:
+  Type           Offset   VirtAddr           PhysAddr           FileSiz  MemSiz   Flg Align
+  PHDR           0x000040 0x0000000000000040 0x0000000000000040 0x0002a0 0x0002a0 R   0x8
+  INTERP         0x0002e0 0x00000000000002e0 0x00000000000002e0 0x00001c 0x00001c R   0x1
+      [Requesting program interpreter: /lib64/ld-linux-x86-64.so.2]
+  LOAD           0x000000 0x0000000000000000 0x0000000000000000 0x0e7e80 0x0e7e80 R   0x1000
+  LOAD           0x0e7e80 0x00000000000e8e80 0x00000000000e8e80 0x3c8bf0 0x3c8bf0 R E 0x1000
+  LOAD           0x4b0a70 0x00000000004b2a70 0x00000000004b2a70 0x029590 0x029590 RW  0x1000
+  LOAD           0x4da000 0x00000000004dc000 0x00000000004dc000 0x000f20 0x0010f0 RW  0x1000
+  TLS            0x4b0a70 0x00000000004b2a70 0x00000000004b2a70 0x000070 0x000130 R   0x8
+  DYNAMIC        0x4d7988 0x00000000004d9988 0x00000000004d9988 0x0001e0 0x0001e0 RW  0x8
+  GNU_RELRO      0x4b0a70 0x00000000004b2a70 0x00000000004b2a70 0x029590 0x029590 R   0x1
+  GNU_EH_FRAME   0x0a0d48 0x00000000000a0d48 0x00000000000a0d48 0x0082dc 0x0082dc R   0x4
+  GNU_STACK      0x000000 0x0000000000000000 0x0000000000000000 0x000000 0x000000 RW  0
+  NOTE           0x0002fc 0x00000000000002fc 0x00000000000002fc 0x000044 0x000044 R   0x4
+
+ Section to Segment mapping:
+  Segment Sections...
+   00     
+   01     .interp 
+   02     .interp .note.ABI-tag .note.gnu.build-id .dynsym .gnu.version .gnu.version_r .gnu.hash .dynstr .rela.dyn .rela.plt .rodata .gcc_except_table .debug_gdb_scripts .eh_frame_hdr .eh_frame 
+   03     .text .init .fini .plt 
+   04     .tdata .fini_array .init_array .data.rel.ro .dynamic .got .got.plt 
+   05     .relro_padding .tm_clone_table .data .bss 
+   06     .tdata .tbss 
+   07     .dynamic 
+   08     .tdata .fini_array .init_array .data.rel.ro .dynamic .got .got.plt 
+   09     .eh_frame_hdr 
+   10     
+   11     .note.ABI-tag .note.gnu.build-id 

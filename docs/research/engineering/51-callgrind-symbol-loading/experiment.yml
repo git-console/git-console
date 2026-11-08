@@ -1,0 +1,72 @@
+name: diag 410
+
+# Temporary (#410): one variable at a time, on the speed job's own image
+# and Valgrind. Removed after the run; the report keeps the results.
+on:
+  push:
+    branches: [diag/callgrind-410]
+
+permissions:
+  contents: read
+
+jobs:
+  repro:
+    name: ${{ matrix.case.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        case:
+          - { name: failing, ref: 74eedcf985cdd350ef400d000cc31022beb9797c, flags: "" }
+          - { name: failing-norelro, ref: 74eedcf985cdd350ef400d000cc31022beb9797c, flags: "-C link-arg=-Wl,-z,norelro" }
+          - { name: main, ref: a39a92321a11aeb1f234e75c3a39f23dae2a1328, flags: "" }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.case.ref }}
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install
+      - name: Install Valgrind
+        timeout-minutes: 5
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends valgrind
+      - name: Install gungraun-runner
+        run: cargo install gungraun-runner --version 0.20.0 --locked
+      - name: Build, inspect, measure
+        env:
+          RUSTFLAGS: ${{ matrix.case.flags }}
+          GUNGRAUN_COLOR: never
+          CASE: ${{ matrix.case.name }}
+        run: |
+          set -x
+          mkdir -p out
+          { valgrind --version; rustc -vV; cc --version | head -1; echo "RUSTFLAGS=$RUSTFLAGS"; } > out/versions.txt
+          cargo bench --locked -p ngt-tui --bench frame --no-run --message-format=json \
+            | jq -r 'select(.reason == "compiler-artifact" and .target.name == "frame" and .executable != null) | .executable' \
+            | tail -1 > out/bin.txt
+          bin=$(cat out/bin.txt)
+          sha256sum "$bin" > out/binary.sha256
+          readelf -lW "$bin" > out/segments.txt
+          readelf -SW "$bin" | grep -E 'relro|\.got|\.data |\.bss|\.tdata' > out/rw-sections.txt || true
+          # The first case, as the pinned runner dispatches it.
+          valgrind -v --tool=callgrind --collect-atstart=no \
+            --toggle-collect='frame::move_down::__gungraun_wrapper_mod::move_down' \
+            --callgrind-out-file=out/move_down.out --log-file=out/move_down.log \
+            "$bin" --gungraun-run d:d:000000 00000 00000 00000 || true
+          valgrind --tool=none --trace-symtab=yes "--trace-symtab-patt=*frame-*" \
+            --log-file=out/symtab-full.log "$bin" --gungraun-run d:d:000000 00000 00000 00000 || true
+          grep -nE 'dinfo|notify_mmap|rw_load|rx map|rw map|merged|PT_LOAD|Reading syms' out/symtab-full.log | head -200 > out/symtab.txt || true
+          rm -f out/symtab-full.log
+          grep -E 'Reading syms|Collected' out/move_down.log > out/summary.txt || true
+          cargo bench --locked -p ngt-tui --bench frame 2>&1 | tee out/bench.txt || true
+          grep -E 'Instructions:' out/bench.txt >> out/summary.txt || true
+          cat out/summary.txt out/rw-sections.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        timeout-minutes: 2
+        with:
+          name: diag-410-${{ matrix.case.name }}
+          retention-days: 30
+          path: out/

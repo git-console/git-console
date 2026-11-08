@@ -104,3 +104,10 @@ The full-collection profile contains no `frame::` or wrapper names;
 application functions appear as addresses. The next diagnostic artifact
 includes ELF program headers and Valgrind's symbol-loading trace. This
 checks symbol loading before further changes to benchmark boundaries.
+
+## Resolved (2026-11-08)
+
+[Report 51](51-callgrind-symbol-loading.md): Valgrind 3.22 loaded no
+symbols for the bench binary. Its two RW segments lay end to end, and
+this Valgrind does not handle that for a PIE (KDE bug 492663). The
+bench now links with one RW segment, and the probes above are gone.

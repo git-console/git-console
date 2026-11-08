@@ -47,9 +47,11 @@ the founder are tracked in Linear, not here.
 | `44-preview-dispatch.md` | Keep preview and routine schedule reads off command dispatch; held-reader regression | Founder-requested review follow-up |
 | `45-colour-cancellation.md` | Measure and stop obsolete version-diff syntax work | Founder-requested review follow-up |
 | `46-detail-snapshot-contract.md` | Separate failed detail reads from bounded windows; public-host and cache probes | Founder-requested review follow-up |
+| `47-instruction-gate-diagnostics.md` | Retain failed instruction measurements; the probes that led to report 51 | #402, #410 |
 | `48-review-thread-pages.md` | A2 not reproduced (threads come oldest first); read threads past the first 100, bounded by comments for the frame budget | #411 |
 | `49-preview-latency.md` | Key to correct preview under syncs and prefetch: the frame limit was 70 % of the median; the preview a key asked for now draws at once; the read of a large PR is the next stage | #412 |
 | `50-prefetch-pick.md` | The preview read waited behind the prefetch's whole-PR reads (about 10 a key); a three-column pick cuts reader work by 90 % when idle; bursts refresh the selected row more | #412 follow-up |
+| `51-callgrind-symbol-loading.md` | Zero instruction counts: Valgrind 3.22 skipped a PIE's symbols when its RW segments merged (bug 492663); the bench links with one RW segment | #410 |
 
 ## Corrections to the handoff brief found by this research
 - Synchronized output is not automatic in ratatui 0.30. We wrap every draw in
