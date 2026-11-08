@@ -1,0 +1,1 @@
+{"scenario":"idle_held","input":"Held { every: 33ms, count: 240 }","sync":"None","prs":400,"selections":240,"frames":520,"syncs":1,"searches":17,"other_reads":"{\"detail\": 178, \"waiting\": 6}","rereads":25,"refreshes":32,"stale_deliveries":2,"stale_displays":0,"colour_commands":0}

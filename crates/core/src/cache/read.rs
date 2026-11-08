@@ -1330,6 +1330,53 @@ pub(super) fn find_pr(
     }))
 }
 
+/// The first of `ids` stored with no detail, or with a detail older than
+/// its list row, and its node ID: what the prefetch fetches next (NEX-94).
+/// Both times are the host's, so the local clock does not count. It
+/// reads three columns a PR. A whole `get_pr` parsed each body and
+/// loaded each thread, about 10 times a key while the session waited
+/// (report 50).
+pub(super) fn prefetch_pick(
+    conn: &Connection,
+    host: &Host,
+    ids: &[PrId],
+) -> Result<Option<(PrId, String)>> {
+    let err = |e| Error::cache("read a PR to prefetch", e);
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT p.node_id, p.updated_at_ms, d.pr_updated_at_ms
+             FROM pull_requests p
+             JOIN repos r ON r.repo_db_id = p.repo_db_id
+             LEFT JOIN pr_detail_state d ON d.pr_pk = p.pk
+             WHERE p.repo_db_id = ?1 AND p.number = ?2",
+        )
+        .map_err(err)?;
+    for id in ids.iter().filter(|id| &id.host == host) {
+        let row = stmt
+            .query_row(
+                params![
+                    to_i64(id.repo_db_id, "repo ID")?,
+                    to_i64(id.number, "PR number")?
+                ],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, i64>(1)?,
+                        r.get::<_, Option<i64>>(2)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(err)?;
+        if let Some((node_id, updated, seen)) = row
+            && seen.is_none_or(|seen| updated > seen)
+        {
+            return Ok(Some((id.clone(), node_id)));
+        }
+    }
+    Ok(None)
+}
+
 pub(super) fn get_pr(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>> {
     if &id.host != host {
         return Ok(None);

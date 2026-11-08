@@ -1,0 +1,6 @@
+baseline rep1 21.97 17.28 16.56 top:  10.0
+candidate rep1 4.13 11.47 14.30 top:  17.4
+baseline rep2 10.36 10.11 13.22 top: 602.3
+candidate rep2 18.42 15.17 14.84 top: 115.4
+baseline rep3 8.77 13.11 14.10 top:   8.9
+candidate rep3 14.27 14.03 14.33 top: 1058.3

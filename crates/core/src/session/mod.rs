@@ -1036,15 +1036,6 @@ pub struct Failure {
     pub listed: bool,
 }
 
-/// A PR's list row is newer than its stored detail, or it has none
-/// (NEX-94). Both times are the host's, so the local clock does not count.
-fn changed_since_detail(pr: &PrView) -> bool {
-    pr.detail
-        .as_ref()
-        .and_then(|d| d.pr_updated_at_ms)
-        .is_none_or(|seen| pr.summary.updated_at_ms > seen)
-}
-
 const HOUR: Duration = Duration::from_secs(3600);
 
 fn ms(d: Duration) -> i64 {
@@ -5579,23 +5570,17 @@ impl<P: Provider + Send + Sync> Session<P> {
             return None;
         };
         let open = self.open_pr.as_ref().map(|(id, _)| id);
-        let mut pick = None;
-        for id in &self.prefetch_wanted {
-            if Some(id) == open || Some(id) == busy {
-                continue;
-            }
-            match cache.get_pr(id.clone()).await {
-                Ok(Some(pr)) if changed_since_detail(&pr) => {
-                    pick = Some((id.clone(), pr.node_id));
-                    break;
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    tracing::warn!("cannot read a PR to prefetch: {}", e.log_text());
-                    break;
-                }
-            }
-        }
+        let wanted = self
+            .prefetch_wanted
+            .iter()
+            .filter(|id| Some(*id) != open && Some(*id) != busy)
+            .cloned()
+            .collect();
+        // One read of a few columns: the loop waits for it.
+        let pick = cache.prefetch_pick(wanted).await.unwrap_or_else(|e| {
+            tracing::warn!("cannot read a PR to prefetch: {}", e.log_text());
+            None
+        });
         let Some((id, node_id)) = pick else {
             self.prefetch_next_ms = Some(now + ms(PREFETCH_RECHECK));
             return None;

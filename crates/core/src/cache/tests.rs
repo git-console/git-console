@@ -2238,6 +2238,51 @@ async fn stored(cache: &Cache) -> PrDetailView {
         .unwrap()
 }
 
+/// NEX-94: the prefetch takes the first wanted PR stored with no detail,
+/// or with one older than its list row, in the order asked. A current
+/// detail, a PR not stored and another host's PR are passed over.
+#[tokio::test]
+async fn the_prefetch_picks_the_first_pr_whose_detail_is_missing_or_old() {
+    let dir = Dir::new("prefetch-pick");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let prs = (1..=4).map(|n| pr(1, n, "a", 10)).collect();
+    cache
+        .record_section_fetch(fetch("s", 100, true, prs))
+        .await
+        .unwrap();
+    for n in [2, 3, 4] {
+        let mut d = detail(vec![], vec![]);
+        d.pr = pr(1, n, "a", 10);
+        cache.record_pr_detail(200, d).await.unwrap();
+    }
+    // PR 3 changed on the host after its detail was read.
+    cache
+        .record_section_fetch(fetch("s", 300, true, vec![pr(1, 3, "a", 20)]))
+        .await
+        .unwrap();
+    let pick = async |ids: &[PrId]| cache.prefetch_pick(ids.to_vec()).await.unwrap();
+    assert_eq!(pick(&[id(1, 2), id(1, 4)]).await, None, "both current");
+    assert_eq!(
+        pick(&[id(1, 2), id(1, 3), id(1, 1)]).await,
+        Some((id(1, 3), "PR_1_3".into())),
+        "older than its row, and first"
+    );
+    assert_eq!(
+        pick(&[id(1, 2), id(1, 1), id(1, 3)]).await,
+        Some((id(1, 1), "PR_1_1".into())),
+        "no detail, and first"
+    );
+    let other_host = PrId {
+        host: Host::parse("ghe.corp").unwrap(),
+        ..id(1, 3)
+    };
+    assert_eq!(
+        pick(&[id(9, 9), other_host, id(1, 4)]).await,
+        None,
+        "not stored; another host's"
+    );
+}
+
 /// NEX-263: each finished run a detail read goes into the repo's check
 /// history; a check's median is over the runs of its name and workflow
 /// that passed on other heads, from 3 runs on. The PR's own head, failed

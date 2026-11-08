@@ -1250,6 +1250,14 @@ impl Cache {
         self.read(move |conn| read::get_pr(conn, &host, &id)).await
     }
 
+    /// The first of `ids` whose stored detail is missing or older than
+    /// its list row, with its node ID: the prefetch's next PR (NEX-94).
+    pub async fn prefetch_pick(&self, ids: Vec<PrId>) -> Result<Option<(PrId, String)>> {
+        let host = self.account.host.clone();
+        self.read(move |conn| read::prefetch_pick(conn, &host, &ids))
+            .await
+    }
+
     /// A cached PR's stable ID by `owner/repo` and number.
     pub async fn find_pr(&self, full_name: String, number: u64) -> Result<Option<PrId>> {
         let host = self.account.host.clone();

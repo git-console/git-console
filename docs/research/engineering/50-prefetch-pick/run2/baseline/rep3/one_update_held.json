@@ -1,0 +1,1 @@
+{"scenario":"one_update_held","input":"Held { every: 33ms, count: 240 }","sync":"Some((300ms, 1))","prs":400,"selections":240,"frames":516,"syncs":4,"searches":52,"other_reads":"{\"detail\": 300, \"waiting\": 18}","rereads":6,"refreshes":7,"stale_deliveries":3,"stale_displays":0,"colour_commands":0}

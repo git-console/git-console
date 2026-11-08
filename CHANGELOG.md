@@ -890,6 +890,13 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- Moving through the list no longer waits for the prefetch's checks.
+  To pick the next PR to read ahead, ngt read each nearby PR whole from
+  the cache, about 10 a key, with its description parsed and every
+  review thread. The preview read the key asked for waited behind
+  them. Now one read of three columns picks it. On 400 PRs, the cache
+  reader worked 90 % less while idle. Key to correct preview went from
+  a p95 of 13.1 to 8.2 ms and a p99 of 22.0 to 11.6 ms.
 - The preview of the row a key selected draws as soon as the cache
   answers, not at the next update frame (#412). On 400 PRs, measured
   while syncs and the detail prefetch ran, the wait for the frame
