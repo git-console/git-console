@@ -256,6 +256,8 @@ pub struct SearchView {
     /// The chosen hit's preview beside the hits, from 120x30 (founder,
     /// 2026-11-05).
     pane: super::preview::Pane,
+    /// The rows prefetch reads (NEX-94, #460).
+    prefetch: super::prefetch::Prefetch,
 }
 
 /// One row of the list: PRs first, then landed commits.
@@ -291,6 +293,7 @@ impl SearchView {
             tz,
             widths: Widths::default(),
             pane: super::preview::Pane::default(),
+            prefetch: Default::default(),
         }
     }
 
@@ -689,6 +692,31 @@ impl Component for SearchView {
             .next_frame_ms(item.as_ref().map(Self::below), now_ms)
     }
 
+    /// The chosen hit and the hits ahead of it, PRs only (NEX-94, #460).
+    /// While the input has the keys, only once the chosen hit stayed for
+    /// the preview's dwell, as `wants_preview`: each key gives new hits.
+    fn wants_prefetch(&mut self) -> Option<Command> {
+        let settled = self
+            .chosen()
+            .is_some_and(|i| self.pane.settled(&Self::below(&i).want()));
+        if self.editing && !settled {
+            return None;
+        }
+        let len = self
+            .found
+            .as_deref()
+            .map_or(0, |f| f.hits.len() + f.commits.len());
+        let ahead = self.prefetch.rows(Some(self.sel), len);
+        let want: Vec<ngt_proto::PrId> = ahead
+            .into_iter()
+            .filter_map(|i| match self.item(i) {
+                Some(Item::Pr(h)) => Some(h.pr.id.clone()),
+                _ => None,
+            })
+            .collect();
+        self.prefetch.ask(want)
+    }
+
     /// The chosen hit's PR or commit, when the preview shows (founder,
     /// 2026-11-05). Typing reads nothing: while the input has the keys,
     /// only a hit that stayed selected for the dwell is read.
@@ -704,6 +732,7 @@ impl Component for SearchView {
     /// again.
     fn came_back(&mut self) {
         self.pane.came_back();
+        self.prefetch.came_back();
     }
 
     fn share_preview(&mut self, pane: &super::preview::Shared) {

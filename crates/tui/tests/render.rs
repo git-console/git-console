@@ -2156,6 +2156,17 @@ fn commands_of(h: &mut Harness) -> Vec<Command> {
         .collect()
 }
 
+/// The PR numbers each `Prefetch` asked for since the last look (#460).
+fn prefetched_numbers(h: &mut Harness) -> Vec<Vec<u64>> {
+    commands_of(h)
+        .into_iter()
+        .filter_map(|c| match c {
+            Command::Prefetch(ids) => Some(ids.iter().map(|i| i.number).collect()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The pages `o` asked the session to open (NEX-70).
 fn browsed(h: &mut Harness) -> Vec<ngt_core::web::Page> {
     commands_of(h)
@@ -13108,8 +13119,9 @@ fn a_long_healthy_sync_is_not_stale() {
 
 /// NEX-94: after a frame, the list asks the session to prefetch the rows
 /// it would open next: the selected row and the 5 below it, then the top
-/// 5. It asks again only when that set changed. After a move up, the 5
-/// ahead are above it, nearest first (report 52); a move down turns back.
+/// 5. It asks again only when that set changed, or when it is on top
+/// again after another view asked (#460). After a move up, the 5 ahead
+/// are above it, nearest first (report 52); a move down turns back.
 #[test]
 fn the_list_asks_to_prefetch_the_rows_it_would_open_next() {
     let prs: Vec<PrSummary> = (1..=20)
@@ -13154,6 +13166,19 @@ fn the_list_asks_to_prefetch_the_rows_it_would_open_next() {
     assert_eq!(
         prefetched(&mut h),
         [ids(&[8, 9, 10, 11, 12, 13, 0, 1, 2, 3, 4])]
+    );
+    // Another view asked for its own rows (#460): back on top, the list
+    // asks for its rows again.
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "next");
+    h.press(KeyCode::Enter);
+    h.press(KeyCode::Esc);
+    let _ = prefetched(&mut h);
+    h.app.ask_prefetch();
+    assert_eq!(
+        prefetched(&mut h),
+        [ids(&[8, 9, 10, 11, 12, 13, 0, 1, 2, 3, 4])],
+        "back on top"
     );
 }
 
@@ -13868,6 +13893,21 @@ mod ci_view {
 /// world's default branches, my PRs in a merge queue.
 mod ci_board {
     use super::*;
+
+    /// #460: the CI board asks to prefetch the chosen row and the rows
+    /// ahead, PRs only: a branch row has no PR.
+    #[test]
+    fn the_board_prefetches_the_pr_rows_ahead() {
+        let mut h = shown(IconSet::Unicode);
+        let ask = |h: &mut Harness| {
+            h.screen(200, 50);
+            h.app.ask_prefetch();
+            prefetched_numbers(h)
+        };
+        assert_eq!(ask(&mut h), [vec![4812, 1204, 9921, 311]]);
+        h.press(KeyCode::Char('j'));
+        assert_eq!(ask(&mut h), [vec![1204, 9921, 311]]);
+    }
     use ngt_core::ci::{BoardRow, BranchRow, CiBoard, QueueRow, RedSince};
     use ngt_core::landed::{Ci, LandedRow, PrLink, Release, RevertLink};
 
@@ -14483,6 +14523,27 @@ mod ci_board_scroll {
 /// NEX-32: `:search`, the cached PRs that hold every term.
 mod search_view {
     use super::*;
+
+    /// #460: search asks to prefetch the chosen hit and the hits ahead,
+    /// PRs only. While the input has the keys, only once the chosen hit
+    /// stayed for the preview's dwell: each key gives new hits.
+    #[test]
+    fn search_prefetches_settled_hits_only() {
+        let mut h = shown(IconSet::Unicode);
+        h.screen(200, 50);
+        h.app.ask_prefetch();
+        h.press(KeyCode::Down);
+        h.screen(200, 50);
+        h.app.ask_prefetch();
+        assert!(prefetched_numbers(&mut h).is_empty(), "not settled");
+        h.waited(200, 50);
+        h.app.ask_prefetch();
+        assert_eq!(
+            prefetched_numbers(&mut h),
+            [vec![4807, 9921, 311]],
+            "the hits from the chosen one, no commits"
+        );
+    }
     use ngt_core::search::{CommitHit, Field, Found, Hit, Part, Snippet};
 
     fn part(text: &str, hit: bool) -> Part {
@@ -15068,6 +15129,29 @@ mod search_view {
 /// NEX-64: `:next`, what waits on me, others first.
 mod next_view {
     use super::*;
+
+    /// #460: `:next` asks to prefetch the chosen row and the 5 ahead of
+    /// it, nearest first, the other way after a move up; back on top it
+    /// asks again, since the session holds another view's rows.
+    #[test]
+    fn next_prefetches_the_rows_ahead() {
+        let mut h = with_queue(IconSet::Unicode);
+        let ask = |h: &mut Harness| {
+            h.screen(200, 50);
+            h.app.ask_prefetch();
+            prefetched_numbers(h)
+        };
+        assert_eq!(ask(&mut h), [vec![4812, 1204, 9921, 4807, 311, 2210]]);
+        assert!(ask(&mut h).is_empty(), "no change, no command");
+        h.press(KeyCode::Char('j'));
+        assert_eq!(ask(&mut h), [vec![1204, 9921, 4807, 311, 2210]]);
+        h.press(KeyCode::Char('k'));
+        assert_eq!(ask(&mut h), [vec![4812]], "up: the rows above");
+        h.press(KeyCode::Enter);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Esc);
+        assert_eq!(ask(&mut h), [vec![4812]], "back on top");
+    }
     use ngt_core::merge::{Blocker, QueueEntry};
     use ngt_core::next::{Gate, NextQueue, NextRow, Reason, Shown, Source, Unknown};
 

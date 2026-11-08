@@ -386,6 +386,8 @@ pub struct CiBoardView {
     /// The chosen item's preview beside the rows, from 120x30 (founder,
     /// 2026-11-05).
     pane: super::preview::Pane,
+    /// The rows prefetch reads (NEX-94, #460).
+    prefetch: super::prefetch::Prefetch,
 }
 
 /// More changed items than this at once: no tints, a count (doc 39 §10).
@@ -526,6 +528,7 @@ impl CiBoardView {
             wait: super::status::Wait::default(),
             widths: Widths::default(),
             pane: super::preview::Pane::default(),
+            prefetch: Default::default(),
         }
     }
 
@@ -1430,6 +1433,18 @@ impl Component for CiBoardView {
         self.pane.take_note()
     }
 
+    /// The chosen row and the rows ahead of it, PRs only (NEX-94, #460):
+    /// a branch row has no PR to read.
+    fn wants_prefetch(&mut self) -> Option<Command> {
+        let ahead = self.prefetch.rows(Some(self.sel), self.rows.len());
+        let want: Vec<ngt_proto::PrId> = ahead
+            .into_iter()
+            .filter_map(|k| self.rows.get(k).and_then(|&r| self.pr_of(r)))
+            .map(|p| p.id.clone())
+            .collect();
+        self.prefetch.ask(want)
+    }
+
     /// The chosen item's PR or commit, when the preview shows (founder,
     /// 2026-11-05).
     fn wants_preview(&mut self) -> Option<Command> {
@@ -1441,6 +1456,7 @@ impl Component for CiBoardView {
     /// again.
     fn came_back(&mut self) {
         self.pane.came_back();
+        self.prefetch.came_back();
     }
 
     fn share_preview(&mut self, pane: &super::preview::Shared) {

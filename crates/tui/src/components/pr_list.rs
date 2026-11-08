@@ -235,9 +235,6 @@ const SORT_KEYS: &[(&str, &str)] = &[
 /// At most this many rows changed by one sync get a tint (doc 39 §10).
 const TINTS_AT_MOST: usize = 8;
 
-/// Rows past the selected one that prefetch reads (NEX-94): below it,
-/// or above it after a move up (report 52).
-const PREFETCH_BELOW: usize = 5;
 /// Rows at the top of the list that prefetch reads.
 const PREFETCH_TOP: usize = 5;
 
@@ -289,11 +286,7 @@ pub struct PrListView {
     cursor: ListCursor,
     viewport: Cell<Viewport>,
     /// The PRs last asked to prefetch (NEX-94).
-    prefetch_sent: Vec<PrId>,
-    /// The row prefetch last looked from, and whether the cursor last
-    /// moved up from it: the rows ahead are the ones it reads.
-    prefetch_from: Option<usize>,
-    prefetch_up: bool,
+    prefetch: super::prefetch::Prefetch,
     /// Rows a sync changed (NEX-255): marked until selected. A row the
     /// filter or the drafts switch hides keeps its mark (NEX-279).
     marks: std::collections::HashSet<PrId>,
@@ -348,9 +341,7 @@ impl PrListView {
             blocked: None,
             cursor: ListCursor::new(0),
             viewport: Cell::new(Viewport::default()),
-            prefetch_sent: Vec::new(),
-            prefetch_from: None,
-            prefetch_up: false,
+            prefetch: Default::default(),
             marks: Default::default(),
             marks_shown: 0,
             tints: Default::default(),
@@ -1365,34 +1356,13 @@ impl Component for PrListView {
     /// (founder, NEX-94). Below unless the last move was up: reading up a
     /// list reads ahead too (report 52).
     fn wants_prefetch(&mut self) -> Option<Command> {
-        let selected = self.cursor.selected();
-        if let (Some(at), Some(from)) = (selected, self.prefetch_from)
-            && at != from
-        {
-            self.prefetch_up = at < from;
-        }
-        self.prefetch_from = selected;
-        let ahead: Vec<usize> = match selected {
-            None => Vec::new(),
-            Some(at) if self.prefetch_up => (0..=PREFETCH_BELOW)
-                .map_while(|i| at.checked_sub(i))
-                .collect(),
-            Some(at) => (at..at + 1 + PREFETCH_BELOW).collect(),
-        };
-        let rows = ahead.into_iter().chain(0..PREFETCH_TOP);
-        let mut want: Vec<PrId> = Vec::new();
-        for pos in rows {
-            if let Some(p) = self.shown_pr(pos)
-                && !want.contains(&p.id)
-            {
-                want.push(p.id.clone());
-            }
-        }
-        if want == self.prefetch_sent {
-            return None;
-        }
-        self.prefetch_sent = want.clone();
-        Some(Command::Prefetch(want))
+        let ahead = self.prefetch.rows(self.cursor.selected(), self.shown.len());
+        let want: Vec<PrId> = ahead
+            .into_iter()
+            .chain(0..PREFETCH_TOP)
+            .filter_map(|pos| self.shown_pr(pos).map(|p| p.id.clone()))
+            .collect();
+        self.prefetch.ask(want)
     }
 
     /// The next step of a tint that runs, or of the preview's wait label
@@ -1511,6 +1481,7 @@ impl Component for PrListView {
     /// again, as the cache may have changed (NEX-254).
     fn came_back(&mut self) {
         self.preview.came_back();
+        self.prefetch.came_back();
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> Action {

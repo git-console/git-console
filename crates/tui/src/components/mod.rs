@@ -26,6 +26,7 @@ pub mod overlap;
 pub mod popup;
 pub mod pr_detail;
 pub mod pr_list;
+pub(crate) mod prefetch;
 pub(crate) mod preview;
 pub mod runs;
 pub mod search;

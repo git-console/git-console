@@ -893,6 +893,11 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- `:next`, search and the CI board read ahead as the PR list does
+  (#460). Once the cursor rests, the chosen row and the 5 rows ahead
+  in the way it moves get their detail, so opening a PR from them no
+  longer waits for its read. Search reads only once a hit stays chosen
+  while you type. A view back on top asks for its own rows again.
 - Prefetch leaves a tenth of the token's GraphQL budget to the user and
   the token's other tools (#459). Every tool on a token, such as gh, an
   editor and ngt, shares its 5,000 points an hour. ngt now reads what is

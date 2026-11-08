@@ -488,6 +488,8 @@ pub struct NextView {
     /// The chosen row's preview beside the rows, from 120x30 (founder,
     /// 2026-11-05).
     pane: super::preview::Pane,
+    /// The rows prefetch reads (NEX-94, #460).
+    prefetch: super::prefetch::Prefetch,
 }
 
 /// More changed rows than this at once: no tints, a count (doc 39 §10),
@@ -706,6 +708,7 @@ impl NextView {
             wait: super::status::Wait::default(),
             asks: (0, 0, None),
             pane: super::preview::Pane::default(),
+            prefetch: Default::default(),
         }
     }
 
@@ -1470,6 +1473,19 @@ impl Component for NextView {
         self.pane.take_note()
     }
 
+    /// The chosen row and the rows ahead of it (NEX-94, #460): `:next`
+    /// is where the user picks the PR they open next.
+    fn wants_prefetch(&mut self) -> Option<Command> {
+        let ahead = self.prefetch.rows(Some(self.sel), self.passing.len());
+        let rows = self.tab_rows();
+        let want: Vec<ngt_proto::PrId> = ahead
+            .into_iter()
+            .filter_map(|k| self.passing.get(k).and_then(|&i| rows.get(i)))
+            .map(|r| r.pr.id.clone())
+            .collect();
+        self.prefetch.ask(want)
+    }
+
     /// The chosen row's PR from the cache, when the preview shows
     /// (founder, 2026-11-05).
     fn wants_preview(&mut self) -> Option<Command> {
@@ -1483,6 +1499,7 @@ impl Component for NextView {
     /// again.
     fn came_back(&mut self) {
         self.pane.came_back();
+        self.prefetch.came_back();
     }
 
     fn share_preview(&mut self, pane: &super::preview::Shared) {
