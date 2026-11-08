@@ -265,3 +265,8 @@ reports.
 Timings from a quiet machine favour the build that does more work.
 Future comparisons should run under a fixed background load, or report
 both conditions.
+
+Since #466, report 49's `scripts/run_all.sh` does this by default: it
+holds 2 spinners during the reps (`NGT_BENCH_LOAD`, `0` for a quiet
+run). It records the condition in `condition.txt`, and the load before
+each rep in `load.txt`.

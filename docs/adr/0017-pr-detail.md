@@ -1,7 +1,7 @@
 # 0017. PR detail: one query, stored as a snapshot
 
 Date: 2026-09-25
-Status: Accepted (NEX-26). Extends 0013 and 0015.
+Status: Accepted (NEX-26). Extends 0013 and 0015. Amended 2026-11-08 (#465): the refresh is 15 s, see the note at the end.
 
 ## Context
 The PR view needs checks, reviews and review threads with their code. Each
@@ -47,3 +47,26 @@ counts connection requests (101 here) divided by 100, not nodes.
   is about 1 point. A page that fails fails the read: the stored
   snapshot stays. 50 comments per thread stay the limit.
 - Review comments are stored, ready for full-text search (NEX-32).
+
+## Amended 2026-11-08 (#465): refresh every 15 s
+
+The refresh rule above says 30 s. ADR 0015's amendment of 2026-10-29
+made it 15 s (the founder asked for faster focused updates), and this
+ADR was not updated then. The rule as built
+(`DETAIL_FOCUSED`, `crates/core/src/session/schedule.rs`):
+
+- On open, the detail is read in the user lane when the stored one is
+  older than 15 s. Otherwise it is read once it is 15 s old.
+- While the PR is on screen and the user is here, it is read every
+  15 s in the background lane: about 1 point each, so about 240 points
+  an hour while a PR stays open. It pauses while away and stops when
+  the view closes.
+- `r` reads it at once, in the user lane.
+- GitHub's merge state `UNKNOWN` is read again after 5 s, at most 3
+  times in a row (`merge::RETRY`, `merge::RETRIES`).
+- Prefetch (NEX-94) reads details ahead of an open, for the rows near
+  the cursor. It waits until the cursor rests, and it leaves a tenth of
+  the token's GraphQL budget (report 52; ADR 0008's amendment for
+  #459). A prefetched detail younger than 15 s opens without a read.
+
+The other rules above stand.
