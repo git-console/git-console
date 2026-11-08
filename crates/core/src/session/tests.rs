@@ -11846,6 +11846,11 @@ async fn an_unknown_merge_state_is_read_again_soon() {
 async fn merge_read_gaps(name: &str, pr_state: PrState) -> Vec<i64> {
     fresh_clock();
     let (mut run, state, _dir) = open_session(name).await;
+    // The section syncs must store the PR with the detail's state.
+    // `detail_done` reads the state back after the detail write, and a
+    // search that starts later wins a tie of `updatedAt`. With the open
+    // `pr(1)` of `open_session`, a sync between the write and the read
+    // made a merged PR open, and it got the 5 s retry (NEX-241).
     let mut listed = pr(1);
     listed.state = pr_state;
     *state.fallback.lock().unwrap() = Some(vec![listed]);

@@ -505,3 +505,9 @@ actionable.
   with `events.fetched_at_ms` (review of #430).
 - `event_pr_reads.head_oid` refuses an oid that is not lower-case hex.
   Test oids such as `o('w')` fail there: use hex digits.
+- A session test that reads a PR's detail while section syncs run must
+  give the fake's search (`State::fallback`) the PR with the detail's
+  facts. `upsert_pr` lets a later-started fetch win a tie of
+  `updatedAt`, and test PRs share one: an open `pr(1)` from
+  `open_session` turned a merged PR open between a detail write and its
+  read-back, in 7 of 10 runs at the 15 s cadence (NEX-241).
