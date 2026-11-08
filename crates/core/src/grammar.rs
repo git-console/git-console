@@ -287,7 +287,7 @@ pub struct CiArgs {
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum CiAction {
     /// Re-run the failed jobs of every failed workflow run on the PR's
-    /// head (a write, ADR 0024).
+    /// head (a write).
     #[command(long_about = RERUN_HELP)]
     Rerun(CiRerunArgs),
     /// Why the PR's CI failed: file annotations and the log lines around
@@ -324,19 +324,45 @@ pub struct CiRerunArgs {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
 pub struct SyncArgs {
-    /// Also read my world's events and landings again and replace them
-    /// (NEX-92). Agent cursors then answer cursor_gone once.
+    // NEX-92.
+    /// Also read my world's events and landings again and replace them.
+    /// Agent cursors then answer cursor_gone once.
     #[arg(long)]
     pub full: bool,
     /// With --full: only this repo (owner/name).
-    #[arg(long, value_name = "OWNER/NAME", requires = "full")]
+    #[arg(long, value_name = "OWNER/NAME", requires = "full", value_parser = repo_name)]
     pub repo: Option<String>,
+}
+
+/// Whether `name` is `owner/name` as GitHub names a repo: two parts of
+/// ASCII letters, digits, `-`, `_` and `.`, neither `.` nor `..`.
+pub fn is_repo_name(name: &str) -> bool {
+    name.split_once('/').is_some_and(|(owner, repo)| {
+        let part = |s: &str| {
+            !s.is_empty()
+                && s != "."
+                && s != ".."
+                && s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        };
+        part(owner) && part(repo)
+    })
+}
+
+/// A `--repo` value (NEX-224): anything but `owner/name` is a usage error,
+/// never a filter that matches nothing.
+fn repo_name(text: &str) -> std::result::Result<String, String> {
+    if is_repo_name(text) {
+        Ok(text.to_owned())
+    } else {
+        Err("a repo is owner/name, such as cli/cli".into())
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
 pub struct LandedArgs {
     /// Only this repo (owner/name).
-    #[arg(long, value_name = "OWNER/NAME")]
+    #[arg(long, value_name = "OWNER/NAME", value_parser = repo_name)]
     pub repo: Option<String>,
     /// How far back: 30m, 12h or 7d, at most 30d. Default: 1d.
     #[arg(long, value_name = "WHEN")]
@@ -346,7 +372,7 @@ pub struct LandedArgs {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Args)]
 pub struct ActivityArgs {
     /// Only this repo (owner/name).
-    #[arg(long, value_name = "OWNER/NAME")]
+    #[arg(long, value_name = "OWNER/NAME", value_parser = repo_name)]
     pub repo: Option<String>,
     /// Only this person (login).
     #[arg(long, value_name = "LOGIN")]
@@ -1339,6 +1365,69 @@ mod tests {
                 .any(|l| l.starts_with("Local only:") && l.ends_with("`ngt search -- --json`.")),
             "{search}"
         );
+    }
+
+    /// Whether `text` names an issue or an ADR (`NEX-92`, `ADR 0024`).
+    fn names_internal_id(text: &str) -> bool {
+        ["NEX-", "ADR "].into_iter().any(|tag| {
+            text.match_indices(tag)
+                .any(|(at, _)| text[at + tag.len()..].starts_with(|c: char| c.is_ascii_digit()))
+        })
+    }
+
+    /// NEX-224: help text is for users. Issue and ADR numbers stay in
+    /// code comments, never in the shell's or the bar's help.
+    #[test]
+    fn no_help_names_an_issue_or_an_adr() {
+        fn walk(cmd: &mut clap::Command, path: &str, out: &mut Vec<(String, String)>) {
+            out.push((path.to_owned(), cmd.render_long_help().to_string()));
+            out.push((path.to_owned(), cmd.render_help().to_string()));
+            for sub in cmd.get_subcommands_mut() {
+                let name = format!("{path} {}", sub.get_name());
+                walk(sub, &name, out);
+            }
+        }
+        let mut texts = Vec::new();
+        let mut shell = Bar::command();
+        shell.build();
+        walk(&mut shell, "shell:", &mut texts);
+        walk(&mut bar_command(), "bar:", &mut texts);
+        assert!(
+            texts.len() > 40,
+            "the walk found {} help texts",
+            texts.len()
+        );
+        for (path, text) in &texts {
+            assert!(!names_internal_id(text), "{path}:\n{text}");
+        }
+        assert!(names_internal_id("a (NEX-92) b") && names_internal_id("(a write, ADR 0024)"));
+        assert!(!names_internal_id("NEX-x, ADR x"));
+    }
+
+    /// NEX-224: a `--repo` that is not `owner/name` is a usage error in
+    /// the shell and the bar, before anything is read.
+    #[test]
+    fn a_repo_must_be_owner_slash_name() {
+        for line in [
+            "activity --repo cli",
+            "landed --repo cli",
+            "landed --repo cli/cli/x",
+            "activity --repo /cli",
+            "activity --repo ../x",
+            "sync --full --repo cli",
+        ] {
+            let err = parse_bar(line).unwrap_err();
+            assert_eq!(err.code(), crate::ErrorCode::Usage, "{line}");
+            assert!(err.to_string().contains("owner/name"), "{line}: {err}");
+        }
+        assert!(matches!(
+            parse_bar("landed --repo cli/cli").unwrap(),
+            BarOutcome::Run(Command::Landed(LandedArgs { repo: Some(r), .. })) if r == "cli/cli"
+        ));
+        assert!(matches!(
+            parse_bar("activity --repo my-org/my.repo_2").unwrap(),
+            BarOutcome::Run(Command::Activity(_))
+        ));
     }
 
     /// NEX-153: help wraps at spaces; an option's rows after the first

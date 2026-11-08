@@ -39,6 +39,7 @@ expression: v
     "complete_since_ms": "[time]",
     "failing_repos": 0,
     "read_at_ms": "[time]",
+    "repo_in_world": null,
     "repos": 1,
     "schema": 1,
     "synced_at_ms": "[time]",

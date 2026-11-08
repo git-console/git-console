@@ -1844,7 +1844,7 @@ async fn a_failed_connect_ends_connecting() {
         seed(&cache, vec![pr(1)], 10 * MIN).await;
         let (connect, _) = connects(vec![err(Error::Auth {
             message: "gh did not give a token for github.com in time".into(),
-            remediation: "Run `gh auth token` in a terminal.".into(),
+            remediation: "Run `gh auth status` in a terminal.".into(),
         })]);
         let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
         run.until(|u| matches!(u, Update::Reading(r) if !r.connecting))

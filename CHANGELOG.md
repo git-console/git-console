@@ -1426,6 +1426,19 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `ngt activity --repo R` and `ngt landed --repo R` say when R is not
+  in my world (NEX-224). Before, they gave 0 rows and said "history not
+  complete yet · not all repos synced yet", which was not true. Now the
+  `meta` record has `repo_in_world` (`false`: ngt reads no data for R;
+  `null` without `--repo`), and the human output says how to add R to
+  `[changes] repos` in the config file. A repo already in `[changes]
+  repos` counts as in my world before its first sync: the output says
+  to run with `--sync`, or that GitHub did not find it. A `--repo` that is not
+  `owner/name` (`--repo cli`) is a usage error (exit 2) in the shell and
+  in the TUI's `:` bar, also for `sync --full --repo`.
+- Help text no longer names issue or ADR numbers, such as "(NEX-92)" in
+  `ngt sync --help` (NEX-224). A test reads every help page of the shell
+  and the `:` bar.
 - The PR list no longer shows a change mark (`✦`) of one account in
   another account on the same host. A mark on a row that the filter or
   Ctrl-D hides no longer keeps the rows in place or the "N updated"
@@ -2143,6 +2156,12 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Security
+- The auth hint no longer tells you to run `gh auth token`, which prints
+  your token into the terminal, its scrollback and shared screens
+  (NEX-224). It names `gh auth status` instead: it also asks for a
+  locked keyring's password, and prints no token. When gh does not
+  answer in time, that comes first. When gh says it is not logged in
+  (gh says so for a locked keyring too), `gh auth login` comes first.
 - Update the Markdown parser to 0.13.6 for RUSTSEC-2026-0433 (quadratic
   parsing of nested image wikilinks). ngt keeps the wikilink option off,
   so it was not exposed.

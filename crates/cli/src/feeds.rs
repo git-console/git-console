@@ -35,6 +35,13 @@ pub struct Source {
     pub state_dir: std::path::PathBuf,
     /// The configured sections: `pr list --section` names one (NEX-236).
     pub sections: Vec<ngt_core::session::Section>,
+    /// The config file: where a repo joins my world (NEX-224).
+    pub config_file: std::path::PathBuf,
+    /// `[changes] repos` of the config: in my world before their first
+    /// sync (NEX-224).
+    pub config_repos: Vec<String>,
+    /// Of those, the ones this run's sync of my world could not find.
+    pub config_not_found: Vec<String>,
 }
 
 /// The CLI-only options of the two commands.
@@ -98,8 +105,15 @@ pub async fn activity(
         .iter()
         .map(|r| agent::project(agent::event(r, &vis), opts.fields.as_deref()))
         .collect();
-    let meta = agent::activity_meta(&src.account, &page, src.now_ms, &vis);
-    let gaps = gaps(&meta, since_ms);
+    let (in_world, note) = repo_scope(
+        args.repo.as_deref(),
+        page.repos + page.unsynced,
+        &src.config_repos,
+        &src.config_not_found,
+        &src.config_file,
+    );
+    let meta = agent::activity_meta(&src.account, &page, in_world, src.now_ms, &vis);
+    let gaps = note.or_else(|| gaps(&meta, since_ms));
     Ok(render(out, meta, rows, agent::activity_end(&page), gaps))
 }
 
@@ -132,8 +146,15 @@ pub async fn landed(
         .map(|r| agent::project(agent::landed(r, src.now_ms, &vis), opts.fields.as_deref()))
         .collect();
     rows.extend(agent::branches(&feed.rows, src.now_ms, &vis));
-    let meta = agent::landed_meta(&src.account, &feed, src.now_ms, &vis);
-    let gaps = gaps(&meta, Some(since));
+    let (in_world, note) = repo_scope(
+        args.repo.as_deref(),
+        feed.repos + feed.unsynced,
+        &src.config_repos,
+        &src.config_not_found,
+        &src.config_file,
+    );
+    let meta = agent::landed_meta(&src.account, &feed, in_world, src.now_ms, &vis);
+    let gaps = note.or_else(|| gaps(&meta, Some(since)));
     Ok(render(out, meta, rows, agent::landed_end(&feed), gaps))
 }
 
@@ -1626,6 +1647,53 @@ fn code_hidden_words(n: u64) -> String {
     format!("{n} hidden {what} left out of its code")
 }
 
+/// With `--repo` (NEX-224): whether the repo is in my world (`meta`'s
+/// `repo_in_world`), and, when the feed covers none of my world's repos
+/// (`covered`), the one line that says why. The feed's own gaps say
+/// nothing true then. A repo of `[changes] repos` (any case) is in my
+/// world before its first sync, and also when this run's sync could not
+/// find it (`not_found`).
+fn repo_scope(
+    repo: Option<&str>,
+    covered: u64,
+    config_repos: &[String],
+    not_found: &[String],
+    config: &std::path::Path,
+) -> (Option<bool>, Option<String>) {
+    let Some(repo) = repo else {
+        return (None, None);
+    };
+    if covered > 0 {
+        return (Some(true), None);
+    }
+    let listed = |names: &[String]| names.iter().any(|n| n.eq_ignore_ascii_case(repo));
+    let path = config.display();
+    let (in_world, note) = if listed(not_found) {
+        (
+            true,
+            format!(
+                "{repo} is in [changes] repos, but GitHub did not find it or this token cannot \
+                 see it: check the name in {path}"
+            ),
+        )
+    } else if listed(config_repos) {
+        (
+            true,
+            format!("{repo} is in [changes] repos but has not synced yet: run again with --sync"),
+        )
+    } else {
+        (
+            false,
+            format!(
+                "{repo} is not in your repos: ngt reads the repos of your sections and of \
+                 [changes] repos. To add it, put it in [changes] repos in {path}, then run \
+                 again with --sync"
+            ),
+        )
+    };
+    (Some(in_world), Some(note))
+}
+
 /// What makes a feed less than whole, in the words of the TUI's feeds
 /// (NEX-110): one line, or `None`. The JSON `meta` carries the same facts.
 /// `since_ms`: the start of the window, if the feed has one.
@@ -1691,13 +1759,18 @@ fn render(
             let mut lines: Vec<String> = rows.iter().map(human).collect();
             lines.extend(gaps);
             let now = meta["read_at_ms"].as_i64().unwrap_or_default();
-            let synced = meta["synced_at_ms"]
-                .as_i64()
-                .map_or("not all repos synced yet".to_owned(), |at| {
-                    format!("synced {}", ngt_core::time::ago(now, at))
-                });
+            // A --repo the feed does not cover has no sync to tell
+            // (NEX-224).
+            let none = |k: &str| meta[k].as_u64() == Some(0);
+            let uncovered =
+                !meta["repo_in_world"].is_null() && none("repos") && none("unsynced_repos");
+            let synced = match meta["synced_at_ms"].as_i64() {
+                _ if uncovered => String::new(),
+                Some(at) => format!(" · synced {}", ngt_core::time::ago(now, at)),
+                None => " · not all repos synced yet".to_owned(),
+            };
             lines.push(format!(
-                "{} rows · {} repos · {synced} · {}",
+                "{} rows · {} repos{synced} · {}",
                 end["count"],
                 meta["repos"],
                 meta["account"].as_str().unwrap_or_default()
@@ -1898,6 +1971,79 @@ mod tests {
             text.lines().nth(1),
             Some("2 commits · push boundaries not known · no commit CI known")
         );
+    }
+
+    /// NEX-224: a `--repo` the feed does not cover says why: outside my
+    /// world (and how to add it), in `[changes] repos` but not synced yet,
+    /// or not found by GitHub. Never "history not complete yet" or "not
+    /// all repos synced yet" for it.
+    #[test]
+    fn a_repo_the_feed_does_not_cover_says_why() {
+        let config = std::path::Path::new("/home/u/.config/ngt/config.toml");
+        let listed = vec!["CLI/cli".to_owned()];
+        // The human text and `repo_in_world` for `--repo cli/cli`, when
+        // the feed covers `covered` repos of my world.
+        let text = |covered: u64, repos: &[String], not_found: &[String]| {
+            let (in_world, note) = repo_scope(Some("cli/cli"), covered, repos, not_found, config);
+            let m = serde_json::json!({
+                "command": "landed",
+                "account": "speed@github.com",
+                "read_at_ms": NOW,
+                "repos": covered,
+                "unsynced_repos": 0,
+                "synced_at_ms": null,
+                "complete_since_ms": null,
+                "repo_in_world": in_world,
+            });
+            let end = serde_json::json!({ "type": "end", "count": 0 });
+            let gaps = note.or_else(|| gaps(&m, Some(NOW - 24 * HOUR)));
+            (in_world, render(OutputMode::Human, m, vec![], end, gaps))
+        };
+        assert_eq!(
+            text(0, &[], &[]),
+            (
+                Some(false),
+                format!(
+                    "cli/cli is not in your repos: ngt reads the repos of your sections and of \
+                     [changes] repos. To add it, put it in [changes] repos in {}, then run \
+                     again with --sync\n0 rows · 0 repos · speed@github.com",
+                    config.display()
+                )
+            )
+        );
+        // Listed in the config (any case), never synced: it is in my world.
+        assert_eq!(
+            text(0, &listed, &[]),
+            (
+                Some(true),
+                "cli/cli is in [changes] repos but has not synced yet: run again with --sync\n\
+                 0 rows · 0 repos · speed@github.com"
+                    .to_owned()
+            )
+        );
+        // The sync of this run could not find it.
+        assert_eq!(
+            text(0, &listed, &listed),
+            (
+                Some(true),
+                format!(
+                    "cli/cli is in [changes] repos, but GitHub did not find it or this token \
+                     cannot see it: check the name in {}\n0 rows · 0 repos · speed@github.com",
+                    config.display()
+                )
+            )
+        );
+        // Covered: the feed's own gaps, as before.
+        assert_eq!(
+            text(1, &[], &[]),
+            (
+                Some(true),
+                "history not complete yet\n0 rows · 1 repos · not all repos synced yet · \
+                 speed@github.com"
+                    .to_owned()
+            )
+        );
+        assert_eq!(repo_scope(None, 0, &listed, &[], config), (None, None));
     }
 
     /// NEX-110: the human footer says what the JSON `meta` says about a

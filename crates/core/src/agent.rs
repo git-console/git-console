@@ -219,8 +219,15 @@ fn opt(v: Option<&str>) -> Option<String> {
     v.map(clean)
 }
 
-/// The `meta` record of `activity`.
-pub fn activity_meta(account: &str, page: &EventPage, now_ms: i64, vis: &Visibility) -> Value {
+/// The `meta` record of `activity`. `repo_in_world`: with `--repo`,
+/// whether that repo is in my world.
+pub fn activity_meta(
+    account: &str,
+    page: &EventPage,
+    repo_in_world: Option<bool>,
+    now_ms: i64,
+    vis: &Visibility,
+) -> Value {
     let trust = Trust::strictest(
         page.rows
             .iter()
@@ -236,6 +243,7 @@ pub fn activity_meta(account: &str, page: &EventPage, now_ms: i64, vis: &Visibil
         unsynced_repos: page.unsynced,
         synced_at_ms: page.synced_at_ms,
         complete_since_ms: page.complete_since_ms,
+        repo_in_world,
         untrusted_fields: UNTRUSTED_ACTIVITY,
         trust,
     }))
@@ -276,8 +284,14 @@ pub fn activity_end(page: &EventPage) -> Value {
     }))
 }
 
-/// The `meta` record of `landed`.
-pub fn landed_meta(account: &str, feed: &Feed, now_ms: i64, vis: &Visibility) -> Value {
+/// The `meta` record of `landed`. `repo_in_world` as in `activity_meta`.
+pub fn landed_meta(
+    account: &str,
+    feed: &Feed,
+    repo_in_world: Option<bool>,
+    now_ms: i64,
+    vis: &Visibility,
+) -> Value {
     let trust = Trust::strictest(
         feed.rows
             .iter()
@@ -304,6 +318,7 @@ pub fn landed_meta(account: &str, feed: &Feed, now_ms: i64, vis: &Visibility) ->
         ci_took_count: feed.facts.as_ref().map(|w| w.took.n),
         ci_took_median_ms: feed.facts.as_ref().and_then(|w| w.took.median_ms),
         ci_took_p90_ms: feed.facts.as_ref().and_then(|w| w.took.p90_ms),
+        repo_in_world,
         untrusted_fields: UNTRUSTED_LANDED,
         trust,
     }))
@@ -3438,7 +3453,7 @@ mod golden {
             complete_since_ms: Some(4),
             ..EventPage::default()
         };
-        out.push(activity_meta("me@github.com", &page, 10, &vis));
+        out.push(activity_meta("me@github.com", &page, Some(true), 10, &vis));
         out.push(activity_end(&page));
 
         let feed = Feed {
@@ -3455,7 +3470,7 @@ mod golden {
             pending: 1,
             ..Feed::default()
         };
-        out.push(landed_meta("me@github.com", &feed, 10, &vis));
+        out.push(landed_meta("me@github.com", &feed, None, 10, &vis));
         out.push(landed_end(&feed));
         use crate::landed::RevertLink;
         for (pr, release, reverts) in [

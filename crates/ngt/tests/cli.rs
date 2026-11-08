@@ -176,6 +176,45 @@ fn help_and_version_succeed() {
     assert_eq!(sb.run(&["--version"], &[]).status.code(), Some(0));
 }
 
+/// NEX-224: help is for users. No help page of the shell, long (`--help`)
+/// or short (`-h`), names an issue (`NEX-92`) or an ADR (`ADR 0024`).
+#[test]
+fn no_help_names_an_issue_or_an_adr() {
+    fn paths(cmd: &clap::Command, path: &[String], out: &mut Vec<Vec<String>>) {
+        out.push(path.to_vec());
+        for sub in cmd.get_subcommands() {
+            let mut next = path.to_vec();
+            next.push(sub.get_name().to_owned());
+            paths(sub, &next, out);
+        }
+    }
+    let names_id = |text: &str| {
+        ["NEX-", "ADR "].into_iter().any(|tag| {
+            text.match_indices(tag)
+                .any(|(at, _)| text[at + tag.len()..].starts_with(|c: char| c.is_ascii_digit()))
+        })
+    };
+    let sb = Sandbox::new("help-ids");
+    let mut all = Vec::new();
+    paths(
+        &<ngt_cli::Cli as clap::CommandFactory>::command(),
+        &[],
+        &mut all,
+    );
+    assert!(all.len() > 30, "{} commands", all.len());
+    for path in &all {
+        for flag in ["--help", "-h"] {
+            let mut args: Vec<&str> = path.iter().map(String::as_str).collect();
+            args.push(flag);
+            let out = sb.run(&args, &[]);
+            assert_eq!(out.status.code(), Some(0), "{args:?}: {out:?}");
+            let text = String::from_utf8(out.stdout).unwrap();
+            assert!(text.contains("Usage:"), "{args:?}:\n{text}");
+            assert!(!names_id(&text), "{args:?}:\n{text}");
+        }
+    }
+}
+
 /// NEX-153: help wraps at 100 columns (clap does not without a feature
 /// that adds a dependency), and a missing argument is named with a usage.
 #[test]
@@ -422,13 +461,14 @@ fn a_gh_that_never_answers_is_stopped() {
             .contains("in time"),
         "{err}"
     );
+    // NEX-224: `gh auth status` waits for the keyring too, and prints no
+    // token; `gh auth token` would print it.
+    let fix = err["error"]["remediation"].as_str().unwrap();
     assert!(
-        err["error"]["remediation"]
-            .as_str()
-            .unwrap()
-            .contains("locked keyring"),
+        fix.contains("locked keyring") && fix.contains("`gh auth status`"),
         "{err}"
     );
+    assert!(!fix.contains("gh auth token"), "{err}");
     no_gh_left(&sb);
 
     // gh's own limit is 65 s; the watch's timeout comes first.
@@ -455,6 +495,31 @@ fn a_gh_that_never_answers_is_stopped() {
     assert_eq!(end["outcome"], "timeout", "{stdout}");
     assert_eq!(end["polls"], 0, "{stdout}");
     no_gh_left(&sb);
+}
+
+/// NEX-224: a gh that is not logged in gets the login hint first, then
+/// the keyring check (gh says "not logged in" for a locked keyring too,
+/// NEX-148): `gh auth status`, never a command that prints the token.
+#[cfg(unix)]
+#[test]
+fn a_gh_that_is_not_logged_in_names_the_login() {
+    use std::os::unix::fs::PermissionsExt;
+    let sb = Sandbox::new("gh-logged-out");
+    let bin = sb.root.join("out-bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let gh = bin.join("gh");
+    std::fs::write(&gh, "#!/bin/sh\necho 'not logged in' >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = sb.run(&["next", "--sync"], &[("PATH", bin.to_str().unwrap())]);
+    assert_eq!(out.status.code(), Some(3), "{out:?}");
+    let err = json_error(&out);
+    assert_eq!(err["error"]["code"], "auth");
+    assert_eq!(
+        err["error"]["remediation"],
+        "Run `gh auth login`, or set GH_TOKEN. If gh is logged in, run `gh auth status` in a \
+         terminal: a locked keyring may ask for its password.",
+        "{err}"
+    );
 }
 
 /// Doctor's JSON with the parts that change between runs replaced.
@@ -1072,6 +1137,49 @@ mod agent {
         );
         let refused = sb.run(&["landed", "--ndjson", "--after", "x"], &[]);
         assert_eq!(refused.status.code(), Some(2));
+    }
+
+    /// NEX-224: `--repo` narrows my world. `meta.repo_in_world` says
+    /// whether the repo is in it (`null` without `--repo`), so 0 rows of a
+    /// repo outside it never read as "nothing happened". A value that is
+    /// not owner/name is a usage error.
+    #[test]
+    fn a_repo_outside_my_world_says_so() {
+        let sb = Sandbox::new("agent-not-world");
+        let _store = events(&sb);
+        for cmd in ["activity", "landed"] {
+            let meta = |repo: Option<&str>| {
+                let mut args = vec![cmd, "--ndjson"];
+                args.extend(repo.map(|r| ["--repo", r]).into_iter().flatten());
+                records(&sb.run(&args, &[]))[0].clone()
+            };
+            assert_eq!(meta(Some("nosuchorg-zz9/nothing"))["repo_in_world"], false);
+            assert_eq!(meta(Some("ORG/app"))["repo_in_world"], true);
+            assert_eq!(meta(None)["repo_in_world"], serde_json::Value::Null);
+            // In `[changes] repos` but never synced: in my world as
+            // configured, never "put it in [changes] repos" (review of #448).
+            std::fs::write(
+                sb.root.join("config/config.toml"),
+                "[changes]\nrepos = [\"Acme/never-synced\"]\n",
+            )
+            .unwrap();
+            assert_eq!(meta(Some("acme/never-synced"))["repo_in_world"], true);
+            std::fs::remove_file(sb.root.join("config/config.toml")).unwrap();
+            assert_eq!(meta(Some("acme/never-synced"))["repo_in_world"], false);
+            for bad in ["cli", "cli/cli/x", "/cli"] {
+                let out = sb.run(&[cmd, "--repo", bad], &[]);
+                assert_eq!(out.status.code(), Some(2), "{cmd} --repo {bad}");
+                let err = json_error(&out);
+                assert_eq!(err["error"]["code"], "usage");
+                assert!(
+                    err["error"]["message"]
+                        .as_str()
+                        .unwrap()
+                        .contains("owner/name"),
+                    "{err}"
+                );
+            }
+        }
     }
 
     /// Wrong uses say what to do: an unknown field, feed flags on another

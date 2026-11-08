@@ -78,8 +78,8 @@ pub fn resolve(
     }
     let fix = remediation(host, &env);
     // gh says "not logged in" also when its keyring did not answer
-    // (cli/cli#13318): name the keyring too (NEX-148).
-    let keyring = keyring(&fix, &env);
+    // (cli/cli#13318): name the keyring after the login (NEX-148).
+    let logged_out = logged_out(&fix, &env);
     match gh(&args) {
         Ok(out) if out.status.success() => {
             let text = String::from_utf8(out.stdout).unwrap_or_default();
@@ -87,7 +87,7 @@ pub fn resolve(
             if token.is_empty() || token.contains(char::is_whitespace) {
                 return Err(Error::Auth {
                     message: format!("gh returned no usable token for {host}"),
-                    remediation: keyring,
+                    remediation: logged_out,
                 });
             }
             Ok(Token {
@@ -100,11 +100,13 @@ pub fn resolve(
                 Some(l) => format!("gh has no token for account {l} on {host}"),
                 None => format!("gh is not logged in to {host}"),
             },
-            remediation: keyring,
+            remediation: logged_out,
         }),
+        // gh waits for a locked keyring's password (NEX-148): the
+        // keyring first.
         Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Err(Error::Auth {
             message: format!("gh did not give a token for {host} in time"),
-            remediation: keyring,
+            remediation: keyring(&fix, &env),
         }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(Error::Auth {
             message: "no GitHub token found and the gh CLI is not installed".into(),
@@ -112,20 +114,36 @@ pub fn resolve(
         }),
         Err(e) => Err(Error::Auth {
             message: format!("cannot run gh: {}", e.kind()),
-            remediation: keyring,
+            remediation: logged_out,
         }),
     }
 }
 
-/// `fix`, for a person also with the keyring: gh may wait for its
-/// password, or give up and say it is not logged in. CI has no keyring.
+/// `fix`, for a person whose gh did not answer in time: a locked keyring
+/// waits for its password. `gh auth status` reads the token from the
+/// keyring too, so the keyring asks, and it prints no token (NEX-224).
+/// CI has no keyring.
 fn keyring(fix: &str, env: &impl Fn(&str) -> Option<String>) -> String {
     if env("CI").is_some_and(|v| !v.is_empty()) {
         return fix.to_owned();
     }
     format!(
-        "Run `gh auth token` in a terminal: a locked keyring may ask for its password. \
+        "Run `gh auth status` in a terminal: a locked keyring may ask for its password. \
          {fix}"
+    )
+}
+
+/// `fix`, for a person whose gh said it is not logged in or gave no
+/// token: gh says so also when its keyring did not answer. The login
+/// first, then the keyring check, which prints no token (NEX-224). CI
+/// has no keyring.
+fn logged_out(fix: &str, env: &impl Fn(&str) -> Option<String>) -> String {
+    if env("CI").is_some_and(|v| !v.is_empty()) {
+        return fix.to_owned();
+    }
+    format!(
+        "{fix} If gh is logged in, run `gh auth status` in a terminal: a locked keyring may \
+         ask for its password."
     )
 }
 
@@ -318,11 +336,19 @@ mod tests {
         let host = Host::github_com();
         let err = resolve(&host, None, env(&[]), |_: &[&str]| Ok(output(1, ""))).unwrap_err();
         assert_eq!(err.to_string(), "gh is not logged in to github.com");
-        // gh says so also when its keyring did not answer (NEX-148).
+        // gh says so also when its keyring did not answer (NEX-148). The
+        // login comes first; the keyring check prints no token (NEX-224).
+        let logged_out = "Run `gh auth login`, or set GH_TOKEN. If gh is logged in, run \
+                          `gh auth status` in a terminal: a locked keyring may ask for its \
+                          password.";
+        assert_eq!(err.remediation().unwrap(), logged_out);
+        let ci = resolve(&host, None, env(&[("CI", "true")]), |_: &[&str]| {
+            Ok(output(1, ""))
+        })
+        .unwrap_err();
         assert_eq!(
-            err.remediation().unwrap(),
-            "Run `gh auth token` in a terminal: a locked keyring may ask for its password. \
-             Run `gh auth login`, or set GH_TOKEN."
+            ci.remediation().unwrap(),
+            "Set GH_TOKEN in the CI environment."
         );
         let err = resolve(&host, None, env(&[]), no_gh).unwrap_err();
         assert!(err.to_string().contains("not installed"));
@@ -332,6 +358,7 @@ mod tests {
         );
         let err = resolve(&host, None, env(&[]), |_: &[&str]| Ok(output(0, "  \n"))).unwrap_err();
         assert!(err.to_string().contains("no usable token"));
+        assert_eq!(err.remediation().unwrap(), logged_out);
         // NEX-148: gh did not answer within its limit.
         let hung = |_: &[&str]| Err(std::io::ErrorKind::TimedOut.into());
         let err = resolve(&host, None, env(&[]), hung).unwrap_err();
@@ -340,7 +367,12 @@ mod tests {
             err.to_string(),
             "gh did not give a token for github.com in time"
         );
-        assert!(err.remediation().unwrap().contains("locked keyring"));
+        // NEX-224: never a command that prints the token.
+        assert_eq!(
+            err.remediation().unwrap(),
+            "Run `gh auth status` in a terminal: a locked keyring may ask for its password. \
+             Run `gh auth login`, or set GH_TOKEN."
+        );
         let ci = resolve(&host, None, env(&[("CI", "true")]), hung).unwrap_err();
         assert!(!ci.remediation().unwrap().contains("keyring"));
     }

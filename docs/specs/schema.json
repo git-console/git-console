@@ -51,6 +51,13 @@
               "format": "int64",
               "type": "integer"
             },
+            "repo_in_world": {
+              "description": "With `--repo`: whether that repo is in my world: a repo of my\nsections, of `[changes] repos` (also before its first sync), or one\nthat was there lately. `false`: ngt reads no data for it, so 0 rows\nsay nothing about the repo. `null` without `--repo`.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "repos": {
               "format": "uint64",
               "minimum": 0,
@@ -98,6 +105,7 @@
             "unsynced_repos",
             "synced_at_ms",
             "complete_since_ms",
+            "repo_in_world",
             "untrusted_fields",
             "trust"
           ],
@@ -2887,6 +2895,13 @@
               "minimum": 0,
               "type": "integer"
             },
+            "repo_in_world": {
+              "description": "With `--repo`: whether that repo is in my world: a repo of my\nsections, of `[changes] repos` (also before its first sync), or one\nthat was there lately. `false`: ngt reads no data for it, so 0 rows\nsay nothing about the repo. `null` without `--repo`.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
             "repos": {
               "format": "uint64",
               "minimum": 0,
@@ -2944,6 +2959,7 @@
             "ci_took_count",
             "ci_took_median_ms",
             "ci_took_p90_ms",
+            "repo_in_world",
             "untrusted_fields",
             "trust"
           ],

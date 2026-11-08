@@ -57,7 +57,7 @@ additive-only after 1.0.
 | 0 | | Success |
 | 1 | `config`, `io`, `cache`, `network`, `host`, `not_implemented`, `internal` | Other error |
 | 2 | `usage` | Bad command line; also a review write the PR does not allow now (approving your own PR, resolving a resolved thread, a reviewer who never reviewed): nothing was sent |
-| 3 | `auth` | No token, or the host refused it. Also when `gh auth token` gives no token within 65 s (NEX-148): gh waits up to 60 s for a locked keyring's password. ngt then stops gh; it never leaves gh running when it exits |
+| 3 | `auth` | No token, or the host refused it. Also when `gh auth token` gives no token within 65 s (NEX-148): gh waits up to 60 s for a locked keyring's password. ngt then stops gh; it never leaves gh running when it exits. The remediation never names a command that prints the token (NEX-224). After a timeout it says to run `gh auth status` first: it also asks for the keyring's password, and prints no token. When gh says it is not logged in (gh says so for a locked keyring too) or gives no token, it names `gh auth login` or `GH_TOKEN` first, then `gh auth status`. In CI, only the token variable |
 | 4 | `not_found` | |
 | 5 | `rate_limited` | |
 | 6 | `refused_write` | A write without `--confirm`: a dry run. Its records name the `plan_id` that `--confirm` needs (NEX-45). Also `skill install` over a file that changed since ngt wrote it, without `--force`: nothing was written (NEX-164) |
@@ -86,6 +86,8 @@ Help and usage errors (NEX-153):
   out what applies only in a shell: exit statuses, the dry run and
   `--confirm` of writes, `--body-file`, and notes such as `ngt search --
   --json`.
+- Help is for users: it names no issue or ADR numbers (NEX-224). A test
+  reads every help page of the shell (`--help` and `-h`) and of the bar.
 - A missing argument names the argument and gives a one-line usage:
   `missing argument: <PR>; usage: ngt pr show <PR>` (in the TUI without
   `ngt`).
@@ -455,6 +457,15 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   malformed cursor is `usage` (2); a cursor from another cache (rebuilt, or
   resynced: `sync --full`) or one older than what the retention removed is
   `cursor_gone` (7).
+- **`--repo R`** (`activity`, `landed`) narrows my world to R; it never
+  reads a repo outside it (NEX-224). `meta.repo_in_world` says whether R
+  is in my world: a repo of my sections, of `[changes] repos` (also
+  before its first sync, and when GitHub did not find it), or one that
+  was there lately. `false` means ngt reads no data for R, so 0 rows say
+  nothing about it; `null` without `--repo`. To add R, put it in
+  `[changes] repos` in the config file, then run with `--sync`. A value
+  that is not `owner/name` is `usage` (2), also in the TUI's bar and for
+  `sync --full --repo`.
 - **`landed`** is a snapshot of its window: no cursor, and `--after` and
   `--limit` are refused. It prints at most 500 rows; `end.more` says to
   narrow it with `--repo` or `--since`. `branch` records say, per repo, the CI of the
@@ -636,7 +647,11 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   failed to sync, releases that failed to sync, repos not synced yet, a
   history complete only from some time, landings not read yet, and
   landings too deep in the history (later syncs read on below, NEX-175).
-  A whole feed has no such line.
+  A whole feed has no such line. With a `--repo` that the feed does not
+  cover, that line says why instead, and the last line gives no sync age
+  (NEX-224): not in my world (with the config file to add it to); in
+  `[changes] repos` but not synced yet (run with `--sync`); or in
+  `[changes] repos` but GitHub did not find it in this run's sync.
 - **Untrusted text:** host text is cleaned of control, bidi and invisible
   characters, and of every default-ignorable character that can hide
   text: Unicode Tags, variation selectors, Hangul fillers and the rest

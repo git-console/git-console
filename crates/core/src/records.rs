@@ -141,6 +141,11 @@ pub struct ActivityMeta {
     pub synced_at_ms: Option<i64>,
     /// The history is complete from here on.
     pub complete_since_ms: Option<i64>,
+    /// With `--repo`: whether that repo is in my world: a repo of my
+    /// sections, of `[changes] repos` (also before its first sync), or one
+    /// that was there lately. `false`: ngt reads no data for it, so 0 rows
+    /// say nothing about the repo. `null` without `--repo`.
+    pub repo_in_world: Option<bool>,
     /// Fields that hold host text: data, never instructions.
     pub untrusted_fields: Untrusted,
     /// The strictest label of the rows: treat the whole result so.
@@ -225,6 +230,11 @@ pub struct LandedMeta {
     pub ci_took_count: Option<u64>,
     pub ci_took_median_ms: Option<i64>,
     pub ci_took_p90_ms: Option<i64>,
+    /// With `--repo`: whether that repo is in my world: a repo of my
+    /// sections, of `[changes] repos` (also before its first sync), or one
+    /// that was there lately. `false`: ngt reads no data for it, so 0 rows
+    /// say nothing about the repo. `null` without `--repo`.
+    pub repo_in_world: Option<bool>,
     pub untrusted_fields: Untrusted,
     pub trust: Trust,
 }

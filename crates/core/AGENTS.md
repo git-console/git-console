@@ -286,6 +286,10 @@ actionable.
   The bar's help is the short help of `bar_command()`, which hides
   shell-only commands and flags (`SHELL_ONLY`); they still parse
   (NEX-153). Usage errors go through `grammar::usage_error`.
+  A `///` comment on a grammar item or a `Cli` flag is help text: it
+  names no issue or ADR number (NEX-224; tests in `grammar.rs` and
+  `crates/ngt/tests/cli.rs` read every help page). Put the ID in a `//`
+  comment above it.
 - clap's `mut_subcommand` and `mut_arg` move the changed item to the
   end: the popup's order changed, and a moved positional takes another
   index. Change items in place with `mut_subcommands` and `mut_args`

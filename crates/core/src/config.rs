@@ -633,17 +633,7 @@ fn parse(text: &str) -> std::result::Result<Loaded, String> {
     let sections = sections(&config)?;
     check_aliases(&config.aliases)?;
     for name in &config.changes.repos {
-        let ok = name.split_once('/').is_some_and(|(owner, repo)| {
-            let part = |s: &str| {
-                !s.is_empty()
-                    && s != "."
-                    && s != ".."
-                    && s.chars()
-                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-            };
-            part(owner) && part(repo)
-        });
-        if !ok {
+        if !crate::grammar::is_repo_name(name) {
             return Err(format!("changes.repos: `{name}` is not owner/name"));
         }
     }

@@ -89,6 +89,7 @@ pub async fn source(
     fetch: ngt_cli::Fetch,
 ) -> Result<ngt_cli::feeds::Source> {
     let state_dir = dirs.state.clone();
+    let config_file = dirs.config_file();
     // A refused write reads nothing first; the provider refuses it too.
     let confirmed = match &fetch {
         ngt_cli::Fetch::Rerun { confirm, .. } => confirm.is_some(),
@@ -118,6 +119,7 @@ pub async fn source(
     let mut rerun = None;
     let mut write = None;
     let mut failures = None;
+    let mut config_not_found = Vec::new();
     let (cache, account) = if fetch != ngt_cli::Fetch::Nothing {
         let host = last.map(|o| o.account.host);
         let c = connect(dirs, selector, host, read_only, Rebuild::Allowed).await?;
@@ -251,6 +253,7 @@ pub async fn source(
                     failed = w.failed.len(),
                     "events synced for a command"
                 );
+                config_not_found = w.unknown_config.into_iter().map(|(n, _)| n).collect();
             }
         }
         (c.cache, c.label)
@@ -288,6 +291,9 @@ pub async fn source(
         failures,
         state_dir,
         sections,
+        config_file,
+        config_repos: repos,
+        config_not_found,
     })
 }
 
