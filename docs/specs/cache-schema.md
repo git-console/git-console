@@ -1588,6 +1588,24 @@ only when the stored field of its own direction is 0.
       patches from the cache or else the host (user lane), and builds its
       rows as the PR's diff does. A merge commit is not read: its step
       says why.
+59. A push's PR by its branch (schema step 60, NEX-281).
+    - A force push rewrites the commits a PR held, so no stored head or
+      commit links it. The feed read (`link_by_branch`, in its read
+      transaction) then links the push by its branch name. That name is
+      the only link, and a wrong link is worse than none. The rule:
+      only a `push` or `force_push` to a branch that no commit links; never a landing (an event the landed sync mapped, in any state), the repo's default branch, or a branch of a repo whose default branch is not known; only a cached PR of the same repo whose head branch is in that repo and has that exact name; only a PR open on the branch at the push: opened at or before it, and open when read at or after the push, or merged or closed at or after it; only when exactly one PR fits and no other may (an open PR read before the push, or a merged or closed PR updated at or after the push whose end time is not known). Else `null`.
+    - Times are GitHub's: the event's `occurred_at_ms`, the PR's
+      `created_at_ms` and `updated_at_ms`, and its end from
+      `merged_prs.merged_at_ms` or else the detail's `life_json` `closed`
+      (GitHub sets `closedAt` at a merge too). `updatedAt` is never
+      before the end: a PR updated before the push ended before it.
+      The stored state changes only when a read upserts the PR: a row
+      read open before the push can have ended since, so it blocks the
+      link and is never chosen.
+    - The default branch is `landed_sync.branch`.
+    - Step 60 adds `pr_head_ref` on `pull_requests (repo_db_id,
+      head_ref) WHERE head_ref IS NOT NULL`. Without it each branch read
+      every PR of its repo: 5,000 PRs and 500 branches took about 1 s.
 58. A PR's body in its own table (schema step 58; PR #429 follow-up).
     - Before this step, `body` was the 6th column of `pull_requests`.
       SQLite walks a row's overflow pages to reach a column after a big
@@ -1706,7 +1724,8 @@ only when the stored field of its own direction is 0.
       moves to main). A read at a push's head gives the size under the
       base the PR had then.
     - A row's PR: a landing's PR; else the PR this table read for the
-      push; else the one cached PR whose head or commits hold the commit.
+      push; else the one cached PR whose head or commits hold the commit;
+      else the PR of its branch (rule 59).
 56. A landed PR's size (schema step 56; founder report 2026-11-05: "on
     Landed I only see `?`").
     - Before this step, a landed row took its size only from the PR

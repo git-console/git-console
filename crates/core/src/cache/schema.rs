@@ -1725,6 +1725,12 @@ INSERT INTO pr_trigram (pr_trigram) VALUES ('rebuild');
     r#"
 UPDATE release_tags SET base_seq = NULL WHERE base_seq = 0;
 "#,
+    // Step 60 (NEX-281): an activity push with no PR by commit links to
+    // the stored PR of its branch. Without this index, each branch read
+    // every PR of its repo: 5,000 PRs and 500 branches took about 1 s.
+    r#"
+CREATE INDEX pr_head_ref ON pull_requests (repo_db_id, head_ref) WHERE head_ref IS NOT NULL;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

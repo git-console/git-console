@@ -2603,12 +2603,192 @@ fn link_events(conn: &Connection, rows: &mut [crate::events::FeedRow]) -> Result
             &wanted,
         )?
     };
+    let mut left = Vec::new();
     for i in ask {
         let commit = commit_of(&rows[i])?;
         rows[i].pr = by_head
             .get(&commit)
             .or_else(|| by_commit.get(&commit))
             .copied();
+        if rows[i].pr.is_none() {
+            left.push(i);
+        }
+    }
+    link_by_branch(conn, rows, &left)
+}
+
+/// The stored PRs of each asked `[repo, branch]` that is not its repo's
+/// default branch (`link_by_branch`), with when each ended.
+pub(super) const BRANCH_PRS_SQL: &str = "
+SELECT j.value ->> 0, j.value ->> 1, p.number, p.state = 'open', p.created_at_ms,
+       p.updated_at_ms,
+       CASE WHEN p.state <> 'open'
+         THEN coalesce(m.merged_at_ms, d.life_json ->> '$.closed') END
+FROM json_each(?1) j
+JOIN landed_sync s ON s.repo_db_id = j.value ->> 0 AND s.branch <> j.value ->> 1
+CROSS JOIN pull_requests p ON p.repo_db_id = j.value ->> 0 AND p.head_ref = j.value ->> 1
+LEFT JOIN merged_prs m
+  ON p.state = 'merged' AND m.repo_db_id = p.repo_db_id AND m.number = p.number
+LEFT JOIN pr_detail_state d ON d.pr_pk = p.pk";
+
+/// A stored PR whose head branch a push names (`link_by_branch`).
+struct BranchPr {
+    number: i64,
+    open: bool,
+    created_ms: i64,
+    updated_ms: i64,
+    /// When it was merged or closed, as GitHub said: from the merged PRs
+    /// of the landed sync, or from the PR's detail (GitHub sets
+    /// `closedAt` at a merge too). `None`: not known.
+    ended_ms: Option<i64>,
+}
+
+/// Whether a stored PR on a push's branch is that push's PR: it was
+/// open on the branch at the push's time `at` (all times are GitHub's).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fits {
+    /// Not that push's PR.
+    No,
+    /// Opened at or before the push, and open at the push: read open
+    /// at or after it, or merged or closed at or after it.
+    Yes,
+    /// Opened at or before the push, and can have ended before it: read
+    /// open before the push, or ended at a time not known.
+    Maybe,
+}
+
+impl BranchPr {
+    fn fits(&self, at: i64) -> Fits {
+        // A PR opened after the push did not exist then.
+        if self.created_ms > at {
+            return Fits::No;
+        }
+        // The stored state changes only when a read upserts the PR: a
+        // row read open before the push can have ended since.
+        if self.open {
+            return if self.updated_ms >= at {
+                Fits::Yes
+            } else {
+                Fits::Maybe
+            };
+        }
+        match self.ended_ms {
+            Some(end) if end >= at => Fits::Yes,
+            Some(_) => Fits::No,
+            // `updatedAt` is never before the end: updated before the
+            // push, it ended before the push.
+            None if self.updated_ms < at => Fits::No,
+            None => Fits::Maybe,
+        }
+    }
+}
+
+/// Link the pushes in `ask` that no commit links to the stored PR of
+/// their branch (NEX-281): a force push rewrites the commits a PR held.
+/// The branch name is the only link, so a wrong link is easy and worse
+/// than none:
+/// - only a `push` or `force_push` to a branch, never a landing (an event
+///   the landed sync mapped) and never the repo's default branch, nor
+///   any branch of a repo whose default branch is not known: a deploy PR
+///   from `main` would take every push to `main`;
+/// - only a PR of the same repo whose head branch is in that repo
+///   (`head_ref` is stored only then) and has that exact name;
+/// - only a PR that was open on the branch at the push: opened at or
+///   before it, and open when read at or after the push, or merged or
+///   closed at or after it;
+/// - only when exactly one PR fits, and no other PR may fit (one read
+///   open before the push, or one that ended at a time not known). Else
+///   no link.
+fn link_by_branch(
+    conn: &Connection,
+    rows: &mut [crate::events::FeedRow],
+    ask: &[usize],
+) -> Result<()> {
+    use std::collections::{BTreeSet, HashMap, HashSet};
+    let json = |v: &dyn erased::Json| v.json().map_err(|e| Error::Internal(e.to_string()));
+    let branch_of = |row: &crate::events::FeedRow| -> Option<(u64, String)> {
+        if !matches!(row.event.kind.as_str(), "push" | "force_push") {
+            return None;
+        }
+        let name = row.event.git_ref.strip_prefix("refs/heads/")?;
+        Some((row.event.repo_db_id, name.to_owned()))
+    };
+    let ask: Vec<usize> = ask
+        .iter()
+        .copied()
+        .filter(|&i| branch_of(&rows[i]).is_some())
+        .collect();
+    if ask.is_empty() {
+        return Ok(());
+    }
+    // A landing in any state: its PR comes from the landed sync or not
+    // at all.
+    let keys: Vec<&str> = ask.iter().map(|&i| rows[i].event.key.as_str()).collect();
+    let landings: HashSet<String> = {
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT event_key FROM landed_events
+                 WHERE event_key IN (SELECT value FROM json_each(?1))",
+            )
+            .map_err(|e| Error::cache("prepare landings of pushes", e))?;
+        let found = stmt
+            .query_map([json(&keys)?], |r| r.get(0))
+            .map_err(|e| Error::cache("read landings of pushes", e))?;
+        found
+            .collect::<rusqlite::Result<_>>()
+            .map_err(|e| Error::cache("read landings of pushes", e))?
+    };
+    let ask: Vec<usize> = ask
+        .into_iter()
+        .filter(|&i| !landings.contains(&rows[i].event.key))
+        .collect();
+    let wanted: BTreeSet<(i64, String)> = ask
+        .iter()
+        .filter_map(|&i| branch_of(&rows[i]))
+        .map(|(repo, name)| Ok((to_i64(repo, "repo ID")?, name)))
+        .collect::<Result<_>>()?;
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    // One read per branch, through `pr_head_ref`.
+    let mut stmt = conn
+        .prepare_cached(BRANCH_PRS_SQL)
+        .map_err(|e| Error::cache("prepare branch PRs", e))?;
+    let found = stmt
+        .query_map([json(&wanted)?], |r| {
+            Ok((
+                (r.get::<_, i64>(0)?, r.get::<_, String>(1)?),
+                BranchPr {
+                    number: r.get(2)?,
+                    open: r.get(3)?,
+                    created_ms: r.get(4)?,
+                    updated_ms: r.get(5)?,
+                    ended_ms: r.get(6)?,
+                },
+            ))
+        })
+        .map_err(|e| Error::cache("read branch PRs", e))?;
+    let mut prs: HashMap<(i64, String), Vec<BranchPr>> = HashMap::new();
+    for row in found {
+        let (branch, pr) = row.map_err(|e| Error::cache("read branch PRs", e))?;
+        prs.entry(branch).or_default().push(pr);
+    }
+    for i in ask {
+        let Some((repo, name)) = branch_of(&rows[i]) else {
+            continue;
+        };
+        let Some(found) = prs.get(&(to_i64(repo, "repo ID")?, name)) else {
+            continue;
+        };
+        let at = rows[i].event.occurred_at_ms;
+        let fits: Vec<(Fits, i64)> = found
+            .iter()
+            .map(|p| (p.fits(at), p.number))
+            .filter(|(f, _)| *f != Fits::No)
+            .collect();
+        if let [(Fits::Yes, n)] = fits.as_slice() {
+            rows[i].pr = Some(positive(*n, "PR number")?);
+        }
     }
     Ok(())
 }

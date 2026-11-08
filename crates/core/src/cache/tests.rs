@@ -25,9 +25,11 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes step 58, as a cache from an older release holds it: the body
-/// in the PR row (here last), and the search indexes read it there.
+/// Undoes steps 60 to 58, as a cache from an older release holds them:
+/// no index on head branches (step 60; step 59 changes data only), the
+/// body in the PR row (here last), and the search indexes read it there.
 const UNDO_58: &str = "
+DROP INDEX pr_head_ref;
 DROP TRIGGER pr_ai; DROP TRIGGER pr_bd; DROP TRIGGER pr_au;
 DROP TRIGGER pr_body_ai; DROP TRIGGER pr_body_au; DROP TRIGGER pr_body_ad;
 DROP TRIGGER pr_body_stays;
@@ -3173,6 +3175,7 @@ async fn releases_placed_below_the_chain_are_placed_again_after_the_step() {
          INSERT INTO release_tags (repo_db_id, name, commit_oid, at_ms, prerelease, moving, base_seq)
            VALUES (7, 'v1', '{a}', 1, 0, 0, 0), (7, 'v2', '{a}', 2, 0, 0, 5),
                   (7, 'v3', '{a}', 3, 0, 0, NULL), (7, 'nightly', '{a}', 4, 0, 1, NULL);
+         DROP INDEX pr_head_ref;
          PRAGMA user_version = 58;",
         a = "a".repeat(40),
     ))
@@ -10332,6 +10335,227 @@ mod flow_rows {
             .collect();
         paged.sort();
         assert_eq!(paged, want);
+    }
+
+    /// NEX-281: a push whose commit no stored PR holds (a force push
+    /// rewrote it) links to the stored PR of its branch in its repo, when
+    /// exactly one PR was open on the branch at the push: opened at or
+    /// before it, and open when read at or after it, or merged or closed
+    /// at or after it. A row read open before the push may have ended
+    /// since: it blocks the link (review of #447). The merge
+    /// time comes from the merged PRs of the landed sync or from the PR's
+    /// detail. A wrong link is worse than none, so none for: a PR opened
+    /// after the push, one merged before it (a later comment moves
+    /// `updatedAt`), two PRs that fit, one whose end is not known, the
+    /// default branch, a landing, another repo's branch, a merge event.
+    #[tokio::test]
+    async fn a_push_links_to_the_pr_of_its_branch() {
+        use crate::xray::path::{Facts, MergedPr, OwnersFile, PathKind, Slice};
+        let (_dir, cache) = setup(
+            "flow-branch-pr",
+            vec![
+                ev(1, "force_push", "refs/heads/fix", 'e'),
+                ev(2, "push", "refs/heads/open", 'e'),
+                ev(3, "force_push", "refs/heads/commented", 'e'),
+                ev(4, "force_push", "refs/heads/two", 'e'),
+                ev(5, "force_push", "refs/heads/unknown", 'e'),
+                ev(6, "force_push", "refs/heads/main", 'e'),
+                ev(7, "push", "refs/heads/landed", 'e'),
+                ev(8, "force_push", "refs/heads/elsewhere", 'e'),
+                ev(9, "force_push", "refs/heads/shut", 'e'),
+                ev(10, "pr_merge", "refs/heads/open", 'e'),
+                ev(11, "force_push", "refs/heads/later", 'e'),
+                ev(12, "force_push", "refs/heads/reuse", 'e'),
+                ev(13, "force_push", "refs/heads/stale", 'e'),
+            ],
+        )
+        .await;
+        const H: i64 = 3_600_000;
+        const D: i64 = 24 * H;
+        let on = |repo: u64, number: u64, branch: &str, state: PrState, created: i64| {
+            let mut p = with_ci(pr(repo, number, "Branch", T), None, None);
+            p.state = state;
+            p.created_at_ms = created;
+            let d = p.details.as_mut().unwrap();
+            d.head_ref = Some(branch.into());
+            d.head_sha = Some(oid('f'));
+            p
+        };
+        let prs = vec![
+            // The audit's case: merged an hour after the force push; a PR
+            // opened on the branch after the push is not its PR.
+            on(1, 60, "fix", PrState::Merged, T - 10 * D),
+            on(1, 61, "fix", PrState::Open, T + 2 * H),
+            on(1, 62, "open", PrState::Open, T - D),
+            // Merged five days before the push, commented on since.
+            on(1, 63, "commented", PrState::Merged, T - 10 * D),
+            on(1, 65, "two", PrState::Merged, T - 10 * D),
+            on(1, 66, "two", PrState::Open, T - D),
+            // Merged, updated after the push, no merge time stored.
+            on(1, 67, "unknown", PrState::Merged, T - 10 * D),
+            // A deploy PR from the default branch.
+            on(1, 68, "main", PrState::Open, T - D),
+            on(1, 69, "landed", PrState::Open, T - D),
+            on(2, 70, "elsewhere", PrState::Open, T - D),
+            on(1, 71, "shut", PrState::Closed, T - 10 * D),
+            on(1, 72, "later", PrState::Merged, T - 10 * D),
+            // Stored as open, last read five days before the push: it can
+            // have merged since. A PR opened after the push is not its PR.
+            {
+                let mut p = on(1, 80, "reuse", PrState::Open, T - 10 * D);
+                p.updated_at_ms = T - 5 * D;
+                p
+            },
+            on(1, 81, "reuse", PrState::Open, T + 2 * H),
+            // A row read open before the push blocks a PR that fits.
+            {
+                let mut p = on(1, 82, "stale", PrState::Open, T - 10 * D);
+                p.updated_at_ms = T - 5 * D;
+                p
+            },
+            on(1, 83, "stale", PrState::Merged, T - 10 * D),
+        ];
+        cache
+            .record_section_fetch(fetch("branches", T - 1, true, prs.clone()))
+            .await
+            .unwrap();
+        // Merge and close times from the PR's detail.
+        for (number, merged, closed) in [
+            (63, Some(T - 5 * D), Some(T - 5 * D)),
+            (71, None, Some(T + H)),
+            (72, Some(T + H), Some(T + H)),
+        ] {
+            let mut d = detail(vec![], vec![]);
+            d.pr = prs.iter().find(|p| p.number == number).unwrap().clone();
+            d.life = Some(crate::life::Life {
+                merged_at_ms: merged,
+                closed_at_ms: closed,
+                reviews: vec![],
+                reviews_total: 0,
+            });
+            cache.record_pr_detail(T, d).await.unwrap();
+        }
+        // Merge times from the landed sync's merged PRs.
+        let facts = Facts {
+            repo: write::RepoRecord {
+                db_id: 1,
+                node_id: "R_1".into(),
+                full_name: "org/repo1".into(),
+                is_private: false,
+            },
+            branch: Some("main".into()),
+            kind: PathKind::File,
+            owners: OwnersFile::None,
+            owner_errors: None,
+        };
+        cache
+            .record_path_facts("a.rs".into(), facts, T)
+            .await
+            .unwrap();
+        let merged = |number: u64| MergedPr {
+            number,
+            title: "Branch".into(),
+            author: Some("lena".into()),
+            author_kind: ngt_proto::AuthorKind::User,
+            merged_at_ms: T + H,
+            merge_oid: None,
+            files: vec![],
+            files_total: 0,
+            reviews: vec![],
+            reviews_total: 0,
+        };
+        let slice = Slice {
+            branch: "main".into(),
+            from_ms: T - 30 * D,
+            to_ms: T + 2 * H,
+            prs: vec![merged(60), merged(65), merged(83)],
+            fetched_at_ms: T + 2 * H,
+        };
+        assert!(cache.record_merged_slice(1, slice).await.unwrap());
+        // The default branch, and event 7 as a landing with no commit
+        // mapped.
+        cache
+            .record_landed(landed(vec![], &[7], vec![]), T, T)
+            .await
+            .unwrap();
+        let filter = crate::events::Filter {
+            limit: crate::events::FEED_LIMIT,
+            repo: None,
+            actor: None,
+            kinds: vec![],
+            since: crate::events::Since::Ago(crate::landed::REACH),
+        };
+        let window = read::Window {
+            since_ms: Some(T - 86_400_000),
+            after: None,
+            mark_after: None,
+            now_ms: 0,
+        };
+        let feed = cache
+            .event_feed(filter.clone(), window, vec![1])
+            .await
+            .unwrap();
+        let links: Vec<(String, Option<u64>)> = feed
+            .rows
+            .iter()
+            .map(|r| (r.event.key.clone(), r.pr))
+            .collect();
+        let want = vec![
+            ("activity:1".to_owned(), Some(60)),
+            ("activity:2".to_owned(), Some(62)),
+            ("activity:3".to_owned(), None),
+            ("activity:4".to_owned(), None),
+            ("activity:5".to_owned(), None),
+            ("activity:6".to_owned(), None),
+            ("activity:7".to_owned(), None),
+            ("activity:8".to_owned(), None),
+            ("activity:9".to_owned(), Some(71)),
+            ("activity:10".to_owned(), None),
+            ("activity:11".to_owned(), Some(72)),
+            ("activity:12".to_owned(), None),
+            ("activity:13".to_owned(), None),
+        ];
+        assert_eq!(links, want);
+        // The agent page reads the same links.
+        let page = cache
+            .event_page(filter, None, None, vec![1], 50)
+            .await
+            .unwrap();
+        let mut paged: Vec<_> = page
+            .rows
+            .iter()
+            .map(|r| (r.event.key.clone(), r.pr))
+            .collect();
+        paged.sort();
+        let mut want = want;
+        want.sort();
+        assert_eq!(paged, want);
+    }
+
+    /// NEX-281 review: the branch read searches `pr_head_ref`, not every
+    /// PR of the repo for each branch (5,000 PRs and 500 branches took
+    /// about 1 s).
+    #[tokio::test]
+    async fn the_branch_read_searches_by_head_branch() {
+        let (_dir, cache) = setup("flow-branch-plan", vec![]).await;
+        let plan = cache
+            .read(|conn| {
+                let mut stmt = conn
+                    .prepare(&format!("EXPLAIN QUERY PLAN {}", read::BRANCH_PRS_SQL))
+                    .unwrap();
+                Ok(stmt
+                    .query_map(["[[1,\"fix\"]]"], |r| r.get::<_, String>(3))
+                    .unwrap()
+                    .map(Result::unwrap)
+                    .collect::<Vec<_>>())
+            })
+            .await
+            .unwrap();
+        assert!(
+            plan.iter()
+                .any(|l| l == "SEARCH p USING INDEX pr_head_ref (repo_db_id=? AND head_ref=?)"),
+            "{plan:?}"
+        );
     }
 
     /// The keys of repo 1's pushes whose PR is to be read at `now`.

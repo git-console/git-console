@@ -1433,6 +1433,11 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Activity: Enter on a push or force push whose commit no cached PR
+  holds opens the cached PR of its branch in the same repo, when exactly
+  one PR was open on that branch at the push (NEX-281). Before, a force
+  push said "this event's PR is not known". The default branch and
+  landings never link this way. With no such PR, Enter is not offered.
 - In one column, the PR view gives a cancelled check a row, as two
   columns do, and the preview names it with the other checks that need
   a look (NEX-303). GitHub's rollup can count a cancelled check as
