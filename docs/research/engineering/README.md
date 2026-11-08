@@ -53,6 +53,7 @@ the founder are tracked in Linear, not here.
 | `50-prefetch-pick.md` | The preview read waited behind the prefetch's whole-PR reads (about 10 a key); a three-column pick cuts reader work by 90 % when idle; bursts refresh the selected row more | #412 follow-up |
 | `51-callgrind-symbol-loading.md` | Zero instruction counts: Valgrind 3.22 skipped a PIE's symbols when its RW segments merged (bug 492663); the bench links with one RW segment | #410 |
 | `52-smart-fetching.md` | How ngt fetches against peers and research; ranked next changes; prefetch waits for the cursor to rest (detail reads −90 %); the journey's fake answered stale details; quiet timings favour busier builds | Founder request |
+| `53-global-scope.md` | Global scope across views: what k9s, Kibana, Graphite, GitKraken, Gitify and GitHub do; user demand; founder decisions (show only, named scopes, whole TUI, exact names); `53-mockups/` holds the scope mockup | NEX-320, NEX-269 |
 
 ## Corrections to the handoff brief found by this research
 - Synchronized output is not automatic in ratatui 0.30. We wrap every draw in

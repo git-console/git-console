@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ngt · global scope (NEX-320) mockup</title>
+<style>
+  :root { --bg:#1d1f21; --fg:#c5c8c6; --muted:#7c8389; --faint:#4b5157; --accent:#81a2be; --alert:#cc6666; --warn:#e0b860; --ok:#b5bd68; --sel:#2c3035; --chip:#283038; }
+  body.light { --bg:#fbfbfa; --fg:#2b2f33; --muted:#6a7178; --faint:#b9bec3; --accent:#2f6cb3; --alert:#b3261e; --warn:#8a6100; --ok:#2f7d32; --sel:#e8ecef; --chip:#e3ebf3; }
+  body { margin:0; padding:24px; background:#111; color:#ddd; font:14px/1.45 -apple-system, system-ui, sans-serif; }
+  body.light { background:#e9e9e6; color:#222; }
+  h1 { font-size:18px; margin:0 0 4px; } h2 { font-size:15px; margin:28px 0 6px; }
+  p { max-width:980px; margin:4px 0 10px; }
+  .bar { position:sticky; top:0; background:inherit; padding:8px 0 12px; z-index:2; display:flex; gap:18px; flex-wrap:wrap; align-items:center; }
+  .bar fieldset { border:1px solid #555; border-radius:6px; padding:4px 10px; } .bar legend { font-size:12px; opacity:.8; }
+  .bar label { margin-right:10px; cursor:pointer; }
+  .term { background:var(--bg); color:var(--fg); font:13px/1.32 "SF Mono", Menlo, Consolas, monospace; white-space:pre; padding:10px 12px; border-radius:6px; display:inline-block; box-shadow:0 2px 10px #0006; overflow-x:auto; max-width:100%; }
+  .m { color:var(--muted); } .f { color:var(--faint); } .a { color:var(--accent); } .b { font-weight:700; }
+  .al { color:var(--alert); } .w { color:var(--warn); } .ok { color:var(--ok); }
+  .s { background:var(--sel); } .scope { color:var(--accent); font-weight:700; }
+  .note { font-size:13px; opacity:.85; max-width:980px; }
+  .optA, .optB { display:none; } body.posA .optA, body.posB .optB { display:inline; }
+  body.keyS .kF, body.keyF .kS { display:none; }
+  .rec { background:#2d4a2d; color:#cfe8cf; padding:1px 6px; border-radius:4px; font-size:12px; }
+  body.light .rec { background:#d7ecd7; color:#1d4d1d; }
+</style>
+</head>
+<body class="posA keyS">
+<h1>Global scope — what it looks like (NEX-320, part 2: repos and orgs)</h1>
+<p>Frames are the real 120×35 and 80×24 snapshots with a scope added. The config holds <code>[[scopes]] name = "work", filter = "org:org -repo:org/dotfiles-shared"</code>. Switch the options at the top; the frames follow.</p>
+<div class="bar">
+  <fieldset><legend>Where the scope shows</legend>
+    <label><input type="radio" name="pos" value="posA" checked> A · left, after <b>ngt</b> <span class="rec">recommended</span></label>
+    <label><input type="radio" name="pos" value="posB"> B · right, beside the freshness</label>
+  </fieldset>
+  <fieldset><legend>Key</legend>
+    <label><input type="radio" name="key" value="keyS" checked> <b>S</b> scope <span class="rec">recommended</span></label>
+    <label><input type="radio" name="key" value="keyF"> <b>F</b> (next to f)</label>
+  </fieldset>
+  <fieldset><legend>Terminal</legend>
+    <label><input type="radio" name="pal" value="dark" checked> dark</label>
+    <label><input type="radio" name="pal" value="light"> light</label>
+  </fieldset>
+</div>
+
+<h2>1 · PR list, large header (120×35)</h2>
+<div class="term"><span class="optA"> <span class="b">ngt</span> <span class="m">·</span> <span class="scope">scope work</span>                                                                               <span class="m">synced 1m ago</span> </span><span class="optB"> <span class="b">ngt</span>                                                                                   <span class="scope">scope work</span> <span class="m">·</span> <span class="m">synced 1m ago</span> </span>
+
+  <span class="m">CONTEXT</span>                       <span class="m">NAVIGATE</span>              <span class="m">ACT</span>             <span class="m">VIEW</span>             <span class="m">GO TO</span>           <span class="m">MORE</span>
+  <span class="m">account</span>  torben@github.com    <span class="a">enter</span>   open          <span class="a">o</span> browser       <span class="a">/</span>      filter    <span class="a">:</span> command       <span class="a">C</span> checks
+  <span class="m">showing</span>  5 PRs, 2 outside     <span class="a">j/k</span>     move                          <span class="a">r</span>      sync      <span class="a">A</span> activity      <span class="a">d</span> diff
+  <span class="m">sort</span>     newest update first  <span class="a">tab/1-9</span> section                       <span class="a">ctrl-d</span> drafts    <span class="a">L</span> landed        <span class="a">O</span> overlap
+  <span class="m">filter</span>   none                 <span class="a">q</span>       quit                          <span class="a">f</span>      values    <span class="a kS">S</span><span class="a kF">F</span> scope       <span class="a">s</span> sort
+
+ <span class="b">[1 Needs my review (5)]</span>  2 My PRs  3 Failing checks  4 Involved  <span class="f">── sort: updated ▾ ───────────────────────────────────</span>
+ <span class="m">C R  REPO                # TITLE                               AUTHOR      UPD</span> <span class="f">│</span> Fix token refresh race in session
+<span class="s">›<span class="al">✗</span> ◦  api-gateway     #4812 Fix token refresh race in session ⋯ mkoenig     12m </span><span class="f">│</span> middleware
+ <span class="ok">✓</span> <span class="ok">✓</span>  api-gateway     #4807 Add rate-limit headers to public e⋯ jdoe         3h <span class="f">│</span> <span class="m">org/api-gateway#4812 · mkoenig · open</span>
+ <span class="ok">✓</span> ◦  infra-terrafo⋯   #311 Bump aws provider to 6.14           <span class="m">(renovate)</span>   5h <span class="f">│</span>
+ <span class="w">!</span> ◦  billing         #1204 Handle Stripe webhook retries idem⋯ akira       23h <span class="f">│</span> <span class="m">CI</span>      <span class="al">✗ failing</span> <span class="m">· 2m ago</span>
+ ? ?  mobile-ios      #2210 Cache avatar images on disk         nina         2w <span class="f">│</span> <span class="m">Review</span>  ◦ review required
+                                                                                <span class="f">│</span>
+ <span class="m">2 PRs outside scope work · </span><span class="a kS">S</span><span class="a kF">F</span><span class="m"> changes the scope</span>                                     <span class="f">│</span></div>
+<p class="note">The tab count is the rows in scope. <code>showing</code> says how many are outside. A faint last line says the same and names the key, so a hidden PR is never silent. The web-app and dotfiles PRs are outside: <code>-repo:org/dotfiles-shared</code> hides one; the other is from <code>other-org</code>.</p>
+
+<h2>2 · <code>:next</code>, small header (80×24), with a <code>/</code> filter on top of the scope</h2>
+<div class="term"><span class="optA"> <span class="b">ngt</span> <span class="m">·</span> <span class="scope">scope work</span> <span class="m">·</span> next                                          <span class="m">synced 3m ago</span> </span><span class="optB"> <span class="b">ngt</span> <span class="m">·</span> next                                       <span class="scope">scope work</span> <span class="m">·</span> <span class="m">synced 3m ago</span> </span>
+ <span class="b">[1 Waiting on me 4]</span>  2 Snoozed 1 · 2 not known   <span class="f">─────────────────────────────</span>
+
+       <span class="m">PR                TITLE                      WHY IT IS HERE          AGE</span>
+  <span class="m">WAITING ON YOU  2</span>
+<span class="s">› <span class="al">✗</span> ◦  api-gateway#4812  <span class="a">[new activity]</span> Fix token⋯  2 workflows wait for ⋯  12m </span>
+  <span class="w">!</span> ◦  billing#1204      Handle Stripe webhook re⋯  3 commits since your ⋯  23h
+  <span class="m">YOURS · FAILING  1</span>
+  <span class="ok">✓</span> <span class="ok">✓</span>  api-gateway#4807  Add rate-limit headers t⋯  blocked: conflicts, b⋯   3h
+
+  <span class="m">2 more wait on you outside scope work · </span><span class="a kS">S</span><span class="a kF">F</span><span class="m"> changes the scope</span>
+
+
+
+
+
+
+
+
+
+ /<span class="a">[reason:re-review|blocked]</span> (3 of 4) · esc clears
+ esc clear filter · j/k move · enter open · : command · z snooze · ? all keys</div>
+<p class="note">Two layers: <code>(3 of 4)</code> counts the <code>/</code> filter inside the scope. The scope line under the rows says what waits on you elsewhere, so the weekend scope "personal" never loses a review request without a word.</p>
+
+<h2>3 · The picker (<span class="kS">S</span><span class="kF">F</span>), 80×24</h2>
+<div class="term"><span class="optA"> <span class="b">ngt</span> <span class="m">·</span> <span class="scope">scope work</span>                                                   <span class="m">synced 1m ago</span> </span><span class="optB"> <span class="b">ngt</span>                                                <span class="scope">scope work</span> <span class="m">·</span> <span class="m">synced 1m ago</span> </span>
+ <span class="b">[1 Needs my review (5)]</span>  2  3  4  <span class="f">── sort: updated ▾ ──────────────────────────</span>
+ <span class="m">C R</span><span class="f">┌ scope ───────────────────────────────────────────────────────────────┐</span><span class="m">UPD</span>
+›<span class="al">✗</span> ◦<span class="f">│</span>                                                                      <span class="f">│</span>12m
+ <span class="ok">✓</span> <span class="ok">✓</span><span class="f">│</span><span class="s">› ● work      org:org -repo:org/dotfiles-shared     5 in, 2 outside </span><span class="f">│</span> 3h
+ <span class="ok">✓</span> ◦<span class="f">│</span>  ○ oss       <span class="m">repo:cli/cli|rust-lang/rust           0 in, 7 outside</span> <span class="f">│</span> 5h
+ <span class="w">!</span> ◦<span class="f">│</span>  ○ none      <span class="m">all of my world                        7 PRs</span>           <span class="f">│</span>23h
+ ? ?<span class="f">│</span>                                                                      <span class="f">│</span> 2w
+    <span class="f">└ type a name, or a scope (org:x -repo:y) · enter use · esc close ─────┘</span>
+
+
+
+ enter open</div>
+<p class="note">Named scopes come from <code>config.toml</code>. Counts are for the view under the picker. Typing filters the names; text that is a scope adds a row <code>○ org:acme  (typed)</code> at the top. The choice is kept per account across restarts. <code>:scope work</code>, <code>:scope off</code> and <code>:scope org:acme</code> do the same from the bar. The picker reopens on the active scope.</p>
+
+<h2>4 · Nothing in scope</h2>
+<div class="term"><span class="optA"> <span class="b">ngt</span> <span class="m">·</span> <span class="scope">scope oss</span> <span class="m">·</span> landed                                          <span class="m">synced 1m ago</span> </span><span class="optB"> <span class="b">ngt</span> <span class="m">·</span> landed                                       <span class="scope">scope oss</span> <span class="m">·</span> <span class="m">synced 1m ago</span> </span>
+ <span class="b">Landed</span>  <span class="m">last 24 hours · 0 commits in scope oss</span>
+ <span class="b">[All 0]</span>  Red 0  Reverts 0  Direct 0  Bots 0  <span class="f">────────────────────────────────────</span>
+
+
+
+             No commit landed in scope oss in the last 24 hours.
+             41 landed in 7 repos outside it · <span class="a kS">S</span><span class="a kF">F</span> changes the scope
+
+
+
+
+
+
+
+
+
+
+ esc back · : command · <span class="kS">S</span><span class="kF">F</span> scope · ? all keys</div>
+<p class="note">Never "no commits": the view says the scope holds none and how many are outside (Gitify's lesson: "No new <i>filtered</i> notifications"). The summary strip, the tab counts and the heatmap count the scope only.</p>
+
+<h2>5 · An explicit ask outside the scope wins</h2>
+<div class="term"><span class="optA"> <span class="b">ngt</span> <span class="m">·</span> <span class="w">outside scope work</span> <span class="m">·</span> landed org/dotfiles-shared            <span class="m">synced 1m ago</span> </span><span class="optB"> <span class="b">ngt</span> <span class="m">·</span> landed org/dotfiles-shared         <span class="w">outside scope work</span> <span class="m">·</span> <span class="m">synced 1m ago</span> </span>
+ <span class="b">Landed</span>  <span class="m">last 24 hours · 3 commits in org/dotfiles-shared</span>
+ <span class="b">[All 3]</span>  Red 0  Reverts 0  Direct 1  Bots 0  <span class="f">────────────────────────────────────</span>
+ ...</div>
+<p class="note"><code>:landed --repo org/dotfiles-shared</code>, <code>@dotfiles-shared</code> in the palette, or a PR opened by number show what was asked. The badge turns <span class="w">warn</span> and says <code>outside scope work</code>, so the view is not read as "in scope".</p>
+
+<script>
+  document.querySelectorAll('input[name=pos]').forEach(r => r.onchange = () => { document.body.classList.remove('posA','posB'); document.body.classList.add(r.value); });
+  document.querySelectorAll('input[name=key]').forEach(r => r.onchange = () => { document.body.classList.remove('keyS','keyF'); document.body.classList.add(r.value); });
+  document.querySelectorAll('input[name=pal]').forEach(r => r.onchange = () => { document.body.classList.toggle('light', r.value === 'light'); });
+</script>
+</body>
+</html>
