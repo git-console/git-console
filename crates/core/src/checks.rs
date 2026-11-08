@@ -27,6 +27,15 @@ impl Outcome {
             Self::Skipped => "skipped",
         }
     }
+
+    /// Whether a reviewer needs to look at a check of this outcome.
+    /// GitHub's rollup can count a cancelled check as failing (NEX-303).
+    pub fn needs_look(self) -> bool {
+        matches!(
+            self,
+            Self::Failed | Self::Running | Self::Unknown | Self::Cancelled
+        )
+    }
 }
 
 pub fn outcome(c: &CheckRecord) -> Outcome {

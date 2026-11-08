@@ -1216,13 +1216,11 @@ fn current<'a>(row: &PrSummary, detail: Option<&'a Detail>) -> Option<&'a Detail
     (same && d.checks_at_ms >= r.ci_at_ms).then_some(d)
 }
 
-/// The failing, running and unknown checks by name, at most
-/// `CHECKS_SHOWN`, the rest counted.
+/// The checks that need a look (`Outcome::needs_look`) by name, at
+/// most `CHECKS_SHOWN`, the rest counted. A cancelled one can be why CI
+/// fails (NEX-303).
 fn failing(checks: &[(Outcome, &CheckRecord)], cols: usize, t: &Theme) -> Vec<Line<'static>> {
-    let worth: Vec<_> = checks
-        .iter()
-        .filter(|(o, _)| matches!(o, Outcome::Failed | Outcome::Running | Outcome::Unknown))
-        .collect();
+    let worth: Vec<_> = checks.iter().filter(|(o, _)| o.needs_look()).collect();
     let mut out = Vec::new();
     for (o, c) in worth.iter().take(CHECKS_SHOWN) {
         let (glyph, style) = checks::mark(*o, t);

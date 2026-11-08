@@ -1426,6 +1426,12 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- In one column, the PR view gives a cancelled check a row, as two
+  columns do, and the preview names it with the other checks that need
+  a look (NEX-303). GitHub's rollup can count a cancelled check as
+  failing: `CI ✗ failing` showed with no check that said why. One
+  column also shows at most 12 check rows now, as two columns do; the
+  rest say `+N more · C lists all`.
 - `ngt activity --repo R` and `ngt landed --repo R` say when R is not
   in my world (NEX-224). Before, they gave 0 rows and said "history not
   complete yet · not all repos synced yet", which was not true. Now the

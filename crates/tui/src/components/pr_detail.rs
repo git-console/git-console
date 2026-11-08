@@ -1871,10 +1871,11 @@ impl PrDetailView {
         let cut = |shown: usize, total: u64, what: &str| cut(shown, total, what, t);
 
         // Checks in rows of columns, as the checks view has them
-        // (NEX-294), worst first. In one column the ones that need
-        // attention, the rest counted. In two columns every check, up to
-        // `CHECK_ROWS` (founder, 2026-11-04): a cancelled one can be why
-        // CI fails. Only the newest run of each check counts (NEX-89).
+        // (NEX-294), worst first, up to `CHECK_ROWS` (founder,
+        // 2026-11-04), the rest counted. In one column only the ones that
+        // need a look (`Outcome::needs_look`); in two columns every
+        // check. Both list a cancelled one: it can be why CI fails
+        // (NEX-303). Only the newest run of each check counts (NEX-89).
         let row = self.pr.details.as_ref();
         let (checks, replaced) = checks::newest_sorted(d);
         out.push(checks::summary_line(&checks, replaced, d, row, now, t));
@@ -1882,14 +1883,10 @@ impl PrDetailView {
         out.extend(checks::waiting_note(row, t));
         let mut listed: Vec<(Outcome, &ngt_core::cache::CheckRecord)> = checks;
         if !c.two() {
-            listed.retain(|(o, _)| {
-                matches!(o, Outcome::Failed | Outcome::Running | Outcome::Unknown)
-            });
+            listed.retain(|(o, _)| o.needs_look());
         }
-        let more = match c.two() {
-            true => listed.len().saturating_sub(CHECK_ROWS),
-            false => 0,
-        };
+        // A matrix with fail-fast cancels many jobs (review of #445).
+        let more = listed.len().saturating_sub(CHECK_ROWS);
         listed.truncate(listed.len() - more);
         out.extend(checks::rows(&listed, now, cols, t));
         if more > 0 {

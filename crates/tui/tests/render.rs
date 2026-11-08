@@ -18703,12 +18703,75 @@ mod two_columns {
         checks.truncate(12);
         let screen = opened_with(with_checks(checks)).screen(200, 50);
         assert!(!screen.contains("C lists all"), "{screen}");
-        // One column: the ones that need attention, the rest counted.
+        // One column: the ones that need a look, the rest counted.
         let narrow = h.screen(159, 50);
-        assert!(narrow.contains("✗ a failed"), "{narrow}");
-        for not in ["z cancelled", "pass 00", "C lists all"] {
+        for want in ["✗ a failed", "- z cancelled"] {
+            assert!(narrow.contains(want), "{want}: {narrow}");
+        }
+        for not in ["pass 00", "b skipped", "C lists all"] {
             assert!(!narrow.contains(not), "{not}: {narrow}");
         }
+    }
+
+    /// NEX-303: GitHub's rollup can count a cancelled check as failing.
+    /// In one column, too, the cancelled check has its row, so
+    /// `CI ✗ failing` has a row that says why.
+    #[test]
+    fn one_column_shows_the_cancelled_check_that_fails_ci() {
+        let mut checks = vec![check(
+            "run:c",
+            "deploy",
+            "COMPLETED",
+            Some("CANCELLED"),
+            MIN,
+        )];
+        for i in 0..3 {
+            checks.push(check(
+                &format!("run:p{i}"),
+                &format!("pass {i}"),
+                "COMPLETED",
+                Some("SUCCESS"),
+                MIN,
+            ));
+        }
+        let mut v = with_checks(checks);
+        v.summary.details.as_mut().unwrap().ci_state = Some(CiState::Failure);
+        let screen = opened_with(v).screen(80, 24);
+        assert!(screen.contains(" CI      ✗ failing"), "{screen}");
+        assert!(screen.contains("CHECKS 1 cancelled, 3 passing"), "{screen}");
+        assert!(
+            screen.contains("   - deploy  cancelled  CI"),
+            "the cancelled check has its row: {screen}"
+        );
+        assert!(!screen.contains("pass 0"), "{screen}");
+    }
+
+    /// Review of #445: a matrix with fail-fast cancels the other jobs
+    /// when one fails. One column then lists at most `CHECK_ROWS`
+    /// checks, the failure first, the rest counted, so the reviews stay
+    /// on screen.
+    #[test]
+    fn one_column_lists_at_most_twelve_checks() {
+        let mut checks = failing(&["z failed"]);
+        for i in 0..15 {
+            checks.push(check(
+                &format!("run:c{i}"),
+                &format!("matrix {i:02}"),
+                "COMPLETED",
+                Some("CANCELLED"),
+                MIN,
+            ));
+        }
+        let screen = opened_with(with_checks(checks)).screen(80, 50);
+        let rows: Vec<&str> = screen
+            .lines()
+            .map(|r| r.trim_matches('"').trim_start())
+            .filter(|r| r.starts_with("✗ z failed") || r.starts_with("- matrix"))
+            .collect();
+        assert_eq!(rows.len(), 12, "{screen}");
+        assert!(rows[0].starts_with("✗ z failed"), "{screen}");
+        assert!(screen.contains("   +4 more · C lists all"), "{screen}");
+        assert!(screen.contains(" REVIEWS"), "{screen}");
     }
 
     /// Two checks never read as one: a name too long for its column is
@@ -25554,6 +25617,31 @@ mod preview {
         let screen = answer(&mut h, cut);
         assert!(screen.contains("showing 5 of 140"), "{screen}");
         assert!(screen.contains("at least 1 open thread"), "{screen}");
+    }
+
+    /// NEX-303: the pane names the checks behind `✗ failing`, a
+    /// cancelled one too: GitHub's rollup can count it as failing.
+    #[test]
+    fn the_pane_names_a_cancelled_check() {
+        let mut h = answered(200, 50, IconSet::Unicode);
+        let mut v = for_the_head();
+        let d = v.detail.as_mut().unwrap();
+        d.checks = vec![
+            check("run:c", "deploy", "COMPLETED", Some("CANCELLED"), MIN),
+            check("run:p", "build", "COMPLETED", Some("SUCCESS"), MIN),
+        ];
+        d.checks_total = 2;
+        h.app.update(&Update::Preview {
+            id: queue()[0].id.clone(),
+            pr: Some(Box::new(v)),
+        });
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("✗ failing · 1 cancelled, 1 passing"),
+            "{screen}"
+        );
+        assert!(screen.contains("- deploy"), "{screen}");
+        assert!(!screen.contains("✓ build"), "{screen}");
     }
 
     #[test]

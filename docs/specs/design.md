@@ -439,8 +439,8 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   selected PR beside the list, as in gh-dash. The list keeps 80
   columns; the pane takes two fifths, at most 100, after a rule. The
   title in bold, then the ref, author, state and age (muted); facts
-  with faint labels: CI with its counts and the failing, running and
-  unknown checks by name (three, then a count), review, merge (open
+  with faint labels: CI with its counts and the failing, running, not
+  known and cancelled checks by name (three, then a count), review, merge (open
   PRs), size and open threads, labels, and how old the data is; then
   the description, folded as in the PR view. The facts come from the
   list's row, so pane and row agree; the description, checks and merge
@@ -837,11 +837,14 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   CHECKS has rows in columns, as the checks view: the mark, the name,
   the state in its tone, the workflow faint, and when (muted). The
   worst come first: failing, running, not known, cancelled, then
-  passing and skipped. In two columns every check has a row, at most
-  12 (founder, 2026-11-04); the rest say `+6 more · C lists all`. A
-  cancelled check has its row there: GitHub's rollup can count it as
-  failing. In one column only failing, running and not known checks
-  have a row; the CHECKS line counts the others, and `C` lists them.
+  passing and skipped. In two columns every check has a row. In one
+  column only the checks that need a look have a row: failing,
+  running, not known and cancelled; the CHECKS line counts the others.
+  Both show at most 12 rows (founder, 2026-11-04); the rest say `+6
+  more · C lists all`. A matrix with fail-fast cancels its other jobs,
+  so one failure can come with many cancelled checks. A cancelled
+  check has its row in both layouts: GitHub's rollup can count it as
+  failing (NEX-303).
   Each column is as wide as its widest value. When a row does not fit,
   the name gets shorter first, then the workflow column is removed. A
   name is cut in the middle, so a matrix job keeps its end
