@@ -46,3 +46,4 @@ holds the amendments.
 | [0029](0029-cache-read-connection.md) | A read-only connection beside the cache's writer | Accepted 2026-10-10 |
 | [0030](0030-theme-roles-and-terminal-tones.md) | Theme roles and tones from the terminal's background | Accepted 2026-10-31 |
 | [0031](0031-toml-edit-config-writes.md) | toml_edit to write the user's config | Accepted 2026-11-01 |
+| [0032](0032-httpmock-test-servers.md) | httpmock for the test servers | Accepted 2026-11-08 |

@@ -29,7 +29,7 @@ jiff.workspace = true
 ratatui.workspace = true
 secrecy.workspace = true
 vt100.workspace = true
-wiremock.workspace = true
+httpmock.workspace = true
 
 # The terminal tests drive a pty (Unix only).
 [target.'cfg(unix)'.dev-dependencies]

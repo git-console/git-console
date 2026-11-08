@@ -333,3 +333,12 @@ actionable.
   the rows of a failed group, or left when the read gave up, are held
   with no strike (`PushPrs::held`, second review of #430). The cache
   keeps the hold apart from the strikes (`held_until_ms`).
+- Tests mock GitHub with httpmock (ADR 0032, #419). Keep the `Mock` a
+  `mock_async` returns and assert it (`assert_async`,
+  `assert_calls_async`): nothing is verified on drop, and a mock that
+  `reset_async` deleted cannot be asserted. The first mock created that
+  matches answers. An answer several mocks share is an `Answer`
+  (`answer(|then| …)` in `tests/client.rs`). There is no request
+  history: match what the client sent (`header_missing`,
+  `header_exists`, a sentinel mock asserted at 0 calls) or record it in
+  a `respond_with` closure.

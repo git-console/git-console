@@ -724,11 +724,9 @@ mod tests {
             }
             pr
         }
-    }
 
-    impl wiremock::Respond for Host_ {
-        fn respond(&self, req: &wiremock::Request) -> wiremock::ResponseTemplate {
-            let body: Value = serde_json::from_slice(&req.body).unwrap();
+        fn respond(&self, req: &httpmock::HttpMockRequest) -> httpmock::HttpMockResponse {
+            let body: Value = serde_json::from_slice(req.body_ref()).unwrap();
             let q = body["query"].as_str().unwrap().to_owned();
             self.seen.lock().unwrap().push(q.clone());
             // cli/cli#14453: layer 4 of a native stack of 7.
@@ -756,9 +754,12 @@ mod tests {
             } else if q.contains("PullRequestStack") {
                 fixture("stack_base_cli_14457.json")["data"].clone()
             } else {
-                return wiremock::ResponseTemplate::new(400);
+                return httpmock::HttpMockResponse::builder().status(400).build();
             };
-            wiremock::ResponseTemplate::new(200).set_body_json(json!({ "data": data }))
+            httpmock::HttpMockResponse::builder()
+                .status(200)
+                .body(json!({ "data": data }).to_string())
+                .build()
         }
     }
 
@@ -772,14 +773,17 @@ mod tests {
         bool,
         Vec<String>,
     ) {
-        let server = wiremock::MockServer::start().await;
+        let server = httpmock::MockServer::start_async().await;
         let seen = Arc::new(Mutex::new(Vec::new()));
-        wiremock::Mock::given(wiremock::matchers::method("POST"))
-            .respond_with(Host_ {
-                stacks: host.is_none(),
-                seen: seen.clone(),
+        let host_ = Host_ {
+            stacks: host.is_none(),
+            seen: seen.clone(),
+        };
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.respond_with(move |req| host_.respond(req));
             })
-            .mount(&server)
             .await;
         let pacing = Pacing {
             min_gap: std::time::Duration::ZERO,
@@ -787,7 +791,7 @@ mod tests {
             mutation_gap: std::time::Duration::ZERO,
             ..Pacing::default()
         };
-        let endpoint = format!("{}/graphql", server.uri());
+        let endpoint = format!("{}/graphql", server.base_url());
         let token = SecretString::from("t".to_owned());
         let client = match host {
             None => Client::for_local_test(&endpoint, token, pacing),

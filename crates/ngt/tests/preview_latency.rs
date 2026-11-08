@@ -41,6 +41,7 @@ use std::time::Duration;
 
 use crossterm::event::{Event as TermEvent, KeyCode, KeyEvent};
 use crossterm::terminal::{BeginSynchronizedUpdate, EndSynchronizedUpdate};
+use httpmock::{HttpMockRequest, HttpMockResponse, MockServer};
 use ngt_core::cache::{Cache, Owner};
 use ngt_core::config::IconSet;
 use ngt_core::provider::Guarded;
@@ -183,9 +184,17 @@ struct HostState {
 
 struct Fake(Arc<Mutex<HostState>>);
 
-impl wiremock::Respond for Fake {
-    fn respond(&self, req: &wiremock::Request) -> wiremock::ResponseTemplate {
-        let body: Value = serde_json::from_slice(&req.body).unwrap_or_default();
+/// A 200 with `body` as JSON.
+fn json(body: Value) -> HttpMockResponse {
+    HttpMockResponse::builder()
+        .status(200)
+        .body(body.to_string())
+        .build()
+}
+
+impl Fake {
+    fn respond(&self, req: &HttpMockRequest) -> HttpMockResponse {
+        let body: Value = serde_json::from_slice(req.body_ref()).unwrap_or_default();
         let query = body["query"].as_str().unwrap_or_default();
         let mut st = self.0.lock().unwrap();
         if query.contains("search(") {
@@ -211,13 +220,11 @@ impl wiremock::Respond for Fake {
                 .map(|i| node(i as u64 + 1, st.versions[i], &st.head))
                 .collect();
             let next = (to < st.versions.len()).then(|| format!("c{to}"));
-            return wiremock::ResponseTemplate::new(200).set_body_json(
-                json!({ "data": { "search": {
+            return json(json!({ "data": { "search": {
                 "issueCount": st.versions.len(),
                 "pageInfo": { "hasNextPage": next.is_some(), "endCursor": next },
                 "nodes": nodes
-            } } }),
-            );
+            } } }));
         }
         // A PR's detail by node ID: the prefetch of rows near the cursor.
         if query.contains("...Detail")
@@ -227,16 +234,14 @@ impl wiremock::Respond for Fake {
                 .and_then(|n| n.parse::<u64>().ok())
         {
             *st.other.entry("detail".into()).or_default() += 1;
-            return wiremock::ResponseTemplate::new(200)
-                .set_body_json(json!({ "data": detail_answer(n) }));
+            return json(json!({ "data": detail_answer(n) }));
         }
         // Waiting workflows of the rows' heads (NEX-89): GitHub's answer
         // for PRs it does not show, so the session counts them unknown.
         if query.contains("...Waiting") {
             *st.other.entry("waiting".into()).or_default() += 1;
             let ids = body["variables"]["ids"].as_array().map_or(0, Vec::len);
-            return wiremock::ResponseTemplate::new(200)
-                .set_body_json(json!({ "data": { "nodes": vec![Value::Null; ids] } }));
+            return json(json!({ "data": { "nodes": vec![Value::Null; ids] } }));
         }
         let kind: String = query
             .split_whitespace()
@@ -245,7 +250,7 @@ impl wiremock::Respond for Fake {
             .collect::<Vec<_>>()
             .join(" ");
         *st.other.entry(kind).or_default() += 1;
-        wiremock::ResponseTemplate::new(200).set_body_json(json!({
+        json(json!({
             "data": null,
             "errors": [{ "type": "NOT_FOUND", "message": "not served by the fake" }]
         }))
@@ -434,13 +439,16 @@ async fn run(sc: Scenario) -> Outcome {
         searches: 0,
         other: BTreeMap::new(),
     }));
-    let server = wiremock::MockServer::start().await;
-    wiremock::Mock::given(wiremock::matchers::method("POST"))
-        .respond_with(Fake(state.clone()))
-        .mount(&server)
+    let server = MockServer::start_async().await;
+    let fake = Fake(state.clone());
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.respond_with(move |req| fake.respond(req));
+        })
         .await;
     let client = Client::for_local_test(
-        &format!("{}/graphql", server.uri()),
+        &format!("{}/graphql", server.base_url()),
         secrecy::SecretString::from("ngt-test-not-a-token".to_owned()),
         Pacing {
             min_gap: Duration::ZERO,

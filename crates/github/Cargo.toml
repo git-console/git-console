@@ -21,7 +21,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt", "macros"] }
-wiremock.workspace = true
+httpmock.workspace = true
 
 [lints]
 workspace = true

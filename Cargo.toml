@@ -69,7 +69,8 @@ rmcp = { version = "3", default-features = false, features = ["server", "transpo
 
 # Tests only
 insta = { version = "1", features = ["json"] }
-wiremock = "0.6"
+# httpmock without `cookies` (ADR 0032): no header parsing we do not use.
+httpmock = { version = "0.9", default-features = false }
 # Speed gates and terminal tests (ADR 0014).
 gungraun = "0.20"
 # Crates add the features they use: `process` in the TUI (ADR 0016),

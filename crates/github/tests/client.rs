@@ -3,16 +3,23 @@
 
 use std::time::Duration;
 
+use httpmock::{HttpMockRequest, HttpMockResponse, Mock, MockServer, Then, When};
 use ngt_core::ErrorCode;
 use ngt_core::provider::Provider;
 use ngt_github::{Client, GitHub, Pacing};
 use ngt_proto::{CiState, PrState, ReviewDecision};
 use secrecy::SecretString;
 use serde_json::{Value, json};
-use wiremock::matchers::{body_partial_json, body_string_contains, header, method, path};
-use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const TOKEN: &str = "gho_testtoken123";
+
+/// An answer a mock sends, built on the mock's `Then`: status, headers,
+/// body and delay. A value, so a list of cases or a helper can hold one.
+type Answer = Box<dyn Fn(Then) -> Then>;
+
+fn answer(build: impl Fn(Then) -> Then + 'static) -> Answer {
+    Box::new(build)
+}
 
 fn fast() -> Pacing {
     Pacing {
@@ -25,9 +32,9 @@ fn fast() -> Pacing {
 }
 
 async fn setup() -> (MockServer, GitHub) {
-    let server = MockServer::start().await;
+    let server = MockServer::start_async().await;
     let client = Client::for_local_test(
-        &format!("{}/graphql", server.uri()),
+        &format!("{}/graphql", server.base_url()),
         SecretString::from(TOKEN.to_owned()),
         fast(),
     )
@@ -87,16 +94,17 @@ async fn maps_a_search_answer_exactly() {
         json!({ "__typename": "Issue" }),
         Value::Null,
     ];
-    Mock::given(method("POST"))
-        .and(path("/graphql"))
-        .and(header("authorization", format!("Bearer {TOKEN}").as_str()))
-        .and(header("x-github-next-global-id", "1"))
-        .and(body_partial_json(
-            json!({ "variables": { "q": "is:pr review-requested:@me" } }),
-        ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(3, nodes, None)))
-        .expect(1)
-        .mount(&server)
+    let mock = server
+        .mock_async(|when, then| {
+            when.method("POST")
+                .path("/graphql")
+                .header("authorization", format!("Bearer {TOKEN}").as_str())
+                .header("x-github-next-global-id", "1")
+                .json_body_includes(
+                    json!({ "variables": { "q": "is:pr review-requested:@me" } }).to_string(),
+                );
+            then.status(200).json_body(page(3, nodes, None));
+        })
         .await;
 
     let r = gh.search_prs("is:pr review-requested:@me").await.unwrap();
@@ -133,6 +141,7 @@ async fn maps_a_search_answer_exactly() {
     assert_eq!((d.review_decision, d.ci_state), (None, None));
 
     assert_eq!(r.prs[2].author_kind, ngt_proto::AuthorKind::Bot);
+    mock.assert_async().await;
 }
 
 /// A value new to us leaves only that field unknown. NEX-52: the rest of
@@ -154,9 +163,11 @@ async fn unknown_enum_values_leave_only_that_field_unknown() {
             }),
         ),
     ];
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(2, nodes, None)))
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200).json_body(page(2, nodes, None));
+        })
         .await;
     let r = gh.search_prs("q").await.unwrap();
     let first = r.prs[0].details.as_ref().expect("details");
@@ -199,9 +210,11 @@ async fn ci_of_the_head_is_dated_and_unknown_when_not_the_head() {
             } } ] } }),
         ),
     ];
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(2, nodes, None)))
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200).json_body(page(2, nodes, None));
+        })
         .await;
     let r = gh.search_prs("q").await.unwrap();
     let first = r.prs[0].details.as_ref().unwrap();
@@ -217,29 +230,29 @@ async fn ci_of_the_head_is_dated_and_unknown_when_not_the_head() {
 /// `None` (the caller falls back), other failures are errors.
 #[tokio::test]
 async fn ci_retention_is_read_or_left_to_the_fallback() {
-    use wiremock::matchers::path as at;
     let (server, gh) = setup().await;
     let url = |r: &str| format!("/repos/{r}/actions/permissions/artifact-and-log-retention");
-    Mock::given(method("GET"))
-        .and(at(url("me/mine")))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({ "days": 30, "maximum_allowed_days": 400 })),
-        )
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("GET").path(url("me/mine"));
+            then.status(200)
+                .json_body(json!({ "days": 30, "maximum_allowed_days": 400 }));
+        })
         .await;
-    Mock::given(method("GET"))
-        .and(at(url("cli/cli")))
-        .respond_with(ResponseTemplate::new(403).set_body_json(json!({
-            "message": "You must have repository read permissions or have the repository Actions policies fine-grained permission.",
-            "status": "403"
-        })))
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("GET").path(url("cli/cli"));
+            then.status(403).json_body(json!({
+                "message": "You must have repository read permissions or have the repository Actions policies fine-grained permission.",
+                "status": "403"
+            }));
+        })
         .await;
-    Mock::given(method("GET"))
-        .and(at(url("o/odd")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "days": 0 })))
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("GET").path(url("o/odd"));
+            then.status(200).json_body(json!({ "days": 0 }));
+        })
         .await;
     assert_eq!(gh.ci_retention("me/mine").await.unwrap(), Some(30));
     assert_eq!(gh.ci_retention("cli/cli").await.unwrap(), None);
@@ -258,9 +271,11 @@ async fn a_missing_required_field_fails_the_whole_fetch() {
             json!({ "repository": { "databaseId": null, "id": "R", "nameWithOwner": "o/r", "isPrivate": false } }),
         ),
     ];
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(2, nodes, None)))
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200).json_body(page(2, nodes, None));
+        })
         .await;
     let err = gh.search_prs("q").await.unwrap_err();
     assert_eq!(err.code(), ErrorCode::Host);
@@ -270,25 +285,21 @@ async fn a_missing_required_field_fails_the_whole_fetch() {
 #[tokio::test]
 async fn follows_pages_and_marks_capped_results_incomplete() {
     let (server, gh) = setup().await;
-    Mock::given(method("POST"))
-        .and(body_partial_json(json!({ "variables": { "after": null } })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(
-            2,
-            vec![pr_node(1, json!({}))],
-            Some("c1"),
-        )))
-        .expect(1)
-        .mount(&server)
+    let mock1 = server
+        .mock_async(|when, then| {
+            when.method("POST")
+                .json_body_includes(json!({ "variables": { "after": null } }).to_string());
+            then.status(200)
+                .json_body(page(2, vec![pr_node(1, json!({}))], Some("c1")));
+        })
         .await;
-    Mock::given(method("POST"))
-        .and(body_partial_json(json!({ "variables": { "after": "c1" } })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(
-            2,
-            vec![pr_node(2, json!({}))],
-            None,
-        )))
-        .expect(1)
-        .mount(&server)
+    let mock2 = server
+        .mock_async(|when, then| {
+            when.method("POST")
+                .json_body_includes(json!({ "variables": { "after": "c1" } }).to_string());
+            then.status(200)
+                .json_body(page(2, vec![pr_node(2, json!({}))], None));
+        })
         .await;
     let r = gh.search_prs("q").await.unwrap();
     assert_eq!(r.prs.iter().map(|p| p.number).collect::<Vec<_>>(), [1, 2]);
@@ -296,17 +307,18 @@ async fn follows_pages_and_marks_capped_results_incomplete() {
 
     // More matches than GitHub will return: never complete.
     let (server, gh) = setup().await;
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(
-            1_500,
-            vec![pr_node(1, json!({}))],
-            None,
-        )))
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200)
+                .json_body(page(1_500, vec![pr_node(1, json!({}))], None));
+        })
         .await;
     let r = gh.search_prs("q").await.unwrap();
     assert!(!r.complete && !r.read_all);
     assert_eq!(r.total, 1_500);
+    mock1.assert_async().await;
+    mock2.assert_async().await;
 }
 
 /// NEX-169: a paged search reads a small first page, then pages of 25,
@@ -315,27 +327,25 @@ async fn follows_pages_and_marks_capped_results_incomplete() {
 async fn a_paged_search_reads_a_small_first_page_and_tells_each_page() {
     let (server, gh) = setup().await;
     let asked = |first: u64, after: Option<&str>| {
-        body_partial_json(json!({ "variables": { "first": first, "after": after } }))
+        json!({ "variables": { "first": first, "after": after } }).to_string()
     };
-    Mock::given(method("POST"))
-        .and(asked(10, None))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(
-            3,
-            vec![pr_node(1, json!({})), pr_node(2, json!({}))],
-            Some("c1"),
-        )))
-        .expect(1)
-        .mount(&server)
+    let mock1 = server
+        .mock_async(|when, then| {
+            when.method("POST").json_body_includes(asked(10, None));
+            then.status(200).json_body(page(
+                3,
+                vec![pr_node(1, json!({})), pr_node(2, json!({}))],
+                Some("c1"),
+            ));
+        })
         .await;
-    Mock::given(method("POST"))
-        .and(asked(25, Some("c1")))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(
-            3,
-            vec![pr_node(3, json!({}))],
-            None,
-        )))
-        .expect(1)
-        .mount(&server)
+    let mock2 = server
+        .mock_async(|when, then| {
+            when.method("POST")
+                .json_body_includes(asked(25, Some("c1")));
+            then.status(200)
+                .json_body(page(3, vec![pr_node(3, json!({}))], None));
+        })
         .await;
     let told = std::sync::Mutex::new(Vec::new());
     let each = |prs: &[ngt_core::cache::PrRecord]| {
@@ -351,6 +361,8 @@ async fn a_paged_search_reads_a_small_first_page_and_tells_each_page() {
     assert_eq!(*told.lock().unwrap(), [vec![1, 2], vec![3]]);
     assert_eq!(r.prs.len(), 3);
     assert!(r.complete);
+    mock1.assert_async().await;
+    mock2.assert_async().await;
 }
 
 #[tokio::test]
@@ -358,9 +370,11 @@ async fn graphql_errors_are_failures_even_with_data() {
     let (server, gh) = setup().await;
     let mut body = page(1, vec![pr_node(1, json!({}))], None);
     body["errors"] = json!([ { "message": "Something went wrong\u{1b}[31m", "path": ["search"] } ]);
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(body))
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200).json_body(body);
+        })
         .await;
     let err = gh.search_prs("q").await.unwrap_err();
     assert_eq!(err.code(), ErrorCode::Host);
@@ -370,14 +384,13 @@ async fn graphql_errors_are_failures_even_with_data() {
 #[tokio::test]
 async fn rate_limits_are_reported_with_the_wait_and_not_retried() {
     let (server, gh) = setup().await;
-    Mock::given(method("POST"))
-        .respond_with(
-            ResponseTemplate::new(403)
-                .insert_header("retry-after", "42")
-                .set_body_json(json!({ "message": "You have exceeded a secondary rate limit." })),
-        )
-        .expect(1)
-        .mount(&server)
+    let mock = server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(403)
+                .header("retry-after", "42")
+                .json_body(json!({ "message": "You have exceeded a secondary rate limit." }));
+        })
         .await;
     let err = gh.search_prs("q").await.unwrap_err();
     assert_eq!(err.code(), ErrorCode::RateLimited);
@@ -390,26 +403,28 @@ async fn rate_limits_are_reported_with_the_wait_and_not_retried() {
     ));
 
     let (server, gh) = setup().await;
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(
-            json!({ "errors": [ { "type": "RATE_LIMITED", "message": "API rate limit exceeded" } ] }),
-        ))
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200).json_body(json!({ "errors": [ { "type": "RATE_LIMITED", "message": "API rate limit exceeded" } ] }));
+        })
         .await;
     assert_eq!(
         gh.search_prs("q").await.unwrap_err().code(),
         ErrorCode::RateLimited
     );
+    mock.assert_async().await;
 }
 
 #[tokio::test]
 async fn bad_tokens_and_sso_are_auth_errors() {
     let (server, gh) = setup().await;
-    Mock::given(method("POST"))
-        .respond_with(
-            ResponseTemplate::new(401).set_body_json(json!({ "message": "Bad credentials" })),
-        )
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(401)
+                .json_body(json!({ "message": "Bad credentials" }));
+        })
         .await;
     let err = gh.viewer().await.unwrap_err();
     assert_eq!(err.code(), ErrorCode::Auth);
@@ -419,12 +434,12 @@ async fn bad_tokens_and_sso_are_auth_errors() {
     );
 
     let (server, gh) = setup().await;
-    Mock::given(method("POST"))
-        .respond_with(
-            ResponseTemplate::new(403)
-                .insert_header("x-github-sso", "required; url=https://example.test/sso"),
-        )
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(403)
+                .header("x-github-sso", "required; url=https://example.test/sso");
+        })
         .await;
     let err = gh.viewer().await.unwrap_err();
     assert_eq!(err.code(), ErrorCode::Auth);
@@ -436,7 +451,6 @@ mod search_type {
     //! or parentheses; `ISSUE_ADVANCED` reads them.
 
     use super::*;
-    use wiremock::matchers::body_string_contains;
 
     /// GitHub's answer to a `SearchType` it does not have (the shape of
     /// github.com's answer to an unknown type, 2026-09-27).
@@ -452,18 +466,16 @@ mod search_type {
     #[tokio::test]
     async fn a_boolean_query_is_sent_with_the_advanced_search() {
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .and(body_string_contains("type: ISSUE_ADVANCED"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(page(
-                1,
-                vec![pr_node(1, json!({}))],
-                None,
-            )))
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("type: ISSUE_ADVANCED");
+                then.status(200)
+                    .json_body(page(1, vec![pr_node(1, json!({}))], None));
+            })
             .await;
         let r = gh.search_prs("is:pr (author:a OR author:b)").await.unwrap();
         assert_eq!(r.prs.len(), 1);
+        mock.assert_async().await;
     }
 
     /// A host without it: the basic search from then on; a boolean query
@@ -471,21 +483,18 @@ mod search_type {
     #[tokio::test]
     async fn a_host_without_it_falls_back_once_and_refuses_or() {
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .and(body_string_contains("type: ISSUE_ADVANCED"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(no_such_type()))
-            .expect(1)
-            .mount(&server)
+        let mock1 = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("type: ISSUE_ADVANCED");
+                then.status(200).json_body(no_such_type());
+            })
             .await;
-        Mock::given(method("POST"))
-            .and(body_string_contains("type: ISSUE,"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(page(
-                1,
-                vec![pr_node(1, json!({}))],
-                None,
-            )))
-            .expect(2)
-            .mount(&server)
+        let mock2 = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("type: ISSUE,");
+                then.status(200)
+                    .json_body(page(1, vec![pr_node(1, json!({}))], None));
+            })
             .await;
         assert_eq!(gh.search_prs("is:pr author:a").await.unwrap().prs.len(), 1);
         assert_eq!(gh.search_prs("is:pr author:b").await.unwrap().prs.len(), 1);
@@ -495,6 +504,8 @@ mod search_type {
             .unwrap_err();
         assert_eq!(err.code(), ErrorCode::Usage, "{err}");
         assert!(err.to_string().contains("OR or parentheses"), "{err}");
+        mock1.assert_async().await;
+        mock2.assert_calls_async(2).await;
     }
 
     /// A query GitHub stops for its resource limits (since 2025-09): an
@@ -507,9 +518,11 @@ mod search_type {
             "type": "RESOURCE_LIMITS_EXCEEDED",
             "message": "Resource limits for this query exceeded."
         }]);
-        Mock::given(method("POST"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(answer);
+            })
             .await;
         let err = gh.search_prs("is:pr").await.unwrap_err();
         assert_eq!(err.code(), ErrorCode::Host);
@@ -522,7 +535,6 @@ mod access {
     //! GitHub's docs, cli/cli#5587 (SAML) and cli/cli#507 (OAuth apps).
 
     use super::*;
-    use wiremock::matchers::header as has_header;
 
     const SAML: &str = "Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization.";
     const OAUTH: &str = "Although you appear to have the correct authorization credentials, the `acme` organization has enabled OAuth App access restrictions, meaning that data access to third-parties is limited. For more information on these restrictions, including how to enable this app, visit https://docs.github.com/articles/restricting-access-to-your-organization-s-data/";
@@ -539,13 +551,13 @@ mod access {
             "extensions": { "saml_failure": true },
             "locations": [{ "line": 4, "column": 5 }], "message": SAML
         }]);
-        Mock::given(method("POST"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("x-github-sso", format!("required; url={LINK}").as_str())
-                    .set_body_json(answer),
-            )
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200)
+                    .header("x-github-sso", format!("required; url={LINK}").as_str())
+                    .json_body(answer);
+            })
             .await;
         let r = gh.search_prs("is:pr").await.unwrap();
         assert_eq!(r.prs.len(), 1);
@@ -565,12 +577,12 @@ mod access {
     #[tokio::test]
     async fn an_sso_link_to_another_host_is_left_out() {
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .respond_with(
-                ResponseTemplate::new(403)
-                    .insert_header("x-github-sso", "required; url=https://evil.example/sso"),
-            )
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(403)
+                    .header("x-github-sso", "required; url=https://evil.example/sso");
+            })
             .await;
         let err = gh.viewer().await.unwrap_err();
         assert_eq!(err.code(), ErrorCode::Auth);
@@ -584,20 +596,24 @@ mod access {
     #[tokio::test]
     async fn an_oauth_app_restriction_is_named() {
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "node": null },
-                "errors": [{ "type": "FORBIDDEN", "path": ["node"], "message": OAUTH }]
-            })))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(json!({
+                    "data": { "node": null },
+                    "errors": [{ "type": "FORBIDDEN", "path": ["node"], "message": OAUTH }]
+                }));
+            })
             .await;
-        Mock::given(method("GET"))
-            .respond_with(ResponseTemplate::new(403).set_body_json(json!({
-                "message": OAUTH,
-                "documentation_url": "https://docs.github.com/articles/restricting-access-to-your-organization-s-data/",
-                "status": "403"
-            })))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET");
+                then.status(403).json_body(json!({
+                    "message": OAUTH,
+                    "documentation_url": "https://docs.github.com/articles/restricting-access-to-your-organization-s-data/",
+                    "status": "403"
+                }));
+            })
             .await;
         let graphql = gh.pr_detail("PR_x").await.unwrap_err();
         let rest = gh.repo("acme/app").await.unwrap_err();
@@ -616,75 +632,83 @@ mod access {
     #[tokio::test]
     async fn rest_calls_pin_the_api_version() {
         let (server, gh) = setup().await;
-        Mock::given(method("GET"))
-            .and(has_header("x-github-api-version", "2022-11-28"))
-            .respond_with(
-                ResponseTemplate::new(404).set_body_json(json!({ "message": "Not Found" })),
-            )
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .header("x-github-api-version", "2022-11-28");
+                then.status(404)
+                    .json_body(json!({ "message": "Not Found" }));
+            })
             .await;
         let err = gh.repo("acme/app").await.unwrap_err();
         assert_eq!(err.code(), ErrorCode::NotFound, "{err}");
+        mock.assert_async().await;
     }
 }
 
 #[tokio::test]
 async fn server_errors_are_retried_then_reported() {
     let (server, gh) = setup().await;
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(502))
-        .up_to_n_times(1)
-        .expect(1)
-        .mount(&server)
+    let mock1 = server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(502).up_to_n_times(1);
+        })
         .await;
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(
-            1,
-            vec![pr_node(1, json!({}))],
-            None,
-        )))
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200)
+                .json_body(page(1, vec![pr_node(1, json!({}))], None));
+        })
         .await;
     assert_eq!(gh.search_prs("q").await.unwrap().prs.len(), 1);
 
     let (server, gh) = setup().await;
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(503))
-        .expect(3) // one try plus two retries (fast pacing)
-        .mount(&server)
+    let mock2 = server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(503);
+        })
         .await;
     assert_eq!(
         gh.search_prs("q").await.unwrap_err().code(),
         ErrorCode::Host
     );
+    mock1.assert_async().await;
+    mock2.assert_calls_async(3).await;
 }
 
 #[tokio::test]
 async fn redirects_are_never_followed() {
     let (server, gh) = setup().await;
-    let target = MockServer::start().await;
-    Mock::given(method("POST"))
-        .respond_with(
-            ResponseTemplate::new(307).insert_header("location", format!("{}/steal", target.uri())),
-        )
-        .mount(&server)
+    let target = MockServer::start_async().await;
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(307)
+                .header("location", format!("{}/steal", target.base_url()));
+        })
         .await;
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200))
-        .expect(0)
-        .mount(&target)
+    let mock = target
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200);
+        })
         .await;
     assert!(gh.viewer().await.is_err());
+    mock.assert_calls_async(0).await;
 }
 
 #[tokio::test]
 async fn oversized_answers_are_errors_not_truncated() {
     let (server, gh) = setup().await;
     let huge = "x".repeat(17 * 1024 * 1024);
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_string(huge))
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200).body(huge);
+        })
         .await;
     let err = gh.search_prs("q").await.unwrap_err();
     assert!(err.to_string().contains("larger than"), "{err}");
@@ -693,15 +717,15 @@ async fn oversized_answers_are_errors_not_truncated() {
 #[tokio::test]
 async fn viewer_reports_account_and_normalized_scopes() {
     let (server, gh) = setup().await;
-    Mock::given(method("POST"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .insert_header("x-oauth-scopes", "repo, read:org, gist")
-                .set_body_json(
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200)
+                .header("x-oauth-scopes", "repo, read:org, gist")
+                .json_body(
                     json!({ "data": { "viewer": { "login": "octocat", "databaseId": 583231 } } }),
-                ),
-        )
-        .mount(&server)
+                );
+        })
         .await;
     let v = gh.viewer().await.unwrap();
     assert_eq!(
@@ -715,9 +739,9 @@ async fn viewer_reports_account_and_normalized_scopes() {
 async fn requests_are_serial() {
     // Two concurrent calls with a 100 ms minimum gap: the second must wait
     // for the first, so both together take at least the gap.
-    let server = MockServer::start().await;
+    let server = MockServer::start_async().await;
     let client = Client::for_local_test(
-        &format!("{}/graphql", server.uri()),
+        &format!("{}/graphql", server.base_url()),
         SecretString::from(TOKEN.to_owned()),
         Pacing {
             min_gap: Duration::from_millis(100),
@@ -726,13 +750,12 @@ async fn requests_are_serial() {
     )
     .unwrap();
     let gh = GitHub::new(client);
-    Mock::given(method("POST"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({ "data": { "viewer": { "login": "o", "databaseId": 1 } } })),
-        )
-        .expect(2)
-        .mount(&server)
+    let mock = server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200)
+                .json_body(json!({ "data": { "viewer": { "login": "o", "databaseId": 1 } } }));
+        })
         .await;
     let start = std::time::Instant::now();
     let (a, b) = tokio::join!(gh.viewer(), gh.viewer());
@@ -742,29 +765,24 @@ async fn requests_are_serial() {
         "{:?}",
         start.elapsed()
     );
+    mock.assert_calls_async(2).await;
 }
 
-/// Records when each request reached the server, and its `n` variable.
-struct Arrivals {
-    seen: std::sync::Arc<std::sync::Mutex<Vec<(std::time::Instant, String)>>>,
-    delay: Duration,
-}
-
-impl wiremock::Respond for Arrivals {
-    fn respond(&self, req: &wiremock::Request) -> ResponseTemplate {
-        let body: Value = serde_json::from_slice(&req.body).unwrap();
-        let n = body["variables"]["n"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        self.seen
-            .lock()
-            .unwrap()
-            .push((std::time::Instant::now(), n));
-        ResponseTemplate::new(200)
-            .set_body_json(json!({ "data": { "ok": true } }))
-            .set_delay(self.delay)
-    }
+/// Records when a request reached the server, and its `n` variable.
+fn arrived(
+    seen: &std::sync::Mutex<Vec<(std::time::Instant, String)>>,
+    req: &HttpMockRequest,
+) -> HttpMockResponse {
+    let body: Value = serde_json::from_slice(req.body_ref()).unwrap();
+    let n = body["variables"]["n"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    seen.lock().unwrap().push((std::time::Instant::now(), n));
+    HttpMockResponse::builder()
+        .status(200)
+        .body(json!({ "data": { "ok": true } }).to_string())
+        .build()
 }
 
 /// A test server that answers each request after `delay`, and a client
@@ -777,17 +795,19 @@ async fn arrivals(
     std::sync::Arc<Client>,
     std::sync::Arc<std::sync::Mutex<Vec<(std::time::Instant, String)>>>,
 ) {
-    let server = MockServer::start().await;
-    let seen = std::sync::Arc::default();
-    Mock::given(method("POST"))
-        .respond_with(Arrivals {
-            seen: std::sync::Arc::clone(&seen),
-            delay,
+    let server = MockServer::start_async().await;
+    let seen: std::sync::Arc<std::sync::Mutex<Vec<(std::time::Instant, String)>>> =
+        std::sync::Arc::default();
+    let arrivals = std::sync::Arc::clone(&seen);
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.respond_with(move |req| arrived(&arrivals, req))
+                .delay(delay);
         })
-        .mount(&server)
         .await;
     let client = Client::for_local_test(
-        &format!("{}/graphql", server.uri()),
+        &format!("{}/graphql", server.base_url()),
         SecretString::from(TOKEN.to_owned()),
         Pacing { min_gap, ..fast() },
     )
@@ -969,14 +989,11 @@ async fn graphql_rate_limits_use_the_reset_header() {
         .unwrap()
         .as_secs()
         + 1_800;
-    Mock::given(method("POST"))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .insert_header("x-ratelimit-remaining", "0")
-                .insert_header("x-ratelimit-reset", reset.to_string().as_str())
-                .set_body_json(json!({ "errors": [ { "type": "RATE_LIMITED", "message": "API rate limit exceeded" } ] })),
-        )
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200).header("x-ratelimit-remaining", "0").header("x-ratelimit-reset", reset.to_string().as_str()).json_body(json!({ "errors": [ { "type": "RATE_LIMITED", "message": "API rate limit exceeded" } ] }));
+        })
         .await;
     let ngt_core::Error::RateLimited {
         retry_after_secs, ..
@@ -994,46 +1011,42 @@ async fn graphql_rate_limits_use_the_reset_header() {
 async fn pages_that_shift_while_read_are_incomplete() {
     // The total changes between pages.
     let (server, gh) = setup().await;
-    Mock::given(method("POST"))
-        .and(body_partial_json(json!({ "variables": { "after": null } })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(
-            2,
-            vec![pr_node(1, json!({}))],
-            Some("c1"),
-        )))
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("POST")
+                .json_body_includes(json!({ "variables": { "after": null } }).to_string());
+            then.status(200)
+                .json_body(page(2, vec![pr_node(1, json!({}))], Some("c1")));
+        })
         .await;
-    Mock::given(method("POST"))
-        .and(body_partial_json(json!({ "variables": { "after": "c1" } })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(
-            3,
-            vec![pr_node(2, json!({}))],
-            None,
-        )))
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("POST")
+                .json_body_includes(json!({ "variables": { "after": "c1" } }).to_string());
+            then.status(200)
+                .json_body(page(3, vec![pr_node(2, json!({}))], None));
+        })
         .await;
     let r = gh.search_prs("q").await.unwrap();
     assert!(!r.complete && !r.read_all);
 
     // A PR repeats across pages: kept once, result incomplete.
     let (server, gh) = setup().await;
-    Mock::given(method("POST"))
-        .and(body_partial_json(json!({ "variables": { "after": null } })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(
-            2,
-            vec![pr_node(1, json!({}))],
-            Some("c1"),
-        )))
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("POST")
+                .json_body_includes(json!({ "variables": { "after": null } }).to_string());
+            then.status(200)
+                .json_body(page(2, vec![pr_node(1, json!({}))], Some("c1")));
+        })
         .await;
-    Mock::given(method("POST"))
-        .and(body_partial_json(json!({ "variables": { "after": "c1" } })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(
-            2,
-            vec![pr_node(1, json!({}))],
-            None,
-        )))
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("POST")
+                .json_body_includes(json!({ "variables": { "after": "c1" } }).to_string());
+            then.status(200)
+                .json_body(page(2, vec![pr_node(1, json!({}))], None));
+        })
         .await;
     let r = gh.search_prs("q").await.unwrap();
     assert_eq!(r.prs.len(), 1);
@@ -1047,9 +1060,11 @@ async fn a_page_of_long_bot_bodies_fits() {
     let nodes: Vec<Value> = (1..=100)
         .map(|n| pr_node(n, json!({ "body": long })))
         .collect();
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(100, nodes, None)))
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200).json_body(page(100, nodes, None));
+        })
         .await;
     assert_eq!(gh.search_prs("q").await.unwrap().prs.len(), 100);
 }
@@ -1064,9 +1079,11 @@ async fn ci_of_a_commit_other_than_the_head_is_unknown() {
             "commits": { "nodes": [ { "commit": { "oid": "old-commit", "statusCheckRollup": { "state": "SUCCESS" } } } ] }
         }),
     )];
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(1, nodes, None)))
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200).json_body(page(1, nodes, None));
+        })
         .await;
     let d = gh.search_prs("q").await.unwrap().prs[0]
         .details
@@ -1080,9 +1097,11 @@ async fn ci_of_a_commit_other_than_the_head_is_unknown() {
 async fn a_missing_comment_count_fails_instead_of_reading_zero() {
     let (server, gh) = setup().await;
     let nodes = vec![pr_node(1, json!({ "comments": null }))];
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(1, nodes, None)))
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200).json_body(page(1, nodes, None));
+        })
         .await;
     let err = gh.search_prs("q").await.unwrap_err();
     assert!(err.to_string().contains("comment count"), "{err}");
@@ -1095,21 +1114,23 @@ async fn a_missing_comment_count_fails_instead_of_reading_zero() {
 #[tokio::test]
 async fn a_pr_that_is_gone_is_not_found() {
     let (server, gh) = setup().await;
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "data": { "node": null },
-            "errors": [{
-                "type": "NOT_FOUND",
-                "path": ["node"],
-                "locations": [{ "line": 1, "column": 19 }],
-                "message": "Could not resolve to a node with the global id of 'PR_x'."
-            }]
-        })))
-        .expect(1) // not retried
-        .mount(&server)
+    let mock = server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200).json_body(json!({
+                "data": { "node": null },
+                "errors": [{
+                    "type": "NOT_FOUND",
+                    "path": ["node"],
+                    "locations": [{ "line": 1, "column": 19 }],
+                    "message": "Could not resolve to a node with the global id of 'PR_x'."
+                }]
+            }));
+        })
         .await;
     let err = gh.pr_detail("PR_x").await.unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotFound, "{err}");
+    mock.assert_async().await;
 }
 
 /// NEX-40: a 429 without rate-limit headers is still a rate limit, with
@@ -1117,9 +1138,11 @@ async fn a_pr_that_is_gone_is_not_found() {
 #[tokio::test]
 async fn a_bare_429_is_a_rate_limit_of_a_minute() {
     let (server, gh) = setup().await;
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(429).set_body_string("slow down"))
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(429).body("slow down");
+        })
         .await;
     let err = gh.search_prs("q").await.unwrap_err();
     assert!(
@@ -1142,16 +1165,17 @@ async fn a_pr_by_number_is_fetched_and_mapped() {
     let fixture: Value =
         serde_json::from_str(include_str!("fixtures/pr_detail_cli_13788.json")).unwrap();
     let node = fixture["data"]["node"].clone();
-    Mock::given(method("POST"))
-        .and(body_partial_json(json!({
-            "variables": { "owner": "cli", "name": "cli", "number": 13788 }
-        })))
-        .respond_with(
-            ResponseTemplate::new(200)
-                .set_body_json(json!({ "data": { "repository": { "pullRequest": node } } })),
-        )
-        .expect(1)
-        .mount(&server)
+    let mock = server
+        .mock_async(|when, then| {
+            when.method("POST").json_body_includes(
+                json!({
+                    "variables": { "owner": "cli", "name": "cli", "number": 13788 }
+                })
+                .to_string(),
+            );
+            then.status(200)
+                .json_body(json!({ "data": { "repository": { "pullRequest": node } } }));
+        })
         .await;
     let d = gh.pr_by_number("cli/cli", 13788).await.unwrap();
     assert_eq!(
@@ -1160,6 +1184,7 @@ async fn a_pr_by_number_is_fetched_and_mapped() {
     );
     // NEX-170: a fork's branch (`fix-percent-encoded-url`) is not stored.
     assert_eq!(d.pr.details.and_then(|x| x.head_ref), None);
+    mock.assert_async().await;
 }
 
 /// #411: a PR with more than 100 review threads. The detail holds the
@@ -1202,30 +1227,28 @@ mod thread_pages {
         })
     }
 
-    /// A real detail answer (cli/cli#13788) with the given threads, and
-    /// the PR's node ID.
-    async fn detail(server: &MockServer, threads: Value) -> String {
+    /// A real detail answer (cli/cli#13788) with the given threads: the
+    /// PR's node ID, and the mock, to assert it was asked once.
+    async fn detail(server: &MockServer, threads: Value) -> (String, Mock<'_>) {
         let mut fixture: Value =
             serde_json::from_str(include_str!("fixtures/pr_detail_cli_13788.json")).unwrap();
         fixture["data"]["node"]["reviewThreads"] = threads;
         let id = fixture["data"]["node"]["id"].as_str().unwrap().to_owned();
-        Mock::given(method("POST"))
-            .and(body_partial_json(json!({ "variables": { "id": "PR_x" } })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(fixture))
-            .expect(1)
-            .mount(server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .json_body_includes(json!({ "variables": { "id": "PR_x" } }).to_string());
+                then.status(200).json_body(fixture);
+            })
             .await;
-        id
+        (id, mock)
     }
 
-    fn page(id: &str, after: &str) -> wiremock::MockBuilder {
-        Mock::given(method("POST"))
-            .and(body_string_contains(
-                "reviewThreads(first: 100, after: $after)",
-            ))
-            .and(body_partial_json(
-                json!({ "variables": { "id": id, "after": after } }),
-            ))
+    /// The request for the page of threads after `after`.
+    fn page(when: When, id: &str, after: &str) -> When {
+        when.method("POST")
+            .body_includes("reviewThreads(first: 100, after: $after)")
+            .json_body_includes(json!({ "variables": { "id": id, "after": after } }).to_string())
     }
 
     /// The second page is GitHub's answer for kubernetes/kubernetes#140665
@@ -1233,20 +1256,23 @@ mod thread_pages {
     #[tokio::test]
     async fn more_than_100_threads_are_read_page_by_page() {
         let (server, gh) = setup().await;
-        let id = detail(&server, threads(115, 0..100, Some(CURSOR))).await;
+        let (id, detail) = detail(&server, threads(115, 0..100, Some(CURSOR))).await;
         let second: Value =
             serde_json::from_str(include_str!("fixtures/threads_page_k8s_140665.json")).unwrap();
         let last = second["data"]["node"]["reviewThreads"]["nodes"][14]["id"].clone();
-        page(&id, CURSOR)
-            .respond_with(ResponseTemplate::new(200).set_body_json(second))
-            .expect(1)
-            .mount(&server)
+        let page2 = server
+            .mock_async(|when, then| {
+                page(when, &id, CURSOR);
+                then.status(200).json_body(second);
+            })
             .await;
         let d = gh.pr_detail("PR_x").await.unwrap();
         assert_eq!((d.threads.len(), d.threads_total), (115, 115));
         assert_eq!(d.threads[0].node_id, "PRRT_t0");
         assert_eq!(Some(d.threads[114].node_id.as_str()), last.as_str());
         assert_eq!(d.thread_commits.len(), 115);
+        detail.assert_async().await;
+        page2.assert_async().await;
     }
 
     /// A page that fails fails the read: the cache keeps the threads of
@@ -1254,16 +1280,18 @@ mod thread_pages {
     #[tokio::test]
     async fn a_thread_page_that_fails_fails_the_read() {
         let (server, gh) = setup().await;
-        let id = detail(&server, threads(115, 0..100, Some(CURSOR))).await;
-        page(&id, CURSOR)
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": null } })),
-            )
-            .expect(1)
-            .mount(&server)
+        let (id, detail) = detail(&server, threads(115, 0..100, Some(CURSOR))).await;
+        let page2 = server
+            .mock_async(|when, then| {
+                page(when, &id, CURSOR);
+                then.status(200)
+                    .json_body(json!({ "data": { "node": null } }));
+            })
             .await;
         let err = gh.pr_detail("PR_x").await.unwrap_err();
         assert!(err.to_string().contains("review threads page"), "{err}");
+        detail.assert_async().await;
+        page2.assert_async().await;
     }
 
     /// At most `THREAD_PAGES` pages after the first; a thread a page
@@ -1271,19 +1299,22 @@ mod thread_pages {
     #[tokio::test]
     async fn thread_pages_stop_at_the_cap() {
         let (server, gh) = setup().await;
-        let id = detail(&server, threads(5000, 0..100, Some("c1"))).await;
-        page(&id, "c1")
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": {
+        let (id, detail) = detail(&server, threads(5000, 0..100, Some("c1"))).await;
+        let pages = server
+            .mock_async(|when, then| {
+                page(when, &id, "c1");
+                then.status(200).json_body(json!({ "data": { "node": {
                     "__typename": "PullRequest",
                     "reviewThreads": threads(5000, 50..150, Some("c1"))
-                } } })),
-            )
-            .expect(ngt_github::detail::THREAD_PAGES as u64)
-            .mount(&server)
+                } } }));
+            })
             .await;
         let d = gh.pr_detail("PR_x").await.unwrap();
         assert_eq!((d.threads.len(), d.threads_total), (150, 5000));
+        detail.assert_async().await;
+        pages
+            .assert_calls_async(ngt_github::detail::THREAD_PAGES)
+            .await;
     }
 
     /// No page after threads that hold `MORE_THREADS_BELOW` comments: the
@@ -1295,14 +1326,17 @@ mod thread_pages {
         let per = ngt_github::detail::MORE_THREADS_BELOW / 100;
         let mut first = threads(150, 0..0, Some(CURSOR));
         first["nodes"] = (0..100).map(|n| thread_of(n, per)).collect();
-        let id = detail(&server, first).await;
-        page(&id, CURSOR)
-            .respond_with(ResponseTemplate::new(500))
-            .expect(0)
-            .mount(&server)
+        let (id, detail) = detail(&server, first).await;
+        let page2 = server
+            .mock_async(|when, then| {
+                page(when, &id, CURSOR);
+                then.status(500);
+            })
             .await;
         let d = gh.pr_detail("PR_x").await.unwrap();
         assert_eq!((d.threads.len(), d.threads_total), (100, 150));
+        detail.assert_async().await;
+        page2.assert_calls_async(0).await;
     }
 }
 
@@ -1310,21 +1344,23 @@ mod thread_pages {
 #[tokio::test]
 async fn a_missing_pr_by_number_is_not_found() {
     let (server, gh) = setup().await;
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "data": { "repository": null },
-            "errors": [{
-                "type": "NOT_FOUND",
-                "path": ["repository"],
-                "locations": [{ "line": 2, "column": 3 }],
-                "message": "Could not resolve to a Repository with the name 'cli/nope'."
-            }]
-        })))
-        .expect(1)
-        .mount(&server)
+    let mock = server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200).json_body(json!({
+                "data": { "repository": null },
+                "errors": [{
+                    "type": "NOT_FOUND",
+                    "path": ["repository"],
+                    "locations": [{ "line": 2, "column": 3 }],
+                    "message": "Could not resolve to a Repository with the name 'cli/nope'."
+                }]
+            }));
+        })
         .await;
     let err = gh.pr_by_number("cli/nope", 1).await.unwrap_err();
     assert_eq!(err.code(), ErrorCode::NotFound, "{err}");
+    mock.assert_async().await;
 }
 
 mod writes {
@@ -1373,34 +1409,36 @@ mod writes {
     #[tokio::test]
     async fn the_write_context_is_mapped() {
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": {
-                "viewer": { "login": "me" },
-                "node": {
-                    "__typename": "PullRequest", "headRefOid": "abc123", "isDraft": false,
-                    "viewerDidAuthor": false, "author": { "login": "octocat" },
-                    "reviews": { "nodes": [ { "id": "PRR_9", "viewerDidAuthor": true, "comments": { "totalCount": 2 }, "commit": { "oid": "def456" } } ] },
-                    "latestReviews": { "nodes": [
-                        { "author": { "__typename": "User", "login": "lena", "id": "U_1" } },
-                        { "author": { "__typename": "User", "login": "me", "id": "U_me" } },
-                        { "author": { "__typename": "User", "login": "octocat", "id": "U_oc" } },
-                        { "author": { "__typename": "Bot", "login": "copilot" } }
-                    ] },
-                    "state": "OPEN", "isMergeQueueEnabled": false, "isInMergeQueue": false,
-                    "viewerCanEnableAutoMerge": false, "autoMergeRequest": null,
-                    "repository": {
-                        "autoMergeAllowed": false, "viewerDefaultMergeMethod": "MERGE",
-                        "mergeCommitAllowed": true, "squashMergeAllowed": true, "rebaseMergeAllowed": true,
-                        "assignableUsers": { "totalCount": 120, "nodes": [
-                            { "login": "lena", "id": "U_1" },
-                            { "login": "me", "id": "U_me" },
-                            { "login": "octocat", "id": "U_oc" },
-                            { "login": "mona", "id": "U_mo" }
-                        ] }
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(json!({ "data": {
+                    "viewer": { "login": "me" },
+                    "node": {
+                        "__typename": "PullRequest", "headRefOid": "abc123", "isDraft": false,
+                        "viewerDidAuthor": false, "author": { "login": "octocat" },
+                        "reviews": { "nodes": [ { "id": "PRR_9", "viewerDidAuthor": true, "comments": { "totalCount": 2 }, "commit": { "oid": "def456" } } ] },
+                        "latestReviews": { "nodes": [
+                            { "author": { "__typename": "User", "login": "lena", "id": "U_1" } },
+                            { "author": { "__typename": "User", "login": "me", "id": "U_me" } },
+                            { "author": { "__typename": "User", "login": "octocat", "id": "U_oc" } },
+                            { "author": { "__typename": "Bot", "login": "copilot" } }
+                        ] },
+                        "state": "OPEN", "isMergeQueueEnabled": false, "isInMergeQueue": false,
+                        "viewerCanEnableAutoMerge": false, "autoMergeRequest": null,
+                        "repository": {
+                            "autoMergeAllowed": false, "viewerDefaultMergeMethod": "MERGE",
+                            "mergeCommitAllowed": true, "squashMergeAllowed": true, "rebaseMergeAllowed": true,
+                            "assignableUsers": { "totalCount": 120, "nodes": [
+                                { "login": "lena", "id": "U_1" },
+                                { "login": "me", "id": "U_me" },
+                                { "login": "octocat", "id": "U_oc" },
+                                { "login": "mona", "id": "U_mo" }
+                            ] }
+                        }
                     }
-                }
-            } })))
-            .mount(&server)
+                } }));
+            })
             .await;
         let ctx = gh.write_context("PR_1", None).await.unwrap();
         assert_eq!(ctx.head_oid, "abc123");
@@ -1436,21 +1474,17 @@ mod writes {
     #[tokio::test]
     async fn an_approval_is_for_the_seen_commit_or_submits_the_pending_review() {
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .and(body_partial_json(json!({ "variables": { "id": "PR_1", "event": "APPROVE", "commit": "abc123" } })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(
-                json!({ "data": { "addPullRequestReview": { "pullRequestReview": { "id": "PRR_2" } } } }),
-            ))
-            .expect(1)
-            .mount(&server)
+        let mock1 = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(json!({ "variables": { "id": "PR_1", "event": "APPROVE", "commit": "abc123" } }).to_string());
+                then.status(200).json_body(json!({ "data": { "addPullRequestReview": { "pullRequestReview": { "id": "PRR_2" } } } }));
+            })
             .await;
-        Mock::given(method("POST"))
-            .and(body_partial_json(json!({ "variables": { "id": "PRR_9", "event": "APPROVE" } })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(
-                json!({ "data": { "submitPullRequestReview": { "pullRequestReview": { "id": "PRR_9" } } } }),
-            ))
-            .expect(1)
-            .mount(&server)
+        let mock2 = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(json!({ "variables": { "id": "PRR_9", "event": "APPROVE" } }).to_string());
+                then.status(200).json_body(json!({ "data": { "submitPullRequestReview": { "pullRequestReview": { "id": "PRR_9" } } } }));
+            })
             .await;
         gh.write(&write(WriteKind::Approve, None)).await.unwrap();
         let pending = PendingReview {
@@ -1461,6 +1495,8 @@ mod writes {
         gh.write(&write(WriteKind::Approve, Some(pending)))
             .await
             .unwrap();
+        mock1.assert_async().await;
+        mock2.assert_async().await;
     }
 
     /// A write is sent once: a 502 or a timeout is reported, never retried
@@ -1468,16 +1504,18 @@ mod writes {
     #[tokio::test]
     async fn writes_are_never_retried() {
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .respond_with(ResponseTemplate::new(502))
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(502);
+            })
             .await;
         let err = gh
             .write(&write(WriteKind::Comment, None))
             .await
             .unwrap_err();
         assert_eq!(err.code(), ErrorCode::Host, "{err}");
+        mock.assert_async().await;
     }
 
     /// The sandbox's answers (NEX-167, 2026-10-07): one per write.
@@ -1524,13 +1562,13 @@ mod writes {
     async fn the_merge_context_is_mapped() {
         use ngt_core::review::{MergeContext, MergeMethod};
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .and(body_partial_json(
-                json!({ "variables": { "id": "PR_2", "login": "lena" } }),
-            ))
-            .respond_with(ResponseTemplate::new(200).set_body_json(sandbox("context_squash_only")))
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(
+                    json!({ "variables": { "id": "PR_2", "login": "lena" } }).to_string(),
+                );
+                then.status(200).json_body(sandbox("context_squash_only"));
+            })
             .await;
         let ctx = gh.write_context("PR_2", Some("lena")).await.unwrap();
         assert_eq!(ctx.state, Some(ngt_proto::PrState::Open));
@@ -1550,6 +1588,7 @@ mod writes {
         assert!(ctx.candidates.is_empty(), "{:?}", ctx.candidates);
         assert_eq!(ctx.candidates_more, 0);
         assert_eq!(ctx.line, None, "core sets the merge line");
+        mock.assert_async().await;
     }
 
     /// NEX-167: a merge names the head the user saw (`expectedHeadOid`)
@@ -1558,32 +1597,28 @@ mod writes {
     async fn a_merge_is_bound_to_the_head_and_takes_the_repos_way() {
         use ngt_core::merge::{Blocker, Verdict};
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .and(body_string_contains("mergePullRequest("))
-            .and(body_partial_json(
-                json!({ "variables": { "id": "PR_1", "head": "abc123", "method": "SQUASH" } }),
-            ))
-            .respond_with(ResponseTemplate::new(200).set_body_json(sandbox("merge_ok")))
-            .expect(1)
-            .mount(&server)
+        let mock1 = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("mergePullRequest(")
+                    .json_body_includes(
+                    json!({ "variables": { "id": "PR_1", "head": "abc123", "method": "SQUASH" } })
+                        .to_string(),
+                );
+                then.status(200).json_body(sandbox("merge_ok"));
+            })
             .await;
-        Mock::given(method("POST"))
-            .and(body_string_contains("enqueuePullRequest("))
-            .and(body_partial_json(json!({ "variables": { "id": "PR_1", "head": "abc123" } })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(
-                json!({ "data": { "enqueuePullRequest": { "mergeQueueEntry": { "id": "MQE_1" } } } }),
-            ))
-            .expect(1)
-            .mount(&server)
+        let mock2 = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("enqueuePullRequest(").json_body_includes(json!({ "variables": { "id": "PR_1", "head": "abc123" } }).to_string());
+                then.status(200).json_body(json!({ "data": { "enqueuePullRequest": { "mergeQueueEntry": { "id": "MQE_1" } } } }));
+            })
             .await;
-        Mock::given(method("POST"))
-            .and(body_string_contains("enablePullRequestAutoMerge("))
-            .and(body_partial_json(json!({ "variables": { "id": "PR_1", "head": "abc123", "method": "SQUASH" } })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(
-                json!({ "data": { "enablePullRequestAutoMerge": { "pullRequest": { "id": "PR_1" } } } }),
-            ))
-            .expect(1)
-            .mount(&server)
+        let mock3 = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("enablePullRequestAutoMerge(").json_body_includes(json!({ "variables": { "id": "PR_1", "head": "abc123", "method": "SQUASH" } }).to_string());
+                then.status(200).json_body(json!({ "data": { "enablePullRequestAutoMerge": { "pullRequest": { "id": "PR_1" } } } }));
+            })
             .await;
         gh.write(&merge_write(false, Verdict::Ready, vec![]))
             .await
@@ -1595,6 +1630,9 @@ mod writes {
         gh.write(&merge_write(false, Verdict::Blocked, running))
             .await
             .unwrap();
+        mock1.assert_async().await;
+        mock2.assert_async().await;
+        mock3.assert_async().await;
     }
 
     /// NEX-167: GitHub's refusals of a merge, close and reopen, cut from
@@ -1630,10 +1668,11 @@ mod writes {
             (WriteKind::Reopen, "reopen_merged", "Could not open"),
         ] {
             let (server, gh) = setup().await;
-            Mock::given(method("POST"))
-                .respond_with(ResponseTemplate::new(200).set_body_json(sandbox(answer)))
-                .expect(1)
-                .mount(&server)
+            let mock = server
+                .mock_async(|when, then| {
+                    when.method("POST");
+                    then.status(200).json_body(sandbox(answer));
+                })
                 .await;
             let w = match (kind, answer) {
                 (WriteKind::Merge, "auto_not_allowed") => merge_write(
@@ -1658,51 +1697,59 @@ mod writes {
             let logged = err.log_text();
             assert!(logged.ends_with(" refused the write"), "{answer}: {logged}");
             assert!(!logged.contains(words), "{answer}: {logged}");
+            mock.assert_async().await;
         }
         // Close and reopen answer the PR, also when nothing changed.
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .and(body_string_contains("closePullRequest("))
-            .and(body_partial_json(json!({ "variables": { "id": "PR_1" } })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(sandbox("close_ok")))
-            .expect(1)
-            .mount(&server)
+        let mock1 = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("closePullRequest(")
+                    .json_body_includes(json!({ "variables": { "id": "PR_1" } }).to_string());
+                then.status(200).json_body(sandbox("close_ok"));
+            })
             .await;
-        Mock::given(method("POST"))
-            .and(body_string_contains("reopenPullRequest("))
-            .respond_with(ResponseTemplate::new(200).set_body_json(sandbox("reopen_ok")))
-            .expect(1)
-            .mount(&server)
+        let mock2 = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("reopenPullRequest(");
+                then.status(200).json_body(sandbox("reopen_ok"));
+            })
             .await;
         gh.write(&write(WriteKind::Close, None)).await.unwrap();
         gh.write(&write(WriteKind::Reopen, None)).await.unwrap();
         // A blocked PR's merge goes nowhere.
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .respond_with(ResponseTemplate::new(500))
-            .expect(0)
-            .mount(&server)
+        let mock3 = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(500);
+            })
             .await;
         let blocked = merge_write(false, Verdict::Blocked, vec![Blocker::ChangesRequested]);
         assert!(gh.write(&blocked).await.is_err());
+        mock1.assert_async().await;
+        mock2.assert_async().await;
+        mock3.assert_calls_async(0).await;
     }
 
     /// NEX-167: a review request names the picked person's node ID.
     #[tokio::test]
     async fn a_review_request_names_the_picked_person() {
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .and(body_string_contains("requestReviews("))
-            .and(body_partial_json(
-                json!({ "variables": { "id": "PR_1", "users": ["U_1"] } }),
-            ))
-            .respond_with(ResponseTemplate::new(200).set_body_json(sandbox("request_author")))
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("requestReviews(")
+                    .json_body_includes(
+                        json!({ "variables": { "id": "PR_1", "users": ["U_1"] } }).to_string(),
+                    );
+                then.status(200).json_body(sandbox("request_author"));
+            })
             .await;
         gh.write(&write(WriteKind::RequestReview, None))
             .await
             .unwrap();
+        mock.assert_async().await;
     }
 
     /// GitHub's refusals, as it sends them: the message reaches the user.
@@ -1742,10 +1789,11 @@ mod writes {
             ),
         ] {
             let (server, gh) = setup().await;
-            Mock::given(method("POST"))
-                .respond_with(ResponseTemplate::new(status).set_body_json(body.clone()))
-                .expect(1)
-                .mount(&server)
+            let mock = server
+                .mock_async(|when, then| {
+                    when.method("POST");
+                    then.status(status).json_body(body.clone());
+                })
                 .await;
             let kind = if body["data"].get("convertPullRequestToDraft").is_some() {
                 WriteKind::Draft
@@ -1757,6 +1805,7 @@ mod writes {
             if status == 200 && code == ErrorCode::HostRefused {
                 assert!(err.to_string().contains("approve your own"), "{err}");
             }
+            mock.assert_async().await;
         }
     }
 }
@@ -1798,55 +1847,51 @@ mod since_review {
     #[tokio::test]
     async fn new_commits_and_the_changed_files() {
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .and(body_partial_json(
-                json!({ "variables": { "reviewed": oid('1') } }),
-            ))
-            .respond_with(ResponseTemplate::new(200).set_body_json(start(
-                &[
-                    ('0', "base"),
-                    ('1', "reviewed"),
-                    ('2', "fix race"),
-                    ('3', "add test"),
-                ],
-                Some('a'),
-                &[],
-            )))
-            .expect(1)
-            .mount(&server)
+        let mock1 = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(
+                    json!({ "variables": { "reviewed": oid('1') } }).to_string(),
+                );
+                then.status(200).json_body(start(
+                    &[
+                        ('0', "base"),
+                        ('1', "reviewed"),
+                        ('2', "fix race"),
+                        ('3', "add test"),
+                    ],
+                    Some('a'),
+                    &[],
+                ));
+            })
             .await;
         // Root trees a (reviewed) and b (head): src differs, README same.
-        Mock::given(method("POST"))
-            .and(body_partial_json(
-                json!({ "variables": { "a0": oid('a'), "b0": oid('b') } }),
-            ))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": {
-                "a0": { "entries": [
-                    { "name": "README.md", "type": "blob", "oid": oid('e') },
-                    { "name": "src", "type": "tree", "oid": oid('c') } ] },
-                "b0": { "entries": [
-                    { "name": "README.md", "type": "blob", "oid": oid('e') },
-                    { "name": "src", "type": "tree", "oid": oid('d') } ] }
-            } } })),
-            )
-            .expect(1)
-            .mount(&server)
+        let mock2 = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(
+                    json!({ "variables": { "a0": oid('a'), "b0": oid('b') } }).to_string(),
+                );
+                then.status(200).json_body(json!({ "data": { "node": {
+                    "a0": { "entries": [
+                        { "name": "README.md", "type": "blob", "oid": oid('e') },
+                        { "name": "src", "type": "tree", "oid": oid('c') } ] },
+                    "b0": { "entries": [
+                        { "name": "README.md", "type": "blob", "oid": oid('e') },
+                        { "name": "src", "type": "tree", "oid": oid('d') } ] }
+                } } }));
+            })
             .await;
-        Mock::given(method("POST"))
-            .and(body_partial_json(
-                json!({ "variables": { "a0": oid('c'), "b0": oid('d') } }),
-            ))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": {
-                "a0": { "entries": [ { "name": "lib.rs", "type": "blob", "oid": oid('f') } ] },
-                "b0": { "entries": [
-                    { "name": "lib.rs", "type": "blob", "oid": oid('7') },
-                    { "name": "lock.rs", "type": "blob", "oid": oid('8') } ] }
-            } } })),
-            )
-            .expect(1)
-            .mount(&server)
+        let mock3 = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(
+                    json!({ "variables": { "a0": oid('c'), "b0": oid('d') } }).to_string(),
+                );
+                then.status(200).json_body(json!({ "data": { "node": {
+                    "a0": { "entries": [ { "name": "lib.rs", "type": "blob", "oid": oid('f') } ] },
+                    "b0": { "entries": [
+                        { "name": "lib.rs", "type": "blob", "oid": oid('7') },
+                        { "name": "lock.rs", "type": "blob", "oid": oid('8') } ] }
+                } } }));
+            })
             .await;
         let s = gh.since_review("PR_1", &reviewed()).await.unwrap();
         let commits: Vec<&str> = s
@@ -1872,6 +1917,9 @@ mod since_review {
         );
         assert!(s.files_complete && s.reviewed_found);
         assert_eq!(s.force_pushes, 0);
+        mock1.assert_async().await;
+        mock2.assert_async().await;
+        mock3.assert_async().await;
     }
 
     /// After a force push the reviewed commit is not in the PR: no commit
@@ -1880,20 +1928,22 @@ mod since_review {
     #[tokio::test]
     async fn a_force_push_and_a_lost_reviewed_commit() {
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(start(
-                &[('0', "base"), ('9', "rewritten")],
-                None,
-                &["2026-09-25T17:00:00Z", "2026-09-25T18:23:37Z"],
-            )))
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(start(
+                    &[('0', "base"), ('9', "rewritten")],
+                    None,
+                    &["2026-09-25T17:00:00Z", "2026-09-25T18:23:37Z"],
+                ));
+            })
             .await;
         let s = gh.since_review("PR_1", &reviewed()).await.unwrap();
         assert_eq!(s.new_commits, None);
         assert_eq!(s.force_pushes, 1, "only the push after the review");
         assert!(!s.reviewed_found);
         assert!(s.files.is_empty() && !s.files_complete);
+        mock.assert_async().await;
     }
 }
 
@@ -1903,17 +1953,19 @@ mod since_review {
 async fn the_viewers_review_is_null_missing_or_complete() {
     let (server, gh) = setup().await;
     let reviewed = json!({ "submittedAt": "2026-09-25T17:36:04Z", "commit": { "oid": "e1e28e4fbeb92c8201c578cc3cb00877c4d0fad7" } });
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(
-            3,
-            vec![
-                pr_node(1, json!({})),
-                pr_node(2, json!({ "viewerLatestReview": null })),
-                pr_node(3, json!({ "viewerLatestReview": reviewed })),
-            ],
-            None,
-        )))
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200).json_body(page(
+                3,
+                vec![
+                    pr_node(1, json!({})),
+                    pr_node(2, json!({ "viewerLatestReview": null })),
+                    pr_node(3, json!({ "viewerLatestReview": reviewed })),
+                ],
+                None,
+            ));
+        })
         .await;
     let prs = gh.search_prs("q").await.unwrap().prs;
     let mine: Vec<_> = prs
@@ -1927,13 +1979,15 @@ async fn the_viewers_review_is_null_missing_or_complete() {
     assert_eq!(r.submitted_at_ms, 1_790_357_764_000);
 
     let (server, gh) = setup().await;
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200).json_body(page(
             1,
             vec![pr_node(1, json!({ "viewerLatestReview": { "submittedAt": "2026-09-25T17:36:04Z", "commit": null } }))],
             None,
-        )))
-        .mount(&server)
+        ));
+        })
         .await;
     assert!(
         gh.search_prs("q").await.is_err(),
@@ -1950,25 +2004,27 @@ async fn a_stack_place_is_read_null_missing_or_unknown() {
     use ngt_core::stack::Place;
     let (server, gh) = setup().await;
     let stack = json!({ "number": 14457, "size": 7, "baseRefName": "trunk" });
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(
-            5,
-            vec![
-                pr_node(
-                    1,
-                    json!({ "stack": stack, "stackEntry": { "position": 4 } }),
-                ),
-                pr_node(2, json!({ "stack": null, "stackEntry": null })),
-                pr_node(3, json!({})),
-                pr_node(4, json!({ "stack": stack, "stackEntry": null })),
-                pr_node(
-                    5,
-                    json!({ "stack": stack, "stackEntry": { "position": 8 } }),
-                ),
-            ],
-            None,
-        )))
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200).json_body(page(
+                5,
+                vec![
+                    pr_node(
+                        1,
+                        json!({ "stack": stack, "stackEntry": { "position": 4 } }),
+                    ),
+                    pr_node(2, json!({ "stack": null, "stackEntry": null })),
+                    pr_node(3, json!({})),
+                    pr_node(4, json!({ "stack": stack, "stackEntry": null })),
+                    pr_node(
+                        5,
+                        json!({ "stack": stack, "stackEntry": { "position": 8 } }),
+                    ),
+                ],
+                None,
+            ));
+        })
         .await;
     let prs = gh.search_prs("q").await.unwrap().prs;
     let got: Vec<_> = prs
@@ -1989,21 +2045,21 @@ async fn a_stack_place_is_read_null_missing_or_unknown() {
 /// not asked, so the stored value stays.
 #[tokio::test]
 async fn read_by_viewer_is_read_null_or_missing() {
-    use wiremock::matchers::body_string_contains;
     let (server, gh) = setup().await;
-    Mock::given(method("POST"))
-        .and(body_string_contains("isReadByViewer"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(
-            4,
-            vec![
-                pr_node(1, json!({ "isReadByViewer": false })),
-                pr_node(2, json!({ "isReadByViewer": true })),
-                pr_node(3, json!({ "isReadByViewer": null })),
-                pr_node(4, json!({})),
-            ],
-            None,
-        )))
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("POST").body_includes("isReadByViewer");
+            then.status(200).json_body(page(
+                4,
+                vec![
+                    pr_node(1, json!({ "isReadByViewer": false })),
+                    pr_node(2, json!({ "isReadByViewer": true })),
+                    pr_node(3, json!({ "isReadByViewer": null })),
+                    pr_node(4, json!({})),
+                ],
+                None,
+            ));
+        })
         .await;
     let prs = gh.search_prs("q").await.unwrap().prs;
     let got: Vec<_> = prs
@@ -2029,15 +2085,19 @@ async fn size_and_mergeable_come_from_the_list_fields() {
         .map(|n| n["id"].as_str().unwrap().to_owned())
         .collect();
     let (server, gh) = setup().await;
-    Mock::given(method("POST"))
-        .and(body_partial_json(json!({ "variables": { "ids": ids } })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(&fixture))
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("POST")
+                .json_body_includes(json!({ "variables": { "ids": ids } }).to_string());
+            then.status(200).json_body(fixture.clone());
+        })
         .await;
-    Mock::given(method("POST"))
-        .and(body_partial_json(json!({ "variables": { "q": "q" } })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(3, nodes, None)))
-        .mount(&server)
+    server
+        .mock_async(|when, then| {
+            when.method("POST")
+                .json_body_includes(json!({ "variables": { "q": "q" } }).to_string());
+            then.status(200).json_body(page(3, nodes, None));
+        })
         .await;
     let size = |additions, deletions, changed_files| Size {
         additions,
@@ -2097,21 +2157,23 @@ async fn size_and_mergeable_come_from_the_list_fields() {
 async fn size_and_mergeable_not_asked_or_new_stay_unknown() {
     use ngt_proto::Mergeable;
     let (server, gh) = setup().await;
-    Mock::given(method("POST"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(page(
-            3,
-            vec![
-                pr_node(1, json!({})),
-                pr_node(
-                    2,
-                    json!({ "mergeable": "private-host-marker", "additions": 1,
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200).json_body(page(
+                3,
+                vec![
+                    pr_node(1, json!({})),
+                    pr_node(
+                        2,
+                        json!({ "mergeable": "private-host-marker", "additions": 1,
                             "deletions": null, "changedFiles": 1 }),
-                ),
-                pr_node(3, json!({ "mergeable": "CONFLICTING" })),
-            ],
-            None,
-        )))
-        .mount(&server)
+                    ),
+                    pr_node(3, json!({ "mergeable": "CONFLICTING" })),
+                ],
+                None,
+            ));
+        })
         .await;
     let prs = gh.search_prs("q").await.unwrap().prs;
     let got: Vec<_> = prs
@@ -2134,7 +2196,6 @@ async fn size_and_mergeable_not_asked_or_new_stay_unknown() {
 mod files {
     use super::*;
     use ngt_core::diff::FileStatus;
-    use wiremock::matchers::query_param;
 
     const PULL: &str = "/repos/torbenlabs97/ngt-sandbox/pulls/2";
     /// The head and base of cli/cli#14727 (NEX-217, 2026-10-23).
@@ -2150,13 +2211,14 @@ mod files {
     }
 
     /// The head query: the PR's head and base, before and after the pages.
-    fn head_query() -> wiremock::MockBuilder {
-        Mock::given(method("POST"))
-            .and(path("/graphql"))
-            .and(body_string_contains("baseRefOid"))
-            .and(body_partial_json(
-                json!({ "variables": { "owner": "torbenlabs97", "name": "ngt-sandbox", "number": 2 } }),
-            ))
+    fn head_query(when: When) -> When {
+        when.method("POST")
+            .path("/graphql")
+            .body_includes("baseRefOid")
+            .json_body_includes(
+                json!({ "variables": { "owner": "torbenlabs97", "name": "ngt-sandbox", "number": 2 } })
+                    .to_string(),
+            )
     }
 
     /// The sandbox PR's answer (2026-09-25) split over two pages: every
@@ -2165,38 +2227,41 @@ mod files {
         let all: Value =
             serde_json::from_str(include_str!("fixtures/pr_files_sandbox_2.json")).unwrap();
         let all = all.as_array().unwrap();
-        Mock::given(method("GET"))
-            .and(path(format!("{PULL}/files")))
-            .and(query_param("page", "1"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("link", format!("<{PULL}/files?page=2>; rel=\"next\""))
-                    .set_body_json(Value::Array(all[..3].to_vec())),
-            )
-            .mount(server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path(format!("{PULL}/files"))
+                    .query_param("page", "1");
+                then.status(200)
+                    .header("link", format!("<{PULL}/files?page=2>; rel=\"next\""))
+                    .json_body(Value::Array(all[..3].to_vec()));
+            })
             .await;
-        Mock::given(method("GET"))
-            .and(path(format!("{PULL}/files")))
-            .and(query_param("page", "2"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(Value::Array(all[3..].to_vec())))
-            .mount(server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path(format!("{PULL}/files"))
+                    .query_param("page", "2");
+                then.status(200).json_body(Value::Array(all[3..].to_vec()));
+            })
             .await;
     }
 
     #[tokio::test]
     async fn every_page_and_every_file_shape() {
         let (server, gh) = setup().await;
-        head_query()
-            .respond_with(ResponseTemplate::new(200).set_body_json(pull(HEAD)))
-            .expect(2)
-            .mount(&server)
+        let head = server
+            .mock_async(|when, then| {
+                when.and(head_query);
+                then.status(200).json_body(pull(HEAD));
+            })
             .await;
         // NEX-217: no REST read of the PR itself.
-        Mock::given(method("GET"))
-            .and(path(PULL))
-            .respond_with(ResponseTemplate::new(500))
-            .expect(0)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("GET").path(PULL);
+                then.status(500);
+            })
             .await;
         mount_files(&server).await;
         let d = gh.pr_diff("torbenlabs97/ngt-sandbox", 2, 7).await.unwrap();
@@ -2245,6 +2310,8 @@ mod files {
                 ngt_core::diff::parse_patch(p).unwrap();
             }
         }
+        mock.assert_calls_async(0).await;
+        head.assert_calls_async(2).await;
     }
 
     /// A push or a retarget while the pages are read: the snapshot would
@@ -2260,16 +2327,17 @@ mod files {
             serde_json::from_str(&retargeted).unwrap(),
         ] {
             let (server, gh) = setup().await;
-            head_query()
-                .respond_with(ResponseTemplate::new(200).set_body_json(pull(HEAD)))
-                .up_to_n_times(1)
-                .expect(1)
-                .mount(&server)
+            let first = server
+                .mock_async(|when, then| {
+                    when.and(head_query);
+                    then.status(200).json_body(pull(HEAD)).up_to_n_times(1);
+                })
                 .await;
-            head_query()
-                .respond_with(ResponseTemplate::new(200).set_body_json(after))
-                .expect(1)
-                .mount(&server)
+            let second = server
+                .mock_async(|when, then| {
+                    when.and(head_query);
+                    then.status(200).json_body(after);
+                })
                 .await;
             mount_files(&server).await;
             let err = gh
@@ -2277,6 +2345,8 @@ mod files {
                 .await
                 .unwrap_err();
             assert!(err.to_string().contains("changed while"), "{err}");
+            first.assert_async().await;
+            second.assert_async().await;
         }
     }
 
@@ -2285,21 +2355,23 @@ mod files {
     #[tokio::test]
     async fn a_missing_pr_is_not_found() {
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "repository": { "pullRequest": null } },
-                "errors": [{
-                    "type": "NOT_FOUND",
-                    "path": ["repository", "pullRequest"],
-                    "locations": [{ "line": 3, "column": 5 }],
-                    "message": "Could not resolve to a PullRequest with the number of 999999."
-                }]
-            })))
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(json!({
+                    "data": { "repository": { "pullRequest": null } },
+                    "errors": [{
+                        "type": "NOT_FOUND",
+                        "path": ["repository", "pullRequest"],
+                        "locations": [{ "line": 3, "column": 5 }],
+                        "message": "Could not resolve to a PullRequest with the number of 999999."
+                    }]
+                }));
+            })
             .await;
         let err = gh.pr_diff("o/r", 9, 7).await.unwrap_err();
         assert_eq!(err.code(), ErrorCode::NotFound, "{err}");
+        mock.assert_async().await;
     }
 }
 
@@ -2323,14 +2395,24 @@ mod blobs {
             .as_str()
             .unwrap()
             .to_owned();
-        Mock::given(method("POST"))
-            .and(body_partial_json(json!({
-                "variables": { "owner": "cli", "name": "cli", "o0": oid(0), "o4": oid(4) }
-            })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
-            .expect(1)
-            .mount(&server)
-            .await;
+        let query = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let sent = std::sync::Arc::clone(&query);
+        let mock =
+            server
+                .mock_async(|when, then| {
+                    when.method("POST").json_body_includes(json!({
+                        "variables": { "owner": "cli", "name": "cli", "o0": oid(0), "o4": oid(4) }
+                    }).to_string());
+                    then.respond_with(move |req| {
+                        let body: Value = serde_json::from_slice(req.body_ref()).unwrap();
+                        *sent.lock().unwrap() = body["query"].as_str().unwrap().to_owned();
+                        HttpMockResponse::builder()
+                            .status(200)
+                            .body(answer.to_string())
+                            .build()
+                    });
+                })
+                .await;
         let oids: Vec<String> = (0..5).map(oid).collect();
         let got = gh.blobs("cli/cli", &oids).await.unwrap();
         assert_eq!(
@@ -2343,24 +2425,21 @@ mod blobs {
                 (oid(4), Some(Blob::TooLarge)),
             ]
         );
-        let body = &server.received_requests().await.unwrap()[0].body;
-        let query = serde_json::from_slice::<Value>(body).unwrap()["query"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let query = query.lock().unwrap().clone();
         assert!(!query.contains(&oid(0)), "an oid in the query text");
+        mock.assert_async().await;
     }
 
     /// Ten blobs per query; nothing that is not an object ID is sent.
     #[tokio::test]
     async fn blobs_are_read_in_batches_and_only_by_object_id() {
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(json!({ "data": { "repository": {} } })),
-            )
-            .expect(2)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200)
+                    .json_body(json!({ "data": { "repository": {} } }));
+            })
             .await;
         let oids: Vec<String> = (0..12).map(oid).collect();
         let got = gh.blobs("cli/cli", &oids).await.unwrap();
@@ -2370,6 +2449,7 @@ mod blobs {
             assert!(gh.blobs("cli/cli", &[bad.to_owned()]).await.is_err());
         }
         assert!(gh.blobs("cli/../x", &oids).await.is_err());
+        mock.assert_calls_async(2).await;
     }
 
     /// A refused read, a repo that is gone, and a rate limit are errors;
@@ -2377,28 +2457,30 @@ mod blobs {
     #[tokio::test]
     async fn a_refused_missing_or_limited_read_is_an_error() {
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "repository": null },
-                "errors": [{ "type": "NOT_FOUND", "path": ["repository"],
-                             "message": "Could not resolve to a Repository with the name 'o/r'." }]
-            })))
-            .up_to_n_times(1)
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(json!({
+                    "data": { "repository": null },
+                    "errors": [{ "type": "NOT_FOUND", "path": ["repository"],
+                                 "message": "Could not resolve to a Repository with the name 'o/r'." }]
+                })).up_to_n_times(1);
+            })
             .await;
-        Mock::given(method("POST"))
-            .respond_with(
-                ResponseTemplate::new(403)
-                    .set_body_json(json!({ "message": "Resource not accessible by integration" })),
-            )
-            .up_to_n_times(1)
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(403)
+                    .json_body(json!({ "message": "Resource not accessible by integration" }))
+                    .up_to_n_times(1);
+            })
             .await;
-        Mock::given(method("POST"))
-            .respond_with(
-                ResponseTemplate::new(429).set_body_json(json!({ "message": "slow down" })),
-            )
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(429)
+                    .json_body(json!({ "message": "slow down" }));
+            })
             .await;
         let mut got = Vec::new();
         for _ in 0..3 {
@@ -2414,7 +2496,6 @@ mod blobs {
 mod activity {
     use super::*;
     use ngt_core::events::ActivityPage;
-    use wiremock::matchers::header;
 
     const PATH: &str = "/repositories/212613049/activity";
 
@@ -2426,19 +2507,12 @@ mod activity {
         let body: Value =
             serde_json::from_str(include_str!("fixtures/activity_cli_3.json")).unwrap();
         let first = body[0].clone();
-        Mock::given(method("GET"))
-            .and(path(PATH))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("etag", "W/\"abc\"")
-                    .insert_header(
-                        "link",
-                        "<https://api.github.com/repositories/212613049/activity?per_page=100&after=Y3Vyc29yOnYy%3D%3D>; rel=\"next\"",
-                    )
-                    .set_body_json(body),
-            )
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("GET").path(PATH);
+                then.status(200).header("etag", "W/\"abc\"").header("link",
+                        "<https://api.github.com/repositories/212613049/activity?per_page=100&after=Y3Vyc29yOnYy%3D%3D>; rel=\"next\"").json_body(body);
+            })
             .await;
         let ActivityPage::Page { events, next, etag } =
             gh.repo_activity(212_613_049, None, None).await.unwrap()
@@ -2451,6 +2525,7 @@ mod activity {
         assert_eq!(events[0].occurred_at, first["timestamp"].as_str().unwrap());
         assert_eq!(next.as_deref(), Some("Y3Vyc29yOnYy=="));
         assert_eq!(etag.as_deref(), Some("W/\"abc\""));
+        mock.assert_async().await;
     }
 
     /// NEX-162: an older page is read with a cursor as GitHub gave it in
@@ -2463,22 +2538,15 @@ mod activity {
         let (server, gh) = setup().await;
         let body: Value =
             serde_json::from_str(include_str!("fixtures/activity_cli_3_older.json")).unwrap();
-        Mock::given(method("GET"))
-            .and(path(PATH))
-            .and(wiremock::matchers::query_param("after", CURSOR))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header(
-                        "link",
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("GET").path(PATH).query_param("after", CURSOR);
+                then.status(200).header("link",
                         format!(
                             "<https://api.github.com/repositories/212613049/activity?per_page=3&after={NEXT}>; rel=\"next\", \
                              <https://api.github.com/repositories/212613049/activity?per_page=3&before=Y3Vyc29yOnYyOpK7MjAyNi0xMC0wMlQxNjowNToxMC4wMDAwMDBazwAAAAqKQpuK>; rel=\"prev\""
-                        ),
-                    )
-                    .set_body_json(body),
-            )
-            .expect(1)
-            .mount(&server)
+                        )).json_body(body);
+            })
             .await;
         let ActivityPage::Page { events, next, .. } = gh
             .repo_activity(212_613_049, Some(CURSOR.into()), None)
@@ -2499,45 +2567,48 @@ mod activity {
             Some(NEXT),
             "the next page, not the previous"
         );
+        mock.assert_async().await;
     }
 
     /// The stored ETag goes out; a 304 is "not modified", not an error.
     #[tokio::test]
     async fn an_unchanged_feed_is_a_304() {
         let (server, gh) = setup().await;
-        Mock::given(method("GET"))
-            .and(path(PATH))
-            .and(header("if-none-match", "W/\"abc\""))
-            .respond_with(ResponseTemplate::new(304))
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path(PATH)
+                    .header("if-none-match", "W/\"abc\"");
+                then.status(304);
+            })
             .await;
         let got = gh
             .repo_activity(212_613_049, None, Some("W/\"abc\"".into()))
             .await
             .unwrap();
         assert_eq!(got, ActivityPage::NotModified);
+        mock.assert_async().await;
     }
 
     /// A cursor goes out escaped; a page with a bad time fails whole.
     #[tokio::test]
     async fn cursors_are_escaped_and_bad_times_fail() {
         let (server, gh) = setup().await;
-        Mock::given(method("GET"))
-            .and(path(PATH))
-            .and(wiremock::matchers::query_param("after", "a+b/c="))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
-                "id": 1, "before": null, "after": null, "ref": "refs/heads/main",
-                "timestamp": "yesterday", "activity_type": "push", "actor": null
-            }])))
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("GET").path(PATH).query_param("after", "a+b/c=");
+                then.status(200).json_body(json!([{
+                    "id": 1, "before": null, "after": null, "ref": "refs/heads/main",
+                    "timestamp": "yesterday", "activity_type": "push", "actor": null
+                }]));
+            })
             .await;
         let err = gh
             .repo_activity(212_613_049, Some("a+b/c=".into()), None)
             .await
             .unwrap_err();
         assert!(err.to_string().contains("invalid time"), "{err}");
+        mock.assert_async().await;
     }
 }
 
@@ -2546,7 +2617,6 @@ mod activity {
 mod landed {
     use super::*;
     use ngt_core::landed::{MainCommit, PrLink, RunsPage, Tag, TagSource};
-    use wiremock::matchers::{body_string_contains, query_param};
 
     const TIP: &str = "9b031151a825bda919203c5202876a725d637368";
     const PARENT: &str = "babd691446b9c935574771ef31e85e88f1362e4a";
@@ -2555,22 +2625,23 @@ mod landed {
     #[tokio::test]
     async fn a_history_page_is_mapped_with_its_cursor() {
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": {
-                "__typename": "Repository",
-                "defaultBranchRef": { "name": "trunk", "target": { "oid": TIP, "history": {
-                    "pageInfo": { "hasNextPage": true, "endCursor": format!("{TIP} 1") },
-                    "nodes": [
-                        { "oid": TIP, "messageHeadline": "Merge pull request #14516 from cli/bagtoad/allow-ghu-tokens-for-attach",
-                          "messageBody": "Allow ghu tokens for attach",
-                          "parents": { "nodes": [ { "oid": PARENT, "messageBody": "" } ] }, "author": { "user": { "login": "BagToad" } } },
-                        { "oid": PARENT, "messageHeadline": "Merge pull request #14517 from cli/bagtoad/readme-seo",
-                          "messageBody": "",
-                          "parents": { "nodes": [ { "oid": GRAND, "messageBody": "" } ] }, "author": { "user": null } }
-                    ] } } }
-            } } })))
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(json!({ "data": { "node": {
+                    "__typename": "Repository",
+                    "defaultBranchRef": { "name": "trunk", "target": { "oid": TIP, "history": {
+                        "pageInfo": { "hasNextPage": true, "endCursor": format!("{TIP} 1") },
+                        "nodes": [
+                            { "oid": TIP, "messageHeadline": "Merge pull request #14516 from cli/bagtoad/allow-ghu-tokens-for-attach",
+                              "messageBody": "Allow ghu tokens for attach",
+                              "parents": { "nodes": [ { "oid": PARENT, "messageBody": "" } ] }, "author": { "user": { "login": "BagToad" } } },
+                            { "oid": PARENT, "messageHeadline": "Merge pull request #14517 from cli/bagtoad/readme-seo",
+                              "messageBody": "",
+                              "parents": { "nodes": [ { "oid": GRAND, "messageBody": "" } ] }, "author": { "user": null } }
+                        ] } } }
+                } } }));
+            })
             .await;
         let h = gh.main_history("R_1", None).await.unwrap();
         assert_eq!((h.branch.as_str(), h.tip.as_str()), ("trunk", TIP));
@@ -2586,6 +2657,7 @@ mod landed {
                 committed_at_ms: None,
             }
         );
+        mock.assert_async().await;
     }
 
     /// NEX-69: the revert of cli/cli#14437 by #14462 (2026-09-15, real
@@ -2596,9 +2668,11 @@ mod landed {
         let (server, gh) = setup().await;
         let answer: Value =
             serde_json::from_str(include_str!("fixtures/history_cli_revert.json")).unwrap();
-        Mock::given(method("POST"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(answer);
+            })
             .await;
         let h = gh.main_history("R_1", None).await.unwrap();
         let reverts: Vec<(&str, Option<&str>)> = h
@@ -2631,13 +2705,13 @@ mod landed {
         let from = "1863cb7c0f1d27e9479a95edb30ba97fcc6c01b1";
         let answer: Value =
             serde_json::from_str(include_str!("fixtures/history_from_cli.json")).unwrap();
-        Mock::given(method("POST"))
-            .and(body_partial_json(
-                json!({ "variables": { "oid": from, "after": null } }),
-            ))
-            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
-            .expect(1)
-            .mount(&server)
+        let mock1 = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(
+                    json!({ "variables": { "oid": from, "after": null } }).to_string(),
+                );
+                then.status(200).json_body(answer);
+            })
             .await;
         let page = gh.history_from("R_1", from, None).await.unwrap().unwrap();
         let commits: Vec<(&str, Option<&str>, Option<i64>)> = page
@@ -2663,20 +2737,19 @@ mod landed {
         assert_eq!(page.next.as_deref(), Some(format!("{from} 2").as_str()));
 
         let missing = "0".repeat(40);
-        Mock::given(method("POST"))
-            .and(body_partial_json(
-                json!({ "variables": { "oid": missing } }),
-            ))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": {
-                "__typename": "Repository", "object": null } } })),
-            )
-            .expect(1)
-            .mount(&server)
+        let mock2 = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .json_body_includes(json!({ "variables": { "oid": missing } }).to_string());
+                then.status(200).json_body(json!({ "data": { "node": {
+                "__typename": "Repository", "object": null } } }));
+            })
             .await;
         assert_eq!(gh.history_from("R_1", &missing, None).await.unwrap(), None);
         // Not an object ID: never sent.
         assert!(gh.history_from("R_1", "trunk", None).await.is_err());
+        mock1.assert_async().await;
+        mock2.assert_async().await;
     }
 
     /// Founder report 2026-11-06: a release off the first-parent chain is
@@ -2693,13 +2766,11 @@ mod landed {
                 "history": { "nodes": oids.iter().map(|o| json!({ "oid": o })).collect::<Vec<_>>() }
             } } } })
         };
-        Mock::given(method("POST"))
-            .and(body_partial_json(
-                json!({ "query": ngt_github::landed::ANCESTORS, "variables": { "id": "R_1", "oid": t } }),
-            ))
-            .respond_with(ResponseTemplate::new(200).set_body_json(history(&[&t, &a, &b])))
-            .expect(1)
-            .mount(&server)
+        let mock1 = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(json!({ "query": ngt_github::landed::ANCESTORS, "variables": { "id": "R_1", "oid": t } }).to_string());
+                then.status(200).json_body(history(&[&t, &a, &b]));
+            })
             .await;
         assert_eq!(
             gh.ancestors("R_1", &t).await.unwrap(),
@@ -2707,36 +2778,39 @@ mod landed {
         );
         assert!(!ngt_github::landed::ANCESTORS.contains("message"));
 
-        Mock::given(method("POST"))
-            .and(body_partial_json(json!({ "variables": { "oid": a } })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(history(&[&b, &a])))
-            .expect(1)
-            .mount(&server)
+        let mock2 = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .json_body_includes(json!({ "variables": { "oid": a } }).to_string());
+                then.status(200).json_body(history(&[&b, &a]));
+            })
             .await;
         assert!(gh.ancestors("R_1", &a).await.is_err(), "begins elsewhere");
-        Mock::given(method("POST"))
-            .and(body_partial_json(json!({ "variables": { "oid": b } })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(history(&[&b, "main"])))
-            .expect(1)
-            .mount(&server)
+        let mock3 = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .json_body_includes(json!({ "variables": { "oid": b } }).to_string());
+                then.status(200).json_body(history(&[&b, "main"]));
+            })
             .await;
         assert!(gh.ancestors("R_1", &b).await.is_err(), "not an ID");
 
         let missing = "0".repeat(40);
-        Mock::given(method("POST"))
-            .and(body_partial_json(
-                json!({ "variables": { "oid": missing } }),
-            ))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": {
-                "__typename": "Repository", "object": null } } })),
-            )
-            .expect(1)
-            .mount(&server)
+        let mock4 = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .json_body_includes(json!({ "variables": { "oid": missing } }).to_string());
+                then.status(200).json_body(json!({ "data": { "node": {
+                "__typename": "Repository", "object": null } } }));
+            })
             .await;
         assert_eq!(gh.ancestors("R_1", &missing).await.unwrap(), None);
         // Not an object ID: never sent.
         assert!(gh.ancestors("R_1", "v1.0").await.is_err());
+        mock1.assert_async().await;
+        mock2.assert_async().await;
+        mock3.assert_async().await;
+        mock4.assert_async().await;
     }
 
     /// NEX-175: PRs merged in a time window come from one search (cli/cli,
@@ -2750,13 +2824,13 @@ mod landed {
             serde_json::from_str(include_str!("fixtures/merged_search_cli.json")).unwrap();
         let q = "repo:cli/cli is:pr is:merged base:trunk \
                  merged:2026-09-29T12:00:00Z..2026-09-30T18:00:00Z";
-        Mock::given(method("POST"))
-            .and(body_partial_json(
-                json!({ "variables": { "q": q, "after": null } }),
-            ))
-            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(
+                    json!({ "variables": { "q": q, "after": null } }).to_string(),
+                );
+                then.status(200).json_body(answer);
+            })
             .await;
         // 2026-09-29T12:00:00Z to 2026-09-30T18:00:00Z, and a fraction.
         let got = gh
@@ -2786,6 +2860,7 @@ mod landed {
                 .unwrap();
             assert!(got.prs.is_empty() && !got.complete, "{repo} {branch}");
         }
+        mock.assert_async().await;
     }
 
     /// Pages go on until a PR was updated before the time asked for; that
@@ -2798,29 +2873,29 @@ mod landed {
                 "pageInfo": { "hasNextPage": next, "endCursor": if next { json!("C1") } else { Value::Null } },
                 "nodes": nodes } } } })
         };
-        Mock::given(method("POST"))
-            .and(body_partial_json(json!({ "variables": { "after": null, "branch": "trunk" } })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(page(
+        let mock1 = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(json!({ "variables": { "after": null, "branch": "trunk" } }).to_string());
+                then.status(200).json_body(page(
                 json!([
                     { "number": 14337, "updatedAt": "2026-09-25T08:18:47Z", "mergeCommit": { "oid": "45437bc7eeeb3359bbfddd1742f79de7652fd3e2" }, "title": "Add a flag", "author": { "login": "lena" } },
                     { "number": 14400, "updatedAt": "2026-09-25T08:00:00Z", "mergeCommit": null, "title": "t", "author": null }
                 ]),
                 true,
-            )))
-            .expect(1)
-            .mount(&server)
+            ));
+            })
             .await;
-        Mock::given(method("POST"))
-            .and(body_partial_json(json!({ "variables": { "after": "C1" } })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(page(
+        let mock2 = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(json!({ "variables": { "after": "C1" } }).to_string());
+                then.status(200).json_body(page(
                 json!([
                     { "number": 14516, "updatedAt": "2026-09-25T07:51:37Z", "mergeCommit": { "oid": TIP }, "title": "Fix the pager", "author": null },
                     { "number": 14000, "updatedAt": "2026-09-24T07:00:00Z", "mergeCommit": { "oid": GRAND }, "title": "t", "author": null }
                 ]),
                 true,
-            )))
-            .expect(1)
-            .mount(&server)
+            ));
+            })
             .await;
         // 2026-09-25T07:00:00Z
         let got = gh
@@ -2834,6 +2909,8 @@ mod landed {
         assert_eq!(got.prs[0].facts.title, "Add a flag");
         assert_eq!(got.prs[0].facts.author_login.as_deref(), Some("lena"));
         assert_eq!(got.prs[1].facts.author_login, None, "a deleted account");
+        mock1.assert_async().await;
+        mock2.assert_async().await;
     }
 
     /// NEX-162: a real merged-PR page (cli/cli, 2026-10-06) gives each
@@ -2843,10 +2920,11 @@ mod landed {
         let (server, gh) = setup().await;
         let answer: Value =
             serde_json::from_str(include_str!("fixtures/merged_cli_trunk.json")).unwrap();
-        Mock::given(method("POST"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(answer);
+            })
             .await;
         // 2026-09-29T17:30:00Z: the fifth PR is older, so one page.
         let got = gh
@@ -2863,6 +2941,7 @@ mod landed {
             got.prs[0].facts.author_login.as_deref(),
             Some("reginaldalfret")
         );
+        mock.assert_async().await;
     }
 
     /// NEX-162: a run's start and last change come with the runs list
@@ -2872,11 +2951,12 @@ mod landed {
         let (server, gh) = setup().await;
         let body: Value =
             serde_json::from_str(include_str!("fixtures/runs_cli_trunk.json")).unwrap();
-        Mock::given(method("GET"))
-            .and(path("/repositories/212613049/actions/runs"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(body))
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path("/repositories/212613049/actions/runs");
+                then.status(200).json_body(body);
+            })
             .await;
         let page = gh
             .workflow_runs(212_613_049, "push", "trunk", "2026-09-04", 1, None)
@@ -2893,6 +2973,7 @@ mod landed {
             r.updated_at_ms.zip(r.started_at_ms).map(|(e, s)| e - s),
             Some(476_000)
         );
+        mock.assert_async().await;
     }
 
     /// A merged PR into the branch links; none, or only PRs into other
@@ -2901,24 +2982,23 @@ mod landed {
     #[tokio::test]
     async fn commit_prs_link_merged_prs_into_the_branch() {
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": {
-                "c0": { "associatedPullRequests": { "nodes": [
-                    { "number": 7, "merged": false, "baseRefName": "trunk",
-                      "title": "Draft idea", "author": { "login": "bob" } },
-                    { "number": 14516, "merged": true, "baseRefName": "trunk",
-                      "title": "Fix the pager",
-                      "author": { "__typename": "Bot", "login": "renovate" } } ] } },
-                "c1": { "associatedPullRequests": { "nodes": [] } },
-                "c2": null,
-                "c3": { "associatedPullRequests": { "nodes": [
-                    { "number": 9, "merged": true, "baseRefName": "release",
-                      "title": "Backport", "author": null } ] } }
-            } } })),
-            )
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(json!({ "data": { "node": {
+                    "c0": { "associatedPullRequests": { "nodes": [
+                        { "number": 7, "merged": false, "baseRefName": "trunk",
+                          "title": "Draft idea", "author": { "login": "bob" } },
+                        { "number": 14516, "merged": true, "baseRefName": "trunk",
+                          "title": "Fix the pager",
+                          "author": { "__typename": "Bot", "login": "renovate" } } ] } },
+                    "c1": { "associatedPullRequests": { "nodes": [] } },
+                    "c2": null,
+                    "c3": { "associatedPullRequests": { "nodes": [
+                        { "number": 9, "merged": true, "baseRefName": "release",
+                          "title": "Backport", "author": null } ] } }
+                } } }));
+            })
             .await;
         let oids: Vec<String> = ['a', 'b', 'c', 'd']
             .iter()
@@ -2952,6 +3032,7 @@ mod landed {
             .await
             .unwrap_err();
         assert_eq!(err.code(), ErrorCode::Internal);
+        mock.assert_async().await;
     }
 
     /// Real answers (cli/cli, 2026-11-05): a merged PR has its
@@ -2967,13 +3048,13 @@ mod landed {
         let missing: Value =
             serde_json::from_str(include_str!("fixtures/landed_pr_sizes_missing_cli.json"))
                 .unwrap();
-        Mock::given(method("POST"))
-            .and(body_partial_json(
-                json!({ "variables": { "n0": 14918, "n1": 9847 } }),
-            ))
-            .respond_with(ResponseTemplate::new(200).set_body_json(sizes.clone()))
-            .expect(1)
-            .mount(&server)
+        let mock1 = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(
+                    json!({ "variables": { "n0": 14918, "n1": 9847 } }).to_string(),
+                );
+                then.status(200).json_body(sizes.clone());
+            })
             .await;
         let got = gh.merged_pr_sizes("R_1", &[14918, 9847]).await.unwrap();
         let size = ngt_core::cache::Size {
@@ -2994,24 +3075,27 @@ mod landed {
                 },
             ]
         );
-        server.reset().await;
-        Mock::given(method("POST"))
-            .and(body_string_contains("p1:"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(missing.clone()))
-            .expect(1)
-            .mount(&server)
+        mock1.assert_async().await;
+        server.reset_async().await;
+        let mock2 = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("p1:");
+                then.status(200).json_body(missing.clone());
+            })
             .await;
-        Mock::given(method("POST"))
-            .and(body_partial_json(json!({ "variables": { "n0": 999_999 } })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(missing))
-            .expect(1)
-            .mount(&server)
+        let mock3 = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .json_body_includes(json!({ "variables": { "n0": 999_999 } }).to_string());
+                then.status(200).json_body(missing);
+            })
             .await;
-        Mock::given(method("POST"))
-            .and(body_partial_json(json!({ "variables": { "n0": 14918 } })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(sizes))
-            .expect(1)
-            .mount(&server)
+        let mock4 = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .json_body_includes(json!({ "variables": { "n0": 14918 } }).to_string());
+                then.status(200).json_body(sizes);
+            })
             .await;
         let got = gh.merged_pr_sizes("R_1", &[14918, 999_999]).await.unwrap();
         assert_eq!(
@@ -3027,6 +3111,9 @@ mod landed {
                 },
             ]
         );
+        mock2.assert_async().await;
+        mock3.assert_async().await;
+        mock4.assert_async().await;
     }
 
     /// A batch that fails for another reason than `NOT_FOUND` keeps the
@@ -3044,23 +3131,24 @@ mod landed {
                 (format!("p{i}"), p)
             })
             .collect();
-        Mock::given(method("POST"))
-            .and(body_partial_json(json!({ "variables": { "n0": 1 } })))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": first } })),
-            )
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .json_body_includes(json!({ "variables": { "n0": 1 } }).to_string());
+                then.status(200)
+                    .json_body(json!({ "data": { "node": first } }));
+            })
             .await;
-        Mock::given(method("POST"))
-            .and(body_partial_json(
-                json!({ "variables": { "n0": per as u64 + 1 } }),
-            ))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": null,
-                "errors": [{ "message": "Something went wrong while executing your query." }]
-            })))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(
+                    json!({ "variables": { "n0": per as u64 + 1 } }).to_string(),
+                );
+                then.status(200).json_body(json!({
+                    "data": null,
+                    "errors": [{ "message": "Something went wrong while executing your query." }]
+                }));
+            })
             .await;
         let got = gh.merged_pr_sizes("R_1", &numbers).await.unwrap();
         assert_eq!(got.len(), per);
@@ -3076,6 +3164,7 @@ mod landed {
                 size: Some(one)
             }
         );
+        mock.assert_async().await;
     }
 
     /// Real answers (cli/cli, 2026-11-06), founder report 2026-11-06: a
@@ -3090,14 +3179,17 @@ mod landed {
         let (server, gh) = setup().await;
         let answer: Value =
             serde_json::from_str(include_str!("fixtures/push_prs_cli.json")).unwrap();
-        Mock::given(method("POST"))
-            .and(body_partial_json(json!({ "variables": {
-                "o0": "7ab99285057425a0b4bd3838dbea45f5cb2ad0e4",
-                "o3": "0000000000000000000000000000000000000001",
-            } })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
-            .expect(1)
-            .mount(&server)
+        let mock1 = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(
+                    json!({ "variables": {
+                        "o0": "7ab99285057425a0b4bd3838dbea45f5cb2ad0e4",
+                        "o3": "0000000000000000000000000000000000000001",
+                    } })
+                    .to_string(),
+                );
+                then.status(200).json_body(answer);
+            })
             .await;
         let push = |id: u64, oid: &str, branch: &str| PushToRead {
             event_key: format!("activity:{id}"),
@@ -3169,15 +3261,18 @@ mod landed {
             "7ab99285057425a0b4bd3838dbea45f5cb2ad0e4",
             "someone-elses-branch",
         )];
-        server.reset().await;
+        mock1.assert_async().await;
+        server.reset_async().await;
         let one: Value = serde_json::from_str(include_str!("fixtures/push_prs_cli.json")).unwrap();
         let c0 = json!({ "data": { "node": { "c0": one["data"]["node"]["c0"] } } });
-        Mock::given(method("POST"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(c0))
-            .expect(1)
-            .mount(&server)
+        let mock2 = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(c0);
+            })
             .await;
         assert_eq!(gh.push_prs("R_1", &other).await.unwrap().reads, [none(5)]);
+        mock2.assert_async().await;
     }
 
     /// Review of #430: what was read stays, whatever fails after it. A
@@ -3204,34 +3299,37 @@ mod landed {
             })
             .collect();
         let last = format!("activity:{}", per + 1);
-        let mount = |second: ResponseTemplate| {
+        let mount = |second: Answer| {
             let server = &server;
             let first = first.clone();
             async move {
-                server.reset().await;
-                Mock::given(method("POST"))
-                    .and(body_partial_json(
-                        json!({ "variables": { "o0": format!("{:040x}", 1) } }),
-                    ))
-                    .respond_with(
-                        ResponseTemplate::new(200)
-                            .set_body_json(json!({ "data": { "node": first } })),
-                    )
-                    .mount(server)
+                server.reset_async().await;
+                server
+                    .mock_async(|when, then| {
+                        when.method("POST").json_body_includes(
+                            json!({ "variables": { "o0": format!("{:040x}", 1) } }).to_string(),
+                        );
+                        then.status(200)
+                            .json_body(json!({ "data": { "node": first } }));
+                    })
                     .await;
-                Mock::given(method("POST"))
-                    .and(body_partial_json(
-                        json!({ "variables": { "o0": format!("{:040x}", per + 1) } }),
-                    ))
-                    .respond_with(second)
-                    .mount(server)
+                server
+                    .mock_async(|when, then| {
+                        when.method("POST").json_body_includes(
+                            json!({ "variables": { "o0": format!("{:040x}", per + 1) } })
+                                .to_string(),
+                        );
+                        then.and(second);
+                    })
                     .await;
             }
         };
-        mount(ResponseTemplate::new(200).set_body_json(json!({
-            "data": null,
-            "errors": [{ "message": "Something went wrong while executing your query." }]
-        })))
+        mount(answer(|then| {
+            then.status(200).json_body(json!({
+                "data": null,
+                "errors": [{ "message": "Something went wrong while executing your query." }]
+            }))
+        }))
         .await;
         let got = gh.push_prs("R_1", &pushes).await.unwrap();
         assert_eq!(got.reads.len(), per, "the first batch stays");
@@ -3240,7 +3338,11 @@ mod landed {
         assert!(got.held.is_empty());
         assert!(got.error.is_some());
 
-        mount(ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": null } }))).await;
+        mount(answer(|then| {
+            then.status(200)
+                .json_body(json!({ "data": { "node": null } }))
+        }))
+        .await;
         let got = gh.push_prs("R_1", &pushes).await.unwrap();
         assert_eq!(got.reads.len(), per, "the first batch stays");
         assert!(got.failed.is_empty(), "the repo is gone");
@@ -3256,12 +3358,12 @@ mod landed {
             .unwrap()
             .as_secs()
             + 1_800;
-        mount(
-            ResponseTemplate::new(200)
-                .insert_header("x-ratelimit-remaining", "0")
-                .insert_header("x-ratelimit-reset", reset.to_string().as_str())
-                .set_body_json(json!({ "errors": [ { "type": "RATE_LIMITED", "message": "API rate limit exceeded" } ] })),
-        )
+        mount(answer(move |then| {
+            then.status(200)
+                .header("x-ratelimit-remaining", "0")
+                .header("x-ratelimit-reset", reset.to_string())
+                .json_body(json!({ "errors": [ { "type": "RATE_LIMITED", "message": "API rate limit exceeded" } ] }))
+        }))
         .await;
         let got = gh.push_prs("R_1", &pushes).await.unwrap();
         assert_eq!(got.reads.len(), per, "the first batch stays");
@@ -3294,29 +3396,33 @@ mod landed {
             })
             .collect();
         let bad = format!("{:040x}", 6);
-        Mock::given(method("POST"))
-            .and(body_string_contains(bad.as_str()))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": null,
-                "errors": [{ "message": "Something went wrong while executing your query." }]
-            })))
-            .with_priority(1)
-            .mount(&server)
-            .await;
-        Mock::given(method("POST"))
-            .respond_with(|req: &wiremock::Request| {
-                let body: Value = serde_json::from_slice(&req.body).unwrap();
-                let n = body["variables"].as_object().unwrap().len() - 1;
-                let node: serde_json::Map<String, Value> = (0..n)
-                    .map(|i| {
-                        let none = json!({ "associatedPullRequests": { "nodes": [] } });
-                        (format!("c{i}"), none)
-                    })
-                    .collect();
-                ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": node } }))
+        let failing = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes(bad.as_str());
+                then.status(200).json_body(json!({
+                    "data": null,
+                    "errors": [{ "message": "Something went wrong while executing your query." }]
+                }));
             })
-            .with_priority(2)
-            .mount(&server)
+            .await;
+        let rest = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.respond_with(|req| {
+                    let body: Value = serde_json::from_slice(req.body_ref()).unwrap();
+                    let n = body["variables"].as_object().unwrap().len() - 1;
+                    let node: serde_json::Map<String, Value> = (0..n)
+                        .map(|i| {
+                            let none = json!({ "associatedPullRequests": { "nodes": [] } });
+                            (format!("c{i}"), none)
+                        })
+                        .collect();
+                    HttpMockResponse::builder()
+                        .status(200)
+                        .body(json!({ "data": { "node": node } }).to_string())
+                        .build()
+                });
+            })
             .await;
         let got = gh.push_prs("R_1", &pushes).await.unwrap();
         let mut read: Vec<_> = got.reads.iter().map(|p| p.event_key.clone()).collect();
@@ -3327,7 +3433,7 @@ mod landed {
             .collect();
         assert_eq!(read, others);
         assert_eq!(got.failed, ["activity:6"]);
-        assert_eq!(server.received_requests().await.unwrap().len(), 7);
+        assert_eq!(failing.calls_async().await + rest.calls_async().await, 7);
 
         let many: Vec<PushToRead> = (1..=100u64)
             .map(|id| PushToRead {
@@ -3336,30 +3442,33 @@ mod landed {
                 branch: "b".into(),
             })
             .collect();
-        let fail_all = |answer: ResponseTemplate| {
+        let fail_all = |send: Answer| {
             let server = &server;
             let many = &many;
             let gh = &gh;
             async move {
-                server.reset().await;
-                Mock::given(method("POST"))
-                    .respond_with(answer)
-                    .mount(server)
+                server.reset_async().await;
+                let all = server
+                    .mock_async(|when, then| {
+                        when.method("POST");
+                        then.and(send);
+                    })
                     .await;
                 let got = gh.push_prs("R_1", many).await.unwrap();
                 assert!(got.reads.is_empty());
                 assert_eq!(got.failed.len() + got.held.len(), 100);
-                let n = server.received_requests().await.unwrap().len();
-                (n, got.failed.len())
+                (all.calls_async().await, got.failed.len())
             }
         };
-        let query_error = ResponseTemplate::new(200).set_body_json(json!({
-            "data": null,
-            "errors": [{ "message": "Something went wrong while executing your query." }]
-        }));
+        let query_error = answer(|then| {
+            then.status(200).json_body(json!({
+                "data": null,
+                "errors": [{ "message": "Something went wrong while executing your query." }]
+            }))
+        });
         assert_eq!(fail_all(query_error).await, (8, 2), "the cap");
         assert_eq!(
-            fail_all(ResponseTemplate::new(502)).await,
+            fail_all(answer(|then| then.status(502))).await,
             (3, 0),
             "one query, which the client sends 3 times"
         );
@@ -3375,20 +3484,19 @@ mod landed {
                     "head_branch": branch, "head_sha": TIP, "id": id, "name": "Lint",
                     "run_attempt": 1, "status": "completed", "workflow_id": 925645 })
         };
-        Mock::given(method("GET"))
-            .and(path("/repositories/212613049/actions/runs"))
-            .and(query_param("event", "push"))
-            .and(query_param("branch", "release/1.0"))
-            .and(query_param("created", ">=2026-09-01"))
-            .and(query_param("page", "2"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("etag", "W/\"r\"")
-                    .set_body_json(json!({ "total_count": 1611, "workflow_runs": [
-                        run(1, "push", "release/1.0"), run(2, "push", "other") ] })),
-            )
-            .expect(1)
-            .mount(&server)
+        let mock1 = server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path("/repositories/212613049/actions/runs")
+                    .query_param("event", "push")
+                    .query_param("branch", "release/1.0")
+                    .query_param("created", ">=2026-09-01")
+                    .query_param("page", "2");
+                then.status(200)
+                    .header("etag", "W/\"r\"")
+                    .json_body(json!({ "total_count": 1611, "workflow_runs": [
+                        run(1, "push", "release/1.0"), run(2, "push", "other") ] }));
+            })
             .await;
         let RunsPage::Page { runs, last, etag } = gh
             .workflow_runs(212_613_049, "push", "release/1.0", "2026-09-01", 2, None)
@@ -3402,16 +3510,16 @@ mod landed {
         assert!(last, "fewer than 100 runs: the last page");
         assert_eq!(etag.as_deref(), Some("W/\"r\""));
 
-        Mock::given(method("GET"))
-            .and(path("/repositories/212613049/actions/runs"))
-            .and(query_param("event", "merge_group"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(
-                json!({ "total_count": 2, "workflow_runs": [
+        let mock2 = server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path("/repositories/212613049/actions/runs")
+                    .query_param("event", "merge_group");
+                then.status(200)
+                    .json_body(json!({ "total_count": 2, "workflow_runs": [
                 run(3, "merge_group", "gh-readonly-queue/trunk/pr-1-abc"),
-                run(4, "merge_group", "gh-readonly-queue/trunkx/pr-2-abc") ] }),
-            ))
-            .expect(1)
-            .mount(&server)
+                run(4, "merge_group", "gh-readonly-queue/trunkx/pr-2-abc") ] }));
+            })
             .await;
         let RunsPage::Page { runs, .. } = gh
             .workflow_runs(212_613_049, "merge_group", "trunk", "2026-09-01", 1, None)
@@ -3421,36 +3529,41 @@ mod landed {
             panic!("a page");
         };
         assert_eq!(runs.iter().map(|r| r.run_id).collect::<Vec<_>>(), [3]);
+        mock1.assert_async().await;
+        mock2.assert_async().await;
     }
 
     /// A 304 is "not modified"; a malformed answer is an error.
     #[tokio::test]
     async fn runs_answer_304_or_fail_whole() {
         let (server, gh) = setup().await;
-        Mock::given(method("GET"))
-            .and(path("/repositories/5/actions/runs"))
-            .and(header("if-none-match", "W/\"r\""))
-            .respond_with(ResponseTemplate::new(304))
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path("/repositories/5/actions/runs")
+                    .header("if-none-match", "W/\"r\"");
+                then.status(304);
+            })
             .await;
         let got = gh
             .workflow_runs(5, "push", "main", "2026-09-01", 1, Some("W/\"r\"".into()))
             .await
             .unwrap();
         assert_eq!(got, RunsPage::NotModified);
-        Mock::given(method("GET"))
-            .and(path("/repositories/6/actions/runs"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "workflow_runs": [
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path("/repositories/6/actions/runs");
+                then.status(200).json_body(json!({ "workflow_runs": [
                 { "id": 1, "workflow_id": 2, "event": "push", "head_branch": "main", "head_sha": TIP,
-                  "status": "completed", "created_at": "soon" } ] })))
-            .mount(&server)
+                  "status": "completed", "created_at": "soon" } ] }));
+            })
             .await;
         let err = gh
             .workflow_runs(6, "push", "main", "2026-09-01", 1, None)
             .await
             .unwrap_err();
         assert!(err.to_string().contains("run time"), "{err}");
+        mock.assert_async().await;
     }
 
     /// NEX-152: GitHub's runs list sometimes answers from a copy days or
@@ -3464,6 +3577,7 @@ mod landed {
         use ngt_core::cache::{Cache, Owner, RepoRecord};
         use ngt_core::landed::{RepoLanded, RunsRead};
         let (server, gh) = setup().await;
+        let mut copies = Vec::new();
         for (fixture, etag) in [
             ("runs_cli_trunk.json", "W/\"now\""),
             ("runs_cli_trunk_2026_09_20.json", "W/\"old\""),
@@ -3471,17 +3585,18 @@ mod landed {
             let path_ = format!("{}/tests/fixtures/{fixture}", env!("CARGO_MANIFEST_DIR"));
             let body: Value =
                 serde_json::from_str(&std::fs::read_to_string(path_).unwrap()).unwrap();
-            Mock::given(method("GET"))
-                .and(path("/repositories/212613049/actions/runs"))
-                .respond_with(
-                    ResponseTemplate::new(200)
-                        .insert_header("etag", etag)
-                        .set_body_json(body),
-                )
-                .up_to_n_times(1)
-                .expect(1)
-                .mount(&server)
-                .await;
+            copies.push(
+                server
+                    .mock_async(|when, then| {
+                        when.method("GET")
+                            .path("/repositories/212613049/actions/runs");
+                        then.status(200)
+                            .header("etag", etag)
+                            .json_body(body)
+                            .up_to_n_times(1);
+                    })
+                    .await,
+            );
         }
         let dir = std::env::temp_dir().join(format!("ngt-github-old-copy-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -3593,6 +3708,9 @@ mod landed {
         );
         drop(cache);
         let _ = std::fs::remove_dir_all(&dir);
+        for copy in &copies {
+            copy.assert_async().await;
+        }
     }
 
     /// Shapes cut from neovim/neovim (2026-09-26). Drafts and releases
@@ -3601,29 +3719,29 @@ mod landed {
     #[tokio::test]
     async fn releases_skip_drafts_and_stop_at_the_time_asked_for() {
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .and(body_string_contains("releases(first"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": {
-                "__typename": "Repository",
-                "refs": { "totalCount": 63 },
-                "releases": {
-                    "pageInfo": { "hasNextPage": true, "endCursor": "Y3Vyc29y" },
-                    "nodes": [
-                        { "tagName": "nightly", "isDraft": false, "isPrerelease": true,
-                          "createdAt": "2026-09-26T01:36:03Z", "publishedAt": "2026-09-26T05:24:26Z",
-                          "tagCommit": { "oid": "521eddec7c243a8166609bf1734cb940e9510fc5" } },
-                        { "tagName": "v0.13.0", "isDraft": true, "isPrerelease": false,
-                          "createdAt": "2026-09-20T00:00:00Z", "publishedAt": null, "tagCommit": null },
-                        { "tagName": "v0.12.6", "isDraft": false, "isPrerelease": false,
-                          "createdAt": "2026-09-01T00:00:00Z", "publishedAt": "2026-09-01T00:00:00Z",
-                          "tagCommit": null },
-                        { "tagName": "v0.12.5", "isDraft": false, "isPrerelease": false,
-                          "createdAt": "2026-08-23T17:01:55Z", "publishedAt": "2026-08-23T18:27:13Z",
-                          "tagCommit": { "oid": "5885a30e1e1225349079e7a1c4a3848aa8e43e42" } }
-                    ] }
-            } } })))
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("releases(first");
+                then.status(200).json_body(json!({ "data": { "node": {
+                    "__typename": "Repository",
+                    "refs": { "totalCount": 63 },
+                    "releases": {
+                        "pageInfo": { "hasNextPage": true, "endCursor": "Y3Vyc29y" },
+                        "nodes": [
+                            { "tagName": "nightly", "isDraft": false, "isPrerelease": true,
+                              "createdAt": "2026-09-26T01:36:03Z", "publishedAt": "2026-09-26T05:24:26Z",
+                              "tagCommit": { "oid": "521eddec7c243a8166609bf1734cb940e9510fc5" } },
+                            { "tagName": "v0.13.0", "isDraft": true, "isPrerelease": false,
+                              "createdAt": "2026-09-20T00:00:00Z", "publishedAt": null, "tagCommit": null },
+                            { "tagName": "v0.12.6", "isDraft": false, "isPrerelease": false,
+                              "createdAt": "2026-09-01T00:00:00Z", "publishedAt": "2026-09-01T00:00:00Z",
+                              "tagCommit": null },
+                            { "tagName": "v0.12.5", "isDraft": false, "isPrerelease": false,
+                              "createdAt": "2026-08-23T17:01:55Z", "publishedAt": "2026-08-23T18:27:13Z",
+                              "tagCommit": { "oid": "5885a30e1e1225349079e7a1c4a3848aa8e43e42" } }
+                        ] }
+                } } }));
+            })
             .await;
         // 2026-08-26T00:00:00Z: v0.12.5 is older, so no second page.
         let from = 1_787_702_400_000;
@@ -3647,6 +3765,7 @@ mod landed {
                 },
             ]
         );
+        mock.assert_async().await;
     }
 
     /// A repo without a published release gives its tags: the commit of a
@@ -3655,34 +3774,31 @@ mod landed {
     #[tokio::test]
     async fn a_repo_without_releases_gives_its_tags() {
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .and(body_string_contains("releases(first"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": {
-                "__typename": "Repository", "refs": { "totalCount": 947 },
-                "releases": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] }
-            } } })),
-            )
-            .expect(1)
-            .mount(&server)
+        let mock1 = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("releases(first");
+                then.status(200).json_body(json!({ "data": { "node": {
+                    "__typename": "Repository", "refs": { "totalCount": 947 },
+                    "releases": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] }
+                } } }));
+            })
             .await;
-        Mock::given(method("POST"))
-            .and(body_string_contains("TAG_COMMIT_DATE"))
-            .and(body_partial_json(json!({ "variables": { "after": null } })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": {
-                "__typename": "Repository",
-                "refs": { "pageInfo": { "hasNextPage": true, "endCursor": "MTAw" }, "nodes": [
-                    { "name": "v6.18-rc7", "target": { "__typename": "Tag", "target": {
-                        "__typename": "Commit", "oid": TIP, "committedDate": "2026-09-20T21:11:04Z" } } },
-                    { "name": "tree-tag", "target": { "__typename": "Tag", "target": { "__typename": "Tree" } } },
-                    { "name": "v6.18-rc6", "target": { "__typename": "Commit", "oid": PARENT,
-                        "committedDate": "2026-09-13T21:10:02Z" } },
-                    { "name": "v6.17", "target": { "__typename": "Commit", "oid": GRAND,
-                        "committedDate": "2026-08-01T00:00:00Z" } }
-                ] }
-            } } })))
-            .expect(1)
-            .mount(&server)
+        let mock2 = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("TAG_COMMIT_DATE").json_body_includes(json!({ "variables": { "after": null } }).to_string());
+                then.status(200).json_body(json!({ "data": { "node": {
+                    "__typename": "Repository",
+                    "refs": { "pageInfo": { "hasNextPage": true, "endCursor": "MTAw" }, "nodes": [
+                        { "name": "v6.18-rc7", "target": { "__typename": "Tag", "target": {
+                            "__typename": "Commit", "oid": TIP, "committedDate": "2026-09-20T21:11:04Z" } } },
+                        { "name": "tree-tag", "target": { "__typename": "Tag", "target": { "__typename": "Tree" } } },
+                        { "name": "v6.18-rc6", "target": { "__typename": "Commit", "oid": PARENT,
+                            "committedDate": "2026-09-13T21:10:02Z" } },
+                        { "name": "v6.17", "target": { "__typename": "Commit", "oid": GRAND,
+                            "committedDate": "2026-08-01T00:00:00Z" } }
+                    ] }
+                } } }));
+            })
             .await;
         let from = 1_787_702_400_000;
         let got = gh.tags("R_1", from).await.unwrap();
@@ -3698,24 +3814,26 @@ mod landed {
             [("v6.18-rc7", TIP), ("v6.18-rc6", PARENT), ("v6.17", GRAND)]
         );
         assert!(got.tags.iter().all(|t| !t.prerelease));
+        mock1.assert_async().await;
+        mock2.assert_async().await;
     }
 
     /// No release and no tag: "no releases", with no second query.
     #[tokio::test]
     async fn a_repo_with_nothing_to_release_says_so() {
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(json!({ "data": { "node": {
-                "__typename": "Repository", "refs": { "totalCount": 0 },
-                "releases": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] }
-            } } })),
-            )
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(json!({ "data": { "node": {
+                    "__typename": "Repository", "refs": { "totalCount": 0 },
+                    "releases": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] }
+                } } }));
+            })
             .await;
         let got = gh.tags("R_1", 0).await.unwrap();
         assert_eq!((got.source, got.tags.len()), (TagSource::None, 0));
+        mock.assert_async().await;
     }
 
     /// The merge base comes from page 2 of the compare, which lists no
@@ -3723,33 +3841,33 @@ mod landed {
     #[tokio::test]
     async fn a_merge_base_comes_from_a_compare_from_the_tip() {
         let (server, gh) = setup().await;
-        Mock::given(method("GET"))
-            .and(path(format!(
-                "/repositories/212613049/compare/{TIP}...{PARENT}"
-            )))
-            .and(query_param("per_page", "1"))
-            .and(query_param("page", "2"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path(format!("/repositories/212613049/compare/{TIP}...{PARENT}"))
+                    .query_param("per_page", "1")
+                    .query_param("page", "2");
+                then.status(200).json_body(json!({
                 "status": "behind", "ahead_by": 0, "behind_by": 22, "total_commits": 0,
-                "merge_base_commit": { "sha": PARENT }, "commits": [], "files": [] })))
-            .expect(1)
-            .mount(&server)
+                "merge_base_commit": { "sha": PARENT }, "commits": [], "files": [] }));
+            })
             .await;
         let base = gh.merge_base(212_613_049, TIP, PARENT).await.unwrap();
         assert_eq!(base, PARENT);
         // Only object IDs reach a path; a base that is not one is an error.
         let err = gh.merge_base(5, TIP, "main/../x").await.unwrap_err();
         assert_eq!(err.code(), ErrorCode::Internal);
-        Mock::given(method("GET"))
-            .and(path(format!("/repositories/6/compare/{TIP}...{GRAND}")))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(json!({ "merge_base_commit": { "sha": "nope" } })),
-            )
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path(format!("/repositories/6/compare/{TIP}...{GRAND}"));
+                then.status(200)
+                    .json_body(json!({ "merge_base_commit": { "sha": "nope" } }));
+            })
             .await;
         let err = gh.merge_base(6, TIP, GRAND).await.unwrap_err();
         assert!(err.to_string().contains("merge base"), "{err}");
+        mock.assert_async().await;
     }
 }
 
@@ -3775,18 +3893,17 @@ mod failure_paths {
     /// so, after the retries.
     #[tokio::test]
     async fn a_slow_answer_times_out() {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(page(0, vec![], None))
-                    .set_delay(Duration::from_secs(1)),
-            )
-            .expect(3)
-            .mount(&server)
+        let server = MockServer::start_async().await;
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200)
+                    .json_body(page(0, vec![], None))
+                    .delay(Duration::from_secs(1));
+            })
             .await;
         let gh = client_with(
-            &server.uri(),
+            &server.base_url(),
             Pacing {
                 request_timeout: Duration::from_millis(150),
                 ..fast()
@@ -3795,6 +3912,7 @@ mod failure_paths {
         let err = gh.search_prs("q").await.unwrap_err();
         assert_eq!(err.code(), ErrorCode::Network);
         assert!(err.to_string().contains("timed out"), "{err}");
+        mock.assert_calls_async(3).await;
     }
 
     /// HTTP 200 with a body that is not JSON fails the call, on GraphQL
@@ -3802,9 +3920,11 @@ mod failure_paths {
     #[tokio::test]
     async fn malformed_json_is_a_host_error() {
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .respond_with(ResponseTemplate::new(200).set_body_string("{\"data\": {\"search\": "))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).body("{\"data\": {\"search\": ");
+            })
             .await;
         let err = gh.search_prs("q").await.unwrap_err();
         assert_eq!(err.code(), ErrorCode::Host);
@@ -3812,10 +3932,12 @@ mod failure_paths {
 
         let tip = "a".repeat(40);
         let other = "b".repeat(40);
-        Mock::given(method("GET"))
-            .and(path(format!("/repositories/5/compare/{tip}...{other}")))
-            .respond_with(ResponseTemplate::new(200).set_body_string("<html>oops</html>"))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path(format!("/repositories/5/compare/{tip}...{other}"));
+                then.status(200).body("<html>oops</html>");
+            })
             .await;
         let err = gh.merge_base(5, &tip, &other).await.unwrap_err();
         assert_eq!(err.code(), ErrorCode::Host);
@@ -3865,41 +3987,43 @@ mod failure_paths {
     #[tokio::test]
     async fn a_search_whose_second_page_fails_fails_whole() {
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .and(body_partial_json(json!({ "variables": { "after": null } })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(page(
-                2,
-                vec![pr_node(1, json!({}))],
-                Some("c1"),
-            )))
-            .expect(1)
-            .mount(&server)
+        let mock1 = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .json_body_includes(json!({ "variables": { "after": null } }).to_string());
+                then.status(200)
+                    .json_body(page(2, vec![pr_node(1, json!({}))], Some("c1")));
+            })
             .await;
-        Mock::given(method("POST"))
-            .and(body_partial_json(json!({ "variables": { "after": "c1" } })))
-            .respond_with(ResponseTemplate::new(503))
-            .expect(3)
-            .mount(&server)
+        let mock2 = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .json_body_includes(json!({ "variables": { "after": "c1" } }).to_string());
+                then.status(503);
+            })
             .await;
         let err = gh.search_prs("q").await.unwrap_err();
         assert_eq!(err.code(), ErrorCode::Host);
+        mock1.assert_async().await;
+        mock2.assert_calls_async(3).await;
     }
 
     /// A conditional GET is not retried on 5xx: the next poll tries again.
     #[tokio::test]
     async fn a_conditional_get_is_not_retried_on_5xx() {
         let (server, gh) = setup().await;
-        Mock::given(method("GET"))
-            .and(path("/repositories/5/activity"))
-            .respond_with(ResponseTemplate::new(502))
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("GET").path("/repositories/5/activity");
+                then.status(502);
+            })
             .await;
         let err = gh
             .repo_activity(5, None, Some("W/\"e\"".into()))
             .await
             .unwrap_err();
         assert_eq!(err.code(), ErrorCode::Host);
+        mock.assert_async().await;
     }
 }
 
@@ -3910,9 +4034,9 @@ mod query_timeouts {
 
     /// A client whose queries count as timed out after 100 ms.
     async fn slow_setup() -> (MockServer, GitHub) {
-        let server = MockServer::start().await;
+        let server = MockServer::start_async().await;
         let client = Client::for_local_test(
-            &format!("{}/graphql", server.uri()),
+            &format!("{}/graphql", server.base_url()),
             SecretString::from(TOKEN.to_owned()),
             Pacing {
                 query_limit: Duration::from_millis(100),
@@ -3923,10 +4047,12 @@ mod query_timeouts {
         (server, GitHub::new(client))
     }
 
-    fn gateway(delay_ms: u64) -> ResponseTemplate {
-        ResponseTemplate::new(502)
-            .set_body_string("<html>502 Bad Gateway</html>")
-            .set_delay(Duration::from_millis(delay_ms))
+    fn gateway(delay_ms: u64) -> Answer {
+        answer(move |then| {
+            then.status(502)
+                .body("<html>502 Bad Gateway</html>")
+                .delay(Duration::from_millis(delay_ms))
+        })
     }
 
     /// Second review of #430: a read of push PRs whose queries GitHub
@@ -3935,10 +4061,11 @@ mod query_timeouts {
     #[tokio::test]
     async fn push_pr_reads_give_up_after_three_timeouts() {
         let (server, gh) = slow_setup().await;
-        Mock::given(method("POST"))
-            .respond_with(gateway(150))
-            .expect(3) // 50, 25 and 12 pushes, each once
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.and(gateway(150));
+            })
             .await;
         let pushes: Vec<ngt_core::events::PushToRead> = (1..=100u64)
             .map(|id| ngt_core::events::PushToRead {
@@ -3952,28 +4079,33 @@ mod query_timeouts {
         assert_eq!(got.held.len(), 100);
         let err = got.error.expect("the last timeout");
         assert!(err.to_string().contains("took too long"), "{err}");
+        mock.assert_calls_async(3).await;
     }
 
     #[tokio::test]
     async fn a_timed_out_query_is_not_sent_again_but_a_quick_502_is() {
         let (server, gh) = slow_setup().await;
-        Mock::given(method("POST"))
-            .respond_with(gateway(150))
-            .expect(3) // 25, 12 and 6 per page, each once
-            .mount(&server)
+        let mock1 = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.and(gateway(150));
+            })
             .await;
         let err = gh.search_prs("q").await.unwrap_err();
         assert!(err.to_string().contains("took too long"), "{err}");
 
         // A quick 502 is a passing fault: retried as before.
         let (server, gh) = slow_setup().await;
-        Mock::given(method("POST"))
-            .respond_with(gateway(0))
-            .expect(3) // the first try and 2 retries
-            .mount(&server)
+        let mock2 = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.and(gateway(0));
+            })
             .await;
         let err = gh.search_prs("q").await.unwrap_err();
         assert!(err.to_string().contains("HTTP 502"), "{err}");
+        mock1.assert_calls_async(3).await;
+        mock2.assert_calls_async(3).await;
     }
 
     /// Pages of 25; a page that times out is read again from the same
@@ -3982,43 +4114,37 @@ mod query_timeouts {
     async fn a_page_that_times_out_is_read_again_smaller() {
         let (server, gh) = slow_setup().await;
         let asked = |first: u64, after: Option<&str>| {
-            body_partial_json(json!({ "variables": { "first": first, "after": after } }))
+            json!({ "variables": { "first": first, "after": after } }).to_string()
         };
-        Mock::given(method("POST"))
-            .and(asked(25, None))
-            .respond_with(ResponseTemplate::new(200).set_body_json(page(
-                3,
-                vec![pr_node(1, json!({}))],
-                Some("c1"),
-            )))
-            .expect(1)
-            .mount(&server)
+        let mock1 = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(asked(25, None));
+                then.status(200)
+                    .json_body(page(3, vec![pr_node(1, json!({}))], Some("c1")));
+            })
             .await;
-        Mock::given(method("POST"))
-            .and(asked(25, Some("c1")))
-            .respond_with(gateway(150))
-            .expect(1)
-            .mount(&server)
+        let mock2 = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .json_body_includes(asked(25, Some("c1")));
+                then.and(gateway(150));
+            })
             .await;
-        Mock::given(method("POST"))
-            .and(asked(12, Some("c1")))
-            .respond_with(ResponseTemplate::new(200).set_body_json(page(
-                3,
-                vec![pr_node(2, json!({}))],
-                Some("c2"),
-            )))
-            .expect(1)
-            .mount(&server)
+        let mock3 = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .json_body_includes(asked(12, Some("c1")));
+                then.status(200)
+                    .json_body(page(3, vec![pr_node(2, json!({}))], Some("c2")));
+            })
             .await;
-        Mock::given(method("POST"))
-            .and(asked(12, Some("c2")))
-            .respond_with(ResponseTemplate::new(200).set_body_json(page(
-                3,
-                vec![pr_node(3, json!({}))],
-                None,
-            )))
-            .expect(1)
-            .mount(&server)
+        let mock4 = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .json_body_includes(asked(12, Some("c2")));
+                then.status(200)
+                    .json_body(page(3, vec![pr_node(3, json!({}))], None));
+            })
             .await;
         let r = gh.search_prs("q").await.unwrap();
         assert_eq!(
@@ -4026,6 +4152,10 @@ mod query_timeouts {
             [1, 2, 3]
         );
         assert!(r.complete);
+        mock1.assert_async().await;
+        mock2.assert_async().await;
+        mock3.assert_async().await;
+        mock4.assert_async().await;
     }
 
     /// NEX-169: a small first page that times out is read again at the
@@ -4034,33 +4164,27 @@ mod query_timeouts {
     async fn a_small_first_page_that_times_out_is_read_again_smaller() {
         let (server, gh) = slow_setup().await;
         let asked = |first: u64, after: Option<&str>| {
-            body_partial_json(json!({ "variables": { "first": first, "after": after } }))
+            json!({ "variables": { "first": first, "after": after } }).to_string()
         };
-        Mock::given(method("POST"))
-            .and(asked(10, None))
-            .respond_with(gateway(150))
-            .expect(1)
-            .mount(&server)
+        let mock1 = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(asked(10, None));
+                then.and(gateway(150));
+            })
             .await;
-        Mock::given(method("POST"))
-            .and(asked(6, None))
-            .respond_with(ResponseTemplate::new(200).set_body_json(page(
-                2,
-                vec![pr_node(1, json!({}))],
-                Some("c1"),
-            )))
-            .expect(1)
-            .mount(&server)
+        let mock2 = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(asked(6, None));
+                then.status(200)
+                    .json_body(page(2, vec![pr_node(1, json!({}))], Some("c1")));
+            })
             .await;
-        Mock::given(method("POST"))
-            .and(asked(6, Some("c1")))
-            .respond_with(ResponseTemplate::new(200).set_body_json(page(
-                2,
-                vec![pr_node(2, json!({}))],
-                None,
-            )))
-            .expect(1)
-            .mount(&server)
+        let mock3 = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(asked(6, Some("c1")));
+                then.status(200)
+                    .json_body(page(2, vec![pr_node(2, json!({}))], None));
+            })
             .await;
         let paging = ngt_core::provider::Paging {
             first: Some(10),
@@ -4069,6 +4193,9 @@ mod query_timeouts {
         let r = gh.search_prs_paged("q", paging).await.unwrap();
         assert_eq!(r.prs.iter().map(|p| p.number).collect::<Vec<_>>(), [1, 2]);
         assert!(r.complete);
+        mock1.assert_async().await;
+        mock2.assert_async().await;
+        mock3.assert_async().await;
     }
 }
 
@@ -4078,13 +4205,15 @@ mod query_timeouts {
 mod waiting_limits {
     use super::*;
 
-    fn limited() -> ResponseTemplate {
-        ResponseTemplate::new(200).set_body_json(json!({
-            "data": { "nodes": [] },
-            "errors": [ { "type": "RESOURCE_LIMITS_EXCEEDED",
-                          "path": ["nodes", 1, "commits", "nodes", 0, "commit", "checkSuites", "nodes", 0, "checkRuns"],
-                          "message": "Resource limits for this query exceeded." } ]
-        }))
+    fn limited() -> Answer {
+        answer(|then| {
+            then.status(200).json_body(json!({
+                "data": { "nodes": [] },
+                "errors": [ { "type": "RESOURCE_LIMITS_EXCEEDED",
+                              "path": ["nodes", 1, "commits", "nodes", 0, "commit", "checkSuites", "nodes", 0, "checkRuns"],
+                              "message": "Resource limits for this query exceeded." } ]
+            }))
+        })
     }
 
     fn pr(id: &str) -> Value {
@@ -4095,33 +4224,42 @@ mod waiting_limits {
                         { "conclusion": "ACTION_REQUIRED", "checkRuns": { "totalCount": 0 } } ] } } } ] } })
     }
 
-    fn asked(ids: &[&str]) -> wiremock::matchers::BodyPartialJsonMatcher {
-        body_partial_json(json!({ "variables": { "ids": ids } }))
+    /// The part of a request's JSON body that asks for `ids`.
+    fn asked(ids: &[&str]) -> String {
+        json!({ "variables": { "ids": ids } }).to_string()
     }
 
     #[tokio::test]
     async fn a_batch_that_asks_too_much_is_read_in_halves() {
         let (server, gh) = setup().await;
-        for (ids, answer) in [
+        let mut mocks = Vec::new();
+        for (ids, send) in [
             (vec!["A", "B", "C", "D"], limited()),
             (vec!["C", "D"], limited()),
             (vec!["C"], limited()),
             (
                 vec!["A", "B"],
-                ResponseTemplate::new(200)
-                    .set_body_json(json!({ "data": { "nodes": [pr("A"), pr("B")] } })),
+                answer(|then| {
+                    then.status(200)
+                        .json_body(json!({ "data": { "nodes": [pr("A"), pr("B")] } }))
+                }),
             ),
             (
                 vec!["D"],
-                ResponseTemplate::new(200).set_body_json(json!({ "data": { "nodes": [pr("D")] } })),
+                answer(|then| {
+                    then.status(200)
+                        .json_body(json!({ "data": { "nodes": [pr("D")] } }))
+                }),
             ),
         ] {
-            Mock::given(method("POST"))
-                .and(asked(&ids))
-                .respond_with(answer)
-                .expect(1)
-                .mount(&server)
-                .await;
+            mocks.push(
+                server
+                    .mock_async(|when, then| {
+                        when.method("POST").json_body_includes(asked(&ids));
+                        then.and(send);
+                    })
+                    .await,
+            );
         }
         let ids: Vec<String> = ["A", "B", "C", "D"].map(String::from).to_vec();
         let mut got: Vec<(String, Option<u64>)> = gh
@@ -4134,6 +4272,9 @@ mod waiting_limits {
         got.sort();
         let one = |id: &str| (id.to_owned(), Some(1));
         assert_eq!(got, [one("A"), one("B"), one("D")], "C stays unread");
+        for mock in &mocks {
+            mock.assert_async().await;
+        }
     }
 
     /// NEX-143: an SSO-hidden PR (`null`, FORBIDDEN, `saml_failure`) is
@@ -4176,10 +4317,11 @@ mod waiting_limits {
                 json!({ "data": { "nodes": [Value::Null] }, "errors": [gone(0)] }),
             ),
         ] {
-            Mock::given(method("POST"))
-                .and(asked(&ids))
-                .respond_with(ResponseTemplate::new(200).set_body_json(answer))
-                .mount(&server)
+            server
+                .mock_async(|when, then| {
+                    when.method("POST").json_body_includes(asked(&ids));
+                    then.status(200).json_body(answer);
+                })
                 .await;
         }
         let ids: Vec<String> = ["A", "B", "C"].map(String::from).to_vec();
@@ -4220,10 +4362,11 @@ mod waiting_limits {
                                      "message": "Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization." }] }),
             ),
         ] {
-            Mock::given(method("POST"))
-                .and(asked(&ids))
-                .respond_with(ResponseTemplate::new(200).set_body_json(answer))
-                .mount(&server)
+            server
+                .mock_async(|when, then| {
+                    when.method("POST").json_body_includes(asked(&ids));
+                    then.status(200).json_body(answer);
+                })
                 .await;
         }
         let ids: Vec<String> = ["A", "B"].map(String::from).to_vec();
@@ -4245,30 +4388,34 @@ mod pr_states {
     use super::*;
     use ngt_proto::PrState;
 
-    fn asked(ids: &[&str]) -> wiremock::matchers::BodyPartialJsonMatcher {
-        body_partial_json(json!({ "variables": { "ids": ids } }))
+    /// The part of a request's JSON body that asks for `ids`.
+    fn asked(ids: &[&str]) -> String {
+        json!({ "variables": { "ids": ids } }).to_string()
     }
 
     fn node(id: &str, state: &str) -> Value {
         json!({ "__typename": "PullRequest", "id": id, "state": state })
     }
 
-    fn gone(at: usize, id: &str, nodes: Vec<Value>) -> ResponseTemplate {
-        ResponseTemplate::new(200).set_body_json(json!({
+    fn gone(at: usize, id: &str, nodes: Vec<Value>) -> Answer {
+        let body = json!({
             "data": { "nodes": nodes },
             "errors": [ { "type": "NOT_FOUND", "path": ["nodes", at],
                           "locations": [ { "line": 1, "column": 20 } ],
                           "message": format!("Could not resolve to a node with the global id of '{id}'") } ]
-        }))
+        });
+        answer(move |then| then.status(200).json_body(body.clone()))
     }
 
     #[tokio::test]
     async fn a_gone_pr_is_none_and_the_rest_are_read() {
         let (server, gh) = setup().await;
         let ok = |nodes: Vec<Value>| {
-            ResponseTemplate::new(200).set_body_json(json!({ "data": { "nodes": nodes } }))
+            let body = json!({ "data": { "nodes": nodes } });
+            answer(move |then| then.status(200).json_body(body.clone()))
         };
-        for (ids, answer) in [
+        let mut mocks = Vec::new();
+        for (ids, send) in [
             (
                 vec!["A", "B", "C"],
                 gone(
@@ -4285,12 +4432,14 @@ mod pr_states {
             (vec!["B"], gone(0, "B", vec![Value::Null])),
             (vec!["C"], ok(vec![node("C", "OPEN")])),
         ] {
-            Mock::given(method("POST"))
-                .and(asked(&ids))
-                .respond_with(answer)
-                .expect(1)
-                .mount(&server)
-                .await;
+            mocks.push(
+                server
+                    .mock_async(|when, then| {
+                        when.method("POST").json_body_includes(asked(&ids));
+                        then.and(send);
+                    })
+                    .await,
+            );
         }
         let ids: Vec<String> = ["A", "B", "C"].map(String::from).to_vec();
         let mut got = gh.pr_states(&ids).await.unwrap();
@@ -4303,6 +4452,9 @@ mod pr_states {
                 ("C".to_owned(), Some(PrState::Open)),
             ]
         );
+        for mock in &mocks {
+            mock.assert_async().await;
+        }
     }
 
     /// NEX-140: a PR an organization hides from the token (SAML SSO) gets
@@ -4311,30 +4463,25 @@ mod pr_states {
     #[tokio::test]
     async fn a_pr_sso_hides_is_left_out_and_the_rest_are_read() {
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .and(asked(&["A", "B"]))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header(
-                        "x-github-sso",
-                        "required; url=https://github.com/orgs/acme/sso?authorization_request=A1",
-                    )
-                    .set_body_json(json!({
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(asked(&["A", "B"]));
+                then.status(200).header("x-github-sso",
+                        "required; url=https://github.com/orgs/acme/sso?authorization_request=A1").json_body(json!({
                         "data": { "nodes": [node("A", "CLOSED"), Value::Null] },
                         "errors": [ { "type": "FORBIDDEN", "path": ["nodes", 1],
                                       "extensions": { "saml_failure": true },
                                       "locations": [ { "line": 2, "column": 3 } ],
                                       "message": "Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization." } ]
-                    })),
-            )
-            .expect(1)
-            .mount(&server)
+                    }));
+            })
             .await;
         let got = gh
             .pr_states(&["A".to_owned(), "B".to_owned()])
             .await
             .unwrap();
         assert_eq!(got, [("A".to_owned(), Some(PrState::Closed))]);
+        mock.assert_async().await;
     }
 
     /// NEX-140: a hidden PR before a gone one in one batch. The batch is
@@ -4375,10 +4522,11 @@ mod pr_states {
                 json!({ "data": { "nodes": [node("C", "OPEN")] } }),
             ),
         ] {
-            Mock::given(method("POST"))
-                .and(asked(&ids))
-                .respond_with(ResponseTemplate::new(200).set_body_json(answer))
-                .mount(&server)
+            server
+                .mock_async(|when, then| {
+                    when.method("POST").json_body_includes(asked(&ids));
+                    then.status(200).json_body(answer);
+                })
                 .await;
         }
         let ids: Vec<String> = ["A", "B", "C"].map(String::from).to_vec();
@@ -4405,12 +4553,14 @@ mod pr_states {
     #[tokio::test]
     async fn a_rate_limit_fails_the_read() {
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": null,
-                "errors": [ { "type": "RATE_LIMITED", "message": "API rate limit exceeded" } ]
-            })))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(json!({
+                    "data": null,
+                    "errors": [ { "type": "RATE_LIMITED", "message": "API rate limit exceeded" } ]
+                }));
+            })
             .await;
         let err = gh.pr_states(&["A".to_owned()]).await.unwrap_err();
         assert_eq!(err.code(), ngt_core::ErrorCode::RateLimited);
@@ -4422,40 +4572,43 @@ mod pr_states {
 /// shows in an error, and a big log is read from its end.
 mod job_logs {
     use super::*;
-    use wiremock::{Request, Respond};
 
     const LINK: &str = "/blob/job-logs.txt?sig=secret-signature";
 
     /// Log storage that answers ranges as Azure does: 206 with
     /// `Content-Range: bytes a-b/total`.
-    struct Storage(Vec<u8>);
-
-    impl Respond for Storage {
-        fn respond(&self, req: &Request) -> ResponseTemplate {
-            let total = self.0.len();
-            let range = req
-                .headers
-                .get("range")
-                .and_then(|v| v.to_str().ok())
-                .and_then(|v| v.strip_prefix("bytes="))
-                .and_then(|v| v.split_once('-'))
-                .and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?)));
-            match range {
-                Some((a, b)) if a < total => {
-                    let b = b.min(total - 1);
-                    ResponseTemplate::new(206)
-                        .insert_header("content-range", format!("bytes {a}-{b}/{total}"))
-                        .set_body_bytes(self.0[a..=b].to_vec())
+    fn storage(log: Vec<u8>) -> Answer {
+        answer(move |then| {
+            let log = log.clone();
+            then.respond_with(move |req| {
+                let total = log.len();
+                let range = req
+                    .headers()
+                    .get("range")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|v| v.strip_prefix("bytes="))
+                    .and_then(|v| v.split_once('-'))
+                    .and_then(|(a, b)| Some((a.parse::<usize>().ok()?, b.parse::<usize>().ok()?)));
+                let response = HttpMockResponse::builder();
+                match range {
+                    Some((a, b)) if a < total => {
+                        let b = b.min(total - 1);
+                        response
+                            .status(206)
+                            .header("content-range", format!("bytes {a}-{b}/{total}"))
+                            .body(log[a..=b].to_vec())
+                    }
+                    _ => response.status(200).body(log.clone()),
                 }
-                _ => ResponseTemplate::new(200).set_body_bytes(self.0.clone()),
-            }
-        }
+                .build()
+            })
+        })
     }
 
     async fn client(window: usize) -> (MockServer, Client) {
-        let server = MockServer::start().await;
+        let server = MockServer::start_async().await;
         let client = Client::for_local_test(
-            &format!("{}/graphql", server.uri()),
+            &format!("{}/graphql", server.base_url()),
             SecretString::from(TOKEN.to_owned()),
             Pacing {
                 log_window: window,
@@ -4466,12 +4619,17 @@ mod job_logs {
         (server, client)
     }
 
-    async fn link_to(server: &MockServer, location: &str) {
-        Mock::given(method("GET"))
-            .and(path("/repos/o/r/actions/jobs/7/logs"))
-            .respond_with(ResponseTemplate::new(302).insert_header("location", location))
-            .mount(server)
-            .await;
+    /// GitHub's answer for the job's log: a redirect to `location`. GitHub
+    /// gets the token.
+    async fn link_to<'a>(server: &'a MockServer, location: &str) -> Mock<'a> {
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path("/repos/o/r/actions/jobs/7/logs")
+                    .header_exists("authorization");
+                then.status(302).header("location", location);
+            })
+            .await
     }
 
     fn log(n: usize) -> Vec<u8> {
@@ -4481,37 +4639,32 @@ mod job_logs {
     #[tokio::test]
     async fn a_small_log_is_read_whole_without_the_token() {
         let (server, client) = client(1024).await;
-        link_to(&server, &format!("{}{LINK}", server.uri())).await;
-        Mock::given(method("GET"))
-            .and(path("/blob/job-logs.txt"))
-            .respond_with(Storage(log(100)))
-            .mount(&server)
+        let api = link_to(&server, &format!("{}{LINK}", server.base_url())).await;
+        // The log storage never gets the token.
+        let blob = server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path("/blob/job-logs.txt")
+                    .header_missing("authorization")
+                    .header_missing("x-github-next-global-id");
+                then.and(storage(log(100)));
+            })
             .await;
         let got = client.job_log("o/r", 7).await.unwrap();
         assert_eq!((got.bytes, got.total, got.start), (log(100), 100, 0));
-        let requests = server.received_requests().await.unwrap();
-        let auth = |r: &Request| r.headers.contains_key("authorization");
-        let api = requests
-            .iter()
-            .find(|r| r.url.path().contains("/jobs/"))
-            .unwrap();
-        let blob = requests
-            .iter()
-            .find(|r| r.url.path().starts_with("/blob"))
-            .unwrap();
-        assert!(auth(api), "GitHub gets the token");
-        assert!(!auth(blob), "the log storage never does");
-        assert!(!blob.headers.contains_key("x-github-next-global-id"));
+        api.assert_async().await;
+        blob.assert_async().await;
     }
 
     #[tokio::test]
     async fn a_big_log_is_read_from_its_end() {
         let (server, client) = client(64).await;
-        link_to(&server, &format!("{}{LINK}", server.uri())).await;
-        Mock::given(method("GET"))
-            .and(path("/blob/job-logs.txt"))
-            .respond_with(Storage(log(200)))
-            .mount(&server)
+        link_to(&server, &format!("{}{LINK}", server.base_url())).await;
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path("/blob/job-logs.txt");
+                then.and(storage(log(200)));
+            })
             .await;
         let got = client.job_log("o/r", 7).await.unwrap();
         assert_eq!(got.total, 200);
@@ -4519,43 +4672,42 @@ mod job_logs {
         assert_eq!(got.bytes, log(200)[136..].to_vec());
     }
 
-    /// Log storage that sends these answers in turn (#415).
-    struct Answers(Vec<ResponseTemplate>, std::sync::atomic::AtomicUsize);
-
-    impl Respond for Answers {
-        fn respond(&self, _: &Request) -> ResponseTemplate {
-            let n = self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            self.0[n.min(self.0.len() - 1)].clone()
-        }
+    fn part(range: &str, bytes: Vec<u8>) -> HttpMockResponse {
+        HttpMockResponse::builder()
+            .status(206)
+            .header("content-range", range)
+            .body(bytes)
+            .build()
     }
 
-    fn part(range: &str, bytes: Vec<u8>) -> ResponseTemplate {
-        ResponseTemplate::new(206)
-            .insert_header("content-range", range)
-            .set_body_bytes(bytes)
-    }
-
-    /// The log read through storage that sends `answers` in turn, and the
-    /// ranges ngt asked for.
+    /// The log read through storage that sends `answers` in turn (#415),
+    /// and the ranges ngt asked for.
     async fn read(
         window: usize,
-        answers: Vec<ResponseTemplate>,
+        answers: Vec<HttpMockResponse>,
     ) -> (ngt_core::Result<ngt_core::ci::JobLog>, Vec<String>) {
         let (server, client) = client(window).await;
-        link_to(&server, &format!("{}{LINK}", server.uri())).await;
-        Mock::given(method("GET"))
-            .and(path("/blob/job-logs.txt"))
-            .respond_with(Answers(answers, Default::default()))
-            .mount(&server)
+        link_to(&server, &format!("{}{LINK}", server.base_url())).await;
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let ranges = std::sync::Arc::clone(&asked);
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path("/blob/job-logs.txt");
+                let count = std::sync::atomic::AtomicUsize::new(0);
+                then.respond_with(move |req| {
+                    if let Some(range) = req.headers().get("range") {
+                        ranges
+                            .lock()
+                            .unwrap()
+                            .push(range.to_str().unwrap().to_owned());
+                    }
+                    let n = count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    answers[n.min(answers.len() - 1)].clone()
+                });
+            })
             .await;
         let got = client.job_log("o/r", 7).await;
-        let asked = server
-            .received_requests()
-            .await
-            .unwrap()
-            .iter()
-            .filter_map(|r| r.headers.get("range")?.to_str().ok().map(String::from))
-            .collect();
+        let asked = asked.lock().unwrap().clone();
         (got, asked)
     }
 
@@ -4586,7 +4738,10 @@ mod job_logs {
         ] {
             let answer = match range {
                 Some(range) => part(range, log(64)),
-                None => ResponseTemplate::new(206).set_body_bytes(log(64)),
+                None => HttpMockResponse::builder()
+                    .status(206)
+                    .body(log(64))
+                    .build(),
             };
             let (got, _) = read(64, vec![answer]).await;
             let err = got.unwrap_err();
@@ -4620,7 +4775,10 @@ mod job_logs {
             64,
             vec![
                 head.clone(),
-                ResponseTemplate::new(200).set_body_bytes(log(200)),
+                HttpMockResponse::builder()
+                    .status(200)
+                    .body(log(200))
+                    .build(),
             ],
         )
         .await;
@@ -4628,7 +4786,13 @@ mod job_logs {
         assert!(err.to_string().contains("more than"), "{err}");
         let (got, _) = read(
             64,
-            vec![head, ResponseTemplate::new(200).set_body_bytes(log(50))],
+            vec![
+                head,
+                HttpMockResponse::builder()
+                    .status(200)
+                    .body(log(50))
+                    .build(),
+            ],
         )
         .await;
         let got = got.unwrap();
@@ -4656,8 +4820,12 @@ mod job_logs {
     /// (RFC 9110 §15.5.17). Any other 416 is an error.
     #[tokio::test]
     async fn an_empty_log_is_read_as_empty() {
-        let unsatisfied =
-            |range: &str| ResponseTemplate::new(416).insert_header("content-range", range);
+        let unsatisfied = |range: &str| {
+            HttpMockResponse::builder()
+                .status(416)
+                .header("content-range", range)
+                .build()
+        };
         let (got, _) = read(64, vec![unsatisfied("bytes */0")]).await;
         let got = got.unwrap();
         assert_eq!((got.bytes.len(), got.total, got.start), (0, 0, 0));
@@ -4668,10 +4836,11 @@ mod job_logs {
     #[tokio::test]
     async fn a_running_job_has_no_log_yet() {
         let (server, client) = client(1024).await;
-        Mock::given(method("GET"))
-            .and(path("/repos/o/r/actions/jobs/7/logs"))
-            .respond_with(ResponseTemplate::new(404))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path("/repos/o/r/actions/jobs/7/logs");
+                then.status(404);
+            })
             .await;
         let err = client.job_log("o/r", 7).await.unwrap_err();
         assert_eq!(err.code(), ErrorCode::NotFound, "{err}");
@@ -4683,12 +4852,11 @@ mod job_logs {
     #[tokio::test]
     async fn an_expired_log_says_so() {
         let (server, client) = client(1024).await;
-        Mock::given(method("GET"))
-            .and(path("/repos/o/r/actions/jobs/7/logs"))
-            .respond_with(ResponseTemplate::new(410).set_body_string(
-                r#"{"message":"Server Error","documentation_url":"https://docs.github.com/rest/actions/workflow-jobs#download-job-logs-for-a-workflow-run","status":"410"}"#,
-            ))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path("/repos/o/r/actions/jobs/7/logs");
+                then.status(410).body(r#"{"message":"Server Error","documentation_url":"https://docs.github.com/rest/actions/workflow-jobs#download-job-logs-for-a-workflow-run","status":"410"}"#);
+            })
             .await;
         let err = client.job_log("o/r", 7).await.unwrap_err();
         assert_ne!(err.code(), ErrorCode::NotFound, "{err}");
@@ -4715,11 +4883,12 @@ mod job_logs {
     #[tokio::test]
     async fn an_expired_link_says_so_and_never_shows_the_link() {
         let (server, client) = client(1024).await;
-        link_to(&server, &format!("{}{LINK}", server.uri())).await;
-        Mock::given(method("GET"))
-            .and(path("/blob/job-logs.txt"))
-            .respond_with(ResponseTemplate::new(403).set_body_string("AuthenticationFailed"))
-            .mount(&server)
+        link_to(&server, &format!("{}{LINK}", server.base_url())).await;
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path("/blob/job-logs.txt");
+                then.status(403).body("AuthenticationFailed");
+            })
             .await;
         let err = client.job_log("o/r", 7).await.unwrap_err();
         assert!(err.to_string().contains("expired"), "{err}");
@@ -4734,10 +4903,11 @@ mod job_logs {
     #[tokio::test]
     async fn a_redirect_without_a_link_is_an_error() {
         let (server, client) = client(1024).await;
-        Mock::given(method("GET"))
-            .and(path("/repos/o/r/actions/jobs/7/logs"))
-            .respond_with(ResponseTemplate::new(302))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path("/repos/o/r/actions/jobs/7/logs");
+                then.status(302);
+            })
             .await;
         let err = client.job_log("o/r", 7).await.unwrap_err();
         assert!(err.to_string().contains("no link"), "{err}");
@@ -4750,9 +4920,9 @@ mod actions {
     use super::*;
 
     async fn client() -> (MockServer, Client) {
-        let server = MockServer::start().await;
+        let server = MockServer::start_async().await;
         let client = Client::for_local_test(
-            &format!("{}/graphql", server.uri()),
+            &format!("{}/graphql", server.base_url()),
             SecretString::from(TOKEN.to_owned()),
             fast(),
         )
@@ -4770,10 +4940,12 @@ mod actions {
             (1, include_str!("fixtures/annotations_servo_clippy.json")),
             (2, include_str!("fixtures/annotations_pytest_generic.json")),
         ] {
-            Mock::given(method("GET"))
-                .and(path(format!("/repos/o/r/check-runs/{id}/annotations")))
-                .respond_with(ResponseTemplate::new(200).set_body_string(fixture))
-                .mount(&server)
+            server
+                .mock_async(|when, then| {
+                    when.method("GET")
+                        .path(format!("/repos/o/r/check-runs/{id}/annotations"));
+                    then.status(200).body(fixture);
+                })
                 .await;
         }
         let servo = ngt_github::actions::check_annotations(&client, "o/r", 1)
@@ -4805,32 +4977,32 @@ mod actions {
     #[tokio::test]
     async fn a_job_leads_to_its_run_and_its_failed_jobs() {
         let (server, client) = client().await;
-        Mock::given(method("GET"))
-            .and(path("/repos/o/r/actions/jobs/7"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(json!({ "id": 7, "run_id": 42 })),
-            )
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path("/repos/o/r/actions/jobs/7");
+                then.status(200).json_body(json!({ "id": 7, "run_id": 42 }));
+            })
             .await;
-        Mock::given(method("GET"))
-            .and(path("/repos/o/r/actions/runs/42"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "id": 42, "name": "Lint", "run_attempt": 1, "status": "completed",
-                "conclusion": "failure", "head_sha": "a".repeat(40)
-            })))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path("/repos/o/r/actions/runs/42");
+                then.status(200).json_body(json!({
+                    "id": 42, "name": "Lint", "run_attempt": 1, "status": "completed",
+                    "conclusion": "failure", "head_sha": "a".repeat(40)
+                }));
+            })
             .await;
-        Mock::given(method("GET"))
-            .and(path("/repos/o/r/actions/runs/42/jobs"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(
-                json!({ "total_count": 4, "jobs": [
-                { "name": "lint", "conclusion": "failure" },
-                { "name": "vet", "conclusion": "success" },
-                { "name": "build", "conclusion": "cancelled" },
-                { "name": "docs", "conclusion": "skipped" }
-            ] }),
-            ))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path("/repos/o/r/actions/runs/42/jobs");
+                then.status(200)
+                    .json_body(json!({ "total_count": 4, "jobs": [
+                        { "name": "lint", "conclusion": "failure" },
+                        { "name": "vet", "conclusion": "success" },
+                        { "name": "build", "conclusion": "cancelled" },
+                        { "name": "docs", "conclusion": "skipped" }
+                    ] }));
+            })
             .await;
         let run = ngt_github::actions::run_of_job(&client, "o/r", 7)
             .await
@@ -4846,72 +5018,79 @@ mod actions {
     }
 
     /// A page of jobs, with a `Link` to the next page when `next`.
-    fn jobs_page(server: &MockServer, jobs: Value, next: bool) -> ResponseTemplate {
-        let r = ResponseTemplate::new(200).set_body_json(json!({ "total_count": 0, "jobs": jobs }));
-        if next {
-            r.insert_header(
-                "link",
-                format!("<{}/repos/o/r/next>; rel=\"next\"", server.uri()).as_str(),
-            )
-        } else {
-            r
-        }
+    fn jobs_page(server: &MockServer, jobs: Value, next: bool) -> Answer {
+        let link = next.then(|| format!("<{}/repos/o/r/next>; rel=\"next\"", server.base_url()));
+        answer(move |then| {
+            let then = then
+                .status(200)
+                .json_body(json!({ "total_count": 0, "jobs": jobs }));
+            match &link {
+                Some(link) => then.header("link", link.clone()),
+                None => then,
+            }
+        })
     }
 
     /// NEX-127: a failed job on page two still names the run's failure;
     /// page one alone said "no job of this run failed".
     #[tokio::test]
     async fn failed_jobs_reads_every_page() {
-        use wiremock::matchers::query_param;
         let (server, client) = client().await;
         let green: Vec<Value> = (0..100)
             .map(|i| json!({ "name": format!("test {i}"), "conclusion": "success" }))
             .collect();
-        Mock::given(method("GET"))
-            .and(path("/repos/o/r/actions/runs/42/jobs"))
-            .and(query_param("page", "1"))
-            .respond_with(jobs_page(&server, Value::Array(green), true))
-            .expect(1)
-            .mount(&server)
+        let mock1 = server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path("/repos/o/r/actions/runs/42/jobs")
+                    .query_param("page", "1");
+                then.and(jobs_page(&server, Value::Array(green), true));
+            })
             .await;
-        Mock::given(method("GET"))
-            .and(path("/repos/o/r/actions/runs/42/jobs"))
-            .and(query_param("page", "2"))
-            .respond_with(jobs_page(
-                &server,
-                json!([{ "name": "lint", "conclusion": "failure" }]),
-                false,
-            ))
-            .expect(1)
-            .mount(&server)
+        let mock2 = server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path("/repos/o/r/actions/runs/42/jobs")
+                    .query_param("page", "2");
+                then.and(jobs_page(
+                    &server,
+                    json!([{ "name": "lint", "conclusion": "failure" }]),
+                    false,
+                ));
+            })
             .await;
         let failed = ngt_github::actions::failed_jobs(&client, "o/r", 42)
             .await
             .unwrap();
         assert_eq!(failed, ["lint"]);
+        mock1.assert_async().await;
+        mock2.assert_async().await;
     }
 
     /// NEX-127: a later page that fails fails the read: part of a list
     /// must never look like all of it.
     #[tokio::test]
     async fn a_failed_later_page_fails_the_jobs_read() {
-        use wiremock::matchers::query_param;
         let (server, client) = client().await;
-        Mock::given(method("GET"))
-            .and(path("/repos/o/r/actions/runs/42/jobs"))
-            .and(query_param("page", "1"))
-            .respond_with(jobs_page(
-                &server,
-                json!([{ "name": "lint", "conclusion": "failure" }]),
-                true,
-            ))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path("/repos/o/r/actions/runs/42/jobs")
+                    .query_param("page", "1");
+                then.and(jobs_page(
+                    &server,
+                    json!([{ "name": "lint", "conclusion": "failure" }]),
+                    true,
+                ));
+            })
             .await;
-        Mock::given(method("GET"))
-            .and(path("/repos/o/r/actions/runs/42/jobs"))
-            .and(query_param("page", "2"))
-            .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "60"))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path("/repos/o/r/actions/runs/42/jobs")
+                    .query_param("page", "2");
+                then.status(429).header("retry-after", "60");
+            })
             .await;
         let err = ngt_github::actions::failed_jobs(&client, "o/r", 42)
             .await
@@ -4923,16 +5102,17 @@ mod actions {
     #[tokio::test]
     async fn a_list_past_the_cap_fails_after_ten_pages() {
         let (server, client) = client().await;
-        Mock::given(method("GET"))
-            .and(path("/repos/o/r/actions/runs/42/jobs"))
-            .respond_with(jobs_page(&server, json!([]), true))
-            .expect(10)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("GET").path("/repos/o/r/actions/runs/42/jobs");
+                then.and(jobs_page(&server, json!([]), true));
+            })
             .await;
         let err = ngt_github::actions::failed_jobs(&client, "o/r", 42)
             .await
             .unwrap_err();
         assert!(err.to_string().contains("more than 1000 jobs"), "{err}");
+        mock.assert_calls_async(10).await;
     }
 
     /// NEX-290: a run's jobs with their IDs, states and times, from a
@@ -4942,10 +5122,11 @@ mod actions {
         let (server, client) = client().await;
         let answer: Value =
             serde_json::from_str(include_str!("fixtures/run_jobs_cli_cli.json")).unwrap();
-        Mock::given(method("GET"))
-            .and(path("/repos/o/r/actions/runs/42/jobs"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path("/repos/o/r/actions/runs/42/jobs");
+                then.status(200).json_body(answer);
+            })
             .await;
         let jobs = ngt_github::actions::run_jobs(&client, "o/r", 42)
             .await
@@ -4968,13 +5149,14 @@ mod actions {
     #[tokio::test]
     async fn a_job_shows_only_what_the_host_said() {
         let (server, client) = client().await;
-        Mock::given(method("GET"))
-            .and(path("/repos/o/r/actions/runs/42/jobs"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "jobs": [
-                { "id": 7, "name": "test", "status": "in_progress", "conclusion": null,
-                  "started_at": "soon", "completed_at": null }
-            ] })))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path("/repos/o/r/actions/runs/42/jobs");
+                then.status(200).json_body(json!({ "jobs": [
+                    { "id": 7, "name": "test", "status": "in_progress", "conclusion": null,
+                      "started_at": "soon", "completed_at": null }
+                ] }));
+            })
             .await;
         let jobs = ngt_github::actions::run_jobs(&client, "o/r", 42)
             .await
@@ -4984,13 +5166,14 @@ mod actions {
         assert_eq!(jobs[0].conclusion, None);
         assert_eq!(jobs[0].started_at_ms, None);
         assert!(!jobs[0].failed());
-        server.reset().await;
-        Mock::given(method("GET"))
-            .and(path("/repos/o/r/actions/runs/42/jobs"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "jobs": [
-                { "id": 7, "name": "test", "conclusion": "failure" }
-            ] })))
-            .mount(&server)
+        server.reset_async().await;
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path("/repos/o/r/actions/runs/42/jobs");
+                then.status(200).json_body(json!({ "jobs": [
+                    { "id": 7, "name": "test", "conclusion": "failure" }
+                ] }));
+            })
             .await;
         let err = ngt_github::actions::run_jobs(&client, "o/r", 42)
             .await
@@ -5002,32 +5185,35 @@ mod actions {
     /// NEX-127: a failed job on page two still counts.
     #[tokio::test]
     async fn run_jobs_reads_every_page() {
-        use wiremock::matchers::query_param;
         let (server, client) = client().await;
         let job = |id: u64, conclusion: &str| {
             json!({ "id": id, "name": format!("job {id}"), "status": "completed",
                     "conclusion": conclusion })
         };
         let green: Vec<Value> = (1..=100).map(|i| job(i, "success")).collect();
-        Mock::given(method("GET"))
-            .and(path("/repos/o/r/actions/runs/42/jobs"))
-            .and(query_param("page", "1"))
-            .respond_with(jobs_page(&server, Value::Array(green), true))
-            .expect(1)
-            .mount(&server)
+        let mock1 = server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path("/repos/o/r/actions/runs/42/jobs")
+                    .query_param("page", "1");
+                then.and(jobs_page(&server, Value::Array(green), true));
+            })
             .await;
-        Mock::given(method("GET"))
-            .and(path("/repos/o/r/actions/runs/42/jobs"))
-            .and(query_param("page", "2"))
-            .respond_with(jobs_page(&server, json!([job(101, "failure")]), false))
-            .expect(1)
-            .mount(&server)
+        let mock2 = server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path("/repos/o/r/actions/runs/42/jobs")
+                    .query_param("page", "2");
+                then.and(jobs_page(&server, json!([job(101, "failure")]), false));
+            })
             .await;
         let jobs = ngt_github::actions::run_jobs(&client, "o/r", 42)
             .await
             .unwrap();
         assert_eq!(jobs.len(), 101);
         assert_eq!(jobs.iter().find(|j| j.failed()).map(|j| j.id), Some(101));
+        mock1.assert_async().await;
+        mock2.assert_async().await;
     }
 
     /// AGENTS.md's failure paths through the real client: 403, 429, a
@@ -5035,20 +5221,24 @@ mod actions {
     /// Each is an error with its code; no part of the list comes back.
     #[tokio::test]
     async fn a_failed_jobs_read_is_an_error_with_its_code() {
-        use wiremock::matchers::query_param;
-        let slow = ResponseTemplate::new(200)
-            .set_body_json(json!({ "jobs": [] }))
-            .set_delay(Duration::from_secs(1));
-        let cases: Vec<(&str, ResponseTemplate, ErrorCode, Duration)> = vec![
+        let slow = answer(|then| {
+            then.status(200)
+                .json_body(json!({ "jobs": [] }))
+                .delay(Duration::from_secs(1))
+        });
+        let cases: Vec<(&str, Answer, ErrorCode, Duration)> = vec![
             (
                 "403",
-                ResponseTemplate::new(403).set_body_json(json!({ "message": "Forbidden" })),
+                answer(|then| {
+                    then.status(403)
+                        .json_body(json!({ "message": "Forbidden" }))
+                }),
                 ErrorCode::Host,
                 Duration::from_secs(5),
             ),
             (
                 "429",
-                ResponseTemplate::new(429).set_body_string("slow down"),
+                answer(|then| then.status(429).body("slow down")),
                 ErrorCode::RateLimited,
                 Duration::from_secs(5),
             ),
@@ -5060,20 +5250,21 @@ mod actions {
             ),
             (
                 "malformed",
-                ResponseTemplate::new(200).set_body_string("{\"jobs\": ["),
+                answer(|then| then.status(200).body("{\"jobs\": [")),
                 ErrorCode::Host,
                 Duration::from_secs(5),
             ),
         ];
-        for (name, answer, code, request_timeout) in cases {
-            let server = MockServer::start().await;
-            Mock::given(method("GET"))
-                .and(path("/repos/o/r/actions/runs/42/jobs"))
-                .respond_with(answer)
-                .mount(&server)
+        for (name, send, code, request_timeout) in cases {
+            let server = MockServer::start_async().await;
+            server
+                .mock_async(|when, then| {
+                    when.method("GET").path("/repos/o/r/actions/runs/42/jobs");
+                    then.and(send);
+                })
                 .await;
             let client = Client::for_local_test(
-                &format!("{}/graphql", server.uri()),
+                &format!("{}/graphql", server.base_url()),
                 SecretString::from(TOKEN.to_owned()),
                 Pacing {
                     request_timeout,
@@ -5089,17 +5280,21 @@ mod actions {
         let (server, client) = client().await;
         let job = json!({ "id": 7, "name": "lint", "status": "completed",
                           "conclusion": "failure" });
-        Mock::given(method("GET"))
-            .and(path("/repos/o/r/actions/runs/42/jobs"))
-            .and(query_param("page", "1"))
-            .respond_with(jobs_page(&server, json!([job]), true))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path("/repos/o/r/actions/runs/42/jobs")
+                    .query_param("page", "1");
+                then.and(jobs_page(&server, json!([job]), true));
+            })
             .await;
-        Mock::given(method("GET"))
-            .and(path("/repos/o/r/actions/runs/42/jobs"))
-            .and(query_param("page", "2"))
-            .respond_with(ResponseTemplate::new(429).insert_header("retry-after", "60"))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path("/repos/o/r/actions/runs/42/jobs")
+                    .query_param("page", "2");
+                then.status(429).header("retry-after", "60");
+            })
             .await;
         let err = ngt_github::actions::run_jobs(&client, "o/r", 42)
             .await
@@ -5110,7 +5305,6 @@ mod actions {
     /// NEX-127: the runs of a commit come from every page too.
     #[tokio::test]
     async fn runs_for_head_reads_every_page() {
-        use wiremock::matchers::query_param;
         let (server, client) = client().await;
         let head = "a".repeat(40);
         let run = |id: u64| {
@@ -5118,27 +5312,27 @@ mod actions {
                     "conclusion": "failure", "head_sha": head })
         };
         let first: Vec<Value> = (1..=100).map(run).collect();
-        Mock::given(method("GET"))
-            .and(path("/repos/o/r/actions/runs"))
-            .and(query_param("page", "1"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(json!({ "total_count": 101, "workflow_runs": first }))
-                    .insert_header(
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path("/repos/o/r/actions/runs")
+                    .query_param("page", "1");
+                then.status(200)
+                    .json_body(json!({ "total_count": 101, "workflow_runs": first }))
+                    .header(
                         "link",
-                        format!("<{}/repos/o/r/next>; rel=\"next\"", server.uri()).as_str(),
-                    ),
-            )
-            .mount(&server)
+                        format!("<{}/repos/o/r/next>; rel=\"next\"", server.base_url()).as_str(),
+                    );
+            })
             .await;
-        Mock::given(method("GET"))
-            .and(path("/repos/o/r/actions/runs"))
-            .and(query_param("page", "2"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(json!({ "total_count": 101, "workflow_runs": [run(101)] })),
-            )
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path("/repos/o/r/actions/runs")
+                    .query_param("page", "2");
+                then.status(200)
+                    .json_body(json!({ "total_count": 101, "workflow_runs": [run(101)] }));
+            })
             .await;
         let runs = ngt_github::actions::runs_for_head(&client, "o/r", &head)
             .await
@@ -5151,9 +5345,9 @@ mod actions {
     /// at least `mutation_gap` apart.
     #[tokio::test]
     async fn writes_wait_the_mutation_gap() {
-        let server = MockServer::start().await;
+        let server = MockServer::start_async().await;
         let client = Client::for_local_test(
-            &format!("{}/graphql", server.uri()),
+            &format!("{}/graphql", server.base_url()),
             SecretString::from(TOKEN.to_owned()),
             Pacing {
                 mutation_gap: Duration::from_millis(300),
@@ -5161,11 +5355,12 @@ mod actions {
             },
         )
         .unwrap();
-        Mock::given(method("POST"))
-            .and(path("/repos/o/r/actions/runs/42/rerun-failed-jobs"))
-            .respond_with(ResponseTemplate::new(201).set_body_json(json!({})))
-            .expect(2)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .path("/repos/o/r/actions/runs/42/rerun-failed-jobs");
+                then.status(201).json_body(json!({}));
+            })
             .await;
         let start = std::time::Instant::now();
         for _ in 0..2 {
@@ -5178,15 +5373,16 @@ mod actions {
             "{:?}",
             start.elapsed()
         );
+        mock.assert_calls_async(2).await;
     }
 
     /// NEX-129: the gap counts from the end of the last write: a slow
     /// write is followed by the full gap, not by what is left of it.
     #[tokio::test]
     async fn the_mutation_gap_counts_from_the_end_of_a_write() {
-        let server = MockServer::start().await;
+        let server = MockServer::start_async().await;
         let client = Client::for_local_test(
-            &format!("{}/graphql", server.uri()),
+            &format!("{}/graphql", server.base_url()),
             SecretString::from(TOKEN.to_owned()),
             Pacing {
                 mutation_gap: Duration::from_millis(300),
@@ -5194,15 +5390,14 @@ mod actions {
             },
         )
         .unwrap();
-        Mock::given(method("POST"))
-            .and(path("/repos/o/r/actions/runs/42/rerun-failed-jobs"))
-            .respond_with(
-                ResponseTemplate::new(201)
-                    .set_body_json(json!({}))
-                    .set_delay(Duration::from_millis(300)),
-            )
-            .expect(2)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .path("/repos/o/r/actions/runs/42/rerun-failed-jobs");
+                then.status(201)
+                    .json_body(json!({}))
+                    .delay(Duration::from_millis(300));
+            })
             .await;
         let start = std::time::Instant::now();
         for _ in 0..2 {
@@ -5216,21 +5411,24 @@ mod actions {
             "{:?}",
             start.elapsed()
         );
+        mock.assert_calls_async(2).await;
     }
 
     #[tokio::test]
     async fn the_rerun_is_sent_once_even_on_a_502() {
         let (server, client) = client().await;
-        Mock::given(method("POST"))
-            .and(path("/repos/o/r/actions/runs/42/rerun-failed-jobs"))
-            .respond_with(ResponseTemplate::new(502))
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .path("/repos/o/r/actions/runs/42/rerun-failed-jobs");
+                then.status(502);
+            })
             .await;
         let err = ngt_github::actions::rerun_failed(&client, "o/r", 42)
             .await
             .unwrap_err();
         assert!(err.may_have_applied(), "{err}");
+        mock.assert_async().await;
     }
 
     /// NEX-196: a REST write that GitHub refuses as it is (422) is
@@ -5240,29 +5438,28 @@ mod actions {
     #[tokio::test]
     async fn a_refused_rerun_is_host_refused_and_a_read_is_not() {
         let (server, client) = client().await;
-        Mock::given(method("POST"))
-            .and(path("/repos/o/r/actions/runs/42/rerun-failed-jobs"))
-            .respond_with(
-                ResponseTemplate::new(422).set_body_json(json!({ "message": "Validation Failed" })),
-            )
-            .expect(1)
-            .mount(&server)
+        let mock1 = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .path("/repos/o/r/actions/runs/42/rerun-failed-jobs");
+                then.status(422)
+                    .json_body(json!({ "message": "Validation Failed" }));
+            })
             .await;
-        Mock::given(method("POST"))
-            .and(path("/repos/o/r/actions/runs/43/rerun-failed-jobs"))
-            .respond_with(
-                ResponseTemplate::new(403)
-                    .set_body_json(json!({ "message": "Resource not accessible by integration" })),
-            )
-            .expect(1)
-            .mount(&server)
+        let mock2 = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .path("/repos/o/r/actions/runs/43/rerun-failed-jobs");
+                then.status(403)
+                    .json_body(json!({ "message": "Resource not accessible by integration" }));
+            })
             .await;
-        Mock::given(method("GET"))
-            .and(path("/repos/o/r/actions/runs/42"))
-            .respond_with(
-                ResponseTemplate::new(422).set_body_json(json!({ "message": "Validation Failed" })),
-            )
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path("/repos/o/r/actions/runs/42");
+                then.status(422)
+                    .json_body(json!({ "message": "Validation Failed" }));
+            })
             .await;
         let err = ngt_github::actions::rerun_failed(&client, "o/r", 42)
             .await
@@ -5282,6 +5479,8 @@ mod actions {
             .await
             .unwrap_err();
         assert_eq!(read.code(), ErrorCode::Host, "{read}");
+        mock1.assert_async().await;
+        mock2.assert_async().await;
     }
 
     /// NEX-196: an `UNPROCESSABLE` error on a query is not a refused
@@ -5289,12 +5488,14 @@ mod actions {
     #[tokio::test]
     async fn an_unprocessable_query_stays_host() {
         let (server, client) = client().await;
-        Mock::given(method("POST"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": null,
-                "errors": [{ "type": "UNPROCESSABLE", "message": "Something is wrong" }]
-            })))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(json!({
+                    "data": null,
+                    "errors": [{ "type": "UNPROCESSABLE", "message": "Something is wrong" }]
+                }));
+            })
             .await;
         let err = client
             .graphql::<Value>("query { viewer { login } }", json!({}))
@@ -5306,16 +5507,18 @@ mod actions {
     #[tokio::test]
     async fn a_rerun_goes_to_the_runs_path_with_the_token() {
         let (server, client) = client().await;
-        Mock::given(method("POST"))
-            .and(path("/repos/o/r/actions/runs/42/rerun-failed-jobs"))
-            .and(header("authorization", format!("Bearer {TOKEN}").as_str()))
-            .respond_with(ResponseTemplate::new(201).set_body_json(json!({})))
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .path("/repos/o/r/actions/runs/42/rerun-failed-jobs")
+                    .header("authorization", format!("Bearer {TOKEN}").as_str());
+                then.status(201).json_body(json!({}));
+            })
             .await;
         ngt_github::actions::rerun_failed(&client, "o/r", 42)
             .await
             .unwrap();
+        mock.assert_async().await;
     }
 }
 
@@ -5336,66 +5539,67 @@ mod latest_release {
 
     #[tokio::test]
     async fn reads_the_tag_with_no_token() {
-        let server = MockServer::start().await;
-        Mock::given(method("GET"))
-            .and(path("/repos/o/r/releases/latest"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "tag_name": "v0.4.0", "draft": false, "prerelease": false,
-                "body": "Notes are host text and are never read."
-            })))
-            .expect(1)
-            .mount(&server)
+        let server = MockServer::start_async().await;
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path("/repos/o/r/releases/latest")
+                    .header_missing("authorization")
+                    .header_missing("cookie")
+                    .header_missing("x-github-next-global-id")
+                    .header_matches("user-agent", "^ngt/");
+                then.status(200).json_body(json!({
+                    "tag_name": "v0.4.0", "draft": false, "prerelease": false,
+                    "body": "Notes are host text and are never read."
+                }));
+            })
             .await;
-        let tag = latest_release_tag(&server.uri(), "o/r", &fast())
+        let tag = latest_release_tag(&server.base_url(), "o/r", &fast())
             .await
             .unwrap();
         assert_eq!(tag.as_deref(), Some("v0.4.0"));
-        let sent = &server.received_requests().await.unwrap()[0];
-        for h in ["authorization", "cookie", "x-github-next-global-id"] {
-            assert!(!sent.headers.contains_key(h), "{h} sent");
-        }
-        assert!(
-            sent.headers
-                .get("user-agent")
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .starts_with("ngt/")
-        );
+        // No token, no cookie, no GraphQL header, our own user agent: the
+        // request matched.
+        mock.assert_async().await;
     }
 
     #[tokio::test]
     async fn no_release_and_failures() {
-        let server = MockServer::start().await;
-        let answer = |path_: &'static str, r: ResponseTemplate| {
-            Mock::given(method("GET")).and(path(path_)).respond_with(r)
-        };
-        answer("/repos/o/none/releases/latest", ResponseTemplate::new(404))
-            .mount(&server)
-            .await;
-        answer("/repos/o/down/releases/latest", ResponseTemplate::new(503))
-            .mount(&server)
-            .await;
-        answer(
-            "/repos/o/moved/releases/latest",
-            ResponseTemplate::new(301).insert_header("location", "https://example.com/x"),
-        )
-        .mount(&server)
-        .await;
-        answer(
-            "/repos/o/odd/releases/latest",
-            ResponseTemplate::new(200).set_body_string("{\"name\": 1}"),
-        )
-        .mount(&server)
-        .await;
-        answer(
-            "/repos/o/huge/releases/latest",
-            ResponseTemplate::new(200).set_body_string("x".repeat(2 * 1024 * 1024)),
-        )
-        .mount(&server)
-        .await;
+        let server = MockServer::start_async().await;
+        let mut mocks = Vec::new();
+        for (path, send) in [
+            (
+                "/repos/o/none/releases/latest",
+                answer(|then| then.status(404)),
+            ),
+            (
+                "/repos/o/down/releases/latest",
+                answer(|then| then.status(503)),
+            ),
+            (
+                "/repos/o/moved/releases/latest",
+                answer(|then| then.status(301).header("location", "https://example.com/x")),
+            ),
+            (
+                "/repos/o/odd/releases/latest",
+                answer(|then| then.status(200).body("{\"name\": 1}")),
+            ),
+            (
+                "/repos/o/huge/releases/latest",
+                answer(|then| then.status(200).body("x".repeat(2 * 1024 * 1024))),
+            ),
+        ] {
+            mocks.push(
+                server
+                    .mock_async(|when, then| {
+                        when.method("GET").path(path);
+                        then.and(send);
+                    })
+                    .await,
+            );
+        }
         let read = |repo: &'static str| {
-            let uri = server.uri();
+            let uri = server.base_url();
             async move { latest_release_tag(&uri, repo, &fast()).await }
         };
         assert_eq!(read("o/none").await.unwrap(), None);
@@ -5403,7 +5607,9 @@ mod latest_release {
             assert!(read(repo).await.is_err(), "{repo}");
         }
         // Each asked once: nothing is retried, no redirect followed.
-        assert_eq!(server.received_requests().await.unwrap().len(), 5);
+        for mock in &mocks {
+            mock.assert_async().await;
+        }
     }
 
     #[tokio::test]
@@ -5427,7 +5633,6 @@ mod xray {
     use super::*;
     use ngt_core::cache::{Cache, Owner};
     use ngt_core::xray::Stored;
-    use wiremock::matchers::query_param;
 
     const PR_NODE: &str = "PR_kwDOI9DLB86fmbyr";
     const COMMIT: &str = "d383856fdf7fca8583bfcc551182a88ed8cbfdfa";
@@ -5446,7 +5651,7 @@ mod xray {
     fn client(server: &MockServer, pacing: Pacing) -> GitHub {
         GitHub::new(
             Client::for_local_test(
-                &format!("{}/graphql", server.uri()),
+                &format!("{}/graphql", server.base_url()),
                 SecretString::from(TOKEN.to_owned()),
                 pacing,
             )
@@ -5476,22 +5681,22 @@ mod xray {
         (one, page(&nodes[first..], None, &head2))
     }
 
-    async fn mount_pages(server: &MockServer, one: Value, two: ResponseTemplate) {
-        Mock::given(method("POST"))
-            .and(body_string_contains("changedFilesIfAvailable"))
-            .and(body_partial_json(
-                json!({ "variables": { "after": null, "first": true } }),
-            ))
-            .respond_with(ResponseTemplate::new(200).set_body_json(one))
-            .mount(server)
+    async fn mount_pages(server: &MockServer, one: Value, two: Answer) {
+        server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("changedFilesIfAvailable")
+                    .json_body_includes(
+                        json!({ "variables": { "after": null, "first": true } }).to_string(),
+                    );
+                then.status(200).json_body(one);
+            })
             .await;
-        Mock::given(method("POST"))
-            .and(body_string_contains("changedFilesIfAvailable"))
-            .and(body_partial_json(
-                json!({ "variables": { "id": PR_NODE, "after": "Y3Vyc29yOjU= 1", "first": false } }),
-            ))
-            .respond_with(two)
-            .mount(server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("changedFilesIfAvailable").json_body_includes(json!({ "variables": { "id": PR_NODE, "after": "Y3Vyc29yOjU= 1", "first": false } }).to_string());
+                then.and(two);
+            })
             .await;
     }
 
@@ -5501,7 +5706,12 @@ mod xray {
     async fn commit_pages_are_one_list() {
         let (server, gh) = setup().await;
         let (one, two) = pages(5, None);
-        mount_pages(&server, one, ResponseTemplate::new(200).set_body_json(two)).await;
+        mount_pages(
+            &server,
+            one,
+            answer(move |then| then.status(200).json_body(two.clone())),
+        )
+        .await;
         let list = gh.pr_commits(PR_NODE, 7).await.unwrap();
         assert_eq!((list.commits.len(), list.total), (8, 8));
         assert!(list.complete());
@@ -5517,7 +5727,12 @@ mod xray {
     async fn a_push_between_pages_fails_the_read() {
         let (server, gh) = setup().await;
         let (one, two) = pages(5, Some(&"f".repeat(40)));
-        mount_pages(&server, one, ResponseTemplate::new(200).set_body_json(two)).await;
+        mount_pages(
+            &server,
+            one,
+            answer(move |then| then.status(200).json_body(two.clone())),
+        )
+        .await;
         let err = gh.pr_commits(PR_NODE, 7).await.unwrap_err();
         assert!(err.to_string().contains("changed while"), "{err}");
     }
@@ -5530,22 +5745,24 @@ mod xray {
         let mut answer = fixture("commit_files_ratatui_d383856.json");
         let all = answer["files"].as_array().unwrap().clone();
         answer["files"] = Value::Array(all[..3].to_vec());
-        Mock::given(method("GET"))
-            .and(path(COMMIT_PATH))
-            .and(query_param("page", "1"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("link", format!("<{COMMIT_PATH}?page=2>; rel=\"next\""))
-                    .set_body_json(answer.clone()),
-            )
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path(COMMIT_PATH)
+                    .query_param("page", "1");
+                then.status(200)
+                    .header("link", format!("<{COMMIT_PATH}?page=2>; rel=\"next\""))
+                    .json_body(answer.clone());
+            })
             .await;
         answer["files"] = Value::Array(all[3..].to_vec());
-        Mock::given(method("GET"))
-            .and(path(COMMIT_PATH))
-            .and(query_param("page", "2"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(answer.clone()))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path(COMMIT_PATH)
+                    .query_param("page", "2");
+                then.status(200).json_body(answer.clone());
+            })
             .await;
         let files = gh.commit_files("ratatui/ratatui", COMMIT, 7).await.unwrap();
         assert!(files.complete);
@@ -5555,15 +5772,13 @@ mod xray {
         assert_eq!(paths[4], "examples/apps/popup/src/main.rs");
 
         let (server, gh) = setup().await;
-        Mock::given(method("GET"))
-            .and(path(COMMIT_PATH))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .insert_header("link", format!("<{COMMIT_PATH}?page=9>; rel=\"next\""))
-                    .set_body_json(answer.clone()),
-            )
-            .expect(10)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("GET").path(COMMIT_PATH);
+                then.status(200)
+                    .header("link", format!("<{COMMIT_PATH}?page=9>; rel=\"next\""))
+                    .json_body(answer.clone());
+            })
             .await;
         let files = gh.commit_files("ratatui/ratatui", COMMIT, 7).await.unwrap();
         assert!(!files.complete, "a 10th page with a next link is cut");
@@ -5573,10 +5788,11 @@ mod xray {
         let mut full = answer.clone();
         let one = all[0].clone();
         full["files"] = Value::Array(vec![one; 3_000]);
-        Mock::given(method("GET"))
-            .and(path(COMMIT_PATH))
-            .respond_with(ResponseTemplate::new(200).set_body_json(full))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path(COMMIT_PATH);
+                then.status(200).json_body(full);
+            })
             .await;
         let files = gh.commit_files("ratatui/ratatui", COMMIT, 7).await.unwrap();
         assert_eq!(files.files.len(), 3_000);
@@ -5584,16 +5800,18 @@ mod xray {
 
         let (server, gh) = setup().await;
         answer["sha"] = json!("e".repeat(40));
-        Mock::given(method("GET"))
-            .and(path(COMMIT_PATH))
-            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path(COMMIT_PATH);
+                then.status(200).json_body(answer);
+            })
             .await;
         let err = gh
             .commit_files("ratatui/ratatui", COMMIT, 7)
             .await
             .unwrap_err();
         assert!(err.to_string().contains("another commit"), "{err}");
+        mock.assert_calls_async(10).await;
     }
 
     /// NEX-244: GitHub gives a binary file no patch and 0 added, 0
@@ -5620,10 +5838,12 @@ mod xray {
         copied["filename"] = json!("extensions/css-language-features/icons/copy.png");
         copied["previous_filename"] = json!("extensions/css-language-features/icons/css.png");
         answer["files"].as_array_mut().unwrap().push(copied);
-        Mock::given(method("GET"))
-            .and(path(format!("/repos/microsoft/vscode/commits/{VSCODE}")))
-            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path(format!("/repos/microsoft/vscode/commits/{VSCODE}"));
+                then.status(200).json_body(answer);
+            })
             .await;
         let files = gh
             .commit_files("microsoft/vscode", VSCODE, 7)
@@ -5638,13 +5858,13 @@ mod xray {
         // berry's renamed zips, as GitHub lists them.
         const BERRY: &str = "3ad9e35026e514632a5ff8551d8308852094befd";
         let (berry_server, berry_gh) = setup().await;
-        Mock::given(method("GET"))
-            .and(path(format!("/repos/yarnpkg/berry/commits/{BERRY}")))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(fixture("commit_files_berry_3ad9e35.json")),
-            )
-            .mount(&berry_server)
+        berry_server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path(format!("/repos/yarnpkg/berry/commits/{BERRY}"));
+                then.status(200)
+                    .json_body(fixture("commit_files_berry_3ad9e35.json"));
+            })
             .await;
         let zips = berry_gh
             .commit_files("yarnpkg/berry", BERRY, 7)
@@ -5670,27 +5890,28 @@ mod xray {
         };
         let cache = Cache::open(&dir, &owner).unwrap();
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .and(body_string_contains("fragment Detail"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(fixture("pr_detail_ratatui_1997.json")),
-            )
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("fragment Detail");
+                then.status(200)
+                    .json_body(fixture("pr_detail_ratatui_1997.json"));
+            })
             .await;
-        Mock::given(method("POST"))
-            .and(body_string_contains("changedFilesIfAvailable"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(fixture("pr_commits_ratatui_1997.json")),
-            )
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("changedFilesIfAvailable");
+                then.status(200)
+                    .json_body(fixture("pr_commits_ratatui_1997.json"));
+            })
             .await;
         // The vscode commit's files, as if the PR's commit had them.
         let mut answer = fixture("commit_files_vscode_d412f89.json");
         answer["sha"] = json!(COMMIT);
-        Mock::given(method("GET"))
-            .and(path(COMMIT_PATH))
-            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path(COMMIT_PATH);
+                then.status(200).json_body(answer);
+            })
             .await;
         let target = ngt_core::grammar::PrTarget::parse("ratatui/ratatui#1997").unwrap();
         ngt_core::agent::read_xray(&gh, &cache, &target, clock)
@@ -5727,27 +5948,26 @@ mod xray {
         };
         let cache = Cache::open(&dir, &owner).unwrap();
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .and(body_string_contains("fragment Detail"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(fixture("pr_detail_ratatui_1997.json")),
-            )
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("fragment Detail");
+                then.status(200)
+                    .json_body(fixture("pr_detail_ratatui_1997.json"));
+            })
             .await;
-        Mock::given(method("POST"))
-            .and(body_string_contains("changedFilesIfAvailable"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(fixture("pr_commits_ratatui_1997.json")),
-            )
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("changedFilesIfAvailable");
+                then.status(200)
+                    .json_body(fixture("pr_commits_ratatui_1997.json"));
+            })
             .await;
-        Mock::given(method("GET"))
-            .and(path(COMMIT_PATH))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(fixture("commit_files_ratatui_d383856.json")),
-            )
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path(COMMIT_PATH);
+                then.status(200)
+                    .json_body(fixture("commit_files_ratatui_d383856.json"));
+            })
             .await;
         let target = ngt_core::grammar::PrTarget::parse("ratatui/ratatui#1997").unwrap();
         // The CLI's `--sync` (detail, then commits) stores a PR the cache
@@ -5781,35 +6001,42 @@ mod xray {
             request_timeout: Duration::from_millis(150),
             ..fast()
         };
-        let slow = ResponseTemplate::new(200)
-            .set_body_json(json!({}))
-            .set_delay(Duration::from_secs(1));
-        let cases: Vec<(&str, ResponseTemplate, ErrorCode, Pacing)> = vec![
+        let slow = answer(|then| {
+            then.status(200)
+                .json_body(json!({}))
+                .delay(Duration::from_secs(1))
+        });
+        let cases: Vec<(&str, Answer, ErrorCode, Pacing)> = vec![
             (
                 "403",
-                ResponseTemplate::new(403).set_body_json(json!({ "message": "Forbidden" })),
+                answer(|then| {
+                    then.status(403)
+                        .json_body(json!({ "message": "Forbidden" }))
+                }),
                 ErrorCode::Host,
                 fast(),
             ),
             (
                 "429",
-                ResponseTemplate::new(429).set_body_string("slow down"),
+                answer(|then| then.status(429).body("slow down")),
                 ErrorCode::RateLimited,
                 fast(),
             ),
             ("timeout", slow, ErrorCode::Network, fast_timeout),
             (
                 "malformed",
-                ResponseTemplate::new(200).set_body_string("{\"data\": {\"node\": "),
+                answer(|then| then.status(200).body("{\"data\": {\"node\": ")),
                 ErrorCode::Host,
                 fast(),
             ),
         ];
-        for (name, answer, code, pacing) in cases {
-            let server = MockServer::start().await;
-            Mock::given(wiremock::matchers::any())
-                .respond_with(answer)
-                .mount(&server)
+        for (name, send, code, pacing) in cases {
+            let server = MockServer::start_async().await;
+            server
+                .mock_async(|when, then| {
+                    when.any_request();
+                    then.and(send);
+                })
                 .await;
             let gh = client(&server, pacing);
             let e = ngt_core::xray::read_commits(&gh, &cache, &id, PR_NODE, clock)
@@ -5823,9 +6050,9 @@ mod xray {
             assert_eq!(cache.xray(id.clone()).await.unwrap(), before, "{name}");
         }
         // A second page that fails after the first was read.
-        let server = MockServer::start().await;
+        let server = MockServer::start_async().await;
         let (one, _) = pages(5, None);
-        mount_pages(&server, one, ResponseTemplate::new(502)).await;
+        mount_pages(&server, one, answer(|then| then.status(502))).await;
         let gh = client(&server, fast());
         let e = ngt_core::xray::read_commits(&gh, &cache, &id, PR_NODE, clock)
             .await
@@ -5847,10 +6074,12 @@ mod xray {
                     node.as_object_mut().unwrap().remove("reviews");
                 }
             }
-            let server = MockServer::start().await;
-            Mock::given(wiremock::matchers::any())
-                .respond_with(ResponseTemplate::new(200).set_body_json(answer))
-                .mount(&server)
+            let server = MockServer::start_async().await;
+            server
+                .mock_async(|when, then| {
+                    when.any_request();
+                    then.status(200).json_body(answer);
+                })
                 .await;
             let gh = client(&server, fast());
             let e = ngt_core::xray::read_commits(&gh, &cache, &id, PR_NODE, clock)
@@ -5895,20 +6124,24 @@ mod xray {
         });
         answer["merge_base_commit"]["sha"] = json!(base);
         answer["status"] = json!(status);
-        Mock::given(method("GET"))
-            .and(path(compare_path(from, to)))
-            .and(query_param("page", "2"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
-            .mount(server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path(compare_path(from, to))
+                    .query_param("page", "2");
+                then.status(200).json_body(answer);
+            })
             .await;
     }
 
     async fn mount_start(server: &MockServer, name: &str, a: &str) {
-        Mock::given(method("POST"))
-            .and(body_string_contains("object(oid: $a)"))
-            .and(body_partial_json(json!({ "variables": { "a": a } })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(fixture(name)))
-            .mount(server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("object(oid: $a)")
+                    .json_body_includes(json!({ "variables": { "a": a } }).to_string());
+                then.status(200).json_body(fixture(name));
+            })
             .await;
     }
 
@@ -5916,12 +6149,13 @@ mod xray {
     async fn mount_answers(server: &MockServer, name: &str) {
         for x in fixture(name).as_array().unwrap() {
             let key = if x["query"] == "trees" { "a0" } else { "t0" };
-            Mock::given(method("POST"))
-                .and(body_partial_json(
-                    json!({ "variables": { key: x["variables"][key].clone() } }),
-                ))
-                .respond_with(ResponseTemplate::new(200).set_body_json(x["answer"].clone()))
-                .mount(server)
+            server
+                .mock_async(|when, then| {
+                    when.method("POST").json_body_includes(
+                        json!({ "variables": { key: x["variables"][key].clone() } }).to_string(),
+                    );
+                    then.status(200).json_body(x["answer"].clone());
+                })
                 .await;
         }
     }
@@ -5937,23 +6171,22 @@ mod xray {
         mount_start(&server, "compare_start_ratatui_v2_v3.json", V2).await;
         mount_relation(&server, BASE, V2, MB_OLD, "diverged").await;
         mount_relation(&server, BASE, V3, MB_OLD, "diverged").await;
-        Mock::given(method("GET"))
-            .and(path(compare_path(V2, V3)))
-            .and(query_param("page", "2"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(fixture("compare_page2_ratatui_v2_v3.json")),
-            )
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path(compare_path(V2, V3))
+                    .query_param("page", "2");
+                then.status(200)
+                    .json_body(fixture("compare_page2_ratatui_v2_v3.json"));
+            })
             .await;
         mount_answers(&server, "compare_answers_ratatui_v2_v3.json").await;
-        Mock::given(method("POST"))
-            .and(body_string_contains("byteSize"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(fixture("blobs_at_ratatui_block.json")),
-            )
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("byteSize");
+                then.status(200)
+                    .json_body(fixture("blobs_at_ratatui_block.json"));
+            })
             .await;
         assert!(
             ngt_core::xray::compare::read(&gh, &cache, &id, V2, V3, clock)
@@ -6004,6 +6237,7 @@ mod xray {
         );
         drop(cache);
         let _ = std::fs::remove_dir_all(&dir);
+        mock.assert_async().await;
     }
 
     /// NEX-244: GitHub sends a file in another encoding as changed text
@@ -6033,14 +6267,15 @@ mod xray {
             fixture("blobs_at_git_latin1_submodule.json")["data"]["repository"]["b0"].clone();
         answer["data"]["repository"]["b1"] = latin1;
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .and(body_string_contains("byteSize"))
-            .and(body_partial_json(
-                json!({ "variables": { "e0": BLOCK_V2, "e1": BLOCK_V3 } }),
-            ))
-            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("byteSize")
+                    .json_body_includes(
+                        json!({ "variables": { "e0": BLOCK_V2, "e1": BLOCK_V3 } }).to_string(),
+                    );
+                then.status(200).json_body(answer);
+            })
             .await;
         let step =
             ngt_core::xray::compare::count_step(&gh, &cache, &id, V2, V3, &Default::default())
@@ -6056,6 +6291,7 @@ mod xray {
         assert_eq!(c.to_count(), Vec::<usize>::new(), "never counted again");
         drop(cache);
         let _ = std::fs::remove_dir_all(&dir);
+        mock.assert_async().await;
     }
 
     // NEX-233 part 3: the line diff of one file between two versions.
@@ -6207,16 +6443,11 @@ mod xray {
             )
             .await
             .unwrap();
-        Mock::given(method("POST"))
-            .and(body_string_contains("object(expression: $e0)"))
-            .and(body_partial_json(
-                json!({ "variables": { "owner": "ratatui", "name": "ratatui", "e0": BLOCK_V2, "e1": BLOCK_V3 } }),
-            ))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(fixture("blobs_at_ratatui_block.json")),
-            )
-            .expect(1)
-            .mount(&server)
+        let mock1 = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("object(expression: $e0)").json_body_includes(json!({ "variables": { "owner": "ratatui", "name": "ratatui", "e0": BLOCK_V2, "e1": BLOCK_V3 } }).to_string());
+                then.status(200).json_body(fixture("blobs_at_ratatui_block.json"));
+            })
             .await;
         let before = cache
             .version_compare(id.clone(), V2.into(), V3.into())
@@ -6273,25 +6504,22 @@ mod xray {
             .as_str()
             .unwrap()
             .to_owned();
-        let pushed = MockServer::start().await;
+        let pushed = MockServer::start_async().await;
         let gh2 = client(&pushed, fast());
-        Mock::given(method("GET"))
-            .and(path(compare_path(CLI_A, V3)))
-            .and(query_param("per_page", "1"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(compare.clone()))
-            .expect(1)
-            .mount(&pushed)
+        let mock2 = pushed
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path(compare_path(CLI_A, V3))
+                    .query_param("per_page", "1");
+                then.status(200).json_body(compare.clone());
+            })
             .await;
         let blobs = fixture("blobs_at_cli_cache_go.json");
-        Mock::given(method("POST"))
-            .and(body_partial_json(
-                json!({ "variables": { "e0": CLI_GO_B } }),
-            ))
-            .respond_with(ResponseTemplate::new(200).set_body_json(
-                json!({ "data": { "repository": { "b0": blobs["data"]["repository"]["b1"] } } }),
-            ))
-            .expect(1)
-            .mount(&pushed)
+        let mock3 = pushed
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(json!({ "variables": { "e0": CLI_GO_B } }).to_string());
+                then.status(200).json_body(json!({ "data": { "repository": { "b0": blobs["data"]["repository"]["b1"] } } }));
+            })
             .await;
         let (d, job) =
             ngt_core::xray::version_diff::read(Some(&gh2), &cache, &id, CLI_A, V3, CLI_GO, clock)
@@ -6309,21 +6537,24 @@ mod xray {
                 f.as_object_mut().unwrap().remove("patch");
             }
         }
-        let bare = MockServer::start().await;
+        let bare = MockServer::start_async().await;
         let gh3 = client(&bare, fast());
-        Mock::given(method("GET"))
-            .and(path(compare_path(CLI_A, V3)))
-            .respond_with(ResponseTemplate::new(200).set_body_json(no_patch))
-            .mount(&bare)
-            .await;
-        Mock::given(method("POST"))
-            .and(body_partial_json(json!({ "variables": {
-                "e0": format!("{CLI_A}^{{tree}}:{CLI_GO}"),
-                "e1": CLI_GO_B,
-            } })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(blobs))
-            .expect(1)
-            .mount(&bare)
+        bare.mock_async(|when, then| {
+            when.method("GET").path(compare_path(CLI_A, V3));
+            then.status(200).json_body(no_patch);
+        })
+        .await;
+        let mock4 = bare
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(
+                    json!({ "variables": {
+                        "e0": format!("{CLI_A}^{{tree}}:{CLI_GO}"),
+                        "e1": CLI_GO_B,
+                    } })
+                    .to_string(),
+                );
+                then.status(200).json_body(blobs);
+            })
             .await;
         let (d, _) =
             ngt_core::xray::version_diff::read(Some(&gh3), &cache, &id, CLI_A, V3, CLI_GO, clock)
@@ -6333,6 +6564,10 @@ mod xray {
         assert_eq!((file.additions, file.deletions), (4, 19));
         drop(cache);
         let _ = std::fs::remove_dir_all(&dir);
+        mock1.assert_async().await;
+        mock2.assert_async().await;
+        mock3.assert_async().await;
+        mock4.assert_async().await;
     }
 
     /// git/git at v2.50.0: a Latin-1 file comes as changed text (15
@@ -6344,23 +6579,23 @@ mod xray {
         use ngt_core::xray::version_diff::{BlobAt, Fetched};
         const GIT: &str = "16bd9f20a403117f2e0d9bcda6c6e621d3763e77";
         let (server, gh) = setup().await;
-        Mock::given(method("POST"))
-            .and(body_string_contains("byteSize"))
-            .respond_with(
-                ResponseTemplate::new(200)
-                    .set_body_json(fixture("blobs_at_git_latin1_submodule.json")),
-            )
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("byteSize");
+                then.status(200)
+                    .json_body(fixture("blobs_at_git_latin1_submodule.json"));
+            })
             .await;
-        Mock::given(method("POST"))
-            .and(body_string_contains("entries"))
-            .and(body_partial_json(
-                json!({ "variables": { "e0": format!("{GIT}^{{tree}}:") } }),
-            ))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(fixture("blobs_at_entries_git.json")),
-            )
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("entries")
+                    .json_body_includes(
+                        json!({ "variables": { "e0": format!("{GIT}^{{tree}}:") } }).to_string(),
+                    );
+                then.status(200)
+                    .json_body(fixture("blobs_at_entries_git.json"));
+            })
             .await;
         let at = |path: &str| BlobAt {
             oid: None,
@@ -6418,45 +6653,52 @@ mod xray {
             request_timeout: Duration::from_millis(150),
             ..fast()
         };
-        let cases: Vec<(&str, ResponseTemplate, ErrorCode, Pacing)> = vec![
+        let cases: Vec<(&str, Answer, ErrorCode, Pacing)> = vec![
             (
                 "null blob",
-                ResponseTemplate::new(200).set_body_json(gone),
+                answer(move |then| then.status(200).json_body(gone.clone())),
                 ErrorCode::NotFound,
                 fast(),
             ),
             (
                 "403",
-                ResponseTemplate::new(403).set_body_json(json!({ "message": "Forbidden" })),
+                answer(|then| {
+                    then.status(403)
+                        .json_body(json!({ "message": "Forbidden" }))
+                }),
                 ErrorCode::Host,
                 fast(),
             ),
             (
                 "429",
-                ResponseTemplate::new(429).set_body_string("slow down"),
+                answer(|then| then.status(429).body("slow down")),
                 ErrorCode::RateLimited,
                 fast(),
             ),
             (
                 "timeout",
-                ResponseTemplate::new(200)
-                    .set_body_json(json!({}))
-                    .set_delay(Duration::from_secs(1)),
+                answer(|then| {
+                    then.status(200)
+                        .json_body(json!({}))
+                        .delay(Duration::from_secs(1))
+                }),
                 ErrorCode::Network,
                 fast_timeout,
             ),
             (
                 "malformed",
-                ResponseTemplate::new(200).set_body_string("{\"data\": {\"repository\": "),
+                answer(|then| then.status(200).body("{\"data\": {\"repository\": ")),
                 ErrorCode::Host,
                 fast(),
             ),
         ];
-        for (name, answer, code, pacing) in cases {
-            let server = MockServer::start().await;
-            Mock::given(wiremock::matchers::any())
-                .respond_with(answer)
-                .mount(&server)
+        for (name, send, code, pacing) in cases {
+            let server = MockServer::start_async().await;
+            server
+                .mock_async(|when, then| {
+                    when.any_request();
+                    then.and(send);
+                })
                 .await;
             let e = read(client(&server, pacing)).await;
             assert_eq!(e.code(), code, "{name}: {e}");
@@ -6494,14 +6736,16 @@ mod xray {
             c.files[0].from_base = from_base.filter(|_| c.how == How::NewBase);
             c.fetched_at_ms += 1 + k as i64;
             cache.record_version_compare(id.clone(), c).await.unwrap();
-            let server = MockServer::start().await;
-            Mock::given(wiremock::matchers::any())
-                .respond_with(ResponseTemplate::new(500))
-                .expect(0)
-                .mount(&server)
+            let server = MockServer::start_async().await;
+            let host = server
+                .mock_async(|when, then| {
+                    when.any_request();
+                    then.status(500);
+                })
                 .await;
             let e = read(client(&server, fast())).await;
             assert!(e.to_string().contains(said), "{e}");
+            host.assert_calls_async(0).await;
         }
         drop(cache);
         let _ = std::fs::remove_dir_all(&dir);
@@ -6548,30 +6792,36 @@ mod xray {
 
     /// Each version's own change of cli/cli#14768 (real answers, cut to
     /// six files), as the stored PR's repo answers it.
-    async fn mount_cli_own(server: &MockServer) {
+    async fn mount_cli_own(server: &MockServer) -> Vec<Mock<'_>> {
+        let mut mocks = Vec::new();
         for (base, head, name) in [
             (CLI_MB_V1, CLI_V1, "compare_own_cli_14768_v1.json"),
             (CLI_MB_V2, CLI_V2, "compare_own_cli_14768_v2.json"),
         ] {
-            mount_own(server, base, head, name).await;
+            mocks.push(mount_own(server, base, head, name).await);
         }
+        mocks
     }
 
     /// The one blob query the line diff sends for colour: both heads by
     /// oid, both merge bases by path.
-    async fn mount_cli_blobs(server: &MockServer, answer: Value) {
-        Mock::given(method("POST"))
-            .and(body_string_contains("byteSize"))
-            .and(body_partial_json(json!({ "variables": {
-                "e0": CLI_TEST_V1,
-                "e1": CLI_TEST_V2,
-                "e2": format!("{CLI_MB_V1}^{{tree}}:{CLI_TEST_GO}"),
-                "e3": format!("{CLI_MB_V2}^{{tree}}:{CLI_TEST_GO}"),
-            } })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(answer))
-            .expect(1)
-            .mount(server)
-            .await;
+    async fn mount_cli_blobs(server: &MockServer, answer: Value) -> Mock<'_> {
+        server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("byteSize")
+                    .json_body_includes(
+                        json!({ "variables": {
+                            "e0": CLI_TEST_V1,
+                            "e1": CLI_TEST_V2,
+                            "e2": format!("{CLI_MB_V1}^{{tree}}:{CLI_TEST_GO}"),
+                            "e3": format!("{CLI_MB_V2}^{{tree}}:{CLI_TEST_GO}"),
+                        } })
+                        .to_string(),
+                    );
+                then.status(200).json_body(answer);
+            })
+            .await
     }
 
     /// Review of #294: the PR's files after a rebase are those whose own
@@ -6586,7 +6836,7 @@ mod xray {
     async fn the_prs_files_after_a_rebase_come_from_each_versions_own_change() {
         use ngt_core::xray::compare::{Lines, Own, Size, own_files};
         let (server, gh) = setup().await;
-        mount_cli_own(&server).await;
+        let cli_own = mount_cli_own(&server).await;
         let own_a = gh.own_change(600_886_023, CLI_MB_V1, CLI_V1).await.unwrap();
         let own_b = gh.own_change(600_886_023, CLI_MB_V2, CLI_V2).await.unwrap();
         assert!(own_a.complete && own_b.complete);
@@ -6645,6 +6895,9 @@ mod xray {
         cut.complete = false;
         let (_, complete, whole) = own_files(Vec::new(), true, &cut, &own_b);
         assert!(!complete && !whole);
+        for mock in &cli_own {
+            mock.assert_async().await;
+        }
     }
 
     /// Review of #294: a rename the PR makes in both versions counts as
@@ -6667,8 +6920,8 @@ mod xray {
         let renamed =
             "tests/ui/borrowck/alias-liveness/tait-hidden-erased-unsoundness-2.old.stderr";
         let (server, gh) = setup().await;
-        mount_own(&server, base_a, a, "compare_own_rust_161457_a068654.json").await;
-        mount_own(&server, base_b, b, "compare_own_rust_161457_c51c5c0.json").await;
+        let own1 = mount_own(&server, base_a, a, "compare_own_rust_161457_a068654.json").await;
+        let own2 = mount_own(&server, base_b, b, "compare_own_rust_161457_c51c5c0.json").await;
         let own_a = gh.own_change(600_886_023, base_a, a).await.unwrap();
         let own_b = gh.own_change(600_886_023, base_b, b).await.unwrap();
         // The heads hold other blobs at the new path, so the walk lists it.
@@ -6696,6 +6949,8 @@ mod xray {
                 .0,
             ngt_core::xray::interdiff::Patch::NotSent
         );
+        own1.assert_async().await;
+        own2.assert_async().await;
     }
 
     /// Review of #294: GitHub counts a file too large to show but sends
@@ -6710,13 +6965,14 @@ mod xray {
         let (server, gh) = setup().await;
         let (base_a, a) = ("1".repeat(40), "2".repeat(40));
         let (base_b, b) = ("3".repeat(40), "4".repeat(40));
-        mount_own(&server, &base_a, &a, "compare_own_ts_2407979.json").await;
+        let own1 = mount_own(&server, &base_a, &a, "compare_own_ts_2407979.json").await;
         let mut other = fixture("compare_own_ts_2407979.json");
         other["files"][0]["sha"] = json!("5".repeat(40));
-        Mock::given(method("GET"))
-            .and(path(compare_path(&base_b, &b)))
-            .respond_with(ResponseTemplate::new(200).set_body_json(other))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path(compare_path(&base_b, &b));
+                then.status(200).json_body(other);
+            })
             .await;
         let own_a = gh.own_change(600_886_023, &base_a, &a).await.unwrap();
         let own_b = gh.own_change(600_886_023, &base_b, &b).await.unwrap();
@@ -6747,6 +7003,7 @@ mod xray {
             (p, size),
             (ngt_core::xray::interdiff::Patch::NotSent, Some(big))
         );
+        own1.assert_async().await;
     }
 
     /// Review of #294: a binary renamed and changed between package
@@ -6757,7 +7014,7 @@ mod xray {
         use ngt_core::xray::compare::Lines;
         let (server, gh) = setup().await;
         let (base, head) = ("1".repeat(40), "2".repeat(40));
-        mount_own(&server, &base, &head, "compare_own_berry_3ad9e35.json").await;
+        let own1 = mount_own(&server, &base, &head, "compare_own_berry_3ad9e35.json").await;
         let own = gh.own_change(600_886_023, &base, &head).await.unwrap();
         let zips: Vec<_> = own
             .files
@@ -6777,6 +7034,7 @@ mod xray {
                 deletions: 144
             }
         );
+        own1.assert_async().await;
     }
 
     /// Enter on cli/cli#14768's client_test.go: the patch of patches of
@@ -6794,8 +7052,8 @@ mod xray {
             .await
             .unwrap();
         let (server, gh) = setup().await;
-        mount_cli_own(&server).await;
-        mount_cli_blobs(&server, fixture("blobs_at_cli_client_test_rebase.json")).await;
+        let cli_own = mount_cli_own(&server).await;
+        let blobs = mount_cli_blobs(&server, fixture("blobs_at_cli_client_test_rebase.json")).await;
         let before = cache
             .version_compare(id.clone(), CLI_V1.into(), CLI_V2.into())
             .await
@@ -6853,6 +7111,10 @@ mod xray {
         }
         drop(cache);
         let _ = std::fs::remove_dir_all(&dir);
+        for mock in &cli_own {
+            mock.assert_async().await;
+        }
+        blobs.assert_async().await;
     }
 
     /// Failure paths after a rebase: 403, 429, a timeout and malformed
@@ -6876,30 +7138,35 @@ mod xray {
             request_timeout: Duration::from_millis(150),
             ..fast()
         };
-        let cases: Vec<(&str, ResponseTemplate, ErrorCode, Pacing)> = vec![
+        let cases: Vec<(&str, Answer, ErrorCode, Pacing)> = vec![
             (
                 "403",
-                ResponseTemplate::new(403).set_body_json(json!({ "message": "Forbidden" })),
+                answer(|then| {
+                    then.status(403)
+                        .json_body(json!({ "message": "Forbidden" }))
+                }),
                 ErrorCode::Host,
                 fast(),
             ),
             (
                 "429",
-                ResponseTemplate::new(429).set_body_string("slow down"),
+                answer(|then| then.status(429).body("slow down")),
                 ErrorCode::RateLimited,
                 fast(),
             ),
             (
                 "timeout",
-                ResponseTemplate::new(200)
-                    .set_body_json(json!({}))
-                    .set_delay(Duration::from_secs(1)),
+                answer(|then| {
+                    then.status(200)
+                        .json_body(json!({}))
+                        .delay(Duration::from_secs(1))
+                }),
                 ErrorCode::Network,
                 fast_timeout,
             ),
             (
                 "malformed",
-                ResponseTemplate::new(200).set_body_string("{\"files\": ["),
+                answer(|then| then.status(200).body("{\"files\": [")),
                 ErrorCode::Host,
                 fast(),
             ),
@@ -6919,11 +7186,13 @@ mod xray {
                 .await
             }
         };
-        for (name, answer, code, pacing) in cases {
-            let server = MockServer::start().await;
-            Mock::given(wiremock::matchers::any())
-                .respond_with(answer)
-                .mount(&server)
+        for (name, send, code, pacing) in cases {
+            let server = MockServer::start_async().await;
+            server
+                .mock_async(|when, then| {
+                    when.any_request();
+                    then.and(send);
+                })
                 .await;
             let e = read(client(&server, pacing)).await.unwrap_err();
             assert_eq!(e.code(), code, "{name}: {e}");
@@ -6942,15 +7211,14 @@ mod xray {
         let mut gone = fixture("blobs_at_cli_client_test_rebase.json");
         gone["data"]["repository"]["b2"] = Value::Null;
         gone["data"]["repository"]["b3"] = Value::Null;
-        let server = MockServer::start().await;
-        mount_cli_own(&server).await;
-        mount_cli_blobs(&server, gone).await;
-        Mock::given(method("POST"))
-            .and(body_string_contains("entries"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(
-                json!({ "data": { "repository": { "t0": { "entries": [] }, "t1": { "entries": [] } } } }),
-            ))
-            .mount(&server)
+        let server = MockServer::start_async().await;
+        let cli_own = mount_cli_own(&server).await;
+        let blobs = mount_cli_blobs(&server, gone).await;
+        server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("entries");
+                then.status(200).json_body(json!({ "data": { "repository": { "t0": { "entries": [] }, "t1": { "entries": [] } } } }));
+            })
             .await;
         let (d, job) = read(client(&server, fast())).await.unwrap();
         let ngt_core::xray::version_diff::Kind::Changes { own: Some(own) } = d.kind else {
@@ -6968,14 +7236,19 @@ mod xray {
                 .is_some_and(|p| p.contains("-+func (c staticTokenConfig) ActiveTokenWithRefresh"))
         );
         assert_eq!(job.unwrap().run().painted, None, "plain, never guessed");
+        for mock in &cli_own {
+            mock.assert_async().await;
+        }
+        blobs.assert_async().await;
         // Review of #294: reading the blobs for colour is rate-limited:
         // the lines show all the same, plain, and say why.
-        let server = MockServer::start().await;
-        mount_cli_own(&server).await;
-        Mock::given(method("POST"))
-            .and(body_string_contains("byteSize"))
-            .respond_with(ResponseTemplate::new(429).set_body_string("slow down"))
-            .mount(&server)
+        let server = MockServer::start_async().await;
+        let cli_own = mount_cli_own(&server).await;
+        server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("byteSize");
+                then.status(429).body("slow down");
+            })
             .await;
         let (d, job) = read(client(&server, fast())).await.unwrap();
         assert!(
@@ -6994,19 +7267,23 @@ mod xray {
         assert_eq!(job.unwrap().run().painted, None);
         drop(cache);
         let _ = std::fs::remove_dir_all(&dir);
+        for mock in &cli_own {
+            mock.assert_async().await;
+        }
     }
 
     /// Each version's own change: page 1 of GitHub's compare of its merge
     /// base and its head (NEX-247).
-    async fn mount_own(server: &MockServer, base: &str, head: &str, name: &str) {
-        Mock::given(method("GET"))
-            .and(path(compare_path(base, head)))
-            .and(query_param("per_page", "1"))
-            .and(wiremock::matchers::query_param_is_missing("page"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(fixture(name)))
-            .expect(1)
-            .mount(server)
-            .await;
+    async fn mount_own<'a>(server: &'a MockServer, base: &str, head: &str, name: &str) -> Mock<'a> {
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path(compare_path(base, head))
+                    .query_param("per_page", "1")
+                    .query_param_missing("page");
+                then.status(200).json_body(fixture(name));
+            })
+            .await
     }
 
     /// v3 → the group after it: the group merged the base, so the merge
@@ -7022,12 +7299,19 @@ mod xray {
     async fn a_new_base_folds_the_bases_own_files() {
         use ngt_core::xray::compare::{How, Lines, Own, Size};
         let (server, gh) = setup().await;
+        // No path is looked up one by one.
+        let lookups = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("expression");
+                then.status(500);
+            })
+            .await;
         mount_start(&server, "compare_start_ratatui_v3_group.json", V3).await;
         mount_relation(&server, BASE, V3, MB_OLD, "diverged").await;
         mount_relation(&server, BASE, GROUP, MB_NEW, "diverged").await;
         mount_answers(&server, "compare_answers_ratatui_v3_group.json").await;
-        mount_own(&server, MB_OLD, V3, "compare_own_ratatui_v3.json").await;
-        mount_own(&server, MB_NEW, GROUP, "compare_own_ratatui_group.json").await;
+        let own1 = mount_own(&server, MB_OLD, V3, "compare_own_ratatui_v3.json").await;
+        let own2 = mount_own(&server, MB_NEW, GROUP, "compare_own_ratatui_group.json").await;
         let c = gh.compare_versions(&ask(V3, GROUP), 9).await.unwrap();
         assert_eq!(c.how, How::NewBase);
         assert_eq!(c.fetched_at_ms, 9);
@@ -7084,15 +7368,12 @@ mod xray {
         let totals = c.totals().unwrap();
         assert_eq!((totals.additions, totals.deletions), (125, 17));
         assert_eq!(totals.was, Some(size(34, 0)));
-        let asked = server.received_requests().await.unwrap();
-        let lookups = asked
-            .iter()
-            .filter(|r| String::from_utf8_lossy(&r.body).contains("expression"))
-            .count();
-        assert_eq!(lookups, 0, "no path lookups");
+        lookups.assert_calls_async(0).await;
         assert!(c.to_count().is_empty(), "GitHub counted them");
         let sorted = c.files.windows(2).all(|w| w[0].path <= w[1].path);
         assert!(sorted, "by path");
+        own1.assert_async().await;
+        own2.assert_async().await;
     }
 
     /// cli/cli#14781 v1 → v2: one merge base and v2 descends from v1, so
@@ -7109,9 +7390,11 @@ mod xray {
         let (server, gh) = setup().await;
         let mut start = fixture("compare_start_ratatui_v2_v3.json");
         start["data"]["node"]["baseRefOid"] = json!(base);
-        Mock::given(method("POST"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(start))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(start);
+            })
             .await;
         let rel = |from: &str, to: &str| format!("/repositories/212613049/compare/{from}...{to}");
         for (from, to, status) in [
@@ -7122,20 +7405,23 @@ mod xray {
             let mut answer = fixture("compare_page2_ratatui_v3.json");
             answer["merge_base_commit"]["sha"] = json!(if from == a { a } else { mb });
             answer["status"] = json!(status);
-            Mock::given(method("GET"))
-                .and(path(rel(from, to)))
-                .and(query_param("page", "2"))
-                .respond_with(ResponseTemplate::new(200).set_body_json(answer))
-                .mount(&server)
+            server
+                .mock_async(|when, then| {
+                    when.method("GET")
+                        .path(rel(from, to))
+                        .query_param("page", "2");
+                    then.status(200).json_body(answer);
+                })
                 .await;
         }
-        Mock::given(method("GET"))
-            .and(path(rel(a, b)))
-            .and(query_param("per_page", "1"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(fixture("compare_files_cli_14781.json")),
-            )
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path(rel(a, b))
+                    .query_param("per_page", "1");
+                then.status(200)
+                    .json_body(fixture("compare_files_cli_14781.json"));
+            })
             .await;
         let mut ask = ask(a, b);
         ask.repo_db_id = 212_613_049;
@@ -7176,20 +7462,22 @@ mod xray {
         let mut start = fixture("compare_start_ratatui_v3_group.json");
         start["data"]["node"]["repository"]["a"]["tree"]["oid"] = json!(t('a'));
         start["data"]["node"]["repository"]["b"]["tree"]["oid"] = json!(t('b'));
-        Mock::given(method("POST"))
-            .and(body_string_contains("object(oid: $a)"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(start))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("object(oid: $a)");
+                then.status(200).json_body(start);
+            })
             .await;
         for (base, tree) in [(MB_OLD, 'c'), (MB_NEW, 'd')] {
             let mut answer = fixture("compare_page2_ratatui_v3.json");
             answer["merge_base_commit"]["sha"] = json!(base);
             answer["merge_base_commit"]["commit"]["tree"]["sha"] = json!(t(tree));
             let to = if base == MB_OLD { V3 } else { GROUP };
-            Mock::given(method("GET"))
-                .and(path(compare_path(BASE, to)))
-                .respond_with(ResponseTemplate::new(200).set_body_json(answer))
-                .mount(&server)
+            server
+                .mock_async(|when, then| {
+                    when.method("GET").path(compare_path(BASE, to));
+                    then.status(200).json_body(answer);
+                })
                 .await;
         }
         // a, b: the heads; c, d: their merge bases.
@@ -7199,22 +7487,24 @@ mod xray {
             "t2": { "entries": [ e("sub", "commit", '1'), e("doc", "tree", '6'), e("base.rs", "blob", '3') ] },
             "t3": { "entries": [ e("doc", "blob", '4'), e("base.rs", "blob", '5') ] }
         } } });
-        Mock::given(method("POST"))
-            .and(body_string_contains("entries"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(trees))
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("entries");
+                then.status(200).json_body(trees);
+            })
             .await;
         // Neither version's own change lists a path (GitHub's shape, its
         // files cleared): the walk's answers stand.
         let mut none = fixture("compare_own_ratatui_v3.json");
         none["files"] = json!([]);
         for (base, head) in [(MB_OLD, V3), (MB_NEW, GROUP)] {
-            Mock::given(method("GET"))
-                .and(path(compare_path(base, head)))
-                .and(wiremock::matchers::query_param_is_missing("page"))
-                .respond_with(ResponseTemplate::new(200).set_body_json(none.clone()))
-                .mount(&server)
+            server
+                .mock_async(|when, then| {
+                    when.method("GET")
+                        .path(compare_path(base, head))
+                        .query_param_missing("page");
+                    then.status(200).json_body(none.clone());
+                })
                 .await;
         }
         let c = gh.compare_versions(&ask(V3, GROUP), 9).await.unwrap();
@@ -7225,6 +7515,7 @@ mod xray {
             .map(|f| (f.path.as_str(), f.from_base))
             .collect();
         assert_eq!(got, [("base.rs", Some(true)), ("doc", None), ("sub", None)]);
+        mock.assert_async().await;
     }
 
     /// GitHub's compare gives a binary 0 added, 0 removed and no patch
@@ -7244,11 +7535,13 @@ mod xray {
         let third = &mut files["files"][2];
         third["previous_filename"] = json!("extensions/html-language-features/icons/old.png");
         third["status"] = json!("renamed");
-        Mock::given(method("GET"))
-            .and(path(compare_path(V2, V3)))
-            .and(query_param("per_page", "1"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(files))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path(compare_path(V2, V3))
+                    .query_param("per_page", "1");
+                then.status(200).json_body(files);
+            })
             .await;
         let c = gh.compare_versions(&ask(V2, V3), 9).await.unwrap();
         assert_eq!(c.how, How::Pushed);
@@ -7271,20 +7564,20 @@ mod xray {
         // v2's page 2 lacks the merge base; page 1 has it.
         let mut no_base = fixture("compare_page2_ratatui_v3.json");
         no_base.as_object_mut().unwrap().remove("merge_base_commit");
-        Mock::given(method("GET"))
-            .and(path(compare_path(BASE, V2)))
-            .and(query_param("page", "2"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(no_base))
-            .expect(1)
-            .mount(&server)
+        let mock1 = server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path(compare_path(BASE, V2))
+                    .query_param("page", "2");
+                then.status(200).json_body(no_base);
+            })
             .await;
-        Mock::given(method("GET"))
-            .and(path(compare_path(BASE, V2)))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(fixture("compare_page2_ratatui_v3.json")),
-            )
-            .expect(1)
-            .mount(&server)
+        let mock2 = server
+            .mock_async(|when, then| {
+                when.method("GET").path(compare_path(BASE, V2));
+                then.status(200)
+                    .json_body(fixture("compare_page2_ratatui_v3.json"));
+            })
             .await;
         mount_answers(&server, "compare_answers_ratatui_v2_v3.json").await;
         let c = gh.compare_versions(&ask(V2, V3), 9).await.unwrap();
@@ -7305,15 +7598,19 @@ mod xray {
         let mut files = fixture("compare_files_cli_14781.json");
         let one = files["files"][0].clone();
         files["files"] = Value::Array(vec![one; 300]);
-        Mock::given(method("GET"))
-            .and(path(compare_path(V2, V3)))
-            .and(query_param("per_page", "1"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(files))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path(compare_path(V2, V3))
+                    .query_param("per_page", "1");
+                then.status(200).json_body(files);
+            })
             .await;
         let c = gh.compare_versions(&ask(V2, V3), 9).await.unwrap();
         assert_eq!(c.how, How::Pushed);
         assert!(!c.complete, "the cap proves nothing");
+        mock1.assert_async().await;
+        mock2.assert_async().await;
     }
 
     /// A head GitHub no longer has stops the compare as not found. Each
@@ -7325,9 +7622,11 @@ mod xray {
         let (server, gh) = setup().await;
         let mut gone = fixture("compare_start_ratatui_v2_v3.json");
         gone["data"]["node"]["repository"]["b"] = Value::Null;
-        Mock::given(method("POST"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(gone))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(gone);
+            })
             .await;
         let e = ngt_core::xray::compare::read(&gh, &cache, &id, V2, V3, clock)
             .await
@@ -7347,34 +7646,39 @@ mod xray {
         mount_relation(&server, BASE, V3, MB_OLD, "diverged").await;
         mount_relation(&server, BASE, GROUP, MB_NEW, "diverged").await;
         mount_answers(&server, "compare_answers_ratatui_v3_group.json").await;
-        mount_own(&server, MB_OLD, V3, "compare_own_ratatui_v3.json").await;
-        mount_own(&server, MB_NEW, GROUP, "compare_own_ratatui_group.json").await;
+        let own1 = mount_own(&server, MB_OLD, V3, "compare_own_ratatui_v3.json").await;
+        let own2 = mount_own(&server, MB_NEW, GROUP, "compare_own_ratatui_group.json").await;
         assert!(
             ngt_core::xray::compare::read(&gh, &cache, &id, V3, GROUP, || 1_000)
                 .await
                 .unwrap()
         );
+        own1.assert_async().await;
+        own2.assert_async().await;
         drop(server);
         // NEX-247: every other step answers, but the newer version's own
         // change is rate-limited: nothing is stored, no count guessed.
         let (server, gh) = setup().await;
-        Mock::given(method("GET"))
-            .and(path(compare_path(MB_NEW, GROUP)))
-            .and(wiremock::matchers::query_param_is_missing("page"))
-            .respond_with(ResponseTemplate::new(429).set_body_string("slow down"))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path(compare_path(MB_NEW, GROUP))
+                    .query_param_missing("page");
+                then.status(429).body("slow down");
+            })
             .await;
         mount_start(&server, "compare_start_ratatui_v3_group.json", V3).await;
         mount_relation(&server, BASE, V3, MB_OLD, "diverged").await;
         mount_relation(&server, BASE, GROUP, MB_NEW, "diverged").await;
         mount_answers(&server, "compare_answers_ratatui_v3_group.json").await;
-        Mock::given(method("GET"))
-            .and(path(compare_path(MB_OLD, V3)))
-            .and(wiremock::matchers::query_param_is_missing("page"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(fixture("compare_own_ratatui_v3.json")),
-            )
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path(compare_path(MB_OLD, V3))
+                    .query_param_missing("page");
+                then.status(200)
+                    .json_body(fixture("compare_own_ratatui_v3.json"));
+            })
             .await;
         let before_limit = cache
             .version_compare(id.clone(), V3.into(), GROUP.into())
@@ -7398,35 +7702,42 @@ mod xray {
             request_timeout: Duration::from_millis(150),
             ..fast()
         };
-        let slow = ResponseTemplate::new(200)
-            .set_body_json(json!({}))
-            .set_delay(Duration::from_secs(1));
-        let cases: Vec<(&str, ResponseTemplate, ErrorCode, Pacing)> = vec![
+        let slow = answer(|then| {
+            then.status(200)
+                .json_body(json!({}))
+                .delay(Duration::from_secs(1))
+        });
+        let cases: Vec<(&str, Answer, ErrorCode, Pacing)> = vec![
             (
                 "403",
-                ResponseTemplate::new(403).set_body_json(json!({ "message": "Forbidden" })),
+                answer(|then| {
+                    then.status(403)
+                        .json_body(json!({ "message": "Forbidden" }))
+                }),
                 ErrorCode::Host,
                 fast(),
             ),
             (
                 "429",
-                ResponseTemplate::new(429).set_body_string("slow down"),
+                answer(|then| then.status(429).body("slow down")),
                 ErrorCode::RateLimited,
                 fast(),
             ),
             ("timeout", slow, ErrorCode::Network, fast_timeout),
             (
                 "malformed",
-                ResponseTemplate::new(200).set_body_string("{\"data\": {\"node\": "),
+                answer(|then| then.status(200).body("{\"data\": {\"node\": ")),
                 ErrorCode::Host,
                 fast(),
             ),
         ];
-        for (name, answer, code, pacing) in cases {
-            let server = MockServer::start().await;
-            Mock::given(wiremock::matchers::any())
-                .respond_with(answer)
-                .mount(&server)
+        for (name, send, code, pacing) in cases {
+            let server = MockServer::start_async().await;
+            server
+                .mock_async(|when, then| {
+                    when.any_request();
+                    then.and(send);
+                })
                 .await;
             let gh = client(&server, pacing);
             let e = ngt_core::xray::compare::read(&gh, &cache, &id, V3, GROUP, || 2_000)
@@ -7436,25 +7747,27 @@ mod xray {
             assert_eq!(stored().await.unwrap().unwrap(), before, "{name}");
         }
         // Every step but the walk's last query answered: a half compare.
-        let server = MockServer::start().await;
+        let server = MockServer::start_async().await;
         mount_start(&server, "compare_start_ratatui_v3_group.json", V3).await;
         mount_relation(&server, BASE, V3, MB_OLD, "diverged").await;
         mount_relation(&server, BASE, GROUP, MB_NEW, "diverged").await;
         let answers = fixture("compare_answers_ratatui_v3_group.json");
         let answers = answers.as_array().unwrap();
         for x in &answers[..answers.len() - 1] {
-            Mock::given(method("POST"))
-                .and(body_partial_json(
-                    json!({ "variables": { "t0": x["variables"]["t0"].clone() } }),
-                ))
-                .respond_with(ResponseTemplate::new(200).set_body_json(x["answer"].clone()))
-                .mount(&server)
+            server
+                .mock_async(|when, then| {
+                    when.method("POST").json_body_includes(
+                        json!({ "variables": { "t0": x["variables"]["t0"].clone() } }).to_string(),
+                    );
+                    then.status(200).json_body(x["answer"].clone());
+                })
                 .await;
         }
-        Mock::given(method("POST"))
-            .and(body_string_contains("entries"))
-            .respond_with(ResponseTemplate::new(502))
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("entries");
+                then.status(502);
+            })
             .await;
         let gh = client(&server, fast());
         let e = ngt_core::xray::compare::read(&gh, &cache, &id, V3, GROUP, || 3_000)
@@ -7510,21 +7823,21 @@ mod xray_path {
     }
 
     async fn good(server: &MockServer) {
-        Mock::given(method("POST"))
-            .and(body_partial_json(
-                json!({ "variables": { "owner": "cli", "name": "cli" } }),
-            ))
-            .respond_with(ResponseTemplate::new(200).set_body_json(fixture("path_facts_cli.json")))
-            .mount(server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(
+                    json!({ "variables": { "owner": "cli", "name": "cli" } }).to_string(),
+                );
+                then.status(200).json_body(fixture("path_facts_cli.json"));
+            })
             .await;
-        Mock::given(method("POST"))
-            .and(body_partial_json(
-                json!({ "variables": { "q": Q, "after": null } }),
-            ))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(fixture("merged_files_cli.json")),
-            )
-            .mount(server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(
+                    json!({ "variables": { "q": Q, "after": null } }).to_string(),
+                );
+                then.status(200).json_body(fixture("merged_files_cli.json"));
+            })
             .await;
     }
 
@@ -7534,14 +7847,15 @@ mod xray_path {
     async fn facts_come_from_one_query() {
         let (server, gh) = setup().await;
         good(&server).await;
-        Mock::given(method("POST"))
-            .and(body_partial_json(
-                json!({ "variables": { "owner": "kubernetes", "path": "HEAD:pkg/kubelet" } }),
-            ))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_json(fixture("path_facts_kubernetes.json")),
-            )
-            .mount(&server)
+        server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(
+                    json!({ "variables": { "owner": "kubernetes", "path": "HEAD:pkg/kubelet" } })
+                        .to_string(),
+                );
+                then.status(200)
+                    .json_body(fixture("path_facts_kubernetes.json"));
+            })
             .await;
         let f = gh
             .path_facts("cli/cli", "pkg/cmd/pr/list/list.go")
@@ -7653,36 +7967,43 @@ mod xray_path {
         // Four days later, ten days back: a slice longer than two days
         // holds more than the search lists, so each is read in halves;
         // the slices that fit hold no new merge.
-        let later = MockServer::start().await;
+        let later = MockServer::start_async().await;
         let facts = fixture("path_facts_cli.json");
-        Mock::given(method("POST"))
-            .respond_with(move |req: &wiremock::Request| {
-                let body: Value = serde_json::from_slice(&req.body).unwrap();
-                if body["query"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .contains("codeowners")
-                {
-                    return ResponseTemplate::new(200).set_body_json(facts.clone());
-                }
-                let q = body["variables"]["q"].as_str().unwrap_or_default();
-                let range = q.rsplit("merged:").next().unwrap_or_default();
-                let (a, b) = range.split_once("..").unwrap();
-                let count = if ms(b) - ms(a) > 2 * 86_400_000 {
-                    5_000
-                } else {
-                    0
-                };
-                ResponseTemplate::new(200).set_body_json(json!({ "data": { "search": {
-                    "issueCount": count,
-                    "pageInfo": { "hasNextPage": false, "endCursor": null },
-                    "nodes": [] } } }))
+        later
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.respond_with(move |req| {
+                    let body: Value = serde_json::from_slice(req.body_ref()).unwrap();
+                    let ok = HttpMockResponse::builder().status(200);
+                    if body["query"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .contains("codeowners")
+                    {
+                        return ok.body(facts.to_string()).build();
+                    }
+                    let q = body["variables"]["q"].as_str().unwrap_or_default();
+                    let range = q.rsplit("merged:").next().unwrap_or_default();
+                    let (a, b) = range.split_once("..").unwrap();
+                    let count = if ms(b) - ms(a) > 2 * 86_400_000 {
+                        5_000
+                    } else {
+                        0
+                    };
+                    ok.body(
+                        json!({ "data": { "search": {
+                            "issueCount": count,
+                            "pageInfo": { "hasNextPage": false, "endCursor": null },
+                            "nodes": [] } } })
+                        .to_string(),
+                    )
+                    .build()
+                });
             })
-            .mount(&later)
             .await;
         let gh = GitHub::new(
             Client::for_local_test(
-                &format!("{}/graphql", later.uri()),
+                &format!("{}/graphql", later.base_url()),
                 SecretString::from(TOKEN.to_owned()),
                 fast(),
             )
@@ -7747,12 +8068,12 @@ mod xray_path {
         );
         // Read again: only the last hour of the window, again (search
         // can list a merge late), and nothing new.
-        Mock::given(method("POST"))
-            .and(body_string_contains("merged:2026-10-21T23:00:00Z..2026-10-22T00:00:00Z"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": { "search": {
-                "issueCount": 0, "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] } } })))
-            .expect(1)
-            .mount(&server)
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("merged:2026-10-21T23:00:00Z..2026-10-22T00:00:00Z");
+                then.status(200).json_body(json!({ "data": { "search": {
+                "issueCount": 0, "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] } } }));
+            })
             .await;
         let again = ngt_core::xray::path::read(&gh, &cache, &ask, clock)
             .await
@@ -7773,42 +8094,65 @@ mod xray_path {
         // whose search fails keeps the merged PRs and their window.
         let later = || NOW + 3_600_000;
         let ask_later = ask.clone();
-        let rate = ResponseTemplate::new(200)
-            .insert_header("x-ratelimit-reset", "2000000000")
-            .set_body_json(json!({ "errors": [ { "type": "RATE_LIMITED", "message": "API rate limit exceeded" } ] }));
+        let rate = answer(|then| {
+            then.status(200)
+                .header("x-ratelimit-reset", "2000000000")
+                .json_body(json!({ "errors": [ { "type": "RATE_LIMITED", "message": "API rate limit exceeded" } ] }))
+        });
         let failures = [
-            ("403", ResponseTemplate::new(403).set_body_json(json!({ "message": "Resource not accessible by integration" }))),
+            (
+                "403",
+                answer(|then| {
+                    then.status(403)
+                        .json_body(json!({ "message": "Resource not accessible by integration" }))
+                }),
+            ),
             ("429", rate),
-            ("malformed", ResponseTemplate::new(200).set_body_string("{\"data\": {\"search\": ")),
-            ("not_found", ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "repository": null, "search": null },
-                "errors": [ { "type": "NOT_FOUND", "path": ["repository"], "message": "Could not resolve to a Repository with the name 'cli/cli'." } ]
-            }))),
-            ("timeout", ResponseTemplate::new(200).set_body_json(json!({})).set_delay(Duration::from_secs(1))),
+            (
+                "malformed",
+                answer(|then| then.status(200).body("{\"data\": {\"search\": ")),
+            ),
+            (
+                "not_found",
+                answer(|then| {
+                    then.status(200).json_body(json!({
+                        "data": { "repository": null, "search": null },
+                        "errors": [ { "type": "NOT_FOUND", "path": ["repository"], "message": "Could not resolve to a Repository with the name 'cli/cli'." } ]
+                    }))
+                }),
+            ),
+            (
+                "timeout",
+                answer(|then| {
+                    then.status(200)
+                        .json_body(json!({}))
+                        .delay(Duration::from_secs(1))
+                }),
+            ),
         ];
-        for (name, answer) in failures {
+        for (name, send) in failures {
             for facts_fail in [true, false] {
                 let before = cache.xray_path(ask_later.clone(), later()).await.unwrap();
-                let server = MockServer::start().await;
+                let server = MockServer::start_async().await;
                 if !facts_fail {
-                    Mock::given(method("POST"))
-                        .and(body_partial_json(
-                            json!({ "variables": { "owner": "cli" } }),
-                        ))
-                        .respond_with(
-                            ResponseTemplate::new(200)
-                                .set_body_json(fixture("path_facts_cli.json")),
-                        )
-                        .mount(&server)
+                    server
+                        .mock_async(|when, then| {
+                            when.method("POST").json_body_includes(
+                                json!({ "variables": { "owner": "cli" } }).to_string(),
+                            );
+                            then.status(200).json_body(fixture("path_facts_cli.json"));
+                        })
                         .await;
                 }
-                Mock::given(method("POST"))
-                    .respond_with(answer.clone())
-                    .mount(&server)
+                server
+                    .mock_async(|when, then| {
+                        when.method("POST");
+                        then.and(&*send);
+                    })
                     .await;
                 let gh = GitHub::new(
                     Client::for_local_test(
-                        &format!("{}/graphql", server.uri()),
+                        &format!("{}/graphql", server.base_url()),
                         SecretString::from(TOKEN.to_owned()),
                         Pacing {
                             request_timeout: Duration::from_millis(150),
@@ -7835,5 +8179,6 @@ mod xray_path {
                 }
             }
         }
+        mock.assert_async().await;
     }
 }

@@ -4,6 +4,7 @@ Date: 2026-09-24
 Status: Accepted 2026-09-24. One binary by the founder (NEX-16); dependencies
 after vetting (`docs/research/engineering/13-dependency-vetting.md`).
 Amended 2026-10-26: versions name the major only, see the note at the end.
+Amended 2026-11-08 (#419): the test server is httpmock, not wiremock (ADR 0032).
 
 ## Context
 The skeleton has two binaries (`ngt`, `ngt-cli`). The brief wants one command
