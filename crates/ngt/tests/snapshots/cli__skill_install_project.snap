@@ -55,15 +55,15 @@ expression: golden(&out)
     "setup": [
       {
         "client": "Claude Code",
-        "command": "claude mcp add --transport stdio --scope user ngt -- ngt mcp"
+        "command": "claude mcp add --transport stdio --scope user -e PATH=\"$PATH\" ngt -- \"$(command -v ngt)\" mcp"
       },
       {
         "client": "Codex",
-        "command": "codex mcp add ngt -- ngt mcp"
+        "command": "codex mcp add --env PATH=\"$PATH\" ngt -- \"$(command -v ngt)\" mcp"
       },
       {
         "client": "VS Code",
-        "command": "code --add-mcp '{\"name\":\"ngt\",\"command\":\"ngt\",\"args\":[\"mcp\"]}'"
+        "command": "code --add-mcp \"{\\\"name\\\":\\\"ngt\\\",\\\"command\\\":\\\"$(command -v ngt)\\\",\\\"args\\\":[\\\"mcp\\\"],\\\"env\\\":{\\\"PATH\\\":\\\"$PATH\\\"}}\""
       },
       {
         "client": "Cursor",

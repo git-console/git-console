@@ -1325,7 +1325,8 @@ async fn open_existing_never_creates_or_rebuilds() {
     drop(conn);
     let newer = Cache::open_existing(&dir.0, &me).err().expect("refused");
     assert_eq!(newer.code(), crate::error::ErrorCode::NotFound);
-    assert!(newer.to_string().contains("--sync"), "{newer}");
+    let hint = newer.remediation().unwrap();
+    assert!(hint.contains("--sync"), "{hint}");
     let conn = Connection::open(&path).unwrap();
     assert_eq!(state(&conn), before, "the newer cache is unchanged");
     assert_eq!(before.0, 9999);

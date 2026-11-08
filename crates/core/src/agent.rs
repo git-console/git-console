@@ -674,9 +674,7 @@ pub async fn name_and_number(
 }
 
 fn not_stored() -> Error {
-    Error::NotFound {
-        what: "this PR's detail in the local cache; run the command with --sync".into(),
-    }
+    Error::not_cached("this PR's detail is not in the local cache")
 }
 
 /// The stored PR a `pr status` reads: with its detail, or `not_found`.
@@ -1466,6 +1464,34 @@ pub async fn sync_all<P: crate::provider::Provider>(
     args: &crate::grammar::SyncArgs,
     clock: crate::session::Clock,
 ) -> SyncReport {
+    sync_all_with(provider, cache, sections, repos, args, clock, |_| {}).await
+}
+
+/// A step of `ngt sync`, said before it reads (NEX-224).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncStep<'a> {
+    /// Section `at` of `of` (from 1), by its title from the config.
+    Section {
+        at: usize,
+        of: usize,
+        title: &'a str,
+    },
+    /// My world's events and landings.
+    World,
+    /// `--full`: my world's history again, or only `repo`'s.
+    Resync { repo: Option<&'a str> },
+}
+
+/// [`sync_all`], with `progress` called before each step.
+pub async fn sync_all_with<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    sections: &[crate::session::Section],
+    repos: &[String],
+    args: &crate::grammar::SyncArgs,
+    clock: crate::session::Clock,
+    progress: impl Fn(SyncStep<'_>),
+) -> SyncReport {
     let keys: Vec<String> = sections.iter().map(|s| s.key.clone()).collect();
     // A rate limit holds the whole account: one held section, also another
     // process's, stops the run before its first request (NEX-129). A
@@ -1476,10 +1502,17 @@ pub async fn sync_all<P: crate::provider::Provider>(
         message: format!("not synced: {}", f.message),
     };
     let mut out = Vec::new();
-    for s in sections {
+    for (i, s) in sections.iter().enumerate() {
         let (result, stopped) = match &stop {
             Some(f) => (Err(not_tried(f)), None),
-            None => sync_one(provider, cache, s, &keys, clock).await,
+            None => {
+                progress(SyncStep::Section {
+                    at: i + 1,
+                    of: sections.len(),
+                    title: &s.title,
+                });
+                sync_one(provider, cache, s, &keys, clock).await
+            }
         };
         // A stop after the list wins over a later cache error.
         if stop.is_none()
@@ -1502,9 +1535,12 @@ pub async fn sync_all<P: crate::provider::Provider>(
     }
     let world = match &stop {
         Some(f) => Err(not_tried(f)),
-        None => crate::events::sync_world(provider, cache, repos, clock)
-            .await
-            .map_err(|e| Failed::from(&e)),
+        None => {
+            progress(SyncStep::World);
+            crate::events::sync_world(provider, cache, repos, clock)
+                .await
+                .map_err(|e| Failed::from(&e))
+        }
     };
     if stop.is_none()
         && let Err(f) = &world
@@ -1521,6 +1557,9 @@ pub async fn sync_all<P: crate::provider::Provider>(
             result: Err(not_tried(f)),
         }]
     } else {
+        progress(SyncStep::Resync {
+            repo: args.repo.as_deref(),
+        });
         match crate::events::resync(provider, cache, args.repo.as_deref(), clock).await {
             Ok(done) => done
                 .into_iter()
@@ -2385,9 +2424,10 @@ pub fn xray_records(
 ) -> Result<Vec<Value>> {
     use crate::records::XrayRecord as X;
     use crate::xray::{Kind, Tree};
-    let list = stored.commits.as_ref().ok_or_else(|| Error::NotFound {
-        what: "this PR's commits in the local cache; run the command with --sync".into(),
-    })?;
+    let list = stored
+        .commits
+        .as_ref()
+        .ok_or_else(|| Error::not_cached("this PR's commits are not in the local cache"))?;
     let (after, limit) = page;
     let detail_at_ms = pr.detail.as_ref().map(|d| d.fetched_at_ms);
     let start = after.map_or(Ok(0), |c| c.start_in(list, detail_at_ms))?;

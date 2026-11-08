@@ -87,6 +87,7 @@ pub async fn source(
     repos: Vec<String>,
     read_only: bool,
     fetch: ngt_cli::Fetch,
+    progress: bool,
 ) -> Result<ngt_cli::feeds::Source> {
     let state_dir = dirs.state.clone();
     let config_file = dirs.config_file();
@@ -125,14 +126,24 @@ pub async fn source(
         let c = connect(dirs, selector, host, read_only, Rebuild::Allowed).await?;
         match &fetch {
             ngt_cli::Fetch::All(args) => {
+                // NEX-224: a person on a terminal sees each step; a
+                // sync can take a minute. A closed stderr is no error.
+                let say = |step: ngt_core::agent::SyncStep<'_>| {
+                    if progress {
+                        use std::io::Write;
+                        let line = ngt_cli::feeds::sync_step(&step);
+                        let _ = writeln!(std::io::stderr().lock(), "{line}");
+                    }
+                };
                 sync = Some(
-                    ngt_core::agent::sync_all(
+                    ngt_core::agent::sync_all_with(
                         &c.provider,
                         &c.cache,
                         &sections,
                         &repos,
                         args,
                         ngt_core::time::now_ms,
+                        say,
                     )
                     .await,
                 );
@@ -263,11 +274,9 @@ pub async fn source(
                 s.login.eq_ignore_ascii_case(&o.login) && s.host == o.account.host.domain()
             })
         }) else {
-            return Err(Error::NotFound {
-                what: "a local cache for this account; run the command with --sync once, \
-                       or open the TUI"
-                    .into(),
-            });
+            return Err(Error::not_cached(
+                "there is no local cache for this account yet",
+            ));
         };
         let label = label(&owner);
         let root = dirs.cache.clone();

@@ -58,7 +58,7 @@ additive-only after 1.0.
 | 1 | `config`, `io`, `cache`, `network`, `host`, `not_implemented`, `internal` | Other error |
 | 2 | `usage` | Bad command line; also a review write the PR does not allow now (approving your own PR, resolving a resolved thread, a reviewer who never reviewed): nothing was sent |
 | 3 | `auth` | No token, or the host refused it. Also when `gh auth token` gives no token within 65 s (NEX-148): gh waits up to 60 s for a locked keyring's password. ngt then stops gh; it never leaves gh running when it exits. The remediation never names a command that prints the token (NEX-224). After a timeout it says to run `gh auth status` first: it also asks for the keyring's password, and prints no token. When gh says it is not logged in (gh says so for a locked keyring too) or gives no token, it names `gh auth login` or `GH_TOKEN` first, then `gh auth status`. When gh is not on `PATH`, it says to install gh (https://cli.github.com) first, then `gh auth login` (NEX-224). In CI, only the token variable |
-| 4 | `not_found` | |
+| 4 | `not_found` | Not on the host, or not in the local cache yet (NEX-224). For a thing ngt has not read yet (no cache for the account, a PR whose detail or commits it never read) the message says so and the `remediation` says to run the command again with `--sync`, or `ngt sync` first for `search` and `pr overlap`. The code stays `not_found` |
 | 5 | `rate_limited` | |
 | 6 | `refused_write` | A write without `--confirm`: a dry run. Its records name the `plan_id` that `--confirm` needs (NEX-45). Also `skill install` over a file that changed since ngt wrote it, without `--force`: nothing was written (NEX-164) |
 | 7 | `cursor_gone` | An `--after` cursor from another cache, or older than the retention: list again without it |
@@ -111,8 +111,24 @@ Help and usage errors (NEX-153):
   number (`:pr show 123`) is a PR of the selected row's repo. With
   nothing selected, the argument is missing, as in the shell. The shell's
   grammar does not change.
-- Each subcommand's help still lists all seven global flags; each flag's
-  text names the commands that use it.
+- `--account` and `--json` show on every help page. The feed flags
+  (`--ndjson`, `--after`, `--fields`, `--limit`, `--sync`) show only on
+  the commands that take them (NEX-224): `activity` all five; `landed`
+  `--fields`, `--ndjson`, `--sync`; `search` `--fields`, `--limit`,
+  `--ndjson`; `next` `--limit`, `--ndjson`, `--sync`; `pr list`
+  `--fields`, `--limit`, `--ndjson`, `--sync`; `pr show`, `pr status`,
+  `xray path` and `agent-context` `--ndjson`, `--sync`; `pr threads`
+  `--after`, `--ndjson`, `--sync`; `xray pr` `--after`, `--limit`,
+  `--ndjson`, `--sync`; `pr overlap`, the review writes, `ci rerun`, `ci
+  failures`, `sync` and `watch pr` `--ndjson`. `ngt --help` and the
+  pages of `doctor`, `schema`, `skill install`, `mcp`, `ci <PR>` and the
+  command groups show none. Every command still parses all five, as
+  before: a command refuses the ones it does not take when it runs
+  (usage, 2), and `doctor` ignores them, as it always did. Hiding them
+  from help changes no command line.
+- `ngt --help` starts with where to start (`ngt doctor`, then `ngt`)
+  and says what "sections" and "my world" mean. Its environment list
+  names `NGT_ALLOW_WRITES`.
 
 The `:` bar is a box near the top of the view (NEX-257): its first row
 is the line, the list is under it. While the line holds no more than a
@@ -380,7 +396,7 @@ something on or off (Ctrl-D drafts; founder, 2026-10-05, as in k9s).
 | `pr show <PR> [--max-bytes N] [--include-hidden] [--sync]` | Opens the PR. From the cache, else fetched from the host (1 GraphQL point) and stored | Records (NEX-236): the PR's body, reviews and conversation from the stored detail; `--sync` reads it from GitHub first (1 point). Without one: `not_found` (4). `pr`, then `body` (cut at 8 KB), one `review` per writer's latest approval or change request with its text (GitHub's `latestOpinionatedReviews`; a review that only comments keeps no text), one `comment` per conversation comment (GitHub's last 50; not the review threads), oldest first. Bodies are cleaned, each cut at 4 KB, and marked `hidden_markup` when they hold text a reader of the page does not see. That text (HTML comments, `<details>` blocks, `[//]: # (…)` link-reference comments) is left out by default and counted per record and in `end` (`hidden_left_out`); `--include-hidden` keeps it (`meta.include_hidden`). `code_hidden_chars` (NEX-243) counts the hidden characters that cleaning took out of a body's code blocks, ```suggestion blocks too (counted as `thread.hidden_chars`; also in a part the cut drops; not in hidden text left out); the human form says "N hidden characters left out of its code". `--max-bytes` (32 KB by default, at least 8 KB) is the budget for the text of the bodies: the body first, then reviews, then the newest comments; `end` counts `reviews_left_out` and `comments_left_out`, and says `truncated`. `--after`, `--fields` and `--limit` are refused (2) |
 | `agent-context <PR> [--format md\|json] [--max-bytes N] [--trusted-only] [--include-hidden] [--sync]` | Says to run it in a shell | One bounded document about a PR (NEX-236), for an agent's first call; see "Agents" below |
 | `ci` | Opens the CI board: what is red in my work, the same whatever section is on screen (one fixed board, no section filter; NEX-162). Three parts. **My PRs**: my open PRs from `:next`'s author search whose CI fails, runs or waits for approval, in that order, each group newest update first; under each, up to 5 checks that need a look (failing, running, not known or cancelled: GitHub's rollup can count a cancelled check as failing), worst first, from its last stored detail; a PR whose detail was never read, or whose checks are for an older commit, says so; a waiting PR says how many workflows wait for a maintainer. **Default branches**: each repo of my world whose newest landed commit with settled CI (pass or fail, as `:landed` shows it) fails, red the longest first, with since when (the first red commit after the last green run, or "no green run stored since"), the failing workflows and newer landings not settled yet; then branches green only after a re-run that ngt saw fail ("passed on retry", never "flaky"). A branch with no settled CI in its 20 newest landings is counted as not known, never green. **Merge queue**: my PRs in a merge queue, with their place, state and GitHub's estimate, and when that was read. The header counts each part, and PRs and branches whose CI is not known; the status says how old the stalest source is. Only the cache, no fetch: `:next`'s searches and my world's sync keep it fresh in the background; it reads itself again after each of them, after a stored detail, on Back to it, and on `r` ("read the cache again"). Enter or `C` opens a PR's checks, or a branch's commit in `:landed` with what changed since green; `o` opens the checks page or the commit on GitHub (NEX-31) | not implemented yet |
-| `ci <PR>` | Opens the PR's checks (also `C` in the list and the PR view): the newest run of each check, grouped by workflow, worst first, each with its state, how long it ran and when; commit statuses and checks from other apps in their own groups. `o` opens the chosen check run (`/runs/<id>`). `l` or Enter opens a GitHub Actions job's log: a failed job's at its first error (`n`/`N` next and previous, `t` times, `G` end), any other job's at its end. Errors are lines the runner marks, lines that start like a tool's failure (`error:`, `--- FAIL`, `panic:` and others) and Rust panics. When the first error is only the runner's "Process completed with exit code N", that line goes at the bottom of the screen, under the output that caused it, as on GitHub's log page; at most its last 4 MiB are read, and the header says what was left out; a job that still runs has no log yet and says so, and a log past the repo's retention (GitHub answers 410) says that GitHub no longer keeps it. `R` re-runs the failed jobs of the chosen job's run after a confirmation (ADR 0024). It stays fresh while open, like the PR view (NEX-31) | not implemented yet |
+| `ci <PR>` | Opens the PR's checks (also `C` in the list and the PR view): the newest run of each check, grouped by workflow, worst first, each with its state, how long it ran and when; commit statuses and checks from other apps in their own groups. `o` opens the chosen check run (`/runs/<id>`). `l` or Enter opens a GitHub Actions job's log: a failed job's at its first error (`n`/`N` next and previous, `t` times, `G` end), any other job's at its end. Errors are lines the runner marks, lines that start like a tool's failure (`error:`, `--- FAIL`, `panic:` and others) and Rust panics. When the first error is only the runner's "Process completed with exit code N", that line goes at the bottom of the screen, under the output that caused it, as on GitHub's log page; at most its last 4 MiB are read, and the header says what was left out; a job that still runs has no log yet and says so, and a log past the repo's retention (GitHub answers 410) says that GitHub no longer keeps it. `R` re-runs the failed jobs of the chosen job's run after a confirmation (ADR 0024). It stays fresh while open, like the PR view (NEX-31) | Not in the shell yet: `not_implemented` (1). Its `remediation` says to run `ngt` and type `:ci <PR>`, and names `ngt ci failures <PR>` and `ngt pr status <PR>`; `ngt ci --help` says the same |
 | `next [--sync]` | Opens the next view: the same rows from the cache, each with its reasons in words, and how old the stalest search is. While open, each section update checks whether its searches or last full sync are due for the next focused refresh (27 to 30 seconds). If so, or on `r`, it syncs as `--sync` does, in the background. `z` snoozes the chosen PR until its head, CI or review decision changes (with no decision from GitHub: its approvals or change requests, NEX-168). Two tabs, "Waiting on me" and "Snoozed", each with its count: Tab, Shift-Tab, `1` and `2` switch, as in the PR list, and so does `Z`; on the snoozed tab `z` wakes the chosen PR (NEX-158). Snoozes are per account, in `<state dir>/snoozes/<host>-<user id>.json` (0600); a file that cannot be read hides nothing. The CLI reads them and never changes them: it lists every PR, and marks each one the user snoozed and that has not changed since (`snoozed: true`, `meta.snoozed` counts them; NEX-120). A snooze taken at an older state holds no more, as in the TUI. A PR with activity the user has not read, as GitHub said at the last sync (`isReadByViewer: false`), shows `[new activity]` before its title, `(new activity)` in human output and `read_by_viewer: false` in its record (NEX-119). A PR that the last sync of a search that gives one of its reasons did not see (an incomplete sync removes nothing) is dim with `[not seen 3h]`, as in the list, and the header counts such rows; human output says `(not in last sync; seen 3h ago)`, its record `not_seen_since_ms` (NEX-140). A PR that waits on my review says what else the host said (NEX-261, founder 2026-11-02), from stored facts: in the TUI in place of "review requested", in human output after the reason codes, in its record `gates`. The gates: workflows on the head wait for a maintainer's approval (`2 workflows wait for approval`, warn), every approval is a bot's (`approved by bots only`, warn), my latest review was dismissed (`your approval dismissed by a push`, `your review was dismissed`), my review was asked again after my latest review (`re-review asked`), and what changed since my latest review: `force-pushed 2 times since your review` (notable; `50+ times` past the events read), else `3 commits since your review`. A gate that says what changed stands for `re-review`. The changes since my review are read after a sync of the review-requested or the reviewed-by-me search (cache rule 53, 1 point per 25 PRs, at most 60); a failed read shows in the header's problem line. On a screen of 120 columns or more, WHY IT IS HERE grows to its widest reason, at most 80 cells, while the title keeps 40. A PR whose issue other open PRs also close has a line under its row, `≃ 3 open PRs link issue #4402 · 1 by bots` (`~` in the ascii set; NEX-261, founder 2026-11-02): `j` and `k` step onto it, Enter lists those PRs with their CI, review, author and age, and Enter there opens one, from the cache or the host. Other keys on the line act on its row. The issues are read after a sync of any of the three searches (cache rule 54); its record says `duplicates`. A PR that waits on my review and whose head moved since I last opened its diff in the TUI says `changed since you looked` (the `new` tone; NEX-261), and `i` opens the files changed between the two heads; the CLI reads the heads from `<state dir>/seen/` and never changes them; its record says `changed_since_looked` | Records: the PRs that wait on me, each with its reason codes, others first (review requested; re-review; mine with changes requested or failing CI; mine blocked by something I can act on; mine ready to merge or in the merge queue), the oldest update first within a group. Only stored facts: what ngt could not tell is counted in `meta.unknown`, and `meta.sources` says when each of the three built-in searches (`review-requested:@me`, `author:@me`, `reviewed-by:@me -author:@me`) last synced. `--sync` reads the three searches, then the details of my PRs (at most 30, 1 point each); a search that stops is the command's error, and so is a rate limit (5) or a refused token (3) during the details: the reads stop at once (NEX-126). Another failed detail keeps the PR's stored facts. A merge reason (`blocked`, `in_merge_queue`, `ready_to_merge`) whose facts are more than 5 minutes old is marked (`old_facts`, and `(facts 2h ago)` in human output); the TUI shows "facts 2h ago" in the warn colour in place of the update age, and the header counts such rows. The header's problem line, and the human output, also say when a search failed last time or a read of waiting workflows failed, also when another ngt synced. `--limit N` (1 to 2000) prints only the first N rows: `end.count` is the rows printed and `end.more` is true when the queue was cut, while `meta` still counts the whole queue (NEX-230). `--after` and `--fields` are usage errors; records in `skills/ngt/references/records.md` |
 | `search <TERM>...` | Opens the search view with the terms in its input: typing changes the query and the results follow (the newest query wins). PRs first: the PR, its title, state and when ngt read it; below it where the terms show (`title`, `body`, `comment` with its author, or `commit` with its short oid), marked. Then landed commits: repo, short oid, headline, its PR (or "no PR") and when it landed; Enter opens the landed view of that repo at the commit, where Enter opens its PR, and `o` the commit on GitHub. Enter opens the chosen PR, also while typing (Up and Down move); Esc leaves the input, `/` returns to it; Esc again goes back. It searches again after each sync or stored detail (NEX-32). Qualifiers work as in the CLI (NEX-159); an unknown `is:` value or a bad `since:` is said in red | Records: the cached PRs whose title, body, review comments or commit messages hold every term, then the landed commits whose headline does, best first (`--limit`, at most 200; `--fields`); only the cache, so `--sync` and `--after` are usage errors; a term that starts with `-` goes after `--`. Qualifiers (NEX-159, additive) test stored columns, alone or with terms: `author:x`, `repo:x`, `org:x` (a part of the text, smart case), `is:pr`, `is:commit`, `is:open`, `is:closed`, `is:merged`, `is:draft`, `#123` (the PR, or the PR a commit landed through) and `since:30m|12h|7d|2w` (a PR updated, a commit landed since), with `\|` for OR and a leading `-` to exclude (after `--`). A landed commit has no PR state, so `is:open` and `-is:open` both leave it out; a commit whose PR is not known is in neither `#123` nor `-#123`; a deleted author is not `author:x`. Any other `name:value` is a term. With qualifiers only, the newest update comes first. An `is:` value or a `since:` it does not take is `usage` (2). The MCP `search` tool passes its terms through the same grammar; records in `skills/ngt/references/records.md` |
 | `schema [COMMAND]` | Says to run it in a shell: `ngt schema` | One JSON document (NEX-82): per command that prints records (`activity`, `landed`, `search`, `next`, `pr status`, `pr show`, `pr list`, `pr overlap`, `pr threads`, `agent-context`, `xray pr`, `xray path`, `ci rerun`, `ci failures`, `sync`, `watch pr`, and `pr write` for the review writes), the JSON Schema 2020-12 of its records, derived from the record types (ADR 0025); the error line; and each error code's exit status. With a command, only that one; any other name is a usage error. Pretty on a terminal, one line otherwise. No account, no network. `--ndjson`, the paging flags and `--sync` are usage errors. `docs/specs/schema.json` is its output: CI fails when a field is removed, renamed or narrowed, and until a new field is recorded (`UPDATE_SCHEMA=1 cargo test -p ngt-core --lib records`) |
@@ -628,6 +644,11 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   any network call (`auth`, 3). `--after`, `--fields`, `--limit` and
   `--sync` are refused (2). Human output: one line per section, one for
   my world, and `synced` or `synced with failures` with the account.
+  While it reads, human output on a terminal also says each step on
+  stderr, before it reads it (NEX-224): `reading section 1 of 4 from
+  GitHub: <title>`, then `reading my world from GitHub: …`, and with
+  `--full` `reading the history of … again`. JSON output, and a stderr
+  that is not a terminal, get none of these lines.
   The sync of my world also reads up to 20 older pages of each repo whose
   events do not reach back 30 days yet; `new_events` counts only new ones
   (NEX-162).
@@ -851,15 +872,28 @@ at most 16 MiB; rmcp drops a longer one without an answer (NEX-210).
 
 ### Setup per client
 
-`ngt skill install` prints these lines; ngt never edits a client's
-config.
+`ngt skill install` prints these lines, and `ngt mcp --help` prints
+the Claude Code line (NEX-224: one source, `ngt_core::skill::MCP_SETUP`).
+ngt never edits a client's config. The lines are for sh, bash and zsh:
+the shell puts in ngt's path and your PATH when you run them (see
+"Short PATH" below for why). On Windows, where PowerShell and cmd have
+no `$PATH` or `$(…)` of that kind, ngt prints the plain lines
+(`claude mcp add --transport stdio --scope user ngt -- ngt mcp`, `codex
+mcp add ngt -- ngt mcp`, `code --add-mcp
+'{"name":"ngt","command":"ngt","args":["mcp"]}'`, the same Cursor link)
+and a note: if the client cannot find ngt or gh, set the full path of
+ngt (`(Get-Command ngt).Source`) and a PATH that holds gh.
 
 | Client | Command |
 |---|---|
-| Claude Code | `claude mcp add --transport stdio --scope user ngt -- ngt mcp` |
-| Codex | `codex mcp add ngt -- ngt mcp` |
-| VS Code | `code --add-mcp '{"name":"ngt","command":"ngt","args":["mcp"]}'` |
+| Claude Code | `claude mcp add --transport stdio --scope user -e PATH="$PATH" ngt -- "$(command -v ngt)" mcp` |
+| Codex | `codex mcp add --env PATH="$PATH" ngt -- "$(command -v ngt)" mcp` |
+| VS Code | `code --add-mcp "{\"name\":\"ngt\",\"command\":\"$(command -v ngt)\",\"args\":[\"mcp\"],\"env\":{\"PATH\":\"$PATH\"}}"` |
 | Cursor | `open 'cursor://anysphere.cursor-deeplink/mcp/install?name=ngt&config=eyJjb21tYW5kIjoibmd0IiwiYXJncyI6WyJtY3AiXX0='` |
+
+Cursor's link cannot hold a path or PATH from the shell: if a tool there
+says that gh is missing, set the command to the output of `command -v
+ngt` and PATH in Cursor's MCP settings. Both outputs say so.
 
 Add `--account LOGIN@HOST` after `mcp` to fix the account.
 
@@ -871,19 +905,18 @@ the read-only lines.
 
 | Client | Command |
 |---|---|
-| Claude Code | `claude mcp add --transport stdio --scope user ngt -- ngt mcp --allow-writes` |
-| Codex | `codex mcp add ngt -- ngt mcp --allow-writes` |
-| VS Code | `code --add-mcp '{"name":"ngt","command":"ngt","args":["mcp","--allow-writes"]}'` |
+| Claude Code | `claude mcp add --transport stdio --scope user -e PATH="$PATH" ngt -- "$(command -v ngt)" mcp --allow-writes` |
+| Codex | `codex mcp add --env PATH="$PATH" ngt -- "$(command -v ngt)" mcp --allow-writes` |
+| VS Code | `code --add-mcp "{\"name\":\"ngt\",\"command\":\"$(command -v ngt)\",\"args\":[\"mcp\",\"--allow-writes\"],\"env\":{\"PATH\":\"$PATH\"}}"` |
 
 **Short PATH.** A client started from the desktop (VS Code, Cursor,
 Claude Desktop) can give ngt a shorter PATH than your shell has, without
 `ngt` or `gh`. Then the client cannot start ngt, or each tool that reads
-GitHub fails with `auth`. Start ngt by its absolute path and pass your
-shell's PATH in the server's env, for example:
-
-```sh
-claude mcp add --transport stdio --scope user -e PATH="$PATH" ngt -- "$(command -v ngt)" mcp
-```
+GitHub fails with `auth`. So the lines above start ngt by its absolute
+path and pass your shell's PATH in the server's env. They use `command
+-v ngt` (for Homebrew a link such as `/opt/homebrew/bin/ngt`), not the
+file ngt runs from: that path names the version and breaks after an
+update.
 
 In a JSON config: `{"command":"/opt/homebrew/bin/ngt","args":["mcp"],
 "env":{"PATH":"/opt/homebrew/bin:/usr/bin:/bin"}}` (use the output of

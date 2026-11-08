@@ -1550,6 +1550,23 @@ pub fn rerun(
     }
 }
 
+/// The line `ngt sync` prints on a terminal's stderr before each step
+/// (NEX-224): a sync can take a minute. The title is config text.
+pub fn sync_step(step: &ngt_core::agent::SyncStep<'_>) -> String {
+    use ngt_core::agent::SyncStep as S;
+    match step {
+        S::Section { at, of, title } => format!(
+            "reading section {at} of {of} from GitHub: {}",
+            ngt_core::text::clean(title)
+        ),
+        S::World => "reading my world from GitHub: the events and landings of its repos".into(),
+        S::Resync { repo: None } => "reading the history of my world again".into(),
+        S::Resync { repo: Some(r) } => {
+            format!("reading the history of {} again", ngt_core::text::clean(r))
+        }
+    }
+}
+
 /// `ngt sync` (NEX-92): the records, or a line per section and one for my
 /// world in human output.
 pub fn sync(
@@ -1869,6 +1886,36 @@ mod tests {
 
     const NOW: i64 = 1_790_000_000_000;
     const HOUR: i64 = 3_600_000;
+
+    /// NEX-224: one line per step of `ngt sync`, the title cleaned.
+    #[test]
+    fn sync_says_each_step() {
+        use ngt_core::agent::SyncStep as S;
+        let lines: Vec<String> = [
+            S::Section {
+                at: 2,
+                of: 4,
+                title: "Needs my review\u{1b}[2J",
+            },
+            S::World,
+            S::Resync { repo: None },
+            S::Resync {
+                repo: Some("cli/cli"),
+            },
+        ]
+        .iter()
+        .map(sync_step)
+        .collect();
+        assert_eq!(
+            lines,
+            [
+                "reading section 2 of 4 from GitHub: Needs my review [2J",
+                "reading my world from GitHub: the events and landings of its repos",
+                "reading the history of my world again",
+                "reading the history of cli/cli again",
+            ]
+        );
+    }
 
     fn human(meta: Value, since_ms: Option<i64>) -> String {
         let end = serde_json::json!({ "type": "end", "count": 0 });

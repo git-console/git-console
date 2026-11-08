@@ -11,26 +11,8 @@ use ngt_core::{Error, Result};
 use crate::output::OutputMode;
 use crate::{Cli, Printed};
 
-/// One line per MCP client to add `ngt mcp` (NEX-174). Each client
-/// stores the server in its own config; ngt never edits those files.
-/// Sources: code.claude.com/docs/en/mcp, Codex `codex mcp add`,
-/// code.visualstudio.com (`code --add-mcp`), docs.cursor.com/deeplinks
-/// (the config is base64 of `{"command":"ngt","args":["mcp"]}`).
-pub const MCP_SETUP: &[(&str, &str)] = &[
-    (
-        "Claude Code",
-        "claude mcp add --transport stdio --scope user ngt -- ngt mcp",
-    ),
-    ("Codex", "codex mcp add ngt -- ngt mcp"),
-    (
-        "VS Code",
-        r#"code --add-mcp '{"name":"ngt","command":"ngt","args":["mcp"]}'"#,
-    ),
-    (
-        "Cursor",
-        "open 'cursor://anysphere.cursor-deeplink/mcp/install?name=ngt&config=eyJjb21tYW5kIjoibmd0IiwiYXJncyI6WyJtY3AiXX0='",
-    ),
-];
+/// The setup lines, shared with `ngt mcp --help` (NEX-224).
+pub use ngt_core::skill::{MCP_SETUP, MCP_SETUP_NOTE};
 
 /// Said while ngt has no `mcp` command.
 const NO_MCP: &str = "ngt has no MCP server yet; agents run the ngt commands that the skill names.";
@@ -122,6 +104,7 @@ pub fn render(report: &Report, out: OutputMode, mcp: bool) -> String {
                 for (client, command) in MCP_SETUP {
                     lines.push(format!("  {client}: {command}"));
                 }
+                lines.push(MCP_SETUP_NOTE.into());
             } else {
                 lines.push(NO_MCP.into());
             }
@@ -162,10 +145,26 @@ mod tests {
         }
         let json: serde_json::Value =
             serde_json::from_str(&render(&r, OutputMode::Json, true)).unwrap();
-        assert_eq!(
-            json["mcp"]["setup"][1]["command"],
-            "codex mcp add ngt -- ngt mcp"
-        );
+        assert_eq!(json["mcp"]["setup"][1]["command"], MCP_SETUP[1].1);
+    }
+
+    /// NEX-224: `ngt mcp --help` and `skill install` print the same
+    /// Claude Code line for this system, whole on one row of the wrapped
+    /// help, and the same note.
+    #[test]
+    fn mcp_help_and_skill_install_print_the_same_setup_line() {
+        let (client, line) = MCP_SETUP[0];
+        assert_eq!(client, "Claude Code");
+        let mut root = Cli::command();
+        root.build();
+        let help = root.find_subcommand_mut("mcp").unwrap().render_long_help();
+        let help = ngt_core::grammar::wrap_help(&help.to_string(), 100);
+        assert!(help.lines().any(|l| l == format!("  {line}")), "{help}");
+        let r = report("installed", Action::Create);
+        let human = render(&r, OutputMode::Human, true);
+        assert!(human.contains(&format!("{client}: {line}")), "{human}");
+        assert!(human.contains(MCP_SETUP_NOTE), "{human}");
+        assert!(help.replace('\n', " ").contains(MCP_SETUP_NOTE), "{help}");
     }
 
     /// The Cursor link's config is the server's JSON, base64.

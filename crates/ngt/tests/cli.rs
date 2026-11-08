@@ -846,10 +846,44 @@ mod agent {
             assert_eq!(out.status.code(), Some(4), "{cmd:?}");
             let err = json_error(&out);
             assert_eq!(err["error"]["code"], "not_found");
-            let message = err["error"]["message"].as_str().unwrap();
-            assert!(message.contains("--sync"), "{message}");
+            let hint = err["error"]["remediation"].as_str().unwrap();
+            assert!(hint.contains("--sync"), "{hint}");
         }
         assert!(std::fs::read(&db).unwrap() == bytes, "the cache changed");
+    }
+
+    /// NEX-224: a PR that exists on GitHub but is not cached yet is
+    /// still `not_found` (4), and the hint names the fix: run again with
+    /// `--sync`. Before, the hint said to check the repository and
+    /// number. Both cases: no cache yet, and a cache without the PR.
+    #[test]
+    fn a_pr_not_cached_yet_names_sync() {
+        let sb = Sandbox::new("not-cached");
+        let check = |out: &Output| {
+            assert_eq!(out.status.code(), Some(4), "{out:?}");
+            let err = json_error(out);
+            assert_eq!(err["error"]["code"], "not_found");
+            let hint = err["error"]["remediation"].as_str().unwrap();
+            assert!(
+                hint.starts_with("Run the command again with --sync"),
+                "{hint}"
+            );
+        };
+        check(&sb.run(&["pr", "status", "cli/cli#14783"], &[]));
+        // `search` and `pr overlap` refuse --sync: their hint names
+        // `ngt sync` first.
+        for args in [&["search", "x"][..], &["pr", "overlap"]] {
+            let out = sb.run(args, &[]);
+            assert_eq!(out.status.code(), Some(4), "{args:?}: {out:?}");
+            let err = json_error(&out);
+            assert_eq!(err["error"]["code"], "not_found");
+            let hint = err["error"]["remediation"].as_str().unwrap();
+            assert!(hint.starts_with("Run `ngt sync` first"), "{args:?}: {hint}");
+            assert!(!hint.contains("--sync"), "{args:?}: {hint}");
+        }
+        fixture::write(&sb.root.join("cache"), &sb.root.join("state"), 2);
+        check(&sb.run(&["pr", "status", "cli/cli#14783"], &[]));
+        check(&sb.run(&["xray", "pr", "cli/cli#14783"], &[]));
     }
 
     /// NEX-32: `search` reads the cache only; its JSON is golden, with
@@ -1222,7 +1256,7 @@ mod agent {
         let out = sb.run(&["activity", "--ndjson"], &[]);
         assert_eq!(out.status.code(), Some(4), "no cache yet");
         assert!(
-            json_error(&out)["error"]["message"]
+            json_error(&out)["error"]["remediation"]
                 .as_str()
                 .unwrap()
                 .contains("--sync")
@@ -1537,7 +1571,7 @@ mod agent {
         let out = sb.run(&["pr", "threads", "cli/cli#1", "--json"], &[]);
         assert_eq!(out.status.code(), Some(4), "{out:?}");
         assert!(
-            json_error(&out)["error"]["message"]
+            json_error(&out)["error"]["remediation"]
                 .as_str()
                 .unwrap()
                 .contains("--sync")
@@ -1662,13 +1696,12 @@ mod agent {
         ));
         let out = sb.run(&["xray", "pr", "ratatui/ratatui#1997", "--json"], &[]);
         assert_eq!(out.status.code(), Some(4), "{out:?}");
-        let message = json_error(&out)["error"]["message"]
-            .as_str()
-            .unwrap()
-            .to_owned();
+        let err = json_error(&out);
+        let message = err["error"]["message"].as_str().unwrap();
+        let hint = err["error"]["remediation"].as_str().unwrap();
         assert!(
-            message.contains("commits") && message.contains("--sync"),
-            "{message}"
+            message.contains("commits") && hint.contains("--sync"),
+            "{message} {hint}"
         );
         for args in [
             &["xray", "pr", "ratatui/ratatui#1997", "--limit", "0"][..],
@@ -1692,7 +1725,7 @@ mod agent {
         let out = sb.run(&["pr", "status", "cli/cli#1", "--json"], &[]);
         assert_eq!(out.status.code(), Some(4));
         assert!(
-            json_error(&out)["error"]["message"]
+            json_error(&out)["error"]["remediation"]
                 .as_str()
                 .unwrap()
                 .contains("--sync")
@@ -2534,7 +2567,7 @@ mod agent {
         let out = sb.run(&["agent-context", "cli/cli#1", "--json"], &[]);
         assert_eq!(out.status.code(), Some(4));
         assert!(
-            json_error(&out)["error"]["message"]
+            json_error(&out)["error"]["remediation"]
                 .as_str()
                 .unwrap()
                 .contains("--sync")
@@ -3019,7 +3052,20 @@ fn skill_install_writes_where_agents_read_and_keeps_changed_files() {
             .replace(&json_text(real.to_str().unwrap()), "<root>")
             .replace(&json_text(sb.root.to_str().unwrap()), "<root>");
         let text = json_slashes(&text);
-        serde_json::from_str(text.trim()).unwrap_or_else(|e| panic!("{e}: {text}"))
+        let mut doc: serde_json::Value =
+            serde_json::from_str(text.trim()).unwrap_or_else(|e| panic!("{e}: {text}"));
+        // The setup lines are this system's (NEX-224); one golden file
+        // holds the lines for sh, bash and zsh.
+        if let Some(setup) = doc.get_mut("mcp").and_then(|m| m.get_mut("setup")) {
+            let lines = |list: &[(&str, &str)]| -> serde_json::Value {
+                list.iter()
+                    .map(|(client, command)| serde_json::json!({ "client": client, "command": command }))
+                    .collect()
+            };
+            assert_eq!(*setup, lines(ngt_core::skill::MCP_SETUP));
+            *setup = lines(ngt_core::skill::mcp_setup(false));
+        }
+        doc
     };
 
     // Project scope from a subdirectory: the repo root gets the files.
@@ -3454,7 +3500,7 @@ mod mcp {
         }
         let help = sb.run(&["mcp", "--help"], &[]);
         let text = String::from_utf8(help.stdout).unwrap();
-        assert!(text.contains("absolute path"), "{text}");
+        assert!(text.contains(ngt_core::skill::MCP_SETUP[0].1), "{text}");
         assert!(text.contains("--allow-writes"), "{text}");
     }
 

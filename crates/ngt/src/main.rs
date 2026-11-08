@@ -136,7 +136,7 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
                     // Keep the source future off the MCP call's stack. Each
                     // CLI branch holds one; Windows has a smaller main stack.
                     Box::pin(session::source(
-                        dirs, account, sections, repos, read_only, fetch,
+                        dirs, account, sections, repos, read_only, fetch, false,
                     ))
                 })
                 .await
@@ -202,6 +202,7 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
             }
             let repos = loaded.config.changes.repos.clone();
             let sections = loaded.sections.clone();
+            let progress = output::sync_progress(out, std::io::stderr().is_terminal());
             let printed = block_on(ngt_cli::run(cli, out, |fetch| {
                 session::source(
                     dirs.clone(),
@@ -210,6 +211,7 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
                     repos,
                     read_only,
                     fetch,
+                    progress,
                 )
             }))??;
             // A closed pipe (`ngt landed --ndjson | head -1`) is not an error.

@@ -12938,6 +12938,43 @@ mod sync_all {
         assert_eq!(searches(&state), 5, "a backoff does not hold a command");
         assert_eq!(again.exit_status(), 0);
     }
+
+    /// NEX-224: `ngt sync` says each step before it reads it: each
+    /// section with its place, then my world, then with --full the
+    /// history again.
+    #[tokio::test(start_paused = true)]
+    async fn each_step_is_said_before_it_reads() {
+        use crate::agent::SyncStep;
+        fresh_clock();
+        let dir = Dir::new("sync-all-progress");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = Arc::new(State::default());
+        let fake = Fake(state.clone());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        let said = std::sync::Mutex::new(Vec::new());
+        let args = SyncArgs {
+            full: true,
+            repo: None,
+        };
+        crate::agent::sync_all_with(&fake, &cache, &sections(), &[], &args, clock, |step| {
+            let step = match step {
+                SyncStep::Section { at, of, title } => format!("section {at}/{of} {title}"),
+                SyncStep::World => "world".to_owned(),
+                SyncStep::Resync { repo } => format!("resync {repo:?}"),
+            };
+            said.lock().unwrap().push((step, searches(&state)));
+        })
+        .await;
+        assert_eq!(
+            said.into_inner().unwrap(),
+            [
+                ("section 1/2 A".to_owned(), 0),
+                ("section 2/2 B".to_owned(), 1),
+                ("world".to_owned(), 2),
+                ("resync None".to_owned(), 2),
+            ]
+        );
+    }
 }
 
 /// NEX-32: a search reads the cache of the account on screen and echoes

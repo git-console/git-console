@@ -191,6 +191,13 @@ pub enum Error {
     #[error("not found: {what}")]
     NotFound { what: String },
 
+    /// ngt has not read it yet: the local cache has no such thing, but the
+    /// host may (NEX-224). Code `not_found` (4), as before. The hint names
+    /// `--sync`, or `ngt sync` for a command that reads only the cache
+    /// (`sync_flag: false`). `what` holds no host text.
+    #[error("{what}")]
+    NotCached { what: String, sync_flag: bool },
+
     #[error("`{0}` is not implemented yet")]
     NotImplemented(&'static str),
 
@@ -287,6 +294,27 @@ impl Error {
         }
     }
 
+    /// Not in the local cache yet; the hint names `--sync` (NEX-224).
+    pub fn not_cached(what: impl Into<String>) -> Self {
+        Self::NotCached {
+            what: what.into(),
+            sync_flag: true,
+        }
+    }
+
+    /// The error of a command that reads only the cache and refuses
+    /// `--sync` (`search`, `pr overlap`): a not-cached hint names `ngt
+    /// sync` instead. Other errors stay as they are.
+    pub fn for_cache_only(self) -> Self {
+        match self {
+            Self::NotCached { what, .. } => Self::NotCached {
+                what,
+                sync_flag: false,
+            },
+            other => other,
+        }
+    }
+
     pub fn code(&self) -> ErrorCode {
         match self {
             Self::Usage(_) => ErrorCode::Usage,
@@ -298,7 +326,7 @@ impl Error {
             Self::Network { .. } => ErrorCode::Network,
             Self::Host { .. } => ErrorCode::Host,
             Self::HostRefused { .. } => ErrorCode::HostRefused,
-            Self::NotFound { .. } => ErrorCode::NotFound,
+            Self::NotFound { .. } | Self::NotCached { .. } => ErrorCode::NotFound,
             Self::NotImplemented(_) => ErrorCode::NotImplemented,
             Self::Internal(_) => ErrorCode::Internal,
             Self::CursorGone(_) => ErrorCode::CursorGone,
@@ -341,9 +369,18 @@ impl Error {
             Self::Network { .. } => {
                 Some("Check your connection, or https://www.githubstatus.com.".into())
             }
-            Self::NotImplemented(_) => {
-                Some("Run `ngt` on a terminal: the TUI has this command.".into())
-            }
+            // NEX-224: name what works in a shell today.
+            Self::NotImplemented("ci") => Some(
+                "Run `ngt` on a terminal and type `:ci <PR>`: the TUI has this command. In a \
+                 shell, `ngt ci failures <PR>` prints why the PR's CI failed, and `ngt pr \
+                 status <PR>` its CI state."
+                    .into(),
+            ),
+            Self::NotImplemented(_) => Some(
+                "This ngt cannot do it yet. In a shell, `ngt pr status`, `ngt pr threads`, \
+                 `ngt xray pr` and `ngt agent-context` read a PR."
+                    .into(),
+            ),
             Self::CacheReplaced => Some(
                 "Run the command again: ngt opens the rebuilt cache with the current token.".into(),
             ),
@@ -386,6 +423,19 @@ impl Error {
                 "GitHub refused this write as it is; the same write gets the same answer \
                  until the PR changes. Read the PR again before another try, and change \
                  what the message names."
+                    .into(),
+            ),
+            Self::NotCached {
+                sync_flag: true, ..
+            } => Some(
+                "Run the command again with --sync: it reads GitHub first. Without it, ngt \
+                 reads only the local cache."
+                    .into(),
+            ),
+            Self::NotCached {
+                sync_flag: false, ..
+            } => Some(
+                "Run `ngt sync` first, then this command again: it reads only the local cache."
                     .into(),
             ),
             Self::NotFound { .. } => Some(
@@ -527,6 +577,7 @@ mod tests {
                 what: "o/r#1".into(),
             },
             Error::NotImplemented("pr list"),
+            Error::not_cached("this PR's detail is not in the local cache"),
             Error::Internal("a bug".into()),
             Error::CursorGone("old".into()),
             Error::ReadOnly,
@@ -547,6 +598,7 @@ mod tests {
                 | Error::HostRefused { .. }
                 | Error::NotFound { .. }
                 | Error::NotImplemented(_)
+                | Error::NotCached { .. }
                 | Error::Internal(_)
                 | Error::CursorGone(_)
                 | Error::ReadOnly
@@ -585,6 +637,44 @@ mod tests {
             let hint = e.remediation().unwrap_or_default();
             assert!(hint.len() > 20, "{e:?}: {hint:?}");
         }
+    }
+
+    /// NEX-224: a PR that is only not cached yet is still `not_found`
+    /// (4), and the hint names the fix: `--sync`, or `ngt sync` for the
+    /// commands that read only the cache.
+    #[test]
+    fn a_thing_not_in_the_cache_names_the_fix() {
+        let e = Error::not_cached("this PR's detail is not in the local cache");
+        assert_eq!(e.code(), ErrorCode::NotFound);
+        assert_eq!(e.code().exit_status(), 4);
+        let hint = e.remediation().unwrap();
+        assert!(
+            hint.starts_with("Run the command again with --sync"),
+            "{hint}"
+        );
+        assert!(!hint.contains("check the repository"), "{hint}");
+        // A command that reads only the cache refuses --sync.
+        let only = e.for_cache_only();
+        assert_eq!(only.code(), ErrorCode::NotFound);
+        let hint = only.remediation().unwrap();
+        assert!(hint.starts_with("Run `ngt sync` first"), "{hint}");
+        assert!(!hint.contains("--sync"), "{hint}");
+        // Other errors stay as they are.
+        let other = Error::Usage("x".into()).for_cache_only();
+        assert_eq!(other.code(), ErrorCode::Usage);
+    }
+
+    /// NEX-224: a command the shell does not have names what works.
+    #[test]
+    fn not_implemented_names_what_works_in_a_shell() {
+        let ci = Error::NotImplemented("ci").remediation().unwrap();
+        assert!(ci.contains("type `:ci <PR>`"), "{ci}");
+        assert!(ci.contains("`ngt ci failures <PR>`"), "{ci}");
+        let other = Error::NotImplemented("xray path").remediation().unwrap();
+        for c in ["`ngt pr status`", "`ngt pr threads`", "`ngt xray pr`"] {
+            assert!(other.contains(c), "{other}");
+        }
+        assert!(!other.contains("TUI"), "{other}");
     }
 }
 

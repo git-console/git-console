@@ -7,6 +7,9 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt sync` on a terminal says each step on stderr before it reads it:
+  each section, then my world (NEX-224). A sync can take a minute.
+  JSON output and pipes get none of these lines.
 - Landed and activity show a preview beside the rows from 120x30, as
   the PR list does (founder, 2026-11-05). On top, the landing or the
   event from the row: the title, a ref line, and labelled facts (CI on
@@ -890,6 +893,15 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- Help pages show `--ndjson`, `--after`, `--fields`, `--limit` and
+  `--sync` only on the commands that take them (NEX-224). Each command
+  still accepts the same flags as before. `ngt --help` says where to
+  start (`ngt doctor`, then `ngt`), what "sections" and "my world" mean,
+  and lists `NGT_ALLOW_WRITES`.
+- `ngt skill install` and `ngt mcp --help` print the same MCP setup
+  lines (NEX-224). For sh, bash and zsh they give the client ngt's path
+  (`command -v ngt`) and your shell's PATH, so a client started from the
+  desktop finds ngt and gh. On Windows they stay the plain lines.
 - Moving through the list no longer waits for the prefetch's checks.
   To pick the next PR to read ahead, ngt read each nearby PR whole from
   the cache, about 10 a key, with its description parsed and every
@@ -1433,6 +1445,11 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A PR that is not in the local cache yet is still `not_found` (4), but
+  the hint now says to run the command again with `--sync` (`ngt sync`
+  first for `search` and `pr overlap`), not to check the repository and
+  number (NEX-224). `ngt ci <PR>` names
+  `:ci <PR>` in the TUI and `ngt ci failures <PR>` in a shell.
 - First-run polish (NEX-224). The human output of `ngt activity` and
   `ngt landed` gives an event's age, the `--type` word (`merge`, not
   `pr_merge`), the branch name without `refs/heads/`, whole words for

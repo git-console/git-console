@@ -18,3 +18,11 @@ actionable.
 - `pr list` and `pr show` run in the shell now (NEX-236). A test that
   needs a command that is not implemented uses `ngt ci <PR>` (the
   checks view, TUI only).
+- The feed flags live in `FeedFlags` (flattened into `Cli`, global and
+  hidden on the root). `place_feed_flags` gives every command its own
+  copy, shown only where `feed_flags_of` says it takes the flag (NEX-224).
+  A new command or a new feed flag on a command: add it to
+  `feed_flags_of` and to `COMMANDS` in the tests. The copies are not
+  `global`, so a group's copy hides the root's flag from the commands
+  under it: each command needs its own copy, or it stops parsing the
+  flag (`every_command_still_parses_every_feed_flag` catches it).

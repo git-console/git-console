@@ -28,6 +28,7 @@ pub enum Command {
     Next,
     /// A pull request's checks, grouped by workflow (TUI only for now);
     /// `ci rerun` re-runs their failed jobs.
+    #[command(long_about = CI_HELP)]
     Ci(CiArgs),
     /// Find cached PRs (title, body, comments, commits) and landed commits.
     #[command(long_about = SEARCH_HELP)]
@@ -45,7 +46,7 @@ pub enum Command {
     #[command(subcommand)]
     Skill(SkillCommand),
     /// Serve the agent commands as MCP tools on stdin and stdout.
-    #[command(long_about = MCP_HELP)]
+    #[command(long_about = mcp_help())]
     Mcp(McpArgs),
     /// One bounded document about a pull request, for an agent's first
     /// call: status, threads, CI failures, commits, areas and overlap.
@@ -88,13 +89,23 @@ pub struct AgentContextArgs {
     pub include_hidden: bool,
 }
 
-const MCP_HELP: &str = "Serve the agent commands as MCP tools on stdin and stdout.
+/// `ngt mcp --help`: the Claude Code line is the one `ngt skill
+/// install` prints (NEX-224).
+fn mcp_help() -> String {
+    format!(
+        "Serve the agent commands as MCP tools on stdin and stdout.
 
-For MCP clients such as Claude Code, Codex, VS Code and Cursor: the client starts `ngt mcp` and talks JSON-RPC to it. Stdout carries only MCP messages; logs go to the log file. Each tool runs the CLI command of the same name and returns its `--json` object: next, agent_context, pr_status, pr_threads, pr_overlap, xray_pr, ci_failures, activity, landed, search and sync, and pr_write_plan, which shows what a review write or a CI re-run would send and sends nothing. By default the server sends no writes. --account (or NGT_ACCOUNT) fixes the account for the whole process. To add it to a client, run `ngt skill install`: it prints the line for each client.
+For MCP clients such as Claude Code, Codex, VS Code and Cursor: the client starts `ngt mcp` and talks JSON-RPC to it. Stdout carries only MCP messages; logs go to the log file. Each tool runs the CLI command of the same name and returns its `--json` object: next, agent_context, pr_status, pr_threads, pr_overlap, xray_pr, ci_failures, activity, landed, search and sync, and pr_write_plan, which shows what a review write or a CI re-run would send and sends nothing. By default the server sends no writes. --account (or NGT_ACCOUNT) fixes the account for the whole process.
 
-A client started from the desktop can give ngt a shorter PATH than your shell has, without gh: then each tool that reads GitHub fails with an auth error. Start ngt by its absolute path (`command -v ngt`) and set PATH in the server's env to a list that holds gh, for example: claude mcp add --scope user -e PATH=\"$PATH\" ngt -- /opt/homebrew/bin/ngt mcp
+To add it to Claude Code, run:
+  {}
+`ngt skill install` prints this line and the lines for Codex, VS Code and Cursor. {}
 
-With --allow-writes the server adds pr_write_send. It sends the write that a pr_write_plan call planned, once, as you, and only when the plan_id still matches (else plan_stale, and nothing is sent). Writes go to GitHub as you: allow them only in a client that asks you before each call. Read-only mode (NGT_READ_ONLY, [safety] read_only) still wins: pr_write_send then refuses every call.";
+With --allow-writes the server adds pr_write_send. It sends the write that a pr_write_plan call planned, once, as you, and only when the plan_id still matches (else plan_stale, and nothing is sent). Writes go to GitHub as you: allow them only in a client that asks you before each call. Read-only mode (NGT_READ_ONLY, [safety] read_only) still wins: pr_write_send then refuses every call.",
+        crate::skill::MCP_SETUP[0].1,
+        crate::skill::MCP_SETUP_NOTE
+    )
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Args)]
 pub struct McpArgs {
@@ -295,6 +306,10 @@ pub enum CiAction {
     #[command(long_about = FAILURES_HELP)]
     Failures(CiFailuresArgs),
 }
+
+const CI_HELP: &str = "A pull request's checks, grouped by workflow; `ci rerun` re-runs their failed jobs.
+
+`ngt ci <PR>` and `ngt ci` without a PR are in the TUI only: run `ngt` on a terminal and type `:ci <PR>`. In a shell, `ngt ci failures <PR>` prints why the PR's CI failed, and `ngt pr status <PR>` its CI state.";
 
 const FAILURES_HELP: &str = "Why the PR's CI failed: file annotations and the log lines around each error, inside a byte budget.
 

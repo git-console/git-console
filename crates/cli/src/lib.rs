@@ -19,10 +19,12 @@ use crate::output::OutputMode;
 const AFTER_HELP: &str = "\
 Exit status:
   0    success
-  1    other error (config, io, cache, network, host, not_implemented)
+  1    other error (config, io, cache, network, host, not_implemented,
+       internal)
   2    usage: a bad command line
   3    auth: no token, or the host refused it
-  4    not_found
+  4    not_found: not on the host, or not in the local cache (the hint
+       says which, and what to run)
   5    rate_limited
   6    refused_write: a write without --confirm (a dry run), or skill
        install over a changed file without --force; nothing was written
@@ -43,11 +45,28 @@ Environment:
   NGT_STATE_DIR    state and logs (default ~/.local/state/ngt)
   NGT_LOG          log level, for example debug
   NGT_READ_ONLY    1: refuse every write (also [safety] read_only)
+  NGT_ALLOW_WRITES 1: let an agent send a write with --confirm (only a
+                   person sets it; also [safety] agent_writes)
   NO_COLOR         set and not empty: no colour
   CLAUDECODE, CODEX_THREAD_ID, AI_AGENT, AGENT and other agent variables:
                    JSON output, no TUI, full help on a usage error
   GH_TOKEN, GITHUB_TOKEN  a token instead of the gh CLI's
                    (GH_ENTERPRISE_TOKEN for GitHub Enterprise Server)";
+
+/// What `ngt --help` says first: where to start, and the words the
+/// other pages use (NEX-224).
+const LONG_ABOUT: &str = "\
+Pull requests, reviews and CI in the terminal.
+
+Start here: `ngt doctor` checks the setup, then `ngt` opens the TUI.
+
+Run without a command on a terminal to open the TUI. Commands print JSON when stdout is not a \
+terminal or with --json.
+
+Sections are the PR lists of the TUI: GitHub searches, the defaults or the [[sections]] in the \
+config. My world is \
+the repos of the PRs in your sections and in `ngt next`'s searches, and the repos in \
+[changes] repos: `activity` and `landed` show only these repos.";
 
 /// The CLI wraps the shared grammar with flags that only make sense here.
 #[derive(Debug, Parser)]
@@ -57,10 +76,9 @@ Environment:
     bin_name = "ngt",
     version,
     about = "Pull requests, reviews and CI in the terminal",
-    long_about = "Pull requests, reviews and CI in the terminal.\n\n\
-                  Run without a command on a terminal to open the TUI. \
-                  Commands print JSON when stdout is not a terminal or with --json.",
-    after_long_help = AFTER_HELP
+    long_about = LONG_ABOUT,
+    after_long_help = AFTER_HELP,
+    mut_subcommands = place_feed_flags
 )]
 pub struct Cli {
     /// Account to use, as login@host. Default: the gh CLI's active account.
@@ -71,32 +89,86 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub json: bool,
 
-    /// activity, landed, search, next, pr status, ci rerun, sync: print
-    /// one JSON record per line (meta, rows, end).
-    #[arg(long, global = true, conflicts_with = "json")]
-    pub ndjson: bool,
-
-    /// activity: only events stored after this cursor (the `next` of an
-    /// `end` record). Resumes without gaps.
-    #[arg(long, global = true, value_name = "CURSOR")]
-    pub after: Option<String>,
-
-    /// activity, landed, search: only these row fields, comma-separated.
-    #[arg(long, global = true, value_name = "FIELDS", value_delimiter = ',')]
-    pub fields: Option<Vec<String>>,
-
-    /// activity: rows per page, 1 to 2000 (default 500). search: at most
-    /// this many PRs (at most 200).
-    #[arg(long, global = true, value_name = "N")]
-    pub limit: Option<usize>,
-
-    /// activity, landed, next, pr status, pr threads, xray pr, xray path:
-    /// read the host first. Default: the cache only.
-    #[arg(long, global = true)]
-    pub sync: bool,
+    #[command(flatten)]
+    pub feed: FeedFlags,
 
     #[command(subcommand)]
     pub command: Option<Command>,
+}
+
+/// The flags of the commands that print records. They parse on every
+/// command, as they always did; each command checks the ones it takes
+/// when it runs, and its help lists only those (NEX-224).
+#[derive(Debug, Default, clap::Args)]
+pub struct FeedFlags {
+    /// Print one JSON record per line: meta, then the rows, then end.
+    #[arg(long, global = true, hide = true, conflicts_with = "json")]
+    pub ndjson: bool,
+
+    /// Only the records after this cursor: the `next` of an `end`
+    /// record. Resumes without gaps (activity: events; pr threads:
+    /// threads; xray pr: commits).
+    #[arg(long, global = true, hide = true, value_name = "CURSOR")]
+    pub after: Option<String>,
+
+    /// Only these row fields, comma-separated.
+    #[arg(
+        long,
+        global = true,
+        hide = true,
+        value_name = "FIELDS",
+        value_delimiter = ','
+    )]
+    pub fields: Option<Vec<String>>,
+
+    /// At most N rows. activity: 1 to 2000 rows per page (default 500);
+    /// next, pr list: the first N, 1 to 2000; search: at most 200 PRs;
+    /// xray pr: 1 to 250 commits per page.
+    #[arg(long, global = true, hide = true, value_name = "N")]
+    pub limit: Option<usize>,
+
+    /// Read GitHub first, then print from the cache. Default: the cache
+    /// only.
+    #[arg(long, global = true, hide = true)]
+    pub sync: bool,
+}
+
+/// The feed flags each command takes, by its words (NEX-224). `run`
+/// refuses the others, except `doctor`, which always ignored them.
+fn feed_flags_of(words: &[&str]) -> &'static [&'static str] {
+    match words {
+        ["activity"] => &["after", "fields", "limit", "ndjson", "sync"],
+        ["landed"] => &["fields", "ndjson", "sync"],
+        ["search"] => &["fields", "limit", "ndjson"],
+        ["next"] => &["limit", "ndjson", "sync"],
+        ["pr", "list"] => &["fields", "limit", "ndjson", "sync"],
+        ["pr", "show" | "status"] | ["xray", "path"] | ["agent-context"] => &["ndjson", "sync"],
+        ["pr", "threads"] => &["after", "ndjson", "sync"],
+        ["xray", "pr"] => &["after", "limit", "ndjson", "sync"],
+        // `pr overlap` and the review writes.
+        ["pr", _] | ["ci", _] | ["watch", _] | ["sync"] => &["ndjson"],
+        _ => &[],
+    }
+}
+
+/// Give each command its own copy of the feed flags: shown where the
+/// command takes them, hidden elsewhere. A command still parses all of
+/// them, so no command line that parsed before fails now; the root's
+/// global flags carry the values (clap matches them by id).
+fn place_feed_flags(cmd: clap::Command) -> clap::Command {
+    fn place(mut cmd: clap::Command, parent: &[String]) -> clap::Command {
+        let mut path = parent.to_vec();
+        path.push(cmd.get_name().to_owned());
+        let words: Vec<&str> = path.iter().map(String::as_str).collect();
+        let takes = feed_flags_of(&words);
+        let defs = <FeedFlags as clap::Args>::augment_args(clap::Command::new("feed"));
+        for arg in defs.get_arguments() {
+            let shown = takes.contains(&arg.get_id().as_str());
+            cmd = cmd.arg(arg.clone().global(false).hide(!shown));
+        }
+        cmd.mut_subcommands(|sub| place(sub, &path))
+    }
+    place(cmd, &[])
 }
 
 impl Cli {
@@ -121,19 +193,19 @@ impl Cli {
 
     fn options(&self) -> feeds::Options {
         feeds::Options {
-            after: self.after.clone(),
-            fields: self.fields.clone(),
-            limit: self.limit,
+            after: self.feed.after.clone(),
+            fields: self.feed.fields.clone(),
+            limit: self.feed.limit,
         }
     }
 
     /// Flags that only `activity` and `landed` read.
     fn feed_flags(&self) -> bool {
-        self.ndjson
-            || self.after.is_some()
-            || self.fields.is_some()
-            || self.limit.is_some()
-            || self.sync
+        self.feed.ndjson
+            || self.feed.after.is_some()
+            || self.feed.fields.is_some()
+            || self.feed.limit.is_some()
+            || self.feed.sync
     }
 }
 
@@ -205,7 +277,11 @@ impl From<String> for Printed {
 /// either way), and none of the paging flags or `--sync`: it reads
 /// GitHub at every interval.
 pub fn watch_flags(cli: &Cli) -> Result<()> {
-    if cli.after.is_some() || cli.fields.is_some() || cli.limit.is_some() || cli.sync {
+    if cli.feed.after.is_some()
+        || cli.feed.fields.is_some()
+        || cli.feed.limit.is_some()
+        || cli.feed.sync
+    {
         return Err(Error::Usage(
             "`watch` takes none of --after, --fields, --limit or --sync: it reads GitHub at \
              every --interval"
@@ -277,8 +353,8 @@ where
     );
     let status = matches!(command, Command::Pr(PrCommand::Status(_)));
     let overlap = matches!(command, Command::Pr(PrCommand::Overlap(_)));
-    let paging = cli.after.is_some() || cli.fields.is_some() || cli.limit.is_some();
-    if overlap && (paging || cli.sync) {
+    let paging = cli.feed.after.is_some() || cli.feed.fields.is_some() || cli.feed.limit.is_some();
+    if overlap && (paging || cli.feed.sync) {
         return Err(Error::Usage(
             "`pr overlap` reads only the cache and prints every group: it takes --json or \
              --ndjson, and none of --after, --fields, --limit or --sync; run `ngt sync` first \
@@ -302,7 +378,7 @@ where
                 .into(),
         ));
     }
-    if xray && cli.fields.is_some() {
+    if xray && cli.feed.fields.is_some() {
         return Err(Error::Usage(
             "`xray pr` takes --after, --limit, --sync, --json and --ndjson; --fields works only \
              with `activity`, `landed` and `search`"
@@ -311,13 +387,13 @@ where
     }
     // A page of commits (NEX-228): GitHub lists at most 250.
     let most = ngt_core::xray::MAX_COMMITS as usize;
-    if xray && cli.limit.is_some_and(|n| !(1..=most).contains(&n)) {
+    if xray && cli.feed.limit.is_some_and(|n| !(1..=most).contains(&n)) {
         return Err(Error::Usage(format!(
             "`xray pr --limit` takes 1 to {most} commits"
         )));
     }
     let threads = matches!(command, Command::Pr(PrCommand::Threads(_)));
-    if threads && (cli.fields.is_some() || cli.limit.is_some()) {
+    if threads && (cli.feed.fields.is_some() || cli.feed.limit.is_some()) {
         return Err(Error::Usage(
             "`pr threads` takes --after, --sync and --max-bytes; --fields and --limit work \
              only with `activity`, `landed` and `search`"
@@ -339,7 +415,7 @@ where
         Command::Pr(p) => p.write(),
         _ => None,
     };
-    if write.is_some() && (paging || cli.sync) {
+    if write.is_some() && (paging || cli.feed.sync) {
         return Err(Error::Usage(
             "review writes take --ndjson or --json, and none of --after, --fields, --limit \
              or --sync: they always read GitHub"
@@ -388,7 +464,7 @@ where
         ));
     }
     let list = matches!(command, Command::Pr(PrCommand::List(_)));
-    if list && cli.after.is_some() {
+    if list && cli.feed.after.is_some() {
         return Err(Error::Usage(
             "`pr list` prints a section from the top: --limit N cuts it; --after works only \
              with `activity`"
@@ -406,7 +482,7 @@ where
     }
     let search = matches!(command, Command::Search(_));
     let next = matches!(command, Command::Next);
-    if next && (cli.after.is_some() || cli.fields.is_some()) {
+    if next && (cli.feed.after.is_some() || cli.feed.fields.is_some()) {
         return Err(Error::Usage(
             "`next` prints the queue from the top: --limit N cuts it; --after and --fields \
              work only with `activity`, `landed` and `search`"
@@ -414,7 +490,7 @@ where
         ));
     }
     // `search` reads only the cache; `ngt sync` first refreshes it.
-    if search && cli.sync {
+    if search && cli.feed.sync {
         return Err(Error::Usage(
             "`search` reads only the cache: run `ngt sync` first for fresh data".into(),
         ));
@@ -426,7 +502,7 @@ where
                 .into(),
         ));
     }
-    if rerun && (paging || cli.sync) {
+    if rerun && (paging || cli.feed.sync) {
         return Err(Error::Usage(
             "`ci rerun` and `ci failures` take --ndjson or --json, and none of --after, \
              --fields, --limit or --sync: they always read GitHub"
@@ -457,10 +533,10 @@ where
     }
     match command {
         Command::Pr(PrCommand::List(args)) => {
-            if let Some(f) = &cli.fields {
+            if let Some(f) = &cli.feed.fields {
                 ngt_core::agent::check_fields("pr list", f)?;
             }
-            let src = source(if cli.sync {
+            let src = source(if cli.feed.sync {
                 Fetch::List(args.clone())
             } else {
                 Fetch::Nothing
@@ -473,7 +549,7 @@ where
         Command::AgentContext(args) => {
             ngt_core::context::check_budget(args.max_bytes)?;
             let target = ngt_core::grammar::PrTarget::parse(&args.pr)?;
-            let src = source(if cli.sync {
+            let src = source(if cli.feed.sync {
                 Fetch::Context {
                     target: target.clone(),
                     max_bytes: feeds::context_failures_budget(args.max_bytes),
@@ -482,7 +558,7 @@ where
                 Fetch::Nothing
             })
             .await?;
-            let format = if cli.ndjson {
+            let format = if cli.feed.ndjson {
                 feeds::ContextOut::Ndjson
             } else if cli.json || args.format == ngt_core::grammar::ContextFormat::Json {
                 feeds::ContextOut::Json
@@ -553,7 +629,7 @@ where
         Command::Pr(PrCommand::Show(args)) => {
             ngt_core::threads::check_budget(args.max_bytes)?;
             let target = ngt_core::grammar::PrTarget::parse(&args.pr)?;
-            let src = source(if cli.sync {
+            let src = source(if cli.feed.sync {
                 Fetch::Detail(target.clone())
             } else {
                 Fetch::Nothing
@@ -567,11 +643,12 @@ where
             ngt_core::threads::check_budget(args.max_bytes)?;
             let target = ngt_core::grammar::PrTarget::parse(&args.pr)?;
             let after = cli
+                .feed
                 .after
                 .as_deref()
                 .map(ngt_core::threads::Cursor::parse)
                 .transpose()?;
-            let src = source(if cli.sync {
+            let src = source(if cli.feed.sync {
                 Fetch::Detail(target.clone())
             } else {
                 Fetch::Nothing
@@ -581,31 +658,38 @@ where
                 .await
                 .map(Printed::from)
         }
+        // Both refuse --sync: a not-cached hint names `ngt sync`.
         Command::Pr(PrCommand::Overlap(args)) => {
-            let src = source(Fetch::Nothing).await?;
-            feeds::overlap(args, out, &src).await.map(Printed::from)
+            let src = source(Fetch::Nothing)
+                .await
+                .map_err(Error::for_cache_only)?;
+            feeds::overlap(args, out, &src)
+                .await
+                .map(Printed::from)
+                .map_err(Error::for_cache_only)
         }
         Command::Xray(ngt_core::grammar::XrayCommand::Pr(args)) => {
             let target = ngt_core::grammar::PrTarget::parse(&args.pr)?;
             let after = cli
+                .feed
                 .after
                 .as_deref()
                 .map(ngt_core::xray::Cursor::parse)
                 .transpose()?;
-            let src = source(if cli.sync {
+            let src = source(if cli.feed.sync {
                 Fetch::Xray(target.clone())
             } else {
                 Fetch::Nothing
             })
             .await?;
-            feeds::xray(&target, (after.as_ref(), cli.limit), out, &src)
+            feeds::xray(&target, (after.as_ref(), cli.feed.limit), out, &src)
                 .await
                 .map(Printed::from)
         }
         Command::Xray(ngt_core::grammar::XrayCommand::Path(args)) => {
             let ask =
                 ngt_core::xray::path::Ask::new(&args.repo, &args.path, args.since.as_deref())?;
-            let src = source(if cli.sync {
+            let src = source(if cli.feed.sync {
                 Fetch::XrayPath(ask.clone())
             } else {
                 Fetch::Nothing
@@ -615,7 +699,7 @@ where
         }
         Command::Pr(PrCommand::Status(args)) => {
             let target = ngt_core::grammar::PrTarget::parse(&args.pr)?;
-            let fetch = if cli.sync {
+            let fetch = if cli.feed.sync {
                 Fetch::Pr(target.clone())
             } else {
                 Fetch::Nothing
@@ -626,7 +710,11 @@ where
                 .map(Printed::from)
         }
         Command::Sync(args) => {
-            if cli.after.is_some() || cli.fields.is_some() || cli.limit.is_some() || cli.sync {
+            if cli.feed.after.is_some()
+                || cli.feed.fields.is_some()
+                || cli.feed.limit.is_some()
+                || cli.feed.sync
+            {
                 return Err(Error::Usage(
                     "`sync` takes none of --after, --fields, --limit or --sync: it always \
                      reads the host"
@@ -649,28 +737,33 @@ where
             })
         }
         Command::Activity(args) => {
-            let src = source(world(cli.sync)).await?;
+            let src = source(world(cli.feed.sync)).await?;
             feeds::activity(args, &cli.options(), out, &src)
                 .await
                 .map(Printed::from)
         }
         Command::Next => {
-            let src = source(if cli.sync {
+            let src = source(if cli.feed.sync {
                 Fetch::Next
             } else {
                 Fetch::Nothing
             })
             .await?;
-            feeds::next(cli.limit, out, &src).await.map(Printed::from)
-        }
-        Command::Search(args) => {
-            let src = source(Fetch::Nothing).await?;
-            feeds::search(args, &cli.options(), out, &src)
+            feeds::next(cli.feed.limit, out, &src)
                 .await
                 .map(Printed::from)
         }
+        Command::Search(args) => {
+            let src = source(Fetch::Nothing)
+                .await
+                .map_err(Error::for_cache_only)?;
+            feeds::search(args, &cli.options(), out, &src)
+                .await
+                .map(Printed::from)
+                .map_err(Error::for_cache_only)
+        }
         Command::Landed(args) => {
-            let src = source(world(cli.sync)).await?;
+            let src = source(world(cli.feed.sync)).await?;
             feeds::landed(args, &cli.options(), out, &src)
                 .await
                 .map(Printed::from)
@@ -707,6 +800,193 @@ fn world(sync: bool) -> Fetch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::CommandFactory;
+
+    const FEED: [&str; 5] = ["after", "fields", "limit", "ndjson", "sync"];
+
+    /// One valid command line for each command that runs (the words
+    /// after `ngt`), with the feed flags it takes (NEX-224).
+    const COMMANDS: &[(&[&str], &[&str])] = &[
+        (
+            &["activity"],
+            &["after", "fields", "limit", "ndjson", "sync"],
+        ),
+        (&["landed"], &["fields", "ndjson", "sync"]),
+        (&["search", "x"], &["fields", "limit", "ndjson"]),
+        (&["next"], &["limit", "ndjson", "sync"]),
+        (&["pr", "list"], &["fields", "limit", "ndjson", "sync"]),
+        (&["pr", "show", "o/r#1"], &["ndjson", "sync"]),
+        (&["pr", "status", "o/r#1"], &["ndjson", "sync"]),
+        (&["pr", "threads", "o/r#1"], &["after", "ndjson", "sync"]),
+        (&["pr", "overlap"], &["ndjson"]),
+        (&["pr", "approve", "o/r#1"], &["ndjson"]),
+        (&["pr", "request-changes", "o/r#1"], &["ndjson"]),
+        (&["pr", "comment", "o/r#1"], &["ndjson"]),
+        (&["pr", "reply", "o/r#1", "T"], &["ndjson"]),
+        (&["pr", "resolve", "o/r#1", "T"], &["ndjson"]),
+        (&["pr", "unresolve", "o/r#1", "T"], &["ndjson"]),
+        (&["pr", "ready", "o/r#1"], &["ndjson"]),
+        (&["pr", "draft", "o/r#1"], &["ndjson"]),
+        (&["pr", "request-review", "o/r#1", "me"], &["ndjson"]),
+        (&["pr", "merge", "o/r#1"], &["ndjson"]),
+        (&["pr", "close", "o/r#1"], &["ndjson"]),
+        (&["pr", "reopen", "o/r#1"], &["ndjson"]),
+        (
+            &["xray", "pr", "o/r#1"],
+            &["after", "limit", "ndjson", "sync"],
+        ),
+        (&["xray", "path", "o/r", "src"], &["ndjson", "sync"]),
+        (&["agent-context", "o/r#1"], &["ndjson", "sync"]),
+        (&["ci", "rerun", "o/r#1"], &["ndjson"]),
+        (&["ci", "failures", "o/r#1"], &["ndjson"]),
+        (&["ci", "o/r#1"], &[]),
+        (&["sync"], &["ndjson"]),
+        (&["watch", "pr", "o/r#1", "--until", "checks"], &["ndjson"]),
+        (&["doctor"], &[]),
+        (&["schema"], &[]),
+        (&["skill", "install"], &[]),
+        (&["mcp"], &[]),
+    ];
+
+    /// The command words of a command line: up to the first argument.
+    fn words(line: &[&str]) -> Vec<String> {
+        let mut cmd = Cli::command();
+        let mut out = Vec::new();
+        for w in line {
+            let Some(sub) = cmd.find_subcommand(w).cloned() else {
+                break;
+            };
+            out.push((*w).to_owned());
+            cmd = sub;
+        }
+        out
+    }
+
+    /// Every command path in the tree, the root as `[]`.
+    fn paths(cmd: &clap::Command, at: &[String], all: &mut Vec<Vec<String>>) {
+        all.push(at.to_vec());
+        for sub in cmd.get_subcommands().filter(|s| s.get_name() != "help") {
+            let mut next = at.to_vec();
+            next.push(sub.get_name().to_owned());
+            paths(sub, &next, all);
+        }
+    }
+
+    /// The feed flags a help page lists as options.
+    fn shown(path: &[String]) -> Vec<&'static str> {
+        let mut root = Cli::command();
+        root.build();
+        let mut cmd = &mut root;
+        for w in path {
+            cmd = cmd.find_subcommand_mut(w).unwrap();
+        }
+        let text = cmd.render_long_help().to_string();
+        FEED.into_iter()
+            .filter(|f| {
+                text.lines().any(|l| {
+                    l.strip_prefix(&format!("      --{f}"))
+                        .is_some_and(|rest| rest.is_empty() || rest.starts_with([' ', '<']))
+                })
+            })
+            .collect()
+    }
+
+    /// NEX-224: `ngt --help` says where to start, what "sections" and
+    /// "my world" mean, and lists NGT_ALLOW_WRITES; `ngt ci --help` says
+    /// where `ci <PR>` runs.
+    #[test]
+    fn root_help_says_where_to_start_and_what_its_words_mean() {
+        let mut root = Cli::command();
+        root.build();
+        let help = root.render_long_help().to_string();
+        assert!(
+            help.contains("Start here: `ngt doctor` checks the setup, then `ngt` opens the TUI."),
+            "{help}"
+        );
+        assert!(
+            // A first run has no config: the default sections count too.
+            help.contains(
+                "Sections are the PR lists of the TUI: GitHub searches, the defaults or the \
+                 [[sections]] in the config."
+            ),
+            "{help}"
+        );
+        assert!(help.contains("My world is the repos of the PRs"), "{help}");
+        assert!(help.contains("  NGT_ALLOW_WRITES "), "{help}");
+        let ci = root.find_subcommand_mut("ci").unwrap().render_long_help();
+        assert!(ci.to_string().contains("type `:ci <PR>`"), "{ci}");
+    }
+
+    /// NEX-224: a help page lists only the feed flags its command takes.
+    /// Pages of commands that run nothing (`ngt`, `ngt pr`) list none.
+    #[test]
+    fn help_lists_each_feed_flag_only_where_the_command_takes_it() {
+        let mut all = Vec::new();
+        paths(&Cli::command(), &[], &mut all);
+        let leaves: Vec<Vec<String>> = COMMANDS.iter().map(|(l, _)| words(l)).collect();
+        for path in &all {
+            let want: &[&str] = COMMANDS
+                .iter()
+                .zip(&leaves)
+                .find(|(_, w)| *w == path)
+                .map_or(&[], |((_, flags), _)| flags);
+            assert_eq!(shown(path), want, "ngt {}", path.join(" "));
+        }
+        // A new command gets a line in COMMANDS.
+        let groups = ["pr", "xray", "ci", "watch", "skill"];
+        for path in all.iter().filter(|p| !p.is_empty()) {
+            if path.len() == 1 && groups.contains(&path[0].as_str()) && path[0] != "ci" {
+                continue;
+            }
+            assert!(
+                leaves.contains(path),
+                "ngt {} is not in COMMANDS",
+                path.join(" ")
+            );
+        }
+    }
+
+    /// NEX-224: hiding a flag from help changes no command line. Each
+    /// command still parses each feed flag, after its words or before
+    /// them, as before; the commands check them when they run.
+    #[test]
+    fn every_command_still_parses_every_feed_flag() {
+        for (line, _) in COMMANDS {
+            for (flag, value) in [
+                ("--after", Some("c")),
+                ("--fields", Some("a,b")),
+                ("--limit", Some("5")),
+                ("--ndjson", None),
+                ("--sync", None),
+            ] {
+                let mut after: Vec<&str> = vec!["ngt"];
+                after.extend_from_slice(line);
+                after.push(flag);
+                after.extend(value);
+                let mut before: Vec<&str> = vec!["ngt", flag];
+                before.extend(value);
+                before.extend_from_slice(line);
+                for args in [after, before] {
+                    let cli = Cli::try_parse_from(&args)
+                        .unwrap_or_else(|e| panic!("{args:?}: {}", e.render()));
+                    let set = match flag {
+                        "--after" => cli.feed.after.as_deref() == Some("c"),
+                        "--fields" => cli.feed.fields == Some(vec!["a".to_owned(), "b".to_owned()]),
+                        "--limit" => cli.feed.limit == Some(5),
+                        "--ndjson" => cli.feed.ndjson,
+                        _ => cli.feed.sync,
+                    };
+                    assert!(set, "{args:?}");
+                    assert!(cli.feed_flags(), "{args:?}");
+                }
+            }
+        }
+        // A flag between a group's words parses too.
+        let cli = Cli::try_parse_from(["ngt", "pr", "--limit", "5", "list"]).unwrap();
+        assert_eq!(cli.feed.limit, Some(5));
+        let cli = Cli::try_parse_from(["ngt", "xray", "--after", "c", "pr", "o/r#1"]).unwrap();
+        assert_eq!(cli.feed.after.as_deref(), Some("c"));
+    }
 
     /// Windows starts the binary as `ngt.exe`; usage and help still say
     /// `ngt` (NEX-165).

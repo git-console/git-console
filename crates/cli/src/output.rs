@@ -72,6 +72,13 @@ impl OutputMode {
     }
 }
 
+/// Whether `ngt sync` says each step on stderr (NEX-224): only for a
+/// person, whose stderr is a terminal. JSON output and pipes get only
+/// the result.
+pub fn sync_progress(out: OutputMode, stderr_is_terminal: bool) -> bool {
+    out == OutputMode::Human && stderr_is_terminal
+}
+
 /// The error line. JSON shape (additive-only after 1.0):
 /// `{"error":{"code":"auth","message":"…","remediation":"…"}}`. `help`,
 /// when given, replaces the remediation: the full help for an agent's
@@ -113,6 +120,15 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<OsString> {
         list.iter().map(OsString::from).collect()
+    }
+
+    /// NEX-224: `ngt sync`'s steps go only to a person's terminal.
+    #[test]
+    fn sync_progress_only_for_people_on_a_terminal() {
+        assert!(sync_progress(OutputMode::Human, true));
+        assert!(!sync_progress(OutputMode::Human, false));
+        assert!(!sync_progress(OutputMode::Json, true));
+        assert!(!sync_progress(OutputMode::Ndjson, true));
     }
 
     #[test]

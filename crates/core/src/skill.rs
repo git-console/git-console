@@ -24,6 +24,75 @@ use std::path::{Path, PathBuf};
 use crate::grammar::{SkillAgent, SkillScope};
 use crate::{Error, ErrorCode, Result};
 
+/// One line per MCP client to add `ngt mcp` (NEX-174), printed by
+/// `ngt skill install` and, for Claude Code, by `ngt mcp --help`
+/// (NEX-224): [`mcp_setup`] for this system. Each client stores the
+/// server in its own config; ngt never edits those files. Sources:
+/// code.claude.com/docs/en/mcp, `codex mcp add --help`,
+/// code.visualstudio.com (`code --add-mcp`), docs.cursor.com/deeplinks
+/// (the config is base64 of `{"command":"ngt","args":["mcp"]}`).
+pub const MCP_SETUP: &[(&str, &str)] = mcp_setup(cfg!(windows));
+
+/// Said under the setup lines.
+pub const MCP_SETUP_NOTE: &str = mcp_setup_note(cfg!(windows));
+
+const CURSOR_MCP: &str = "open 'cursor://anysphere.cursor-deeplink/mcp/install?name=ngt&config=eyJjb21tYW5kIjoibmd0IiwiYXJncyI6WyJtY3AiXX0='";
+
+/// For sh, bash and zsh. A client started from the desktop can have a
+/// shorter PATH than the shell, without ngt or gh: these lines start ngt
+/// by the path the shell finds (`command -v ngt`, a link that stays
+/// after an update) and pass the shell's PATH. Cursor's link cannot
+/// hold either.
+const POSIX_MCP: &[(&str, &str)] = &[
+    (
+        "Claude Code",
+        r#"claude mcp add --transport stdio --scope user -e PATH="$PATH" ngt -- "$(command -v ngt)" mcp"#,
+    ),
+    (
+        "Codex",
+        r#"codex mcp add --env PATH="$PATH" ngt -- "$(command -v ngt)" mcp"#,
+    ),
+    (
+        "VS Code",
+        r#"code --add-mcp "{\"name\":\"ngt\",\"command\":\"$(command -v ngt)\",\"args\":[\"mcp\"],\"env\":{\"PATH\":\"$PATH\"}}""#,
+    ),
+    ("Cursor", CURSOR_MCP),
+];
+
+/// For Windows: PowerShell and cmd have no `$PATH` or `$(…)` as sh has,
+/// so the lines name `ngt` and the client finds it on its own PATH.
+const PLAIN_MCP: &[(&str, &str)] = &[
+    (
+        "Claude Code",
+        "claude mcp add --transport stdio --scope user ngt -- ngt mcp",
+    ),
+    ("Codex", "codex mcp add ngt -- ngt mcp"),
+    (
+        "VS Code",
+        r#"code --add-mcp '{"name":"ngt","command":"ngt","args":["mcp"]}'"#,
+    ),
+    ("Cursor", CURSOR_MCP),
+];
+
+/// The setup lines for Windows (`windows`) or for sh, bash and zsh.
+pub const fn mcp_setup(windows: bool) -> &'static [(&'static str, &'static str)] {
+    if windows { PLAIN_MCP } else { POSIX_MCP }
+}
+
+/// The note under [`mcp_setup`]'s lines.
+pub const fn mcp_setup_note(windows: bool) -> &'static str {
+    if windows {
+        "A client started from the desktop can have a shorter PATH, without ngt or gh. Then set \
+         the server's command to the full path of ngt (`(Get-Command ngt).Source` in \
+         PowerShell) and its PATH to one that holds gh."
+    } else {
+        "These lines are for sh, bash and zsh. They give the client ngt's path and your shell's \
+         PATH, so it finds ngt and gh also when it starts from the desktop. Cursor's link \
+         cannot: if a tool there says that gh is missing, set the command to the output of \
+         `command -v ngt` and PATH in Cursor's MCP settings."
+    }
+}
+
 /// The skill's name: its directory in each agent's skill directory.
 pub const NAME: &str = "ngt";
 
@@ -288,6 +357,27 @@ pub fn install(agent: SkillAgent, scope: SkillScope, base: &Path, force: bool) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NEX-224: the setup lines with ngt's path and PATH need sh, bash or
+    /// zsh, and the note says so. Windows (PowerShell, cmd) gets the plain
+    /// lines: there `$PATH` and `$(command -v ngt)` would store nothing.
+    #[test]
+    fn setup_lines_fit_the_shell() {
+        for (_, line) in mcp_setup(false).iter().take(3) {
+            assert!(line.contains("$(command -v ngt)"), "{line}");
+            assert!(line.contains("$PATH"), "{line}");
+        }
+        assert!(mcp_setup_note(false).contains("sh, bash and zsh"));
+        for (_, line) in mcp_setup(true) {
+            assert!(!line.contains('$'), "{line}");
+            assert!(line.contains("mcp"), "{line}");
+        }
+        assert!(!mcp_setup_note(true).contains("command -v"));
+        assert_eq!(MCP_SETUP, mcp_setup(cfg!(windows)));
+        assert_eq!(MCP_SETUP_NOTE, mcp_setup_note(cfg!(windows)));
+        let clients = |w| mcp_setup(w).iter().map(|(c, _)| *c).collect::<Vec<_>>();
+        assert_eq!(clients(true), clients(false));
+    }
 
     struct Dir(PathBuf);
 

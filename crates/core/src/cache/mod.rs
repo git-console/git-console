@@ -1313,11 +1313,9 @@ pub enum Rebuild {
 /// record the owner.
 fn open_connection(path: &Path, owner: &Owner, rebuild: Rebuild) -> Result<Connection> {
     if rebuild == Rebuild::Refused && !path.exists() {
-        return Err(Error::NotFound {
-            what: "a local cache for this account; run the command with --sync once, \
-                   or open the TUI"
-                .into(),
-        });
+        return Err(Error::not_cached(
+            "there is no local cache for this account yet",
+        ));
     }
     let dir = path.parent().expect("cache path has a parent");
     paths::ensure_private_dir(dir)?;
@@ -1333,12 +1331,9 @@ fn open_connection(path: &Path, owner: &Owner, rebuild: Rebuild) -> Result<Conne
             "another account or token scopes"
         };
         if rebuild == Rebuild::Refused {
-            return Err(Error::NotFound {
-                what: format!(
-                    "a cache this ngt can read for this account ({why}); run the command \
-                     with --sync, or open the TUI, to build it again"
-                ),
-            });
+            return Err(Error::not_cached(format!(
+                "the local cache is from {why}: this ngt builds it again when it reads GitHub"
+            )));
         }
         tracing::warn!(path = %path.display(), "rebuilding the cache: {why}");
         // The owner goes in with the new tables: another process must
