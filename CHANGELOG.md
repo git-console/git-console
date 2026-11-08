@@ -893,6 +893,11 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- Prefetch reads a PR's detail once the cursor rests on it for 150 ms,
+  not for every row a held key passes. A read the cursor left is
+  dropped, opening a PR no longer reads it twice, and after a move up
+  the rows above are read ahead. On 400 PRs, holding `j` read 252
+  details, now 11. Key to preview went from a median of 2.0 to 1.4 ms.
 - Help pages show `--ndjson`, `--after`, `--fields`, `--limit` and
   `--sync` only on the commands that take them (NEX-224). Each command
   still accepts the same flags as before. `ngt --help` says where to

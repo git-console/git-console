@@ -235,7 +235,8 @@ const SORT_KEYS: &[(&str, &str)] = &[
 /// At most this many rows changed by one sync get a tint (doc 39 §10).
 const TINTS_AT_MOST: usize = 8;
 
-/// Rows below the selected one that prefetch reads (NEX-94).
+/// Rows past the selected one that prefetch reads (NEX-94): below it,
+/// or above it after a move up (report 52).
 const PREFETCH_BELOW: usize = 5;
 /// Rows at the top of the list that prefetch reads.
 const PREFETCH_TOP: usize = 5;
@@ -289,6 +290,10 @@ pub struct PrListView {
     viewport: Cell<Viewport>,
     /// The PRs last asked to prefetch (NEX-94).
     prefetch_sent: Vec<PrId>,
+    /// The row prefetch last looked from, and whether the cursor last
+    /// moved up from it: the rows ahead are the ones it reads.
+    prefetch_from: Option<usize>,
+    prefetch_up: bool,
     /// Rows a sync changed (NEX-255): marked until selected. A row the
     /// filter or the drafts switch hides keeps its mark (NEX-279).
     marks: std::collections::HashSet<PrId>,
@@ -344,6 +349,8 @@ impl PrListView {
             cursor: ListCursor::new(0),
             viewport: Cell::new(Viewport::default()),
             prefetch_sent: Vec::new(),
+            prefetch_from: None,
+            prefetch_up: false,
             marks: Default::default(),
             marks_shown: 0,
             tints: Default::default(),
@@ -1353,14 +1360,26 @@ impl Component for PrListView {
         self.popup.is_some() || self.filter.as_ref().is_some_and(FilterLine::editing)
     }
 
-    /// The selected row and the 5 below it, then the top 5 of the list,
-    /// as shown (founder, NEX-94).
+    /// The selected row and the 5 past it in the way the cursor last
+    /// moved, nearest first, then the top 5 of the list, as shown
+    /// (founder, NEX-94). Below unless the last move was up: reading up a
+    /// list reads ahead too (report 52).
     fn wants_prefetch(&mut self) -> Option<Command> {
-        let rows = self
-            .cursor
-            .selected()
-            .map_or(0..0, |at| at..at + 1 + PREFETCH_BELOW)
-            .chain(0..PREFETCH_TOP);
+        let selected = self.cursor.selected();
+        if let (Some(at), Some(from)) = (selected, self.prefetch_from)
+            && at != from
+        {
+            self.prefetch_up = at < from;
+        }
+        self.prefetch_from = selected;
+        let ahead: Vec<usize> = match selected {
+            None => Vec::new(),
+            Some(at) if self.prefetch_up => (0..=PREFETCH_BELOW)
+                .map_while(|i| at.checked_sub(i))
+                .collect(),
+            Some(at) => (at..at + 1 + PREFETCH_BELOW).collect(),
+        };
+        let rows = ahead.into_iter().chain(0..PREFETCH_TOP);
         let mut want: Vec<PrId> = Vec::new();
         for pos in rows {
             if let Some(p) = self.shown_pr(pos)

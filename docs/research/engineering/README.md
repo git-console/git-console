@@ -52,6 +52,7 @@ the founder are tracked in Linear, not here.
 | `49-preview-latency.md` | Key to correct preview under syncs and prefetch: the frame limit was 70 % of the median; the preview a key asked for now draws at once; the read of a large PR is the next stage | #412 |
 | `50-prefetch-pick.md` | The preview read waited behind the prefetch's whole-PR reads (about 10 a key); a three-column pick cuts reader work by 90 % when idle; bursts refresh the selected row more | #412 follow-up |
 | `51-callgrind-symbol-loading.md` | Zero instruction counts: Valgrind 3.22 skipped a PIE's symbols when its RW segments merged (bug 492663); the bench links with one RW segment | #410 |
+| `52-smart-fetching.md` | How ngt fetches against peers and research; ranked next changes; prefetch waits for the cursor to rest (detail reads −90 %); the journey's fake answered stale details; quiet timings favour busier builds | Founder request |
 
 ## Corrections to the handoff brief found by this research
 - Synchronized output is not automatic in ratatui 0.30. We wrap every draw in

@@ -13108,7 +13108,8 @@ fn a_long_healthy_sync_is_not_stale() {
 
 /// NEX-94: after a frame, the list asks the session to prefetch the rows
 /// it would open next: the selected row and the 5 below it, then the top
-/// 5. It asks again only when that set changed.
+/// 5. It asks again only when that set changed. After a move up, the 5
+/// ahead are above it, nearest first (report 52); a move down turns back.
 #[test]
 fn the_list_asks_to_prefetch_the_rows_it_would_open_next() {
     let prs: Vec<PrSummary> = (1..=20)
@@ -13140,6 +13141,19 @@ fn the_list_asks_to_prefetch_the_rows_it_would_open_next() {
     assert_eq!(
         prefetched(&mut h),
         [ids(&[10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4])]
+    );
+    h.press(KeyCode::Char('k'));
+    h.app.ask_prefetch();
+    assert_eq!(prefetched(&mut h), [ids(&[9, 8, 7, 6, 5, 4, 0, 1, 2, 3])]);
+    h.press(KeyCode::Char('k'));
+    h.press(KeyCode::Char('k'));
+    h.app.ask_prefetch();
+    assert_eq!(prefetched(&mut h), [ids(&[7, 6, 5, 4, 3, 2, 0, 1])]);
+    h.press(KeyCode::Char('j'));
+    h.app.ask_prefetch();
+    assert_eq!(
+        prefetched(&mut h),
+        [ids(&[8, 9, 10, 11, 12, 13, 0, 1, 2, 3, 4])]
     );
 }
 

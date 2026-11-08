@@ -126,9 +126,10 @@ fn node(n: u64, version: u64, head: &str) -> Value {
     })
 }
 
-/// A detail answer for PR `n`: a real answer's detail parts (cli/cli#13788)
-/// under the PR's own fields, with 100 threads of 3 comments.
-fn detail_answer(n: u64) -> Value {
+/// A detail answer for PR `n` at `version`: a real answer's detail
+/// parts (cli/cli#13788) under the PR's own fields, with 100 threads of
+/// 3 comments.
+fn detail_answer(n: u64, version: u64) -> Value {
     let fixture: Value = serde_json::from_str(include_str!(
         "../../github/tests/fixtures/pr_detail_cli_13788.json"
     ))
@@ -138,7 +139,7 @@ fn detail_answer(n: u64) -> Value {
         .as_str()
         .unwrap()
         .to_owned();
-    for (k, v) in node(n, 0, &head).as_object().unwrap() {
+    for (k, v) in node(n, version, &head).as_object().unwrap() {
         if k != "commits" {
             detail[k] = v.clone();
         }
@@ -234,7 +235,11 @@ impl Fake {
                 .and_then(|n| n.parse::<u64>().ok())
         {
             *st.other.entry("detail".into()).or_default() += 1;
-            return json(json!({ "data": detail_answer(n) }));
+            // The PR as it is now, as GitHub answers: a detail of an older
+            // version would look older than its row forever, and prefetch
+            // read the same rows again until its hourly budget ran out.
+            let version = st.versions[n as usize - 1];
+            return json(json!({ "data": detail_answer(n, version) }));
         }
         // Waiting workflows of the rows' heads (NEX-89): GitHub's answer
         // for PRs it does not show, so the session counts them unknown.
@@ -417,13 +422,13 @@ async fn run(sc: Scenario) -> Outcome {
     let cache = Cache::open(&root, &owner()).unwrap();
 
     // Every 5th PR has a stored detail with 100 threads.
-    let head = detail_answer(1)["node"]["headRefOid"]
+    let head = detail_answer(1, 0)["node"]["headRefOid"]
         .as_str()
         .unwrap()
         .to_owned();
     for n in (5..=PRS).step_by(5) {
         let data: ngt_github::detail::DetailData =
-            serde_json::from_value(detail_answer(n)).unwrap();
+            serde_json::from_value(detail_answer(n, 0)).unwrap();
         let (d, _) = ngt_github::detail::to_record(&Host::github_com(), data).unwrap();
         cache
             .record_pr_detail(ngt_core::time::now_ms() - 60_000, d)

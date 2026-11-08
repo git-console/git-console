@@ -2177,6 +2177,13 @@ pub const PREFETCH_PER_HOUR: usize = 300;
 /// this. A section sync also looks again at once.
 const PREFETCH_RECHECK: Duration = Duration::from_secs(60);
 
+/// How long the wanted rows must hold still before a prefetch starts
+/// (report 52). A held key moves every 30 to 50 ms, so it reads nothing
+/// until the cursor stops; a row the cursor rests on reads after this.
+/// Hover intent in browsers sits at 50 to 200 ms (instant.page 65 ms,
+/// Chrome's moderate eagerness 200 ms).
+const PREFETCH_DWELL: Duration = Duration::from_millis(150);
+
 /// A commit list older than this is fetched again when opened.
 const COMMITS_ON_OPEN: Duration = Duration::from_secs(30);
 
@@ -2252,8 +2259,13 @@ struct Session<P> {
     /// Detail fetches in a row that found the merge state still UNKNOWN
     /// (NEX-79).
     merge_unknown: u32,
-    /// The PRs to prefetch (NEX-94), from the last `Prefetch`.
+    /// The PRs to prefetch (NEX-94), from the last `Prefetch`, and when
+    /// that list last changed: a prefetch waits until it held still for
+    /// `PREFETCH_DWELL`.
     prefetch_wanted: Vec<PrId>,
+    prefetch_wanted_at: i64,
+    /// The PR the running prefetch reads.
+    prefetching: Option<PrId>,
     /// What the preview shows (NEX-254), from the last `Preview`,
     /// `PreviewNumber` or `PreviewCommit`.
     preview: Option<Previewing>,
@@ -5535,6 +5547,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             return None; // paused while away
         }
         let mut at = self.prefetch_next_ms?;
+        at = at.max(self.prefetch_wanted_at + ms(PREFETCH_DWELL));
         at = at.max(self.backoff_until_ms.unwrap_or(at));
         if self.prefetch_starts.len() >= PREFETCH_PER_HOUR
             && let Some(oldest) = self.prefetch_starts.front()
@@ -5587,6 +5600,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         self.prefetch_starts.push_back(now);
         self.prefetch_next_ms = None;
+        self.prefetching = Some(id.clone());
         let clock = self.clock;
         Some(Box::pin(async move {
             let started = clock();
@@ -6161,6 +6175,8 @@ pub async fn run<P, C, F>(
         count_slow: std::collections::BTreeSet::new(),
         merge_unknown: 0,
         prefetch_wanted: Vec::new(),
+        prefetch_wanted_at: 0,
+        prefetching: None,
         prefetch_next_ms: None,
         prefetch_starts: std::collections::VecDeque::new(),
         sync_claim: None,
@@ -6289,6 +6305,13 @@ pub async fn run<P, C, F>(
             if diff_ahead_for.as_ref().is_some_and(|f| *f != id) {
                 diff_ahead_pending = None;
                 diff_ahead_for = None;
+            }
+            // Its own prefetch would read it a second time: the open's
+            // fetch, in the user lane, reads it now.
+            if s.prefetching.as_ref() == Some(&id) {
+                prefetch_pending = None;
+                s.prefetching = None;
+                s.prefetch_next_ms = Some(clock());
             }
             let alive = s.activity(None).await && s.open(id.clone()).await;
             // The user waits for this PR now: a background refresh
@@ -6452,6 +6475,14 @@ pub async fn run<P, C, F>(
                 }
                 Some(Command::Prefetch(ids)) => {
                     if ids != s.prefetch_wanted {
+                        s.prefetch_wanted_at = clock();
+                        // The cursor left the PR the prefetch reads: drop
+                        // it, the rows it moved to read next. Its write
+                        // is one transaction, done or not done.
+                        if s.prefetching.as_ref().is_some_and(|p| !ids.contains(p)) {
+                            prefetch_pending = None;
+                            s.prefetching = None;
+                        }
                         s.prefetch_wanted = ids;
                         if prefetch_pending.is_none() {
                             s.prefetch_next_ms = Some(clock());
@@ -7398,6 +7429,7 @@ pub async fn run<P, C, F>(
             },
             done = async { prefetch_pending.as_mut().expect("guarded").await }, if prefetch_pending.is_some() => {
                 prefetch_pending = None;
+                s.prefetching = None;
                 match done {
                     // A result for another account's cache: this account
                     // looks for work at once.

@@ -3059,6 +3059,73 @@ async fn the_preview_reads_the_cache_and_follows_its_prefetch() {
     );
 }
 
+/// Report 52: a prefetch starts once the wanted rows held still for
+/// `PREFETCH_DWELL`. A cursor that moves on every 50 ms, as a held key
+/// does, reads nothing; the row it stops on reads.
+#[tokio::test(start_paused = true)]
+async fn a_prefetch_waits_until_the_cursor_rests() {
+    fresh_clock();
+    let (run, state, _dir) = prefetch_session("prefetch-dwell", 6).await;
+    for n in 1..=5 {
+        run.send(Command::Prefetch(vec![pr_id(n)])).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        state.detail_calls.lock().unwrap().is_empty(),
+        "nothing while it moves"
+    );
+    detail_calls_reach(&state, 1, Duration::from_secs(5)).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(
+        *state.detail_nodes.lock().unwrap(),
+        ["PR_5"],
+        "only where it stopped"
+    );
+}
+
+/// Report 52: a prefetch the cursor left is dropped, so the rows it
+/// moved to read next; one it still wants keeps running.
+#[tokio::test(start_paused = true)]
+async fn a_prefetch_the_cursor_left_is_dropped() {
+    fresh_clock();
+    let (run, state, _dir) = prefetch_session("prefetch-left", 3).await;
+    let (_hold, gate) = oneshot::channel();
+    *state.detail_gate.lock().unwrap() = Some(gate);
+    run.send(Command::Prefetch(vec![pr_id(1), pr_id(2)])).await;
+    detail_calls_reach(&state, 1, Duration::from_secs(5)).await;
+    run.send(Command::Prefetch(vec![pr_id(2), pr_id(1)])).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(
+        state.detail_calls.lock().unwrap().len(),
+        1,
+        "still wanted: runs on"
+    );
+    run.send(Command::Prefetch(vec![pr_id(3)])).await;
+    detail_calls_reach(&state, 2, Duration::from_secs(5)).await;
+    assert_eq!(*state.detail_nodes.lock().unwrap(), ["PR_1", "PR_3"]);
+}
+
+/// Report 52: opening a PR drops its own prefetch; the open's fetch
+/// reads it, and the next prefetch need not wait for the dropped one.
+#[tokio::test(start_paused = true)]
+async fn opening_a_pr_drops_its_own_prefetch() {
+    fresh_clock();
+    let (mut run, state, _dir) = prefetch_session("prefetch-open-own", 2).await;
+    let (_hold, gate) = oneshot::channel();
+    *state.detail_gate.lock().unwrap() = Some(gate);
+    run.send(Command::Prefetch(vec![pr_id(1), pr_id(2)])).await;
+    detail_calls_reach(&state, 1, Duration::from_secs(5)).await;
+    run.send(Command::Open(pr_id(1))).await;
+    run.until(|u| matches!(u, Update::Pr(p) if p.detail.is_some()))
+        .await;
+    detail_calls_reach(&state, 3, Duration::from_secs(5)).await;
+    assert_eq!(
+        *state.detail_nodes.lock().unwrap(),
+        ["PR_1", "PR_1", "PR_2"],
+        "the open's read, then the next prefetch"
+    );
+}
+
 /// A held cache reader must not prevent the session from replacing a
 /// preview or handling a command which needs no cache data.
 #[tokio::test]

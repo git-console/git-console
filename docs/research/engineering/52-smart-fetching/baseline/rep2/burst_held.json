@@ -1,0 +1,1 @@
+{"scenario":"burst_held","input":"Held { every: 33ms, count: 240 }","sync":"Some((300ms, 60))","prs":400,"selections":240,"frames":512,"syncs":4,"searches":52,"other_reads":"{\"detail\": 275, \"waiting\": 18}","rereads":3,"refreshes":2,"stale_deliveries":0,"stale_displays":0,"colour_commands":0}
