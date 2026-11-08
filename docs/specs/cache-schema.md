@@ -470,6 +470,7 @@ ALTER TABLE pr_detail_state ADD COLUMN life_json TEXT  -- rule 52; NULL: not rea
   CHECK (life_json IS NULL OR (json_valid(life_json) AND json_type(life_json) = 'object'
     AND json_type(life_json, '$.reviews') = 'array' AND json_type(life_json, '$.total') = 'integer'
     AND json_extract(life_json, '$.total') >= json_array_length(life_json, '$.reviews')));
+ALTER TABLE pr_detail_state ADD COLUMN ci_state TEXT;  -- rule 60: '' for none; NULL: not kept
 CREATE TABLE review_since (              -- rule 53: what changed since my latest review
   pr_pk INTEGER PRIMARY KEY REFERENCES pull_requests ON DELETE CASCADE,
   updated_ms INTEGER NOT NULL, read_ms INTEGER NOT NULL,   -- the update read for; when
@@ -744,7 +745,9 @@ only when the stored field of its own direction is 0.
     The snapshot also keeps the host's `updatedAt` of the PR it saw
     (`pr_updated_at_ms`, schema step 24, NEX-94). Prefetch reads a PR again
     only when its list row is newer, or the column is NULL (stored before):
-    both times are the host's, so a wrong local clock cannot loop it.
+    both times are the host's, so a wrong local clock cannot loop it. It
+    also reads it again for another head or CI state than the row shows
+    (rule 60).
     The snapshot also holds the host's merge commit (`merge_oid`, schema
     step 12, NEX-51). `merge_known = 0` marks snapshots from before that
     step: not asked, which is not "no merge commit". The PR view of a
@@ -1590,6 +1593,18 @@ only when the stored field of its own direction is 0.
       patches from the cache or else the host (user lane), and builds its
       rows as the PR's diff does. A merge commit is not read: its step
       says why.
+60. The CI state of a detail's checks (schema step 61).
+    - `pr_detail_state.ci_state` is the row's CI state when the detail's
+      checks were stored, `''` for none. Kept checks keep theirs (NEX-75).
+      A detail stored before the step holds NULL: not known.
+    - Each sync sets the row's `ci_at_ms` to its start, also when the
+      state did not change. The preview named a detail's checks only when
+      they were at least as new as that time, so 30 s after a prefetch the
+      next sync hid them. It now names them while the row shows the state
+      they were read with; a NULL state keeps the time rule.
+    - Prefetch reads a detail again when its head or state differs from
+      the row's: a finished check does not move `updatedAt`. The read
+      stores the row's state again, so the same state never reads twice.
 59. A push's PR by its branch (schema step 60, NEX-281).
     - A force push rewrites the commits a PR held, so no stored head or
       commit links it. The feed read (`link_by_branch`, in its read
@@ -1914,6 +1929,9 @@ only when the stored field of its own direction is 0.
   rows. The list reads work without `pr_bodies`. A deleted PR or repo
   takes its bodies and search terms (rule 58). A migration that waited
   for another one's lock runs no step again.
+- A detail keeps the CI state of its checks; a sync that sees the same
+  state does not change it, and prefetch reads a detail again only for
+  another state or head (rule 60).
 - A partial section fetch never removes members.
 - Retention keeps a PR that is in a section or was opened recently.
 - Two account directories never see each other's rows.

@@ -259,6 +259,7 @@ pub fn app_with_every_review() -> (App, Sink) {
         doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse("A body.")),
         node_id: "PR_0".into(),
         detail: Some(PrDetailView {
+            ci_state: None,
             life: None,
             stack_layers: None,
             pr_updated_at_ms: None,
@@ -406,6 +407,7 @@ fn every_thread_of(
         doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse(body)),
         node_id: "PR_0".into(),
         detail: Some(PrDetailView {
+            ci_state: None,
             life: None,
             stack_layers: None,
             pr_updated_at_ms: None,

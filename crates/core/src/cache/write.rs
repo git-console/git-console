@@ -943,6 +943,15 @@ pub(super) fn record_pr_detail(
         tx.commit().map_err(|e| Error::cache("commit write", e))?;
         return Ok(());
     }
+    // The state the row shows with these checks ('' for none): the
+    // preview names them while it shows that state.
+    let ci_state: Option<String> = tx
+        .query_row(
+            "SELECT ci_state FROM pull_requests WHERE pk = ?1",
+            [pk],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::cache("read the row's CI state", e))?;
     let reviews = serde_json::Value::Array(d.reviews.iter().map(review_json).collect());
     // A snapshot like the other parts: not asked stores NULL (unknown).
     let opinions = d.opinions.as_ref().map(|o| {
@@ -965,8 +974,9 @@ pub(super) fn record_pr_detail(
                                       requested_total, requested_json, reviews_json, head_oid,
                                       merge_known, merge_oid, checks_at_ms, events_known,
                                       merge_json, pr_updated_at_ms, stack_json, opinions_json,
-                                      conversation_json, life_json)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?2, 1, ?11, ?12, ?13, ?14, ?15, ?16)
+                                      conversation_json, life_json, ci_state)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?2, 1, ?11, ?12, ?13, ?14, ?15, ?16,
+                 ?17)
          ON CONFLICT (pr_pk) DO UPDATE SET
            fetched_at_ms = excluded.fetched_at_ms,
            pr_updated_at_ms = excluded.pr_updated_at_ms,
@@ -978,6 +988,7 @@ pub(super) fn record_pr_detail(
            checks_at_ms = CASE WHEN ?10 THEN coalesce(checks_at_ms, fetched_at_ms)
                                ELSE excluded.checks_at_ms END,
            events_known = CASE WHEN ?10 THEN events_known ELSE 1 END,
+           ci_state = CASE WHEN ?10 THEN ci_state ELSE excluded.ci_state END,
            merge_json = excluded.merge_json,
            threads_total = excluded.threads_total, requested_total = excluded.requested_total,
            requested_json = excluded.requested_json, reviews_json = excluded.reviews_json,
@@ -1003,6 +1014,7 @@ pub(super) fn record_pr_detail(
             opinions,
             conversation,
             life,
+            ci_state.unwrap_or_default(),
         ],
     )
     .map_err(|e| Error::cache("record detail state", e))?;

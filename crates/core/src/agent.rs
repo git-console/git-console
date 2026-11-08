@@ -4056,6 +4056,7 @@ mod golden {
             };
             let mut with = view.clone();
             with.detail = Some(PrDetailView {
+                ci_state: None,
                 fetched_at_ms: 9,
                 pr_updated_at_ms: None,
                 checks_at_ms: 9,

@@ -389,6 +389,9 @@ pub struct PrDetailView {
     /// The head commit this snapshot (its checks) belongs to; `None` for
     /// snapshots from before NEX-53.
     pub head_sha: Option<String>,
+    /// The CI state the row showed with these checks: `Some(None)` for no
+    /// rollup, `None` for a snapshot stored before ngt kept it.
+    pub ci_state: Option<Option<CiState>>,
     pub checks: Vec<CheckRecord>,
     /// Per check, in `checks`' order: how long it takes when it passes
     /// (NEX-263). `None`: not a run, or under `MEDIAN_FROM` runs known.
@@ -1332,8 +1335,10 @@ pub(super) fn find_pr(
 
 /// The first of `ids` stored with no detail, or with a detail older than
 /// its list row, and its node ID: what the prefetch fetches next (NEX-94).
-/// Both times are the host's, so the local clock does not count. It
-/// reads three columns a PR. A whole `get_pr` parsed each body and
+/// Both times are the host's, so the local clock does not count. Older
+/// also means for another head, or read with another CI state than the
+/// row shows: a finished check does not move `updatedAt`, and the preview
+/// names checks only for the state the row shows. A whole `get_pr` parsed each body and
 /// loaded each thread, about 10 times a key while the session waited
 /// (report 50).
 pub(super) fn prefetch_pick(
@@ -1344,7 +1349,11 @@ pub(super) fn prefetch_pick(
     let err = |e| Error::cache("read a PR to prefetch", e);
     let mut stmt = conn
         .prepare_cached(
-            "SELECT p.node_id, p.updated_at_ms, d.pr_updated_at_ms
+            "SELECT p.node_id, p.updated_at_ms, d.pr_updated_at_ms,
+                    d.pr_pk IS NOT NULL
+                      AND (d.head_oid IS NOT p.head_sha
+                           OR (d.ci_state IS NOT NULL
+                               AND d.ci_state <> coalesce(p.ci_state, '')))
              FROM pull_requests p
              JOIN repos r ON r.repo_db_id = p.repo_db_id
              LEFT JOIN pr_detail_state d ON d.pr_pk = p.pk
@@ -1363,13 +1372,14 @@ pub(super) fn prefetch_pick(
                         r.get::<_, String>(0)?,
                         r.get::<_, i64>(1)?,
                         r.get::<_, Option<i64>>(2)?,
+                        r.get::<_, bool>(3)?,
                     ))
                 },
             )
             .optional()
             .map_err(err)?;
-        if let Some((node_id, updated, seen)) = row
-            && seen.is_none_or(|seen| updated > seen)
+        if let Some((node_id, updated, seen, other)) = row
+            && (other || seen.is_none_or(|seen| updated > seen))
         {
             return Ok(Some((id.clone(), node_id)));
         }
@@ -3125,13 +3135,14 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
         (fetched_at_ms, checks_total, threads_total, requested_total),
         (requested, reviews, head_sha, merge_known, merge_oid, checks_at_ms),
         (events_known, merge_json, pr_updated_at_ms, stack_json, opinions_json, conversation_json),
-        life_json,
+        (life_json, ci_state),
     )) = conn
         .query_row(
             "SELECT fetched_at_ms, checks_total, threads_total, requested_total,
                     requested_json, reviews_json, head_oid, merge_known, merge_oid,
                     coalesce(checks_at_ms, fetched_at_ms), events_known, merge_json,
-                    pr_updated_at_ms, stack_json, opinions_json, conversation_json, life_json
+                    pr_updated_at_ms, stack_json, opinions_json, conversation_json, life_json,
+                    ci_state
              FROM pr_detail_state WHERE pr_pk = ?1",
             [pk],
             |r| {
@@ -3158,7 +3169,10 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
                         r.get::<_, Option<String>>(14)?,
                         r.get::<_, Option<String>>(15)?,
                     ),
-                    r.get::<_, Option<String>>(16)?,
+                    (
+                        r.get::<_, Option<String>>(16)?,
+                        r.get::<_, Option<String>>(17)?,
+                    ),
                 ))
             },
         )
@@ -3339,8 +3353,17 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
         });
     }
     let check_medians = check_medians(conn, pk, head_sha.as_deref(), fetched_at_ms, &checks)?;
+    let ci_state = ci_state
+        .map(|s| match s.as_str() {
+            "" => Ok(None),
+            s => CiState::parse(s)
+                .map(Some)
+                .ok_or_else(|| corrupt("detail CI state", s)),
+        })
+        .transpose()?;
     Ok(Some(PrDetailView {
         head_sha,
+        ci_state,
         fetched_at_ms,
         pr_updated_at_ms,
         checks_at_ms,

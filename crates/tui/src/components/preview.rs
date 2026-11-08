@@ -1205,15 +1205,21 @@ fn size_spans(size: Size, later: bool, t: &Theme) -> Vec<Span<'static>> {
     spans
 }
 
-/// The detail, when its checks are for the row's head and at least as
-/// new as the row's CI (review of #314): else its counts would qualify
-/// another state than the one the row shows. An unknown head is not the
-/// same head.
+/// The detail, when its checks are for the row's head and the state the
+/// row shows (review of #314): else its counts would qualify another
+/// state. The state is the one stored with the checks; a detail stored
+/// before ngt kept it must be at least as new as the row's CI. Each sync
+/// moves that time, so the time alone hid the checks 30 s after a
+/// prefetch. An unknown head is not the same head.
 fn current<'a>(row: &PrSummary, detail: Option<&'a Detail>) -> Option<&'a Detail> {
     let r = row.details.as_ref()?;
     let d = detail?;
     let same = r.head_sha.is_some() && d.head_sha == r.head_sha;
-    (same && d.checks_at_ms >= r.ci_at_ms).then_some(d)
+    let state = match d.ci_state {
+        Some(s) => s == r.ci_state,
+        None => d.checks_at_ms >= r.ci_at_ms,
+    };
+    (same && state).then_some(d)
 }
 
 /// The checks that need a look (`Outcome::needs_look`) by name, at

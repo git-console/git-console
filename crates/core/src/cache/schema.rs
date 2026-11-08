@@ -1731,6 +1731,14 @@ UPDATE release_tags SET base_seq = NULL WHERE base_seq = 0;
     r#"
 CREATE INDEX pr_head_ref ON pull_requests (repo_db_id, head_ref) WHERE head_ref IS NOT NULL;
 "#,
+    // Step 61: the row's CI state when the detail's checks were stored:
+    // '' for none. The preview names those checks while the row shows the
+    // same state, and prefetch reads a detail again when it differs: a
+    // finished check does not move `updatedAt`. NULL for details stored
+    // before (unknown: the time rule decides).
+    r#"
+ALTER TABLE pr_detail_state ADD COLUMN ci_state TEXT;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

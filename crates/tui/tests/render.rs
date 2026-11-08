@@ -1105,6 +1105,7 @@ fn with_detail(fetched_ago: i64) -> PrView {
         since_review: None,
         landing: None,
         detail: Some(PrDetailView {
+            ci_state: None,
             stack_layers: None,
             pr_updated_at_ms: None,
             thread_commits: Default::default(),
@@ -25697,7 +25698,7 @@ mod preview {
                 screen.contains("CI      ✗ failing · 2m ago"),
                 "{what}\n{screen}"
             );
-            assert!(!screen.contains("1 failed"), "{what}\n{screen}");
+            assert!(!screen.contains("1 failing"), "{what}\n{screen}");
             assert!(!screen.contains("test (linux)"), "{what}\n{screen}");
         }
         assert!(
@@ -25705,6 +25706,20 @@ mod preview {
                 .contains("data from 2m ago · detail from 3h ago"),
             "the older detail's age"
         );
+        // Step 61: checks read with the state the row shows still name
+        // it after a sync moved the row's CI time; another state does not.
+        let mut same_state = for_the_head();
+        let d = same_state.detail.as_mut().unwrap();
+        d.checks_at_ms = NOW - 3 * HOUR;
+        d.ci_state = Some(Some(CiState::Failure));
+        let screen = answer(&mut h, same_state);
+        assert!(screen.contains("1 failing"), "{screen}");
+        assert!(screen.contains("test (linux)"), "{screen}");
+        let mut other_state = for_the_head();
+        other_state.detail.as_mut().unwrap().ci_state = Some(Some(CiState::Success));
+        let screen = answer(&mut h, other_state);
+        assert!(!screen.contains("1 failing"), "{screen}");
+        assert!(!screen.contains("test (linux)"), "{screen}");
         let mut cut = for_the_head();
         let d = cut.detail.as_mut().unwrap();
         d.checks_total = 140;

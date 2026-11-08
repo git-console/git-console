@@ -25,10 +25,12 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes steps 60 to 58, as a cache from an older release holds them:
-/// no index on head branches (step 60; step 59 changes data only), the
-/// body in the PR row (here last), and the search indexes read it there.
+/// Undoes steps 61 to 58, as a cache from an older release holds them:
+/// no CI state with a detail (step 61), no index on head branches (step
+/// 60; step 59 changes data only), the body in the PR row (here last),
+/// and the search indexes read it there.
 const UNDO_58: &str = "
+ALTER TABLE pr_detail_state DROP COLUMN ci_state;
 DROP INDEX pr_head_ref;
 DROP TRIGGER pr_ai; DROP TRIGGER pr_bd; DROP TRIGGER pr_au;
 DROP TRIGGER pr_body_ai; DROP TRIGGER pr_body_au; DROP TRIGGER pr_body_ad;
@@ -2293,6 +2295,76 @@ async fn the_prefetch_picks_the_first_pr_whose_detail_is_missing_or_old() {
     );
 }
 
+/// A detail keeps the CI state the row showed with its checks (step 61).
+/// A sync that sees the same state moves the row's CI time, not the
+/// state, so the checks still describe the row and prefetch leaves them;
+/// another state or head reads the detail again. No CI is a state too; a
+/// detail stored before ngt kept the state is not read again for it.
+#[tokio::test]
+async fn a_detail_keeps_the_ci_state_of_its_checks() {
+    let dir = Dir::new("detail-ci-state");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let row = |n: u64, ci: Option<CiState>| with_ci(pr(1, n, "a", 10), ci, None);
+    let rows = |ci: Option<CiState>| vec![row(1, ci), row(2, None)];
+    cache
+        .record_section_fetch(fetch("s", 100, true, rows(Some(CiState::Success))))
+        .await
+        .unwrap();
+    for (n, ci) in [(1, Some(CiState::Success)), (2, None)] {
+        let mut d = detail(vec![check("run:1", "SUCCESS")], vec![]);
+        d.pr = row(n, ci);
+        cache.record_pr_detail(200, d).await.unwrap();
+    }
+    let pick = async || {
+        cache
+            .prefetch_pick(vec![id(1, 1), id(1, 2)])
+            .await
+            .unwrap()
+            .map(|(id, _)| id.number)
+    };
+    let state = async |n| cache.get_pr(id(1, n)).await.unwrap().unwrap();
+    assert_eq!(
+        state(1).await.detail.unwrap().ci_state,
+        Some(Some(CiState::Success))
+    );
+    assert_eq!(state(2).await.detail.unwrap().ci_state, Some(None), "no CI");
+
+    cache
+        .record_section_fetch(fetch("s", 300, true, rows(Some(CiState::Success))))
+        .await
+        .unwrap();
+    let v = state(1).await;
+    let (r, d) = (v.summary.details.unwrap(), v.detail.unwrap());
+    assert!(
+        r.ci_at_ms > d.checks_at_ms,
+        "the sync moved the row's CI time"
+    );
+    assert_eq!(d.ci_state, Some(r.ci_state), "not its state");
+    assert_eq!(pick().await, None, "both details still describe their rows");
+
+    cache
+        .record_section_fetch(fetch("s", 400, true, rows(Some(CiState::Failure))))
+        .await
+        .unwrap();
+    assert_eq!(pick().await, Some(1), "CI failed since: read again");
+    let conn = Connection::open(cache.path()).unwrap();
+    conn.execute("UPDATE pr_detail_state SET ci_state = NULL", [])
+        .unwrap();
+    assert_eq!(pick().await, None, "not kept: the times decide");
+    let mut pushed = row(2, None);
+    pushed.details.as_mut().unwrap().head_sha = Some("b".repeat(40));
+    cache
+        .record_section_fetch(fetch(
+            "s",
+            500,
+            true,
+            vec![row(1, Some(CiState::Failure)), pushed],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(pick().await, Some(2), "another head");
+}
+
 /// NEX-263: each finished run a detail read goes into the repo's check
 /// history; a check's median is over the runs of its name and workflow
 /// that passed on other heads, from 3 runs on. The PR's own head, failed
@@ -3183,6 +3255,7 @@ async fn releases_placed_below_the_chain_are_placed_again_after_the_step() {
          INSERT INTO release_tags (repo_db_id, name, commit_oid, at_ms, prerelease, moving, base_seq)
            VALUES (7, 'v1', '{a}', 1, 0, 0, 0), (7, 'v2', '{a}', 2, 0, 0, 5),
                   (7, 'v3', '{a}', 3, 0, 0, NULL), (7, 'nightly', '{a}', 4, 0, 1, NULL);
+         ALTER TABLE pr_detail_state DROP COLUMN ci_state;
          DROP INDEX pr_head_ref;
          PRAGMA user_version = 58;",
         a = "a".repeat(40),
@@ -9093,7 +9166,14 @@ async fn bodies_move_to_their_own_table_in_the_upgrade() {
 
     let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     let after = body_views(&cache, &queries).await;
-    assert_eq!(after.0, before.0, "the PR views");
+    // An older cache kept no CI state with a detail (step 61): unknown.
+    let mut before_61 = before.0.clone();
+    for v in &mut before_61 {
+        if let Some(d) = v.detail.as_mut() {
+            d.ci_state = None;
+        }
+    }
+    assert_eq!(after.0, before_61, "the PR views");
     assert_eq!(after.1, before.1, "the search hits");
     assert_eq!(after.2, before.2, "the list rows");
     let conn = Connection::open(&path).unwrap();

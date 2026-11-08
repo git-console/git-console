@@ -4910,6 +4910,7 @@ mod tests {
                 since_review: None,
                 landing: None,
                 detail: Some(Detail {
+                    ci_state: None,
                     life: None,
                     stack_layers: None,
                     fetched_at_ms: 1,

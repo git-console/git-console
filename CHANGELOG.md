@@ -1445,6 +1445,14 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- The preview names a PR's failing and running checks for as long as
+  its CI state holds. Each sync moved the row's CI time, also when
+  nothing changed, so 30 s after a prefetch the pane showed only
+  "✗ failing" again, and the prefetch never read the checks back:
+  finished checks do not change a PR's `updatedAt`. A detail now keeps
+  the CI state its checks came with, the pane names them while the row
+  shows that state, and prefetch reads a detail again when the state or
+  the head changed.
 - A PR that is not in the local cache yet is still `not_found` (4), but
   the hint now says to run the command again with `--sync` (`ngt sync`
   first for `search` and `pr overlap`), not to check the repository and
