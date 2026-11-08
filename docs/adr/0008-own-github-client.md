@@ -1,7 +1,7 @@
 # 0008. Own GitHub client on reqwest, with aws-lc-rs
 
 Date: 2026-09-24
-Status: Accepted. M1 uses GraphQL only (0013); ETag and Link handling wait for a REST endpoint. Amended 2026-09-27 (NEX-57), as built: REST now serves activity, PR files, Actions runs and compares (ETag and Link in use); one 16 MiB body cap for every answer, counted by chunk; no `X-GitHub-Api-Version` header yet (pinning it is NEX-63); a refused token stops automatic tries until `r` (ADR 0015) instead of re-reading it once. Amended 2026-09-29 (NEX-31): job logs, see the note at the end. Amended 2026-10-04 (NEX-154): two lanes, the user first. Amended 2026-10-09 (NEX-169): one request in flight per lane. Amended 2026-10-24 (NEX-220): the walk on screen first in the background lane. Amended 2026-10-26: rustls uses aws-lc-rs instead of ring, with post-quantum key exchange first. Amended 2026-11-08 (#419): tests mock GitHub with httpmock, not wiremock (ADR 0032).
+Status: Accepted. M1 uses GraphQL only (0013); ETag and Link handling wait for a REST endpoint. Amended 2026-09-27 (NEX-57), as built: REST now serves activity, PR files, Actions runs and compares (ETag and Link in use); one 16 MiB body cap for every answer, counted by chunk; no `X-GitHub-Api-Version` header yet (pinning it is NEX-63); a refused token stops automatic tries until `r` (ADR 0015) instead of re-reading it once. Amended 2026-09-29 (NEX-31): job logs, see the note at the end. Amended 2026-10-04 (NEX-154): two lanes, the user first. Amended 2026-10-09 (NEX-169): one request in flight per lane. Amended 2026-10-24 (NEX-220): the walk on screen first in the background lane. Amended 2026-10-26: rustls uses aws-lc-rs instead of ring, with post-quantum key exchange first. Amended 2026-11-08 (#419): tests mock GitHub with httpmock, not wiremock (ADR 0032). Amended 2026-11-08 (#459): the client keeps the GraphQL budget each answer names; prefetch leaves a tenth of it, see the note at the end.
 
 ## Context
 The sync design depends on raw response headers: ETags, rate-limit headers,
@@ -198,3 +198,21 @@ Costs (measured 2026-10-26, release, Apple M3 Pro, 12 cores):
   Windows tests and builds both musl binaries with the release profile
   on native runners. Ordinary PR CI covers Linux x86_64 with glibc.
   macOS aarch64 was built and checked live (`ngt doctor --online`).
+
+## Amended 2026-11-08 (#459): the shared GraphQL budget
+
+Every tool on a token shares its 5,000 GraphQL points an hour: gh,
+editors, other ngt processes. ngt read the budget only from a refused
+request. The client now keeps the budget each answer names in its
+`x-ratelimit-*` headers, for the `graphql` resource. Within one window
+it keeps the lowest count, because the two lanes' answers can arrive
+out of order; a later window replaces it.
+
+The provider hands the budget to the session (`graphql_budget`). While
+less than a tenth of the limit is left (500 of 5,000), prefetch waits
+until the window ends. Reads in the user lane do not wait, and neither
+does the section on screen. The tenth is about an hour of a busy
+foreground session: a two-page section walk every 30 s and an open PR's
+detail every 15 s are about 480 points an hour. An end more than an hour away is clock skew or a proxy and
+holds nothing, as `MAX_WAIT_SECS` does for a refused request. Refused
+requests keep their rules: `retry-after`, then the reset, then 60 s.

@@ -893,6 +893,11 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- Prefetch leaves a tenth of the token's GraphQL budget to the user and
+  the token's other tools (#459). Every tool on a token, such as gh, an
+  editor and ngt, shares its 5,000 points an hour. ngt now reads what is
+  left from each answer, and below 500 points prefetch waits for the
+  hour's reset. Opening a PR and the list on screen do not wait.
 - Prefetch reads a PR's detail once the cursor rests on it for 150 ms,
   not for every row a held key passes. A read the cursor left is
   dropped, opening a PR no longer reads it twice, and after a move up

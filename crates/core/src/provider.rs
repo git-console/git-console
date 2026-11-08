@@ -226,9 +226,38 @@ pub struct Paging<'a> {
     pub each: Option<OnPage<'a>>,
 }
 
+/// What is left of the host's GraphQL rate limit, from its last answer
+/// (#459). Every tool on the token shares it: gh, editors, other ngt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Budget {
+    pub remaining: u64,
+    pub limit: u64,
+    /// When the hour's window ends, in ms since the epoch (the host's).
+    pub reset_ms: i64,
+}
+
+impl Budget {
+    /// Background reads (prefetch) leave a tenth of the limit, 500 of
+    /// 5,000 points, for the user's own reads and the token's other tools
+    /// until the window ends. An end more than an hour away is clock skew
+    /// or a proxy: it holds nothing (as `MAX_WAIT_SECS` in the client).
+    pub fn allows_background(&self, now_ms: i64) -> bool {
+        const HOUR_MS: i64 = 3_600_000;
+        now_ms >= self.reset_ms
+            || self.reset_ms - now_ms > HOUR_MS
+            || self.remaining.saturating_mul(10) >= self.limit
+    }
+}
+
 pub trait Provider {
     /// Who the token belongs to.
     fn viewer(&self) -> impl Future<Output = Result<Viewer>> + Send;
+
+    /// The GraphQL budget the host's last answer named (#459). `None`:
+    /// no answer named it yet, or the provider has none.
+    fn graphql_budget(&self) -> Option<Budget> {
+        None
+    }
 
     /// All pull requests that match a host search query.
     fn search_prs(&self, query: &str) -> impl Future<Output = Result<SearchResult>> + Send {
@@ -669,6 +698,10 @@ impl<P: Provider> Provider for Guarded<P> {
         self.inner.viewer()
     }
 
+    fn graphql_budget(&self) -> Option<Budget> {
+        self.inner.graphql_budget()
+    }
+
     fn search_prs_paged(
         &self,
         query: &str,
@@ -1063,5 +1096,27 @@ impl<P: Provider> Provider for Guarded<P> {
         b: &str,
     ) -> impl Future<Output = Result<String>> + Send {
         self.inner.merge_base(repo_db_id, a, b)
+    }
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::Budget;
+
+    /// #459: background reads leave a tenth of the limit until the
+    /// window ends; an end more than an hour away holds nothing.
+    #[test]
+    fn background_reads_leave_a_tenth_of_the_budget() {
+        let at = |remaining, reset_ms| Budget {
+            remaining,
+            limit: 5_000,
+            reset_ms,
+        };
+        let now = 1_000_000;
+        assert!(at(500, now + 60_000).allows_background(now), "a tenth left");
+        assert!(!at(499, now + 60_000).allows_background(now), "less");
+        assert!(at(0, now).allows_background(now), "the window ended");
+        assert!(at(0, now + 3_600_001).allows_background(now), "skew");
+        assert!(!at(0, now + 3_600_000).allows_background(now), "an hour");
     }
 }

@@ -416,6 +416,32 @@ async fn rate_limits_are_reported_with_the_wait_and_not_retried() {
     mock.assert_async().await;
 }
 
+/// #459: the provider tells the GraphQL budget its last answer named.
+#[tokio::test]
+async fn the_provider_tells_the_last_graphql_budget() {
+    let (server, gh) = setup().await;
+    assert_eq!(gh.graphql_budget(), None, "no answer yet");
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200)
+                .header("x-ratelimit-resource", "graphql")
+                .header("x-ratelimit-remaining", "480")
+                .header("x-ratelimit-limit", "5000")
+                .header("x-ratelimit-reset", "1800000000")
+                .json_body(json!({ "data": { "viewer": { "login": "me", "databaseId": 7 } } }));
+        })
+        .await;
+    gh.viewer().await.unwrap();
+    let budget = gh.graphql_budget().expect("named");
+    assert_eq!((budget.remaining, budget.limit), (480, 5000));
+    assert_eq!(budget.reset_ms, 1_800_000_000_000);
+    assert!(
+        !budget.allows_background(1_799_999_000_000),
+        "under a tenth"
+    );
+}
+
 #[tokio::test]
 async fn bad_tokens_and_sso_are_auth_errors() {
     let (server, gh) = setup().await;

@@ -150,6 +150,10 @@ struct ViewerNode {
 }
 
 impl Provider for GitHub {
+    fn graphql_budget(&self) -> Option<ngt_core::provider::Budget> {
+        self.client.graphql_budget()
+    }
+
     async fn viewer(&self) -> Result<Viewer> {
         let answer = self
             .client

@@ -5548,6 +5548,14 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
         let mut at = self.prefetch_next_ms?;
         at = at.max(self.prefetch_wanted_at + ms(PREFETCH_DWELL));
+        // The token's GraphQL budget is shared: under its reserve,
+        // prefetch waits for the window's end (#459). The user's reads
+        // do not.
+        if let Some(b) = self.provider.as_ref().and_then(|p| p.graphql_budget())
+            && !b.allows_background((self.clock)())
+        {
+            at = at.max(b.reset_ms);
+        }
         at = at.max(self.backoff_until_ms.unwrap_or(at));
         if self.prefetch_starts.len() >= PREFETCH_PER_HOUR
             && let Some(oldest) = self.prefetch_starts.front()

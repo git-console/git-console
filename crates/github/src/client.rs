@@ -95,6 +95,8 @@ pub struct Client {
     /// For job logs on their storage host: no token, no GitHub headers.
     /// Built on the first log read.
     blob: std::sync::OnceLock<reqwest::Client>,
+    /// The GraphQL budget the last answer named (#459).
+    graphql_budget: std::sync::Mutex<Option<ngt_core::provider::Budget>>,
 }
 
 /// A conditional REST answer.
@@ -267,7 +269,16 @@ impl Client {
             last_mutation: Mutex::new(None),
             https_only,
             blob: std::sync::OnceLock::new(),
+            graphql_budget: std::sync::Mutex::new(None),
         })
+    }
+
+    /// The GraphQL budget the host's last answer named (#459).
+    pub fn graphql_budget(&self) -> Option<ngt_core::provider::Budget> {
+        *self
+            .graphql_budget
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub fn host(&self) -> &Host {
@@ -549,6 +560,13 @@ impl Client {
             "{what}"
         );
         let headers = resp.headers().clone();
+        if let Some(seen) = graphql_budget_of(&headers) {
+            let mut budget = self
+                .graphql_budget
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *budget = Some(merge_budget(*budget, seen));
+        }
         let cap = self.pacing.body_cap;
         let bytes = read_capped(resp, cap).await.map_err(|e| match e {
             ReadError::TooLarge => Error::Host {
@@ -901,6 +919,40 @@ fn asked_wait(headers: &HeaderMap, body: &[u8]) -> Option<u64> {
     None
 }
 
+/// The GraphQL budget an answer names (#459): its `x-ratelimit-*`
+/// headers when the resource is `graphql`. REST answers name `core`,
+/// searches `search`: their own budgets.
+fn graphql_budget_of(headers: &HeaderMap) -> Option<ngt_core::provider::Budget> {
+    let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if header("x-ratelimit-resource")? != "graphql" {
+        return None;
+    }
+    let number = |name: &str| header(name)?.trim().parse::<u64>().ok();
+    let reset_secs = i64::try_from(number("x-ratelimit-reset")?).ok()?;
+    Some(ngt_core::provider::Budget {
+        remaining: number("x-ratelimit-remaining")?,
+        limit: number("x-ratelimit-limit")?,
+        reset_ms: reset_secs.checked_mul(1_000)?,
+    })
+}
+
+/// The budget after an answer: a later window replaces the stored one;
+/// in the same window the lower count wins, because the two lanes'
+/// answers can arrive out of order and points are only spent.
+fn merge_budget(
+    stored: Option<ngt_core::provider::Budget>,
+    seen: ngt_core::provider::Budget,
+) -> ngt_core::provider::Budget {
+    match stored {
+        Some(s) if s.reset_ms == seen.reset_ms => ngt_core::provider::Budget {
+            remaining: s.remaining.min(seen.remaining),
+            ..seen
+        },
+        Some(s) if s.reset_ms > seen.reset_ms => s,
+        _ => seen,
+    }
+}
+
 /// The message of a query GitHub stopped because it ran too long.
 pub const TIMED_OUT: &str = "the query took too long";
 /// The message of a query GitHub stopped at its resource limits.
@@ -1226,6 +1278,59 @@ fn install_crypto_provider() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #459: an answer names the GraphQL budget in its `x-ratelimit-*`
+    /// headers. REST (`core`) and search answers name other budgets; a
+    /// missing or malformed header names none.
+    #[test]
+    fn an_answer_names_the_graphql_budget() {
+        let headers = |pairs: &[(&'static str, &'static str)]| {
+            let mut h = HeaderMap::new();
+            for (k, v) in pairs {
+                h.insert(*k, HeaderValue::from_static(v));
+            }
+            h
+        };
+        let full = [
+            ("x-ratelimit-resource", "graphql"),
+            ("x-ratelimit-remaining", "4321"),
+            ("x-ratelimit-limit", "5000"),
+            ("x-ratelimit-reset", "1800000000"),
+        ];
+        assert_eq!(
+            graphql_budget_of(&headers(&full)),
+            Some(ngt_core::provider::Budget {
+                remaining: 4321,
+                limit: 5000,
+                reset_ms: 1_800_000_000_000,
+            })
+        );
+        let mut core = full;
+        core[0] = ("x-ratelimit-resource", "core");
+        assert_eq!(graphql_budget_of(&headers(&core)), None, "REST's own");
+        assert_eq!(graphql_budget_of(&headers(&full[..3])), None, "no reset");
+        let mut bad = full;
+        bad[1] = ("x-ratelimit-remaining", "lots");
+        assert_eq!(graphql_budget_of(&headers(&bad)), None, "malformed");
+        assert_eq!(graphql_budget_of(&HeaderMap::new()), None);
+    }
+
+    /// #459: in one window the lower count wins (the lanes' answers can
+    /// arrive out of order); a later window replaces it, an earlier one
+    /// is late and changes nothing.
+    #[test]
+    fn the_budget_keeps_the_lowest_count_of_its_window() {
+        let b = |remaining, reset_ms| ngt_core::provider::Budget {
+            remaining,
+            limit: 5_000,
+            reset_ms,
+        };
+        assert_eq!(merge_budget(None, b(900, 10)), b(900, 10));
+        assert_eq!(merge_budget(Some(b(800, 10)), b(900, 10)), b(800, 10));
+        assert_eq!(merge_budget(Some(b(900, 10)), b(800, 10)), b(800, 10));
+        assert_eq!(merge_budget(Some(b(10, 10)), b(4_999, 20)), b(4_999, 20));
+        assert_eq!(merge_budget(Some(b(4_999, 20)), b(10, 10)), b(4_999, 20));
+    }
 
     /// NEX-174: a test client sends the token only to loopback over
     /// http. Text before `@` is userinfo, not the host; a name that

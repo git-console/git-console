@@ -79,6 +79,8 @@ struct State {
     detail_nodes: Mutex<Vec<String>>,
     /// Holds the next `pr_detail` call until the sender fires or drops.
     detail_gate: Mutex<Option<oneshot::Receiver<()>>>,
+    /// The GraphQL budget the host names (#459).
+    budget: Mutex<Option<crate::provider::Budget>>,
     /// Holds the next `pr_diff` call, after it counts, the same way.
     diff_gate: Mutex<Option<oneshot::Receiver<()>>>,
     /// Answers for `pr_by_number`, and what each call asked for.
@@ -332,6 +334,10 @@ type BlobAnswer = Vec<(String, Option<crate::diff::Blob>)>;
 struct Fake(Arc<State>);
 
 impl Provider for Fake {
+    fn graphql_budget(&self) -> Option<crate::provider::Budget> {
+        *self.0.budget.lock().unwrap()
+    }
+
     async fn viewer(&self) -> Result<Viewer> {
         Err(Error::Internal("not used".into()))
     }
@@ -3081,6 +3087,41 @@ async fn a_prefetch_waits_until_the_cursor_rests() {
         ["PR_5"],
         "only where it stopped"
     );
+}
+
+/// #459: under a tenth of the token's GraphQL budget, prefetch waits for
+/// the window's end; opening a PR still reads it at once. After the end,
+/// prefetch goes on.
+#[tokio::test(start_paused = true)]
+async fn prefetch_waits_for_the_budget_but_the_user_does_not() {
+    fresh_clock();
+    let (run, state, _dir) = prefetch_session("prefetch-budget-low", 2).await;
+    let reset_ms = clock() + 120_000;
+    *state.budget.lock().unwrap() = Some(crate::provider::Budget {
+        remaining: 499,
+        limit: 5_000,
+        reset_ms,
+    });
+    run.send(Command::Prefetch(vec![pr_id(1)])).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(
+        state.detail_calls.lock().unwrap().is_empty(),
+        "prefetch waits"
+    );
+    run.send(Command::Open(pr_id(2))).await;
+    detail_calls_reach(&state, 1, Duration::from_secs(5)).await;
+    assert_eq!(
+        *state.detail_nodes.lock().unwrap(),
+        ["PR_2"],
+        "the open reads"
+    );
+    run.send(Command::Close).await;
+    detail_calls_reach(&state, 2, Duration::from_secs(150)).await;
+    assert!(
+        state.detail_calls.lock().unwrap()[1] >= reset_ms,
+        "not before the window's end"
+    );
+    assert_eq!(state.detail_nodes.lock().unwrap()[1], "PR_1");
 }
 
 /// Report 52: a prefetch the cursor left is dropped, so the rows it
