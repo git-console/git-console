@@ -543,7 +543,9 @@ Search (`Cache::search`, `crate::search`, NEX-32):
   session 5 times slower, growing with the index: a sync that changed 50 PRs in a 10,000-PR cache took 2.3 s.
 - Numbers (release, 10,000 PRs of 4 KB, `searching_ten_thousand_prs_is_fast`):
   a search 3 to 30 ms; a sync that changes 50 PRs 90 ms; both indexes add
-  about 110 MB to 33 MB of rows.
+  about 110 MB to 33 MB of rows. A write in which FTS5 merges segments
+  takes 2 to 4 times as long; after one write of 10,000 PRs, the 4th to
+  6th sync pay those merges (NEX-307).
 
 Schema step 26 adds the same two indexes over review comment bodies
 (`comment_fts`, `comment_trigram`, keyed by `comment_db_id`) and over

@@ -1823,9 +1823,15 @@ async fn searching_ten_thousand_prs_is_fast() {
     // full cache must stay short, as it holds the cache thread. FTS5
     // merges index segments in some writes and not in others, so one
     // write can take twice as long as the next, and a runner can stall
-    // for most of a second: the gate takes the median of five (NEX-137).
+    // for most of a second: the gate takes a median (NEX-137). The load
+    // above stores 10,000 PRs in one write, which no sync does, and
+    // FTS5 pays its merges in the writes after it: here the 4th to 6th
+    // write 3,000 to 7,000 pages, against 700 to 2,000 in the others.
+    // So the gate takes the median of 15, a whole merge cycle; with
+    // five, two writes were always slow, and one stall of the runner
+    // failed the gate (NEX-307).
     let mut writes = Vec::new();
-    for round in 0..5 {
+    for round in 0..15 {
         let changed: Vec<PrRecord> = (1..=50)
             .map(|n| make(n * 7 + round, 20_000 + (round * 100 + n) as i64))
             .collect();
@@ -1838,14 +1844,15 @@ async fn searching_ten_thousand_prs_is_fast() {
     }
     eprintln!("syncs that change 50 PRs: {writes:?}");
     writes.sort();
-    let write = writes[2];
-    // A median of about 100 ms in this debug build, 180 ms on the CI
-    // runner; single writes 90 to 320 ms there (NEX-137). Statistics
-    // taken while the index was nearly empty made each write 2.3 s
-    // (NEX-32).
+    let write = writes[writes.len() / 2];
+    // A median of about 140 ms in this debug build; the merge writes
+    // take 220 to 450 ms here, 400 ms to 1.9 s on the CI runner
+    // (NEX-307). Statistics taken while the index was nearly empty made
+    // each write 2.3 s (NEX-32).
     assert!(
         write.as_millis() < 500,
-        "a sync of 50 PRs took {write:?} (median of five)"
+        "a sync of 50 PRs took {write:?} (median of {})",
+        writes.len()
     );
     let mut worst = Vec::new();
     for q in [

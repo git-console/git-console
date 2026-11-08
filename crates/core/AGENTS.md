@@ -172,6 +172,12 @@ actionable.
   in some writes, so the next write of the same size can take half the
   time, and a CI runner can stall for most of a second (NEX-137: 180 ms
   usual, 900 ms twice). Gate wall-clock writes on the median of several.
+  A big write leaves merges for the next writes: after 10,000 PRs in one
+  write, the 4th to 6th write of 50 PRs wrote 3,000 to 7,000 pages, the
+  others 700 to 2,000, in every run. A median of five then had two slow
+  writes before any noise (NEX-307). Take enough writes for a whole
+  merge cycle (15), and count pages (`wal_checkpoint(PASSIVE)` before
+  the truncate) to see merges: they are the same in each run.
 - FTS5 `secure-delete` makes a changed body cost a page write per term:
   50 changed bodies in 10,000 PRs took 0.5 s (2 s with trigrams) against
   30 ms without. Remove deleted text with `optimize` after a prune.
