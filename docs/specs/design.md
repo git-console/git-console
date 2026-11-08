@@ -342,12 +342,19 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   The app draws it apart from the view's `status` line, so it never
   reads as a failed sync: only that line sets the wide room.
   Room on the top line, first served first:
-  1. `ngt`, and the account where it shows.
+  1. `ngt`.
   2. The freshness: its room is fixed, and the badge never takes from
-     it. A failed sync keeps its words and its wide room.
-  3. A message, then the breadcrumb, by their own rules. The badge
+     it. A failed sync keeps its words and its wide room. Every view
+     says how old its data is, also at 40 columns (NEX-224). With no
+     sync time yet it says `updating · not synced yet`, never "no data":
+     a first sync shows the rows of its first pages before it ends.
+  3. The account where it shows. After an account switch on a narrow
+     terminal, `(was old@host)` goes first, then the login is cut; the
+     host stays whole (`· torb⋯@github.com`), so the same login on two
+     hosts never looks the same.
+  4. A message, then the breadcrumb, by their own rules. The badge
      never shortens them. A long message hides it until the next key.
-  4. The badge: what is left. It shows whole, or as `✗ main red`, or
+  5. The badge: what is left. It shows whole, or as `✗ main red`, or
      not at all. A name or a number is never cut. Each form is measured
      as it shows: stale words are 4 cells longer, and `ago` 4 more, so
      a stale badge drops to its short form sooner.

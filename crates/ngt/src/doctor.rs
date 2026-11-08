@@ -246,6 +246,10 @@ where
         block_on(Box::pin(check_online(&mut report, found)));
     }
     ngt_core::doctor::evaluate(&mut report, ngt_core::time::now_ms());
+    if args.verify && report.accounts.iter().all(|a| a.verify.is_none()) {
+        let check = ngt_core::doctor::nothing_verified(&report);
+        report.checks.push(check);
+    }
     report
 }
 

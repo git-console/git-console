@@ -584,3 +584,27 @@ fn verify_warns_on_drift_and_names_the_fields() {
     });
     assert_eq!(check(&r, id).message, "cannot verify: no token");
 }
+
+/// NEX-224: `--verify` with no cache to compare says so, and why.
+#[test]
+fn nothing_verified_says_why() {
+    let mut r = base();
+    r.last_account = Some("other@github.com".into());
+    let c = nothing_verified(&r);
+    assert_eq!((c.id.as_str(), c.status), ("verify", Status::Warn));
+    assert_eq!(
+        c.message,
+        "nothing verified: there is no cache of other@github.com yet"
+    );
+    r.last_account = None;
+    assert_eq!(
+        nothing_verified(&r).message,
+        "nothing verified: no account selected and no earlier session"
+    );
+    r.accounts.clear();
+    assert_eq!(
+        nothing_verified(&r).message,
+        "nothing verified: there is no cache yet"
+    );
+    assert_eq!(label("verify"), "cache against the host");
+}

@@ -161,6 +161,7 @@ pub fn label(id: &str) -> String {
             "config" => "config file".to_owned(),
             "gh" => "gh CLI".to_owned(),
             "cache" => "caches".to_owned(),
+            "verify" => "cache against the host".to_owned(),
             other => other.to_owned(),
         },
     }

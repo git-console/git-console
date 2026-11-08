@@ -16,7 +16,7 @@ expression: "doctor_json(&sb, &out)"
       "code": "auth",
       "id": "token:github.com",
       "message": "no GitHub token found and the gh CLI is not installed",
-      "remediation": "Run `gh auth login`, or set GH_TOKEN.",
+      "remediation": "Install gh (https://cli.github.com), then run `gh auth login`, or set GH_TOKEN.",
       "status": "fail"
     },
     {
@@ -49,7 +49,7 @@ expression: "doctor_json(&sb, &out)"
       "token_error": {
         "code": "auth",
         "message": "no GitHub token found and the gh CLI is not installed",
-        "remediation": "Run `gh auth login`, or set GH_TOKEN."
+        "remediation": "Install gh (https://cli.github.com), then run `gh auth login`, or set GH_TOKEN."
       },
       "token_source": null
     }

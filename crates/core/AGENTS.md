@@ -505,6 +505,14 @@ actionable.
   with `events.fetched_at_ms` (review of #430).
 - `event_pr_reads.head_oid` refuses an oid that is not lower-case hex.
   Test oids such as `o('w')` fail there: use hex digits.
+
+- Config checks after the TOML parse (`config::parse`: sections,
+  aliases, `[changes] repos`) push a `Problem` with its path of keys
+  and indexes; `located` finds each line from a second parse with
+  `toml_edit::Document` (it keeps spans; `DocumentMut` does not) and
+  joins them in file order (NEX-224). A new check pushes a problem
+  too; never return at the first.
+
 - A session test that reads a PR's detail while section syncs run must
   give the fake's search (`State::fallback`) the PR with the detail's
   facts. `upsert_pr` lets a later-started fetch win a tie of

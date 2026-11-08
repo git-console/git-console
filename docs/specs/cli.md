@@ -57,7 +57,7 @@ additive-only after 1.0.
 | 0 | | Success |
 | 1 | `config`, `io`, `cache`, `network`, `host`, `not_implemented`, `internal` | Other error |
 | 2 | `usage` | Bad command line; also a review write the PR does not allow now (approving your own PR, resolving a resolved thread, a reviewer who never reviewed): nothing was sent |
-| 3 | `auth` | No token, or the host refused it. Also when `gh auth token` gives no token within 65 s (NEX-148): gh waits up to 60 s for a locked keyring's password. ngt then stops gh; it never leaves gh running when it exits. The remediation never names a command that prints the token (NEX-224). After a timeout it says to run `gh auth status` first: it also asks for the keyring's password, and prints no token. When gh says it is not logged in (gh says so for a locked keyring too) or gives no token, it names `gh auth login` or `GH_TOKEN` first, then `gh auth status`. In CI, only the token variable |
+| 3 | `auth` | No token, or the host refused it. Also when `gh auth token` gives no token within 65 s (NEX-148): gh waits up to 60 s for a locked keyring's password. ngt then stops gh; it never leaves gh running when it exits. The remediation never names a command that prints the token (NEX-224). After a timeout it says to run `gh auth status` first: it also asks for the keyring's password, and prints no token. When gh says it is not logged in (gh says so for a locked keyring too) or gives no token, it names `gh auth login` or `GH_TOKEN` first, then `gh auth status`. When gh is not on `PATH`, it says to install gh (https://cli.github.com) first, then `gh auth login` (NEX-224). In CI, only the token variable |
 | 4 | `not_found` | |
 | 5 | `rate_limited` | |
 | 6 | `refused_write` | A write without `--confirm`: a dry run. Its records name the `plan_id` that `--confirm` needs (NEX-45). Also `skill install` over a file that changed since ngt wrote it, without `--force`: nothing was written (NEX-164) |
@@ -642,8 +642,15 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   cursor answers `cursor_gone` once. A `resync` record per repo: `repo`
   (host text), `events` and `landed` (the events and landed commits now
   stored for the repo), `error`. `--repo` needs `--full` (2).
-- **Human output** of `activity` and `landed` ends with the rows' count,
-  the repos, the sync age and the account. Before that, one line names
+- **Human output** of `activity` and `landed` ends with the rows' count
+  (`2 events`, `3 landed commits`; the `tip` line per repo of `landed`
+  is not one of them), the repos, the sync age and the account
+  (NEX-224). An event's line gives its age (`3h ago`), its kind as
+  `--type` and the filter say it (`merge`, `queue-merge`,
+  `force-push`), and its branch or tag without `refs/heads/` or
+  `refs/tags/`; a landed commit's PR is `#n`. The `--after` cursor shows
+  only when more rows match (`more events: --after v1.…`). The JSON
+  does not change. Before that, one line names
   what makes the feed partial, in the TUI's words (NEX-110): repos that
   failed to sync, releases that failed to sync, repos not synced yet, a
   history complete only from some time, landings not read yet, and
@@ -986,7 +993,8 @@ JSON fields:
 A problem is `{code, message, remediation}`, as in an error.
 
 Check IDs: `config`, `token:<host>`, `gh`, `cache` (no accounts) or
-`cache:<account>`, `verify:<account>`, `online:<host>`, `online:<account>`.
+`cache:<account>`, `verify:<account>` or `verify` (nothing verified),
+`online:<host>`, `online:<account>`.
 
 Rules:
 - A missing or rejected token fails only on the host a session would use:
@@ -1004,8 +1012,10 @@ Rules:
   a full disk) never says rebuild: the cached data is still good.
 - `--verify`: drift warns and names the fields and counts, and advises
   `ngt sync --full`; no drift is ok; no answer (no token, a network error, a
-  cache from another version) warns with the reason. It never changes the
-  exit status.
+  cache from another version) warns with the reason. With no cache to
+  compare (no cache yet, no account chosen and no earlier session, or
+  no cache of that account), the `verify` check warns that nothing was
+  verified (NEX-224). It never changes the exit status.
 - Times of ngt's own that lie in the future only warn, and only when the
   cache has no other finding: the clock went back, which ngt handles
   (NEX-91).

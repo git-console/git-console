@@ -619,6 +619,38 @@ fn doctor_verify_without_a_token_says_why() {
     );
 }
 
+/// NEX-224: `--verify` with no cache says that nothing was verified,
+/// as a warning: the exit status stays the one of `doctor`.
+#[test]
+fn doctor_verify_without_a_cache_says_nothing_was_verified() {
+    let sb = Sandbox::new("doctor-verify-none");
+    let out = sb.run(&["doctor", "--verify"], &[("GH_TOKEN", "x")]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let v = doctor_json(&sb, &out);
+    let check = v["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == "verify")
+        .cloned()
+        .unwrap_or_else(|| panic!("no verify check: {v}"));
+    assert_eq!(check["status"], "warn", "{check}");
+    assert_eq!(
+        check["message"], "nothing verified: there is no cache yet",
+        "{check}"
+    );
+    // Without --verify, no such check.
+    let plain = doctor_json(&sb, &sb.run(&["doctor"], &[("GH_TOKEN", "x")]));
+    assert!(
+        !plain["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["id"] == "verify"),
+        "{plain}"
+    );
+}
+
 /// NEX-92: `ngt sync` needs a token: without one it stops before any
 /// network call, as an auth error (exit 3). Paging flags are refused.
 #[test]

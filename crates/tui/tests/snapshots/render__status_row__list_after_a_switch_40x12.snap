@@ -1,0 +1,16 @@
+---
+source: crates/tui/tests/render.rs
+expression: "h.screen(40, 12)"
+---
+" ngt · torben@github.com  synced 1m ago "
+" [1 Needs my review (7)]  2  3  4  ── so"
+" C R       # TITLE                  UPD "
+"›✗ ◦   #4812 Fix token refresh ra⋯  12m "
+" ◉ ◦   #9921 [draft] Migrate sett⋯   1h "
+" ✓ ✓   #4807 Add rate-limit heade⋯   3h "
+" ✓ ◦    #311 Bump aws provider to⋯   5h "
+" ! ◦   #1204 Handle Stripe webhoo⋯  23h "
+" - -     #57 Document the new zsh⋯   4d "
+" ? ?   #2210 Cache avatar images ⋯   2w "
+"                      torben@github.com "
+" enter open · q quit · ? all keys       "

@@ -596,6 +596,13 @@ actionable.
   `Update::DiffLooked` comes once per `OpenDiff`; the view keeps the
   first, since `r` sends the head it shows now.
 
+- The header's top line serves `ngt`, then the freshness's room, then
+  the account (NEX-224): after an account switch at 40 columns
+  `(was …)` and the account would push the age out. The account then
+  gives way: its login is cut, never its host (review of #453). A test of a
+  narrow header switches the account first
+  (`status_row::the_age_stays_at_40_columns`).
+
 - A list of a PR's checks that leaves some out (the PR view in one
   column, the preview, the CI board) keeps those with
   `Outcome::needs_look`, never its own set of outcomes (NEX-303,

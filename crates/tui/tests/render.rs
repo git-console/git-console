@@ -518,6 +518,27 @@ fn list_first_run_is_fetching_not_empty() {
     insta::assert_snapshot!(Harness::new(IconSet::Unicode).screen(80, 12));
 }
 
+/// NEX-224: during the first sync, rows of its first pages are on
+/// screen before the section has a sync time. The header says the
+/// section is not synced yet, never "no data yet" above those rows.
+#[test]
+fn a_first_sync_with_rows_says_not_synced_yet() {
+    let mut sync = synced(MIN, None);
+    sync.last_synced_at_ms = None;
+    sync.complete = None;
+    let mut h = Harness::new(IconSet::Unicode).with(SectionView {
+        key: ngt_core::session::Section::review_queue().key,
+        sync: Some(sync),
+        prs: queue(),
+    });
+    h.app.update(&Update::Syncing(true));
+    let screen = h.screen(200, 34);
+    let top = screen.lines().next().unwrap_or_default();
+    assert!(screen.contains("#4812"), "{screen}");
+    assert!(!top.contains("no data"), "{top}");
+    assert!(top.contains("updating · not synced yet"), "{top}");
+}
+
 #[test]
 fn list_empty_after_a_successful_sync() {
     let view = SectionView {
@@ -19051,6 +19072,55 @@ mod status_row {
             ("search", search, true),
             ("doctor", doctor_view::harness(IconSet::Unicode), false),
         ]
+    }
+
+    /// NEX-224: every view says how old its data is, also at 40
+    /// columns, and also after an account switch, whose notice then
+    /// gives way: the freshness keeps its room.
+    #[test]
+    fn the_age_stays_at_40_columns() {
+        for switched in [false, true] {
+            for (name, mut h, _) in views() {
+                if switched {
+                    h.app.update(&Update::Account {
+                        label: "torben@github.com".into(),
+                        previous: Some("other@github.com".into()),
+                    });
+                }
+                h.dwelt(40, 24);
+                let screen = h.screen(40, 24);
+                let top = screen.lines().next().unwrap_or_default();
+                // Search shows no freshness at any width.
+                if name != "search" {
+                    assert!(
+                        top.contains(" ago") || top.contains("just now") || top.contains("job"),
+                        "{name}, switched {switched}: {top}"
+                    );
+                }
+                // The host stays whole: the same login on two hosts
+                // must not look the same (review of #453).
+                if switched {
+                    assert!(top.contains("@github.com "), "{name}: {top}");
+                }
+            }
+        }
+        // A login too long for the room is cut; its host stays.
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.app.update(&Update::Account {
+            label: "torbenlabs97-long@ghe.example.com".into(),
+            previous: Some("other@github.com".into()),
+        });
+        let screen = h.screen(40, 12);
+        let top = screen.lines().next().unwrap_or_default();
+        assert!(top.contains("⋯@ghe.example.com "), "{top}");
+        assert!(top.ends_with("not read yet \""), "{top}");
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        insta::assert_snapshot!("list_40x12", h.screen(40, 12));
+        h.app.update(&Update::Account {
+            label: "torben@github.com".into(),
+            previous: Some("other@github.com".into()),
+        });
+        insta::assert_snapshot!("list_after_a_switch_40x12", h.screen(40, 12));
     }
 
     fn copy(h: &mut Harness, menu: bool) {

@@ -295,10 +295,12 @@ impl Fresh<'_> {
         // A narrow header has room for short words only. With no age it
         // says only the state: "no data" was untrue above rows from the
         // cache, and a reason after the state did not fit (NEX-278).
+        // Wide, "not synced yet": a first sync shows the rows of its
+        // first pages before it ends (NEX-224).
         let data = match (self.at_ms, ctx.narrow) {
             (Some(at), false) => Some(format!("data from {}", ago(now, at))),
             (Some(at), true) => Some(ago(now, at)),
-            (None, false) => Some(self.no_age.unwrap_or("no data yet").to_owned()),
+            (None, false) => Some(self.no_age.unwrap_or("not synced yet").to_owned()),
             (None, true) => None,
         };
         let then = |state: &str| match &data {

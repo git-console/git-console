@@ -110,7 +110,7 @@ pub fn resolve(
         }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(Error::Auth {
             message: "no GitHub token found and the gh CLI is not installed".into(),
-            remediation: fix,
+            remediation: install_gh(fix),
         }),
         Err(e) => Err(Error::Auth {
             message: format!("cannot run gh: {}", e.kind()),
@@ -145,6 +145,15 @@ fn logged_out(fix: &str, env: &impl Fn(&str) -> Option<String>) -> String {
         "{fix} If gh is logged in, run `gh auth status` in a terminal: a locked keyring may \
          ask for its password."
     )
+}
+
+/// `fix`, when gh is not on `PATH`: a person installs gh before
+/// `gh auth login` (NEX-224). CI hints name only the token variable.
+fn install_gh(fix: String) -> String {
+    match fix.strip_prefix("Run ") {
+        Some(rest) => format!("Install gh (https://cli.github.com), then run {rest}"),
+        None => fix,
+    }
 }
 
 /// Context-aware hint, as gh does: Actions, other CI, or a person.
@@ -271,7 +280,8 @@ mod tests {
         for (vars, expected) in [
             (
                 vec![],
-                "Run `gh auth login --hostname acme.ghe.com`, or set GH_TOKEN.",
+                "Install gh (https://cli.github.com), then run `gh auth login --hostname \
+                 acme.ghe.com`, or set GH_TOKEN.",
             ),
             (vec![("CI", "true")], "Set GH_TOKEN in the CI environment."),
             (
@@ -352,9 +362,17 @@ mod tests {
         );
         let err = resolve(&host, None, env(&[]), no_gh).unwrap_err();
         assert!(err.to_string().contains("not installed"));
+        // NEX-224: `gh auth login` needs gh first.
         assert_eq!(
             err.remediation().unwrap(),
-            "Run `gh auth login`, or set GH_TOKEN."
+            "Install gh (https://cli.github.com), then run `gh auth login`, or set GH_TOKEN."
+        );
+        let ghes = Host::parse("ghe.acme.com").unwrap();
+        let err = resolve(&ghes, None, env(&[]), no_gh).unwrap_err();
+        assert_eq!(
+            err.remediation().unwrap(),
+            "Install gh (https://cli.github.com), then run `gh auth login --hostname \
+             ghe.acme.com`, or set GH_ENTERPRISE_TOKEN."
         );
         let err = resolve(&host, None, env(&[]), |_: &[&str]| Ok(output(0, "  \n"))).unwrap_err();
         assert!(err.to_string().contains("no usable token"));

@@ -1433,6 +1433,18 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- First-run polish (NEX-224). The human output of `ngt activity` and
+  `ngt landed` gives an event's age, the `--type` word (`merge`, not
+  `pr_merge`), the branch name without `refs/heads/`, whole words for
+  counts (`1 repo`, `1 commit`), and names what it counts (`2 events`,
+  `3 landed commits`); the agent cursor shows only when more rows
+  match. The JSON does not change. With no gh on `PATH`, the auth hint
+  says to install gh first. `ngt doctor --verify` with no cache to
+  compare warns that nothing was verified (check `verify`). A config
+  error found after parsing names its line, and every such error shows.
+  The TUI header keeps the age at 40 columns, also after an account
+  switch, and says `not synced yet` during a first sync, not
+  "no data yet" above rows.
 - The CI board names a cancelled check under a PR and in its pane, as
   the PR view does (NEX-308). GitHub's rollup can count a cancelled
   check as failing: the board showed the PR failing, named no check,

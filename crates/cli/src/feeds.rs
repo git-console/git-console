@@ -1607,11 +1607,14 @@ pub fn sync(
             lines.push(match &report.world {
                 Ok(w) => {
                     let mut line = format!(
-                        "my world: {} repos, {} new events, {} landed",
-                        w.repos, w.new_events, w.landed
+                        "my world: {}, {} new events, {} landed",
+                        count(w.repos as u64, "repo", "repos"),
+                        w.new_events,
+                        w.landed
                     );
                     if !w.failed.is_empty() {
-                        line.push_str(&format!(" · {} repos failed to sync", w.failed.len()));
+                        let failed = count(w.failed.len() as u64, "repo", "repos");
+                        line.push_str(&format!(" · {failed} failed to sync"));
                     }
                     line
                 }
@@ -1699,7 +1702,6 @@ fn repo_scope(
 /// `since_ms`: the start of the window, if the feed has one.
 fn gaps(meta: &Value, since_ms: Option<i64>) -> Option<String> {
     let n = |k: &str| meta[k].as_u64().unwrap_or(0);
-    let count = |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
     let mut notes = Vec::new();
     if n("failing_repos") > 0 {
         let repos = count(n("failing_repos"), "repo", "repos");
@@ -1756,9 +1758,9 @@ fn render(
             serde_json::json!({ "meta": meta, "items": rows, "end": end }).to_string()
         }
         OutputMode::Human => {
-            let mut lines: Vec<String> = rows.iter().map(human).collect();
-            lines.extend(gaps);
             let now = meta["read_at_ms"].as_i64().unwrap_or_default();
+            let mut lines: Vec<String> = rows.iter().map(|r| human(r, now)).collect();
+            lines.extend(gaps);
             // A --repo the feed does not cover has no sync to tell
             // (NEX-224).
             let none = |k: &str| meta[k].as_u64() == Some(0);
@@ -1769,22 +1771,38 @@ fn render(
                 Some(at) => format!(" · synced {}", ngt_core::time::ago(now, at)),
                 None => " · not all repos synced yet".to_owned(),
             };
+            // Say what the count counts: `landed` also prints a `tip`
+            // line per repo, which the count leaves out (NEX-224).
+            let (one, many) = match meta["command"].as_str() {
+                Some("activity") => ("event", "events"),
+                Some("landed") => ("landed commit", "landed commits"),
+                _ => ("row", "rows"),
+            };
+            let n = |v: &Value| v.as_u64().unwrap_or_default();
             lines.push(format!(
-                "{} rows · {} repos{synced} · {}",
-                end["count"],
-                meta["repos"],
+                "{} · {}{synced} · {}",
+                count(n(&end["count"]), one, many),
+                count(n(&meta["repos"]), "repo", "repos"),
                 meta["account"].as_str().unwrap_or_default()
             ));
-            if let Some(next) = end["next"].as_str() {
-                lines.push(format!("next: {next}"));
+            // The cursor is for paging: only when more rows match.
+            if let (Some(true), Some(next)) = (end["more"].as_bool(), end["next"].as_str()) {
+                lines.push(format!("more {many}: --after {next}"));
             }
             lines.join("\n")
         }
     }
 }
 
-/// One row as a line of text. Values are cleaned already.
-fn human(r: &Value) -> String {
+/// `1 repo`, `2 repos`.
+fn count(n: u64, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// One row as a line of text. Values are cleaned already. An event's
+/// time is its age at `now_ms`, as the CLI says other host times; its
+/// kind is the `--type` word and its ref the branch name (NEX-224).
+fn human(r: &Value, now_ms: i64) -> String {
     let s = |k: &str| match &r[k] {
         Value::String(v) => v.clone(),
         Value::Null => "-".into(),
@@ -1793,12 +1811,16 @@ fn human(r: &Value) -> String {
     let short = |k: &str| s(k).chars().take(7).collect::<String>();
     match r["type"].as_str() {
         Some("event") => {
+            let at = r["at_ms"]
+                .as_i64()
+                .map_or_else(|| s("at"), |at| ngt_core::time::ago(now_ms, at));
+            let kind = s("kind");
+            let kind = ngt_core::filter::event_kind(&kind).map_or(kind.clone(), str::to_owned);
+            let git_ref = s("ref");
             let mut line = format!(
-                "{}  {}  {}  {}  {}",
-                s("at"),
+                "{at}  {}  {kind}  {}  {}",
                 s("repo"),
-                s("kind"),
-                s("ref"),
+                ngt_core::filter::short_ref(&git_ref),
                 s("actor")
             );
             // Its PR and commit count, when known (NEX-162).
@@ -1806,7 +1828,7 @@ fn human(r: &Value) -> String {
                 line.push_str(&format!("  #{n}"));
             }
             if let Some(n) = r["commits"].as_u64() {
-                line.push_str(&format!("  {n} commits"));
+                line.push_str(&format!("  {}", count(n, "commit", "commits")));
             }
             line
         }
@@ -1821,10 +1843,10 @@ fn human(r: &Value) -> String {
                 Value::String(t) if r["position"].as_u64() == Some(0) => t.clone(),
                 _ => s("headline"),
             };
-            let pr = if r["no_pr"].as_bool() == Some(true) {
-                "no PR".to_owned()
-            } else {
-                s("pr")
+            let pr = match r["pr"].as_u64() {
+                _ if r["no_pr"].as_bool() == Some(true) => "no PR".to_owned(),
+                Some(n) => format!("#{n}"),
+                None => s("pr"),
             };
             format!(
                 "{}  {}  {}  {}  {}  {}",
@@ -2006,7 +2028,7 @@ mod tests {
                 format!(
                     "cli/cli is not in your repos: ngt reads the repos of your sections and of \
                      [changes] repos. To add it, put it in [changes] repos in {}, then run \
-                     again with --sync\n0 rows · 0 repos · speed@github.com",
+                     again with --sync\n0 landed commits · 0 repos · speed@github.com",
                     config.display()
                 )
             )
@@ -2017,7 +2039,7 @@ mod tests {
             (
                 Some(true),
                 "cli/cli is in [changes] repos but has not synced yet: run again with --sync\n\
-                 0 rows · 0 repos · speed@github.com"
+                 0 landed commits · 0 repos · speed@github.com"
                     .to_owned()
             )
         );
@@ -2028,7 +2050,7 @@ mod tests {
                 Some(true),
                 format!(
                     "cli/cli is in [changes] repos, but GitHub did not find it or this token \
-                     cannot see it: check the name in {}\n0 rows · 0 repos · speed@github.com",
+                     cannot see it: check the name in {}\n0 landed commits · 0 repos · speed@github.com",
                     config.display()
                 )
             )
@@ -2038,7 +2060,7 @@ mod tests {
             text(1, &[], &[]),
             (
                 Some(true),
-                "history not complete yet\n0 rows · 1 repos · not all repos synced yet · \
+                "history not complete yet\n0 landed commits · 1 repo · not all repos synced yet · \
                  speed@github.com"
                     .to_owned()
             )
@@ -2067,7 +2089,7 @@ mod tests {
             human(meta, Some(NOW - 24 * HOUR)),
             "1 repo failed to sync · releases of 1 repo failed to sync · 1 repo not synced yet · \
              complete only from 3h ago · 2 landings not read yet · 1 landing too deep in the history\n\
-             0 rows · 4 repos · not all repos synced yet · speed@github.com"
+             0 landed commits · 4 repos · not all repos synced yet · speed@github.com"
         );
 
         let landed = serde_json::json!({
@@ -2083,7 +2105,7 @@ mod tests {
         assert_eq!(
             human(landed, Some(NOW - 24 * HOUR)),
             "2 repos failed to sync · history not complete yet\n\
-             0 rows · 2 repos · synced 1h ago · speed@github.com"
+             0 landed commits · 2 repos · synced 1h ago · speed@github.com"
         );
 
         let whole = serde_json::json!({
@@ -2097,12 +2119,74 @@ mod tests {
         });
         assert_eq!(
             human(whole.clone(), Some(NOW - 24 * HOUR)),
-            "0 rows · 2 repos · synced 1h ago · speed@github.com"
+            "0 events · 2 repos · synced 1h ago · speed@github.com"
         );
         // A cursor has no window: nothing to be complete from.
         assert_eq!(
             human(whole, None),
-            "0 rows · 2 repos · synced 1h ago · speed@github.com"
+            "0 events · 2 repos · synced 1h ago · speed@github.com"
+        );
+    }
+
+    /// NEX-224: people read an age, the `--type` word, the branch name and
+    /// whole words for counts; the footer names what it counts; the agent
+    /// cursor shows only when more rows match.
+    #[test]
+    fn human_feeds_read_as_words() {
+        let meta = |command: &str| {
+            serde_json::json!({
+                "command": command, "account": "me@github.com", "read_at_ms": NOW,
+                "repos": 1, "unsynced_repos": 0, "synced_at_ms": NOW - HOUR,
+            })
+        };
+        let event = serde_json::json!({
+            "type": "event", "repo": "o/r", "kind": "pr_merge", "ref": "refs/heads/main",
+            "actor": "lena", "at": "2026-11-08T12:00:00Z", "at_ms": NOW - 3 * HOUR,
+            "pr": 5, "commits": 1,
+        });
+        let tag = serde_json::json!({
+            "type": "event", "repo": "o/r", "kind": "force_push", "ref": "refs/tags/v1",
+            "actor": null, "at": "2026-11-08T12:00:00Z", "at_ms": NOW - 30_000,
+            "pr": null, "commits": null,
+        });
+        let end = |more: bool| serde_json::json!({ "type": "end", "count": 2, "more": more, "next": "v1.c.9" });
+        let rows = vec![event, tag];
+        assert_eq!(
+            render(
+                OutputMode::Human,
+                meta("activity"),
+                rows.clone(),
+                end(false),
+                None
+            ),
+            "3h ago  o/r  merge  main  lena  #5  1 commit\n\
+             just now  o/r  force-push  v1  -\n\
+             2 events · 1 repo · synced 1h ago · me@github.com"
+        );
+        assert!(
+            render(OutputMode::Human, meta("activity"), rows, end(true), None)
+                .ends_with("\nmore events: --after v1.c.9")
+        );
+
+        let landed = serde_json::json!({
+            "type": "landed", "repo": "o/r", "oid": "a".repeat(40), "pr": 5, "no_pr": false,
+            "ci": "pass", "release": "unreleased", "headline": "Fix", "position": 1,
+        });
+        let branch = serde_json::json!({
+            "type": "branch", "repo": "o/r", "tip": "a".repeat(40), "ci": "pass",
+        });
+        let end = serde_json::json!({ "type": "end", "count": 1, "more": false, "next": null });
+        assert_eq!(
+            render(
+                OutputMode::Human,
+                meta("landed"),
+                vec![landed, branch],
+                end,
+                None
+            ),
+            "o/r  aaaaaaa  #5  pass  unreleased  Fix\n\
+             o/r  tip aaaaaaa  pass\n\
+             1 landed commit · 1 repo · synced 1h ago · me@github.com"
         );
     }
 
@@ -2184,7 +2268,7 @@ mod tests {
             ),
             "Needs my review: 12 PRs\n\
              My PRs: failed (rate_limited): rate limited by github.com; retry in 60 s\n\
-             my world: 3 repos, 5 new events, 2 landed · 1 repos failed to sync\n\
+             my world: 3 repos, 5 new events, 2 landed · 1 repo failed to sync\n\
              resync cli/cli: 1000 events, 249 landed\n\
              resync org/app: failed (network): cannot reach github.com\n\
              synced with failures · me@github.com"

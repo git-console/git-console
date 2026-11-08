@@ -447,6 +447,31 @@ const REBUILD: &str = "Quit ngt, then delete the folder that holds this cache fi
     -wal and -shm files); the next start builds a new cache from the host. It holds only \
     copies of host data.";
 
+/// `verify`: `--verify` found no cache to compare (NEX-224). It warns,
+/// so the exit status stays; without it the report read as if the
+/// cache had been checked.
+pub fn nothing_verified(report: &Report) -> Check {
+    let primary = report
+        .selected_account
+        .as_ref()
+        .or(report.last_account.as_ref());
+    let (message, fix) = match primary {
+        _ if report.accounts.is_empty() => (
+            "nothing verified: there is no cache yet".to_owned(),
+            "Start `ngt` or run `ngt sync`, then run `ngt doctor --verify` again.".to_owned(),
+        ),
+        None => (
+            "nothing verified: no account selected and no earlier session".to_owned(),
+            "Pass --account login@host to name the account to verify.".to_owned(),
+        ),
+        Some(a) => (
+            format!("nothing verified: there is no cache of {a} yet"),
+            "Start `ngt` or run `ngt sync`, then run `ngt doctor --verify` again.".to_owned(),
+        ),
+    };
+    Check::warn("verify", message, Some(fix))
+}
+
 /// `verify:<account>`: drift warns; nothing differing is ok (NEX-92).
 fn verify_check(account: &str, v: &VerifyState) -> Check {
     let id = format!("verify:{account}");

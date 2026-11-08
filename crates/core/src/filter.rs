@@ -636,8 +636,8 @@ const EVENT_FIELDS: &[Field] = &[
 ];
 
 /// An event's kind as `kind:` names it; `None` for a kind ngt does not
-/// know yet.
-fn event_kind(kind: &str) -> Option<&'static str> {
+/// know yet. The CLI's human output says it the same way (NEX-224).
+pub fn event_kind(kind: &str) -> Option<&'static str> {
     Some(match kind {
         "push" => "push",
         "force_push" => "force-push",
@@ -650,7 +650,7 @@ fn event_kind(kind: &str) -> Option<&'static str> {
 }
 
 /// `refs/heads/main` as `main`, `refs/tags/v1` as `v1`.
-fn short_ref(git_ref: &str) -> &str {
+pub fn short_ref(git_ref: &str) -> &str {
     git_ref
         .strip_prefix("refs/heads/")
         .or_else(|| git_ref.strip_prefix("refs/tags/"))

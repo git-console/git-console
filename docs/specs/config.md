@@ -12,7 +12,10 @@ prints the path.
 - An unknown key is a warning in the log (and in `ngt doctor`), never an
   error, so an older ngt accepts a newer file.
 - A bad value is a config error: every command but `ngt doctor` stops, with
-  the file and line.
+  the file and line. A file TOML cannot read gives its first error. A
+  file it reads gives every error of the checks after it (sections,
+  aliases, `[changes] repos`), each with its line, in file order:
+  `line 4: sections[0]: …; line 17: changes.repos: …` (NEX-224).
 - Choices made in the TUI are not config: the draft switch (Ctrl-D),
   each section's order (`s`, NEX-159), the diff's files pane hidden
   with `t` on a wide screen and its whitespace choice (`W`, NEX-258)

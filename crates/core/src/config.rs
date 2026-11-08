@@ -417,66 +417,125 @@ impl Default for Loaded {
     }
 }
 
+/// One step of the way to a value in the file: a key or a list index.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Step {
+    Key(String),
+    Index(usize),
+}
+
+fn key(k: &str) -> Step {
+    Step::Key(k.to_owned())
+}
+
+/// A problem the checks after parsing found: where it is, and what.
+type Problem = (Vec<Step>, String);
+
 /// The config's sections, checked; the defaults when there are none.
-fn sections(config: &Config) -> std::result::Result<Vec<Section>, String> {
+/// Each problem goes into `problems`.
+fn sections(config: &Config, problems: &mut Vec<Problem>) -> Vec<Section> {
     let Some(list) = &config.sections else {
-        return Ok(Section::defaults());
+        return Section::defaults();
     };
     if list.is_empty() {
-        return Err("`sections` is empty; remove it to use the defaults".into());
+        problems.push((
+            vec![key("sections")],
+            "`sections` is empty; remove it to use the defaults".into(),
+        ));
     }
     let mut out: Vec<Section> = Vec::with_capacity(list.len());
     for (i, s) in list.iter().enumerate() {
-        let section =
-            Section::new(&s.title, &s.query).map_err(|e| format!("sections[{i}]: {e}"))?;
+        let at = vec![key("sections"), Step::Index(i)];
+        let section = match Section::new(&s.title, &s.query) {
+            Ok(section) => section,
+            Err(e) => {
+                problems.push((at, format!("sections[{i}]: {e}")));
+                continue;
+            }
+        };
         if let Some(other) = out
             .iter()
             .find(|o| o.title.eq_ignore_ascii_case(&section.title))
         {
             // `:pr list --section <title>` must name one section.
-            return Err(format!("two sections are titled `{}`", other.title));
-        }
-        if let Some(other) = out.iter().find(|o| o.key == section.key) {
-            return Err(format!(
-                "sections `{}` and `{}` have the same query",
-                other.title, section.title
+            problems.push((at, format!("two sections are titled `{}`", other.title)));
+        } else if let Some(other) = out.iter().find(|o| o.key == section.key) {
+            problems.push((
+                at,
+                format!(
+                    "sections `{}` and `{}` have the same query",
+                    other.title, section.title
+                ),
             ));
+        } else {
+            out.push(section);
         }
-        out.push(section);
     }
-    Ok(out)
+    out
 }
 
 /// Names the bar keeps for itself: an alias cannot hide them.
 const RESERVED: &[&str] = &["q", "quit", "theme"];
 
-fn check_aliases(aliases: &BTreeMap<String, String>) -> std::result::Result<(), String> {
+fn check_aliases(aliases: &BTreeMap<String, String>, problems: &mut Vec<Problem>) {
     if aliases.is_empty() {
-        return Ok(()); // no clap tree on the cold-start path
+        return; // no clap tree on the cold-start path
     }
     let commands = crate::grammar::bar_command();
     for (name, line) in aliases {
+        let mut problem = |what: String| problems.push((vec![key("aliases"), key(name)], what));
         let ok_name = !name.is_empty()
             && name
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_'));
         if !ok_name {
-            return Err(format!(
+            problem(format!(
                 "alias `{name}`: use lower-case letters, digits, - and _"
             ));
-        }
-        if RESERVED.contains(&name.as_str()) || commands.find_subcommand(name).is_some() {
-            return Err(format!("alias `{name}` hides the command of that name"));
-        }
-        let Some(first) = line.split_whitespace().next() else {
-            return Err(format!("alias `{name}` is empty"));
-        };
-        if aliases.contains_key(first) {
-            // One level only, so an alias never loops.
-            return Err(format!("alias `{name}` uses another alias, `{first}`"));
+        } else if RESERVED.contains(&name.as_str()) || commands.find_subcommand(name).is_some() {
+            problem(format!("alias `{name}` hides the command of that name"));
+        } else if let Some(first) = line.split_whitespace().next() {
+            if aliases.contains_key(first) {
+                // One level only, so an alias never loops.
+                problem(format!("alias `{name}` uses another alias, `{first}`"));
+            }
+        } else {
+            problem(format!("alias `{name}` is empty"));
         }
     }
-    Ok(())
+}
+
+/// The problems as one message, in file order, each with its line
+/// (NEX-224): `line 4: sections[0]: …; line 9: …`. The parser gives a
+/// line for errors it finds itself; these come from checks after it, so
+/// their lines come from a second, spanned parse of the same text.
+fn located(text: &str, problems: Vec<Problem>) -> String {
+    let doc = toml_edit::Document::parse(text).ok();
+    let line = |at: &[Step]| {
+        let mut item = doc.as_ref()?.as_item();
+        for step in at {
+            item = match step {
+                Step::Key(k) => item.get(k.as_str())?,
+                Step::Index(i) => item.get(*i)?,
+            };
+        }
+        let start = item.span()?.start;
+        Some(text.get(..start)?.matches('\n').count() + 1)
+    };
+    let mut lines: Vec<(Option<usize>, String)> = problems
+        .into_iter()
+        .map(|(at, what)| (line(&at), what))
+        .collect();
+    // A problem with no line goes last; the sort keeps the order of ties.
+    lines.sort_by_key(|(line, _)| line.unwrap_or(usize::MAX));
+    lines
+        .into_iter()
+        .map(|(line, what)| match line {
+            Some(n) => format!("line {n}: {what}"),
+            None => what,
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// Load the config file. A missing file is not an error.
@@ -630,12 +689,19 @@ fn parse(text: &str) -> std::result::Result<Loaded, String> {
     unknown_keys.extend(unknown_alerts.iter().map(|n| format!("alerts.on.{n}")));
     // The parser does not keep file order; sort so warnings are stable.
     unknown_keys.sort();
-    let sections = sections(&config)?;
-    check_aliases(&config.aliases)?;
-    for name in &config.changes.repos {
+    let mut problems = Vec::new();
+    let sections = sections(&config, &mut problems);
+    check_aliases(&config.aliases, &mut problems);
+    for (i, name) in config.changes.repos.iter().enumerate() {
         if !crate::grammar::is_repo_name(name) {
-            return Err(format!("changes.repos: `{name}` is not owner/name"));
+            problems.push((
+                vec![key("changes"), key("repos"), Step::Index(i)],
+                format!("changes.repos: `{name}` is not owner/name"),
+            ));
         }
+    }
+    if !problems.is_empty() {
+        return Err(located(text, problems));
     }
     Ok(Loaded {
         config,
@@ -1114,5 +1180,35 @@ mod tests {
     fn bad_values_are_errors_with_a_location() {
         let err = parse("[ui]\nicons = \"emoji\"\n").unwrap_err();
         assert!(err.contains("line 2"), "{err}");
+    }
+
+    /// NEX-224: an error found after parsing (a section, an alias, a repo)
+    /// names its line too, and every such error shows, not only the first.
+    #[test]
+    fn checks_after_parsing_name_the_line_and_all_errors() {
+        let err = parse(
+            "# my config\n\
+             [[sections]]\ntitle = \"Issues\"\nquery = \"is:issue\"\n\n\
+             [[sections]]\ntitle = \"Mine\"\nquery = \"author:@me\"\n\n\
+             [[sections]]\ntitle = \"mine\"\nquery = \"is:closed\"\n\n\
+             [changes]\nrepos = [\n  \"cli/cli\",\n  \"cli\",\n]\n\n\
+             [aliases]\nQ = \"next\"\n",
+        )
+        .unwrap_err();
+        assert_eq!(
+            err,
+            "line 2: sections[0]: section `Issues` searches issues; sections list pull \
+             requests; line 10: two sections are titled `Mine`; line 17: changes.repos: \
+             `cli` is not owner/name; line 21: alias `Q`: use lower-case letters, digits, - \
+             and _"
+        );
+        // Inline tables and arrays have lines too.
+        let err = parse("sections = [\n  { title = \"\", query = \"x\" },\n]\n").unwrap_err();
+        assert_eq!(err, "line 2: sections[0]: a section needs a title");
+        let err = parse("sections = []\n").unwrap_err();
+        assert_eq!(
+            err,
+            "line 1: `sections` is empty; remove it to use the defaults"
+        );
     }
 }

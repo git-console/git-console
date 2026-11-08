@@ -3915,18 +3915,10 @@ impl App {
         let width = usize::from(area.width);
 
         let mut spans = vec![Span::styled(" ngt ", self.theme.accent)];
-        // After an account switch the header always says so. The large
-        // header has it in its context block.
-        if let Some(account) = &self.account
-            && ((wide && !large) || self.previous_account.is_some())
-        {
-            spans.push(Span::styled(format!("· {account} "), self.theme.muted));
-            if let Some(previous) = &self.previous_account {
-                spans.push(Span::styled(format!("(was {previous}) "), self.theme.warn));
-            }
-        }
         // The freshness room: by state, never by width (NEX-231). A
-        // failure line is the one in `alert` (`status::Fresh`).
+        // failure line is the one in `alert` (`status::Fresh`). It comes
+        // before the account: every view says how old its data is
+        // (NEX-224).
         let line = top.status(ctx);
         let failed = line.spans.iter().any(|s| s.style == self.theme.alert);
         let want = match (wide, failed) {
@@ -3934,14 +3926,53 @@ impl App {
             (true, false) => STATUS_USUAL,
             (true, true) => STATUS_WIDE,
         };
-        let used = spans.iter().map(|s| s.width()).sum::<usize>();
-        let reserve = want.min(width.saturating_sub(used));
+        let ngt = spans.iter().map(|s| s.width()).sum::<usize>();
+        let reserve = want.min(width.saturating_sub(ngt));
         let status = if reserve < STATUS_MIN {
             Line::default()
         } else {
             crate::components::status::fit_line(line, reserve - 1, self.theme.icons.ellipsis)
         };
         let reserve = if status.width() == 0 { 0 } else { reserve };
+        // After an account switch the header always says so. The large
+        // header has it in its context block. Narrow, it takes the cells
+        // the freshness's words leave: the previous account goes first,
+        // then the login is cut. The host stays whole: the same login on
+        // two hosts must not look the same (review of #453).
+        if let Some(account) = &self.account
+            && ((wide && !large) || self.previous_account.is_some())
+        {
+            let shown = if status.width() == 0 {
+                0
+            } else {
+                status.width() + 1
+            };
+            let free = width.saturating_sub(ngt + shown);
+            let now = format!("· {account} ");
+            let was = self
+                .previous_account
+                .as_ref()
+                .map(|p| format!("(was {p}) "));
+            let cells = crate::components::text::width;
+            let ell = self.theme.icons.ellipsis;
+            if cells(&now) + was.as_deref().map_or(0, cells) <= free {
+                spans.push(Span::styled(now, self.theme.muted));
+                spans.extend(was.map(|w| Span::styled(w, self.theme.warn)));
+            } else if cells(&now) <= free {
+                spans.push(Span::styled(now, self.theme.muted));
+            } else if free > 6 {
+                let room = free - 3;
+                let cut = match account.rsplit_once('@') {
+                    // At least two cells of the login and its ellipsis.
+                    Some((login, host)) if cells(host) + 3 <= room => {
+                        format!("{}@{host}", fit(login, room - cells(host) - 1, ell))
+                    }
+                    _ => fit_middle(account, room, ell),
+                };
+                spans.push(Span::styled(format!("· {cut} "), self.theme.muted));
+            }
+        }
+        let used = spans.iter().map(|s| s.width()).sum::<usize>();
         let room = width.saturating_sub(used).saturating_sub(reserve);
         // Where the user is, once a view is open on top of the list. A
         // top-level view starts the breadcrumb: it does not depend on the
