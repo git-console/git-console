@@ -1426,6 +1426,10 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- The PR list no longer shows a change mark (`✦`) of one account in
+  another account on the same host. A mark on a row that the filter or
+  Ctrl-D hides no longer keeps the rows in place or the "N updated"
+  chip on screen; the row shows its mark when it shows again (NEX-279).
 - A sync no longer stalls behind the screen's reads (#416). After each
   section sync ngt empties the cache's write-ahead log, which waits for
   the read that is running. The lock it waited on let the next read in

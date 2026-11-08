@@ -27530,6 +27530,178 @@ mod change_marks {
         assert!(title.contains("✦ 11 updated"), "{title}");
         assert_eq!(h.app.next_frame_ms(), None, "no tints, no timer");
     }
+
+    /// NEX-279: two accounts on one host share a PR's ID. A mark is the
+    /// account's own: the other account's list of the same PRs shows no
+    /// mark and runs no tint.
+    #[test]
+    fn an_account_switch_drops_the_marks() {
+        let mut h = Harness::themed(toned()).with(normal());
+        draw(&h);
+        h.app.update(&Update::Section(synced_again()));
+        let buf = draw(&h);
+        assert_eq!(buf[(0, row(&buf, "#4807"))].symbol(), "✦");
+        h.app.update(&Update::Account {
+            label: "other@github.com".into(),
+            previous: Some("torben@github.com".into()),
+        });
+        h.app.update(&Update::Section(synced_again()));
+        let buf = draw(&h);
+        for y in 0..buf.area.height {
+            assert_ne!(buf[(0, y)].symbol(), "✦", "row {y} marked");
+        }
+        assert_eq!(h.app.next_frame_ms(), None, "no tint");
+    }
+
+    /// NEX-279: a hidden draft that a sync changed keeps its mark, but
+    /// holds no order: once the rows shown are seen, the next sync sorts
+    /// as usual. Shown again, the draft has its mark.
+    #[test]
+    fn a_hidden_rows_mark_holds_no_order() {
+        let mut h = Harness::themed(toned()).with(normal());
+        ctrl_d(&mut h);
+        draw(&h);
+        // The hidden draft #9921 gets a push.
+        let mut pushed = normal();
+        let draft = pushed.prs.iter_mut().find(|p| p.id.number == 9921);
+        draft.unwrap().details.as_mut().unwrap().head_sha = Some("def".into());
+        h.app.update(&Update::Section(pushed.clone()));
+        // #2210, at the bottom, gets a comment and is now the newest.
+        let mut next = pushed;
+        let late = next.prs.iter_mut().find(|p| p.id.number == 2210).unwrap();
+        late.comments_count += 1;
+        late.updated_at_ms = NOW;
+        next.prs.sort_by_key(|p| std::cmp::Reverse(p.updated_at_ms));
+        h.app.update(&Update::Section(next.clone()));
+        let buf = draw(&h);
+        let last = row(&buf, "#2210");
+        assert!(last > row(&buf, "#4812"), "held while #2210 is not seen");
+        // The rows shown are seen; the next sync sorts as usual.
+        h.press(KeyCode::Char('G'));
+        h.press(KeyCode::Char('g'));
+        h.app.update(&Update::Section(next));
+        let buf = draw(&h);
+        assert!(row(&buf, "#2210") < row(&buf, "#4812"), "the usual order");
+        ctrl_d(&mut h);
+        let buf = draw(&h);
+        assert_eq!(buf[(0, row(&buf, "#9921"))].symbol(), "✦");
+    }
+
+    /// NEX-279: the chip counts only the marks on rows shown, and goes
+    /// when those are seen; a hidden draft's mark comes back with it.
+    #[test]
+    fn the_chip_counts_only_rows_shown() {
+        let mut many = normal();
+        many.prs = (0..12)
+            .map(|i| {
+                pr(
+                    "org/app",
+                    100 + i,
+                    "A change",
+                    Some("lena"),
+                    MIN,
+                    Some((None, None)),
+                )
+            })
+            .collect();
+        many.prs[5].is_draft = true;
+        let mut h = Harness::themed(toned()).with(many.clone());
+        ctrl_d(&mut h);
+        draw(&h);
+        for p in &mut many.prs {
+            p.comments_count += 1;
+        }
+        h.app.update(&Update::Section(many));
+        let title = |h: &Harness| -> String {
+            let buf = draw(h);
+            (0..120).map(|x| buf[(x, 1)].symbol()).collect()
+        };
+        // 11 rows shown, the selected one seen.
+        let shown = title(&h);
+        assert!(shown.contains("✦ 10 updated"), "{shown}");
+        for _ in 0..10 {
+            h.press(KeyCode::Char('j'));
+        }
+        let seen = title(&h);
+        assert!(!seen.contains("✦"), "no chip: {seen}");
+        // The chip ended with the last mark shown; the draft keeps its
+        // own mark.
+        ctrl_d(&mut h);
+        let buf = draw(&h);
+        let back: String = (0..120).map(|x| buf[(x, 1)].symbol()).collect();
+        assert!(!back.contains("✦"), "no chip: {back}");
+        assert_eq!(buf[(0, row(&buf, "#105"))].symbol(), "✦");
+    }
+
+    /// The 12 rows of `the_chip_counts_only_rows_shown`, #105 a draft
+    /// that Ctrl-D hides; a sync changed them all, and the 11 rows shown
+    /// are seen.
+    fn burst_seen() -> (Harness, SectionView) {
+        let mut many = normal();
+        many.prs = (0..12)
+            .map(|i| {
+                pr(
+                    "org/app",
+                    100 + i,
+                    "A change",
+                    Some("lena"),
+                    MIN,
+                    Some((None, None)),
+                )
+            })
+            .collect();
+        many.prs[5].is_draft = true;
+        let mut h = Harness::themed(toned()).with(many.clone());
+        ctrl_d(&mut h);
+        draw(&h);
+        for p in &mut many.prs {
+            p.comments_count += 1;
+        }
+        h.app.update(&Update::Section(many.clone()));
+        draw(&h);
+        for _ in 0..10 {
+            h.press(KeyCode::Char('j'));
+        }
+        (h, many)
+    }
+
+    /// NEX-279: a hidden mark does not keep a burst going. A later sync
+    /// of 2 rows tints them and shows no chip.
+    #[test]
+    fn a_small_sync_after_a_burst_gives_no_chip() {
+        let (mut h, mut many) = burst_seen();
+        for p in many
+            .prs
+            .iter_mut()
+            .filter(|p| matches!(p.id.number, 100 | 101))
+        {
+            p.comments_count += 1;
+        }
+        h.app.update(&Update::Section(many));
+        let buf = draw(&h);
+        let title: String = (0..120).map(|x| buf[(x, 1)].symbol()).collect();
+        assert!(!title.contains("✦"), "no chip: {title}");
+        assert_eq!(buf[(0, row(&buf, "#100"))].symbol(), "✦");
+    }
+
+    /// NEX-279: another section's title never shows this section's chip
+    /// while its rows are on the way.
+    #[test]
+    fn another_section_shows_no_old_chip() {
+        let (mut h, mut many) = burst_seen();
+        // A new burst: 12 rows change again, 11 of them shown.
+        for p in &mut many.prs {
+            p.comments_count += 1;
+        }
+        h.app.update(&Update::Section(many));
+        let buf = draw(&h);
+        let title: String = (0..120).map(|x| buf[(x, 1)].symbol()).collect();
+        assert!(title.contains("updated"), "the chip: {title}");
+        h.press(KeyCode::Char('2'));
+        let buf = draw(&h);
+        let title: String = (0..120).map(|x| buf[(x, 1)].symbol()).collect();
+        assert!(!title.contains("✦"), "no chip: {title}");
+    }
 }
 
 /// NEX-255: a wait the user started shows nothing for 300 ms, then a

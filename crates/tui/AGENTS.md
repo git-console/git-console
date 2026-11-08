@@ -274,6 +274,11 @@ actionable.
   `ngt_core::changes::of` between two reads of one section. Tints need
   the full colour tier (`Theme::tint`); tests use `with_background`
   with both colours.
+  State keyed on `PrId` (marks, tints, picks) is cleared in the list's
+  `set_account`: two accounts on one host share a PR's ID (NEX-279).
+  Only marks on rows shown hold the order, count in the chip and keep
+  a burst going (`marks_shown`, counted in `refilter`). The title row holds `sort updated`: a chip test
+  looks for `✦`, not for the word.
 - "Reading …" labels come from `status::Wait` (NEX-255): blank for
   300 ms after the first frame that draws them. A test that looks for
   the label draws with `Harness::waited`. A view that keeps rows in a

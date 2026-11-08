@@ -76,8 +76,13 @@ that holds for 2 s or 1.5 s and fades in 8 steps over 1 s. `"reduced"`
 keeps the tint, still, for 2.5 s. `"none"` shows no tint. Tints need
 24-bit colour and the terminal's own colours (OSC 10 and 11); without
 them, only the marks show. When a sync changes more than 8 rows at
-once, no row is tinted and a chip says how many changed. Nothing else
-moves: navigation, popups and tabs never animate.
+once, no row is tinted and a chip says how many changed. While a row
+you can see has a mark, the rows keep their place. A row that the `/`
+filter or Ctrl-D hides keeps its mark, and shows it when it shows again;
+until then it does not count in the chip and does not keep the rows in
+place. The chip goes when no row you can see has a mark. A change of
+account removes all marks. Nothing else moves:
+navigation, popups and tabs never animate.
 
 `cursor = "selection"` puts the terminal's cursor at the start of the
 selected row, so a screen reader or a magnifier follows the selection.

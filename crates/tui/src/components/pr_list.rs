@@ -289,8 +289,12 @@ pub struct PrListView {
     viewport: Cell<Viewport>,
     /// The PRs last asked to prefetch (NEX-94).
     prefetch_sent: Vec<PrId>,
-    /// Rows a sync changed (NEX-255): marked until selected.
+    /// Rows a sync changed (NEX-255): marked until selected. A row the
+    /// filter or the drafts switch hides keeps its mark (NEX-279).
     marks: std::collections::HashSet<PrId>,
+    /// The marks on rows shown: only these hold the order and count in
+    /// the chip, since only these can be seen (NEX-279).
+    marks_shown: usize,
     /// Their tints: why, and when the fade started (the first frame that
     /// drew the row; `None`: not drawn yet).
     tints: std::collections::HashMap<PrId, (ngt_core::changes::Change, Cell<Option<i64>>)>,
@@ -341,6 +345,7 @@ impl PrListView {
             viewport: Cell::new(Viewport::default()),
             prefetch_sent: Vec::new(),
             marks: Default::default(),
+            marks_shown: 0,
             tints: Default::default(),
             burst: false,
             hold: None,
@@ -379,6 +384,7 @@ impl PrListView {
         self.left = None;
         self.view = None;
         self.shown.clear();
+        self.marks_shown = 0;
         self.cursor = ListCursor::new(0);
         self.viewport.set(Viewport::default());
         Action::Send(Command::Show(index))
@@ -421,9 +427,22 @@ impl PrListView {
             .collect();
         let prs = self.view.as_ref().map_or(&[][..], |v| v.prs.as_slice());
         ngt_core::sort::sort(&mut self.shown, prs, self.order, now);
+        self.marks_shown = if self.marks.is_empty() {
+            0
+        } else {
+            let marks = &self.marks;
+            self.shown
+                .iter()
+                .filter(|&&i| marks.contains(&prs[i].id))
+                .count()
+        };
         // NEX-255: while marks are pending, rows keep their place; rows
-        // new to the list go first, in the list's order.
-        if let Some(before) = self.hold.take() {
+        // new to the list go first, in the list's order. Only a mark on
+        // a row shown holds them (NEX-279): a hidden row is never seen,
+        // and its mark would hold them for good.
+        if let Some(before) = self.hold.take()
+            && self.marks_shown > 0
+        {
             let place: std::collections::HashMap<&PrId, usize> =
                 before.iter().enumerate().map(|(i, id)| (id, i)).collect();
             self.shown
@@ -648,6 +667,13 @@ impl PrListView {
             self.viewport.set(Viewport::default());
             self.pane.set_hidden(false);
             self.preview.clear();
+            // A PR's ID is the same in each account on one host: a mark
+            // of the old account must not show in the new one (NEX-279).
+            self.marks.clear();
+            self.marks_shown = 0;
+            self.tints.clear();
+            self.burst = false;
+            self.hold = None;
         }
         self.account = Some(label.to_owned());
         if let Some((_, host)) = label.rsplit_once('@') {
@@ -692,7 +718,9 @@ impl PrListView {
         self.tints.retain(|id, _| listed.contains(id));
         // More than a handful at once: no tints, a chip (doc 39 §10).
         let tinted = changed.len() <= TINTS_AT_MOST;
-        self.burst = !tinted || (self.burst && !self.marks.is_empty());
+        // `marks_shown` still counts before this sync: a hidden mark
+        // keeps no burst going (NEX-279).
+        self.burst = !tinted || (self.burst && self.marks_shown > 0);
         for (id, change) in changed {
             if tinted {
                 self.tints.insert(id.clone(), (change, Cell::new(None)));
@@ -757,12 +785,14 @@ impl PrListView {
     }
 
     /// The selected row is seen: its mark goes; its tint fades on
-    /// (NEX-255).
+    /// (NEX-255). The chip ends with the last mark shown (NEX-279).
     fn seen(&mut self) {
-        if let Some(id) = self.selected().map(|p| p.id.clone()) {
-            self.marks.remove(&id);
+        if let Some(id) = self.selected().map(|p| p.id.clone())
+            && self.marks.remove(&id)
+        {
+            self.marks_shown -= 1;
         }
-        if self.marks.is_empty() {
+        if self.marks_shown == 0 {
             self.burst = false;
         }
     }
@@ -810,9 +840,9 @@ impl PrListView {
         let mut filter: Vec<Span<'static>> = self.filter_spans(ctx);
         filter.extend(self.drafts_span(ctx));
         // NEX-255: a sync changed too many rows to tint them.
-        if self.burst && !self.marks.is_empty() {
+        if self.burst && self.marks_shown > 0 {
             filter.push(Span::styled(
-                format!("{} {} updated ", t.icons.mark, self.marks.len()),
+                format!("{} {} updated ", t.icons.mark, self.marks_shown),
                 t.new,
             ));
         }
