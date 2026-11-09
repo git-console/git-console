@@ -40,6 +40,8 @@ pub const UNTRUSTED_LANDED: &[&str] = &[
     "pr_title",
     "pr_author",
     "passed_on_retry",
+    // A tag's name (NEX-313).
+    "unreleased",
 ];
 
 /// Where an agent stopped reading the event store: the cache that gave the
@@ -197,6 +199,7 @@ pub fn row_fields(command: &str) -> &'static [&'static str] {
             "passed_on_retry",
             "ci_took_ms",
             "ci_queued_ms",
+            "released_after_ms",
             "trust",
         ],
     }
@@ -424,6 +427,7 @@ pub fn landed(row: &LandedRow, now_ms: i64, vis: &Visibility) -> Value {
         passed_on_retry: row.passed_on_retry.iter().map(|n| clean(n)).collect(),
         ci_took_ms: row.timing.took_ms,
         ci_queued_ms: row.timing.queued_ms,
+        released_after_ms: row.released_after_ms,
         trust: Trust::host_text(vis.of_name(&row.repo)),
     })))
 }
@@ -441,23 +445,62 @@ fn revert(link: &crate::landed::RevertLink) -> Option<OrUnknown<r::CommitLink>> 
     }
 }
 
-/// "Is main green?": per repo, its newest landed commit and the CI on it.
-/// `rows` are newest first.
-pub fn branches(rows: &[LandedRow], now_ms: i64, vis: &Visibility) -> Vec<Value> {
+/// "Is main green?": per repo, its newest landed commit and the CI on it,
+/// and what waits to ship (NEX-313). `rows` are newest first; a repo in
+/// scope with no row in the window gets its record from its newest
+/// landing in reach, so agents see what the view's summary shows.
+pub fn branches(feed: &Feed, now_ms: i64, vis: &Visibility) -> Vec<Value> {
     let mut seen = std::collections::HashSet::new();
-    rows.iter()
+    let releases = feed.facts.as_ref().map_or(&[][..], |w| &w.releases[..]);
+    let quiet = releases.iter().filter_map(|p| p.tip.as_ref());
+    feed.rows
+        .iter()
+        .chain(quiet)
         .filter(|r| seen.insert(r.repo.clone()))
         .map(|row| {
+            let of = releases.iter().find(|p| p.repo == row.repo);
+            let (unreleased, unknown_reason) = unreleased(of);
             value(LandedRecord::Branch(r::Branch {
                 repo: clean(&row.repo),
                 tip: row.oid.clone(),
                 landed_at_ms: row.landed_at_ms,
                 ci: ci(row.ci_at(now_ms)),
                 failed: row.failed.iter().map(|n| clean(n)).collect(),
+                unreleased,
+                unknown_reason,
                 trust: Trust::host_text(vis.of_name(&row.repo)),
             }))
         })
         .collect()
+}
+
+/// A repo's unreleased commits as a record (NEX-313), and why they are
+/// not known; a repo the facts do not hold is not read.
+fn unreleased(of: Option<&crate::landed::RepoReleases>) -> (r::Unreleased, Option<&'static str>) {
+    use crate::landed::Unreleased as U;
+    match of.map(|p| (&p.unreleased, p.read_failed)) {
+        Some((U::Known(w), read_failed)) => (
+            r::Unreleased::Since(r::UnreleasedSince {
+                since_tag: clean(&w.tag),
+                prerelease: w.prerelease,
+                released_at_ms: w.released_at_ms,
+                commits: w.commits,
+                oldest_landed_ms: w.oldest_landed_ms,
+                read_at_ms: w.read_ms,
+                read_failed,
+            }),
+            None,
+        ),
+        Some((U::NoReleases, _)) => (r::Unreleased::Word(r::UnreleasedWord::NoReleases), None),
+        Some((U::Unknown(why), _)) => (
+            r::Unreleased::Word(r::UnreleasedWord::Unknown),
+            Some(why.as_str()),
+        ),
+        None => (
+            r::Unreleased::Word(r::UnreleasedWord::Unknown),
+            Some(crate::landed::NotKnown::NotRead.as_str()),
+        ),
+    }
 }
 
 /// The `end` record of `landed`: a snapshot has no cursor.
@@ -1295,6 +1338,9 @@ mod tests {
     fn a_landed_row_has_every_field() {
         use crate::landed::Change;
         let row = LandedRow {
+            seq: None,
+            released_after_ms: Some(7_380_000),
+            fetched_at_ms: 0,
             repo: "org/app".into(),
             oid: "c".repeat(40),
             headline: "Fix\u{202e} it".into(),
@@ -1369,6 +1415,7 @@ mod tests {
                 "size": { "additions": 10, "deletions": 2, "changed_files": 3 },
                 "no_pr": false, "passed_on_retry": ["Tests"],
                 "ci_took_ms": 600_000, "ci_queued_ms": 5_000,
+                "released_after_ms": 7_380_000,
                 "trust": { "integrity": "untrusted", "confidentiality": "private" },
             })
         );
@@ -1396,11 +1443,92 @@ mod tests {
         // history: unknown.
         let later = 5 + 90 * crate::ci::DAY_MS;
         assert_eq!(landed(&direct, later, &vis)["ci"], json!("unknown"));
+        // NEX-313: what waits to ship, from the window's facts; a repo
+        // they do not hold is not known.
+        let mut feed = crate::landed::Feed {
+            rows: vec![row.clone(), direct],
+            ..Default::default()
+        };
+        assert_eq!(branches(&feed, 5, &vis)[0]["unreleased"], json!("unknown"));
         assert_eq!(
-            branches(&[row.clone(), direct], 5, &vis)[0],
+            branches(&feed, 5, &vis)[0]["unknown_reason"],
+            json!("not_read")
+        );
+        feed.facts = Some(crate::landed::WindowFacts {
+            releases: vec![crate::landed::RepoReleases {
+                repo: "org/app".into(),
+                source: Some(crate::landed::TagSource::Releases),
+                placed: Vec::new(),
+                unreleased: crate::landed::Unreleased::Known(crate::landed::Waiting {
+                    tag: "v2.62.0\u{1b}[2J".into(),
+                    prerelease: false,
+                    released_at_ms: Some(2),
+                    commits: 14,
+                    oldest_landed_ms: Some(3),
+                    read_ms: 4,
+                }),
+                read_failed: true,
+                tip: None,
+            }],
+            ..Default::default()
+        });
+        assert_eq!(
+            branches(&feed, 5, &vis)[0],
             json!({ "type": "branch", "repo": "org/app", "tip": "c".repeat(40),
                     "landed_at_ms": 5, "ci": "fail", "failed": ["Lint"],
+                    "unreleased": { "since_tag": "v2.62.0 [2J", "prerelease": false,
+                                    "released_at_ms": 2, "commits": 14,
+                                    "oldest_landed_ms": 3, "read_at_ms": 4,
+                                    "read_failed": true },
+                    "unknown_reason": null,
                     "trust": { "integrity": "untrusted", "confidentiality": "private" } })
+        );
+        if let Some(w) = feed.facts.as_mut() {
+            w.releases[0].unreleased = crate::landed::Unreleased::NoReleases;
+        }
+        assert_eq!(
+            branches(&feed, 5, &vis)[0]["unreleased"],
+            json!("no_releases")
+        );
+        // Review of #472: a repo in scope with no row in the window gets
+        // its record from its newest landing in reach, with the reason a
+        // count is not known.
+        let mut quiet = row.clone();
+        quiet.repo = "org/web".into();
+        quiet.oid = "d".repeat(40);
+        if let Some(w) = feed.facts.as_mut() {
+            w.releases.push(crate::landed::RepoReleases {
+                repo: "org/web".into(),
+                unreleased: crate::landed::Unreleased::Unknown(crate::landed::NotKnown::Cut),
+                tip: Some(quiet),
+                ..w.releases[0].clone()
+            });
+        }
+        // A repo where nothing landed in 30 days has no tip to name: no
+        // record, so `quiet` never reaches an agent.
+        if let Some(w) = feed.facts.as_mut() {
+            w.releases.push(crate::landed::RepoReleases {
+                repo: "org/quiet".into(),
+                unreleased: crate::landed::Unreleased::Unknown(crate::landed::NotKnown::Quiet),
+                tip: None,
+                ..w.releases[0].clone()
+            });
+        }
+        let records = branches(&feed, 5, &vis);
+        assert_eq!(records.len(), 2);
+        assert_eq!(
+            (
+                &records[1]["repo"],
+                &records[1]["tip"],
+                &records[1]["unreleased"],
+                &records[1]["unknown_reason"]
+            ),
+            (
+                &json!("org/web"),
+                &json!("d".repeat(40)),
+                &json!("unknown"),
+                &json!("cut")
+            )
         );
     }
 }
@@ -3456,6 +3584,9 @@ mod golden {
 
     fn landed_row(pr: PrLink, release: Release, reverts: crate::landed::RevertLink) -> LandedRow {
         LandedRow {
+            seq: None,
+            released_after_ms: None,
+            fetched_at_ms: 0,
             repo: "o/r".into(),
             oid: "c".repeat(40),
             headline: "Land it".into(),
@@ -3544,6 +3675,55 @@ mod golden {
             (PrLink::Unknown, Release::NoReleases, RevertLink::Unknown),
         ] {
             out.push(landed(&landed_row(pr, release, reverts), 5, &vis));
+        }
+        // NEX-313: a branch's unreleased commits, in each form; a row's
+        // time to release.
+        let mut released = landed_row(
+            PrLink::Pr(7),
+            Release::Tag {
+                name: "v2.62.0".into(),
+                prerelease: false,
+            },
+            RevertLink::None,
+        );
+        released.released_after_ms = Some(183_600_000);
+        out.push(landed(&released, 5, &vis));
+        for (repo, unreleased) in [
+            (
+                "o/r",
+                crate::landed::Unreleased::Known(crate::landed::Waiting {
+                    tag: "v2.62.0".into(),
+                    prerelease: false,
+                    released_at_ms: Some(3),
+                    commits: 14,
+                    oldest_landed_ms: Some(4),
+                    read_ms: 9,
+                }),
+            ),
+            (
+                "o/s",
+                crate::landed::Unreleased::Unknown(crate::landed::NotKnown::Cut),
+            ),
+            ("o/t", crate::landed::Unreleased::NoReleases),
+        ] {
+            let mut row = landed_row(PrLink::None, Release::NotYet, RevertLink::None);
+            row.repo = repo.into();
+            let feed = Feed {
+                rows: vec![row],
+                facts: Some(crate::landed::WindowFacts {
+                    releases: vec![crate::landed::RepoReleases {
+                        repo: repo.into(),
+                        source: Some(crate::landed::TagSource::Releases),
+                        placed: Vec::new(),
+                        unreleased,
+                        read_failed: false,
+                        tip: None,
+                    }],
+                    ..Default::default()
+                }),
+                ..Feed::default()
+            };
+            out.extend(branches(&feed, 5, &vis));
         }
 
         let commit = CommitHit {

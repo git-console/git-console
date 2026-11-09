@@ -520,6 +520,9 @@ mod board_tests {
 
     fn landed(repo: &str, oid: char, at: i64, ci: Ci) -> LandedRow {
         LandedRow {
+            seq: None,
+            released_after_ms: None,
+            fetched_at_ms: 0,
             repo: repo.into(),
             oid: oid.to_string().repeat(40),
             headline: "h".into(),

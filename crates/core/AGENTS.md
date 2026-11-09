@@ -524,3 +524,19 @@ actionable.
   `updatedAt`, and test PRs share one: an open `pr(1)` from
   `open_session` turned a merged PR open between a detail write and its
   read-back, in 7 of 10 runs at the 15 s cadence (NEX-241).
+
+- Unreleased commits (NEX-313, live on cli/cli 2026-11-08): count them
+  on `main_chain`, never from landed rows. GitHub's activity listed no
+  event for the merge of #14837 (5687d4f), so the chain held 18 commits
+  above v2.103.3 and the rows 17. GitHub's compare `ahead_by` (71)
+  counts the commits inside each merged PR too: compare first parents.
+  The chain moves with a good read of releases, and also without one: a
+  walk from the tip that left landings behind (NEX-175, `cut_chain`)
+  extends it when the read failed or was not due. So the count needs the
+  newest landing in reach on the chain and its event fetched at or
+  before the last good read (`NotKnown::Behind`; `events.fetched_at_ms`
+  against `tags_success_ms`, one clock, as for a row's release); a walk
+  whose own landings were cut can still move the top up to `TAGS_EVERY`
+  (15 min) before the next read. Bound every "newest landing" by
+  `REACH`: events stay 90 days, and after 30 quiet days `sync_repo`
+  stops reading releases (review of #472).

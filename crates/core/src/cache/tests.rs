@@ -9881,6 +9881,252 @@ mod flow_rows {
         );
     }
 
+    /// Review of #472: this machine's clock runs 2 minutes behind
+    /// GitHub's. The newest push is dated after the read of releases by
+    /// GitHub, but ngt fetched it before that read: the count and the
+    /// row's release stand. Both sides are ngt's clock (`fetched_at_ms`
+    /// and `tags_success_ms`), never GitHub's against ngt's.
+    #[tokio::test]
+    async fn a_clock_behind_githubs_keeps_the_count() {
+        use crate::landed::{
+            ChainUpdate, Filter, Release, ReleasesRead, StoredTag, Tag, TagSource, Unreleased,
+        };
+        let main = "refs/heads/main";
+        let mut new = ev(1, "push", main, 'b');
+        new.occurred_at_ms = T + 2 * 60_000;
+        let (_dir, cache) = setup(
+            "landed-unreleased-clock",
+            vec![new, ev(2, "push", main, 'a')],
+        )
+        .await;
+        let mut first = landed(
+            vec![
+                commit(1, 'b', 0, PrLink::None, None),
+                commit(2, 'a', 0, PrLink::None, None),
+            ],
+            &[1, 2],
+            vec![],
+        );
+        first.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('b'), 2), (oid('a'), 1)],
+        });
+        first.releases = Some(ReleasesRead::Read {
+            source: TagSource::Releases,
+            tags: vec![StoredTag {
+                tag: Tag {
+                    name: "v1.0.0".into(),
+                    commit_oid: oid('a'),
+                    at_ms: T - 60_000,
+                    prerelease: false,
+                },
+                moving: false,
+                base_seq: Some(1),
+            }],
+            complete_from_ms: 0,
+        });
+        // The events were fetched at T (`setup`), releases read at T.
+        cache.record_landed(first, T, T).await.unwrap();
+        let feed = cache
+            .landed_feed(Filter::default(), T - 86_400_000, T, vec![1], true)
+            .await
+            .unwrap();
+        let r = &feed.facts.as_ref().unwrap().releases[0];
+        assert!(
+            matches!(&r.unreleased, Unreleased::Known(w) if w.commits == 1),
+            "{:?}",
+            r.unreleased
+        );
+        assert_eq!(feed.rows[0].release, Release::NotYet);
+    }
+
+    /// Review of #472: nothing landed in 30 days, so ngt reads the repo's
+    /// releases no more (`sync_repo` returns early). Events stay 90 days:
+    /// a landing 31 days old must not keep the old count alive.
+    #[tokio::test]
+    async fn a_quiet_branch_has_no_count() {
+        use crate::landed::{
+            ChainUpdate, Filter, NotKnown, ReleasesRead, StoredTag, Tag, TagSource, Unreleased,
+        };
+        const DAY: i64 = 86_400_000;
+        let mut old = ev(1, "push", "refs/heads/main", 'b');
+        old.occurred_at_ms = T - 31 * DAY;
+        let mut older = ev(2, "push", "refs/heads/main", 'a');
+        older.occurred_at_ms = T - 32 * DAY;
+        let (_dir, cache) = setup("landed-unreleased-quiet", vec![old, older]).await;
+        let mut first = landed(
+            vec![
+                commit(1, 'b', 0, PrLink::None, None),
+                commit(2, 'a', 0, PrLink::None, None),
+            ],
+            &[1, 2],
+            vec![],
+        );
+        first.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('b'), 2), (oid('a'), 1)],
+        });
+        first.releases = Some(ReleasesRead::Read {
+            source: TagSource::Releases,
+            tags: vec![StoredTag {
+                tag: Tag {
+                    name: "v1.0.0".into(),
+                    commit_oid: oid('a'),
+                    at_ms: T - 32 * DAY + 60_000,
+                    prerelease: false,
+                },
+                moving: false,
+                base_seq: Some(1),
+            }],
+            complete_from_ms: 0,
+        });
+        // The last read of releases, when `b` had just landed.
+        cache
+            .record_landed(first, T - 31 * DAY + 60_000, T - 31 * DAY + 60_000)
+            .await
+            .unwrap();
+        let feed = cache
+            .landed_feed(Filter::default(), T - DAY, T, vec![1], true)
+            .await
+            .unwrap();
+        let r = &feed.facts.as_ref().unwrap().releases[0];
+        assert_eq!(r.unreleased, Unreleased::Unknown(NotKnown::Quiet));
+        assert_eq!(r.tip, None);
+    }
+
+    /// NEX-313: what waits to ship comes from the stored chain and list:
+    /// the commits above the newest release, when the oldest of them
+    /// landed, and how long after its landing each row's release came.
+    /// A read of releases that fails after a new landing leaves the chain
+    /// below the tip: the count is then not known, never the old one.
+    #[tokio::test]
+    async fn unreleased_counts_the_chain_above_the_newest_release() {
+        use crate::landed::{
+            ChainUpdate, Filter, NotKnown, Release, ReleasesRead, StoredTag, Tag, TagSource,
+            Unreleased,
+        };
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup(
+            "landed-unreleased",
+            vec![
+                ev(10, "push", main, 'a'),
+                ev(9, "push", main, 'b'),
+                ev(8, "push", main, 'c'),
+                ev(7, "push", main, 'd'),
+            ],
+        )
+        .await;
+        let min = 60_000;
+        let release = |name: &str, at: char, ms: i64, base: Option<i64>| StoredTag {
+            tag: Tag {
+                name: name.into(),
+                commit_oid: oid(at),
+                at_ms: ms,
+                prerelease: false,
+            },
+            moving: base.is_none(),
+            base_seq: base,
+        };
+        let mut first = landed(
+            vec![
+                commit(10, 'a', 0, PrLink::None, None),
+                commit(9, 'b', 0, PrLink::None, None),
+                commit(8, 'c', 0, PrLink::None, None),
+            ],
+            &[10, 9, 8],
+            vec![],
+        );
+        first.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('c'), 3), (oid('b'), 2), (oid('a'), 1)],
+        });
+        first.releases = Some(ReleasesRead::Read {
+            source: TagSource::Releases,
+            tags: vec![
+                // Published 30 s after `a` landed; `latest` moves.
+                release("v1.0.0", 'a', T - 10 * min + 30_000, Some(1)),
+                release("latest", 'c', T - min, None),
+            ],
+            complete_from_ms: 0,
+        });
+        cache.record_landed(first, T, T).await.unwrap();
+        let read = || async {
+            cache
+                .landed_feed(Filter::default(), T - 86_400_000, T, vec![1], true)
+                .await
+                .unwrap()
+        };
+        let feed = read().await;
+        let facts = feed.facts.as_ref().unwrap();
+        assert_eq!(facts.releases.len(), 1);
+        let r = &facts.releases[0];
+        assert_eq!(
+            (r.repo.as_str(), r.source, r.read_failed),
+            ("org/repo1", Some(TagSource::Releases), false)
+        );
+        assert_eq!(
+            r.placed
+                .iter()
+                .map(|t| t.tag.name.as_str())
+                .collect::<Vec<_>>(),
+            ["v1.0.0"]
+        );
+        let Unreleased::Known(w) = &r.unreleased else {
+            panic!("{:?}", r.unreleased);
+        };
+        assert_eq!(
+            (
+                w.tag.as_str(),
+                w.commits,
+                w.oldest_landed_ms,
+                w.released_at_ms,
+                w.read_ms
+            ),
+            (
+                "v1.0.0",
+                2,
+                Some(T - 9 * min),
+                Some(T - 10 * min + 30_000),
+                T
+            )
+        );
+        let rows: Vec<(String, Option<i64>, Release, Option<i64>)> = feed
+            .rows
+            .iter()
+            .map(|r| (r.oid.clone(), r.seq, r.release.clone(), r.released_after_ms))
+            .collect();
+        let v1 = Release::Tag {
+            name: "v1.0.0".into(),
+            prerelease: false,
+        };
+        assert_eq!(
+            rows,
+            [
+                (oid('c'), Some(3), Release::NotYet, None),
+                (oid('b'), Some(2), Release::NotYet, None),
+                (oid('a'), Some(1), v1, Some(30_000)),
+            ]
+        );
+
+        // `d` lands, and the read of releases fails: the chain stays
+        // below it. The stored list stays, the count goes.
+        let mut second = landed(vec![commit(7, 'd', 0, PrLink::None, None)], &[7], vec![]);
+        second.releases = Some(ReleasesRead::Failed("boom".into()));
+        cache.record_landed(second, T + 1, T + 1).await.unwrap();
+        let feed = read().await;
+        let r = &feed.facts.as_ref().unwrap().releases[0];
+        assert!(r.read_failed);
+        assert_eq!(r.unreleased, Unreleased::Unknown(NotKnown::Behind));
+        assert_eq!(r.placed.len(), 1, "the stored list stays");
+        assert_eq!(
+            (feed.rows[0].seq, &feed.rows[0].release),
+            (None, &Release::Unknown)
+        );
+    }
+
     /// NEX-262: the window by hour. Commits count in the hour they
     /// landed; an hour with a failed one is red; an hour with a landing
     /// not mapped yet is not read and has no count, never 0; an hour

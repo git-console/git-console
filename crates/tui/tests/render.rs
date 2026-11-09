@@ -1229,6 +1229,9 @@ mod merged_pr {
 
     fn landed(oid: char, ci: Ci, release: Release) -> LandedRow {
         LandedRow {
+            seq: None,
+            released_after_ms: None,
+            fetched_at_ms: 0,
             repo: "cli/cli".into(),
             oid: oid.to_string().repeat(40),
             headline: "Fix the lock in refresh".into(),
@@ -10823,6 +10826,9 @@ mod landed_view {
         ago: i64,
     ) -> LandedRow {
         LandedRow {
+            seq: None,
+            released_after_ms: None,
+            fetched_at_ms: 0,
             repo: repo.into(),
             oid: oid.to_string().repeat(40),
             headline: headline.into(),
@@ -12209,7 +12215,7 @@ mod landed_view {
     fn the_large_header_shows_landeds_own_keys() {
         let screen = opened(IconSet::Unicode).screen(120, 35);
         let grid: String = screen.lines().take(8).collect();
-        for key in ["n/N", "tab/1-5", "/ filter", "? all keys"] {
+        for key in ["n/N", "tab/1-6", "/ filter", "? all keys"] {
             assert!(grid.contains(key), "{key}:\n{screen}");
         }
     }
@@ -12289,6 +12295,406 @@ mod landed_view {
         let screen = h.screen(200, 14);
         assert!(screen.contains("Bump the TLS crate"), "{screen}");
         assert!(screen.contains("Lint first failed here"), "{screen}");
+    }
+
+    /// NEX-313: one repo, cli/cli, with its releases. Seven landings on
+    /// chain numbers 30 down to 24; v2.103.3 holds 26 and below, and was
+    /// published 4 hours after 26 landed; v2.103.2 holds 25 and below; a
+    /// moving `nightly` is never placed. Four commits wait, the oldest
+    /// since 27 landed.
+    pub(super) fn released() -> Feed {
+        use ngt_core::landed::{
+            RepoReleases, StoredTag, Tag, TagSource, Unreleased, Waiting, WindowFacts,
+        };
+        let ago = [
+            20 * MIN,
+            2 * HOUR,
+            5 * HOUR,
+            26 * HOUR,
+            29 * HOUR,
+            2 * DAY,
+            51 * HOUR,
+        ];
+        let titles = [
+            "Fix the lock in refresh",
+            "Add gh run cancel --force",
+            "Bump the TLS crate",
+            "Make search pages faster",
+            "Fix the status for a draft",
+            "Prepare v2.103.2",
+            "Keep the token out of logs",
+        ];
+        let v3_at = NOW - 25 * HOUR;
+        let rows: Vec<LandedRow> = ago
+            .iter()
+            .zip(titles)
+            .enumerate()
+            .map(|(i, (ago, title))| {
+                let seq = 30 - i as i64;
+                let release = match seq {
+                    27.. => Release::NotYet,
+                    26 => tag("v2.103.3", false),
+                    _ => tag("v2.103.2", false),
+                };
+                let oid = char::from(b'a' + i as u8);
+                let mut r = row(
+                    "cli/cli",
+                    oid,
+                    title,
+                    "pr_merge",
+                    0,
+                    PrLink::Pr(14_440 - i as u64),
+                    Ci::Pass,
+                    release,
+                    *ago,
+                );
+                r.seq = Some(seq);
+                if seq == 26 {
+                    r.released_after_ms = Some(v3_at - r.landed_at_ms);
+                }
+                r
+            })
+            .collect();
+        let stored = |name: &str, at_ms: i64, base: i64| StoredTag {
+            tag: Tag {
+                name: name.into(),
+                commit_oid: "9".repeat(40),
+                at_ms,
+                prerelease: false,
+            },
+            moving: false,
+            base_seq: Some(base),
+        };
+        let facts = WindowFacts {
+            took: ngt_core::landed::Took::of((1..=12).map(|m| m * MIN).collect()),
+            hours: hours(),
+            releases: vec![RepoReleases {
+                repo: "cli/cli".into(),
+                source: Some(TagSource::Releases),
+                placed: vec![
+                    stored("v2.103.2", NOW - 2 * DAY + HOUR, 25),
+                    stored("v2.103.3", v3_at, 26),
+                ],
+                unreleased: Unreleased::Known(Waiting {
+                    tag: "v2.103.3".into(),
+                    prerelease: false,
+                    released_at_ms: Some(v3_at),
+                    commits: 4,
+                    oldest_landed_ms: Some(NOW - 26 * HOUR),
+                    read_ms: NOW - 2 * MIN,
+                }),
+                read_failed: false,
+                tip: None,
+            }],
+            main: ngt_core::landed::MainState {
+                repos: 1,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        Feed {
+            filter: Filter {
+                repo: Some("cli/cli".into()),
+                since: std::time::Duration::from_secs(3 * 86_400),
+                ..Filter::default()
+            },
+            total: rows.len() as u64,
+            rows,
+            facts: Some(facts),
+            since_ms: NOW - 3 * DAY,
+            repos: 1,
+            synced_at_ms: Some(NOW - 2 * MIN),
+            complete_since_ms: Some(NOW - 90 * DAY),
+            ..Default::default()
+        }
+    }
+
+    /// `:landed --repo cli/cli --since 3d` with `released()`; UTC+2.
+    pub(super) fn releases_opened(icons: IconSet) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        h.app
+            .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
+        let filter = released().filter;
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "landed --repo cli/cli --since 3d");
+        h.press(KeyCode::Enter);
+        let asked = commands_of(&mut h);
+        assert!(
+            asked.contains(&Command::Landed(filter.clone())),
+            "{asked:?}"
+        );
+        h.app.update(&Update::Landed(Box::new(released())));
+        h
+    }
+
+    #[test]
+    fn landed_releases_80x24() {
+        insta::assert_snapshot!(releases_opened(IconSet::Unicode).screen(80, 24));
+    }
+
+    /// The preview on the release's first landing: how long it waited.
+    #[test]
+    fn landed_releases_200x50() {
+        let mut h = releases_opened(IconSet::Unicode);
+        for _ in 0..4 {
+            h.press(KeyCode::Char('j'));
+        }
+        insta::assert_snapshot!(h.screen(200, 50));
+    }
+
+    #[test]
+    fn landed_releases_ascii_80x24() {
+        insta::assert_snapshot!(releases_opened(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-313: the summary counts the chain above the newest release,
+    /// not only the rows; heads sit where each release falls among the
+    /// rows shown; the preview and the detail say how long a change
+    /// waited for its release.
+    #[test]
+    fn releases_show_what_waits_and_where_each_was_cut() {
+        let mut h = releases_opened(IconSet::Unicode).no_preview();
+        let screen = h.screen(200, 34);
+        assert!(
+            screen.contains("Unreleased 4 commits since v2.103.3 (1d ago) · oldest 1d"),
+            "{screen}"
+        );
+        let lines: Vec<&str> = screen.lines().collect();
+        let at = |text: &str| {
+            lines
+                .iter()
+                .position(|l| l.contains(text))
+                .unwrap_or_else(|| panic!("no {text} in\n{screen}"))
+        };
+        let v3 = at("── v2.103.3 · released Yesterday 11:11 ──");
+        let v2 = at("── v2.103.2 · released");
+        assert!(at("Make search pages faster") < v3, "{screen}");
+        assert!(v3 < at("Fix the status for a draft"), "{screen}");
+        assert!(at("Fix the status for a draft") < v2, "{screen}");
+        assert!(v2 < at("Prepare v2.103.2"), "{screen}");
+        // A filter that hides 26 keeps v2.103.3 where it falls: above 25.
+        for c in "/-#14436".chars() {
+            h.press(KeyCode::Char(c));
+        }
+        h.press(KeyCode::Enter);
+        let screen = h.screen(200, 34);
+        assert!(!screen.contains("Fix the status for a draft"), "{screen}");
+        let lines: Vec<&str> = screen.lines().collect();
+        let v3 = lines
+            .iter()
+            .position(|l| l.contains("── v2.103.3"))
+            .unwrap();
+        let v2 = lines
+            .iter()
+            .position(|l| l.contains("── v2.103.2"))
+            .unwrap();
+        assert_eq!(v2, v3 + 1, "{screen}");
+        assert!(lines[v2 + 1].contains("Prepare v2.103.2"), "{screen}");
+        h.press(KeyCode::Esc);
+        // The detail of 26: 4 hours to its release.
+        for _ in 0..4 {
+            h.press(KeyCode::Char('j'));
+        }
+        let screen = h.screen(200, 34);
+        assert!(screen.contains("v2.103.3 4h 0m after landing"), "{screen}");
+        // The Unreleased tab, last: the rows in no release yet; no head.
+        h.press(KeyCode::Char('6'));
+        let screen = h.screen(200, 34);
+        assert!(screen.contains("[6 Unreleased 4]"), "{screen}");
+        assert!(!screen.contains("── v2.103"), "{screen}");
+        assert!(!screen.contains("Fix the status for a draft"), "{screen}");
+        assert!(screen.contains("Make search pages faster"), "{screen}");
+    }
+
+    /// NEX-313: the preview gives a GitHub Release's wait; a repo with
+    /// tags only has no release time, so its head and preview give the
+    /// name only. A pre-release says so.
+    #[test]
+    fn a_tag_has_no_release_time() {
+        let mut h = releases_opened(IconSet::Unicode);
+        for _ in 0..4 {
+            h.press(KeyCode::Char('j'));
+        }
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("Release v2.103.3 · 4h 0m after landing"),
+            "{screen}"
+        );
+        let mut f = released();
+        let w = f.facts.as_mut().unwrap();
+        w.releases[0].source = Some(ngt_core::landed::TagSource::Tags);
+        w.releases[0].placed[1].tag.prerelease = true;
+        if let ngt_core::landed::Unreleased::Known(k) = &mut w.releases[0].unreleased {
+            k.released_at_ms = None;
+            k.prerelease = true;
+        }
+        for r in &mut f.rows {
+            r.released_after_ms = None;
+        }
+        h.app.update(&Update::Landed(Box::new(f)));
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("Unreleased 4 commits since v2.103.3 (pre) · oldest 1d"),
+            "{screen}"
+        );
+        assert!(screen.contains("── v2.103.3 (pre) ──"), "{screen}");
+        assert!(!screen.contains("after landing"), "{screen}");
+        assert!(!screen.contains("released Yesterday"), "{screen}");
+    }
+
+    /// Review of #472: the count reaches past the rows (the window, a
+    /// landing GitHub's activity never listed): the line names both, so
+    /// it never reads as the tab's count. In a world of three repos where
+    /// one synced, the line names the repo.
+    #[test]
+    fn the_count_and_the_rows_listed_are_named_apart() {
+        let mut h = releases_opened(IconSet::Unicode).no_preview();
+        let mut f = released();
+        if let ngt_core::landed::Unreleased::Known(k) =
+            &mut f.facts.as_mut().unwrap().releases[0].unreleased
+        {
+            k.commits = 5;
+        }
+        h.app.update(&Update::Landed(Box::new(f)));
+        let screen = h.screen(200, 34);
+        assert!(
+            screen.contains(
+                "Unreleased 5 commits since v2.103.3 (1d ago) · 4 in this window · oldest 1d"
+            ),
+            "{screen}"
+        );
+        assert!(screen.contains("6 Unreleased 4"), "{screen}");
+
+        let mut f = released();
+        f.filter = Filter::default();
+        f.repos = 1;
+        f.unsynced = 2;
+        h.press(KeyCode::Char('L'));
+        h.app.update(&Update::Landed(Box::new(f)));
+        let screen = h.screen(200, 34);
+        assert!(
+            screen.contains("Unreleased cli/cli 4 commits since v2.103.3 (1d ago), oldest 1d"),
+            "{screen}"
+        );
+    }
+
+    /// Review of #472: a read cut at its limit leaves older rows out, so
+    /// the rows read that wait are a floor, never the window's count.
+    #[test]
+    fn a_cut_read_gives_a_floor_for_the_window() {
+        let mut h = releases_opened(IconSet::Unicode).no_preview();
+        let mut f = released();
+        f.total = f.rows.len() as u64 + 200;
+        if let ngt_core::landed::Unreleased::Known(k) =
+            &mut f.facts.as_mut().unwrap().releases[0].unreleased
+        {
+            k.commits = 9;
+        }
+        h.app.update(&Update::Landed(Box::new(f.clone())));
+        let screen = h.screen(200, 34);
+        assert!(
+            screen.contains(
+                "Unreleased 9 commits since v2.103.3 (1d ago) · at least 4 in this window · \
+                 oldest 1d"
+            ),
+            "{screen}"
+        );
+        // No row read waits: a floor of 0 says nothing.
+        for r in &mut f.rows {
+            r.release = tag("v2.103.3", false);
+        }
+        h.app.update(&Update::Landed(Box::new(f)));
+        let screen = h.screen(200, 34);
+        assert!(
+            screen.contains("Unreleased 9 commits since v2.103.3 (1d ago) · oldest 1d"),
+            "{screen}"
+        );
+    }
+
+    /// NEX-313: each case that could give a false count says why there is
+    /// none; a repo with no releases, or where nothing landed in reach,
+    /// says nothing. With more repos, the oldest wait comes first.
+    #[test]
+    fn the_unreleased_line_says_why_it_is_not_known() {
+        use ngt_core::landed::{NotKnown, RepoReleases, Unreleased};
+        let mut h = releases_opened(IconSet::Unicode).no_preview();
+        let line = |h: &Harness| {
+            h.screen(200, 34)
+                .lines()
+                .find(|l| l.contains("Unreleased ") && !l.contains("[1 All"))
+                .map(|l| l.trim_matches('"').trim().to_owned())
+        };
+        let with = |h: &mut Harness, u: Unreleased| {
+            let mut f = released();
+            f.facts.as_mut().unwrap().releases[0].unreleased = u;
+            h.app.update(&Update::Landed(Box::new(f)));
+        };
+        for (why, words) in [
+            (NotKnown::NotRead, "releases not read yet"),
+            (NotKnown::Behind, "releases not read since the last landing"),
+            (
+                NotKnown::Unplaced("v2.104.0".into()),
+                "v2.104.0 not placed on main yet",
+            ),
+            (NotKnown::Cut, "the list of releases may miss an older one"),
+            (
+                NotKnown::NoneInReach,
+                "no release in 30 days holds a commit of main",
+            ),
+        ] {
+            with(&mut h, Unreleased::Unknown(why));
+            assert_eq!(
+                line(&h).as_deref(),
+                Some(format!("Unreleased ? not known · {words}").as_str())
+            );
+        }
+        with(&mut h, Unreleased::NoReleases);
+        assert_eq!(line(&h), None);
+        with(&mut h, Unreleased::Unknown(NotKnown::Quiet));
+        assert_eq!(line(&h), None);
+
+        // A failed read of releases: the count is as of the last good one.
+        let mut f = released();
+        f.facts.as_mut().unwrap().releases[0].read_failed = true;
+        h.app.update(&Update::Landed(Box::new(f)));
+        assert!(
+            line(&h)
+                .unwrap()
+                .ends_with("· oldest 1d · releases read 2m ago"),
+            "{:?}",
+            line(&h)
+        );
+
+        // Three repos: the oldest wait first, then how many are not known.
+        let mut f = released();
+        let w = f.facts.as_mut().unwrap();
+        let mut newer = w.releases[0].clone();
+        newer.repo = "org/api".into();
+        if let Unreleased::Known(k) = &mut newer.unreleased {
+            k.tag = "v1.4.0".into();
+            k.commits = 2;
+            k.released_at_ms = None;
+            k.oldest_landed_ms = Some(NOW - 3 * HOUR);
+        }
+        let unknown = RepoReleases {
+            repo: "org/web".into(),
+            unreleased: Unreleased::Unknown(NotKnown::Cut),
+            ..w.releases[0].clone()
+        };
+        w.releases.insert(0, newer);
+        w.releases.push(unknown);
+        f.repos = 3;
+        f.filter = Filter::default();
+        h.press(KeyCode::Char('L'));
+        h.app.update(&Update::Landed(Box::new(f)));
+        assert_eq!(
+            line(&h).as_deref(),
+            Some(
+                "Unreleased cli/cli 4 commits since v2.103.3 (1d ago), oldest 1d · org/api 2 \
+                 commits since v1.4.0, 0 in this window, oldest 3h · ? not known in 1 repo"
+            )
+        );
     }
 }
 
@@ -14097,6 +14503,9 @@ mod ci_board {
 
     fn tip(repo: &str, oid: char, title: &str, ci: Ci, ago: i64) -> LandedRow {
         LandedRow {
+            seq: None,
+            released_after_ms: None,
+            fetched_at_ms: 0,
             repo: repo.into(),
             oid: oid.to_string().repeat(40),
             headline: format!("Merge pull request from {oid}"),
@@ -15253,6 +15662,9 @@ mod search_view {
             "3 days and an hour back: 4 whole days, and 1"
         );
         let row = |oid: &str, pr: PrLink, ago: i64| LandedRow {
+            seq: None,
+            released_after_ms: None,
+            fetched_at_ms: 0,
             repo: "org/api-gateway".into(),
             oid: oid.into(),
             headline: "h".into(),
@@ -23609,6 +24021,9 @@ mod xray_path_view {
 
     fn landed(oid: String, ci: Ci, release: Release, reverted: bool) -> LandedRow {
         LandedRow {
+            seq: None,
+            released_after_ms: None,
+            fetched_at_ms: 0,
             repo: "org/api-gateway".into(),
             oid,
             headline: "x".into(),
@@ -25413,6 +25828,10 @@ mod shots {
                 h.app
                     .update(&Update::Landed(Box::new(landed_view::quiet())));
                 h
+            }),
+            // NEX-313: what waits to ship, and release heads.
+            view("landed releases", &|| {
+                landed_view::releases_opened(IconSet::Unicode)
             }),
             view(":next loading", &|| next_view::opened(IconSet::Unicode)),
             view(":next empty", &|| {

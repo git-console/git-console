@@ -444,6 +444,17 @@ pub struct LandedRow {
     pub failed: Vec<String>,
     /// The first release that holds it (NEX-65).
     pub release: Release,
+    /// Its number on the stored first-parent chain (NEX-65); `None`: not
+    /// on it. Release heads go between rows by it (NEX-313).
+    pub seq: Option<i64>,
+    /// How long after it landed its first release was published: only a
+    /// GitHub Release has a publish time (NEX-313). `None` for a tag, an
+    /// unreleased or unknown commit, and a release published before it
+    /// landed (cut on another line).
+    pub released_after_ms: Option<i64>,
+    /// When ngt fetched its landing's event, on ngt's clock: the tip's is
+    /// compared with the last good read of releases (NEX-313).
+    pub fetched_at_ms: i64,
     /// Its red workflows and what changed since each was green (NEX-68).
     pub red: Vec<RedWorkflow>,
     /// The landed commit it reverts, and the one that reverts it (NEX-69).
@@ -738,6 +749,8 @@ pub struct WindowFacts {
     pub main: MainState,
     /// Landed commits per hour of the window (NEX-262).
     pub hours: Hours,
+    /// Each repo in scope with releases read, by name (NEX-313).
+    pub releases: Vec<RepoReleases>,
 }
 
 /// One hour of the window: its landed commits, whether one of them
@@ -1148,10 +1161,13 @@ pub struct TagState {
 }
 
 /// The first release that holds a commit with chain number `seq`, landed
-/// at `landed_ms`. `tags` are the repo's tags, earliest first.
+/// at `landed_ms` (GitHub's clock) and whose event ngt fetched at
+/// `fetched_ms` (ngt's clock, as `TagState::synced_ms`). `tags` are the
+/// repo's tags, earliest first.
 pub fn first_release(
     seq: Option<i64>,
     landed_ms: i64,
+    fetched_ms: i64,
     tags: &[StoredTag],
     state: &TagState,
 ) -> Release {
@@ -1183,12 +1199,202 @@ pub fn first_release(
             None => return Release::Unknown,
         }
     }
-    // A release published after the last read may hold it.
-    if landed_ms > synced {
+    // A release published after the last read may hold it. Both times
+    // are ngt's: GitHub's clock can run ahead of this one (review of #472).
+    if fetched_ms > synced {
         Release::Unknown
     } else {
         Release::NotYet
     }
+}
+
+/// The time from which a read of releases at `now_ms` lists every
+/// release: older ones cannot hold a commit that landed in reach.
+pub fn tags_from(now_ms: i64) -> i64 {
+    now_ms - REACH.as_millis() as i64 - 86_400_000
+}
+
+/// What waits to ship on one default branch (NEX-313): the commits on
+/// the stored first-parent chain above the newest release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unreleased {
+    /// The repo has no release and no tag: nothing waits for one.
+    NoReleases,
+    Known(Waiting),
+    Unknown(NotKnown),
+}
+
+/// The commits above the newest release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    /// The release that holds the most of the chain (`newest_holding`).
+    pub tag: String,
+    pub prerelease: bool,
+    /// Its publish time. `None` for a tag of a repo without releases: a
+    /// tag's commit time is not a release time.
+    pub released_at_ms: Option<i64>,
+    /// First-parent commits above it, up to the tip: each merge counts
+    /// once, as each landed row does. They can be older than the window.
+    pub commits: u64,
+    /// When the oldest of them landed. `None` with no commit, or when that
+    /// commit is not stored as a landing.
+    pub oldest_landed_ms: Option<i64>,
+    /// The read of releases this count comes from.
+    pub read_ms: i64,
+}
+
+/// Why the count is not known (NEX-313). Each case could give a false
+/// number, so none gives one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotKnown {
+    /// Releases were never read.
+    NotRead,
+    /// Nothing landed in reach: ngt does not read this branch.
+    Quiet,
+    /// The newest landing is not on the stored chain: a read of releases
+    /// failed after it landed, so the chain stops below the tip.
+    Behind,
+    /// This release is not placed on the chain yet and may hold more.
+    Unplaced(String),
+    /// The list of releases is cut: an older one may hold more.
+    Cut,
+    /// No release in reach holds a commit of the chain: the newest that
+    /// does is older than ngt reads.
+    NoneInReach,
+}
+
+impl NotKnown {
+    /// The word for agents (`unknown_reason`).
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::NotRead => "not_read",
+            Self::Quiet => "quiet",
+            Self::Behind => "behind",
+            Self::Unplaced(_) => "unplaced",
+            Self::Cut => "cut",
+            Self::NoneInReach => "none_in_reach",
+        }
+    }
+}
+
+/// The release that holds the most of the chain: the highest `base_seq`,
+/// then the latest published, then the name. Never a moving tag; never by
+/// name or date alone: a patch release cut from an older line is newer
+/// by date but holds less of the branch.
+pub fn newest_holding(tags: &[StoredTag]) -> Option<&StoredTag> {
+    tags.iter()
+        .filter(|t| !t.moving && t.base_seq.is_some_and(|b| b > 0))
+        .max_by(|a, b| {
+            (a.base_seq, a.tag.at_ms, &a.tag.name).cmp(&(b.base_seq, b.tag.at_ms, &b.tag.name))
+        })
+}
+
+/// What waits to ship (NEX-313). `top`: the highest stored chain number;
+/// `tip`: the newest landing in reach (`None`: none), as its chain number
+/// if it is on the chain and when ngt fetched its event (ngt's clock, as
+/// `TagState::synced_ms`); `oldest_landed_ms`: when the
+/// commit numbered one above `newest_holding`'s place landed, if stored.
+pub fn unreleased(
+    tags: &[StoredTag],
+    state: &TagState,
+    top: Option<i64>,
+    tip: Option<(Option<i64>, i64)>,
+    oldest_landed_ms: Option<i64>,
+) -> Unreleased {
+    let Some(read_ms) = state.synced_ms else {
+        return Unreleased::Unknown(NotKnown::NotRead);
+    };
+    if state.source == Some(TagSource::None) {
+        return Unreleased::NoReleases;
+    }
+    // The newest landing must be on the chain, and the list read after
+    // it landed: a release published since the read may hold it, as
+    // `first_release` says. A walk below the stored chain (NEX-175) can
+    // move the chain to the tip without a read of releases.
+    let top = match (tip, top) {
+        (None, _) => return Unreleased::Unknown(NotKnown::Quiet),
+        (Some((Some(_), fetched)), Some(top)) if fetched <= read_ms => top,
+        (Some(_), _) => return Unreleased::Unknown(NotKnown::Behind),
+    };
+    // An unplaced release, the latest published first: published after
+    // the oldest waiting commit landed, it may hold it (as
+    // `first_release` says).
+    let unplaced = |after: Option<i64>| {
+        tags.iter()
+            .filter(|t| !t.moving && t.base_seq.is_none())
+            .filter(|t| after.is_none_or(|l| t.tag.at_ms >= l))
+            .max_by_key(|t| t.tag.at_ms)
+            .map(|t| Unreleased::Unknown(NotKnown::Unplaced(t.tag.name.clone())))
+    };
+    let Some(newest) = newest_holding(tags) else {
+        return unplaced(None).unwrap_or(Unreleased::Unknown(NotKnown::NoneInReach));
+    };
+    let base = newest.base_seq.unwrap_or_default();
+    let commits = u64::try_from(top - base).unwrap_or(0);
+    let waiting = |oldest_landed_ms| {
+        Unreleased::Known(Waiting {
+            tag: newest.tag.name.clone(),
+            prerelease: newest.tag.prerelease,
+            released_at_ms: (state.source == Some(TagSource::Releases)).then_some(newest.tag.at_ms),
+            commits,
+            oldest_landed_ms,
+            read_ms,
+        })
+    };
+    // The newest release holds the tip: no other can hold more.
+    if commits == 0 {
+        return waiting(None);
+    }
+    if let Some(u) = unplaced(oldest_landed_ms) {
+        return u;
+    }
+    // A cut list misses releases published before its end: one of them
+    // may hold a commit that landed before that end. The list never holds
+    // a release from before the reach, so a waiting commit whose landing
+    // is not stored (pruned, or never listed by GitHub) may be in one.
+    let whole = state
+        .complete_from_ms
+        .is_some_and(|from| oldest_landed_ms.is_some_and(|l| from <= l));
+    if !whole {
+        return Unreleased::Unknown(NotKnown::Cut);
+    }
+    waiting(oldest_landed_ms)
+}
+
+/// One repo's releases, for the summary and the heads between rows
+/// (NEX-313).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RepoReleases {
+    pub repo: String,
+    pub source: Option<TagSource>,
+    /// Its releases that hold a chain commit, never a moving one: a head
+    /// goes above the newest row each holds.
+    pub placed: Vec<StoredTag>,
+    pub unreleased: Unreleased,
+    /// The last read of releases failed: the count is as of
+    /// `Waiting::read_ms`, and a release published since is missing.
+    pub read_failed: bool,
+    /// Its newest landing in reach, with the CI on it: agents get a
+    /// `branch` record also for a repo with no row in the window.
+    pub tip: Option<LandedRow>,
+}
+
+/// How long after `landed_ms` the release `name` of `tags` was published
+/// (NEX-313): only for a GitHub Release, and never below 0.
+pub fn released_after(
+    release: &Release,
+    landed_ms: i64,
+    tags: &[StoredTag],
+    state: &TagState,
+) -> Option<i64> {
+    let Release::Tag { name, .. } = release else {
+        return None;
+    };
+    if state.source != Some(TagSource::Releases) {
+        return None;
+    }
+    let t = tags.iter().find(|t| t.tag.name == *name)?;
+    (t.tag.at_ms >= landed_ms).then(|| t.tag.at_ms - landed_ms)
 }
 
 /// How to bring the stored chain up to a chain read from the tip.
@@ -1712,7 +1918,7 @@ async fn releases<P: crate::provider::Provider>(
     now_ms: i64,
     host: &str,
 ) -> crate::Result<(ChainUpdate, ReleasesRead)> {
-    let from = now_ms - REACH.as_millis() as i64 - 86_400_000;
+    let from = tags_from(now_ms);
     let mut list = provider.tags(&work.node_id, from).await?;
     // A release published before the reach cannot hold a commit that
     // landed in it; placing it would cost a compare for nothing.
@@ -2364,32 +2570,50 @@ mod tests {
             // A patch on a release branch: its base is older than the chain.
             stored("v1.0.1", 50, Some(0), false),
         ];
-        let first = |seq, at| first_release(Some(seq), at, &tags, &state);
+        let first = |seq, at| first_release(Some(seq), at, at, &tags, &state);
         assert_eq!(first(5, 5), tagged("v1.0.0", false));
         assert_eq!(first(6, 12), tagged("v1.1.0-rc1", true));
         assert_eq!(first(9, 35), tagged("v1.1.0", false));
         assert_eq!(first(10, 60), Release::NotYet, "only nightly holds it");
         // Landed after the last read: a newer release may hold it.
         assert_eq!(first(10, 120), Release::Unknown);
+        // Review of #472: GitHub's clock 20 ahead of ngt's. The event was
+        // fetched at 90, before the read at 100, though GitHub dates it
+        // 110: the read saw every release up to it.
+        assert_eq!(
+            first_release(Some(10), 110, 90, &tags, &state),
+            Release::NotYet
+        );
+        assert_eq!(
+            first_release(Some(10), 90, 110, &tags, &state),
+            Release::Unknown,
+            "fetched after the read"
+        );
         // Not on the stored chain.
-        assert_eq!(first_release(None, 60, &tags, &state), Release::Unknown);
+        assert_eq!(first_release(None, 60, 60, &tags, &state), Release::Unknown);
         // A cut list: tags older than its end are missing.
         let cut = TagState {
             complete_from_ms: Some(40),
             ..state.clone()
         };
-        assert_eq!(first_release(Some(6), 12, &tags, &cut), Release::Unknown);
-        assert_eq!(first_release(Some(10), 60, &tags, &cut), Release::NotYet);
+        assert_eq!(
+            first_release(Some(6), 12, 12, &tags, &cut),
+            Release::Unknown
+        );
+        assert_eq!(
+            first_release(Some(10), 60, 60, &tags, &cut),
+            Release::NotYet
+        );
         // A tag not placed yet, published after the landing, may hold it.
         let mut unplaced = tags.to_vec();
         unplaced[2].base_seq = None;
         assert_eq!(
-            first_release(Some(6), 12, &unplaced, &state),
+            first_release(Some(6), 12, 12, &unplaced, &state),
             Release::Unknown
         );
         // One published before the landing cannot.
         assert_eq!(
-            first_release(Some(9), 35, &unplaced, &state),
+            first_release(Some(9), 35, 35, &unplaced, &state),
             tagged("v1.1.0", false)
         );
         // Never read, or a repo with nothing to release.
@@ -2398,12 +2622,372 @@ mod tests {
             synced_ms: None,
             complete_from_ms: None,
         };
-        assert_eq!(first_release(Some(5), 5, &tags, &never), Release::Unknown);
+        assert_eq!(
+            first_release(Some(5), 5, 5, &tags, &never),
+            Release::Unknown
+        );
         let none = TagState {
             source: Some(TagSource::None),
             ..state
         };
-        assert_eq!(first_release(None, 5, &[], &none), Release::NoReleases);
+        assert_eq!(first_release(None, 5, 5, &[], &none), Release::NoReleases);
+    }
+
+    /// A list of releases cut from a real read (NEX-313), and, for cli/cli,
+    /// the real first-parent chain from the tip: `(oid, landed_at_ms)`,
+    /// newest first, with the commit time as the landing time.
+    struct Real {
+        state: TagState,
+        tags: Vec<Tag>,
+        chain: Vec<(String, i64)>,
+    }
+
+    fn real(name: &str) -> Real {
+        let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let text = |v: &serde_json::Value| v.as_str().unwrap().to_owned();
+        let num = |v: &serde_json::Value| v.as_i64().unwrap();
+        Real {
+            state: TagState {
+                source: TagSource::parse(v["source"].as_str().unwrap()),
+                synced_ms: Some(num(&v["read_ms"])),
+                complete_from_ms: Some(num(&v["complete_from_ms"])),
+            },
+            tags: v["tags"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| Tag {
+                    name: text(&t["name"]),
+                    commit_oid: text(&t["commit_oid"]),
+                    at_ms: num(&t["at_ms"]),
+                    prerelease: t["prerelease"].as_bool().unwrap(),
+                })
+                .collect(),
+            chain: v["chain"].as_array().map_or_else(Vec::new, |c| {
+                c.iter()
+                    .map(|c| (text(&c["oid"]), num(&c["landed_at_ms"])))
+                    .collect()
+            }),
+        }
+    }
+
+    impl Real {
+        /// The tags as stored, each at the place `base` gives by name
+        /// (`None`: not placed), moving by name as the sync marks them.
+        fn stored(&self, base: impl Fn(&str) -> Option<i64>) -> Vec<StoredTag> {
+            self.tags
+                .iter()
+                .map(|t| StoredTag {
+                    moving: moving_name(&t.name),
+                    base_seq: base(&t.name).filter(|_| !moving_name(&t.name)),
+                    tag: t.clone(),
+                })
+                .collect()
+        }
+
+        /// The chain number of `oid` on the fixture's chain, numbered from
+        /// 1 at its oldest commit.
+        fn seq(&self, oid: &str) -> Option<i64> {
+            let i = self.chain.iter().position(|(o, _)| o == oid)?;
+            Some((self.chain.len() - i) as i64)
+        }
+
+        fn landed(&self, seq: i64) -> Option<i64> {
+            let i = self.chain.len().checked_sub(usize::try_from(seq).ok()?)?;
+            self.chain.get(i).map(|(_, at)| *at)
+        }
+    }
+
+    fn waiting(r: &Unreleased) -> Option<(&str, bool, u64)> {
+        match r {
+            Unreleased::Known(w) => Some((w.tag.as_str(), w.prerelease, w.commits)),
+            _ => None,
+        }
+    }
+
+    /// cli/cli on 2026-11-08: every release is on trunk's first-parent
+    /// chain. 18 first-parent commits lie above v2.103.3, as the walk from
+    /// trunk's tip finds (GitHub's compare counts 71: it also counts the
+    /// commits inside each merged PR). v2.102.1 is not placed, but it was
+    /// published before the oldest of them landed: it cannot hold one.
+    #[test]
+    fn cli_waits_eighteen_commits_since_its_newest_release() {
+        let r = real("releases_cli_cli.json");
+        let top = r.chain.len() as i64;
+        let tags = r.stored(|name| {
+            let t = r.tags.iter().find(|t| t.name == name)?;
+            r.seq(&t.commit_oid)
+        });
+        assert_eq!(tags.iter().filter(|t| t.base_seq.is_none()).count(), 1);
+        let base = newest_holding(&tags).unwrap().base_seq.unwrap();
+        let got = unreleased(
+            &tags,
+            &r.state,
+            Some(top),
+            Some((Some(top), 0)),
+            r.landed(base + 1),
+        );
+        let Unreleased::Known(w) = &got else {
+            panic!("{got:?}");
+        };
+        assert_eq!(
+            (w.tag.as_str(), w.prerelease, w.commits),
+            ("v2.103.3", false, 18)
+        );
+        assert_eq!(w.oldest_landed_ms, Some(r.chain[17].1));
+        let published = r.tags.iter().find(|t| t.name == "v2.103.3").unwrap().at_ms;
+        assert_eq!(w.released_at_ms, Some(published));
+
+        // Not placed yet, v2.103.3 may hold more than v2.103.2 does: it
+        // was published after the oldest commit above v2.103.2 landed.
+        let unplaced = r.stored(|name| {
+            let t = r
+                .tags
+                .iter()
+                .find(|t| t.name == name && name != "v2.103.3")?;
+            r.seq(&t.commit_oid)
+        });
+        let base = newest_holding(&unplaced).unwrap().base_seq.unwrap();
+        assert_eq!(
+            unreleased(
+                &unplaced,
+                &r.state,
+                Some(top),
+                Some((Some(top), 0)),
+                r.landed(base + 1)
+            ),
+            Unreleased::Unknown(NotKnown::Unplaced("v2.103.3".into()))
+        );
+        // The oldest landing above it is not stored: any unplaced release
+        // may hold it.
+        assert_eq!(
+            unreleased(&tags, &r.state, Some(top), Some((Some(top), 0)), None),
+            Unreleased::Unknown(NotKnown::Unplaced("v2.102.1".into()))
+        );
+    }
+
+    /// neovim/neovim: `nightly` (a pre-release) and `stable` are
+    /// re-published at new commits; both have no digit, so neither counts.
+    /// v0.12.6 is on the release-0.12 line and holds no commit of the
+    /// stored chain (0). No release in reach holds one: not known, never
+    /// "0 since nightly".
+    #[test]
+    fn a_moving_newest_release_never_counts() {
+        let r = real("releases_neovim_neovim.json");
+        assert!(r.tags[0].name == "nightly" && r.tags[0].prerelease);
+        let tags = r.stored(|name| Some(if name == "nightly" { 40 } else { 0 }));
+        assert!(tags.iter().all(|t| t.moving == (t.tag.name != "v0.12.6")));
+        assert_eq!(
+            unreleased(&tags, &r.state, Some(40), Some((Some(40), 0)), Some(1)),
+            Unreleased::Unknown(NotKnown::NoneInReach)
+        );
+    }
+
+    /// vercel/next.js: the newest release by place is a pre-release from
+    /// the default branch; the stable patches published the same day sit
+    /// on release lines (0) and hold none of it.
+    #[test]
+    fn a_pre_release_can_be_the_newest() {
+        let r = real("releases_vercel_next_js.json");
+        let tags = r.stored(|name| {
+            let n: i64 = name.strip_prefix("v16.5.0-canary.")?.parse().ok()?;
+            Some(n * 10)
+        });
+        let tags: Vec<StoredTag> = tags
+            .into_iter()
+            .map(|mut t| {
+                t.base_seq = t.base_seq.or(Some(0));
+                t
+            })
+            .collect();
+        let oldest = r.tags[0].at_ms + 60_000;
+        let got = unreleased(
+            &tags,
+            &r.state,
+            Some(443),
+            Some((Some(443), 0)),
+            Some(oldest),
+        );
+        assert_eq!(waiting(&got), Some(("v16.5.0-canary.44", true, 3)));
+
+        // Read at 19:00 on 2026-11-03, the newest by date is v16.4.5, a
+        // patch whose line left the default branch below canary.38: it
+        // holds less, so the count is since canary.38.
+        let at = |name: &str| r.tags.iter().find(|t| t.name == name).unwrap().at_ms;
+        let then = at("v16.4.5") + 21 * 60_000;
+        let earlier: Vec<StoredTag> = tags
+            .into_iter()
+            .filter(|t| t.tag.at_ms <= then)
+            .map(|mut t| {
+                if t.tag.name == "v16.4.5" {
+                    t.base_seq = Some(300);
+                }
+                t
+            })
+            .collect();
+        assert_eq!(
+            earlier.iter().max_by_key(|t| t.tag.at_ms).unwrap().tag.name,
+            "v16.4.5"
+        );
+        let state = TagState {
+            synced_ms: Some(then),
+            ..r.state.clone()
+        };
+        let got = unreleased(
+            &earlier,
+            &state,
+            Some(385),
+            Some((Some(385), 0)),
+            Some(oldest),
+        );
+        assert_eq!(waiting(&got), Some(("v16.5.0-canary.38", true, 5)));
+    }
+
+    /// renovatebot/renovate releases several times a day: ngt's 200
+    /// releases reach back only to 2026-10-13, so the list is complete from
+    /// then. A release missing from it cannot hold a commit that landed
+    /// later, so the count stands; one that landed before the cut may be
+    /// in a missing release: not known.
+    #[test]
+    fn a_cut_list_counts_only_commits_that_landed_after_its_end() {
+        let r = real("releases_renovatebot_renovate.json");
+        let from = r.state.complete_from_ms.unwrap();
+        assert!(
+            from > tags_from(r.state.synced_ms.unwrap()),
+            "the list is cut"
+        );
+        // Each release cut the tip of its time: newest highest.
+        let tags = r.stored(|name| {
+            let i = r.tags.iter().position(|t| t.name == name)? as i64;
+            Some(100 - i)
+        });
+        let got = unreleased(
+            &tags,
+            &r.state,
+            Some(103),
+            Some((Some(103), 0)),
+            Some(from + 1),
+        );
+        assert_eq!(waiting(&got), Some((r.tags[0].name.as_str(), false, 3)));
+        assert_eq!(
+            unreleased(
+                &tags,
+                &r.state,
+                Some(103),
+                Some((Some(103), 0)),
+                Some(from - 1)
+            ),
+            Unreleased::Unknown(NotKnown::Cut)
+        );
+        // The oldest commit above is not stored: when it landed is not
+        // known, so the cut may hide its release.
+        assert_eq!(
+            unreleased(&tags, &r.state, Some(103), Some((Some(103), 0)), None),
+            Unreleased::Unknown(NotKnown::Cut)
+        );
+    }
+
+    /// git/git has no GitHub Release: ngt uses its tags, whose time is a
+    /// commit time, not a release time. The count stands; the time goes.
+    #[test]
+    fn a_repo_with_tags_only_has_no_release_time() {
+        let r = real("tags_git_git.json");
+        assert_eq!(r.state.source, Some(TagSource::Tags));
+        // v2.56.0 tops the rc tags of its line.
+        let tags = r.stored(|name| match name {
+            "v2.56.0" => Some(30),
+            "v2.56.0-rc2" => Some(25),
+            "v2.56.0-rc1" => Some(20),
+            _ => Some(15),
+        });
+        let oldest = r.tags[0].at_ms + 60_000;
+        let got = unreleased(&tags, &r.state, Some(37), Some((Some(37), 0)), Some(oldest));
+        let Unreleased::Known(w) = &got else {
+            panic!("{got:?}");
+        };
+        assert_eq!(
+            (w.tag.as_str(), w.commits, w.released_at_ms),
+            ("v2.56.0", 7, None)
+        );
+        let release = Release::Tag {
+            name: "v2.56.0".into(),
+            prerelease: false,
+        };
+        assert_eq!(released_after(&release, 0, &tags, &r.state), None);
+        let releases = TagState {
+            source: Some(TagSource::Releases),
+            ..r.state.clone()
+        };
+        let at = tags[0].tag.at_ms;
+        assert_eq!(released_after(&release, at - 5, &tags, &releases), Some(5));
+        // Published before it landed (cut on another line): no time.
+        assert_eq!(released_after(&release, at + 5, &tags, &releases), None);
+    }
+
+    /// Before any read, with nothing to release, with nothing landed, and
+    /// with a chain behind the newest landing, no count shows; a release
+    /// at the tip gives 0, whatever is unplaced.
+    #[test]
+    fn unreleased_says_why_it_is_not_known() {
+        let r = real("releases_cli_cli.json");
+        let tags = r.stored(|_| Some(5));
+        let never = TagState {
+            source: None,
+            synced_ms: None,
+            complete_from_ms: None,
+        };
+        let some = Some((Some(9), 0));
+        assert_eq!(
+            unreleased(&tags, &never, Some(9), some, None),
+            Unreleased::Unknown(NotKnown::NotRead)
+        );
+        let none = TagState {
+            source: Some(TagSource::None),
+            ..r.state.clone()
+        };
+        assert_eq!(
+            unreleased(&[], &none, Some(9), some, None),
+            Unreleased::NoReleases
+        );
+        assert_eq!(
+            unreleased(&tags, &r.state, Some(9), None, None),
+            Unreleased::Unknown(NotKnown::Quiet)
+        );
+        assert_eq!(
+            unreleased(&tags, &r.state, Some(9), Some((None, 0)), None),
+            Unreleased::Unknown(NotKnown::Behind)
+        );
+        assert_eq!(
+            unreleased(&tags, &r.state, None, some, None),
+            Unreleased::Unknown(NotKnown::Behind)
+        );
+        // Review of #472: a walk below the chain (NEX-175) put the tip on
+        // it after the last read of releases: a release since may hold it.
+        let read = r.state.synced_ms.unwrap();
+        let landed = |at| Some((Some(9), at));
+        let oldest = Some(read - 60_000);
+        assert_eq!(
+            unreleased(&tags, &r.state, Some(9), landed(read + 1), oldest),
+            Unreleased::Unknown(NotKnown::Behind)
+        );
+        assert_eq!(
+            waiting(&unreleased(&tags, &r.state, Some(9), landed(read), oldest)),
+            Some(("v2.103.3", false, 4))
+        );
+        // The oldest waiting commit's landing is not stored (pruned, or
+        // never listed): a release older than the list may hold it.
+        assert_eq!(
+            unreleased(&tags, &r.state, Some(9), landed(read), None),
+            Unreleased::Unknown(NotKnown::Cut)
+        );
+        let mut at_tip = r.stored(|_| None);
+        at_tip[0].base_seq = Some(9);
+        assert_eq!(
+            waiting(&unreleased(&at_tip, &r.state, Some(9), some, None)),
+            Some(("v2.103.3", false, 0))
+        );
     }
 
     #[test]

@@ -1,0 +1,93 @@
+{
+ "note": "vercel/next.js, the 12 newest releases, read 2026-11-08: pre-releases from the default branch (canary), stable patches from release lines.",
+ "repo": "vercel/next.js",
+ "source": "releases",
+ "tags": [
+  {
+   "name": "v16.5.0-canary.44",
+   "commit_oid": "a8856bff36eccc9810ab3569e90ec3fb230f61f1",
+   "prerelease": true,
+   "at": "2026-11-07T23:41:25Z",
+   "at_ms": 1794094885000
+  },
+  {
+   "name": "v16.5.0-canary.43",
+   "commit_oid": "260465919052b620d6e77a773df7d5c7068ce812",
+   "prerelease": true,
+   "at": "2026-11-06T23:41:56Z",
+   "at_ms": 1794008516000
+  },
+  {
+   "name": "v16.5.0-canary.42",
+   "commit_oid": "b3ceea462035dc9d60c74c66067a10bb2b78f0ef",
+   "prerelease": true,
+   "at": "2026-11-05T23:45:35Z",
+   "at_ms": 1793922335000
+  },
+  {
+   "name": "v16.5.0-canary.41",
+   "commit_oid": "dda496140574d0a79d4db7add2e9eb5c31f8f8ff",
+   "prerelease": true,
+   "at": "2026-11-04T23:42:03Z",
+   "at_ms": 1793835723000
+  },
+  {
+   "name": "v16.5.0-canary.40",
+   "commit_oid": "37631fd73a11b3838cb48740c4d1812be3000ae4",
+   "prerelease": true,
+   "at": "2026-11-03T23:44:31Z",
+   "at_ms": 1793749471000
+  },
+  {
+   "name": "v16.5.0-canary.39",
+   "commit_oid": "80571a02a99298fc96e952d17d7d731c83032b63",
+   "prerelease": true,
+   "at": "2026-11-03T19:43:27Z",
+   "at_ms": 1793735007000
+  },
+  {
+   "name": "v15.5.29",
+   "commit_oid": "17014e9cf7891cc353ebfd8fb4a407f9e4cbbf47",
+   "prerelease": false,
+   "at": "2026-11-03T18:38:27Z",
+   "at_ms": 1793731107000
+  },
+  {
+   "name": "v16.4.5",
+   "commit_oid": "4e5335a00314be7fbb2aace5e9be56a88e64e5a8",
+   "prerelease": false,
+   "at": "2026-11-03T18:38:39Z",
+   "at_ms": 1793731119000
+  },
+  {
+   "name": "v16.5.0-canary.38",
+   "commit_oid": "7b6a45f3c6ea98ebc929ced52aef32ff317d612c",
+   "prerelease": true,
+   "at": "2026-11-03T09:09:22Z",
+   "at_ms": 1793696962000
+  },
+  {
+   "name": "v16.5.0-canary.37",
+   "commit_oid": "ad1f756b45fdc51c3413aa4498ba2888049bb69d",
+   "prerelease": true,
+   "at": "2026-11-02T23:49:32Z",
+   "at_ms": 1793663372000
+  },
+  {
+   "name": "v16.4.4",
+   "commit_oid": "b175f52b05a5f6c6c39ca72565ea178542be323b",
+   "prerelease": false,
+   "at": "2026-11-02T16:41:08Z",
+   "at_ms": 1793637668000
+  },
+  {
+   "name": "v16.5.0-canary.36",
+   "commit_oid": "3bccd4df910c984ca60f796e50b8d43db3227162",
+   "prerelease": true,
+   "at": "2026-10-31T23:42:35Z",
+   "at_ms": 1793490155000
+  }
+ ],
+ "read_ms": 1794132000000,
+ "complete_from_ms": 1791453600000
+}

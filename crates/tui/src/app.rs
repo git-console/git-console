@@ -5166,6 +5166,9 @@ mod tests {
             jiff::tz::TimeZone::UTC,
         );
         let row = |oid: char, pr: PrLink| LandedRow {
+            seq: None,
+            released_after_ms: None,
+            fetched_at_ms: 0,
             repo: "o/r".into(),
             oid: oid.to_string().repeat(40),
             headline: "h".into(),

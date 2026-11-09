@@ -6,7 +6,7 @@ expression: "super::diff_view::painted(&h, 160, 40)"
 ccccc.........................................................................................................................rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
 
   CONTEXT                               NAVIGATE                ACT                     VIEW                    GO TO                   MORE
-  account  torben@github.com            j/k   move              o open in browser       r sync                  : command               tab/1-5 quick filter
+  account  torben@github.com            j/k   move              o open in browser       r sync                  : command               tab/1-6 quick filter
   showing  5 commits                    enter open PR                                   / filter                A activity              C       checks
   main     1 red, 2 green, 1 ?          n/N   next red                                  m older                 d diff                  p       preview
   filter   none                         esc   back                                      f filter by value       ? all keys              J/K     scroll preview
@@ -22,7 +22,7 @@ rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr
  ✗ 1 repo failed to sync · ✗ releases of 1 repo failed to sync · 2 landings not read yet · 1 landing too deep in the history · 1 landing since removed by a
 .rrrrrrrrrrrrrrrrrrrrrrr...rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr...yyyyyyyyyyyyyyyyyyyyyyy...yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
  force push
- 1 All 5   2 Red 1   3 Reverts 2   4 Direct 2   5 Bots 1   ─────────────────────────────────── │ Fix the lock in refresh
+ 1 All 5   2 Red 1   3 Reverts 2   4 Direct 2   5 Bots 1   6 Unreleased 1   ────────────────── │ Fix the lock in refresh
 ......cc.........r
   CI          TIME   REPO             PR       TITLE                                       SIZE│ cli/cli#14437 · sam-k · merged by lena-s · Today 11:51
   Today                                                                                        │

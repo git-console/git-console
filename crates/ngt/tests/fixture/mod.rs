@@ -261,6 +261,77 @@ impl Events {
 }
 
 #[allow(dead_code)]
+impl Events {
+    /// Pushes 1, 2 and 3 (1, 2 and 3 hours ago) landed one commit each,
+    /// numbered 3, 2 and 1 on the chain; v1.0.0 holds the oldest and was
+    /// published 30 minutes after it landed (NEX-313). Returns when v1.0.0
+    /// was published.
+    pub fn store_released(&self, now_ms: i64) -> i64 {
+        use ngt_core::landed::{
+            ChainUpdate, EventState, Frontier, LandedCommit, PrLink, ReleasesRead, RepoLanded,
+            StoredTag, Tag, TagSource,
+        };
+        const HOUR: i64 = 3_600_000;
+        let ago: i64 = ngt_core::time::now_ms() - now_ms;
+        self.store(
+            &[(1, HOUR + ago), (2, 2 * HOUR + ago), (3, 3 * HOUR + ago)],
+            now_ms,
+        );
+        let oid = |id: u64| format!("{:040x}", id * 2 + 1);
+        let published = now_ms - 3 * HOUR + HOUR / 2;
+        let landed = RepoLanded {
+            repo_db_id: 7,
+            branch: Some("main".into()),
+            commits: (1..=3)
+                .map(|id| LandedCommit {
+                    oid: oid(id),
+                    event_key: format!("activity:{id}"),
+                    position: 0,
+                    headline: format!("Change {id}"),
+                    author_login: Some("lena".into()),
+                    pr: PrLink::Pr(id),
+                    pr_facts: None,
+                    reverts: None,
+                })
+                .collect(),
+            events: (1..=3)
+                .map(|id| (format!("activity:{id}"), EventState::Done))
+                .collect(),
+            runs: Vec::new(),
+            push: None,
+            queue: None,
+            runs_full: false,
+            chain: Some(ChainUpdate {
+                reset: false,
+                cut_above: None,
+                rows: (1..=3).map(|id| (oid(id), 4 - id as i64)).collect(),
+            }),
+            releases: Some(ReleasesRead::Read {
+                source: TagSource::Releases,
+                tags: vec![StoredTag {
+                    tag: Tag {
+                        name: "v1.0.0".into(),
+                        commit_oid: oid(3),
+                        at_ms: published,
+                        prerelease: false,
+                    },
+                    moving: false,
+                    base_seq: Some(1),
+                }],
+                complete_from_ms: 0,
+            }),
+            frontier: Frontier::Keep,
+            chain_below: None,
+            sizes: Vec::new(),
+        };
+        self.rt
+            .block_on(self.cache.record_landed(landed, now_ms, now_ms))
+            .unwrap();
+        published
+    }
+}
+
+#[allow(dead_code)]
 fn repo() -> RepoRecord {
     RepoRecord {
         db_id: 7,

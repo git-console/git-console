@@ -697,12 +697,79 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   streak explains) and Red (each red workflow, as the detail says it).
   Above the column heads, the quick filters as tabs, as the PR
   list's sections: All, Red (`ci:fail`), Reverts (`is:revert|reverted`),
-  Direct (`is:direct`), Bots (`is:bot`), each with how many rows it
+  Direct (`is:direct`), Bots (`is:bot`), Unreleased (`is:unreleased`,
+  NEX-313, added last), each with how many rows it
   shows with the `/` filter on top; Red's count in alert; Tab and
-  `1`-`5` switch; an empty tab says so and names `1`. A new read of the
+  `1`-`6` switch; an empty tab says so and names `1`. A new read of the
   same window marks (`✦`) and tints a new landing (the accent) and CI
   that failed since (alert), as the PR list does; a branch that newly
   turned red tints the red line. A wider read (`m`) marks nothing.
+- Landed's releases (NEX-313): what waits to ship, from the stored
+  list of releases and the stored first-parent chain, with no new read.
+  - Under the summary (and the red line), one line. With one repo in
+    scope (`--repo`, or a world of one repo, synced or not): `Unreleased
+    18 commits since v2.103.3 (13d ago) · 17 in this window · oldest
+    12d`, the label and the words muted, the count and the tag as
+    values. The count is the first-parent commits on the stored chain
+    above the newest release, up to the tip: each merge counts once, as
+    each row does, and it can count commits older than the window (rows
+    the window leaves out, and commits whose landing GitHub's activity
+    never listed). GitHub's compare counts more: its `ahead_by` also
+    counts the commits inside each merged PR (cli/cli, 2026-11-08: 18
+    against 71). `17 in this window` is how many rows read wait for a
+    release, the Unreleased tab's count without a `/` filter; it shows
+    only when it differs from the count, so the two numbers never read
+    as one (review of #472: on cli/cli the chain held 18, the rows 17).
+    When the read stops at its row limit, older rows are not read: it
+    says `at least 17 in this window`, and nothing when none read waits.
+    `(13d ago)` is the GitHub Release's publish time; a pre-release adds
+    `pre` (`(pre, 3h ago)`); a repo with tags only has no time there, as
+    a tag's commit time is no release time. `oldest` is how long the
+    oldest of the commits has waited, when its landing is stored. A
+    failed last read of releases adds `releases read 2h ago` in warn: a
+    release since then is missing.
+  - The newest release is the one placed highest on the chain (its
+    `base_seq`), then the latest published, then the name: never the
+    newest by name or by date, since a patch cut from an older line is
+    newer by date but holds less. A moving tag (no digit in its name,
+    or seen at another commit: `nightly`, `stable`, `latest`) never
+    counts.
+  - `? not known · why` when a count could be false: `releases not read
+    yet`; `releases not read since the last landing` (the newest landing
+    in reach is not on the stored chain, or ngt fetched its event after
+    the last good read of releases, both on ngt's clock: a read failed
+    after it, or a walk below the chain moved the chain without a read);
+    `v2.104.0 not placed on main yet` (a release not placed, and
+    published after the oldest waiting commit landed, may hold more);
+    `the list of releases may miss an older one` (the list is cut and
+    the oldest waiting commit landed before its end, or that landing is
+    not stored: pruned, or never listed by GitHub, while the list never
+    holds a release from before the reach); `no release in 30 days holds
+    a commit of main` (no release in reach holds a commit of the chain:
+    the newest that does is older than ngt reads, as on neovim). A repo
+    with no release and no tag, or where nothing landed in 30 days (ngt
+    no longer reads its releases then), has no line.
+  - With more repos in scope: `Unreleased cli/cli 18 commits since
+    v2.103.3 (13d ago), 17 in this window, oldest 12d · org/api 2
+    commits since v1.4.0, oldest 3h · ? not known in 1 repo`: the repos
+    that wait, the oldest wait first, at most three and `N more`; then
+    how many are not known. With none, no line: healthy state stays
+    quiet.
+  - Among the rows, a faint head where a release falls: `── v2.103.3 ·
+    released Mon 26 Oct 20:20 ──` (the rule in the rule tone, the words
+    faint; the day as the day heads name it), right above the newest
+    row it holds, below the row of its repo shown before, which it does
+    not hold. A filter that hides that row keeps the head where the
+    release falls. Above the first row of a repo shown, a head shows
+    only when the release sits on that row. The repo's name comes first
+    when the rows span repos; `(pre)` after a pre-release; a tag of a
+    repo without releases shows its name only. A row off the stored
+    chain places nothing.
+  - The preview's Release fact and the detail add how long the change
+    waited for its first release: `Release v2.103.3 · 1h 17m after
+    landing` (`2d 3h` from a day), from a GitHub Release's publish time
+    only; never for a tag, and never for a release published before the
+    change landed (one cut on another line).
 - Section and group heads in faint capitals everywhere (NEX-259, founder
   2026-11-02): the PR view's DESCRIPTION, CHECKS, REVIEWS, THREADS,
   CONVERSATION and SINCE YOUR REVIEW (NEX-286; their counts or details

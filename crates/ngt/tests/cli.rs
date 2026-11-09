@@ -1205,6 +1205,49 @@ mod agent {
         assert_eq!(refused.status.code(), Some(2));
     }
 
+    /// NEX-313: the branch record says what waits to ship, from the
+    /// stored chain and releases; a row says how long its release took.
+    #[test]
+    fn landed_says_what_waits_for_a_release() {
+        let sb = Sandbox::new("agent-unreleased");
+        let store = events(&sb);
+        let now = ngt_core::time::now_ms();
+        let published = store.store_released(now);
+        let out = records(&sb.run(&["landed", "--ndjson"], &[]));
+        let rows: Vec<&serde_json::Value> = out.iter().filter(|r| r["type"] == "landed").collect();
+        assert_eq!(rows.len(), 3);
+        // The fixture stores host times from its own clock: a few ms off.
+        let after: Vec<Option<i64>> = rows
+            .iter()
+            .map(|r| r["released_after_ms"].as_i64())
+            .collect();
+        assert!(after[..2].iter().all(Option::is_none), "{after:?}");
+        assert!(
+            after[2].is_some_and(|a| (a - HOUR / 2).abs() < 60_000),
+            "{after:?}"
+        );
+        let branch = out.iter().find(|r| r["type"] == "branch").unwrap();
+        let oldest = branch["unreleased"]["oldest_landed_ms"].as_i64().unwrap();
+        assert!((now - oldest - 2 * HOUR).abs() < 60_000, "{branch}");
+        let mut known = branch["unreleased"].clone();
+        known["oldest_landed_ms"] = serde_json::Value::Null;
+        assert_eq!(
+            known,
+            serde_json::json!({
+                "since_tag": "v1.0.0", "prerelease": false, "released_at_ms": published,
+                "commits": 2, "oldest_landed_ms": null, "read_at_ms": now,
+                "read_failed": false,
+            })
+        );
+        assert!(
+            out[0]["untrusted_fields"]
+                .as_array()
+                .unwrap()
+                .contains(&serde_json::json!("unreleased")),
+            "a tag's name is host text"
+        );
+    }
+
     /// NEX-312: a `[changes] repos` entry that a world sync did not find
     /// says so in a later run without `--sync`: the cache holds when ngt
     /// looked (`meta.repo_not_found_at_ms`), never "not synced yet".

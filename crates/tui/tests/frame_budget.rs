@@ -1863,7 +1863,12 @@ fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
     let built = open_full_landed(&mut app);
     let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
     check.draw(|f| app.render(f)).unwrap();
-    assert!(check.backend().to_string().contains("org/repo-0"));
+    let screen = check.backend().to_string();
+    assert!(screen.contains("org/repo-0"));
+    // NEX-313: the heads and the summary are on screen, or the gate times
+    // nothing of them.
+    assert!(screen.contains("· released "), "{screen}");
+    assert!(screen.contains("Unreleased "), "{screen}");
     let keys = [
         KeyCode::Char('j'),
         KeyCode::PageDown,
@@ -1904,8 +1909,15 @@ fn full_landed_pr(i: usize) -> ngt_core::landed::PrLink {
     [PrLink::Pr(i as u64 + 1), PrLink::None, PrLink::Unknown][i % 3]
 }
 
+/// The chain number of landed row `i` of `open_full_landed` (NEX-313):
+/// newest highest, so each repo's rows go down its chain.
+fn full_landed_seq(i: usize) -> i64 {
+    10_000 - i as i64
+}
+
 /// Open landed with its list at its expanded limit (2,000 commits over
-/// 30 days). Returns how long the feed's arrival took.
+/// 30 days), with release heads between the rows (NEX-313). Returns how
+/// long the feed's arrival took.
 fn open_full_landed(app: &mut ngt_tui::app::App) -> Duration {
     use ngt_core::landed::{Ci, Feed, LandedRow, MAX_FEED_LIMIT, PrLink, Release};
     app.set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
@@ -1913,6 +1925,10 @@ fn open_full_landed(app: &mut ngt_tui::app::App) -> Duration {
     let step = 30 * 24 * 3_600_000 / MAX_FEED_LIMIT as i64;
     let rows = (0..MAX_FEED_LIMIT)
         .map(|i| LandedRow {
+            // NEX-313: on each repo's chain, newest highest.
+            seq: Some(full_landed_seq(i)),
+            released_after_ms: (i % 4 == 0).then_some(i as i64 * 60_000),
+            fetched_at_ms: 0,
             repo: format!("org/repo-{}", i % 23),
             oid: format!("{:040x}", i),
             headline: format!("Change number {i} to the service layer"),
@@ -2002,6 +2018,37 @@ fn open_full_landed(app: &mut ngt_tui::app::App) -> Duration {
             },
             took: ngt_core::landed::Took::of((1..=500).map(|m| m * 60_000).collect()),
             reverted: 3,
+            // NEX-313: a release at every fourth landing of each repo, so
+            // about 500 heads go between the rows.
+            releases: (0..23)
+                .map(|r| ngt_core::landed::RepoReleases {
+                    repo: format!("org/repo-{r}"),
+                    source: Some(ngt_core::landed::TagSource::Releases),
+                    placed: (0..MAX_FEED_LIMIT)
+                        .filter(|i| i % 23 == r && (i / 23) % 4 == 1)
+                        .map(|i| ngt_core::landed::StoredTag {
+                            tag: ngt_core::landed::Tag {
+                                name: format!("v1.{}.{r}", i / 92),
+                                commit_oid: format!("{:040x}", i),
+                                at_ms: queue::NOW - i as i64 * step + 3_600_000,
+                                prerelease: i % 3 == 0,
+                            },
+                            moving: false,
+                            base_seq: Some(full_landed_seq(i)),
+                        })
+                        .collect(),
+                    unreleased: ngt_core::landed::Unreleased::Known(ngt_core::landed::Waiting {
+                        tag: format!("v1.0.{r}"),
+                        prerelease: false,
+                        released_at_ms: Some(queue::NOW - 3_600_000),
+                        commits: r as u64 + 1,
+                        oldest_landed_ms: Some(queue::NOW - r as i64 * 3_600_000),
+                        read_ms: queue::NOW,
+                    }),
+                    read_failed: r == 7,
+                    tip: None,
+                })
+                .collect(),
             ..Default::default()
         }),
         ..Feed::default()
@@ -2029,6 +2076,9 @@ fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
     app.update(&Update::Landed(Box::new(Feed {
         filter: ngt_core::landed::Filter::default(),
         rows: vec![LandedRow {
+            seq: None,
+            released_after_ms: None,
+            fetched_at_ms: 0,
             repo: "org/repo".into(),
             oid: oid.clone(),
             headline: "Fix the build".into(),
@@ -2530,6 +2580,9 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
         conversation: None,
     };
     let tip = |i: usize| ngt_core::landed::LandedRow {
+        seq: None,
+        released_after_ms: None,
+        fetched_at_ms: 0,
         repo: format!("org/repo-{i}"),
         oid: format!("{i:040x}"),
         headline: "Merge pull request #1 from org/branch".into(),

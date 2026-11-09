@@ -138,7 +138,7 @@ each one.
 | Ctrl-N Ctrl-P | PR, diff | next, previous thread, resolved ones too |
 | `n` `N` | log | next, previous error |
 | `n` `N` | landed | next, previous landing whose CI failed, among the rows shown |
-| Tab, `1`-`5` | landed | quick filter: All, Red, Reverts, Direct, Bots (with the `/` filter on top) |
+| Tab, `1`-`6` | landed | quick filter: All, Red, Reverts, Direct, Bots, Unreleased (`6`, NEX-313) (with the `/` filter on top) |
 | `O` | list | overlap |
 | `O` | diff | file order: path (as GitHub sends the files), largest first, tests last; kept per account (NEX-258) |
 | `p` | list, landed, activity, `:next`, search, overlap | show or hide the preview beside the rows (from 120x30); one choice per account for every view with a preview, the CI board too; in search's input, a letter of the query |

@@ -1,0 +1,30 @@
+{
+ "note": "neovim/neovim releases in reach, read 2026-11-08: nightly is re-published each night at master's tip; stable and v0.12.6 point at the release-0.12 line.",
+ "repo": "neovim/neovim",
+ "source": "releases",
+ "tags": [
+  {
+   "name": "nightly",
+   "commit_oid": "c868e1ab3d11ac2a0cc3c284b16808f3de5adf31",
+   "prerelease": true,
+   "at": "2026-11-08T05:16:13Z",
+   "at_ms": 1794114973000
+  },
+  {
+   "name": "v0.12.6",
+   "commit_oid": "779c36969e31080503be2dfccbcc3f999e289606",
+   "prerelease": false,
+   "at": "2026-10-09T15:43:25Z",
+   "at_ms": 1791560605000
+  },
+  {
+   "name": "stable",
+   "commit_oid": "779c36969e31080503be2dfccbcc3f999e289606",
+   "prerelease": false,
+   "at": "2026-10-09T15:43:20Z",
+   "at_ms": 1791560600000
+  }
+ ],
+ "read_ms": 1794132000000,
+ "complete_from_ms": 1791453600000
+}

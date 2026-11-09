@@ -1,0 +1,93 @@
+{
+ "note": "renovatebot/renovate, read 2026-11-08: ngt's 4 pages of 50 releases reach back only to the oldest created, so the list is complete from then. Kept: the 12 newest of the 200.",
+ "repo": "renovatebot/renovate",
+ "source": "releases",
+ "tags": [
+  {
+   "name": "44.222.4",
+   "commit_oid": "30f1051c0a1dbfd233afeb1fb23581e4085123d6",
+   "prerelease": false,
+   "at": "2026-11-08T05:46:41Z",
+   "at_ms": 1794116801000
+  },
+  {
+   "name": "44.222.3",
+   "commit_oid": "6b87d5c94f10ff89e128d4c3512ac88c61aa3a86",
+   "prerelease": false,
+   "at": "2026-11-08T02:51:06Z",
+   "at_ms": 1794106266000
+  },
+  {
+   "name": "44.222.2",
+   "commit_oid": "812e7794d2f86c7892a480c68eecc8ae0084de90",
+   "prerelease": false,
+   "at": "2026-11-07T18:44:10Z",
+   "at_ms": 1794077050000
+  },
+  {
+   "name": "44.222.1",
+   "commit_oid": "efda69be25b2ca01f15b4dabe7cf0b21ac343eeb",
+   "prerelease": false,
+   "at": "2026-11-07T13:39:35Z",
+   "at_ms": 1794058775000
+  },
+  {
+   "name": "44.222.0",
+   "commit_oid": "63db914893d1f7cde073d897ee8309bc45957d7d",
+   "prerelease": false,
+   "at": "2026-11-07T02:51:09Z",
+   "at_ms": 1794019869000
+  },
+  {
+   "name": "44.221.6",
+   "commit_oid": "af92486c65cd732de827e2628eb1e51b1a7ed1e3",
+   "prerelease": false,
+   "at": "2026-11-06T13:56:24Z",
+   "at_ms": 1793973384000
+  },
+  {
+   "name": "44.221.5",
+   "commit_oid": "cf6ae60676becedc4799f0f39245b6be6005d6b1",
+   "prerelease": false,
+   "at": "2026-11-06T10:47:07Z",
+   "at_ms": 1793962027000
+  },
+  {
+   "name": "44.221.4",
+   "commit_oid": "1506272cfbfce3ad387c4c27764c47008c1fc8f0",
+   "prerelease": false,
+   "at": "2026-11-06T06:43:49Z",
+   "at_ms": 1793947429000
+  },
+  {
+   "name": "44.221.3",
+   "commit_oid": "850b9eb8da7b714caa76efa006bdb28014386deb",
+   "prerelease": false,
+   "at": "2026-11-06T05:51:57Z",
+   "at_ms": 1793944317000
+  },
+  {
+   "name": "44.221.2",
+   "commit_oid": "3e97981e1328b2e859f3cfa06dd4aa764e5c96a8",
+   "prerelease": false,
+   "at": "2026-11-06T03:43:50Z",
+   "at_ms": 1793936630000
+  },
+  {
+   "name": "44.221.1",
+   "commit_oid": "9bfa4c49b91f9d17f592c2cef9a14ac4c3dda2ec",
+   "prerelease": false,
+   "at": "2026-11-05T20:48:09Z",
+   "at_ms": 1793911689000
+  },
+  {
+   "name": "44.221.0",
+   "commit_oid": "69c19deff3b1f7b548e9b8f26d25eacf7697836a",
+   "prerelease": false,
+   "at": "2026-11-05T18:16:40Z",
+   "at_ms": 1793902600000
+  }
+ ],
+ "read_ms": 1794132000000,
+ "complete_from_ms": 1791911407000
+}

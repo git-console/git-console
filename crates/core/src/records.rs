@@ -329,6 +329,11 @@ pub struct Landed {
     pub ci_took_ms: Option<i64>,
     /// The longest a first attempt waited to start; `null`: not known.
     pub ci_queued_ms: Option<i64>,
+    /// How long after it landed its first release was published
+    /// (NEX-313). `null` without a GitHub Release time: a tag of a repo
+    /// without releases, an unreleased or unknown commit, or a release
+    /// published before the commit landed.
+    pub released_after_ms: Option<i64>,
     pub trust: Trust,
 }
 
@@ -359,7 +364,58 @@ pub struct Branch {
     pub landed_at_ms: i64,
     pub ci: &'static str,
     pub failed: Vec<String>,
+    /// What waits to ship (NEX-313): the commits above the newest
+    /// release, `"no_releases"`, or `"unknown"`.
+    pub unreleased: Unreleased,
+    /// Why `unreleased` is `"unknown"`: `not_read` (releases never read,
+    /// or the repo has no landed sync), `behind` (the newest landing is
+    /// not on the stored chain, or ngt fetched its event after the last
+    /// read of releases), `unplaced` (a release that may hold more is not
+    /// placed yet), `cut` (the list of releases may miss one that holds
+    /// the oldest waiting commit), `none_in_reach` (no release in reach
+    /// holds a commit of the branch). `null` otherwise.
+    pub unknown_reason: Option<&'static str>,
     pub trust: Trust,
+}
+
+/// The commits on the default branch above its newest release
+/// (NEX-313), `"no_releases"` (the repo has no release and no tag), or
+/// `"unknown"`: the list of releases is cut or not read, the newest
+/// release is not placed yet, no release in reach holds a commit of the
+/// branch, or the branch is not read to its tip.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Unreleased {
+    Since(UnreleasedSince),
+    Word(UnreleasedWord),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum UnreleasedWord {
+    NoReleases,
+    Unknown,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct UnreleasedSince {
+    /// The release that holds the most of the branch: by its place on the
+    /// first-parent chain, never by name or date. Never a moving tag.
+    pub since_tag: String,
+    pub prerelease: bool,
+    /// Its publish time; `null` for a tag of a repo without releases.
+    pub released_at_ms: Option<i64>,
+    /// First-parent commits above it, up to the tip: each merge counts
+    /// once. Can count commits older than the window.
+    pub commits: u64,
+    /// When the oldest of them landed; `null` with none, or when that
+    /// commit is not stored as a landing.
+    pub oldest_landed_ms: Option<i64>,
+    /// The read of releases the count comes from.
+    pub read_at_ms: i64,
+    /// The last read of releases failed: a release published since then
+    /// is missing.
+    pub read_failed: bool,
 }
 
 /// The end of a snapshot: no cursor.

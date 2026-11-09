@@ -895,9 +895,28 @@ only when the stored field of its own direction is 0.
     counts. A backport (cherry-pick) is "not contained": this goes by
     ancestry only. The row reads `unknown` when the commit is not on the
     stored chain, when a tag published after it landed has no place, when
-    it landed before the list's complete time, or when it landed after the
-    last good read; `unreleased` only otherwise. A failed read keeps the
+    it landed before the list's complete time, or when its event was
+    fetched (`events.fetched_at_ms`) after the last good read
+    (`tags_success_ms`): both on ngt's clock, as GitHub's can run ahead
+    (review of #472); `unreleased` only otherwise. A failed read keeps the
     stored list and sets `tags_error`.
+    What waits to ship on a branch (NEX-313) is read from the same rows,
+    with no host call: the chain's top number less the `base_seq` of the
+    release placed highest (the latest published at one place; never a
+    moving tag, never one with `base_seq` 0 or NULL), and when the commit
+    one above that place landed. It is not known when the list was never
+    read; when the repo's newest landed commit in reach (30 days; events
+    stay 90) has no `main_chain` row, or its event was fetched after the
+    last good read (`fetched_at_ms` against `tags_success_ms`): a failed
+    read after a landing leaves the chain below the tip, and a walk below
+    the chain (rule 39) can move the chain to the tip without a read; when
+    a release with no place was published after the oldest waiting commit
+    landed; when the list is complete only from after that landing, or
+    that landing is not stored (the list never holds a release from before
+    the reach); when no release in reach has a place above 0; and when
+    nothing landed in reach, since the sync then reads no releases. A
+    row's time to release is its first release's `at_ms` less its landing,
+    for `releases` only, and only when not negative.
 
 21. What changed since a red workflow was green (NEX-68), read from
     `workflow_runs` and `main_chain`, with no host call. A workflow's result

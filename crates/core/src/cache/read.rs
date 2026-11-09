@@ -4282,7 +4282,8 @@ fn landed_rows<P: rusqlite::Params>(
                          WHEN p.size_head = p.head_sha THEN p.changed_files END,
                     c.reverts_known, c.reverts_oid, t.pr_state, t.pr_number,
                     t.oid IS NOT NULL OR tm.oid IS NOT NULL,
-                    CASE WHEN c.pr_title IS NOT NULL THEN c.pr_author_kind ELSE p.author_kind END
+                    CASE WHEN c.pr_title IS NOT NULL THEN c.pr_author_kind ELSE p.author_kind END,
+                    e.fetched_at_ms
              FROM landed_commits c
              JOIN events e ON e.event_key = c.event_key
              JOIN repos r ON r.repo_db_id = c.repo_db_id
@@ -4323,7 +4324,8 @@ fn landed_rows<P: rusqlite::Params>(
             Option<i64>,
             Option<i64>,
         ),
-        Option<i64>,
+        // The repo's CI retention, and when ngt fetched the landing's event.
+        (Option<i64>, i64),
         PrPart,
         RevertPart,
     );
@@ -4360,7 +4362,7 @@ fn landed_rows<P: rusqlite::Params>(
                     r.get(12)?,
                     r.get(13)?,
                 ),
-                r.get(14)?,
+                (r.get(14)?, r.get(26)?),
                 (
                     r.get(15)?,
                     r.get(16)?,
@@ -4462,7 +4464,7 @@ fn landed_rows<P: rusqlite::Params>(
     for (
         (repo, oid, headline, author, at, kind),
         (actor, pos, state, number, repo_id, push, queue, seq),
-        retention_days,
+        (retention_days, fetched),
         (pr_title, pr_author, additions, deletions, changed_files, author_kind),
         (known, target, t_state, t_number, on_branch),
     ) in raw
@@ -4567,6 +4569,14 @@ fn landed_rows<P: rusqlite::Params>(
                 }
             }
         };
+        let (tags, held) = match releases.entry(repo_id) {
+            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                e.insert((release_tags(conn, repo_id)?, tag_state(conn, repo_id)?))
+            }
+        };
+        let release = crate::landed::first_release(seq, at, fetched, tags, held);
+        let released_after_ms = crate::landed::released_after(&release, at, tags, held);
         rows.push(LandedRow {
             retention: crate::ci::Retention {
                 days: retention_days
@@ -4609,15 +4619,10 @@ fn landed_rows<P: rusqlite::Params>(
             },
             passed_on_retry,
             timing,
-            release: {
-                let (tags, state) = match releases.entry(repo_id) {
-                    std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
-                    std::collections::hash_map::Entry::Vacant(e) => {
-                        e.insert((release_tags(conn, repo_id)?, tag_state(conn, repo_id)?))
-                    }
-                };
-                crate::landed::first_release(seq, at, tags, state)
-            },
+            release,
+            seq,
+            released_after_ms,
+            fetched_at_ms: fetched,
         });
     }
     Ok(rows)
@@ -5188,6 +5193,12 @@ fn window_facts(
         .collect::<Result<_>>()?
     };
     let branch_repos = branch_rows(tx, &in_scope, now_ms)?.repos;
+    // Each repo's newest landing in reach (NEX-313): no landing in reach
+    // is a quiet branch, whose releases ngt no longer reads.
+    let mut tips: std::collections::HashMap<String, crate::landed::LandedRow> = branch_repos
+        .iter()
+        .filter_map(|rows| rows.first().map(|r| (r.repo.clone(), r.clone())))
+        .collect();
     let branches = branch_repos.len() as u64;
     let (red, _, unknown) = crate::ci::branches(branch_repos, now_ms);
     let main = crate::landed::MainState {
@@ -5195,12 +5206,85 @@ fn window_facts(
         repos: branches,
         unknown: unknown as u64,
     };
+    let releases = in_scope
+        .iter()
+        .map(|id| repo_releases(tx, to_i64(*id, "repo ID")?, &mut tips))
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        .flatten()
+        .collect();
     Ok(crate::landed::WindowFacts {
         reverted: reverted.max(0) as u64,
         took,
         main,
         hours: Default::default(),
+        releases,
     })
+}
+
+/// One repo's releases and what waits for one (NEX-313), from the stored
+/// list and chain only. `None`: the repo has no landed sync row.
+fn repo_releases(
+    tx: &Connection,
+    repo: i64,
+    tips: &mut std::collections::HashMap<String, crate::landed::LandedRow>,
+) -> Result<Option<crate::landed::RepoReleases>> {
+    use crate::landed::{RepoReleases, newest_holding, unreleased};
+    let Some((name, read_failed, top)): Option<(String, bool, Option<i64>)> = tx
+        .query_row(
+            "SELECT r.full_name, s.tags_error IS NOT NULL,
+                    (SELECT max(seq) FROM main_chain WHERE repo_db_id = r.repo_db_id)
+             FROM repos r JOIN landed_sync s ON s.repo_db_id = r.repo_db_id
+             WHERE r.repo_db_id = ?1",
+            [repo],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(|e| Error::cache("read release scope", e))?
+    else {
+        return Ok(None);
+    };
+    let tags = release_tags(tx, repo)?;
+    let state = tag_state(tx, repo)?;
+    // The newest landing in reach, as the feed orders rows. When ngt
+    // fetched its event is compared with the read of releases on ngt's
+    // own clock, never GitHub's (review of #472).
+    let tip = tips.remove(&name);
+    // When the oldest commit above the newest release landed.
+    let oldest = match newest_holding(&tags).and_then(|t| t.base_seq) {
+        Some(base) => tx
+            .prepare_cached(
+                "SELECT e.occurred_at_ms FROM main_chain mc
+                 JOIN landed_commits c ON c.repo_db_id = mc.repo_db_id AND c.oid = mc.oid
+                 JOIN events e ON e.event_key = c.event_key
+                 WHERE mc.repo_db_id = ?1 AND mc.seq = ?2",
+            )
+            .and_then(|mut s| {
+                s.query_row(params![repo, base + 1], |r| r.get(0))
+                    .optional()
+            })
+            .map_err(|e| Error::cache("read the oldest unreleased landing", e))?,
+        None => None,
+    };
+    let unreleased = unreleased(
+        &tags,
+        &state,
+        top,
+        tip.as_ref().map(|t| (t.seq, t.fetched_at_ms)),
+        oldest,
+    );
+    let placed = tags
+        .into_iter()
+        .filter(|t| !t.moving && t.base_seq.is_some_and(|b| b > 0))
+        .collect();
+    Ok(Some(RepoReleases {
+        repo: name,
+        source: state.source,
+        placed,
+        unreleased,
+        read_failed,
+        tip,
+    }))
 }
 
 /// A landed commit `c` whose CI failed, by `ci_of`'s rule (NEX-266): a

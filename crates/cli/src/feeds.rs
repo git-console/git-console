@@ -149,7 +149,7 @@ pub async fn landed(
         .iter()
         .map(|r| agent::project(agent::landed(r, src.now_ms, &vis), opts.fields.as_deref()))
         .collect();
-    rows.extend(agent::branches(&feed.rows, src.now_ms, &vis));
+    rows.extend(agent::branches(&feed, src.now_ms, &vis));
     let (scope, note) = repo_scope(
         args.repo.as_deref(),
         feed.repos + feed.unsynced,
@@ -1904,7 +1904,36 @@ fn human(r: &Value, now_ms: i64) -> String {
                 text
             )
         }
-        Some("branch") => format!("{}  tip {}  {}", s("repo"), short("tip"), s("ci")),
+        Some("branch") => {
+            let mut line = format!("{}  tip {}  {}", s("repo"), short("tip"), s("ci"));
+            // What waits to ship (NEX-313); a repo with no releases says
+            // nothing.
+            match &r["unreleased"] {
+                Value::Object(u) => {
+                    line.push_str(&format!(
+                        "  unreleased {} since {}",
+                        u.get("commits").and_then(Value::as_u64).unwrap_or_default(),
+                        u.get("since_tag")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                    ));
+                    // The last read failed: a release since may be
+                    // missing (review of #472).
+                    if let (Some(true), Some(at)) = (
+                        u.get("read_failed").and_then(Value::as_bool),
+                        u.get("read_at_ms").and_then(Value::as_i64),
+                    ) {
+                        line.push_str(&format!(
+                            " (releases read {})",
+                            ngt_core::time::ago(now_ms, at)
+                        ));
+                    }
+                }
+                Value::String(w) if w == "unknown" => line.push_str("  unreleased not known"),
+                _ => {}
+            }
+            line
+        }
         _ => r.to_string(),
     }
 }
@@ -2344,18 +2373,35 @@ mod tests {
         });
         let branch = serde_json::json!({
             "type": "branch", "repo": "o/r", "tip": "a".repeat(40), "ci": "pass",
+            "unreleased": { "since_tag": "v2.62.0", "commits": 14 },
+        });
+        let stale = serde_json::json!({
+            "type": "branch", "repo": "o/u", "tip": "d".repeat(40), "ci": "pass",
+            "unreleased": { "since_tag": "v1.0", "commits": 2, "read_failed": true,
+                            "read_at_ms": NOW - 2 * HOUR },
+        });
+        let unknown = serde_json::json!({
+            "type": "branch", "repo": "o/s", "tip": "b".repeat(40), "ci": "fail",
+            "unreleased": "unknown",
+        });
+        let none = serde_json::json!({
+            "type": "branch", "repo": "o/t", "tip": "c".repeat(40), "ci": "pass",
+            "unreleased": "no_releases",
         });
         let end = serde_json::json!({ "type": "end", "count": 1, "more": false, "next": null });
         assert_eq!(
             render(
                 OutputMode::Human,
                 meta("landed"),
-                vec![landed, branch],
+                vec![landed, branch, unknown, none, stale],
                 end,
                 None
             ),
             "o/r  aaaaaaa  #5  pass  unreleased  Fix\n\
-             o/r  tip aaaaaaa  pass\n\
+             o/r  tip aaaaaaa  pass  unreleased 14 since v2.62.0\n\
+             o/s  tip bbbbbbb  fail  unreleased not known\n\
+             o/t  tip ccccccc  pass\n\
+             o/u  tip ddddddd  pass  unreleased 2 since v1.0 (releases read 2h ago)\n\
              1 landed commit · 1 repo · synced 1h ago · me@github.com"
         );
     }

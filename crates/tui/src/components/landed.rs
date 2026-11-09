@@ -150,8 +150,10 @@ const ENTRIES: [Entry; 17] = [
             Key::char('3'),
             Key::char('4'),
             Key::char('5'),
+            // NEX-313: the Unreleased tab, added last.
+            Key::char('6'),
         ],
-        hint: "tab/1-5",
+        hint: "tab/1-6",
         label: "quick filter",
         priority: 3,
         group: Group::Navigate,
@@ -204,13 +206,15 @@ type Tint = (Change, std::cell::Cell<Option<i64>>);
 const TINTS_AT_MOST: usize = 8;
 
 /// The quick filters (founder, NEX-262): each is a `/` query, and the
-/// user's own `/` filter applies on top.
-const TABS: [(&str, &str); 5] = [
+/// user's own `/` filter applies on top. Tabs are only added, at the end
+/// (NEX-313: Unreleased).
+const TABS: [(&str, &str); 6] = [
     ("All", ""),
     ("Red", "ci:fail"),
     ("Reverts", "is:revert|reverted"),
     ("Direct", "is:direct"),
     ("Bots", "is:bot"),
+    ("Unreleased", "is:unreleased"),
 ];
 
 /// Cells of the release column.
@@ -317,6 +321,9 @@ fn author_of(r: &LandedRow) -> (Option<&str>, ngt_proto::AuthorKind) {
 /// Red workflows the footer explains at most (NEX-68).
 const RED_SHOWN: usize = 3;
 
+/// Repos whose unreleased commits the summary names at most (NEX-313).
+const UNRELEASED_SHOWN: usize = 3;
+
 const MOVE: usize = 0;
 const OPEN: usize = 1;
 const PAGE: usize = 2;
@@ -356,6 +363,9 @@ struct Columns {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Row {
     Day(Date),
+    /// A release's place among the rows (NEX-313): the repo's index in
+    /// the facts' releases, and the release's in its `placed`.
+    Release(usize, usize),
     Commit(usize),
 }
 
@@ -366,6 +376,9 @@ pub struct LandedView {
     opened: Filter,
     feed: Option<Feed>,
     widest: Widest,
+    /// Per repo, the rows read that wait for a release (NEX-313),
+    /// counted when the feed arrives.
+    listed: std::collections::HashMap<String, u64>,
     error: Option<String>,
     /// The first read on its way (NEX-255).
     wait: super::status::Wait,
@@ -498,6 +511,16 @@ pub(crate) fn release_words(r: &Release, t: &Theme) -> (String, Style) {
     }
 }
 
+/// How long a change waited for its release (NEX-313), cut, never
+/// rounded up: `40m`, `5h 3m`, `2d 3h`.
+fn wait(ms: i64) -> String {
+    const DAY_MS: i64 = 86_400_000;
+    if ms < DAY_MS {
+        return duration(ms);
+    }
+    format!("{}d {}h", ms / DAY_MS, (ms % DAY_MS) / 3_600_000)
+}
+
 /// Enter and `C` on this commit open its runs (NEX-290): no PR number is
 /// stored, and runs need only the commit's SHA. A force push that names
 /// a PR keeps opening that PR, as it did.
@@ -523,6 +546,81 @@ fn local(ms: i64, tz: &TimeZone) -> Option<jiff::Zoned> {
         .map(|t| t.to_zoned(tz.clone()))
 }
 
+/// Where each release goes among the rows shown (NEX-313): above the
+/// newest row it holds, below the row of its repo shown before, which it
+/// does not hold. Rows are newest first, so per repo the places only go
+/// down; a row off the stored chain places nothing. A release that holds
+/// the first row of its repo shown heads it only when it sits on that
+/// row: else its place is among rows not shown.
+struct Heads<'a> {
+    /// Per repo: its index in the facts, its releases newest place first
+    /// (with their index), the next to place, and the place of the last
+    /// row shown.
+    repos: std::collections::HashMap<&'a str, Repo>,
+}
+
+struct Repo {
+    at: usize,
+    order: Vec<(i64, usize)>,
+    next: usize,
+    above: Option<i64>,
+}
+
+impl<'a> Heads<'a> {
+    fn new(feed: &'a Feed) -> Self {
+        let releases = feed.facts.as_ref().map_or(&[][..], |w| &w.releases[..]);
+        let repos = releases
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| !r.placed.is_empty())
+            .map(|(at, r)| {
+                let mut order: Vec<(i64, usize)> = r
+                    .placed
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, t)| Some((t.base_seq?, i)))
+                    .collect();
+                // Newest place first; at one place, the latest published.
+                order.sort_by(|a, b| {
+                    b.0.cmp(&a.0)
+                        .then(r.placed[b.1].tag.at_ms.cmp(&r.placed[a.1].tag.at_ms))
+                });
+                (
+                    r.repo.as_str(),
+                    Repo {
+                        at,
+                        order,
+                        next: 0,
+                        above: None,
+                    },
+                )
+            })
+            .collect();
+        Self { repos }
+    }
+
+    /// The heads that go right above `r`.
+    fn before(&mut self, r: &LandedRow, rows: &mut Vec<Row>) {
+        let (Some(seq), Some(repo)) = (r.seq, self.repos.get_mut(r.repo.as_str())) else {
+            return;
+        };
+        while let Some(&(base, i)) = repo.order.get(repo.next) {
+            let shown_above = match repo.above {
+                Some(above) => base < above,
+                None => base == seq,
+            };
+            if base < seq {
+                break;
+            }
+            if shown_above {
+                rows.push(Row::Release(repo.at, i));
+            }
+            repo.next += 1;
+        }
+        repo.above = Some(seq);
+    }
+}
+
 impl LandedView {
     pub fn new(filter: Filter, tz: TimeZone) -> Self {
         Self {
@@ -530,6 +628,7 @@ impl LandedView {
             filter,
             feed: None,
             widest: Widest::default(),
+            listed: Default::default(),
             error: None,
             wait: super::status::Wait::default(),
             rows: Vec::new(),
@@ -731,7 +830,7 @@ impl LandedView {
     fn chosen(&self) -> Option<&LandedRow> {
         match self.rows.get(self.sel)? {
             Row::Commit(i) => self.feed.as_ref()?.rows.get(*i),
-            Row::Day(_) => None,
+            Row::Day(_) | Row::Release(..) => None,
         }
     }
 
@@ -762,12 +861,11 @@ impl LandedView {
             }
         }
         let page = self.page.get().max(1);
-        // Keep the day header above the first commit of a day in view.
-        let head = if self.sel > 0 && matches!(self.rows[self.sel - 1], Row::Day(_)) {
-            self.sel - 1
-        } else {
-            self.sel
-        };
+        // Keep the day and release heads above a commit in view.
+        let mut head = self.sel;
+        while head > 0 && !matches!(self.rows[head - 1], Row::Commit(_)) {
+            head -= 1;
+        }
         if head < self.top {
             self.top = head;
         } else if self.sel >= self.top + page {
@@ -788,6 +886,7 @@ impl LandedView {
         let mut passing = 0;
         let (mut any_pr, mut any_open) = (false, false);
         let mut counts = [0; TABS.len()];
+        let mut heads = Heads::new(feed);
         for (i, r) in feed
             .rows
             .iter()
@@ -812,6 +911,7 @@ impl LandedView {
                 rows.push(Row::Day(d));
                 day = Some(d);
             }
+            heads.before(r, &mut rows);
             rows.push(Row::Commit(i));
         }
         self.passing = passing;
@@ -824,7 +924,7 @@ impl LandedView {
             .and_then(|(repo, oid)| {
                 self.rows.iter().position(|row| match row {
                     Row::Commit(i) => feed.rows[*i].repo == repo && feed.rows[*i].oid == oid,
-                    Row::Day(_) => false,
+                    Row::Day(_) | Row::Release(..) => false,
                 })
             })
             .unwrap_or(self.sel);
@@ -1007,6 +1107,7 @@ impl LandedView {
         });
         let mut lines: Vec<Line<'static>> = std::iter::once(Line::from(spans))
             .chain(self.red_line(f, ctx))
+            .chain(self.unreleased_line(f, ctx))
             .chain(notes)
             .collect();
         // The notes say how far to trust the data: they rank above the
@@ -1135,6 +1236,199 @@ impl LandedView {
         )
     }
 
+    /// A release's head between the rows (NEX-313): a faint rule with its
+    /// name and, for a GitHub Release, when it was published; a tag's
+    /// commit time is no release time. The repo's name when the rows
+    /// span repos.
+    fn release_head(
+        &self,
+        feed: &Feed,
+        repo: usize,
+        tag: usize,
+        ctx: &Ctx<'_>,
+        cols: usize,
+    ) -> Line<'static> {
+        let t = ctx.theme;
+        let Some(r) = feed.facts.as_ref().and_then(|w| w.releases.get(repo)) else {
+            return Line::raw("");
+        };
+        let Some(s) = r.placed.get(tag) else {
+            return Line::raw("");
+        };
+        let mut text = String::new();
+        if self.filter.repo.is_none() && feed.repos > 1 {
+            text.push_str(&format!("{} ", clean(&r.repo)));
+        }
+        text.push_str(&clean(&s.tag.name));
+        if s.tag.prerelease {
+            text.push_str(" (pre)");
+        }
+        if r.source == Some(ngt_core::landed::TagSource::Releases) {
+            text.push_str(&format!(
+                " · released {}",
+                super::feed::when(s.tag.at_ms, ctx.now_ms, &self.tz)
+            ));
+        }
+        let rule = t.icons.rule.repeat(2);
+        let room = cols.saturating_sub(LEAD + 2 * (width(&rule) + 1));
+        Line::from(vec![
+            Span::raw(" ".repeat(LEAD)),
+            Span::styled(format!("{rule} "), t.rule),
+            Span::styled(
+                fit(&text, room, t.icons.ellipsis).trim_end().to_owned(),
+                t.faint,
+            ),
+            Span::styled(format!(" {rule}"), t.rule),
+        ])
+    }
+
+    /// What waits to ship (NEX-313), under the summary: with one repo in
+    /// scope its count, the release it is since and the oldest wait, or
+    /// why that is not known; with more, the repos that wait, the oldest
+    /// wait first, and how many are not known. A repo with no release
+    /// says nothing, as a repo where nothing landed in reach.
+    fn unreleased_line(&self, f: &Feed, ctx: &Ctx<'_>) -> Option<Line<'static>> {
+        use ngt_core::landed::{NotKnown, Unreleased};
+        let t = ctx.theme;
+        let releases = &f.facts.as_ref()?.releases;
+        // One repo in scope: a filter, or a world of one. A world where
+        // only one repo synced yet still names it (review of #472).
+        let one = self.filter.repo.is_some() || f.repos + f.unsynced == 1;
+        let sep = if one { " · " } else { ", " };
+        // A read cut at its limit left older rows out: the rows read that
+        // wait are a floor, and a floor of 0 says nothing.
+        let cut = (f.rows.len() as u64) < f.total;
+        let since = |repo: &str, w: &ngt_core::landed::Waiting, read_failed: bool| {
+            let mut spans = vec![
+                Span::raw(w.commits.to_string()),
+                Span::styled(
+                    if w.commits == 1 {
+                        " commit since "
+                    } else {
+                        " commits since "
+                    },
+                    t.muted,
+                ),
+                Span::raw(clean(&w.tag)),
+            ];
+            let mut about = Vec::new();
+            if w.prerelease {
+                about.push("pre".to_owned());
+            }
+            if let Some(at) = w.released_at_ms {
+                about.push(ago(ctx.now_ms, at));
+            }
+            if !about.is_empty() {
+                spans.push(Span::styled(format!(" ({})", about.join(", ")), t.muted));
+            }
+            // The rows that wait can be fewer: the count reaches past the
+            // window, and GitHub's activity can miss a landing (review of
+            // #472). Said only when they differ, so two numbers never read
+            // as one.
+            let listed = self.listed.get(repo).copied().unwrap_or(0);
+            if listed != w.commits && !(cut && listed == 0) {
+                let floor = if cut { "at least " } else { "" };
+                spans.push(Span::styled(
+                    format!("{sep}{floor}{listed} in this window"),
+                    t.muted,
+                ));
+            }
+            if let Some(at) = w.oldest_landed_ms {
+                spans.push(Span::styled(
+                    format!("{sep}oldest {}", age(ctx.now_ms, at)),
+                    t.muted,
+                ));
+            }
+            // The last read failed: a release since then is missing.
+            if read_failed {
+                spans.push(Span::styled(
+                    format!(" · releases read {}", ago(ctx.now_ms, w.read_ms)),
+                    t.warn,
+                ));
+            }
+            spans
+        };
+        let mut spans = vec![Span::styled(" Unreleased ", t.muted)];
+        if one {
+            let r = releases.first()?;
+            match &r.unreleased {
+                Unreleased::Known(w) => spans.extend(since(&r.repo, w, r.read_failed)),
+                Unreleased::NoReleases | Unreleased::Unknown(NotKnown::Quiet) => return None,
+                Unreleased::Unknown(why) => {
+                    let why = match why {
+                        NotKnown::NotRead => "releases not read yet".to_owned(),
+                        NotKnown::Behind => "releases not read since the last landing".into(),
+                        NotKnown::Unplaced(name) => {
+                            format!("{} not placed on main yet", clean(name))
+                        }
+                        NotKnown::Cut => "the list of releases may miss an older one".into(),
+                        NotKnown::NoneInReach => {
+                            "no release in 30 days holds a commit of main".into()
+                        }
+                        NotKnown::Quiet => String::new(),
+                    };
+                    spans.push(Span::styled(
+                        format!("{} {NOT_KNOWN}", t.icons.unknown),
+                        t.muted,
+                    ));
+                    spans.push(Span::styled(format!(" · {why}"), t.muted));
+                }
+            }
+            return Some(Line::from(spans));
+        }
+        let mut waiting: Vec<_> = releases
+            .iter()
+            .filter_map(|r| match &r.unreleased {
+                Unreleased::Known(w) if w.commits > 0 => Some((r, w)),
+                _ => None,
+            })
+            .collect();
+        let unknown = releases
+            .iter()
+            .filter(
+                |r| matches!(&r.unreleased, Unreleased::Unknown(why) if *why != NotKnown::Quiet),
+            )
+            .count();
+        if waiting.is_empty() && unknown == 0 {
+            return None;
+        }
+        // The oldest wait first; a wait with no time last.
+        waiting.sort_by_key(|(r, w)| {
+            (
+                w.oldest_landed_ms.is_none(),
+                w.oldest_landed_ms,
+                r.repo.clone(),
+            )
+        });
+        for (i, (r, w)) in waiting.iter().take(UNRELEASED_SHOWN).enumerate() {
+            if i > 0 {
+                spans.push(Span::styled(" · ", t.faint));
+            }
+            spans.push(Span::styled(format!("{} ", clean(&r.repo)), t.muted));
+            spans.extend(since(&r.repo, w, r.read_failed));
+        }
+        if waiting.len() > UNRELEASED_SHOWN {
+            spans.push(Span::styled(
+                format!(" · {} more", waiting.len() - UNRELEASED_SHOWN),
+                t.muted,
+            ));
+        }
+        if unknown > 0 {
+            if !waiting.is_empty() {
+                spans.push(Span::styled(" · ", t.faint));
+            }
+            spans.push(Span::styled(
+                format!(
+                    "{} {NOT_KNOWN} in {unknown} {}",
+                    t.icons.unknown,
+                    if unknown == 1 { "repo" } else { "repos" }
+                ),
+                t.muted,
+            ));
+        }
+        Some(Line::from(spans))
+    }
+
     /// What the preview reads for `row`: its PR by number, or, with no
     /// PR number, its commit's runs (founder, 2026-11-05). The CI
     /// board's branches read theirs so too.
@@ -1218,7 +1512,15 @@ impl LandedView {
             ));
         }
         let (release, style) = release_fact(&row.release, cols, t);
-        lines.extend(fact("Release", vec![Span::styled(release, style)], cols, t));
+        let mut release = vec![Span::styled(release, style)];
+        // From a GitHub Release's publish time only (NEX-313).
+        if let Some(after) = row.released_after_ms {
+            release.push(Span::styled(
+                format!(" · {} after landing", wait(after)),
+                t.muted,
+            ));
+        }
+        lines.extend(fact("Release", release, cols, t));
         for words in [
             revert_words("Reverts", &row.reverts),
             self.reverted_words(row, "Reverted by"),
@@ -1394,7 +1696,12 @@ impl LandedView {
             details.push(format!("merged by {}", clean(actor)));
         }
         let (release, _) = release_label(&row.release, 80, t);
-        details.push(release.trim_end().to_owned());
+        let mut release = release.trim_end().to_owned();
+        // From a GitHub Release's publish time only (NEX-313).
+        if let Some(after) = row.released_after_ms {
+            release.push_str(&format!(" {} after landing", wait(after)));
+        }
+        details.push(release);
         let mut first = vec![Span::styled(format!(" {}", details.join(" · ")), t.muted)];
         // The PR's size (a rebase merge lands its commits one by one).
         if let Some(size) = row.size {
@@ -2220,6 +2527,10 @@ impl Component for LandedView {
                     .or_else(|| self.chosen().map(|r| (r.repo.clone(), r.oid.clone())));
                 self.feed = Some((**feed).clone());
                 self.widest = Widest::of(feed);
+                self.listed.clear();
+                for r in feed.rows.iter().filter(|r| r.release == Release::NotYet) {
+                    *self.listed.entry(r.repo.clone()).or_default() += 1;
+                }
                 self.error = None;
                 self.build(keep);
             }
@@ -2405,6 +2716,7 @@ impl Component for LandedView {
                     ),
                     t.faint,
                 ),
+                Row::Release(repo, tag) => self.release_head(feed, *repo, *tag, ctx, cols),
                 Row::Commit(i) if at == self.sel => {
                     ctx.select_row(body, at - top);
                     let r = &feed.rows[*i];

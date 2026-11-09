@@ -2605,6 +2605,17 @@
             },
             "trust": {
               "$ref": "#/$defs/Trust"
+            },
+            "unknown_reason": {
+              "description": "Why `unreleased` is `\"unknown\"`: `not_read` (releases never read,\nor the repo has no landed sync), `behind` (the newest landing is\nnot on the stored chain, or ngt fetched its event after the last\nread of releases), `unplaced` (a release that may hold more is not\nplaced yet), `cut` (the list of releases may miss one that holds\nthe oldest waiting commit), `none_in_reach` (no release in reach\nholds a commit of the branch). `null` otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "unreleased": {
+              "$ref": "#/$defs/Unreleased",
+              "description": "What waits to ship (NEX-313): the commits above the newest\nrelease, `\"no_releases\"`, or `\"unknown\"`."
             }
           },
           "required": [
@@ -2613,6 +2624,8 @@
             "landed_at_ms",
             "ci",
             "failed",
+            "unreleased",
+            "unknown_reason",
             "trust"
           ],
           "type": "object"
@@ -2749,6 +2762,14 @@
             "release": {
               "$ref": "#/$defs/Release"
             },
+            "released_after_ms": {
+              "description": "How long after it landed its first release was published\n(NEX-313). `null` without a GitHub Release time: a tag of a repo\nwithout releases, an unreleased or unknown commit, or a release\npublished before the commit landed.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "repo": {
               "type": "string"
             },
@@ -2812,6 +2833,7 @@
             "passed_on_retry",
             "ci_took_ms",
             "ci_queued_ms",
+            "released_after_ms",
             "trust"
           ],
           "type": "object"
@@ -3195,6 +3217,76 @@
         "UnknownWord": {
           "description": "The word `unknown`: ngt could not tell. Never a guess.",
           "enum": [
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "Unreleased": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/UnreleasedSince"
+            },
+            {
+              "$ref": "#/$defs/UnreleasedWord"
+            }
+          ],
+          "description": "The commits on the default branch above its newest release\n(NEX-313), `\"no_releases\"` (the repo has no release and no tag), or\n`\"unknown\"`: the list of releases is cut or not read, the newest\nrelease is not placed yet, no release in reach holds a commit of the\nbranch, or the branch is not read to its tip."
+        },
+        "UnreleasedSince": {
+          "properties": {
+            "commits": {
+              "description": "First-parent commits above it, up to the tip: each merge counts\nonce. Can count commits older than the window.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "oldest_landed_ms": {
+              "description": "When the oldest of them landed; `null` with none, or when that\ncommit is not stored as a landing.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "prerelease": {
+              "type": "boolean"
+            },
+            "read_at_ms": {
+              "description": "The read of releases the count comes from.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "read_failed": {
+              "description": "The last read of releases failed: a release published since then\nis missing.",
+              "type": "boolean"
+            },
+            "released_at_ms": {
+              "description": "Its publish time; `null` for a tag of a repo without releases.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "since_tag": {
+              "description": "The release that holds the most of the branch: by its place on the\nfirst-parent chain, never by name or date. Never a moving tag.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "since_tag",
+            "prerelease",
+            "released_at_ms",
+            "commits",
+            "oldest_landed_ms",
+            "read_at_ms",
+            "read_failed"
+          ],
+          "type": "object"
+        },
+        "UnreleasedWord": {
+          "enum": [
+            "no_releases",
             "unknown"
           ],
           "type": "string"

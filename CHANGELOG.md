@@ -7,6 +7,22 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Landed says what waits to ship (NEX-313): under the summary,
+  `Unreleased 18 commits since v2.103.3 (13d ago) · 17 in this window ·
+  oldest 12d`, the first-parent commits on the default branch above the
+  release placed highest on it, from the releases ngt already reads; `in
+  this window` counts the rows that wait, when that differs (`at least`
+  when the read stops at its row limit). A moving tag (`nightly`,
+  `latest`) never counts. A cut or unread list, a release not placed
+  yet, a branch read short of its tip, a branch where nothing landed in
+  30 days, and a repo whose releases hold no commit of the last 30 days
+  say `not known` and why, never a number. A faint head marks where each
+  release falls among the rows, and the preview says how long a change
+  waited for its GitHub Release (`1h 17m after landing`). A new
+  Unreleased tab (`6`, `is:unreleased`) comes last. `ngt landed` gives
+  `branch` records an `unreleased` field with an `unknown_reason`, also
+  for a repo with no row in the window, and rows a `released_after_ms`
+  field.
 - `activity` and `landed` give `meta.repo_not_found_at_ms` with
   `--repo` (NEX-312): when GitHub did not find that `[changes] repos`
   entry (a wrong name, or a repo this token cannot see) in the last

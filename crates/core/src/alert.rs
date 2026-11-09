@@ -307,6 +307,9 @@ mod tests {
     fn the_newest_settled_landing_decides() {
         use crate::landed::{Ci, LandedRow, PrLink, Release, RevertLink};
         let row = |repo: &str, ci| LandedRow {
+            seq: None,
+            released_after_ms: None,
+            fetched_at_ms: 0,
             repo: repo.into(),
             oid: "a".repeat(40),
             headline: String::new(),

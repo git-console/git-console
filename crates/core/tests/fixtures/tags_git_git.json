@@ -1,0 +1,37 @@
+{
+ "note": "git/git has no GitHub Release: its tags, newest commit first (TAG_COMMIT_DATE), read 2026-11-08; published_at is the tag's commit time. Read as of 2026-10-01, when they were in reach.",
+ "repo": "git/git",
+ "source": "tags",
+ "tags": [
+  {
+   "name": "v2.56.0",
+   "commit_oid": "a018953688f1b10bddf91bff8747068f5f4746a4",
+   "prerelease": false,
+   "at": "2026-09-28T04:20:04Z",
+   "at_ms": 1790569204000
+  },
+  {
+   "name": "v2.56.0-rc2",
+   "commit_oid": "3bc0341126508f78f5869cbfc0005e987efdf0c7",
+   "prerelease": false,
+   "at": "2026-09-22T12:36:33Z",
+   "at_ms": 1790080593000
+  },
+  {
+   "name": "v2.56.0-rc1",
+   "commit_oid": "12cb6293d6288865c1a133cf22accbaf99d13eb6",
+   "prerelease": false,
+   "at": "2026-09-16T16:07:56Z",
+   "at_ms": 1789574876000
+  },
+  {
+   "name": "v2.56.0-rc0",
+   "commit_oid": "fa7f9290efe2bd22dd736689597b474b93798e11",
+   "prerelease": false,
+   "at": "2026-09-10T12:36:17Z",
+   "at_ms": 1789043777000
+  }
+ ],
+ "read_ms": 1790812800000,
+ "complete_from_ms": 1788134400000
+}

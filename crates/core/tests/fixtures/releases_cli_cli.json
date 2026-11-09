@@ -1,0 +1,196 @@
+{
+ "note": "cli/cli releases in reach (GraphQL releases, newest created first) and trunk's first-parent chain from its tip, newest first, read 2026-11-08. compare v2.103.3...trunk: ahead_by 71, 18 first-parent commits.",
+ "repo": "cli/cli",
+ "source": "releases",
+ "tags": [
+  {
+   "name": "v2.103.3",
+   "commit_oid": "63837fb778d6a39f02be0ce76ff89f2bc8d74bdc",
+   "prerelease": false,
+   "at": "2026-10-26T19:20:08Z",
+   "at_ms": 1793042408000
+  },
+  {
+   "name": "v2.103.2",
+   "commit_oid": "4f2cfe92e3499f8581bf39db77e0a1431fa7b55c",
+   "prerelease": false,
+   "at": "2026-10-23T20:24:12Z",
+   "at_ms": 1792787052000
+  },
+  {
+   "name": "v2.103.1",
+   "commit_oid": "64d175234b85aa7765c1f4cda058bd6353adb78f",
+   "prerelease": false,
+   "at": "2026-10-23T16:24:01Z",
+   "at_ms": 1792772641000
+  },
+  {
+   "name": "v2.103.0",
+   "commit_oid": "7948e8056e45ac3c729b829e0eafe2d0797a95c6",
+   "prerelease": false,
+   "at": "2026-10-21T15:33:31Z",
+   "at_ms": 1792596811000
+  },
+  {
+   "name": "v2.102.1",
+   "commit_oid": "89d7dcec017194af1d6f8853176b2dae9c1da762",
+   "prerelease": false,
+   "at": "2026-10-20T19:35:51Z",
+   "at_ms": 1792524951000
+  }
+ ],
+ "chain": [
+  {
+   "oid": "736c68f674113337685e3eb1f908602a03b8f99b",
+   "at": "2026-11-07T01:48:46Z",
+   "landed_at_ms": 1794016126000
+  },
+  {
+   "oid": "c235ae31c77c5aa99abdf947503b4f3649330938",
+   "at": "2026-11-06T19:41:01Z",
+   "landed_at_ms": 1793994061000
+  },
+  {
+   "oid": "205239fd8fa51df92ab47bd93b62aa2b230a07be",
+   "at": "2026-11-06T16:32:56Z",
+   "landed_at_ms": 1793982776000
+  },
+  {
+   "oid": "eeb44bc432c0107de002dadd34a61b4e2bd15882",
+   "at": "2026-11-03T17:40:13Z",
+   "landed_at_ms": 1793727613000
+  },
+  {
+   "oid": "c4513d446bf98cfcbe72ed83f17cd3220174d88f",
+   "at": "2026-11-03T00:25:42Z",
+   "landed_at_ms": 1793665542000
+  },
+  {
+   "oid": "9c399f1520a45f1bffb968d7d6565ea4112937fa",
+   "at": "2026-11-03T00:00:11Z",
+   "landed_at_ms": 1793664011000
+  },
+  {
+   "oid": "d06cd7d3e8925e9437ea6ac3029dd728a60c97fc",
+   "at": "2026-11-02T23:58:49Z",
+   "landed_at_ms": 1793663929000
+  },
+  {
+   "oid": "7e97c4c4f5124f5e74611c099a610989315f128b",
+   "at": "2026-11-02T16:18:51Z",
+   "landed_at_ms": 1793636331000
+  },
+  {
+   "oid": "9490d204a2ba95434153dedce99898ce9f281426",
+   "at": "2026-10-30T18:24:31Z",
+   "landed_at_ms": 1793384671000
+  },
+  {
+   "oid": "443baeba055cc78a0ff9fd9308dfc26aec860b87",
+   "at": "2026-10-30T17:30:27Z",
+   "landed_at_ms": 1793381427000
+  },
+  {
+   "oid": "30eb70ca63a800733d9b802cc69862579478b0c3",
+   "at": "2026-10-30T14:30:29Z",
+   "landed_at_ms": 1793370629000
+  },
+  {
+   "oid": "8553724d157cd73dd42c937c79c51787f86e814a",
+   "at": "2026-10-29T17:23:33Z",
+   "landed_at_ms": 1793294613000
+  },
+  {
+   "oid": "f7a06a18a91eef5c0b218b549dab64b86f36f8b9",
+   "at": "2026-10-28T16:14:44Z",
+   "landed_at_ms": 1793204084000
+  },
+  {
+   "oid": "674516ff39ccdaa8a525873f87552609dcda63de",
+   "at": "2026-10-28T09:58:29Z",
+   "landed_at_ms": 1793181509000
+  },
+  {
+   "oid": "93d24ce9ffefb6cc86bde89b50271457bb0ef9cb",
+   "at": "2026-10-27T14:38:50Z",
+   "landed_at_ms": 1793111930000
+  },
+  {
+   "oid": "5687d4ffe8191395b76b1389e74df20146037820",
+   "at": "2026-10-27T13:01:10Z",
+   "landed_at_ms": 1793106070000
+  },
+  {
+   "oid": "9be5608274eca527fbdf54020ead268ff605bad3",
+   "at": "2026-10-27T10:19:44Z",
+   "landed_at_ms": 1793096384000
+  },
+  {
+   "oid": "0186b810be23edeacfb50d4a43012b96c7df1d35",
+   "at": "2026-10-27T10:12:21Z",
+   "landed_at_ms": 1793095941000
+  },
+  {
+   "oid": "63837fb778d6a39f02be0ce76ff89f2bc8d74bdc",
+   "at": "2026-10-26T18:02:47Z",
+   "landed_at_ms": 1793037767000
+  },
+  {
+   "oid": "4f2cfe92e3499f8581bf39db77e0a1431fa7b55c",
+   "at": "2026-10-23T20:08:01Z",
+   "landed_at_ms": 1792786081000
+  },
+  {
+   "oid": "059f4975b5fa17303c483425cb50e19b709a3d63",
+   "at": "2026-10-23T19:39:11Z",
+   "landed_at_ms": 1792784351000
+  },
+  {
+   "oid": "64d175234b85aa7765c1f4cda058bd6353adb78f",
+   "at": "2026-10-23T16:00:04Z",
+   "landed_at_ms": 1792771204000
+  },
+  {
+   "oid": "e87ed4c751918d89c87b041913973770a770dc5c",
+   "at": "2026-10-23T10:09:35Z",
+   "landed_at_ms": 1792750175000
+  },
+  {
+   "oid": "ed84a97a559956853e4464fee3c0ff4262a0d6ac",
+   "at": "2026-10-22T20:33:12Z",
+   "landed_at_ms": 1792701192000
+  },
+  {
+   "oid": "5056c0a8ef34512be1d5b4120d4e4b30412ada8b",
+   "at": "2026-10-22T09:36:53Z",
+   "landed_at_ms": 1792661813000
+  },
+  {
+   "oid": "7948e8056e45ac3c729b829e0eafe2d0797a95c6",
+   "at": "2026-10-21T15:08:28Z",
+   "landed_at_ms": 1792595308000
+  },
+  {
+   "oid": "99750e1576b40a29afc3cb9e9737eef14fa2bcda",
+   "at": "2026-10-21T12:29:57Z",
+   "landed_at_ms": 1792585797000
+  },
+  {
+   "oid": "ae7b9715976c5508398b11dc8546e1279e10f6fc",
+   "at": "2026-10-21T12:06:47Z",
+   "landed_at_ms": 1792584407000
+  },
+  {
+   "oid": "547bf81aa5d68f6b4274abb6926c75252f254750",
+   "at": "2026-10-21T11:56:07Z",
+   "landed_at_ms": 1792583767000
+  },
+  {
+   "oid": "6314d776e1e33d9b12679b73711e0cace56c8c2f",
+   "at": "2026-10-21T11:45:18Z",
+   "landed_at_ms": 1792583118000
+  }
+ ],
+ "read_ms": 1794132000000,
+ "complete_from_ms": 1791453600000
+}

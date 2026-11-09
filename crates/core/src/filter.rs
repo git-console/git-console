@@ -795,7 +795,17 @@ const LANDED_FIELDS: &[Field] = &[
         "ci",
         &["pass", "fail", "running", "cancelled", "none", "unknown"],
     ),
-    values("is", &["released", "reverted", "revert", "direct", "bot"]),
+    values(
+        "is",
+        &[
+            "released",
+            "reverted",
+            "revert",
+            "direct",
+            "bot",
+            "unreleased",
+        ],
+    ),
 ];
 
 impl crate::landed::LandedRow {
@@ -885,6 +895,13 @@ impl Fields for crate::landed::LandedRow {
             ("is", "released") => match self.release {
                 Release::Tag { .. } => Some(true),
                 Release::NotYet | Release::NoReleases => Some(false),
+                Release::Unknown => None,
+            },
+            // Waits for a release (NEX-313): in none yet, in a repo that
+            // makes them. A repo with no releases waits for none.
+            ("is", "unreleased") => match self.release {
+                Release::NotYet => Some(true),
+                Release::Tag { .. } | Release::NoReleases => Some(false),
                 Release::Unknown => None,
             },
             ("is", "reverted" | "revert") => {
@@ -2282,6 +2299,9 @@ mod tests {
 
     fn landed(n: u64, repo: &str, pr: PrLink, ci: LandedCi) -> LandedRow {
         LandedRow {
+            seq: None,
+            released_after_ms: None,
+            fetched_at_ms: 0,
             repo: repo.into(),
             oid: format!("{n:0>40}"),
             headline: format!("commit {n}"),
@@ -2350,6 +2370,21 @@ mod tests {
         assert_eq!(ids("-pr:12"), [2, 4], "an unknown PR on no side");
         assert_eq!(ids("is:released"), [1]);
         assert_eq!(ids("-is:released"), [2], "unknown releases on no side");
+        // NEX-313: waits for a release; a repo with none waits for none.
+        rows[3].release = Release::NoReleases;
+        let ids = |line: &str| {
+            query(&rows, line, |r: &LandedRow| {
+                r.oid.trim_start_matches('0').parse().unwrap()
+            })
+        };
+        assert_eq!(ids("is:unreleased"), [2]);
+        assert_eq!(ids("-is:unreleased"), [1, 4], "unknown releases on no side");
+        rows[3].release = Release::Unknown;
+        let ids = |line: &str| {
+            query(&rows, line, |r: &LandedRow| {
+                r.oid.trim_start_matches('0').parse().unwrap()
+            })
+        };
         assert_eq!(ids("is:reverted"), [1]);
         assert_eq!(ids("-is:reverted"), [2, 4]);
         assert_eq!(ids("is:direct"), [2]);
