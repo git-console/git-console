@@ -452,7 +452,8 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   an author GitHub gave no account for (`(unknown)`, in every view and
   the CLI's text; never `ghost`, GitHub's real user for a deleted
   account; NEX-311) faint and italic; a tag on the title (`draft`, `merged`,
-  `re-review`) in its own tone, in brackets without colour; a draft's
+  `re-review`, `new activity`) in its own tone, in brackets without
+  colour; a draft's
   title muted. Tags and chips lose their brackets only with the
   terminal's tones (in the basic tier `faint` and `muted` are both
   `DIM`), and a row the last sync did not see keeps them. The selected
@@ -900,7 +901,7 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   age, size and files, then the thread counts at the right end.
 - The PR view and the path view (NEX-259, part 4): the PR view's fact
   labels (Size, Areas, Merge, Base, Shared, Review, CI, Stack, Labels,
-  Updated, Life, Landed) are faint, as the preview's; the size line
+  Updated, Looked, Life, Landed) are faint, as the preview's; the size line
   has its label too. A value
   ngt does not know says "not known", with why in brackets, in every
   fact, also the preview's and the Merge line's (`not known (not read
@@ -1032,6 +1033,73 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   the head seen to the head now, titled `since you looked 2h ago`; its
   line diffs say `seen..now`. No versions are read for it, so it places
   no threads.
+- Since you looked in the PR view (NEX-315): the view marks what came
+  since the user last left this PR's view, in the `new` tone and in
+  words, so it reads without colour and in ascii. The fact `Looked`,
+  under Updated, counts it in Activity's words: `4 new since you looked
+  40m ago`, `· the head changed` when the head on the PR's line is not
+  the one shown then, `the head changed since you looked 40m ago` with
+  nothing else new, and `nothing new since you looked 40m ago` (muted).
+  With nothing new shown while GitHub cut the conversation, the
+  threads or a thread's comments, it never says "nothing new": `none
+  shown new since you looked 40m ago · a cut list may hide new ones`
+  (warn), and after the head line `· a cut list may hide more`.
+  `4+ new` when the count may be short: GitHub cut the conversation and
+  its oldest comment shown came after the visit (the viewer's own too:
+  they can push a new one out), or cut the threads or a thread's
+  comments. Each new item ends its head with ` · new`: a conversation
+  comment and a thread's reply after their age (`nina · 10m ago · new:
+  Ran it…`), a review after its age, a thread that started since after
+  its place (`◉ src/retry.rs:84 · new`; its comments then have no mark
+  of their own), and under SINCE YOUR REVIEW each commit after the head
+  seen. A resolved thread draws one line, so it counts its new replies
+  there (`✓ src/client.rs:12 resolved · 1 new`): the marks add up to the
+  count. The open thread's `◉` is not a new mark: the mark is a word.
+  ```
+   Updated 12m ago · opened 5d ago · 3 comments · data from 2m ago
+   Looked  4 new since you looked 40m ago · the head changed
+   ...
+     ✓ jdoe          approved           20m ago · new
+   ...
+     mkoenig · 30m ago · new: Good catch, moving it.
+   ◉ src/retry.rs:84 · new
+  ```
+  The rules, so "new" is always true:
+  - New is what GitHub dates (a comment's `createdAt`, a review's
+    `submittedAt`) after the data the last visit showed: the newest
+    detail drawn then, as of the start of its fetch, or of the newest
+    time GitHub gave an item in it, if later (GitHub reads its answer
+    after the request starts; review of #468). GitHub had every older
+    item then. A detail counts as drawn after it stayed on screen for
+    300 ms, as the diff's seen lines do: Enter and a quick Esc see
+    nothing, and the view asks for a frame when the time is up. A
+    detail that came while the view was hidden, or after it left, was
+    not drawn; after Back, the 300 ms start again. Nothing is new
+    without a known time, and nothing the viewer wrote.
+  - The visit is kept when the view leaves (Back, another top-level
+    view, quit), not when it opens: the marks stay while the user
+    reads, also when a newer detail comes, and the next visit marks
+    only what was not drawn. A view that drew no detail keeps no visit.
+    A view keeps the first visit the session sends it: Back to it, and a
+    view brought back with `-` or `]`, keep the marks of their first
+    visit. Each answer counts the saves the session took before it; a
+    view opened after a save takes no answer that counts fewer (Esc and
+    Enter again before the first answer came). A visit never moves the
+    mark back: another window that showed older data later keeps the
+    newer data. The session sends the visit after the stored PR: reading
+    the seen file can take 20 ms or more (2,000 seen hunks in each of
+    200 PRs), and the PR does not wait for it. The marks come a moment
+    after the PR.
+  - Commits are placed by the head, never by their dates (an author
+    sets those): the commits after the head seen are new, when that
+    head is the reviewed commit or one of the commits listed since; a
+    force push leaves it out of the list, and then no commit is called
+    new.
+  - A first visit, or one ngt no longer keeps, marks nothing. The visit
+    is local state (`config.md`), one file per account; ngt keeps the
+    500 latest visits apart from the diffs' seen hunks.
+  - Not `:next`'s rule: `:next`'s `changed since you looked` compares
+    with the head of the diff the user last opened (NEX-261).
 - The PR view's Review line (NEX-263, part 1, founder 2026-11-01): GitHub's
   decision, then under it each reviewer's latest opinion as a glyph
   (`✓` approved in good, `✗` changes requested in alert), people and

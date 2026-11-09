@@ -439,6 +439,62 @@ fn list_ascii_80x24() {
     insta::assert_snapshot!(h.screen(80, 24));
 }
 
+/// NEX-315: rows GitHub says the user has not read: `:next`'s rule.
+fn unread() -> SectionView {
+    let mut view = normal();
+    for (pr, read) in view.prs.iter_mut().zip([Some(false), Some(true), None]) {
+        pr.details.as_mut().unwrap().read_by_viewer = read;
+    }
+    view
+}
+
+/// NEX-315: a row with activity the user has not read says so, as
+/// `:next` does; a read row and one whose read state is not known say
+/// nothing.
+#[test]
+fn a_row_with_unread_activity_says_new_activity() {
+    let h = Harness::new(IconSet::Unicode).with(unread());
+    let screen = h.screen(80, 24);
+    let row = |n: &str| {
+        screen
+            .lines()
+            .find(|l| l.contains(n))
+            .unwrap_or_else(|| panic!("{n}:\n{screen}"))
+    };
+    assert!(
+        row("#4812").contains("[new activity] Fix token"),
+        "{screen}"
+    );
+    assert!(!row("#9921").contains("new activity"), "read: {screen}");
+    assert!(
+        !row("#4807").contains("new activity"),
+        "not known: {screen}"
+    );
+    assert_eq!(screen.matches("new activity").count(), 1, "{screen}");
+    // It is in the tone of what is new.
+    let h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(unread());
+    assert_eq!(colour_of(&h, "new activity"), 'c');
+}
+
+#[test]
+fn list_new_activity_80x24() {
+    insta::assert_snapshot!(Harness::new(IconSet::Unicode).with(unread()).screen(80, 24));
+}
+
+#[test]
+fn list_new_activity_200x50() {
+    insta::assert_snapshot!(
+        Harness::new(IconSet::Unicode)
+            .with(unread())
+            .screen(200, 50)
+    );
+}
+
+#[test]
+fn list_new_activity_ascii_80x24() {
+    insta::assert_snapshot!(Harness::new(IconSet::Ascii).with(unread()).screen(80, 24));
+}
+
 /// NEX-283: from 160 columns the context block has 28 cells for a value,
 /// and the key columns share the rest equally. Below 160 the account is
 /// cut in the middle and the columns keep their shares.
@@ -1807,6 +1863,563 @@ fn detail_with_checks_and_threads_ascii() {
     h.press(KeyCode::Enter);
     h.app.update(&Update::Pr(Box::new(with_detail(20_000))));
     insta::assert_snapshot!(h.screen(80, 40));
+}
+
+/// NEX-315: the PR view marks what came since the user's last visit.
+mod since_you_looked {
+    use super::*;
+    use ngt_core::cache::{Conversation, ConversationComment};
+    use ngt_core::review::{CommitLine, ReviewedAt, SinceReview};
+    use ngt_core::seen::Opened;
+
+    /// The last visit, 40 minutes ago, showed data from 45 minutes ago,
+    /// at another head.
+    fn visit() -> Opened {
+        Opened {
+            at_ms: NOW - 40 * MIN,
+            data_ms: NOW - 45 * MIN,
+            head: Some("0ld".into()),
+        }
+    }
+
+    fn said(id: u64, who: &str, body: &str, ago: i64) -> ConversationComment {
+        ConversationComment {
+            db_id: id,
+            author_login: Some(who.into()),
+            author_kind: ngt_proto::AuthorKind::User,
+            body: body.into(),
+            created_at_ms: NOW - ago,
+            minimized: false,
+            minimized_reason: None,
+        }
+    }
+
+    /// `with_detail` and, since the visit: jdoe's approval, a thread sam
+    /// started, mkoenig's reply in lena-s's thread, nina's comment, and
+    /// the viewer's (torben) own comment, which is no news to them.
+    /// Before it: lena-s's review and thread, the resolved thread, and
+    /// akira's comment.
+    fn view() -> PrView {
+        let mut v = with_detail(20_000);
+        let d = v.detail.as_mut().unwrap();
+        d.reviews.push(ReviewRecord {
+            author_login: Some("jdoe".into()),
+            author_kind: ngt_proto::AuthorKind::User,
+            state: "APPROVED".into(),
+            submitted_at_ms: Some(NOW - 20 * MIN),
+            body: None,
+        });
+        let mut started = d.threads[0].clone();
+        started.node_id = "T_3".into();
+        started.path = "src/retry.rs".into();
+        started.comments = vec![comment(7, "sam", "Retry once more here?", 10 * MIN)];
+        started.comments_total = 1;
+        d.threads.push(started);
+        d.threads_total = 3;
+        d.conversation = Some(Conversation {
+            comments: vec![
+                said(30, "akira", "Is this on the roadmap?", 3 * HOUR),
+                said(31, "nina", "Ran it on staging: fine.", 10 * MIN),
+                said(32, "torben", "Thanks, looking now.", 5 * MIN),
+            ],
+            total: 3,
+        });
+        v
+    }
+
+    /// The PR view as the session fills it: the stored PR, then the
+    /// last visit (review of #468: the seen file must not hold the PR).
+    fn visited(icons: IconSet, opened: Option<Opened>) -> Harness {
+        visited_with(icons, view(), opened)
+    }
+
+    fn visited_with(icons: IconSet, view: PrView, opened: Option<Opened>) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(view)));
+        h.app.update(&Update::PrOpened {
+            id: queue()[0].id.clone(),
+            opened,
+            left: 0,
+        });
+        h
+    }
+
+    /// The `LeftPr` the view sent when it left, if any.
+    fn left(h: &mut Harness) -> Option<(i64, Option<String>)> {
+        std::iter::from_fn(|| h.commands.try_recv().ok()).find_map(|c| match c {
+            Command::LeftPr { data_ms, head, .. } => Some((data_ms, head)),
+            _ => None,
+        })
+    }
+
+    /// The first row with `text`, without the quotes and the spaces
+    /// after it.
+    fn row<'a>(screen: &'a str, text: &str) -> &'a str {
+        screen
+            .lines()
+            .find(|l| l.contains(text))
+            .unwrap_or_else(|| panic!("no row with {text:?}:\n{screen}"))
+            .trim_end_matches(['"', ' '])
+    }
+
+    /// Each comment, review, thread and reply GitHub dates after the
+    /// data the last visit showed says ` · new`, and the facts count
+    /// them in Activity's words. What came before, and the viewer's own
+    /// comment, say nothing.
+    #[test]
+    fn what_came_since_the_last_visit_is_marked() {
+        let screen = visited(IconSet::Unicode, Some(visit())).screen(150, 90);
+        assert!(
+            screen.contains("Looked  4 new since you looked 40m ago · the head changed"),
+            "{screen}"
+        );
+        assert!(row(&screen, "jdoe").contains("20m ago · new"), "{screen}");
+        assert!(
+            !row(&screen, "changes requested  1h ago").contains("new"),
+            "{screen}"
+        );
+        assert!(
+            row(&screen, "src/retry.rs:84").ends_with("src/retry.rs:84 · new"),
+            "{screen}"
+        );
+        assert!(
+            !row(&screen, "src/session.rs:84").contains("new"),
+            "{screen}"
+        );
+        assert!(
+            row(&screen, "mkoenig · 30m ago").contains("mkoenig · 30m ago · new: Good"),
+            "{screen}"
+        );
+        // A new thread's comment: the thread is new as a whole.
+        assert!(screen.contains("sam · 10m ago: Retry"), "{screen}");
+        assert!(screen.contains("nina · 10m ago · new: Ran"), "{screen}");
+        assert!(screen.contains("akira · 3h ago: Is"), "{screen}");
+        assert!(screen.contains("torben · 5m ago: Thanks"), "{screen}");
+        assert_eq!(screen.matches(" · new").count(), 4, "{screen}");
+    }
+
+    /// The new mark is in the tone of what is new, as `:next`'s
+    /// `changed since you looked`.
+    #[test]
+    fn the_new_mark_is_in_the_new_tone() {
+        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::PrOpened {
+            id: queue()[0].id.clone(),
+            opened: Some(visit()),
+            left: 0,
+        });
+        h.app.update(&Update::Pr(Box::new(view())));
+        assert_eq!(colour_of(&h, "4 new since you looked"), 'c');
+    }
+
+    /// A first visit, or one the session has not said yet, marks nothing:
+    /// ngt cannot say what is new to the user.
+    #[test]
+    fn a_first_visit_marks_nothing() {
+        let first = visited(IconSet::Unicode, None).screen(150, 90);
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(view())));
+        for screen in [first, h.screen(150, 90)] {
+            assert!(!screen.contains("Looked"), "{screen}");
+            assert!(!screen.contains(" · new"), "{screen}");
+        }
+    }
+
+    /// The marks stay while the user reads: a newer detail and a later
+    /// visit that Back would send keep this visit's marks.
+    #[test]
+    fn the_marks_stay_while_the_user_reads() {
+        let mut h = visited(IconSet::Unicode, Some(visit()));
+        h.screen(150, 90);
+        let mut later = view();
+        later.detail.as_mut().unwrap().fetched_at_ms = NOW;
+        h.app.update(&Update::Pr(Box::new(later)));
+        h.app.update(&Update::PrOpened {
+            id: queue()[0].id.clone(),
+            opened: Some(Opened {
+                at_ms: NOW,
+                data_ms: NOW,
+                head: Some("abc".into()),
+            }),
+            left: 0,
+        });
+        let screen = h.screen(150, 90);
+        assert!(
+            screen.contains("4 new since you looked 40m ago"),
+            "{screen}"
+        );
+        assert_eq!(screen.matches(" · new").count(), 4, "{screen}");
+    }
+
+    /// Leaving keeps the newest detail drawn as the visit, with the head
+    /// on screen: a detail that came but never showed is not seen.
+    #[test]
+    fn leaving_keeps_the_newest_detail_drawn() {
+        let mut h = visited(IconSet::Unicode, Some(visit()));
+        let mut newer = view();
+        newer.detail.as_mut().unwrap().fetched_at_ms = NOW - 10_000;
+        h.app.update(&Update::Pr(Box::new(newer)));
+        h.dwelt(80, 24);
+        let mut unseen = view();
+        unseen.detail.as_mut().unwrap().fetched_at_ms = NOW;
+        h.app.update(&Update::Pr(Box::new(unseen)));
+        while h.commands.try_recv().is_ok() {}
+        h.press(KeyCode::Esc);
+        let got: Vec<Command> = std::iter::from_fn(|| h.commands.try_recv().ok()).collect();
+        assert!(
+            got.contains(&Command::LeftPr {
+                id: queue()[0].id.clone(),
+                data_ms: NOW - 10_000,
+                head: Some("abc".into()),
+            }),
+            "{got:?}"
+        );
+        // A view that drew no detail keeps no visit.
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Enter);
+        h.screen(80, 24);
+        h.press(KeyCode::Esc);
+        let got: Vec<Command> = std::iter::from_fn(|| h.commands.try_recv().ok()).collect();
+        assert!(
+            !got.iter().any(|c| matches!(c, Command::LeftPr { .. })),
+            "{got:?}"
+        );
+    }
+
+    /// Review of #468: GitHub reads its answer after the fetch starts,
+    /// so a detail can hold a comment dated after that start. The visit
+    /// keeps the newest such time: else the comment the user just read
+    /// is new again at the next visit.
+    #[test]
+    fn a_comment_after_the_fetch_start_is_seen_with_it() {
+        let mut v = view();
+        let d = v.detail.as_mut().unwrap();
+        d.fetched_at_ms = NOW - MIN;
+        d.conversation.as_mut().unwrap().comments.push(said(
+            33,
+            "nina",
+            "One more thing.",
+            MIN - 5_000,
+        ));
+        let mut h = visited_with(IconSet::Unicode, v, Some(visit()));
+        h.dwelt(80, 24);
+        while h.commands.try_recv().is_ok() {}
+        h.press(KeyCode::Esc);
+        let (data_ms, _) = left(&mut h).expect("a visit");
+        assert!(data_ms >= NOW - MIN + 5_000, "{data_ms}");
+    }
+
+    /// Review of #468: the detail counts as seen only after it stayed on
+    /// screen `SEEN_AFTER_MS`, as the diff's lines do: Enter and a quick
+    /// Esc keep no visit, and the view asks for a frame when it counts.
+    #[test]
+    fn a_detail_counts_as_seen_after_it_stayed() {
+        let mut h = visited(IconSet::Unicode, Some(visit()));
+        h.screen(80, 24);
+        assert_eq!(h.app.next_frame_ms(), Some(NOW + 300));
+        while h.commands.try_recv().is_ok() {}
+        h.press(KeyCode::Esc);
+        assert_eq!(left(&mut h), None, "on screen for no time");
+        let mut h = visited(IconSet::Unicode, Some(visit()));
+        h.dwelt(80, 24);
+        assert_eq!(h.app.next_frame_ms(), None, "counted");
+        while h.commands.try_recv().is_ok() {}
+        h.press(KeyCode::Esc);
+        assert_eq!(left(&mut h), Some((NOW - 20_000, Some("abc".into()))));
+    }
+
+    /// Review of #468: a full session queue keeps the visit, as it keeps
+    /// the diff's seen hunks: the app sends it once the session takes
+    /// commands again.
+    #[test]
+    fn a_busy_session_still_gets_the_visit() {
+        let (tx, mut rx) = mpsc::channel(8);
+        let mut app = App::new(
+            Theme::new(IconSet::Unicode, false),
+            ngt_core::session::Section::defaults(),
+            tx.clone(),
+        );
+        app.set_now(NOW);
+        app.update(&Update::Account {
+            label: "torben@github.com".into(),
+            previous: None,
+        });
+        app.update(&Update::Section(normal()));
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        app.update(&Update::Pr(Box::new(view())));
+        let draw = |app: &App| {
+            let mut term = Terminal::new(TestBackend::new(80, 24)).unwrap();
+            term.draw(|f| app.render(f)).unwrap();
+        };
+        draw(&app);
+        app.set_now(NOW + 400);
+        draw(&app);
+        while rx.try_recv().is_ok() {}
+        while tx.try_send(Command::Active).is_ok() {}
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        let mut got: Vec<Command> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        while app.resend() {
+            got.extend(std::iter::from_fn(|| rx.try_recv().ok()));
+        }
+        got.extend(std::iter::from_fn(|| rx.try_recv().ok()));
+        assert!(
+            got.iter().any(|c| matches!(c, Command::LeftPr { .. })),
+            "{got:?}"
+        );
+    }
+
+    /// Review of #468: a resolved thread shows one line, so it counts its
+    /// new replies there; every new item has a mark on screen.
+    #[test]
+    fn a_resolved_threads_new_replies_are_counted_on_its_line() {
+        let mut v = view();
+        let d = v.detail.as_mut().unwrap();
+        let resolved = d.threads.iter_mut().find(|th| th.is_resolved).unwrap();
+        resolved
+            .comments
+            .push(comment(8, "jdoe", "Fixed in the last push.", 15 * MIN));
+        resolved.comments_total = 2;
+        let screen = visited_with(IconSet::Unicode, v, Some(visit())).screen(150, 90);
+        assert!(screen.contains("5 new since you looked"), "{screen}");
+        assert!(
+            row(&screen, "src/client.rs:12").ends_with("resolved · 1 new"),
+            "{screen}"
+        );
+    }
+
+    /// Review of #468: a cut list of threads, or of a thread's comments,
+    /// may leave new ones out: the count says `+`.
+    #[test]
+    fn cut_threads_make_the_count_a_floor() {
+        let mut v = view();
+        v.detail.as_mut().unwrap().threads_total = 10;
+        let screen = visited_with(IconSet::Unicode, v, Some(visit())).screen(150, 90);
+        assert!(screen.contains("4+ new since you looked"), "{screen}");
+        let mut v = view();
+        v.detail.as_mut().unwrap().threads[0].comments_total = 60;
+        let screen = visited_with(IconSet::Unicode, v, Some(visit())).screen(150, 90);
+        assert!(screen.contains("4+ new since you looked"), "{screen}");
+    }
+
+    /// Second review of #468: nothing shown is new, but a thread GitHub
+    /// cut may hide a new reply (reply 51 of a thread of 50): never
+    /// "nothing new" then, and the doubt is in warn.
+    #[test]
+    fn a_cut_thread_never_says_nothing_new() {
+        let all_seen = |head: &str| Opened {
+            at_ms: NOW - 40 * MIN,
+            data_ms: NOW,
+            head: Some(head.into()),
+        };
+        let mut v = view();
+        v.detail.as_mut().unwrap().threads[0].comments_total = 51;
+        let h = in_colour(|| visited_with(IconSet::Unicode, v.clone(), Some(all_seen("abc"))));
+        let screen = h.screen(150, 90);
+        assert!(!screen.contains("nothing new"), "{screen}");
+        assert!(
+            screen.contains(
+                "Looked  none shown new since you looked 40m ago · a cut list may hide new ones"
+            ),
+            "{screen}"
+        );
+        assert_eq!(colour_of(&h, "none shown new"), 'y', "warn");
+        let screen = visited_with(IconSet::Unicode, v, Some(all_seen("0ld"))).screen(150, 90);
+        assert!(
+            screen.contains("the head changed since you looked 40m ago · a cut list may hide more"),
+            "{screen}"
+        );
+        // Not cut: nothing new is true.
+        let screen = visited_with(IconSet::Unicode, view(), Some(all_seen("abc"))).screen(150, 90);
+        assert!(
+            screen.contains("Looked  nothing new since you looked 40m ago"),
+            "{screen}"
+        );
+    }
+
+    /// Second review of #468: Esc, then Enter on the same PR before the
+    /// first open's visit came. That answer is from before the save the
+    /// Esc sent: the new view waits for its own.
+    #[test]
+    fn a_reopened_view_takes_only_its_own_visit() {
+        let mut h = visited(IconSet::Unicode, None);
+        h.dwelt(80, 24);
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Enter);
+        while h.commands.try_recv().is_ok() {}
+        h.app.update(&Update::Pr(Box::new(view())));
+        let stale = |h: &mut Harness, left| {
+            h.app.update(&Update::PrOpened {
+                id: queue()[0].id.clone(),
+                opened: Some(visit()),
+                left,
+            });
+        };
+        stale(&mut h, 0);
+        let screen = h.screen(150, 90);
+        assert!(
+            !screen.contains("Looked"),
+            "an older open's answer: {screen}"
+        );
+        stale(&mut h, 1);
+        let screen = h.screen(150, 90);
+        assert!(
+            screen.contains("4 new since you looked 40m ago"),
+            "{screen}"
+        );
+    }
+
+    /// Third review of #468: Esc and Enter again while the session takes
+    /// no commands. The `LeftPr` waits in `kept` and still counts as
+    /// sent: the new view refuses the answer from before it. Once the
+    /// session takes it, `resend` counts it as taken for the next open.
+    #[test]
+    fn a_reopen_while_busy_counts_the_kept_visit() {
+        let (tx, commands) = mpsc::channel(8);
+        let mut app = App::new(
+            Theme::new(IconSet::Unicode, false),
+            ngt_core::session::Section::defaults(),
+            tx.clone(),
+        );
+        app.set_now(NOW);
+        app.update(&Update::Account {
+            label: "torben@github.com".into(),
+            previous: None,
+        });
+        let mut h = Harness { app, commands }.with(normal());
+        let answer = |h: &mut Harness, left| {
+            h.app.update(&Update::PrOpened {
+                id: queue()[0].id.clone(),
+                opened: Some(visit()),
+                left,
+            });
+            h.screen(150, 90).contains("4 new since you looked 40m ago")
+        };
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(view())));
+        h.dwelt(80, 24);
+        while h.commands.try_recv().is_ok() {}
+        while tx.try_send(Command::Active).is_ok() {}
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(view())));
+        assert!(!answer(&mut h, 0), "an answer from before the kept save");
+        assert!(answer(&mut h, 1), "the reopened view's own answer");
+        // The session takes commands again and gets the kept `LeftPr`.
+        loop {
+            while h.commands.try_recv().is_ok() {}
+            if !h.app.resend() {
+                break;
+            }
+        }
+        h.dwelt(80, 24);
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(view())));
+        assert!(!answer(&mut h, 1), "an answer from before the second save");
+        assert!(answer(&mut h, 2), "the third view's own answer");
+    }
+
+    /// Back starts the 300 ms again: the time under another view was not
+    /// on screen.
+    #[test]
+    fn back_starts_the_dwell_again() {
+        let mut h = visited(IconSet::Unicode, Some(visit()));
+        h.screen(80, 24);
+        h.press(KeyCode::Char('d'));
+        h.app.set_now(NOW + 400);
+        h.press(KeyCode::Esc);
+        h.screen(80, 24);
+        assert_eq!(
+            h.app.next_frame_ms(),
+            Some(NOW + 700),
+            "the time starts again"
+        );
+        while h.commands.try_recv().is_ok() {}
+        h.press(KeyCode::Esc);
+        assert_eq!(left(&mut h), None, "on screen for no time since Back");
+        h.app.set_now(NOW);
+    }
+
+    /// Commits after the head seen at the last visit are new, when ngt
+    /// can place that head among the commits since the viewer's review;
+    /// else none is called new.
+    #[test]
+    fn the_commits_after_the_head_seen_are_new() {
+        let commits = |seen: &str| {
+            let mut v = view();
+            let d = v.summary.details.as_mut().unwrap();
+            d.my_review = Some(Some(ReviewedAt {
+                commit_oid: "r0".into(),
+                submitted_at_ms: NOW - 3 * HOUR,
+            }));
+            v.since_review = Some(SinceReview {
+                reviewed: ReviewedAt {
+                    commit_oid: "r0".into(),
+                    submitted_at_ms: NOW - 3 * HOUR,
+                },
+                head_oid: "abc".into(),
+                new_commits: Some(
+                    ["c1", "c2", "abc"]
+                        .iter()
+                        .map(|oid| CommitLine {
+                            oid: (*oid).into(),
+                            headline: format!("commit {oid}"),
+                        })
+                        .collect(),
+                ),
+                force_pushes: 0,
+                reviewed_found: true,
+                files: Vec::new(),
+                files_complete: true,
+            });
+            let mut h = Harness::new(IconSet::Unicode).with(normal());
+            h.press(KeyCode::Enter);
+            h.app.update(&Update::PrOpened {
+                id: queue()[0].id.clone(),
+                opened: Some(Opened {
+                    head: Some(seen.into()),
+                    ..visit()
+                }),
+                left: 0,
+            });
+            h.app.update(&Update::Pr(Box::new(v)));
+            h.screen(150, 90)
+        };
+        let screen = commits("c1");
+        assert!(
+            row(&screen, "commit c2").ends_with("c2 commit c2 · new"),
+            "{screen}"
+        );
+        assert!(
+            row(&screen, "commit abc").ends_with("abc commit abc · new"),
+            "{screen}"
+        );
+        assert!(!row(&screen, "commit c1").contains("new"), "{screen}");
+        let screen = commits("gone");
+        assert!(
+            !row(&screen, "commit c2").contains("new"),
+            "not placed: {screen}"
+        );
+        assert!(!row(&screen, "commit abc").contains("new"), "{screen}");
+    }
+
+    #[test]
+    fn since_you_looked_80x24() {
+        insta::assert_snapshot!(visited(IconSet::Unicode, Some(visit())).screen(80, 24));
+    }
+
+    #[test]
+    fn since_you_looked_200x50() {
+        insta::assert_snapshot!(visited(IconSet::Unicode, Some(visit())).screen(200, 50));
+    }
+
+    #[test]
+    fn since_you_looked_ascii_80x40() {
+        insta::assert_snapshot!(visited(IconSet::Ascii, Some(visit())).screen(80, 40));
+    }
 }
 
 /// NEX-89: only the newest run of a check counts, workflows that wait
@@ -28716,6 +29329,10 @@ mod wait_label {
         assert_eq!(h.app.next_frame_ms(), Some(NOW + 3_000));
         h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
         assert!(!h.screen(80, 24).contains("Reading"));
+        // NEX-315: one frame when the detail on screen counts as seen.
+        assert_eq!(h.app.next_frame_ms(), Some(NOW + 2_800));
+        h.app.set_now(NOW + 2_800);
+        h.screen(80, 24);
         assert_eq!(h.app.next_frame_ms(), None, "the data came: no timer");
     }
 

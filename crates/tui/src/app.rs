@@ -608,6 +608,9 @@ pub struct App {
     /// What the user did while the session was too busy to take it
     /// (`r`, a copy, a sort, focus), to send in order (NEX-145).
     kept: std::cell::RefCell<std::collections::VecDeque<Command>>,
+    /// The `LeftPr` commands the session took (NEX-315); with those
+    /// still kept, what a new PR view counts as sent before it opened.
+    left_taken: std::cell::Cell<u64>,
     /// The session did not take a read, so a view may wait for an answer
     /// that never comes. `resend` asks again for what is on top now.
     unsent: std::cell::Cell<bool>,
@@ -664,6 +667,8 @@ impl Sent {
             | Command::SaveTheme(_)
             | Command::DiffLeft(_)
             | Command::SeenHunks { .. }
+            // The PR view's visit (NEX-315): never lost, also on quit.
+            | Command::LeftPr { .. }
             | Command::XrayLeft(_)
             | Command::CompareLeft(_)
             // A commit's files the user unfolded (NEX-33): the view
@@ -773,6 +778,7 @@ impl App {
             tz: jiff::tz::TimeZone::UTC,
             queries: Default::default(),
             kept: Default::default(),
+            left_taken: Default::default(),
             unsent: Default::default(),
             colour_unsent: Default::default(),
             busy: Default::default(),
@@ -2730,7 +2736,9 @@ impl App {
                 self.clear_forward();
                 let id = pr.id.clone();
                 self.stack.push(Box::new(
-                    PrDetailView::new(*pr).with_viewer(self.account.as_deref()),
+                    PrDetailView::new(*pr)
+                        .with_viewer(self.account.as_deref())
+                        .after_left(self.left_sent()),
                 ));
                 self.send(Command::Open(id));
             }
@@ -2862,7 +2870,11 @@ impl App {
         if !self.kept.borrow().is_empty() {
             return self.missed(what, cmd);
         }
+        let left = matches!(cmd, Command::LeftPr { .. });
         let Err(e) = self.commands.try_send(cmd) else {
+            if left {
+                self.left_taken.set(self.left_taken.get() + 1);
+            }
             return;
         };
         if !self.busy.replace(true) {
@@ -2871,6 +2883,18 @@ impl App {
         if let mpsc::error::TrySendError::Full(cmd) = e {
             self.missed(what, cmd);
         }
+    }
+
+    /// The `LeftPr` commands sent (NEX-315): those the session took and
+    /// those kept for it. Kept ones go before any later `Open`, so the
+    /// session counts them all before it answers that open.
+    fn left_sent(&self) -> u64 {
+        let kept = self.kept.borrow();
+        let waiting = kept
+            .iter()
+            .filter(|c| matches!(c, Command::LeftPr { .. }))
+            .count();
+        self.left_taken.get() + waiting as u64
     }
 
     /// `cmd` waits for `resend`: kept, or asked again for the top view.
@@ -2928,7 +2952,9 @@ impl App {
             let Some(cmd) = self.kept.borrow_mut().pop_front() else {
                 break;
             };
+            let left = matches!(cmd, Command::LeftPr { .. });
             match self.commands.try_send(cmd) {
+                Ok(()) if left => self.left_taken.set(self.left_taken.get() + 1),
                 Ok(()) => {}
                 Err(mpsc::error::TrySendError::Full(cmd)) => {
                     self.kept.borrow_mut().push_front(cmd);

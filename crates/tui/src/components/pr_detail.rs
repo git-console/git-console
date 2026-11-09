@@ -10,6 +10,7 @@ use ngt_core::landed::PrLanding;
 use ngt_core::markdown::{BodiesCode, HiddenCode};
 use ngt_core::merge::Verdict;
 use ngt_core::review::{FileChangeKind, Opinions, ReviewNow, SinceReview, WriteKind, WriteTarget};
+use ngt_core::seen::{News, Opened};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ngt_proto::{CiState, Mergeable, PrState, ReviewDecision};
@@ -407,6 +408,38 @@ pub struct PrDetailView {
     overlap: Option<ngt_core::overlap::ForPr>,
     /// Why the last read of its file list failed (NEX-173).
     files_error: Option<String>,
+    /// The user's last visit before this one (NEX-315): `None` until the
+    /// session says, `Some(None)` for a first visit. What came after it
+    /// is marked new; the mark stays for the whole visit.
+    opened: Option<Option<Opened>>,
+    /// What is new since `opened`, counted when the detail or the visit
+    /// comes, not per frame.
+    news: News,
+    /// The `LeftPr` commands the app had sent when this view opened
+    /// (NEX-315): a `PrOpened` that counts fewer answers an older open.
+    left_before: u64,
+    /// What the detail shows is GitHub's as of this time
+    /// (`seen::data_of`), worked out when it comes, not per frame.
+    detail_data: Option<i64>,
+    /// The detail and the head on screen, and since when (`Dwell`).
+    dwell: std::cell::RefCell<Option<Dwell>>,
+    /// The newest detail seen and the head seen with it (NEX-315): saved
+    /// as the visit when the view leaves (`saves`).
+    seen_data: std::cell::Cell<Option<i64>>,
+    seen_head: std::cell::RefCell<Option<String>>,
+}
+
+/// What the PR view draws and since when (NEX-315): it counts as seen
+/// after `SEEN_AFTER_MS` on screen, as the diff's lines do, so a quick
+/// Enter and Esc sees nothing.
+struct Dwell {
+    /// `seen::data_of` the detail drawn.
+    data: i64,
+    /// The head on the PR's line.
+    head: Option<String>,
+    since_ms: i64,
+    /// Counted as seen.
+    done: bool,
 }
 
 impl PrDetailView {
@@ -631,6 +664,13 @@ impl PrDetailView {
             outline_memory: Memory::default(),
             overlap: None,
             files_error: None,
+            opened: None,
+            news: News::default(),
+            left_before: 0,
+            detail_data: None,
+            dwell: std::cell::RefCell::new(None),
+            seen_data: std::cell::Cell::new(None),
+            seen_head: std::cell::RefCell::new(None),
         }
     }
 }
@@ -820,6 +860,113 @@ impl PrDetailView {
         self
     }
 
+    /// The `LeftPr` commands the app sent before this view opened
+    /// (NEX-315, `App::left_sent`).
+    pub fn after_left(mut self, sent: u64) -> Self {
+        self.left_before = sent;
+        self
+    }
+
+    /// The last visit before this one (NEX-315), once the session said.
+    fn visit(&self) -> Option<&Opened> {
+        self.opened.as_ref().and_then(Option::as_ref)
+    }
+
+    /// Something GitHub dates `at_ms`, by `by`, is new since the last
+    /// visit (NEX-315, `Opened::is_new`). A first visit marks nothing.
+    fn is_new(&self, at_ms: Option<i64>, by: Option<&str>) -> bool {
+        self.visit()
+            .is_some_and(|v| v.is_new(at_ms, by, self.me.as_deref()))
+    }
+
+    /// The detail and the head on screen now, at `now_ms` (NEX-315):
+    /// once they stayed `SEEN_AFTER_MS`, the user saw what GitHub had
+    /// then (`seen::data_of`), and the head on the PR's line.
+    fn dwell_on(&self, now_ms: i64) {
+        let Some(data) = self.detail_data else {
+            return;
+        };
+        let head = self.pr.details.as_ref().and_then(|d| d.head_sha.as_deref());
+        let mut dwell = self.dwell.borrow_mut();
+        if !dwell
+            .as_ref()
+            .is_some_and(|d| d.data == data && d.head.as_deref() == head)
+        {
+            *dwell = Some(Dwell {
+                data,
+                head: head.map(str::to_owned),
+                since_ms: now_ms,
+                done: false,
+            });
+        }
+        if let Some(d) = dwell.as_mut()
+            && !d.done
+            && now_ms - d.since_ms >= super::diff::SEEN_AFTER_MS
+        {
+            d.done = true;
+            if self.seen_data.get().is_none_or(|at| at < d.data) {
+                self.seen_data.set(Some(d.data));
+            }
+            if d.head.is_some() {
+                self.seen_head.replace(d.head.clone());
+            }
+        }
+    }
+
+    /// Count what is new again: the detail or the visit changed.
+    fn count_news(&mut self) {
+        self.news = match (self.visit(), &self.detail) {
+            (Some(v), Some(d)) => ngt_core::seen::news(v, d, self.me.as_deref()),
+            _ => News::default(),
+        };
+    }
+
+    /// The `Looked` fact (NEX-315): what is new since the last visit, in
+    /// Activity's words. Nothing on a first visit.
+    fn looked_line(&self, ctx: &Ctx<'_>) -> Option<Line<'static>> {
+        let t = ctx.theme;
+        let v = self.visit()?;
+        let when = ago(ctx.now_ms, v.at_ms);
+        let head = v.head_changed(self.pr.details.as_ref().and_then(|d| d.head_sha.as_deref()));
+        let n = self.news.count;
+        let (words, style) = match (self.detail.is_some(), n, head) {
+            (false, ..) => (
+                format!("you looked {when} · what is new is not known yet"),
+                t.muted,
+            ),
+            // Review of #468: a cut list may hide new replies: never
+            // "nothing new" then.
+            (true, 0, false) if self.news.more => (
+                format!("none shown new since you looked {when} · a cut list may hide new ones"),
+                t.warn,
+            ),
+            (true, 0, false) => (format!("nothing new since you looked {when}"), t.muted),
+            (true, 0, true) => (
+                format!(
+                    "the head changed since you looked {when}{}",
+                    if self.news.more {
+                        " · a cut list may hide more"
+                    } else {
+                        ""
+                    }
+                ),
+                t.new,
+            ),
+            (true, n, head) => (
+                format!(
+                    "{n}{} new since you looked {when}{}",
+                    if self.news.more { "+" } else { "" },
+                    if head { " · the head changed" } else { "" }
+                ),
+                t.new,
+            ),
+        };
+        Some(Line::from(vec![
+            label("Looked", t),
+            Span::styled(words, style),
+        ]))
+    }
+
     /// The description as rows at `cols` (NEX-161): folded, its first
     /// `FOLD_ROWS` rows with closed folds, then how much more there is;
     /// with `b`, all of it. Cached per width and fold state.
@@ -894,9 +1041,18 @@ impl PrDetailView {
                             "   {}",
                             count(commits.len(), "new commit")
                         )));
-                        for c in commits.iter().rev().take(COMMIT_LINES) {
+                        // NEX-315: the commits after the head seen at the
+                        // last visit, when ngt can place it among them.
+                        let oids: Vec<&str> = commits.iter().map(|c| c.oid.as_str()).collect();
+                        let first_new = self
+                            .visit()
+                            .and_then(|v| v.first_new_commit(&mine.commit_oid, &oids))
+                            .unwrap_or(commits.len());
+                        for (i, c) in commits.iter().enumerate().rev().take(COMMIT_LINES) {
                             let oid: String = c.oid.chars().take(7).collect();
-                            out.push(Line::raw(format!("     {oid} {}", clean(&c.headline))));
+                            let mut line = Line::raw(format!("     {oid} {}", clean(&c.headline)));
+                            line.spans.extend(new_mark(i >= first_new, t));
+                            out.push(line);
                         }
                         if commits.len() > COMMIT_LINES {
                             out.push(Line::styled(
@@ -1314,6 +1470,8 @@ impl PrDetailView {
                 t.muted,
             ),
         ]));
+        // NEX-315: what is new since the last visit, under its age.
+        lines.extend(self.looked_line(ctx));
         // NEX-263 (founder 2026-11-02): the PR's life, under its facts.
         lines.extend(self.life_lines(ctx, cols));
         // Each fact wraps under its text, not under its label.
@@ -1434,8 +1592,9 @@ impl PrDetailView {
             let when = ago(ctx.now_ms, comment.created_at_ms);
             let code = self.code.comments.get(&comment.db_id);
             let code = code.map_or(&[][..], Vec::as_slice);
+            let new = self.is_new(Some(comment.created_at_ms), comment.author_login.as_deref());
             let head =
-                |when: &str| wrap_all(&comment_head(comment, code, self.full, when, t), cols);
+                |when: &str| wrap_all(&comment_head(comment, code, self.full, when, new, t), cols);
             let built = match slot.take().filter(|s| s.key == key) {
                 Some(s) if s.when == when => s,
                 Some(s) => CommentRows {
@@ -1913,7 +2072,7 @@ impl PrDetailView {
         let t = ctx.theme;
         let now = ctx.now_ms;
         let ell = t.icons.ellipsis;
-        let shown = reviews_shown(d);
+        let shown = d.reviews_shown();
         // A list the host cut says so, also when it shows no row: GitHub
         // can count a reviewer it sends no node for.
         let opinions_cut = d
@@ -1945,12 +2104,14 @@ impl PrDetailView {
                 state: clean(&r.state).to_lowercase().replace('_', " "),
                 mark: review_mark(&r.state, t),
                 when: r.submitted_at_ms.map_or(String::new(), |at| ago(now, at)),
+                new: self.is_new(r.submitted_at_ms, r.author_login.as_deref()),
             })
             .chain(d.requested_reviewers.iter().map(|n| ReviewRow {
                 who: clean(n),
                 state: "requested".to_owned(),
                 mark: t.review(ReviewNow::Decision(ReviewDecision::ReviewRequired)),
                 when: String::new(),
+                new: false,
             }))
             .collect();
         let widest =
@@ -1979,6 +2140,7 @@ impl PrDetailView {
                 spans.push(Span::raw("  "));
                 spans.push(Span::styled(r.when.clone(), t.muted));
             }
+            spans.extend(new_mark(r.new, t));
             Line::from(spans)
         };
         // What they wrote with their opinion (NEX-151).
@@ -2165,15 +2327,32 @@ impl PrDetailView {
             .map_or(String::new(), |c| {
                 format!(" · {}", hidden_words(c.minimized_reason.as_deref()))
             });
+        // NEX-315: a thread started since the last visit is new as a
+        // whole; in an older one, each reply since is.
+        let me = self.me.as_deref();
+        let new_thread = self
+            .visit()
+            .is_some_and(|v| ngt_core::review::thread_is_new(th, v.data_ms, me));
         if th.is_resolved {
-            let row = Line::styled(
+            let mut spans = vec![Span::styled(
                 format!(
                     " {mark} {} {}{line}{outdated} resolved{hidden}",
                     t.icons.ok,
                     clean(&th.path)
                 ),
                 t.muted,
-            );
+            )];
+            spans.extend(new_mark(new_thread, t));
+            // Its one line stands for its replies too: the count says
+            // how many are new, so the marks add up to the `Looked` count.
+            let replies = match self.visit() {
+                Some(v) if !new_thread => ngt_core::review::new_replies_in(th, v.data_ms, me),
+                _ => 0,
+            };
+            if replies > 0 {
+                spans.push(Span::styled(format!(" · {replies} new"), t.new));
+            }
+            let row = Line::from(spans);
             out.push(if chosen { row.style(t.selected) } else { row });
             return (out, until);
         }
@@ -2182,6 +2361,7 @@ impl PrDetailView {
             Span::styled(t.icons.pending, t.pending),
             Span::raw(format!(" {}{line}{outdated}{hidden}", clean(&th.path))),
         ];
+        spans.extend(new_mark(new_thread, t));
         if self.waits(th) == Some(true) {
             spans.push(Span::styled(" · waiting on you", t.notable));
         }
@@ -2215,16 +2395,19 @@ impl PrDetailView {
             let body: Vec<&str> = c.body.trim_end().lines().collect();
             let first = body.first().copied().unwrap_or_default();
             until = until.min(ngt_core::time::age_changes_at(now, c.created_at_ms));
+            let new = !new_thread && self.is_new(Some(c.created_at_ms), c.author_login.as_deref());
             // GitHub hid it: say why; its text shows with `b` (NEX-161).
             if c.minimized == Some(true) && !self.full {
-                out.push(Line::styled(
-                    format!(
-                        "     {who} · {}: {}",
-                        ago(now, c.created_at_ms),
-                        hidden_words(c.minimized_reason.as_deref())
-                    ),
+                let mut spans = vec![Span::styled(
+                    format!("     {who} · {}", ago(now, c.created_at_ms)),
+                    t.muted,
+                )];
+                spans.extend(new_mark(new, t));
+                spans.push(Span::styled(
+                    format!(": {}", hidden_words(c.minimized_reason.as_deref())),
                     t.muted,
                 ));
+                out.push(Line::from(spans));
                 continue;
             }
             let whole = chosen || self.full;
@@ -2238,10 +2421,11 @@ impl PrDetailView {
             let mut next = 0;
             out.extend(count_rows(blocks, &mut next, 0, 7, t));
             let mut head = vec![Span::raw(format!(
-                "     {who} · {}: {}",
-                ago(now, c.created_at_ms),
-                clean(first)
+                "     {who} · {}",
+                ago(now, c.created_at_ms)
             ))];
+            head.extend(new_mark(new, t));
+            head.push(Span::raw(format!(": {}", clean(first))));
             let rest = body.len().saturating_sub(1);
             if rest > 0 && !whole {
                 head.push(Span::styled(
@@ -2325,32 +2509,14 @@ fn count(n: usize, what: &str) -> String {
     }
 }
 
-/// Each reviewer once: their opinion if they gave one, else their latest
-/// review; opinions of reviewers `latestReviews` did not list come last.
-fn reviews_shown(d: &Detail) -> Vec<&ReviewRecord> {
-    let opinions: &[ReviewRecord] = d.opinions.as_ref().map_or(&[], |o| &o.reviews);
-    let same = |a: &ReviewRecord, b: &ReviewRecord| {
-        a.author_login.is_some() && a.author_login == b.author_login
-    };
-    let mut shown: Vec<&ReviewRecord> = d
-        .reviews
-        .iter()
-        .map(|r| opinions.iter().find(|o| same(o, r)).unwrap_or(r))
-        .collect();
-    for o in opinions {
-        if !shown.iter().any(|s| std::ptr::eq(*s, o) || same(s, o)) {
-            shown.push(o);
-        }
-    }
-    shown
-}
-
 /// One row under REVIEWS (NEX-294).
 struct ReviewRow {
     who: String,
     state: String,
     mark: (&'static str, ratatui::style::Style),
     when: String,
+    /// Submitted after the last visit (NEX-315).
+    new: bool,
 }
 
 /// A review's glyph and tone by its state as GitHub gives it: an
@@ -2437,6 +2603,14 @@ fn hidden_words(reason: Option<&str>) -> String {
     }
 }
 
+/// The new mark (NEX-315): ` · new` in the tone of what is new, after
+/// the age of what came since the last visit, as `:next` says
+/// `changed since you looked`. A word, so it reads without colour and in
+/// ascii; the open thread's `◉` is not a new mark.
+fn new_mark(new: bool, t: &crate::theme::Theme) -> Option<Span<'static>> {
+    new.then(|| Span::styled(" · new", t.new))
+}
+
 /// A comment's lines that are not blank, each with its place in the
 /// body (NEX-243).
 fn comment_lines(c: &ConversationComment) -> Vec<(usize, &str)> {
@@ -2454,12 +2628,14 @@ fn comment_lines(c: &ConversationComment) -> Vec<(usize, &str)> {
 /// the age: a new age builds them again, not the rest (NEX-151).
 /// `code`: its code blocks with hidden characters (NEX-243), shown with
 /// `full`.
-/// `when`: its age, as `ago` gives it.
+/// `when`: its age, as `ago` gives it. `new`: it came after the last
+/// visit (NEX-315), said after its age.
 fn comment_head(
     c: &ConversationComment,
     code: &[HiddenCode],
     full: bool,
     when: &str,
+    new: bool,
     t: &crate::theme::Theme,
 ) -> Vec<Line<'static>> {
     let who = super::text::author(c.author_login.as_deref());
@@ -2470,19 +2646,21 @@ fn comment_head(
     };
     let lines = comment_lines(c);
     if c.minimized && !full {
-        return vec![Line::styled(
-            format!(
-                "   {who}{bot} · {when}: {}",
-                hidden_words(c.minimized_reason.as_deref())
-            ),
+        let mut head = vec![Span::styled(format!("   {who}{bot} · {when}"), t.muted)];
+        head.extend(new_mark(new, t));
+        head.push(Span::styled(
+            format!(": {}", hidden_words(c.minimized_reason.as_deref())),
             t.muted,
-        )];
+        ));
+        return vec![Line::from(head)];
     }
     let (at, first) = lines.first().copied().unwrap_or_default();
     let code = if full { code } else { &[] };
     let mut next = 0;
     let mut out = count_rows(code, &mut next, at, 5, t);
-    let mut head = vec![Span::raw(format!("   {who}{bot} · {when}: "))];
+    let mut head = vec![Span::raw(format!("   {who}{bot} · {when}"))];
+    head.extend(new_mark(new, t));
+    head.push(Span::raw(": "));
     if c.minimized {
         head.push(Span::styled(
             format!("{} · ", hidden_words(c.minimized_reason.as_deref())),
@@ -2683,9 +2861,23 @@ impl Component for PrDetailView {
     /// is on its way (NEX-255).
     fn next_frame_ms(&self, now_ms: i64, _theme: &crate::theme::Theme) -> Option<i64> {
         let waits = self.body.is_none() || (self.detail.is_none() && self.detail_error.is_none());
-        (waits && !self.missing)
+        let label = (waits && !self.missing)
             .then(|| self.wait.next_frame_ms(now_ms))
-            .flatten()
+            .flatten();
+        // A frame when the detail on screen counts as seen (NEX-315).
+        let seen = self
+            .dwell
+            .borrow()
+            .as_ref()
+            .filter(|d| !d.done)
+            .map(|d| d.since_ms + super::diff::SEEN_AFTER_MS);
+        label.into_iter().chain(seen).min()
+    }
+
+    /// The time away was not on screen: the detail counts as seen only
+    /// after it stayed again (NEX-315).
+    fn came_back(&mut self) {
+        self.dwell.replace(None);
     }
 
     /// How fresh the checks and reviews are (NEX-157): "updating" while
@@ -2746,6 +2938,16 @@ impl Component for PrDetailView {
 
     fn reopen(&self) -> Option<Command> {
         Some(Command::Open(self.pr.id.clone()))
+    }
+
+    /// The visit (NEX-315): the newest detail drawn. A view that drew
+    /// none saves nothing, so the next visit marks from the one before.
+    fn saves(&self) -> Option<Command> {
+        Some(Command::LeftPr {
+            id: self.pr.id.clone(),
+            data_ms: self.seen_data.get()?,
+            head: self.seen_head.borrow().clone(),
+        })
     }
 
     /// Its PR's updates reach it while hidden; the app opens the PR
@@ -2952,6 +3154,8 @@ impl Component for PrDetailView {
                     .filter(|_| self.picked)
                     .map(|th| th.node_id.clone());
                 self.detail = view.detail.clone();
+                self.detail_data = self.detail.as_ref().map(ngt_core::seen::data_of);
+                self.count_news();
                 self.thread_order = thread_order(self.detail.as_ref());
                 self.threads_generation = self.threads_generation.wrapping_add(1);
                 self.missing = false;
@@ -2971,6 +3175,18 @@ impl Component for PrDetailView {
                 self.detail_error = Some(message.clone());
             }
             Update::PrMissing(id) if *id == self.pr.id => self.missing = true,
+            // The first answer is this visit's: a later one (Back to the
+            // view) comes after this visit's own save would (NEX-315).
+            // Review of #468: an answer to an open from before this
+            // view's own (`left` below `left_before`) is from before a
+            // save, and stale.
+            Update::PrOpened { id, opened, left }
+                if *id == self.pr.id && self.opened.is_none() && *left >= self.left_before =>
+            {
+                self.opened = Some(opened.clone());
+                self.count_news();
+                self.threads_generation = self.threads_generation.wrapping_add(1);
+            }
             Update::FilesFailed { id, message } if *id == self.pr.id => {
                 self.files_error = Some(message.clone());
             }
@@ -3075,6 +3291,7 @@ impl Component for PrDetailView {
         } else {
             body
         };
+        self.dwell_on(ctx.now_ms);
         // Only the rows on screen are built into the frame.
         let visible: Vec<Line<'static>> = page
             .rows(Col::Text)

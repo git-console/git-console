@@ -618,6 +618,17 @@ actionable.
   a deleted account. Group by the `Option` login, never by its text, and
   never merge two `None`s: they are not known to be one person.
 
+- The PR view keeps its visit (NEX-315) through `saves()`, also on quit,
+  from the newest detail `render` drew for `SEEN_AFTER_MS` (`dwell_on`),
+  never from `update`: a detail that came while the view was hidden was
+  not seen. A test draws twice with `Harness::dwelt`, and `LeftPr` is a
+  kept command (`Sent::of`). `PrOpened::left` counts the `LeftPr` the
+  session took; a view takes none below `App::left_sent` at its open, so
+  a reopened view never takes the visit from before its own save. It
+  keeps the first `Update::PrOpened`; Back sends `Open`, and so the
+  visit, again. New marks are the word ` · new` (`new_mark`), not a
+  glyph: the threads' `◉` already means an open thread.
+
 - The scope (NEX-321) reaches views as `Update::Scope`, after
   `Update::Prefs`. A view that applies it keeps the `Active` and
   refilters; `revive` and `Action::Push` replay it, as they replay the

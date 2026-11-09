@@ -525,6 +525,19 @@ actionable.
   `open_session` turned a merged PR open between a detail write and its
   read-back, in 7 of 10 runs at the 15 s cadence (NEX-241).
 
+- The PR view's visit (NEX-315, `seen::Opened`) compares GitHub's
+  `createdAt` and `submittedAt` with ngt's fetch start of the detail
+  shown, or the newest host time in it if later (`seen::data_of`:
+  GitHub reads after the request starts): two clocks, by founder
+  decision. `Command::Open` reads the visit after it sends the stored
+  PR: the whole seen file parses in 20 ms with 2,000 hunks in each of
+  200 PRs, 440 ms at `HUNKS_KEPT` (release, 2026-11-09). A review comment's
+  `createdAt` is when it was drafted, not sent: on cli/cli 2 of 89
+  thread comments were sent up to 6 minutes later (2026-11-08), so one
+  drafted before a visit and sent after it is not marked. Visits have
+  their own cap (`OPENED_KEPT`): under the one `PRS_KEPT` cap, opening
+  PRs would drop the diffs' seen hunks.
+
 - Unreleased commits (NEX-313, live on cli/cli 2026-11-08): count them
   on `main_chain`, never from landed rows. GitHub's activity listed no
   event for the merge of #14837 (5687d4f), so the chain held 18 commits

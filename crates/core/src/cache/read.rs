@@ -172,6 +172,19 @@ pub struct PrSummary {
     pub seen_ms: Option<i64>,
 }
 
+impl PrSummary {
+    /// GitHub said at the last list read that the viewer has not read
+    /// the PR's latest activity (NEX-119): the `[new activity]` mark of
+    /// `:next` and the PR list (NEX-315). It follows the notification
+    /// thread, so "read" can also mean "no notification": only unread
+    /// says anything, and not known says nothing.
+    pub fn new_activity(&self) -> bool {
+        self.details
+            .as_ref()
+            .is_some_and(|d| d.read_by_viewer == Some(false))
+    }
+}
+
 /// How fresh a section is. `None` from [`section`] means never attempted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncStatus {
@@ -427,6 +440,30 @@ pub struct PrDetailView {
     /// The PR's life line facts (NEX-263). `None`: not asked (a snapshot
     /// from before NEX-263).
     pub life: Option<crate::life::Life>,
+}
+
+impl PrDetailView {
+    /// The reviews the PR view lists (NEX-294): each reviewer once, their
+    /// opinion if they gave one, else their latest review; opinions of
+    /// reviewers `latestReviews` did not list come last. The new marks
+    /// count these (NEX-315).
+    pub fn reviews_shown(&self) -> Vec<&ReviewRecord> {
+        let opinions: &[ReviewRecord] = self.opinions.as_ref().map_or(&[], |o| &o.reviews);
+        let same = |a: &ReviewRecord, b: &ReviewRecord| {
+            a.author_login.is_some() && a.author_login == b.author_login
+        };
+        let mut shown: Vec<&ReviewRecord> = self
+            .reviews
+            .iter()
+            .map(|r| opinions.iter().find(|o| same(o, r)).unwrap_or(r))
+            .collect();
+        for o in opinions {
+            if !shown.iter().any(|s| std::ptr::eq(*s, o) || same(s, o)) {
+                shown.push(o);
+            }
+        }
+        shown
+    }
 }
 
 /// A PR row as the reads take it. `$body` is the PR's body from

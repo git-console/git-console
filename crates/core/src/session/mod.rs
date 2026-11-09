@@ -331,6 +331,17 @@ pub enum Update {
         id: PrId,
         looked: Option<crate::seen::Looked>,
     },
+    /// The user's last visit of this PR's view before it opened now
+    /// (NEX-315), sent after the stored PR: what came after it is marked
+    /// new. `None`: none kept (a first visit, or no state directory), so
+    /// nothing is marked. `left`: the `LeftPr` commands the session had
+    /// taken then. A view opened after a later `LeftPr` waits for its
+    /// own answer: an earlier open's answer is from before that save.
+    PrOpened {
+        id: PrId,
+        opened: Option<crate::seen::Opened>,
+        left: u64,
+    },
     /// The change from head `from` to head `to` of a PR's diff (NEX-299,
     /// `i`): rows, or why it is not known.
     SinceDiff {
@@ -663,6 +674,7 @@ impl Update {
             Self::Diff { .. } => "Diff",
             Self::DiffSeen { .. } => "DiffSeen",
             Self::DiffLooked { .. } => "DiffLooked",
+            Self::PrOpened { .. } => "PrOpened",
             Self::SinceDiff { .. } => "SinceDiff",
             Self::SinceDiffFailed { .. } => "SinceDiffFailed",
             Self::DiffFailed { .. } => "DiffFailed",
@@ -987,6 +999,14 @@ pub enum Command {
         head: String,
         shown: Vec<u64>,
         hunks: Vec<u64>,
+    },
+    /// The user leaves PR `id`'s view (NEX-315): keep the visit in the
+    /// local state, never sent to the host. `data_ms`: `seen::data_of`
+    /// the newest detail the view showed; `head`: the head it showed.
+    LeftPr {
+        id: PrId,
+        data_ms: i64,
+        head: Option<String>,
     },
     /// The PR's diff left the screen (NEX-169): its queued colour jobs
     /// wait for nobody, and would hold the user lane. A job that runs
@@ -2267,6 +2287,9 @@ struct Session<P> {
     /// Detail fetches in a row that found the merge state still UNKNOWN
     /// (NEX-79).
     merge_unknown: u32,
+    /// The `LeftPr` commands taken (NEX-315): each `PrOpened` says how
+    /// many, so a view takes no answer from before its own open.
+    left_count: u64,
     /// The PRs to prefetch (NEX-94), from the last `Prefetch`, and when
     /// that list last changed: a prefetch waits until it held still for
     /// `PREFETCH_DWELL`.
@@ -4080,6 +4103,25 @@ impl<P: Provider + Send + Sync> Session<P> {
         .await;
         if let Ok(Err(e)) = saved {
             tracing::warn!("cannot save the looked head: {}", e.log_text());
+        }
+    }
+
+    /// The user left PR `id`'s view (NEX-315): keep the visit, off the
+    /// loop. A save that fails is logged; the next visit then marks from
+    /// the visit kept before, so it may mark more, never less.
+    async fn save_opened(&self, id: PrId, data_ms: i64, head: Option<String>) {
+        let Some(path) = self.seen_file() else {
+            return;
+        };
+        let (key, now) = (id.to_string(), (self.clock)());
+        let saved = tokio::task::spawn_blocking(move || {
+            crate::seen::update(&path, |seen| {
+                crate::seen::open(seen, &key, now, data_ms, head.as_deref());
+            })
+        })
+        .await;
+        if let Ok(Err(e)) = saved {
+            tracing::warn!("cannot save the PR's visit: {}", e.log_text());
         }
     }
 
@@ -6195,6 +6237,7 @@ pub async fn run<P, C, F>(
         count_bytes: 0,
         count_slow: std::collections::BTreeSet::new(),
         merge_unknown: 0,
+        left_count: 0,
         prefetch_wanted: Vec::new(),
         prefetch_wanted_at: 0,
         prefetching: None,
@@ -6444,7 +6487,15 @@ pub async fn run<P, C, F>(
                     if s.xray_pr.as_ref().is_some_and(|x| *x != id) {
                         s.xray_pr = None;
                     }
-                    open_pr!(id)
+                    let alive = open_pr!(id.clone());
+                    // The last visit, after the stored PR (NEX-315): the
+                    // read parses the whole seen file, 20 ms with 2,000
+                    // seen hunks in each of 200 PRs (review of #468), and
+                    // the PR must not wait for it. Read here, in order, so
+                    // a `LeftPr` sent before is in it.
+                    let opened = s.seen_entry(&id).await.and_then(|e| e.opened);
+                    let left = s.left_count;
+                    alive && s.send(Update::PrOpened { id, opened, left }).await
                 }
                 Some(Command::Xray { id, refresh }) => {
                     let alive = open_pr!(id.clone());
@@ -6847,6 +6898,11 @@ pub async fn run<P, C, F>(
                     hunks,
                 }) => {
                     s.save_seen(id, head, shown, hunks).await;
+                    true
+                }
+                Some(Command::LeftPr { id, data_ms, head }) => {
+                    s.left_count += 1;
+                    s.save_opened(id, data_ms, head).await;
                     true
                 }
                 Some(Command::Browse(page)) => s.browse(page).await,

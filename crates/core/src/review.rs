@@ -219,36 +219,63 @@ pub struct SinceReview {
     pub files_complete: bool,
 }
 
+/// Something GitHub dates `at_ms`, written by `by`, is new after
+/// `since_ms`: dated after it, and not written by the viewer (`me`). A
+/// time not known is never new; with no viewer known, everyone counts.
+pub fn is_new(at_ms: Option<i64>, by: Option<&str>, since_ms: i64, me: Option<&str>) -> bool {
+    at_ms.is_some_and(|at| at > since_ms) && (me.is_none() || by != me)
+}
+
+/// Whether thread `th` is new after `since_ms`, by `is_new`: its first
+/// comment is. A thread that is not new can hold new replies, also one
+/// the viewer started: a reply by another to it is news to the viewer.
+pub fn thread_is_new(th: &crate::cache::ThreadRecord, since_ms: i64, me: Option<&str>) -> bool {
+    th.comments.first().is_some_and(|c| {
+        is_new(
+            Some(c.created_at_ms),
+            c.author_login.as_deref(),
+            since_ms,
+            me,
+        )
+    })
+}
+
 /// Threads started and replies written by others after `since_ms`, from
-/// the stored threads: (new threads, new replies in older threads). The
-/// viewer's own comments (`me`) do not count. A thread cut by the host
-/// counts only the comments it holds.
+/// the stored threads: (new threads, new replies in threads that are not
+/// new), by `is_new`. A thread cut by the host counts only the comments
+/// it holds.
 pub fn activity_since(
     threads: &[crate::cache::ThreadRecord],
     since_ms: i64,
     me: Option<&str>,
 ) -> (usize, usize) {
-    let by_other =
-        |c: &crate::cache::CommentRecord| me.is_none() || c.author_login.as_deref() != me;
     let mut new_threads = 0;
     let mut new_replies = 0;
     for th in threads {
-        let mut comments = th.comments.iter();
-        match comments.next() {
-            Some(first) if first.created_at_ms > since_ms => {
-                if by_other(first) {
-                    new_threads += 1;
-                }
-            }
-            Some(_) => {
-                new_replies += comments
-                    .filter(|c| c.created_at_ms > since_ms && by_other(c))
-                    .count();
-            }
-            None => {}
+        if thread_is_new(th, since_ms, me) {
+            new_threads += 1;
+        } else {
+            new_replies += new_replies_in(th, since_ms, me);
         }
     }
     (new_threads, new_replies)
+}
+
+/// The replies in thread `th` that are new after `since_ms`, by
+/// `is_new`, when the thread itself is not new: a resolved thread's row
+/// counts them (NEX-315).
+pub fn new_replies_in(th: &crate::cache::ThreadRecord, since_ms: i64, me: Option<&str>) -> usize {
+    th.comments
+        .iter()
+        .filter(|c| {
+            is_new(
+                Some(c.created_at_ms),
+                c.author_login.as_deref(),
+                since_ms,
+                me,
+            )
+        })
+        .count()
 }
 
 /// Whether an open thread waits on the viewer's reply (NEX-161): another
@@ -930,6 +957,12 @@ mod tests {
         ];
         assert_eq!(activity_since(&threads, 100, Some("me")), (1, 1));
         assert_eq!(activity_since(&threads, 100, None), (2, 2));
+        // NEX-315: a reply by another in a thread I started since is
+        // news to me; before, my thread hid it.
+        let mut mine = threads.clone();
+        mine[2].comments.push(c("jdoe", 180));
+        assert_eq!(activity_since(&mine, 100, Some("me")), (1, 2));
+        assert_eq!(activity_since(&mine, 100, None), (2, 2), "one new thread");
 
         // NEX-161: a thread waits on me when another person wrote last
         // and I took part, or the PR is mine.

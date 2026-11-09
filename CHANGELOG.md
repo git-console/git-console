@@ -7,6 +7,14 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The PR view marks what came since you last looked at it (NEX-315).
+  The `Looked` fact counts it (`4 new since you looked 40m ago · the
+  head changed`), and each new comment, review, thread, reply and
+  commit says `· new`. New is what GitHub dates after the data the view
+  showed when you last left it; the first visit marks nothing. The
+  visit is kept per account in the seen file.
+- PR list rows say `[new activity]` when GitHub says you have not read
+  the PR's activity, as `:next` does (NEX-315).
 - Landed says what waits to ship (NEX-313): under the summary,
   `Unreleased 18 commits since v2.103.3 (13d ago) · 17 in this window ·
   oldest 12d`, the first-parent commits on the default branch above the
@@ -1499,6 +1507,8 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- SINCE YOUR REVIEW counts a reply by another person in a thread you
+  started since your review (NEX-315). Before, your new thread hid it.
 - A `[changes] repos` entry that GitHub did not find says so in later
   runs too, with when ngt looked (NEX-312). Only the run that synced
   knew it; a later run said "has not synced yet: run again with

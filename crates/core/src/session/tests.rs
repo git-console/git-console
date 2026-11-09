@@ -2770,6 +2770,68 @@ async fn open_session(name: &str) -> (Run, Arc<State>, Dir) {
     (run, state, dir)
 }
 
+/// NEX-315: opening a PR sends the user's last visit after the stored
+/// PR, which must not wait for the seen file (review of #468); leaving
+/// keeps the visit in the account's seen file, beside the diff's marks of
+/// a file written before.
+#[tokio::test(start_paused = true)]
+async fn a_pr_visit_is_kept_and_follows_the_pr() {
+    fresh_clock();
+    let state_dir = Dir::new("visit-state");
+    STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+    let file = crate::seen::file(&state_dir.0, &owner().account);
+    let key = pr_id(1).to_string();
+    // A file from before NEX-315: the diff's marks, no visit.
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, format!(r#"{{"{key}":{{"at_ms":1,"hunks":[5]}}}}"#)).unwrap();
+    let (mut run, _state, _dir) = open_session("visit").await;
+    let opened = async |run: &mut Run| {
+        let first = run
+            .until(|u| matches!(u, Update::PrOpened { .. } | Update::Pr(_)))
+            .await;
+        assert!(matches!(first, Update::Pr(_)), "the PR waits: {first:?}");
+        let Update::PrOpened { id, opened, left } =
+            run.until(|u| matches!(u, Update::PrOpened { .. })).await
+        else {
+            unreachable!()
+        };
+        assert_eq!(id, pr_id(1));
+        (opened, left)
+    };
+    run.send(Command::Open(pr_id(1))).await;
+    assert_eq!(opened(&mut run).await, (None, 0), "a first visit");
+    run.send(Command::LeftPr {
+        id: pr_id(1),
+        data_ms: 123,
+        head: Some("abc".into()),
+    })
+    .await;
+    let left_at = clock();
+    run.send(Command::Open(pr_id(1))).await;
+    assert_eq!(
+        opened(&mut run).await,
+        (
+            Some(crate::seen::Opened {
+                at_ms: left_at,
+                data_ms: 123,
+                head: Some("abc".into()),
+            }),
+            1
+        ),
+        "the visit, after one LeftPr"
+    );
+    let seen = crate::seen::load(&file);
+    assert_eq!(seen[&key].hunks, [5].into(), "the diff's marks stay");
+    // One file, the account's own (and its lock).
+    let files: Vec<_> = std::fs::read_dir(file.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_none_or(|x| x != "lock"))
+        .collect();
+    assert_eq!(files, vec![file.clone()]);
+    STATE_DIR.with(|s| *s.borrow_mut() = None);
+}
+
 /// NEX-169: a section's first sync shows each search page as it comes,
 /// the first one small, with CI "checking" until the waiting workflows are
 /// read. The section counts as synced only once the walk is stored. A

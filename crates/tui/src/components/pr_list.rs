@@ -2178,6 +2178,11 @@ fn row(
     {
         tags.push(("re-review".into(), t.new));
     }
+    // NEX-315: GitHub says the user has not read its latest activity, as
+    // `:next` marks it (`PrSummary::new_activity`); not known says nothing.
+    if pr.new_activity() {
+        tags.push(("new activity".into(), t.new));
+    }
     // Tags lose their brackets only where their tone shows: with the
     // terminal's tones, and not on a row dimmed as a whole below.
     let bare = t.toned() && !stale;

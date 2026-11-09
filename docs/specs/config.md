@@ -28,7 +28,14 @@ prints the path.
   cannot be read shows every hunk as not seen, and ngt does not write
   over it. The same file keeps the head commit of each PR's diff when
   the user last opened it, and when (NEX-261): `:next` says "changed
-  since you looked" and `i` compares the two heads.
+  since you looked" and `i` compares the two heads. It also keeps the
+  user's last visit of each PR's view (NEX-315): when they left it, how
+  new the newest detail it showed was (`design.md`), and the head it
+  showed,
+  for the latest 500 PRs, apart from the 200 PRs of seen hunks. The PR
+  view marks what came after it. A file from before keeps its marks and
+  has no visits; an older ngt reads a newer file and drops the visits
+  when it next writes it.
 
 ## `[ui]`
 

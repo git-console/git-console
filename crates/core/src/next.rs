@@ -278,13 +278,10 @@ impl NextRow {
     }
 
     /// GitHub said at the last sync that the viewer has not read the PR's
-    /// latest activity (NEX-119). It follows the notification thread, so
-    /// "read" can also mean "no notification": only unread says anything.
+    /// latest activity (NEX-119): the PR list's rule (`PrSummary::
+    /// new_activity`), so both views agree (NEX-315).
     pub fn new_activity(&self) -> bool {
-        self.pr
-            .details
-            .as_ref()
-            .is_some_and(|d| d.read_by_viewer == Some(false))
+        self.pr.new_activity()
     }
 }
 

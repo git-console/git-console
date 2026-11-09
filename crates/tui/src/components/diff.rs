@@ -733,7 +733,7 @@ const HUNK_RAIL: usize = 1;
 /// A row counts toward a hunk's seen mark only after this long on screen
 /// without a break (NEX-295, founder 2026-11-03: D8): paging fast sees
 /// nothing.
-const SEEN_AFTER_MS: i64 = 300;
+pub(crate) const SEEN_AFTER_MS: i64 = 300;
 
 /// A wrapped line takes at most this many rows; the last one then ends in
 /// the cut mark (NEX-177). A minified file can hold a line of megabytes:

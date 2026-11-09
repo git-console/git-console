@@ -2240,6 +2240,7 @@ fn a_keystroke_in_a_long_pr_view_repaints_within_budget() {
 fn a_keystroke_in_a_pr_view_with_every_thread_repaints_within_budget() {
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_every_thread();
+    since_a_visit(&mut app, &mut term);
     let keys = [
         KeyCode::Char('n'),
         KeyCode::Char('j'),
@@ -2265,6 +2266,28 @@ fn a_keystroke_in_a_pr_view_with_every_thread_repaints_within_budget() {
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
 
+/// NEX-315: the PR view's last visit, 30 minutes ago: about half of
+/// what the view shows is new and marked, as in a real visit. Its first
+/// frame with the marks is drawn.
+fn since_a_visit(app: &mut ngt_tui::app::App, term: &mut queue::Sink) {
+    app.update(&ngt_core::session::Update::PrOpened {
+        id: queue::pr(0).id,
+        opened: Some(ngt_core::seen::Opened {
+            at_ms: queue::NOW - 30 * 60_000,
+            data_ms: queue::NOW - 30 * 60_000,
+            head: Some("0ld".into()),
+        }),
+        left: 0,
+    });
+    draw_synced(term, |f| app.render_linked(f)).unwrap();
+    // The marks are on: else every frame skips them, and the gate times
+    // nothing new.
+    let mut shown = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+    shown.draw(|f| app.render(f)).unwrap();
+    let screen = shown.backend().to_string();
+    assert!(screen.contains("new since you looked 30m ago"), "{screen}");
+}
+
 /// NEX-151: the PR view with every review at its limit (100 approvals,
 /// each with GitHub's longest text). The rows above the threads are built
 /// again when a second passes (their ages); here every frame is in a new
@@ -2274,7 +2297,8 @@ fn a_keystroke_in_a_pr_view_with_every_thread_repaints_within_budget() {
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn a_keystroke_in_a_pr_view_with_every_review_repaints_within_budget() {
     let _serial = serial();
-    let (mut app, wide) = queue::app_with_every_review();
+    let (mut app, mut wide) = queue::app_with_every_review();
+    since_a_visit(&mut app, &mut wide);
     let narrow = ratatui::Terminal::with_options(
         ratatui::backend::CrosstermBackend::new(std::io::sink()),
         ratatui::TerminalOptions {
