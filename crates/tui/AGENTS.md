@@ -608,3 +608,9 @@ actionable.
   `Outcome::needs_look`, never its own set of outcomes (NEX-303,
   NEX-308): a set without cancelled showed a failing PR with no check
   that said why.
+
+- An author GitHub gave no account for (NULL) is `(unknown)` in every
+  view (NEX-311): take it from `text::author`, or from `author_cell` in
+  an author column, never a literal. `ghost` is GitHub's real user for
+  a deleted account. Group by the `Option` login, never by its text, and
+  never merge two `None`s: they are not known to be one person.

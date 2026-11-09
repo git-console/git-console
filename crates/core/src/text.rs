@@ -35,6 +35,12 @@ pub fn clean(s: &str) -> String {
     out
 }
 
+/// What every view and the CLI's text show for an author GitHub gave
+/// no account for (NEX-311): the PR list's author cell. Never a login:
+/// `ghost` is GitHub's real user for a deleted account. JSON keeps
+/// `null`.
+pub const UNKNOWN_AUTHOR: &str = "(unknown)";
+
 /// Code from a diff: tabs become 4 spaces, so indentation survives; the
 /// rest is cleaned like any host text. Hidden characters go here too: a
 /// thread's diff hunk reaches agents (`pr threads`).

@@ -1460,6 +1460,14 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- An author GitHub gave no account for shows as `(unknown)` in every
+  view and in the CLI's text, as in the PR list (NEX-311). Overlap, the
+  x-ray and `ngt xray` said `ghost`, which is also GitHub's real user
+  for a deleted account. `ngt pr show` and `ngt pr threads` said
+  `deleted account`, `ngt activity` said `-`, other views said `unknown
+  author` or `?`, and landed's details, the CI board and the search
+  preview left the author out. The x-ray no longer merges reviews with no account into the real
+  `ghost` user's, which could show the wrong review state.
 - `repo:org/api` in `/`, in `:search` and from the `f` picker or
   `@repo` no longer keeps `org/api-gateway` too: a full `owner/name`
   and `org:` match the whole name, and the picker counts only that

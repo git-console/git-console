@@ -295,7 +295,8 @@ impl Widest {
         let mut w = Self::default();
         for r in &feed.rows {
             w.repo = w.repo.max(r.repo.chars().count());
-            w.author = w.author.max(width(&author_of(r).0));
+            let (who, kind) = author_of(r);
+            w.author = w.author.max(width(&super::text::author_label(who, kind).0));
             if let Release::Tag { name, .. } = &r.release {
                 w.release = w.release.max(width(&clean(name)));
             }
@@ -304,19 +305,13 @@ impl Widest {
     }
 }
 
-/// Who wrote a landing, as its row says it, and if it is a bot: `(name)`,
-/// as in the PR list (NEX-254, NEX-262).
-fn author_of(r: &LandedRow) -> (String, bool) {
-    let who = r
-        .pr_facts
-        .as_ref()
-        .map_or(r.author_login.as_deref(), |f| f.author_login.as_deref())
-        .map_or_else(|| "?".to_owned(), clean);
-    let bot = r
-        .pr_facts
-        .as_ref()
-        .is_some_and(|f| f.author_kind == ngt_proto::AuthorKind::Bot);
-    (if bot { format!("({who})") } else { who }, bot)
+/// Who wrote a landing, as the PR list's author cell says it (NEX-254,
+/// NEX-262, NEX-311): a bot `(name)`, an author not known `(unknown)`.
+fn author_of(r: &LandedRow) -> (Option<&str>, ngt_proto::AuthorKind) {
+    match &r.pr_facts {
+        Some(f) => (f.author_login.as_deref(), f.author_kind),
+        None => (r.author_login.as_deref(), ngt_proto::AuthorKind::Unknown),
+    }
 }
 
 /// Red workflows the footer explains at most (NEX-68).
@@ -1180,9 +1175,7 @@ impl LandedView {
             .map_or(row.author_login.as_deref(), |facts| {
                 facts.author_login.as_deref()
             });
-        if let Some(who) = who {
-            head.push(clean(who));
-        }
+        head.push(super::text::author(who));
         if let Some(actor) = self.merged_by(row, who) {
             head.push(format!("merged by {}", clean(actor)));
         }
@@ -1395,9 +1388,7 @@ impl LandedView {
             .map_or(row.author_login.as_deref(), |facts| {
                 facts.author_login.as_deref()
             });
-        if let Some(who) = who {
-            details.push(format!("by {}", clean(who)));
-        }
+        details.push(format!("by {}", super::text::author(who)));
         // Who merged it, when not the author.
         if let Some(actor) = self.merged_by(row, who) {
             details.push(format!("merged by {}", clean(actor)));
@@ -1650,13 +1641,8 @@ impl LandedView {
             spans.push(Span::styled(cell(&pr, c.pr, ell), pr_style));
         }
         if c.author > 0 {
-            // A bot faint and italic, as in the PR list (NEX-254, NEX-262).
-            let (who, bot) = author_of(r);
-            let style = if bot {
-                t.faint.add_modifier(ratatui::style::Modifier::ITALIC)
-            } else {
-                t.muted
-            };
+            let (who, kind) = author_of(r);
+            let (who, style) = super::text::author_cell(who, kind, t);
             spans.push(Span::styled(cell(&who, c.author, ell), style));
         }
         let text = clean(match &r.pr_facts {

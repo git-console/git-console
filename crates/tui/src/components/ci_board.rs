@@ -674,9 +674,7 @@ impl CiBoardView {
                     .pr_facts
                     .as_ref()
                     .map_or(tip.author_login.as_deref(), |f| f.author_login.as_deref());
-                if let Some(who) = who {
-                    head.push(clean(who));
-                }
+                head.push(super::text::author(who));
                 head.push(format!("landed {}", ago(now, tip.landed_at_ms)));
                 lines.extend(padded(&Line::styled(head.join(" · "), t.muted), cols));
                 lines.push(Line::raw(""));

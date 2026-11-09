@@ -1,7 +1,9 @@
 //! Fitting untrusted host text into cells.
 
-use ngt_core::text::same_on_every_terminal;
-use ratatui::style::Style;
+use crate::theme::Theme;
+use ngt_core::text::{UNKNOWN_AUTHOR, same_on_every_terminal};
+use ngt_proto::AuthorKind;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 
 /// Display width of `s` in terminal cells.
@@ -13,6 +15,37 @@ pub fn width(s: &str) -> usize {
 /// it (NEX-52), then made to take the same cells on every terminal.
 pub fn clean(s: &str) -> String {
     same_on_every_terminal(&ngt_core::text::clean(s))
+}
+
+/// Who wrote something, for the screen: the cleaned login, or
+/// `(unknown)` when GitHub gave no account (NEX-311). Never `ghost`:
+/// that is GitHub's real user for a deleted account.
+pub fn author(login: Option<&str>) -> String {
+    login.map_or_else(|| UNKNOWN_AUTHOR.to_owned(), clean)
+}
+
+/// The PR list's author text (NEX-259, NEX-311), and whether a person
+/// wrote it: a person's login; a bot `(name)`; an author not known
+/// `(unknown)`.
+pub fn author_label(login: Option<&str>, kind: AuthorKind) -> (String, bool) {
+    match (login, kind) {
+        (None, _) => (UNKNOWN_AUTHOR.to_owned(), false),
+        (Some(a), AuthorKind::Bot) => (format!("({})", clean(a)), false),
+        (Some(a), _) => (clean(a), true),
+    }
+}
+
+/// The PR list's author cell: `author_label`, a person muted, a bot or
+/// an author not known faint and italic. Every author column draws
+/// through it.
+pub fn author_cell(login: Option<&str>, kind: AuthorKind, t: &Theme) -> (String, Style) {
+    let (who, person) = author_label(login, kind);
+    let style = if person {
+        t.muted
+    } else {
+        t.faint.add_modifier(Modifier::ITALIC)
+    };
+    (who, style)
 }
 
 /// The part of `text` from char `left` that `fit(…, room, …)` needs: it

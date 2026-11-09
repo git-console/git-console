@@ -2934,7 +2934,7 @@ mod landed {
         // NEX-162: each PR's title and author, as the host said them.
         assert_eq!(got.prs[0].facts.title, "Add a flag");
         assert_eq!(got.prs[0].facts.author_login.as_deref(), Some("lena"));
-        assert_eq!(got.prs[1].facts.author_login, None, "a deleted account");
+        assert_eq!(got.prs[1].facts.author_login, None, "no account given");
         mock1.assert_async().await;
         mock2.assert_async().await;
     }

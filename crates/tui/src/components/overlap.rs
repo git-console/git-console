@@ -448,10 +448,8 @@ impl OverlapView {
         };
         let number = format!("#{}", pr.pr_ref.number);
         let draft = if pr.is_draft { "[draft] " } else { "" };
-        let author = pr
-            .author_login
-            .as_deref()
-            .map_or_else(|| "ghost".to_owned(), clean);
+        let (author, author_style) =
+            super::text::author_cell(pr.author_login.as_deref(), pr.author_kind, t);
         let age = ago(ctx.now_ms, pr.updated_at_ms);
         let note = note.unwrap_or_default();
         // Lead, mark, number and gaps, author (16 cells) and age (the
@@ -472,7 +470,7 @@ impl OverlapView {
             )),
             Span::styled(note, t.warn),
             Span::raw("  "),
-            Span::styled(fit(&author, AUTHOR_CELLS, t.icons.ellipsis), t.muted),
+            Span::styled(fit(&author, AUTHOR_CELLS, t.icons.ellipsis), author_style),
             Span::styled(format!("  {age}"), t.muted),
         ])
     }

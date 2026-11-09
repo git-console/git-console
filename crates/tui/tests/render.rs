@@ -19874,6 +19874,25 @@ mod change_areas {
         }
     }
 
+    /// NEX-311: an author GitHub gave no account for reads `(unknown)`,
+    /// as in the PR list; never `ghost`, GitHub's real deleted-account
+    /// user.
+    #[test]
+    fn an_unknown_author_reads_as_in_the_list() {
+        let mut m = map();
+        m.groups[0].prs[0].pr.author_login = None;
+        let number = format!("#{} ", m.groups[0].prs[0].pr.pr_ref.number);
+        let mut h = asked(IconSet::Unicode).no_preview();
+        h.app.update(&Update::Overlap(std::sync::Arc::new(m)));
+        let screen = h.screen(120, 24);
+        let row = screen
+            .lines()
+            .find(|l| l.contains(&number))
+            .unwrap_or_else(|| panic!("no {number} in\n{screen}"));
+        assert!(row.contains("(unknown)"), "{row}");
+        assert!(!screen.contains("ghost"), "{screen}");
+    }
+
     /// NEX-259: the map in colour: the cursor in the accent, the NOT
     /// KNOWN head faint, a failed read in warn while the rows stay.
     #[test]
@@ -21281,8 +21300,26 @@ mod xray_view {
     /// `versioned` with `total` events GitHub counts: more than the one
     /// listed cuts the timeline (NEX-291).
     pub(super) fn versioned_events(total: u64) -> Stored {
+        use ngt_core::xray::versions::{Review, ReviewState};
+        versioned_with(
+            total,
+            vec![Review {
+                id: "PRR_1".into(),
+                author: Some("ann".into()),
+                state: ReviewState::Approved,
+                submitted_at_ms: Some(NOW - 3 * DAY),
+                commit: Some(oid('a')),
+            }],
+        )
+    }
+
+    /// `versioned_events` with these reviews, all of them listed.
+    pub(super) fn versioned_with(
+        total: u64,
+        reviews: Vec<ngt_core::xray::versions::Review>,
+    ) -> Stored {
         use ngt_core::xray::versions::{
-            CiState, CommitFacts, EventKind, Facts, MyReview, Review, ReviewState, TimelineEvent,
+            CiState, CommitFacts, EventKind, Facts, MyReview, TimelineEvent,
         };
         let mut s = stored();
         let list = s.commits.as_mut().unwrap();
@@ -21310,15 +21347,9 @@ mod xray_view {
             }],
             events_listed: 1,
             events_total: total,
-            reviews: vec![Review {
-                id: "PRR_1".into(),
-                author: Some("ann".into()),
-                state: ReviewState::Approved,
-                submitted_at_ms: Some(NOW - 3 * DAY),
-                commit: Some(oid('a')),
-            }],
-            reviews_listed: 1,
-            reviews_total: 1,
+            reviews_listed: reviews.len() as u64,
+            reviews_total: reviews.len() as u64,
+            reviews,
         };
         let mine = MyReview::At {
             oid: oid('a'),
@@ -21365,6 +21396,46 @@ mod xray_view {
     #[test]
     fn versions_ascii_80x24() {
         insta::assert_snapshot!(versions_unfolded(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-311: a review GitHub gave no account for and a review by
+    /// GitHub's real `ghost` user (a deleted account) are two reviewers,
+    /// each with its own last state; and two reviews with no account are
+    /// not taken for one person.
+    #[test]
+    fn an_unknown_reviewer_is_not_the_ghost_user() {
+        use ngt_core::xray::versions::{Review, ReviewState};
+        let review = |id: &str, author: Option<&str>, state, days| Review {
+            id: id.into(),
+            author: author.map(Into::into),
+            state,
+            submitted_at_ms: Some(NOW - days * DAY),
+            commit: Some(oid('a')),
+        };
+        let mut h = tree(IconSet::Unicode);
+        let id = with_detail(MIN).summary.id;
+        h.app.update(&Update::Xray {
+            id,
+            stored: std::sync::Arc::new(versioned_with(
+                1,
+                vec![
+                    review("PRR_1", Some("ghost"), ReviewState::Approved, 3),
+                    review("PRR_2", None, ReviewState::ChangesRequested, 2),
+                    review("PRR_3", None, ReviewState::Commented, 1),
+                ],
+            )),
+            reading: false,
+            files_of: None,
+        });
+        let screen = h.screen(200, 34);
+        let v2 = screen
+            .lines()
+            .find(|l| l.contains("v2 aaaaaaa"))
+            .unwrap_or_else(|| panic!("no v2 in\n{screen}"));
+        assert!(
+            v2.contains("ghost approved, (unknown) changes requested, (unknown) commented"),
+            "{v2}"
+        );
     }
 
     /// Each version is a top node over its commits; a replaced one says

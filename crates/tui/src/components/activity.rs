@@ -1024,9 +1024,7 @@ fn ref_name(git_ref: &str) -> String {
 
 /// Who acted, as an event's row says it.
 fn who_of(e: &EventRecord) -> String {
-    e.actor_login
-        .as_deref()
-        .map_or("unknown author".into(), clean)
+    super::text::author(e.actor_login.as_deref())
 }
 
 /// The widths of an event row's columns (`ActivityView::widths`).

@@ -500,10 +500,8 @@ impl PathView {
         };
         let facts = note.unwrap_or(format!("{ci} · {review}"));
         let number = format!("#{}", pr.pr_ref.number);
-        let author = pr
-            .author_login
-            .as_deref()
-            .map_or_else(|| "ghost".to_owned(), clean);
+        let (author, author_style) =
+            super::text::author_cell(pr.author_login.as_deref(), pr.author_kind, t);
         let age = ago(ctx.now_ms, pr.updated_at_ms);
         let fixed = 3 + 2 + number.len() + 2 + 2 + width(&facts) + 2 + AUTHOR_CELLS + 2 + age.len();
         let title_w = row_cells(cols, ROW_MOST).saturating_sub(fixed).max(4);
@@ -522,7 +520,7 @@ impl PathView {
             )),
             Span::styled(format!("  {facts}"), t.muted),
             Span::raw("  "),
-            Span::styled(fit(&author, AUTHOR_CELLS, t.icons.ellipsis), t.muted),
+            Span::styled(fit(&author, AUTHOR_CELLS, t.icons.ellipsis), author_style),
             Span::styled(format!("  {age}"), t.muted),
         ])
     }
@@ -573,12 +571,9 @@ impl PathView {
                 }
                 let facts = facts.join(" · ");
                 let number = format!("#{}", r.pr.number);
-                let author = match (r.pr.author.as_deref(), r.pr.author_kind) {
-                    // A bot as the list shows it (NEX-259).
-                    (Some(a), ngt_proto::AuthorKind::Bot) => format!("({})", clean(a)),
-                    (Some(a), _) => clean(a),
-                    (None, _) => "ghost".to_owned(),
-                };
+                // As the list shows it (NEX-259, NEX-311).
+                let (author, author_style) =
+                    super::text::author_cell(r.pr.author.as_deref(), r.pr.author_kind, t);
                 let age = ago(ctx.now_ms, r.pr.merged_at_ms);
                 let fixed =
                     5 + number.len() + 2 + 2 + width(&facts) + 2 + AUTHOR_CELLS + 2 + age.len();
@@ -601,7 +596,7 @@ impl PathView {
                         if reverted { t.warn } else { t.muted },
                     ),
                     Span::raw("  "),
-                    Span::styled(fit(&author, AUTHOR_CELLS, t.icons.ellipsis), t.muted),
+                    Span::styled(fit(&author, AUTHOR_CELLS, t.icons.ellipsis), author_style),
                     Span::styled(format!("  {age}"), t.muted),
                 ])
             }

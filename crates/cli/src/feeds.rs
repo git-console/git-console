@@ -9,6 +9,7 @@ use ngt_core::cache::Cache;
 use ngt_core::events::{self, Since};
 use ngt_core::grammar::{ActivityArgs, LandedArgs};
 use ngt_core::records::Visibility;
+use ngt_core::text::UNKNOWN_AUTHOR;
 use ngt_core::{Error, Result, landed};
 use serde_json::Value;
 
@@ -402,66 +403,74 @@ pub async fn threads(
             "end": records[records.len() - 1],
         })
         .to_string(),
-        OutputMode::Human => {
-            let mut lines = Vec::new();
-            for t in records.iter().filter(|r| r["type"] == "thread") {
-                let at = t["line"]
-                    .as_u64()
-                    .or(t["original_line"].as_u64())
-                    .map_or(String::new(), |l| format!(":{l}"));
-                let mut notes = Vec::new();
-                if t["resolved"] == true {
-                    notes.push("resolved");
-                }
-                if t["outdated"] == true {
-                    notes.push("outdated");
-                }
-                lines.push(format!(
-                    "● {}{at}{} · {}",
-                    t["path"].as_str().unwrap_or_default(),
-                    if notes.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" ({})", notes.join(", "))
-                    },
-                    t["id"].as_str().unwrap_or_default()
-                ));
-                for c in t["comments"].as_array().into_iter().flatten() {
-                    let who = c["author"].as_str().unwrap_or("deleted account");
-                    let tie = c["association"].as_str().unwrap_or("unknown");
-                    let mut mark = if c["hidden_markup"] == true {
-                        " · hidden markup".to_owned()
-                    } else {
-                        String::new()
-                    };
-                    if let Some(n) = c["code_hidden_chars"].as_u64().filter(|n| *n > 0) {
-                        mark.push_str(&format!(" · {}", code_hidden_words(n)));
-                    }
-                    lines.push(format!(
-                        "  {who} ({tie}) · {}{mark}",
-                        ngt_core::time::ago(src.now_ms, c["created_at_ms"].as_i64().unwrap_or(0))
-                    ));
-                    for l in c["body"].as_str().unwrap_or_default().lines() {
-                        lines.push(format!("    {l}"));
-                    }
-                }
-            }
-            let end = &records[records.len() - 1];
-            lines.push(format!(
-                "{} of {} threads on {}{} · {}",
-                end["count"],
-                end["matched"],
-                pr.summary.pr_ref,
-                if end["more"] == true {
-                    " · more: --after ".to_owned() + end["next"].as_str().unwrap_or_default()
-                } else {
-                    String::new()
-                },
-                src.account
-            ));
-            lines.join("\n")
-        }
+        OutputMode::Human => threads_human(
+            &records,
+            &pr.summary.pr_ref.to_string(),
+            &src.account,
+            src.now_ms,
+        ),
     })
+}
+
+/// `pr threads` for people: each thread, then its comments.
+fn threads_human(records: &[Value], pr_ref: &str, account: &str, now_ms: i64) -> String {
+    let mut lines = Vec::new();
+    for t in records.iter().filter(|r| r["type"] == "thread") {
+        let at = t["line"]
+            .as_u64()
+            .or(t["original_line"].as_u64())
+            .map_or(String::new(), |l| format!(":{l}"));
+        let mut notes = Vec::new();
+        if t["resolved"] == true {
+            notes.push("resolved");
+        }
+        if t["outdated"] == true {
+            notes.push("outdated");
+        }
+        lines.push(format!(
+            "● {}{at}{} · {}",
+            t["path"].as_str().unwrap_or_default(),
+            if notes.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", notes.join(", "))
+            },
+            t["id"].as_str().unwrap_or_default()
+        ));
+        for c in t["comments"].as_array().into_iter().flatten() {
+            let who = c["author"].as_str().unwrap_or(UNKNOWN_AUTHOR);
+            let tie = c["association"].as_str().unwrap_or("unknown");
+            let mut mark = if c["hidden_markup"] == true {
+                " · hidden markup".to_owned()
+            } else {
+                String::new()
+            };
+            if let Some(n) = c["code_hidden_chars"].as_u64().filter(|n| *n > 0) {
+                mark.push_str(&format!(" · {}", code_hidden_words(n)));
+            }
+            lines.push(format!(
+                "  {who} ({tie}) · {}{mark}",
+                ngt_core::time::ago(now_ms, c["created_at_ms"].as_i64().unwrap_or(0))
+            ));
+            for l in c["body"].as_str().unwrap_or_default().lines() {
+                lines.push(format!("    {l}"));
+            }
+        }
+    }
+    let end = &records[records.len() - 1];
+    lines.push(format!(
+        "{} of {} threads on {}{} · {}",
+        end["count"],
+        end["matched"],
+        pr_ref,
+        if end["more"] == true {
+            " · more: --after ".to_owned() + end["next"].as_str().unwrap_or_default()
+        } else {
+            String::new()
+        },
+        account
+    ));
+    lines.join("\n")
 }
 
 /// `ngt xray pr` (NEX-33): a PR's commits with the threads written on
@@ -593,7 +602,7 @@ fn xray_path_human(meta: &Value, rows: &[Value], now_ms: i64) -> String {
                     "  #{} {} · {} · CI {} · review {review}{conflict}",
                     r["number"],
                     s(&r["title"]),
-                    r["author"].as_str().unwrap_or("ghost"),
+                    r["author"].as_str().unwrap_or(UNKNOWN_AUTHOR),
                     s(&r["ci"]),
                 ));
             }
@@ -609,7 +618,7 @@ fn xray_path_human(meta: &Value, rows: &[Value], now_ms: i64) -> String {
                     match (r["author"].as_str(), r["author_kind"].as_str()) {
                         (Some(a), Some("bot")) => format!("{a} (bot)"),
                         (Some(a), _) => a.to_owned(),
-                        (None, _) => "ghost".to_owned(),
+                        (None, _) => UNKNOWN_AUTHOR.to_owned(),
                     },
                     format!("merged {}", ago(&r["merged_at_ms"]).unwrap_or_default()),
                 ];
@@ -802,7 +811,7 @@ fn version_human(r: &Value, now_ms: i64) -> String {
         .map(|x| {
             format!(
                 "{} {}",
-                x["author"].as_str().unwrap_or("ghost"),
+                x["author"].as_str().unwrap_or(UNKNOWN_AUTHOR),
                 x["state"].as_str().unwrap_or_default().replace('_', " ")
             )
         })
@@ -874,7 +883,7 @@ fn xray_human(meta: &Value, rows: &[Value], end: &Value, now_ms: i64, account: &
                 let who = r["author"]
                     .as_str()
                     .or(r["author_name"].as_str())
-                    .unwrap_or("unknown author");
+                    .unwrap_or(UNKNOWN_AUTHOR);
                 let at = r["authored_at_ms"]
                     .as_i64()
                     .unwrap_or_else(|| r["committed_at_ms"].as_i64().unwrap_or_default());
@@ -996,14 +1005,16 @@ pub async fn pr_show(
     if out != OutputMode::Human {
         return Ok(records_out(&records, out == OutputMode::Ndjson));
     }
-    let ago = |at: Option<i64>| {
-        at.map_or("unknown".to_owned(), |at| {
-            ngt_core::time::ago(src.now_ms, at)
-        })
-    };
+    Ok(pr_show_human(&records, src.now_ms, &src.account))
+}
+
+/// `pr show` for people: the PR, its description, reviews and comments.
+fn pr_show_human(records: &[Value], now_ms: i64, account: &str) -> String {
+    let ago =
+        |at: Option<i64>| at.map_or("unknown".to_owned(), |at| ngt_core::time::ago(now_ms, at));
     let text = |v: &Value, k: &str| v[k].as_str().unwrap_or_default().to_owned();
     let mut lines = Vec::new();
-    for r in &records {
+    for r in records {
         match r["type"].as_str() {
             Some("pr") => {
                 lines.push(format!(
@@ -1016,7 +1027,7 @@ pub async fn pr_show(
                 if r["draft"] == true {
                     facts.push("draft".into());
                 }
-                facts.push(r["author"].as_str().unwrap_or("deleted account").into());
+                facts.push(r["author"].as_str().unwrap_or(UNKNOWN_AUTHOR).into());
                 if let Some(base) = r["base"].as_str() {
                     let head = r["head_ref"].as_str().unwrap_or("(head branch not known)");
                     facts.push(format!("{base} ← {head}"));
@@ -1044,7 +1055,7 @@ pub async fn pr_show(
             }
             Some(kind @ ("review" | "comment")) => {
                 lines.push(String::new());
-                let who = r["author"].as_str().unwrap_or("deleted account");
+                let who = r["author"].as_str().unwrap_or(UNKNOWN_AUTHOR);
                 let head = if kind == "review" {
                     format!(
                         "── {who} · {} · {}",
@@ -1095,11 +1106,11 @@ pub async fn pr_show(
             .as_i64()
             .map_or("not read".to_owned(), |at| format!(
                 "read {}",
-                ngt_core::time::ago(src.now_ms, at)
+                ngt_core::time::ago(now_ms, at)
             )),
-        src.account
+        account
     ));
-    Ok(lines.join("\n"))
+    lines.join("\n")
 }
 
 /// `ngt pr list` (NEX-236): the rows of one section from the cache,
@@ -1838,7 +1849,7 @@ fn human(r: &Value, now_ms: i64) -> String {
                 "{at}  {}  {kind}  {}  {}",
                 s("repo"),
                 ngt_core::filter::short_ref(&git_ref),
-                s("actor")
+                r["actor"].as_str().unwrap_or(UNKNOWN_AUTHOR)
             );
             // Its PR and commit count, when known (NEX-162).
             if let Some(n) = r["pr"].as_u64() {
@@ -1969,6 +1980,77 @@ mod tests {
              248 more commits: --after x1.2.cc\n\
              commits read 1h ago · threads read 2h ago · the PR has a newer head: run with --sync · me@github.com"
         );
+    }
+
+    /// NEX-311: an author GitHub gave no account for reads `(unknown)`,
+    /// as in the TUI; `ghost` is GitHub's real user for a deleted account.
+    #[test]
+    fn an_unknown_author_is_not_the_ghost_user() {
+        let version = serde_json::json!({ "type": "version", "number": 2,
+            "after": null, "how": "force_push", "head": "a".repeat(40), "headline": null,
+            "pushed_at_ms": null, "pusher": null, "replaced": false,
+            "commits": "listed", "listed_commits": 1, "ci": "unknown",
+            "reviews": [
+                { "author": "ghost", "state": "approved", "commit": null, "submitted_at_ms": NOW },
+                { "author": null, "state": "changes_requested", "commit": null, "submitted_at_ms": NOW },
+            ],
+            "reviews_complete": true, "new_since_my_review": false, "my_review": false });
+        let text = version_human(&version, NOW);
+        assert!(
+            text.ends_with("ghost approved, (unknown) changes requested"),
+            "{text}"
+        );
+        let meta = serde_json::json!({ "path": "src", "path_kind": "folder", "branch": "main" });
+        let rows = [
+            serde_json::json!({ "type": "open_pr", "number": 7, "title": "Fix",
+                "author": null, "ci": "success", "review": "approved" }),
+            serde_json::json!({ "type": "merged_pr", "number": 6, "title": "Old",
+                "author": null, "author_kind": "unknown", "merged_at_ms": NOW, "landed": false }),
+        ];
+        let text = xray_path_human(&meta, &rows, NOW);
+        assert!(text.contains("#7 Fix · (unknown) · CI success"), "{text}");
+        assert!(text.contains("#6 Old · (unknown) · merged"), "{text}");
+        assert!(!text.contains("ghost"), "{text}");
+    }
+
+    /// NEX-311: `pr threads`, `pr show` and `activity` say `(unknown)`
+    /// for an author GitHub gave no account for, as the TUI does; never
+    /// "deleted account" (a deleted account is GitHub's `ghost` user) or
+    /// `-`.
+    #[test]
+    fn pr_threads_show_and_activity_say_unknown_for_no_account() {
+        let end = serde_json::json!({ "type": "end", "count": 1, "matched": 1, "more": false });
+        let threads = [
+            serde_json::json!({ "type": "meta" }),
+            serde_json::json!({ "type": "thread", "path": "src/a.rs", "line": 3, "id": "T_1",
+                "comments": [{ "author": null, "association": "NONE",
+                    "created_at_ms": NOW - HOUR, "body": "Why?" }] }),
+            end.clone(),
+        ];
+        let text = threads_human(&threads, "o/r#8", "me@github.com", NOW);
+        assert!(text.contains("\n  (unknown) (NONE) · 1h ago"), "{text}");
+        let show = [
+            serde_json::json!({ "type": "meta", "reviews_total": 1, "comments_total": 1,
+                "synced_at_ms": NOW }),
+            serde_json::json!({ "type": "pr", "repo": "o/r", "number": 8, "title": "Fix",
+                "state": "open", "author": null, "base": null, "updated_at_ms": NOW - HOUR }),
+            serde_json::json!({ "type": "review", "author": null, "state": "APPROVED",
+                "submitted_at_ms": NOW - HOUR, "body": "" }),
+            serde_json::json!({ "type": "comment", "author": null,
+                "created_at_ms": NOW - HOUR, "body": "Thanks" }),
+            serde_json::json!({ "type": "end" }),
+        ];
+        let text = pr_show_human(&show, NOW, "me@github.com");
+        assert!(
+            text.contains("\nopen · (unknown) · updated 1h ago"),
+            "{text}"
+        );
+        assert!(text.contains("── (unknown) · APPROVED · 1h ago"), "{text}");
+        assert!(text.contains("── (unknown) · 1h ago"), "{text}");
+        let event = serde_json::json!({ "type": "event", "at_ms": NOW - HOUR, "repo": "o/r",
+            "kind": "push", "ref": "refs/heads/main", "actor": null });
+        let line = super::human(&event, NOW);
+        assert!(line.ends_with("  (unknown)"), "{line}");
     }
 
     /// NEX-233: versions for people: each before its commits; a replaced
@@ -2207,7 +2289,7 @@ mod tests {
                 None
             ),
             "3h ago  o/r  merge  main  lena  #5  1 commit\n\
-             just now  o/r  force-push  v1  -\n\
+             just now  o/r  force-push  v1  (unknown)\n\
              2 events · 1 repo · synced 1h ago · me@github.com"
         );
         assert!(

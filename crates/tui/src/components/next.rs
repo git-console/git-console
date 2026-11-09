@@ -16,10 +16,9 @@ use ngt_core::next::{NextRow, Reason, Shown};
 use ngt_core::review::ReviewNow;
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
-use ngt_proto::AuthorKind;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
@@ -391,14 +390,9 @@ impl Columns {
     }
 }
 
-/// Who wrote the PR, as its row says it, and whether a person did: a bot
-/// or an author not known is `(name)`, as in the PR list.
-fn who_of(row: &NextRow) -> (String, bool) {
-    match (&row.pr.author_login, row.pr.author_kind) {
-        (None, _) => ("(unknown)".to_owned(), false),
-        (Some(a), AuthorKind::Bot) => (format!("({a})"), false),
-        (Some(a), _) => (a.clone(), true),
-    }
+/// Who wrote the PR, as its row says it: the PR list's author cell.
+fn who_of(row: &NextRow) -> String {
+    super::text::author_label(row.pr.author_login.as_deref(), row.pr.author_kind).0
 }
 
 /// `api-gateway#4812` in `w` cells: the repo's name without its owner,
@@ -756,10 +750,7 @@ impl NextView {
         let widest = |cells: &dyn Fn(&NextRow) -> usize| {
             passing.iter().map(|&i| cells(&all[i])).max().unwrap_or(0)
         };
-        let (why, who) = (
-            widest(&Self::why_width),
-            widest(&|r| width(&clean(&who_of(r).0))),
-        );
+        let (why, who) = (widest(&Self::why_width), widest(&|r| width(&who_of(r))));
         self.why_widest = why;
         self.who_widest = who;
         self.passing = passing;
@@ -1111,14 +1102,10 @@ impl NextView {
         spans.extend(why.spans);
         spans.push(Span::raw(" ".repeat(pad)));
         if c.who > 0 {
-            let (who, known) = who_of(row);
-            let style = if known {
-                t.muted
-            } else {
-                t.faint.add_modifier(Modifier::ITALIC)
-            };
+            let (who, style) =
+                super::text::author_cell(row.pr.author_login.as_deref(), row.pr.author_kind, t);
             spans.push(Span::raw("  "));
-            spans.push(Span::styled(fit(&clean(&who), c.who, ell), dim(style)));
+            spans.push(Span::styled(fit(&who, c.who, ell), dim(style)));
         }
         spans.push(Span::styled(format!("  {age:>w$}", w = c.age), age_style));
         Line::from(spans)
@@ -1175,17 +1162,7 @@ impl NextView {
             .issue
             .prs
             .iter()
-            .map(|pr| match (&pr.author, pr.author_kind) {
-                (None, _) => (
-                    "(unknown)".to_owned(),
-                    t.faint.add_modifier(Modifier::ITALIC),
-                ),
-                (Some(a), AuthorKind::Bot) => (
-                    clean(&format!("({a})")),
-                    t.faint.add_modifier(Modifier::ITALIC),
-                ),
-                (Some(a), _) => (clean(a), t.muted),
-            })
+            .map(|pr| super::text::author_cell(pr.author.as_deref(), pr.author_kind, t))
             .collect();
         let who_w = whos
             .iter()

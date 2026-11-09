@@ -544,10 +544,7 @@ impl XrayView {
 
     /// Who wrote a commit.
     fn author(c: &ngt_core::xray::Commit) -> String {
-        c.author_login
-            .as_deref()
-            .or(c.author_name.as_deref())
-            .map_or_else(|| "unknown author".to_owned(), clean)
+        super::text::author(c.author_login.as_deref().or(c.author_name.as_deref()))
     }
 
     /// `+12 −3`; `minus`: the theme's minus sign.
@@ -1188,21 +1185,22 @@ impl XrayView {
             .as_ref()
             .and_then(|s| s.versions.as_ref())
             .map_or(&[][..], |x| &x.facts.reviews[..]);
-        let mut last: Vec<(String, ReviewState)> = Vec::new();
+        // By the account, never by its text (NEX-311): `ghost` is GitHub's
+        // real user for a deleted account. Reviews with no account are not
+        // known to be one person's: each keeps its own state.
+        let mut last: Vec<(Option<&str>, ReviewState)> = Vec::new();
         for &r in &v.reviews {
             let r = &all[r];
-            let who = r
-                .author
-                .as_deref()
-                .map_or_else(|| "ghost".to_owned(), clean);
-            match last.iter_mut().find(|(w, _)| *w == who) {
+            let who = r.author.as_deref();
+            match last.iter_mut().find(|(w, _)| who.is_some() && *w == who) {
                 Some(e) => e.1 = r.state,
                 None => last.push((who, r.state)),
             }
         }
         let said: Vec<String> = last
             .iter()
-            .map(|(who, state)| {
+            .map(|&(who, state)| {
+                let who = super::text::author(who);
                 let word = match state {
                     ReviewState::Approved => "approved",
                     ReviewState::ChangesRequested => "changes requested",
@@ -1449,9 +1447,7 @@ impl XrayView {
             Row::Thread(g, _, i) => {
                 let th = &self.threads[i];
                 let first = th.comments.first();
-                let who = first
-                    .and_then(|c| c.author_login.as_deref())
-                    .map_or_else(|| "ghost".to_owned(), clean);
+                let who = super::text::author(first.and_then(|c| c.author_login.as_deref()));
                 let at = first.map_or(String::new(), |c| {
                     format!(" · {}", ago(ctx.now_ms, c.created_at_ms))
                 });

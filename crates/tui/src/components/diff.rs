@@ -3586,7 +3586,7 @@ impl DiffView {
                 t.muted,
             ));
         } else {
-            let who = step.author.as_deref().map_or_else(|| "?".to_owned(), clean);
+            let who = super::text::author(step.author.as_deref());
             spans.push(Span::styled(
                 format!(
                     " · {who} · {} ago · {files} ",
@@ -4586,9 +4586,7 @@ impl DiffView {
             (t.icons.pending, t.pending)
         };
         let first = th.comments.first();
-        let who = first
-            .and_then(|c| c.author_login.as_deref())
-            .map_or_else(|| "unknown author".to_owned(), clean);
+        let who = super::text::author(first.and_then(|c| c.author_login.as_deref()));
         let age = first.map_or(String::new(), |c| {
             format!(" · {}", ago(ctx.now_ms, c.created_at_ms))
         });
@@ -4660,11 +4658,8 @@ impl DiffView {
         let t = ctx.theme;
         let indent = " ".repeat(text_indent(num_w) + 2);
         let comment = |c: &usize| self.list[k].comments.get(*c);
-        let who = |c: &usize| {
-            comment(c)
-                .and_then(|c| c.author_login.as_deref())
-                .map_or_else(|| "unknown author".to_owned(), clean)
-        };
+        let who =
+            |c: &usize| super::text::author(comment(c).and_then(|c| c.author_login.as_deref()));
         let age =
             |c: &usize| comment(c).map_or(String::new(), |c| ago(ctx.now_ms, c.created_at_ms));
         let bold = Style::new().add_modifier(Modifier::BOLD);

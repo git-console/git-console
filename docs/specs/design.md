@@ -426,8 +426,10 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   known`) after them; then a rule to the end of the line when it fits.
   The PR list's tabs do not use it yet. The title column takes the free
   width; status columns are glyphs. The title is the strongest text;
-  repo, number, author, age and counts are muted; a bot or an unknown
-  author faint and italic; a tag on the title (`draft`, `merged`,
+  repo, number, author, age and counts are muted; a bot (`(name)`) or
+  an author GitHub gave no account for (`(unknown)`, in every view and
+  the CLI's text; never `ghost`, GitHub's real user for a deleted
+  account; NEX-311) faint and italic; a tag on the title (`draft`, `merged`,
   `re-review`) in its own tone, in brackets without colour; a draft's
   title muted. Tags and chips lose their brackets only with the
   terminal's tones (in the basic tier `faint` and `muted` are both

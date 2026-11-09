@@ -105,7 +105,8 @@ pub struct HistoryPage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrFacts {
     pub title: String,
-    /// `None`: a deleted account.
+    /// `None`: GitHub gave no account. A deleted account is GitHub's
+    /// `ghost` user (NEX-237).
     pub author_login: Option<String>,
     /// As GitHub types the account (NEX-237, NEX-262): a bot, a person,
     /// or not known (stored before ngt read it).

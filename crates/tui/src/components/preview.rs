@@ -1114,7 +1114,7 @@ pub(crate) fn ref_line(row: &PrSummary, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<
         (PrState::Merged, _) => "merged",
     };
     let author = match (&row.author_login, row.author_kind) {
-        (None, _) => "unknown author".to_owned(),
+        (None, _) => ngt_core::text::UNKNOWN_AUTHOR.to_owned(),
         (Some(a), ngt_proto::AuthorKind::Bot) => format!("{} (bot)", clean(a)),
         (Some(a), _) => clean(a),
     };

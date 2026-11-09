@@ -678,10 +678,7 @@ pub(crate) fn review_word(r: ReviewDecision) -> &'static str {
 
 /// A reviewer's login, cleaned.
 fn reviewer(r: &ReviewRecord) -> String {
-    let who = r
-        .author_login
-        .as_deref()
-        .map_or("unknown author".into(), clean);
+    let who = super::text::author(r.author_login.as_deref());
     match r.author_kind {
         ngt_proto::AuthorKind::Bot => format!("({who})"),
         _ => who,
@@ -1185,7 +1182,7 @@ impl PrDetailView {
         let p = &self.pr;
         let state = state_words(p);
         let author = match (&p.author_login, p.author_kind) {
-            (None, _) => "unknown author".to_owned(),
+            (None, _) => ngt_core::text::UNKNOWN_AUTHOR.to_owned(),
             // A bot as the list shows it (NEX-259).
             (Some(a), ngt_proto::AuthorKind::Bot) => format!("({a})"),
             (Some(a), _) => a.clone(),
@@ -2214,10 +2211,7 @@ impl PrDetailView {
         // The chosen thread shows its comments whole; others show the
         // first line and say how much more there is (NEX-55).
         for c in &th.comments {
-            let who = c
-                .author_login
-                .as_deref()
-                .map_or("unknown author".into(), clean);
+            let who = super::text::author(c.author_login.as_deref());
             let body: Vec<&str> = c.body.trim_end().lines().collect();
             let first = body.first().copied().unwrap_or_default();
             until = until.min(ngt_core::time::age_changes_at(now, c.created_at_ms));
@@ -2468,10 +2462,7 @@ fn comment_head(
     when: &str,
     t: &crate::theme::Theme,
 ) -> Vec<Line<'static>> {
-    let who = c
-        .author_login
-        .as_deref()
-        .map_or("unknown author".into(), clean);
+    let who = super::text::author(c.author_login.as_deref());
     let bot = if c.author_kind == ngt_proto::AuthorKind::Bot {
         " (bot)"
     } else {
@@ -2643,9 +2634,7 @@ pub(super) fn prepare(
 /// and what state it is in.
 fn outline_row(th: &ThreadRecord, waits: Option<bool>, t: &crate::theme::Theme) -> Line<'static> {
     let first = th.comments.first();
-    let who = first
-        .and_then(|c| c.author_login.as_deref())
-        .map_or("unknown author".into(), clean);
+    let who = super::text::author(first.and_then(|c| c.author_login.as_deref()));
     let replies = th.comments_total.saturating_sub(1) as usize;
     let mut badges = Vec::new();
     if th.is_outdated {

@@ -2106,16 +2106,8 @@ fn row(
         spans.push(Span::raw(" "));
     }
     if c.author > 0 {
-        let (author, style) = match (&pr.author_login, pr.author_kind) {
-            (None, _) => (
-                "(unknown)".to_owned(),
-                t.faint.add_modifier(Modifier::ITALIC),
-            ),
-            (Some(a), ngt_proto::AuthorKind::Bot) => {
-                (format!("({a})"), t.faint.add_modifier(Modifier::ITALIC))
-            }
-            (Some(a), _) => (a.clone(), t.muted),
-        };
+        let (author, style) =
+            super::text::author_cell(pr.author_login.as_deref(), pr.author_kind, t);
         spans.extend(marked_as(fit(&author, c.author, ell), marks, mark, style));
         spans.push(Span::raw(" "));
     }

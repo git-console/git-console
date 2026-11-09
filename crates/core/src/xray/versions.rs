@@ -179,7 +179,8 @@ impl ReviewState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Review {
     pub id: String,
-    /// Host text; `None`: a deleted account.
+    /// Host text; `None`: GitHub gave no account. A deleted account is
+    /// GitHub's `ghost` user (NEX-237).
     pub author: Option<String>,
     pub state: ReviewState,
     pub submitted_at_ms: Option<i64>,

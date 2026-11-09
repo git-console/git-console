@@ -208,7 +208,8 @@ pub struct Facts {
 /// One review of a merged PR: each person's last.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Review {
-    /// `None`: a deleted account.
+    /// `None`: GitHub gave no account. A deleted account is GitHub's
+    /// `ghost` user (NEX-237).
     pub login: Option<String>,
     /// How GitHub types the account (NEX-237).
     pub kind: ngt_proto::AuthorKind,
