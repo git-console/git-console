@@ -2140,12 +2140,17 @@ pub(super) fn event_feed(
             commits: None,
             pr_size: None,
             pr_size_later: false,
+            pr_title: None,
             pr_branch: false,
+            on_default: false,
+            pr_merged: false,
         });
     }
     drop(stmt);
     link_events(&tx, &mut out)?;
     event_sizes(&tx, &mut out)?;
+    event_titles_and_merges(&tx, &mut out)?;
+    event_default_branch(&tx, &mut out)?;
     let (all, total, new_count): (i64, i64, i64) = tx
         .query_row(
             &feed_counts_sql(),
@@ -2488,7 +2493,10 @@ pub(super) fn event_page(
                     commits: None,
                     pr_size: None,
                     pr_size_later: false,
+                    pr_title: None,
                     pr_branch: false,
+                    on_default: false,
+                    pr_merged: false,
                 })
             },
         )
@@ -3038,6 +3046,93 @@ fn event_sizes(conn: &Connection, rows: &mut [crate::events::FeedRow]) -> Result
     for (i, (size, _)) in newest {
         rows[i].pr_size = Some(size);
         rows[i].pr_size_later = true;
+    }
+    Ok(())
+}
+
+/// The linked PRs' stored titles (NEX-314), and whether each is stored
+/// as merged, in the feed's read transaction: two statements for any
+/// number of rows. A landing takes the title the landed sync stored with
+/// it, as the PR was merged (an edit just before a squash merge is newer
+/// than the PR list's read); every other row the PR list's.
+fn event_titles_and_merges(conn: &Connection, rows: &mut [crate::events::FeedRow]) -> Result<()> {
+    let wanted: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(i, row)| Some((i, row.event.repo_db_id, row.pr?, &row.event.key)))
+        .collect();
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let json = serde_json::to_string(&wanted).map_err(|e| Error::Internal(e.to_string()))?;
+    for sql in [
+        "SELECT j.value ->> 0, c.pr_title, false
+         FROM json_each(?1) j
+         CROSS JOIN landed_commits c ON c.event_key = j.value ->> 3 AND c.position = 0
+         JOIN landed_events l ON l.event_key = c.event_key AND l.state = 'done'
+         WHERE c.repo_db_id = j.value ->> 1 AND c.pr_state = 'pr'
+           AND c.pr_number = j.value ->> 2 AND c.pr_title IS NOT NULL",
+        "SELECT j.value ->> 0, p.title,
+                p.state = 'merged' OR EXISTS (SELECT 1 FROM merged_prs m
+                  WHERE m.repo_db_id = p.repo_db_id AND m.number = p.number)
+         FROM json_each(?1) j
+         CROSS JOIN pull_requests p
+           ON p.repo_db_id = j.value ->> 1 AND p.number = j.value ->> 2",
+    ] {
+        let mut stmt = conn
+            .prepare_cached(sql)
+            .map_err(|e| Error::cache("prepare event titles", e))?;
+        let found = stmt
+            .query_map([&json], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, bool>(2)?,
+                ))
+            })
+            .map_err(|e| Error::cache("read event titles", e))?;
+        for row in found {
+            let (i, title, merged) = row.map_err(|e| Error::cache("read event title", e))?;
+            let row = usize::try_from(i)
+                .ok()
+                .and_then(|i| rows.get_mut(i))
+                .ok_or_else(|| Error::Internal("a title for a row not asked".into()))?;
+            if row.pr_title.is_none() {
+                row.pr_title = Some(title);
+            }
+            row.pr_merged |= merged;
+        }
+    }
+    Ok(())
+}
+
+/// Which rows are on their repo's default branch, as the landed sync
+/// names it (NEX-314): one statement for any number of rows.
+fn event_default_branch(conn: &Connection, rows: &mut [crate::events::FeedRow]) -> Result<()> {
+    let repos: std::collections::BTreeSet<u64> = rows.iter().map(|r| r.event.repo_db_id).collect();
+    if repos.is_empty() {
+        return Ok(());
+    }
+    let json = serde_json::to_string(&repos).map_err(|e| Error::Internal(e.to_string()))?;
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT s.repo_db_id, s.branch FROM json_each(?1) j
+             CROSS JOIN landed_sync s ON s.repo_db_id = j.value
+             WHERE s.branch IS NOT NULL",
+        )
+        .map_err(|e| Error::cache("prepare default branches", e))?;
+    let found = stmt
+        .query_map([&json], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+        })
+        .map_err(|e| Error::cache("read default branches", e))?;
+    let mut branch = std::collections::HashMap::new();
+    for row in found {
+        let (repo, name) = row.map_err(|e| Error::cache("read default branch", e))?;
+        branch.insert(positive(repo, "repo ID")?, format!("refs/heads/{name}"));
+    }
+    for r in rows.iter_mut() {
+        r.on_default = branch.get(&r.event.repo_db_id) == Some(&r.event.git_ref);
     }
     Ok(())
 }

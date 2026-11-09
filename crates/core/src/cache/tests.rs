@@ -11510,10 +11510,74 @@ mod flow_rows {
         drop(dir);
     }
 
+    /// NEX-314: a linked PR's title comes with the feed. A landing takes
+    /// the title stored with it, as the PR was merged (review of #477: a
+    /// title edited before a squash merge); a push the PR list's. No PR,
+    /// no title; the agent's page does not read titles.
+    #[tokio::test]
+    async fn activity_rows_carry_their_prs_stored_title() {
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup(
+            "activity-pr-title",
+            vec![
+                ev(1, "pr_merge", main, 'd'),
+                ev(2, "push", "refs/heads/feature", '7'),
+                ev(3, "push", "refs/heads/other", 'e'),
+                ev(4, "pr_merge", main, 'c'),
+            ],
+        )
+        .await;
+        let mut d = detail(vec![], vec![]);
+        d.pr = with_ci(pr(1, 43, "Stored title", 10), Some(CiState::Success), None);
+        d.pr.details.as_mut().unwrap().head_sha = Some(oid('7'));
+        cache.record_pr_detail(T, d).await.unwrap();
+        cache
+            .record_landed(
+                landed(
+                    vec![
+                        commit(1, 'd', 0, PrLink::Pr(43), Some("Landed title")),
+                        // A landing stored with no title: the PR list's.
+                        commit(4, 'c', 0, PrLink::Pr(43), None),
+                    ],
+                    &[1, 4],
+                    vec![],
+                ),
+                T,
+                T,
+            )
+            .await
+            .unwrap();
+        let window = read::Window {
+            since_ms: Some(T - 86_400_000),
+            after: None,
+            mark_after: None,
+            now_ms: 0,
+        };
+        let feed = cache
+            .event_feed(crate::events::Filter::default(), window, vec![1])
+            .await
+            .unwrap();
+        let got: Vec<_> = feed
+            .rows
+            .iter()
+            .map(|r| (r.event.key.as_str(), r.pr, r.pr_title.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("activity:1", Some(43), Some("Landed title")),
+                ("activity:2", Some(43), Some("Stored title")),
+                ("activity:3", None, None),
+                ("activity:4", Some(43), Some("Stored title")),
+            ]
+        );
+    }
+
     /// NEX-314 review: only a push to the PR's own head branch is a step
     /// between two versions of the PR. A landing push on main and a
     /// fast-forward of main to the PR's head link the PR, but not its
-    /// branch.
+    /// branch. Second review: the row says whether its PR is stored as
+    /// merged, so a push of an open PR's commit to main is no merge.
     #[tokio::test]
     async fn only_a_push_to_the_prs_own_branch_is_on_its_branch() {
         let main = "refs/heads/main";
@@ -11524,6 +11588,7 @@ mod flow_rows {
                 ev(2, "push", "refs/heads/feature", '7'),
                 ev(3, "push", main, '7'),
                 ev(4, "force_push", "refs/heads/other", '7'),
+                ev(5, "push", main, 'e'),
             ],
         )
         .await;
@@ -11532,6 +11597,14 @@ mod flow_rows {
         let details = d.pr.details.as_mut().unwrap();
         details.head_sha = Some(oid('7'));
         details.head_ref = Some("feature".into());
+        cache.record_pr_detail(T, d).await.unwrap();
+        // A merged PR whose head main moved to.
+        let mut d = detail(vec![], vec![]);
+        d.pr = with_ci(pr(1, 44, "Merged", 10), Some(CiState::Success), None);
+        d.pr.state = PrState::Merged;
+        let details = d.pr.details.as_mut().unwrap();
+        details.head_sha = Some(oid('e'));
+        details.head_ref = Some("fix".into());
         cache.record_pr_detail(T, d).await.unwrap();
         cache
             .record_landed(
@@ -11558,15 +11631,19 @@ mod flow_rows {
         let got: Vec<_> = feed
             .rows
             .iter()
-            .map(|r| (r.event.key.as_str(), r.pr, r.pr_branch))
+            .map(|r| {
+                let at = (r.pr_branch, r.on_default, r.pr_merged);
+                (r.event.key.as_str(), r.pr, at)
+            })
             .collect();
         assert_eq!(
             got,
             [
-                ("activity:1", Some(43), false),
-                ("activity:2", Some(43), true),
-                ("activity:3", Some(43), false),
-                ("activity:4", Some(43), false),
+                ("activity:1", Some(43), (false, true, false)),
+                ("activity:2", Some(43), (true, false, false)),
+                ("activity:3", Some(43), (false, true, false)),
+                ("activity:4", Some(43), (false, false, false)),
+                ("activity:5", Some(44), (false, true, true)),
             ]
         );
     }

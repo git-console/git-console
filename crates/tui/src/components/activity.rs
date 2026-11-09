@@ -7,6 +7,7 @@ use crossterm::event::KeyCode;
 use jiff::Timestamp;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
+use ngt_core::events::by_pr::{self, Group as PrGroup};
 use ngt_core::events::{EventRecord, Feed, FeedRow, Filter, Since};
 use ngt_core::grammar::PrTarget;
 use ngt_core::session::{Command, Update};
@@ -19,7 +20,7 @@ use ratatui::widgets::Paragraph;
 
 use super::facets;
 use super::filter_line::{self, FilterLine};
-use super::landed::{REPO_W, TITLE_CAP, share_over};
+use super::landed::{REPO_W, TITLE_CAP, TITLE_MIN, share_over};
 use super::status::{
     Fresh, Message, NOT_KNOWN, READ_FAILED, SYNC_FAILED, count, feeds_stale_after_ms, filter_fact,
     partial_empty,
@@ -148,6 +149,20 @@ const KEYS: &[Entry] = &[
     // The preview, as the list's (founder, 2026-11-05).
     crate::keys::PREVIEW,
     crate::keys::SCROLL_PREVIEW,
+    // NEX-314: every event, or one line per PR, as landed's tabs.
+    Entry {
+        keys: &[
+            Key::plain(KeyCode::Tab),
+            Key::plain(KeyCode::BackTab),
+            Key::char('1'),
+            Key::char('2'),
+        ],
+        hint: "tab/1-2",
+        label: "events or by PR",
+        priority: 3,
+        group: Group::Navigate,
+        short: "tabs",
+    },
 ];
 
 const MOVE: usize = 0;
@@ -165,11 +180,18 @@ const DIFF: usize = 12;
 const CHECKS: usize = 13;
 const PREVIEW: usize = 14;
 const SCROLL_PREVIEW: usize = 15;
+const TAB: usize = 16;
+
+/// The tabs (NEX-314): every event, or one line per PR.
+const TABS: [&str; 2] = ["Events", "By PR"];
+const BY_PR: usize = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Row {
     Day(Date),
     Event(usize),
+    /// A group of the "By PR" tab, by place in `groups`.
+    Group(usize),
 }
 
 pub struct ActivityView {
@@ -222,6 +244,53 @@ pub struct ActivityView {
     /// (founder, 2026-11-05); `p` hides it for the account.
     preview: super::preview::Preview,
     pane: super::preview::Shared,
+    /// The tab on screen (NEX-314), and the events that pass `/` grouped
+    /// by PR, with each group's words and how many groups all events
+    /// make. Built with the rows, never in a frame.
+    tab: usize,
+    groups: Vec<PrGroup>,
+    said: Vec<Said>,
+    all_groups: usize,
+    /// The groups the events that pass `/` make: By PR's tab count.
+    group_count: usize,
+    group_widest: GroupWidest,
+}
+
+/// What a compare of a group's heads holds when the feed was read with
+/// `--actor` or `--type`: the rows lack some pushes between the heads.
+const NARROWED: &str = " (every push between, by anyone)";
+
+/// The feed was read for one actor, or for kinds that leave pushes or
+/// force pushes out: its rows are not every push of a PR.
+fn narrowed(f: &Filter) -> bool {
+    let has = |kind: &str| f.kinds.iter().any(|k| k == kind);
+    f.actor.is_some() || (!f.kinds.is_empty() && !(has("push") && has("force_push")))
+}
+
+/// What the cursor stays on when the rows are built again.
+#[derive(Debug, Clone, Default)]
+struct Keep {
+    event: Option<String>,
+    group: Option<by_pr::Key>,
+}
+
+/// What a group's row says (NEX-314), built with the groups: its title
+/// and what happened.
+#[derive(Debug, Clone, Default)]
+struct Said {
+    pr: String,
+    title: String,
+    what: String,
+    new: bool,
+}
+
+/// The widest value of the "By PR" tab's columns, measured when the
+/// groups are built.
+#[derive(Debug, Clone, Copy, Default)]
+struct GroupWidest {
+    repo: usize,
+    pr: usize,
+    what: usize,
 }
 
 /// Body rows the activity view needs before it shows the heatmap
@@ -406,6 +475,12 @@ impl ActivityView {
             heat: None,
             preview: super::preview::Preview::default(),
             pane: super::preview::Shared::default(),
+            tab: 0,
+            groups: Vec::new(),
+            said: Vec::new(),
+            all_groups: 0,
+            group_count: 0,
+            group_widest: GroupWidest::default(),
         }
     }
 
@@ -495,10 +570,27 @@ impl ActivityView {
         }
     }
 
+    /// The `f` picker's values: of the events shown, or in "By PR" of
+    /// the groups shown, each counted once (NEX-314): the count is what
+    /// the term then keeps in the tab.
     fn facet_data(&self) -> ngt_core::filter::Facets {
+        let Some(feed) = &self.feed else {
+            return ngt_core::filter::Facets::for_rows(std::iter::empty::<&FeedRow>(), 0);
+        };
+        if self.tab == BY_PR {
+            let views: Vec<_> = self
+                .groups
+                .iter()
+                .map(|group| ngt_core::filter::InGroup {
+                    group,
+                    rows: &feed.rows,
+                })
+                .collect();
+            return ngt_core::filter::Facets::for_rows(views.iter(), 0);
+        }
         ngt_core::filter::Facets::for_rows(
             self.rows.iter().filter_map(|row| match row {
-                Row::Event(i) => self.feed.as_ref()?.rows.get(*i),
+                Row::Event(i) => feed.rows.get(*i),
                 _ => None,
             }),
             0,
@@ -531,12 +623,45 @@ impl ActivityView {
         }
     }
 
-    /// The event the cursor is on.
+    /// The event the cursor is on; on a group (NEX-314), its newest
+    /// event: Enter, `d`, `C` and `o` act on it as on that event's row.
     fn chosen(&self) -> Option<&FeedRow> {
         match self.rows.get(self.sel)? {
             Row::Event(i) => self.feed.as_ref()?.rows.get(*i),
+            Row::Group(g) => self
+                .feed
+                .as_ref()?
+                .rows
+                .get(*self.groups.get(*g)?.rows.first()?),
             Row::Day(_) => None,
         }
+    }
+
+    /// The group the cursor is on, in "By PR".
+    fn chosen_group(&self) -> Option<&PrGroup> {
+        match self.rows.get(self.sel)? {
+            Row::Group(g) => self.groups.get(*g),
+            _ => None,
+        }
+    }
+
+    /// What `i` compares on the chosen row (NEX-314): an event's push, or
+    /// a group's first and last heads in the window.
+    fn compare_target(&self) -> Option<(String, u64, Push)> {
+        if self.tab == BY_PR {
+            let g = self.chosen_group()?;
+            let mut push = group_push(g)?;
+            // A feed read with `--actor` or `--type` lacks pushes between
+            // the heads: no count (review of #477).
+            if self.feed.as_ref().is_some_and(|f| narrowed(&f.filter)) {
+                push.kind = "pushes".to_owned();
+                push.tail = NARROWED;
+            }
+            return Some((g.repo().to_owned(), g.pr()?, push));
+        }
+        let row = self.chosen()?;
+        let (number, push) = push_of(row)?;
+        Some((row.repo.clone(), number, push))
     }
 
     /// Move the cursor to the event row nearest `to`, looking in the
@@ -544,7 +669,7 @@ impl ActivityView {
     fn select(&mut self, to: usize, down: bool) {
         let last = self.rows.len().saturating_sub(1);
         let to = to.min(last);
-        let event = |i: &usize| matches!(self.rows.get(*i), Some(Row::Event(_)));
+        let event = |i: &usize| matches!(self.rows.get(*i), Some(Row::Event(_) | Row::Group(_)));
         let near = if down {
             (to..=last)
                 .find(event)
@@ -594,6 +719,12 @@ impl ActivityView {
         }
     }
 
+    /// `o` on a group of By PR has a page: its PR's, or its newest
+    /// event's.
+    fn group_has_page(g: &PrGroup, rows: &[FeedRow]) -> bool {
+        g.pr().is_some() || g.rows.first().is_some_and(|&r| Self::has_page(&rows[r]))
+    }
+
     /// `page_of` gives a page, without building it: an event that names
     /// a commit and did not delete its branch.
     fn has_page(r: &FeedRow) -> bool {
@@ -607,50 +738,103 @@ impl ActivityView {
     /// Day headers between the events that pass the filter. The cursor
     /// stays on its event.
     fn build(&mut self) {
-        let keep = self.chosen().map(|r| r.event.key.clone());
+        let keep = self.keep();
         self.build_keeping(keep);
     }
 
-    fn build_keeping(&mut self, keep: Option<String>) {
+    /// What the cursor is on, to keep it there: the chosen event, and in
+    /// By PR its group (review of #477: while `/` is typed, the group's
+    /// newest event can stop passing; the group stays).
+    fn keep(&self) -> Keep {
+        Keep {
+            event: self.chosen().map(|r| r.event.key.clone()),
+            group: self.chosen_group().map(|g| g.key.clone()),
+        }
+    }
+
+    fn build_keeping(&mut self, keep: Keep) {
         let tz = &self.tz;
         let Some(feed) = &self.feed else {
             return;
         };
         let filter = self.query.as_ref().map(FilterLine::applied);
+        // No time on events: `now` does not change the answer.
+        let passing: Vec<usize> = (0..feed.rows.len())
+            .filter(|&i| filter.is_none_or(|f| f.matches(&feed.rows[i], 0)))
+            .collect();
+        // The tab's count; the groups only while By PR shows (NEX-314).
+        let group_count = by_pr::count(&feed.rows, passing.iter().copied());
+        let groups = if self.tab == BY_PR {
+            by_pr::group(&feed.rows, passing.iter().copied())
+        } else {
+            Vec::new()
+        };
+        let all_groups = if self.tab == BY_PR && filter.is_some() {
+            by_pr::count(&feed.rows, 0..feed.rows.len())
+        } else {
+            group_count
+        };
+        let said: Vec<Said> = groups.iter().map(|g| said(g, &feed.rows, tz)).collect();
+        let mut widest = GroupWidest::default();
+        for (g, w) in groups.iter().zip(&said) {
+            widest.repo = widest.repo.max(width(&clean(g.repo())));
+            widest.pr = widest.pr.max(width(&w.pr));
+            widest.what = widest.what.max(width(&w.what));
+        }
         let mut rows = Vec::new();
         let mut day = None;
-        let mut passing = 0;
         let (mut any_pr, mut any_page, mut any_push) = (false, false, false);
-        // No time on events: `now` does not change the answer.
-        for (i, r) in feed
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| filter.is_none_or(|f| f.matches(r, 0)))
-        {
-            passing += 1;
-            any_pr |= r.pr.is_some();
-            any_page |= Self::has_page(r);
-            any_push |= push_of(r).is_some();
-            if let Some(d) = local(r.event.occurred_at_ms, tz).map(|z| z.date())
+        let mut head = |rows: &mut Vec<Row>, ms: i64| {
+            if let Some(d) = local(ms, tz).map(|z| z.date())
                 && Some(d) != day
             {
                 rows.push(Row::Day(d));
                 day = Some(d);
             }
-            rows.push(Row::Event(i));
+        };
+        if self.tab == BY_PR {
+            for (i, g) in groups.iter().enumerate() {
+                any_pr |= g.pr().is_some();
+                any_page |= Self::group_has_page(g, &feed.rows);
+                any_push |= g.pr().is_some() && group_push(g).is_some();
+                head(&mut rows, g.newest_ms);
+                rows.push(Row::Group(i));
+            }
+        } else {
+            for &i in &passing {
+                let r = &feed.rows[i];
+                any_pr |= r.pr.is_some();
+                any_page |= Self::has_page(r);
+                any_push |= push_of(r).is_some();
+                head(&mut rows, r.event.occurred_at_ms);
+                rows.push(Row::Event(i));
+            }
         }
-        self.passing = passing;
+        self.passing = passing.len();
         self.any_pr = any_pr;
         self.any_page = any_page;
         self.any_push = any_push;
         self.rows = rows;
+        self.groups = groups;
+        self.said = said;
+        self.all_groups = all_groups;
+        self.group_count = group_count;
+        self.group_widest = widest;
         self.top = self.top.min(self.rows.len().saturating_sub(1));
-        let at = keep.and_then(|k| {
-            let feed = self.feed.as_ref()?;
+        let by_group = keep.group.as_ref().and_then(|k| {
             self.rows
                 .iter()
-                .position(|r| matches!(r, Row::Event(i) if feed.rows[*i].event.key == k))
+                .position(|r| matches!(r, Row::Group(g) if self.groups[*g].key == *k))
+        });
+        let at = by_group.or_else(|| {
+            let k = keep.event.as_ref()?;
+            let feed = self.feed.as_ref()?;
+            let holds = |i: &usize| feed.rows[*i].event.key == *k;
+            self.rows.iter().position(|r| match r {
+                Row::Event(i) => holds(i),
+                Row::Group(g) => self.groups[*g].rows.iter().any(holds),
+                Row::Day(_) => false,
+            })
         });
         self.select(at.unwrap_or(self.sel), true);
     }
@@ -783,6 +967,9 @@ impl ActivityView {
     }
 
     fn footer(&self, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+        if let Some(g) = self.chosen_group() {
+            return self.group_footer(g, ctx);
+        }
         let Some(row) = self.chosen() else {
             return Vec::new();
         };
@@ -821,6 +1008,306 @@ impl ActivityView {
             first,
             Line::styled(format!(" {}", parts.join(" · ")), ctx.theme.muted),
         ]
+    }
+
+    /// The tabs with their counts (NEX-314), as landed's: events that
+    /// pass `/`, and their groups. In "By PR" the counts say what they
+    /// cover, and that a repo's history is still being read.
+    fn tab_line(&self, ctx: &Ctx<'_>, cols: usize) -> Line<'static> {
+        let t = ctx.theme;
+        let tabs = [
+            super::tabs::Tab {
+                name: TABS[0],
+                count: self.passing.to_string(),
+                tone: t.muted,
+            },
+            super::tabs::Tab {
+                name: TABS[1],
+                count: self.group_count.to_string(),
+                tone: t.muted,
+            },
+        ];
+        let mut more = Vec::new();
+        if let (BY_PR, Some(f)) = (self.tab, &self.feed) {
+            let window = match f.filter.since {
+                Since::LastLooked => "since you looked".to_owned(),
+                since => format!("in the {}", window(&since, "")),
+            };
+            more.push(Span::styled(format!(" · counts {window}"), t.muted));
+            let short = f
+                .since_ms
+                .is_some_and(|since| f.complete_since_ms.is_none_or(|from| from > since));
+            if short {
+                more.push(Span::styled(" · history not whole", t.warn));
+            }
+            if (f.rows.len() as u64) < f.total {
+                more.push(Span::styled(
+                    format!(" · of the newest {} events", f.rows.len()),
+                    t.warn,
+                ));
+            }
+        }
+        super::tabs::line(t, &tabs, self.tab, more, cols)
+    }
+
+    /// The "By PR" columns at `cols` (NEX-314): the repo, the PR, the
+    /// title, what happened and the size. What happened gives way to
+    /// keep the title half the room, at least 16 cells; from 160 columns
+    /// the title stops at 72.
+    fn group_widths(&self, cols: usize) -> GroupWidths {
+        let w = self.group_widest;
+        let repo = if cols >= 60 {
+            w.repo.min(REPO_W).min(cols / 5)
+        } else {
+            0
+        };
+        let pr = w.pr.max("PR".len()) + 1;
+        let size = if cols >= 80 {
+            super::feed::SIZE_W + 4
+        } else {
+            0
+        };
+        let fixed = 3 + if repo > 0 { repo + 2 } else { 0 } + pr + size;
+        let rest = cols.saturating_sub(fixed);
+        // The title keeps half the room, at least its 16 cells.
+        let mut what = (w.what + 1).min(rest.saturating_sub(TITLE_MIN.max(rest / 2)));
+        let mut title = rest - what;
+        if cols >= super::landed::ROOMY && title > TITLE_CAP {
+            // The title stops; what happened takes the cells it needs.
+            let spare = title - TITLE_CAP;
+            title = TITLE_CAP;
+            what = (what + spare).min(w.what + 1);
+        }
+        GroupWidths {
+            repo,
+            pr,
+            title,
+            what,
+            size,
+        }
+    }
+
+    fn group_heads(w: GroupWidths, t: &crate::theme::Theme) -> Line<'static> {
+        let ell = t.icons.ellipsis;
+        let mut text = "   ".to_owned();
+        if w.repo > 0 {
+            text.push_str(&format!("{}  ", fit("REPO", w.repo, ell)));
+        }
+        text.push_str(&format!("{} ", fit("PR", w.pr - 1, ell)));
+        text.push_str(&format!(
+            "{} ",
+            fit("TITLE", w.title.saturating_sub(1), ell)
+        ));
+        if w.what > 0 {
+            text.push_str(&format!("{} ", fit("WHAT HAPPENED", w.what - 1, ell)));
+        }
+        if w.size > 0 {
+            text.push_str(&format!("    {} ", right("SIZE", super::feed::SIZE_W, ell)));
+        }
+        Line::styled(text.trim_end().to_owned(), t.faint)
+    }
+
+    /// One group's row (NEX-314): `#14437 Fix lock · sam-k · 4 pushes
+    /// (1 force) · merged 11:51 · +120 −30`, under the columns.
+    fn group_line(&self, g: usize, ctx: &Ctx<'_>, w: GroupWidths, chosen: bool) -> Line<'static> {
+        let t = ctx.theme;
+        let ell = t.icons.ellipsis;
+        let (Some(group), Some(said)) = (self.groups.get(g), self.said.get(g)) else {
+            return Line::default();
+        };
+        let mut spans = vec![
+            if chosen {
+                Span::styled(t.icons.cursor, t.accent)
+            } else {
+                Span::raw(" ")
+            },
+            if said.new {
+                Span::styled(format!("{} ", t.icons.pending), t.new)
+            } else {
+                Span::raw("  ")
+            },
+        ];
+        if w.repo > 0 {
+            spans.push(Span::raw(format!(
+                "{}  ",
+                fit(&clean(group.repo()), w.repo, ell)
+            )));
+        }
+        // A PR not known has no number: the ref, and that it is not known.
+        if group.pr().is_some() {
+            spans.push(Span::raw(format!("{} ", fit(&said.pr, w.pr - 1, ell))));
+            let title = if said.title.is_empty() {
+                Span::styled(
+                    format!(
+                        "{} ",
+                        fit("title not known", w.title.saturating_sub(1), ell)
+                    ),
+                    t.muted,
+                )
+            } else {
+                Span::styled(
+                    format!("{} ", fit(&said.title, w.title.saturating_sub(1), ell)),
+                    t.body,
+                )
+            };
+            spans.push(title);
+        } else {
+            // `?` as SIZE says it; the note when the ref leaves it room.
+            spans.push(Span::styled(
+                format!("{} ", fit("?", w.pr - 1, ell)),
+                t.muted,
+            ));
+            let room = w.title.saturating_sub(1);
+            let note = " · PR not known";
+            let name = clean(&said.title);
+            if width(&name) + width(note) <= room {
+                let pad = room - width(&name) - width(note);
+                spans.push(Span::raw(name));
+                spans.push(Span::styled(format!("{note}{} ", " ".repeat(pad)), t.muted));
+            } else {
+                spans.push(Span::raw(format!("{} ", fit(&name, room, ell))));
+            }
+        }
+        if w.what > 0 {
+            spans.push(Span::styled(
+                format!("{} ", fit(&said.what, w.what - 1, ell)),
+                t.muted,
+            ));
+        }
+        if w.size > 0 {
+            let (size, later) = group.size.map_or((None, false), |(s, l)| (Some(s), l));
+            spans.push(Span::raw("    "));
+            spans.extend(super::feed::size(size, later, t));
+        }
+        Line::from(spans)
+    }
+
+    /// The chosen group's detail (NEX-314): when, the repo, the PR and its
+    /// title; then the heads, the events and the size.
+    fn group_footer(&self, g: &PrGroup, ctx: &Ctx<'_>) -> Vec<Line<'static>> {
+        let mut first = vec![
+            super::feed::when(g.newest_ms, ctx.now_ms, &self.tz),
+            clean(g.repo()),
+        ];
+        match &g.key {
+            by_pr::Key::Pr { number, .. } => {
+                first.push(format!("#{number}"));
+                if let Some(title) = &g.title {
+                    first.push(clean(title));
+                }
+            }
+            by_pr::Key::Ref { git_ref, .. } => {
+                first.push(clean(git_ref));
+                first.push("PR not known".into());
+            }
+        }
+        let mut second = vec![count(g.rows.len() as u64, "event", "events")];
+        if let Some(h) = &g.heads {
+            let short = |o: &str| o.chars().take(7).collect::<String>();
+            second.push(format!("heads {}..{}", short(&h.first), short(&h.last)));
+        }
+        match g.size {
+            Some((size, later)) => second.push(super::feed::size_detail(size, later, ctx.theme)),
+            None if g.pr().is_some() => second.push("PR size not known".into()),
+            None => {}
+        }
+        vec![
+            Line::styled(format!(" {}", first.join(" · ")), ctx.theme.muted),
+            Line::styled(format!(" {}", second.join(" · ")), ctx.theme.muted),
+        ]
+    }
+
+    /// The preview's top block on a group (NEX-314): the PR and its
+    /// branch, then what happened in the window.
+    fn preview_top_group(
+        &self,
+        g: &PrGroup,
+        newest: &FeedRow,
+        ctx: &Ctx<'_>,
+        cols: usize,
+    ) -> super::preview::Top {
+        use super::preview::{fact, padded};
+        let t = ctx.theme;
+        let head = match &g.key {
+            by_pr::Key::Pr { number, .. } => format!("{}#{number}", clean(g.repo())),
+            by_pr::Key::Ref { .. } => clean(g.repo()),
+        };
+        let line = [
+            head,
+            clean(&ref_name(&newest.event.git_ref)),
+            super::feed::when(g.newest_ms, ctx.now_ms, &self.tz),
+        ]
+        .join(" · ");
+        let mut lines = padded(&Line::styled(line, t.muted), cols);
+        lines.push(Line::raw(""));
+        let who: Vec<String> = g
+            .actors
+            .iter()
+            .map(|a| super::text::author(a.as_deref()))
+            .collect();
+        if !who.is_empty() {
+            lines.extend(fact("Who", vec![Span::raw(who.join(", "))], cols, t));
+        }
+        let mut events = count(g.rows.len() as u64, "event", "events");
+        if let Some(p) = pushes(g) {
+            events.push_str(&format!(", {p}"));
+        }
+        lines.extend(fact("Events", vec![Span::raw(events)], cols, t));
+        if g.merges > 1 {
+            lines.extend(fact(
+                "Merges",
+                vec![Span::raw(g.merges.to_string())],
+                cols,
+                t,
+            ));
+        } else if let Some((at, queue)) = g.merged {
+            let word = if queue { "by the queue " } else { "" };
+            lines.extend(fact(
+                "Merged",
+                vec![Span::raw(format!(
+                    "{word}{}",
+                    super::feed::when(at, ctx.now_ms, &self.tz)
+                ))],
+                cols,
+                t,
+            ));
+        }
+        if let Some(h) = &g.heads {
+            let short = |o: &str| o.chars().take(7).collect::<String>();
+            lines.extend(fact(
+                "Heads",
+                vec![Span::raw(format!(
+                    "{}..{}",
+                    short(&h.first),
+                    short(&h.last)
+                ))],
+                cols,
+                t,
+            ));
+        }
+        if g.pr().is_some() && group_push(g).is_some() {
+            lines.extend(fact(
+                "Compare",
+                vec![
+                    Span::styled("i", t.key),
+                    Span::styled(" shows what changed", t.muted),
+                ],
+                cols,
+                t,
+            ));
+        }
+        let title = match &g.key {
+            by_pr::Key::Ref { git_ref, .. } if Self::preview_key(newest).is_none() => {
+                Some(format!("{} · PR not known", clean(&ref_name(git_ref))))
+            }
+            _ => None,
+        };
+        super::preview::Top {
+            title,
+            lines,
+            size: g.size.map(|(s, _)| s),
+            size_later: g.size.is_some_and(|(_, l)| l),
+        }
     }
 
     /// The widths of an event row's columns for `cols` cells (0: not
@@ -1063,7 +1550,11 @@ fn ref_name(git_ref: &str) -> String {
 struct Push {
     before: String,
     after: String,
-    kind: &'static str,
+    /// `push`, `force-push`, or `3 pushes` for a group's.
+    kind: String,
+    /// After the range: what the compare holds, when the words cannot
+    /// count it.
+    tail: &'static str,
 }
 
 /// The PR and push of `row` that `i` compares: a push or a force push to
@@ -1078,7 +1569,8 @@ fn push_of(row: &FeedRow) -> Option<(u64, Push)> {
         "push" => "push",
         "force_push" => "force-push",
         _ => return None,
-    };
+    }
+    .to_owned();
     let head = |o: &Option<String>| {
         o.as_deref()
             .filter(|o| ngt_core::xray::compare::is_oid(o) && o.bytes().any(|b| b != b'0'))
@@ -1091,8 +1583,86 @@ fn push_of(row: &FeedRow) -> Option<(u64, Push)> {
             before,
             after,
             kind,
+            tail: "",
         },
     ))
+}
+
+/// What `i` compares on a group of "By PR" (NEX-314): its first and last
+/// heads in the window. Its PR may still be not known.
+fn group_push(g: &PrGroup) -> Option<Push> {
+    let h = g.heads.as_ref()?;
+    // The pushes between the two heads, also those `/` hides, in the
+    // row's words (review of #477).
+    let kind = match (h.pushes, h.force_pushes) {
+        (1, 1) => "force-push".to_owned(),
+        (1, _) => "push".to_owned(),
+        (n, f) => push_words(n, f)?,
+    };
+    Some(Push {
+        before: h.first.clone(),
+        after: h.last.clone(),
+        kind,
+        tail: "",
+    })
+}
+
+/// What a group's row says (NEX-314): `#14437`, its stored title, and
+/// `sam-k · 4 pushes (1 force) · merged 11:51`.
+fn said(g: &PrGroup, rows: &[FeedRow], tz: &TimeZone) -> Said {
+    let (pr, title) = match &g.key {
+        by_pr::Key::Pr { number, .. } => (format!("#{number}"), g.title.as_deref().map(clean)),
+        by_pr::Key::Ref { git_ref, .. } => (String::new(), Some(clean(&ref_name(git_ref)))),
+    };
+    let mut parts = Vec::new();
+    let who = |a: &Option<String>| super::text::author(a.as_deref());
+    match g.actors.as_slice() {
+        [] => {}
+        [one] => parts.push(who(one)),
+        [first, more @ ..] => parts.push(format!("{} +{}", who(first), more.len())),
+    }
+    parts.extend(pushes(g));
+    // A ref whose PR is not known (trunk) holds other people's merges:
+    // their count; a time only for one (review of #477).
+    if g.merges > 1 {
+        parts.push(count(g.merges, "merge", "merges"));
+    } else if let Some((at, queue)) = g.merged {
+        // The time alone on the day of the group's head; else its day.
+        let day = |ms| local(ms, tz).map(|z| z.date());
+        let when = local(at, tz).map_or_else(
+            || "--:--".to_owned(),
+            |z| {
+                if day(at) == day(g.newest_ms) {
+                    z.strftime("%H:%M").to_string()
+                } else {
+                    z.strftime("%-d %b %H:%M").to_string()
+                }
+            },
+        );
+        let word = if queue { "merged (queue)" } else { "merged" };
+        parts.push(format!("{word} {when}"));
+    }
+    Said {
+        pr,
+        title: title.unwrap_or_default(),
+        what: parts.join(" · "),
+        new: g.rows.iter().any(|&i| rows.get(i).is_some_and(|r| r.new)),
+    }
+}
+
+/// A group's pushes in words: `4 pushes (1 force)`, `1 force push`.
+fn pushes(g: &PrGroup) -> Option<String> {
+    push_words(g.pushes, g.force_pushes)
+}
+
+/// `n` pushes, `f` of them force pushes, in words; `None` for none.
+fn push_words(n: u64, f: u64) -> Option<String> {
+    Some(match (n, f) {
+        (0, _) => return None,
+        (n, 0) => count(n, "push", "pushes"),
+        (n, f) if n == f => count(n, "force push", "force pushes"),
+        (n, f) => format!("{} ({f} force)", count(n, "push", "pushes")),
+    })
 }
 
 /// Why `i` does not compare `row` (NEX-314).
@@ -1115,6 +1685,16 @@ fn no_push(row: &FeedRow) -> &'static str {
 /// Who acted, as an event's row says it.
 fn who_of(e: &EventRecord) -> String {
     super::text::author(e.actor_login.as_deref())
+}
+
+/// The widths of a group row's columns (`ActivityView::group_widths`).
+#[derive(Debug, Clone, Copy)]
+struct GroupWidths {
+    repo: usize,
+    pr: usize,
+    title: usize,
+    what: usize,
+    size: usize,
 }
 
 /// The widths of an event row's columns (`ActivityView::widths`).
@@ -1145,7 +1725,8 @@ impl ActivityView {
         };
         // `None`: the PR is not known, not "no PR" (NEX-162).
         let Some(number) = row.pr else {
-            self.note = Some(Message::info("this event's PR is not known"));
+            let what = if self.tab == BY_PR { "branch" } else { "event" };
+            self.note = Some(Message::info(format!("this {what}'s PR is not known")));
             return Action::Consumed;
         };
         let target = PrTarget::Ref {
@@ -1164,13 +1745,20 @@ impl ActivityView {
         let Some(row) = self.chosen() else {
             return Action::Consumed;
         };
-        let Some((number, push)) = push_of(row) else {
-            self.note = Some(Message::info(no_push(row)));
+        let Some((repo, number, push)) = self.compare_target() else {
+            let why = match self.chosen_group() {
+                Some(g) if g.pr().is_none() => {
+                    "this branch's PR is not known; o opens the change on GitHub"
+                }
+                Some(_) => "nothing to compare: no push moved the PR's branch in this window",
+                None => no_push(row),
+            };
+            self.note = Some(Message::info(why));
             return Action::Consumed;
         };
         let target = PrTarget::Ref {
             host: None,
-            full_name: row.repo.clone(),
+            full_name: repo,
             number,
         };
         self.note = Some(Message::info(format!(
@@ -1256,13 +1844,16 @@ impl Component for ActivityView {
             // No row: nothing to move to (NEX-280).
             MOVE | PAGE | ENDS => self.chosen().is_some(),
             // An event with nothing to open on GitHub (NEX-280).
-            BROWSE => self.chosen().is_some_and(Self::has_page),
+            BROWSE => match (self.chosen_group(), &self.feed) {
+                (Some(g), Some(feed)) => Self::group_has_page(g, &feed.rows),
+                _ => self.chosen().is_some_and(Self::has_page),
+            },
             CLEAR => self.query.is_some(),
             // Only where the preview fits (NEX-44, as the list's).
             PREVIEW => self.pane.room(),
             SCROLL_PREVIEW => self.preview_on() && self.chosen().is_some(),
             // A push to a PR ngt knows, with both heads (NEX-314).
-            COMPARE => !self.typing() && self.chosen().and_then(push_of).is_some(),
+            COMPARE => !self.typing() && self.compare_target().is_some(),
             OLDER => self.feed.as_ref().is_some_and(|f| {
                 if f.filter == self.filter {
                     self.filter.older(f.total).is_some()
@@ -1375,8 +1966,37 @@ impl Component for ActivityView {
     /// one until it comes.
     fn facts(&self, _ctx: &Ctx<'_>) -> Vec<Fact> {
         let events = |n: u64| if n == 1 { "event" } else { "events" };
+        let prs = |n: usize| if n == 1 { "PR" } else { "PRs" };
         let showing = match &self.feed {
             None => NOT_KNOWN.to_owned(),
+            // NEX-314: the groups, and how many of them are of a PR not
+            // known.
+            // Rows, not PRs: a ref whose PR is not known (trunk) holds
+            // many changes (review of #477).
+            Some(_) if self.tab == BY_PR => {
+                let n = self.groups.len();
+                let refs = self.groups.iter().filter(|g| g.pr().is_none()).count();
+                let rows = |n: usize| if n == 1 { "row" } else { "rows" };
+                let mut text = if n == self.all_groups {
+                    format!("{n} {}", rows(n))
+                } else {
+                    format!("{n} of {} {}", self.all_groups, rows(self.all_groups))
+                };
+                let mut parts = Vec::new();
+                if n > refs {
+                    parts.push(format!("{} {}", n - refs, prs(n - refs)));
+                }
+                // A ref's rows say "PR not known"; the fact stays in its
+                // 20 cells.
+                if refs > 0 {
+                    let word = if refs == 1 { "ref" } else { "refs" };
+                    parts.push(format!("{refs} {word}"));
+                }
+                if !parts.is_empty() {
+                    text.push_str(&format!(": {}", parts.join(", ")));
+                }
+                text
+            }
             Some(f) if self.passing as u64 == f.total => format!("{} {}", f.total, events(f.total)),
             Some(f) => format!("{} of {} {}", self.passing, f.total, events(f.total)),
         };
@@ -1385,10 +2005,16 @@ impl Component for ActivityView {
             .as_ref()
             .map_or(&self.filter.since, |f| &f.filter.since);
         let query = self.query.as_ref().map(|q| q.text());
+        // The tab, as landed names its tab (NEX-314).
+        let filter = match (self.tab, query) {
+            (BY_PR, None) => TABS[BY_PR].to_owned(),
+            (BY_PR, Some(q)) => format!("{}, {}", TABS[BY_PR], filter_fact(Some(q))),
+            (_, q) => filter_fact(q),
+        };
         vec![
             Fact::new("showing", showing),
             Fact::new("window", window(since, "since you looked")),
-            Fact::new("filter", filter_fact(query)),
+            Fact::new("filter", filter),
         ]
     }
 
@@ -1443,6 +2069,18 @@ impl Component for ActivityView {
             (CHECKS, _) => return self.find(Goal::Checks),
             // New events come back through `on_events_changed`.
             (SYNC, _) => return Action::Send(Command::SyncEvents),
+            // In By PR the PR's page (review of #477); a ref's newest event.
+            (BROWSE, _) if self.chosen_group().is_some_and(|g| g.pr().is_some()) => {
+                if let Some(g) = self.chosen_group()
+                    && let Some(number) = g.pr()
+                {
+                    return Action::Send(Command::Browse(Page::Pr {
+                        repo: g.repo().to_owned(),
+                        number,
+                        files: false,
+                    }));
+                }
+            }
             (BROWSE, _) => match self.chosen().map(Self::page_of) {
                 Some(Ok(page)) => return Action::Send(Command::Browse(page)),
                 Some(Err(why)) => self.note = Some(Message::info(why)),
@@ -1472,6 +2110,21 @@ impl Component for ActivityView {
             }
             (SCROLL_PREVIEW, code) => self.preview.scroll(code == KeyCode::Char('J')),
             (COMPARE, _) => return self.compare(),
+            (TAB, code) => {
+                let n = TABS.len();
+                let tab = match code {
+                    KeyCode::Tab => (self.tab + 1) % n,
+                    KeyCode::BackTab => (self.tab + n - 1) % n,
+                    KeyCode::Char(d @ '1'..='9') => usize::from(d as u8 - b'1').min(n - 1),
+                    _ => self.tab,
+                };
+                if tab != self.tab {
+                    // The chosen event stays chosen, or its group.
+                    let keep = self.keep();
+                    self.tab = tab;
+                    self.build_keeping(keep);
+                }
+            }
             _ => return Action::None,
         }
         Action::Consumed
@@ -1485,7 +2138,7 @@ impl Component for ActivityView {
             // Only the answer to this view's own request (NEX-149): a late
             // answer for a view that was replaced has another filter.
             Update::Activity(feed) if feed.filter == self.filter => {
-                let keep = self.chosen().map(|r| r.event.key.clone());
+                let keep = self.keep();
                 if self.pinned.is_none() {
                     self.pinned = Some(feed.last_looked.clone());
                 }
@@ -1516,7 +2169,8 @@ impl Component for ActivityView {
                         (**pr).clone(),
                         push.before,
                         push.after,
-                        push.kind,
+                        &push.kind,
+                        push.tail,
                     ))));
                 }
             }
@@ -1557,7 +2211,12 @@ impl Component for ActivityView {
 
     fn render(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
         let (summary, notes) = self.header(ctx);
-        let body = super::feed::header(frame, area, summary, notes, ctx.theme);
+        let mut head: Vec<Line<'static>> = std::iter::once(summary).chain(notes).collect();
+        // The tabs under the summary (NEX-314), once a feed is read.
+        if self.feed.is_some() {
+            head.push(self.tab_line(ctx, usize::from(area.width.max(1))));
+        }
+        let body = super::feed::header_lines(frame, area, head, ctx.theme);
         // The filter's row at the bottom (NEX-159): what it hides is
         // always counted.
         let body = match (&self.query, &self.feed) {
@@ -1569,7 +2228,11 @@ impl Component for ActivityView {
                     row,
                     ctx.theme,
                     &self.values,
-                    (self.passing, feed.rows.len()),
+                    if self.tab == BY_PR {
+                        (self.groups.len(), self.all_groups)
+                    } else {
+                        (self.passing, feed.rows.len())
+                    },
                 );
                 body
             }
@@ -1580,7 +2243,10 @@ impl Component for ActivityView {
         let (body, pane) = match self.chosen() {
             Some(row) if self.preview_on() => {
                 let (list, pane) = super::preview::split(frame, body, ctx.theme);
-                let top = self.preview_top(row, ctx, usize::from(pane.width));
+                let top = match self.chosen_group() {
+                    Some(g) => self.preview_top_group(g, row, ctx, usize::from(pane.width)),
+                    None => self.preview_top(row, ctx, usize::from(pane.width)),
+                };
                 let key = Self::preview_key(row);
                 self.preview.render_top(frame, pane, top, key.as_ref(), ctx);
                 (list, true)
@@ -1672,9 +2338,14 @@ impl Component for ActivityView {
         }
         let t = ctx.theme;
         let w = Self::widths(cols, self.widest);
+        let gw = self.group_widths(cols);
         let [heads, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
-        frame.render_widget(Self::heads(w, t), heads);
+        if self.tab == BY_PR {
+            frame.render_widget(Self::group_heads(gw, t), heads);
+        } else {
+            frame.render_widget(Self::heads(w, t), heads);
+        }
         let height = usize::from(body.height);
         self.page.set(height.saturating_sub(1).max(1));
         // The page can be smaller than when the cursor last moved: keep
@@ -1701,6 +2372,11 @@ impl Component for ActivityView {
                     Self::event_line(&feed.rows[*i], ctx, &self.tz, w, true).style(t.selected)
                 }
                 Row::Event(i) => Self::event_line(&feed.rows[*i], ctx, &self.tz, w, false),
+                Row::Group(g) if at == self.sel => {
+                    ctx.select_row(body, at - top);
+                    self.group_line(*g, ctx, gw, true).style(t.selected)
+                }
+                Row::Group(g) => self.group_line(*g, ctx, gw, false),
             })
             .collect();
         frame.render_widget(Paragraph::new(lines), body);

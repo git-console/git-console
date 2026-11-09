@@ -39,23 +39,8 @@ fn local(ms: i64, tz: &TimeZone) -> Option<jiff::Zoned> {
         .map(|t| t.to_zoned(tz.clone()))
 }
 
-/// Wrap coverage and failure notes inside the view. Leave room for rows.
-pub fn header(
-    frame: &mut Frame,
-    area: Rect,
-    summary: Line<'static>,
-    notes: Option<Line<'static>>,
-    t: &Theme,
-) -> Rect {
-    header_lines(
-        frame,
-        area,
-        std::iter::once(summary).chain(notes).collect(),
-        t,
-    )
-}
-
-/// `header` with any number of lines, each wrapped (NEX-262).
+/// A view's header lines, each wrapped inside the view (coverage and
+/// failure notes, tabs; NEX-262). Leave room for rows.
 pub fn header_lines(frame: &mut Frame, area: Rect, head: Vec<Line<'static>>, t: &Theme) -> Rect {
     let cols = usize::from(area.width.max(1));
     let mut lines: Vec<_> = head

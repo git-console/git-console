@@ -7,6 +7,16 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Activity has two tabs (NEX-314): `Events` and `By PR`, switched with
+  Tab or `1` `2`, as in landed. By PR has one row per PR, newest first:
+  its stored title, who acted, its pushes and force pushes, its merge,
+  and its size (`#14437 Fix lock · sam-k · 4 pushes (1 force) · merged
+  11:51 · +120 −30`). Events whose PR is not known group by repo and
+  ref and say `PR not known`. The counts say the window they cover, and
+  `history not whole` while a repo's history is still being read.
+  Enter and `o` open the PR, and `i` compares the first and last heads
+  of its branch in the window. `/` and `f` work in both tabs; in By PR a value counts the
+  PRs it keeps.
 - The PR view marks what came since you last looked at it (NEX-315).
   The `Looked` fact counts it (`4 new since you looked 40m ago · the
   head changed`), and each new comment, review, thread, reply and

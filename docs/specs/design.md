@@ -402,8 +402,9 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   - PR list: `showing` (`5 of 7 PRs`), `sort`, `filter`.
   - Landed: `showing` (`41 commits`), `main` (`1 red, 2 green, 1 ?`),
     `filter` (the tab and the `/` filter).
-  - Activity: `showing` (`7 events`), `window` (the feed's: `last 7
-    days`, `since you looked`), `filter`.
+  - Activity: `showing` (`7 events`; in By PR `6 rows: 3 PRs, 3 refs`),
+    `window` (the feed's: `last 7 days`, `since you looked`), `filter`
+    (in By PR the tab first, as landed).
   - `:next`: `showing` (`6 waiting, 1 snoozed`; filtered `3 of 6
     waiting`; `?` while a search never synced), `oldest` (`waits 17h`,
     the oldest known review request of the whole queue, `waits 17h, 1
@@ -838,6 +839,46 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   gives way to `i`'s blank cell. The
   heatmap keeps its rule: it shows when the body has its rows with the
   detail there, so the pane does not bring it to a 30-row terminal.
+- Activity's tabs (NEX-314): under the summary, `1 Events 7   2 By PR
+  6`, drawn by `tabs::line` as landed's. By PR's tab line goes on with
+  muted `· counts in the last 7 days` (`since you looked` for that
+  window), then in warn `· history not whole` while a repo's history
+  starts after the window's start, and `· of the newest 2000 events`
+  when the feed holds fewer rows than match. By PR has faint day heads
+  by each PR's newest event and faint column heads REPO, PR, TITLE,
+  WHAT HAPPENED and SIZE. A row: the `›` cursor, the new mark when an
+  event of it is new, the repo, `#14437`, the stored title (`title not
+  known`, muted, when ngt stored none; a merge's stored title first),
+  then muted `sam-k · 4 pushes (1 force) · merged 11:51` (who acted,
+  newest first, `+1` for more; the merge's day when it is not the
+  row's; `3 merges`, with no time, when a row holds more than one, as a
+  ref whose PR is not known such as trunk does; a PR's landing pushed
+  to the default branch is its merge, not a push), and SIZE as the
+  Events tab has it, from the newest event that has one. A ref whose PR is not known
+  has `?` in PR and `trunk · PR not known` as its title. The title
+  keeps half the row, at least 16 cells, and stops at 72 from 160
+  columns; what happened gives way. The detail under the rows (or the
+  preview's top: Who, Events, Merged, Heads, Compare) says when, the
+  PR and title, the events, the heads in the window and the size. The
+  context block's `showing` counts rows, as a ref holds many changes
+  (`6 rows: 3 PRs, 3 refs`), and `filter` names the tab (`By PR`). `o`
+  opens the PR's page; on a ref, its newest event's. `i` compares the
+  heads from all of the PR's pushes to its branch in the window, also
+  those `/` hides, and names how many pushes it holds (`3 pushes (1
+  force) 1414141..1616161`); a push that made the branch starts the
+  compare at its head, so it is not one of them. A feed read with
+  `--actor`, or with a `--type` that leaves out pushes or force pushes,
+  lacks pushes between the heads: the range then claims no count
+  (`pushes 1414141..1616161 (every push between, by anyone)`). A PR's
+  push to its repo's default branch (as the landed sync names it) is
+  its merge in By PR's words once the landed sync mapped it or the PR
+  is stored as merged; a push of an open PR's commit is not. A force
+  push there is never a merge: it is mostly a rollback. `kind:` filters
+  by the event's kind as GitHub gives it: `kind:merge` keeps GitHub's
+  merge events, `kind:push` such a landing (review of #477). While `/`
+  is typed the cursor keeps its group while the group shows. Groups,
+  their words and widths are built when the rows change, never in a
+  frame.
 - What a push changed (NEX-314): `i` on such a push opens "Versions
   compared" over the feed, from the head before the push to the head
   after it, as the x-ray's `c` compares two versions: base changes

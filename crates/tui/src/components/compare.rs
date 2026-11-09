@@ -254,7 +254,9 @@ impl CompareView {
     /// activity): from the head before it to the head after it, by their
     /// short oids. No versions read, so no thread places; the range names
     /// the push (`force-push 3138921..0f95a90`).
-    pub fn pushed(pr: PrSummary, before: String, after: String, kind: &str) -> Self {
+    /// `tail` follows the range: what it holds when `kind` cannot count
+    /// it.
+    pub fn pushed(pr: PrSummary, before: String, after: String, kind: &str, tail: &str) -> Self {
         let short = |o: &str| o.chars().take(7).collect::<String>();
         let (from, to) = (short(&before), short(&after));
         let side = |head: String, label: String, version| Side {
@@ -269,7 +271,7 @@ impl CompareView {
             Threads::default(),
             None,
         );
-        v.range = Some(format!("{kind} {from}..{to}"));
+        v.range = Some(format!("{kind} {from}..{to}{tail}"));
         v
     }
 

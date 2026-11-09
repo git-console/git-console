@@ -1335,6 +1335,10 @@ pub struct FeedRow {
     /// newest size ngt read after the push (founder report 2026-11-06).
     /// `false`: the size at this event's head, or no size.
     pub pr_size_later: bool,
+    /// The linked PR's title as stored (NEX-314): a landing's is the
+    /// title stored with it at the merge, else the PR list's; any other
+    /// row's is the PR list's. Host text. `None`: not stored, or no PR.
+    pub pr_title: Option<String>,
     /// The event is a push or force push to its PR's own head branch
     /// (NEX-314): linked by the PR read of its branch, by the branch, or
     /// by a stored head or commit of a PR whose head branch it names.
@@ -1342,7 +1346,16 @@ pub struct FeedRow {
     /// holds (a fast-forward of main to a PR's head). Only then are its
     /// two heads two versions of the PR.
     pub pr_branch: bool,
+    /// The event is on its repo's default branch, as the landed sync
+    /// names it (NEX-314). `false` also when no landed sync named it yet.
+    pub on_default: bool,
+    /// The linked PR is stored as merged (NEX-314): the PR list read it
+    /// merged, or the landed sync listed it among the merged PRs. `false`
+    /// also when it is not stored, or no PR.
+    pub pr_merged: bool,
 }
+
+pub mod by_pr;
 
 /// One look at the feed: when, and the store's insertion cursor then.
 /// Events stored later are new. The cursor means something only in the

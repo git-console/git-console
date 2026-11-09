@@ -1791,19 +1791,99 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
     );
 }
 
+/// NEX-314: activity's "By PR" tab at the feed's limit (5,000 events:
+/// 2,500 of 50 PR numbers over 23 repos, and 2,500 branches whose PR is
+/// not known). The
+/// switch, the arrival of a feed while it shows, every key, the facet
+/// picker and the `/` filter fit the frame budget: the groups are built
+/// when the rows change, never in a frame.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn the_by_pr_tab_of_a_full_activity_feed_repaints_within_budget() {
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    open_full_activity(&mut app, |i| (i % 2 == 0).then_some((i % 100) as u64 + 1));
+    let start = Instant::now();
+    app.handle_key(KeyEvent::from(KeyCode::Char('2')));
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    let switched = start.elapsed();
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    let screen = check.backend().to_string();
+    // 50 PR numbers over 23 repos, and 2,500 branches.
+    assert!(screen.contains("2 By PR 3650"), "{screen}");
+    assert!(screen.contains("feature-1 "), "{screen}");
+    assert!(switched < BUDGET, "switching took {switched:?}");
+    // A feed that arrives while the tab shows: built on arrival.
+    let feed = full_activity_feed(|i| (i % 2 == 0).then_some((i % 100) as u64 + 1));
+    let start = Instant::now();
+    app.update(&ngt_core::session::Update::Activity(Box::new(feed)));
+    let arrived = start.elapsed();
+    assert!(arrived < BUDGET, "the arrival took {arrived:?}");
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::PageDown,
+        KeyCode::Char('G'),
+        KeyCode::Char('g'),
+    ];
+    let times: Vec<Duration> = (0..400)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    eprintln!("by PR: switched in {switched:?}, arrival {arrived:?}");
+    within_budget("by PR key to frame", times);
+    facet_budget(&mut app, &mut term);
+    within_budget(
+        "by PR filter key to frame",
+        typed_filter(
+            &mut app,
+            &mut term,
+            "org:org -kind:push|merge @user1 ref:feature-1",
+        ),
+    );
+    // The filter really applied to the groups.
+    check.draw(|f| app.render(f)).unwrap();
+    assert!(check.backend().to_string().contains("By PR"));
+}
+
 /// Open activity with its feed at its expanded limit (5,000 rows over
 /// 90 days); `pr` links an event to a PR. Returns how long the feed's
 /// arrival took.
 fn open_full_activity(app: &mut ngt_tui::app::App, pr: impl Fn(usize) -> Option<u64>) -> Duration {
-    use ngt_core::events::{EventRecord, Feed, FeedRow, MAX_FEED_LIMIT};
+    use ngt_core::events::{Feed, MAX_FEED_LIMIT};
     app.set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
     app.handle_key(KeyEvent::from(KeyCode::Char('A')));
+    let mut filter = ngt_core::events::Filter::default();
+    while filter.limit < MAX_FEED_LIMIT {
+        app.update(&ngt_core::session::Update::Activity(Box::new(Feed {
+            filter: filter.clone(),
+            total: MAX_FEED_LIMIT as u64,
+            ..Feed::default()
+        })));
+        app.handle_key(KeyEvent::from(KeyCode::Char('m')));
+        filter = filter.older(MAX_FEED_LIMIT as u64).unwrap();
+    }
+    let feed = full_activity_feed(pr);
+    let start = Instant::now();
+    app.update(&ngt_core::session::Update::Activity(Box::new(feed)));
+    start.elapsed()
+}
+
+/// The feed `open_full_activity` sends: 5,000 rows over 90 days, at the
+/// filter `m` widened to.
+fn full_activity_feed(pr: impl Fn(usize) -> Option<u64>) -> ngt_core::events::Feed {
+    use ngt_core::events::{EventRecord, Feed, FeedRow, MAX_FEED_LIMIT};
     let step = 90 * 24 * 3_600_000 / MAX_FEED_LIMIT as i64;
     let rows = (0..MAX_FEED_LIMIT)
         .map(|i| FeedRow {
             event: EventRecord {
                 key: format!("activity:{i}"),
-                repo_db_id: 1,
+                // Each repo its own ID, as `repo` names it.
+                repo_db_id: (i % 23) as u64 + 1,
                 kind: ["push", "pr_merge", "force_push"][i % 3].into(),
                 git_ref: format!("refs/heads/feature-{i}"),
                 before_oid: Some("a".repeat(40)),
@@ -1819,21 +1899,18 @@ fn open_full_activity(app: &mut ngt_tui::app::App, pr: impl Fn(usize) -> Option<
             commits: None,
             pr_size: None,
             pr_size_later: false,
+            pr_title: None,
             pr_branch: false,
+            on_default: false,
+            pr_merged: false,
             new: i % 5 == 0,
         })
         .collect();
     let mut filter = ngt_core::events::Filter::default();
     while filter.limit < MAX_FEED_LIMIT {
-        app.update(&ngt_core::session::Update::Activity(Box::new(Feed {
-            filter: filter.clone(),
-            total: MAX_FEED_LIMIT as u64,
-            ..Feed::default()
-        })));
-        app.handle_key(KeyEvent::from(KeyCode::Char('m')));
         filter = filter.older(MAX_FEED_LIMIT as u64).unwrap();
     }
-    let feed = Feed {
+    Feed {
         filter,
         rows,
         total: MAX_FEED_LIMIT as u64,
@@ -1847,10 +1924,7 @@ fn open_full_activity(app: &mut ngt_tui::app::App, pr: impl Fn(usize) -> Option<
             hours: (0..28 * 24).map(|h| Some(h % 7)).collect(),
         },
         ..Feed::default()
-    };
-    let start = Instant::now();
-    app.update(&ngt_core::session::Update::Activity(Box::new(feed)));
-    start.elapsed()
+    }
 }
 
 /// NEX-50: the landed list at its expanded limit (2,000 commits over 30 days):

@@ -585,7 +585,15 @@ actionable.
   `came_back` drops what a hidden view held. Activity's `i` (NEX-314)
   sends `Command::Find` itself and opens the compare from
   `take_action` on `Update::Found`: `Goal` holds no data, and its
-  `opening` words live in landed. An `Entry`'s words are
+  `opening` words live in landed.
+- Activity's By PR tab (NEX-314) groups in core (`events::by_pr`) when
+  the rows change; `chosen()` on a group is its newest event, so Enter,
+  `d`, `C`, `o` and the preview's read need no group code. The `f`
+  picker there counts groups through `filter::InGroup`: a value counts
+  once per group, so its count is what the term keeps. A test of a
+  facet count must also try values no group has: a broken count drops
+  the value from the picker, and a test that only walks the picker's
+  values passes. An `Entry`'s words are
   static: a view whose key means another thing on one row returns a
   second table from `keymap` (landed's `NO_PR_KEYS`), with a label of the
   same width, spaces too, or the footer moves the keys after it.

@@ -782,6 +782,59 @@ impl Fields for crate::events::FeedRow {
     }
 }
 
+/// A group of activity's "By PR" tab with the feed's rows (NEX-314): it
+/// has a value when one of its events has it, so the `f` picker counts
+/// the groups a term keeps, as the tab then shows them.
+pub struct InGroup<'a> {
+    pub group: &'a crate::events::by_pr::Group,
+    pub rows: &'a [crate::events::FeedRow],
+}
+
+impl InGroup<'_> {
+    fn events(&self) -> impl Iterator<Item = &crate::events::FeedRow> {
+        self.group.rows.iter().filter_map(|&i| self.rows.get(i))
+    }
+
+    /// Any event's answer: a match wins, then a miss; `None` when no
+    /// event knows.
+    fn any(&self, f: impl Fn(&crate::events::FeedRow) -> Option<bool>) -> Option<bool> {
+        let mut seen = None;
+        for r in self.events() {
+            match f(r) {
+                Some(true) => return Some(true),
+                Some(false) => seen = Some(false),
+                None => {}
+            }
+        }
+        seen
+    }
+}
+
+impl Fields for InGroup<'_> {
+    const FIELDS: &'static [Field] = EVENT_FIELDS;
+    const AT: &'static str = "actor";
+
+    fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
+        // A value twice in one group still counts once: `text_facets`
+        // counts each row (here each group) once per value.
+        for r in self.events() {
+            r.facet_texts(field, out);
+        }
+    }
+
+    fn plain(&self, n: &Needle) -> bool {
+        self.events().any(|r| r.plain(n))
+    }
+
+    fn text(&self, field: &str, n: &Needle) -> Option<bool> {
+        self.any(|r| r.text(field, n))
+    }
+
+    fn value(&self, field: &str, value: &str, now_ms: i64) -> Option<bool> {
+        self.any(|r| r.value(field, value, now_ms))
+    }
+}
+
 /// `:landed` (NEX-159): a commit on a default branch.
 const LANDED_FIELDS: &[Field] = &[
     text("author"),
@@ -2186,7 +2239,10 @@ mod tests {
             commits: None,
             pr_size: None,
             pr_size_later: false,
+            pr_title: None,
             pr_branch: false,
+            on_default: false,
+            pr_merged: false,
         }
     }
 

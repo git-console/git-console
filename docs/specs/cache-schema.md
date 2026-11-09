@@ -1779,6 +1779,22 @@ only when the stored field of its own direction is 0.
       or the PR list, and says it is later (`FeedRow::pr_size_later`).
       "After" compares ngt's own times: GitHub's event time is on another
       clock. Else not known.
+    - A row's PR title (NEX-314, `FeedRow::pr_title`), in the feed's
+      read transaction: a landing's is the title the landed sync stored
+      with it, as the PR was merged (a title edited just before a squash
+      merge is newer than the PR list's read); any other row's is the PR
+      list's stored title. Else not known: the events sync reads no
+      titles. The agent's event page reads none. By PR takes a merge's
+      title for the PR when one has it.
+    - Whether a row is on its repo's default branch (NEX-314,
+      `FeedRow::on_default`): its ref is `landed_sync.branch`. Not known
+      before the landed sync named the branch: `false`.
+    - Whether a row's PR is stored as merged (NEX-314,
+      `FeedRow::pr_merged`), read with its title: `pull_requests.state`
+      is `merged`, or `merged_prs` holds it. By PR counts a push of the
+      PR to the default branch that the landed sync has not mapped yet
+      as its merge only then: an open PR's commit pushed to main is no
+      merge.
     - Whether a linked push is to its PR's own head branch (NEX-314,
       `FeedRow::pr_branch`): yes when the PR read of its branch or the
       branch itself linked it, or a stored head or commit of a PR whose

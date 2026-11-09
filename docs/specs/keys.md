@@ -97,7 +97,7 @@ and short label in its table (`Entry::group`, `Entry::short`).
 | `A` | activity (as you left it: the row, the filter; it reads again) |
 | `L` | landed (as you left it: the tab, the row, the filter; it reads again) |
 | `y` `Y` | copy menu, copy the ref (views with `o`) |
-| `o` | open in the browser (views with a page on GitHub) |
+| `o` | open in the browser (views with a page on GitHub). In activity's By PR: the PR's page; on a ref whose PR is not known, its newest event's page (NEX-314) |
 | `j` `k`, arrows | move or scroll |
 | PgDn PgUp, Space | page |
 | `g` `G`, Home End | first, last |
@@ -125,7 +125,7 @@ each one.
 | `e` | PR | reply to the chosen thread |
 | `e` | diff | 20 more lines around a hunk: the first gap below the sticky rows, in the current hunk first (NEX-295) |
 | `E` | diff | whole file, or hunks only |
-| `f` | list, activity, landed, `:next`, `:ci` | filter by a value of the rows shown; Enter adds or removes its term in `/` |
+| `f` | list, activity, landed, `:next`, `:ci` | filter by a value of the rows shown; Enter adds or removes its term in `/`. In activity's By PR a value counts the PRs that have an event with it: the PRs its term keeps (NEX-314) |
 | `f` | diff | deprecated: as Tab, then `/`; Esc in its input goes back to the diff. It leaves a note and goes in the next release (NEX-298) |
 | `h` `l` `0` | diff, log | scroll sideways |
 | `l` `h` | x-ray | unfold, fold |
@@ -139,6 +139,7 @@ each one.
 | `n` `N` | log | next, previous error |
 | `n` `N` | landed | next, previous landing whose CI failed, among the rows shown |
 | Tab, `1`-`6` | landed | quick filter: All, Red, Reverts, Direct, Bots, Unreleased (`6`, NEX-313) (with the `/` filter on top) |
+| Tab, `1` `2` | activity | tab: Events, or By PR (one row per PR; NEX-314). The chosen event stays chosen, or its group |
 | `O` | list | overlap |
 | `O` | diff | file order: path (as GitHub sends the files), largest first, tests last; kept per account (NEX-258) |
 | `p` | list, landed, activity, `:next`, search, overlap | show or hide the preview beside the rows (from 120x30); one choice per account for every view with a preview, the CI board too; in search's input, a letter of the query |
@@ -179,7 +180,7 @@ each one.
 | `z` | diff | show or fold generated files |
 | `z` `Z` | `:next` | snooze or wake; the other tab |
 | `i` | `:next` | since you looked: the files changed from the head of the diff you last opened to the head now (NEX-261) |
-| `i` | activity | what changed: on a push or force push to the head branch of a PR ngt knows (not a landing on main), the versions compare from the head before the push to the head after it. On another row it says why; `o` still opens the change on GitHub. Its cell stays blank while another row shown has such a push (NEX-314) |
+| `i` | activity | what changed: on a push or force push to the head branch of a PR ngt knows (not a landing on main), the versions compare from the head before the push to the head after it; in By PR, from the head before the PR's first push to its branch in the window (the head that push made, when it made the branch) to the head after its last; in a feed read with `--actor`, or with a `--type` that leaves out pushes or force pushes, the range names no push count. On another row it says why; `o` still opens the change on GitHub. Its cell stays blank while another row shown has such a push (NEX-314) |
 | `i` | diff | since your review: only what changed from the commit of your latest review to the diff's head; with no review, from the head you last opened the diff at. `i` again or Esc: the whole PR. It leaves commit steps (`C`): one scope at a time. Offered only with a review or an earlier look; pressed without, it says why (NEX-299) |
 | `/` | list, activity, landed, `:next`, `:ci` | filter; on an applied filter, `/` edits it and Esc puts it back, a second Esc clears it (NEX-271) |
 | `/` | diff | filter to the hunks with a match in code, hunk sections, paths or thread text, with the list's smart case and keys; Esc clears it, and the line on top stays (NEX-296). In the files pane, `/` filters file names (NEX-298) |

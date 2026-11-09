@@ -9425,7 +9425,10 @@ mod activity_view {
             commits: None,
             pr_size: None,
             pr_size_later: false,
+            pr_title: None,
             pr_branch: false,
+            on_default: false,
+            pr_merged: false,
             // Stored after my last look: the newest ones, and event 3,
             // which GitHub timed earlier but ngt stored late.
             new: id >= 7 || id == 3,
@@ -10121,6 +10124,386 @@ mod activity_view {
         assert!(!screen.contains("r tries again"), "{screen}");
         h.press(KeyCode::Esc);
         assert_eq!(h.app.depth(), depth);
+    }
+
+    /// The feed with two more pushes to #4812 (NEX-314): a push before
+    /// the force push, and one after it by another person, and a title.
+    pub(super) fn feed_with_pushes() -> Feed {
+        let mut f = feed();
+        let push = |id: u64, ago: i64, who: &str| {
+            let mut r = row(
+                id,
+                "org/api-gateway",
+                "push",
+                "refs/heads/fix-race",
+                who,
+                ago,
+            );
+            r.pr = Some(4812);
+            r.pr_branch = true;
+            r
+        };
+        let early = push(20, 3 * HOUR, "lena-s");
+        let late = push(21, HOUR + 30 * MIN, "sam-k");
+        f.rows.insert(2, late);
+        f.rows.insert(4, early);
+        for r in &mut f.rows {
+            if r.pr == Some(4812) {
+                r.pr_title = Some("Fix the race in the gateway".into());
+            }
+        }
+        f.rows[1].pr_title = Some("Fix the lock in refresh".into());
+        f.total = f.rows.len() as u64;
+        f
+    }
+
+    /// Activity's "By PR" tab (NEX-314) on the feed with pushes.
+    pub(super) fn by_pr(icons: IconSet) -> Harness {
+        let mut h = opened(icons);
+        h.app
+            .update(&Update::Activity(Box::new(feed_with_pushes())));
+        h.press(KeyCode::Char('2'));
+        h
+    }
+
+    #[test]
+    fn by_pr_80x24() {
+        insta::assert_snapshot!(by_pr(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn by_pr_200x50() {
+        insta::assert_snapshot!(by_pr(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn by_pr_ascii_80x24() {
+        insta::assert_snapshot!(by_pr(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-314: `1`, `2` and Tab switch between every event and one row
+    /// per PR; the chosen event stays chosen, or its group.
+    #[test]
+    fn tabs_switch_and_keep_the_chosen_event() {
+        let mut h = opened(IconSet::Unicode).no_preview();
+        h.app
+            .update(&Update::Activity(Box::new(feed_with_pushes())));
+        for _ in 0..3 {
+            h.press(KeyCode::Char('j'));
+        }
+        let chosen = |h: &Harness| {
+            let screen = h.screen(200, 34);
+            screen
+                .lines()
+                .find(|l| l.starts_with("\"›"))
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert!(chosen(&h).contains("force-push"), "{}", chosen(&h));
+        h.press(KeyCode::Char('2'));
+        let screen = h.screen(200, 34);
+        assert!(screen.contains("[2 By PR 6]"), "{screen}");
+        assert!(chosen(&h).contains("#4812"), "{screen}");
+        assert!(
+            chosen(&h).contains("Fix the race in the gateway")
+                && chosen(&h).contains("sam-k +1 · 3 pushes (1 force)"),
+            "{screen}"
+        );
+        assert!(screen.contains("counts in the last 7 days"), "{screen}");
+        // The group's newest event when it comes back.
+        h.press(KeyCode::Tab);
+        assert!(h.screen(200, 34).contains("[1 Events 9]"));
+        assert!(chosen(&h).contains("#4812"), "{}", chosen(&h));
+        h.press(KeyCode::BackTab);
+        assert!(h.screen(200, 34).contains("[2 By PR 6]"));
+        h.press(KeyCode::Char('1'));
+        assert!(h.screen(200, 34).contains("[1 Events 9]"));
+    }
+
+    /// NEX-314: Enter on a group opens its PR; `i` compares the head
+    /// before its first push in the window with the head after its last.
+    /// A branch whose PR is not known says so for both.
+    #[test]
+    fn a_group_opens_its_pr_and_compares_its_first_and_last_heads() {
+        let mut h = by_pr(IconSet::Unicode);
+        let _ = commands_of(&mut h);
+        // The push to trunk, PR not known.
+        h.press(KeyCode::Enter);
+        h.press(KeyCode::Char('i'));
+        assert!(commands_of(&mut h).is_empty());
+        assert!(
+            h.screen(200, 34)
+                .contains("this branch's PR is not known; o opens the change on GitHub")
+        );
+        // #14437: a merge, no push to compare.
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('i'));
+        assert!(commands_of(&mut h).is_empty());
+        // #4812.
+        h.press(KeyCode::Char('j'));
+        let want = ngt_core::grammar::PrTarget::Ref {
+            host: None,
+            full_name: "org/api-gateway".into(),
+            number: 4812,
+        };
+        h.press(KeyCode::Enter);
+        assert_eq!(commands_of(&mut h), [Command::Find(want.clone())]);
+        let mut h = by_pr(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('i'));
+        assert_eq!(commands_of(&mut h), [Command::Find(want.clone())]);
+        let pr = queue()[0].clone();
+        let depth = h.app.depth();
+        h.app.update(&Update::Found {
+            target: want,
+            pr: Box::new(pr.clone()),
+        });
+        assert_eq!(h.app.depth(), depth + 1, "the compare on top");
+        let (first, last) = ("14".repeat(20), "16".repeat(20));
+        let asked = commands_of(&mut h);
+        assert!(
+            asked.contains(&Command::Compare {
+                id: pr.id.clone(),
+                a: first,
+                b: last,
+                refresh: false,
+            }),
+            "{asked:?}"
+        );
+        assert!(
+            h.screen(120, 30)
+                .contains("3 pushes (1 force) 1414141..1616161")
+        );
+    }
+
+    /// Review of #477: in By PR, `o` opens a known PR's page, and a ref
+    /// whose PR is not known its newest event's page. The context block
+    /// counts rows, not PRs: a ref holds many changes.
+    #[test]
+    fn by_pr_o_opens_the_pr_and_the_rows_are_counted_as_rows() {
+        let mut h = by_pr(IconSet::Unicode);
+        let facts = h.screen(200, 50);
+        assert!(facts.contains("showing  6 rows: 3 PRs, 3 refs "), "{facts}");
+        let _ = commands_of(&mut h);
+        // The push to trunk: its PR is not known.
+        h.press(KeyCode::Char('o'));
+        assert!(matches!(
+            commands_of(&mut h).as_slice(),
+            [Command::Browse(ngt_core::web::Page::Range { .. })]
+        ));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('o'));
+        assert_eq!(
+            commands_of(&mut h),
+            [Command::Browse(ngt_core::web::Page::Pr {
+                repo: "cli/cli".into(),
+                number: 14437,
+                files: false,
+            })]
+        );
+    }
+
+    /// Review of #477: a feed read in the background while By PR shows
+    /// keeps the chosen group, also when a newer event joins it and
+    /// moves it up.
+    #[test]
+    fn a_new_event_keeps_the_chosen_group() {
+        let mut h = by_pr(IconSet::Unicode).no_preview();
+        for _ in 0..2 {
+            h.press(KeyCode::Char('j'));
+        }
+        let chosen = |h: &Harness| {
+            h.screen(200, 34)
+                .lines()
+                .find(|l| l.starts_with("\"›"))
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert!(chosen(&h).contains("#4812"), "{}", chosen(&h));
+        let mut f = feed_with_pushes();
+        let mut newest = row(
+            30,
+            "org/api-gateway",
+            "push",
+            "refs/heads/fix-race",
+            "jdoe",
+            5 * MIN,
+        );
+        newest.pr = Some(4812);
+        newest.pr_branch = true;
+        f.rows.insert(0, newest);
+        f.total += 1;
+        h.app.update(&Update::Activity(Box::new(f)));
+        let screen = h.screen(200, 34);
+        assert!(chosen(&h).contains("#4812"), "{screen}");
+        assert!(
+            chosen(&h).contains("jdoe +2 · 4 pushes (1 force)"),
+            "{screen}"
+        );
+    }
+
+    /// Review of #477: a feed read with `--actor` holds only that
+    /// person's pushes, so the compare of a PR's heads holds pushes the
+    /// rows do not count: its range claims no count. So does a feed of
+    /// pushes without force pushes; one of both kinds holds every push
+    /// (second review of #477).
+    #[test]
+    fn a_narrowed_feed_names_no_push_count() {
+        let narrowed = "pushes 1414141..1616161 (every push between, by anyone)";
+        for (args, want) in [
+            ("--actor sam-k", narrowed),
+            ("--type push", narrowed),
+            (
+                "--type push --type force-push",
+                "3 pushes (1 force) 1414141..1616161",
+            ),
+        ] {
+            let screen = compare_of_a_feed(args);
+            assert!(screen.contains(want), "{args}: {screen}");
+        }
+    }
+
+    /// The compare `i` opens on #4812 in By PR, in a feed read with
+    /// `args`.
+    fn compare_of_a_feed(args: &str) -> String {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.app
+            .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, &format!("activity {args}"));
+        h.press(KeyCode::Enter);
+        let filter = commands_of(&mut h)
+            .iter()
+            .find_map(|c| match c {
+                Command::Activity { filter, .. } => Some(filter.clone()),
+                _ => None,
+            })
+            .expect("asked for the feed");
+        let mut f = feed_with_pushes();
+        f.filter = filter;
+        h.app.update(&Update::Activity(Box::new(f)));
+        h.press(KeyCode::Char('2'));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        assert!(h.screen(200, 34).contains("#4812"));
+        h.press(KeyCode::Char('i'));
+        let target = ngt_core::grammar::PrTarget::Ref {
+            host: None,
+            full_name: "org/api-gateway".into(),
+            number: 4812,
+        };
+        assert_eq!(commands_of(&mut h), [Command::Find(target.clone())]);
+        h.app.update(&Update::Found {
+            target,
+            pr: Box::new(queue()[0].clone()),
+        });
+        h.screen(160, 30)
+    }
+
+    /// Review of #477: while `/` is typed in By PR, the cursor stays on
+    /// its group as long as the group shows, also when the group's
+    /// newest event stops passing.
+    #[test]
+    fn typing_a_filter_keeps_the_chosen_group() {
+        let mut h = by_pr(IconSet::Unicode).no_preview();
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        let chosen = |h: &Harness| {
+            h.screen(200, 34)
+                .lines()
+                .find(|l| l.starts_with("\"›"))
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert!(chosen(&h).contains("#4812"), "{}", chosen(&h));
+        h.press(KeyCode::Char('/'));
+        // `@lena-s`: #4812's newest push (sam-k's) no longer passes.
+        type_text(&mut h, "@lena-s");
+        let screen = h.screen(200, 34);
+        assert!(chosen(&h).contains("#4812"), "{screen}");
+    }
+
+    /// NEX-314: the `f` picker's count is what its term keeps, in both
+    /// tabs: events in Events, groups in By PR.
+    #[test]
+    fn facet_counts_match_the_filter_in_both_tabs() {
+        // The count a picker line gives the value `word`.
+        let picked = |screen: &str, word: &str| -> usize {
+            let line = screen
+                .lines()
+                .find_map(|l| {
+                    let inner = l.split('│').nth(1)?;
+                    let mut parts = inner.split_whitespace().filter(|p| *p != "›");
+                    (parts.next()? == word).then(|| parts.next().map(str::to_owned))?
+                })
+                .unwrap_or_else(|| panic!("no {word} in\n{screen}"));
+            line.parse().unwrap()
+        };
+        let shown = |screen: &str| -> usize {
+            let row = screen
+                .lines()
+                .find(|l| l.contains(" of ") && l.contains("esc clears"))
+                .unwrap_or_else(|| panic!("no filter row in\n{screen}"));
+            let from = row.rfind('(').unwrap() + 1;
+            row[from..].split(' ').next().unwrap().parse().unwrap()
+        };
+        let mut checked = 0;
+        for tab in ['1', '2'] {
+            for word in ["lena-s", "sam-k", "BagToad", "force-push", "4812"] {
+                let mut h = opened(IconSet::Unicode).no_preview();
+                h.app
+                    .update(&Update::Activity(Box::new(feed_with_pushes())));
+                h.press(KeyCode::Char(tab));
+                h.press(KeyCode::Char('f'));
+                type_text(&mut h, word);
+                let n = picked(&h.screen(200, 50), word);
+                h.press(KeyCode::Enter);
+                assert_eq!(shown(&h.screen(200, 50)), n, "tab {tab}: {word}");
+                checked += 1;
+                if tab == '2' && word == "lena-s" {
+                    assert_eq!(n, 2, "#4812 and #4790");
+                }
+                if tab == '1' && word == "lena-s" {
+                    assert_eq!(n, 3);
+                }
+            }
+        }
+        assert_eq!(checked, 10);
+    }
+
+    /// NEX-314: By PR's counts say what they cover: the window, that a
+    /// repo's history is still being read, and that only the newest
+    /// events were read. Events keeps its own notes.
+    #[test]
+    fn by_pr_counts_say_what_they_cover() {
+        let mut h = opened(IconSet::Unicode).no_preview();
+        let tabs = |h: &Harness| {
+            h.screen(200, 34)
+                .lines()
+                .find(|l| l.contains("By PR"))
+                .unwrap_or_default()
+                .to_owned()
+        };
+        assert!(!tabs(&h).contains("counts"), "{}", tabs(&h));
+        h.press(KeyCode::Char('2'));
+        assert!(
+            tabs(&h).contains("· counts in the last 7 days"),
+            "{}",
+            tabs(&h)
+        );
+        assert!(!tabs(&h).contains("not whole"), "{}", tabs(&h));
+        let mut f = feed();
+        f.complete_since_ms = Some(NOW - 2 * 24 * HOUR);
+        f.total = 40;
+        h.app.update(&Update::Activity(Box::new(f)));
+        let line = tabs(&h);
+        assert!(
+            line.contains("· history not whole · of the newest 7 events"),
+            "{line}"
+        );
     }
 
     /// Review of #470: a push to main whose PR is known (a landing, or a
@@ -13353,6 +13736,7 @@ fn every_view() -> Vec<(&'static str, Harness)> {
             ),
         ),
         ("activity", activity_view::opened(IconSet::Unicode)),
+        ("activity by PR", activity_view::by_pr(IconSet::Unicode)),
         ("runs", runs_view::shown(IconSet::Unicode)),
         (
             "activity facets",
@@ -26338,6 +26722,7 @@ mod shots {
                 40,
             ),
             view("activity", &|| activity_view::opened(IconSet::Unicode)),
+            view("activity by PR", &|| activity_view::by_pr(IconSet::Unicode)),
             // Founder 2026-11-05: the preview beside landed and activity,
             // its PR from the cache, and a landing with no PR.
             view("landed preview", &|| {
