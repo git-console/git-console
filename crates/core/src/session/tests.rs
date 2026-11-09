@@ -1226,6 +1226,7 @@ impl Run {
             alerts: ALERTS.with(|a| a.borrow().clone()),
             doctor: DOCTOR.with(|d| d.borrow().clone()),
             config_file,
+            scopes: Vec::new(),
         };
         let task = tokio::spawn(run(preload, setup, connect, cmd_rx, tx, clock));
         // Real time, so paused tokio time cannot fire it.
@@ -4331,6 +4332,45 @@ async fn the_draft_switch_survives_a_restart() {
     assert!(prefs.is_some() && prefs < section, "{:?}", kinds(&run.seen));
     let file = crate::prefs::file(&state_dir.0, &owner().account);
     assert_eq!(crate::prefs::load(&file), want);
+}
+
+/// NEX-321: the scope is saved per account and comes back after a
+/// restart, before the first section, so rows outside it never flash.
+#[tokio::test(start_paused = true)]
+async fn the_scope_survives_a_restart() {
+    use crate::scope::{Active, Saved};
+    fresh_clock();
+    let state_dir = Dir::new("scope-state");
+    STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+    let (mut run, _state, dir) = open_session("scope").await;
+    assert!(
+        run.seen
+            .iter()
+            .any(|u| matches!(u, Update::Scope(Active::Off))),
+        "{:?}",
+        kinds(&run.seen)
+    );
+    let typed = Saved::Typed("org:org -repo:org/app".into());
+    run.send(Command::Scope(Some(typed.clone()))).await;
+    // Commands run in order: once this answers, the choice is saved.
+    run.send(Command::Find(target("org/app", 1))).await;
+    run.until(|u| matches!(u, Update::Found { .. })).await;
+    drop(run);
+
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let (connect, _) = connects(vec![]);
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    run.until(|u| matches!(u, Update::Section(_))).await;
+    let at = |want: fn(&Update) -> bool| run.seen.iter().position(want);
+    let scope = at(|u| {
+        matches!(u, Update::Scope(Active::On(s))
+            if s.saved() == Saved::Typed("org:org -repo:org/app".into())
+                && s.holds("org/web") && !s.holds("org/app"))
+    });
+    let section = at(|u| matches!(u, Update::Section(_)));
+    assert!(scope.is_some() && scope < section, "{:?}", kinds(&run.seen));
+    let file = crate::prefs::file(&state_dir.0, &owner().account);
+    assert_eq!(crate::prefs::load(&file).scope, Some(typed));
 }
 
 mod writes {

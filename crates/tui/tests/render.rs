@@ -3333,7 +3333,7 @@ fn bar_popup_80x24() {
     let h = bar_popup(IconSet::Unicode);
     let screen = h.screen(80, 24);
     // NEX-259: the count in the title, the keys on the bottom border.
-    assert!(screen.contains(" 9 of 29 "), "{screen}");
+    assert!(screen.contains(" 9 of 30 "), "{screen}");
     assert!(screen.contains("up/down choose · enter run"), "{screen}");
     assert!(screen.contains("› copy menu "), "{screen}");
     insta::assert_snapshot!(screen);
@@ -29784,5 +29784,295 @@ mod red_badge {
             previous: None,
         });
         assert!(top(&h, 200, 24).contains("main red"));
+    }
+}
+
+/// NEX-321: the scope every view applies: repos and orgs.
+mod scope {
+    use super::*;
+    use ngt_core::scope::{Active, Saved, Scope};
+    use std::sync::Arc;
+
+    /// Hides org/dotfiles-shared (#57) and org/web-app (#9921).
+    fn work() -> Scope {
+        Scope::parse(
+            Some("work".into()),
+            "-repo:org/dotfiles-shared -repo:org/web-app",
+        )
+        .unwrap()
+    }
+
+    fn oss() -> Scope {
+        Scope::parse(Some("oss".into()), "repo:cli/cli").unwrap()
+    }
+
+    fn scoped(scope: Scope) -> Harness {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.app.set_scopes(vec![work(), oss()]);
+        h.app.update(&Update::Scope(Active::On(Arc::new(scope))));
+        h
+    }
+
+    fn top(screen: &str) -> &str {
+        screen.lines().next().unwrap_or_default().trim_matches('"')
+    }
+
+    fn bar(h: &mut Harness, line: &str) {
+        h.press(KeyCode::Char(':'));
+        type_text(h, line);
+        h.press(KeyCode::Enter);
+    }
+
+    #[test]
+    fn the_list_shows_the_scope_and_counts_what_it_hides() {
+        let mut h = scoped(work());
+        let screen = h.screen(200, 24);
+        assert_eq!(
+            numbers_on(&screen),
+            [4812, 4807, 311, 1204, 2210],
+            "{screen}"
+        );
+        assert!(top(&screen).starts_with(" ngt · scope work "), "{screen}");
+        assert!(
+            screen.contains("2 PRs outside scope work · S changes the scope"),
+            "{screen}"
+        );
+        // The large header's fact counts them too.
+        let screen = h.screen(160, 40);
+        assert!(screen.contains("5 PRs, 2 outside"), "{screen}");
+        // The `/` filter counts inside the scope.
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "api");
+        let screen = h.screen(200, 24);
+        assert_eq!(numbers_on(&screen), [4812, 4807], "{screen}");
+        assert!(screen.contains("(2 of 5)"), "{screen}");
+    }
+
+    /// An explicit ask for a repo outside the scope wins, and the top
+    /// line says so (founder, 2026-11-08).
+    #[test]
+    fn a_full_repo_outside_the_scope_shows_and_says_so() {
+        let mut h = scoped(work());
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "repo:org/web-app");
+        h.press(KeyCode::Enter);
+        let screen = h.screen(200, 24);
+        assert_eq!(numbers_on(&screen), [9921], "{screen}");
+        assert!(
+            top(&screen).starts_with(" ngt · outside scope work "),
+            "{screen}"
+        );
+        // Nothing is hidden: no line under the rows.
+        assert!(!screen.contains("S changes the scope"), "{screen}");
+        // A part of a name asks for no repo: the scope still applies.
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "repo:web");
+        let screen = h.screen(200, 24);
+        assert!(numbers_on(&screen).is_empty(), "{screen}");
+        assert!(top(&screen).starts_with(" ngt · scope work "), "{screen}");
+    }
+
+    /// A PR opened by number outside the scope: its views say so.
+    #[test]
+    fn a_pr_outside_the_scope_says_so_on_top() {
+        let mut h = scoped(oss());
+        h.app.update(&Update::Scope(Active::Off));
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Scope(Active::On(Arc::new(oss()))));
+        let screen = h.screen(200, 24);
+        assert!(
+            top(&screen).starts_with(" ngt · outside scope oss "),
+            "{screen}"
+        );
+        h.press(KeyCode::Esc);
+        let screen = h.screen(200, 24);
+        assert!(top(&screen).starts_with(" ngt · scope oss "), "{screen}");
+    }
+
+    #[test]
+    fn an_empty_scope_says_what_it_hides() {
+        let h = scoped(oss());
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("No PR in scope oss."), "{screen}");
+        assert!(
+            screen.contains("7 PRs outside scope oss · S changes the scope"),
+            "{screen}"
+        );
+    }
+
+    /// `S` picks a named scope, no scope, or a typed one; each is used
+    /// at once and saved by the session.
+    #[test]
+    fn s_picks_a_scope_and_the_session_saves_it() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.app.set_scopes(vec![work(), oss()]);
+        h.press(KeyCode::Char('S'));
+        let screen = h.screen(100, 24);
+        assert!(
+            screen.contains("work  -repo:org/dotfiles-shared -repo:org/web-app  5 in, 2 outside"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("oss   repo:cli/cli                                 0 in, 7 outside"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("none  all of my world                              7 shown"),
+            "{screen}"
+        );
+        // Opened on no scope; `k` goes to oss.
+        h.press(KeyCode::Up);
+        h.press(KeyCode::Enter);
+        assert!(
+            commands_of(&mut h).contains(&Command::Scope(Some(Saved::Named("oss".into())))),
+            "saved"
+        );
+        assert!(h.screen(80, 24).contains("No PR in scope oss."));
+        // A typed scope.
+        h.press(KeyCode::Char('S'));
+        type_text(&mut h, "repo:org/billing");
+        h.press(KeyCode::Enter);
+        assert!(
+            commands_of(&mut h).contains(&Command::Scope(Some(Saved::Typed(
+                "repo:org/billing".into()
+            )))),
+            "saved"
+        );
+        let screen = h.screen(200, 24);
+        assert_eq!(numbers_on(&screen), [1204], "{screen}");
+        assert!(
+            top(&screen).starts_with(" ngt · scope repo:org/billing "),
+            "{screen}"
+        );
+        // It reopens on the scope in use; Esc keeps it.
+        h.press(KeyCode::Char('S'));
+        let screen = h.screen(100, 24);
+        assert!(
+            screen
+                .lines()
+                .any(|l| l.contains("repo:org/billing  (typed)") && l.contains("1 in, 6 outside")),
+            "{screen}"
+        );
+        h.press(KeyCode::Esc);
+        assert!(
+            commands_of(&mut h)
+                .iter()
+                .all(|c| !matches!(c, Command::Scope(_)))
+        );
+        assert_eq!(numbers_on(&h.screen(200, 24)), [1204]);
+    }
+
+    #[test]
+    fn the_bar_sets_and_clears_the_scope() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.app.set_scopes(vec![work(), oss()]);
+        bar(&mut h, "scope work");
+        assert!(commands_of(&mut h).contains(&Command::Scope(Some(Saved::Named("work".into())))));
+        assert_eq!(numbers_on(&h.screen(200, 24)).len(), 5);
+        bar(&mut h, "scope off");
+        assert!(commands_of(&mut h).contains(&Command::Scope(None)));
+        let screen = h.screen(200, 24);
+        assert_eq!(numbers_on(&screen).len(), 7, "{screen}");
+        assert!(!top(&screen).contains("scope"), "{screen}");
+        // A name the config does not have: the bar says so.
+        bar(&mut h, "scope wrok");
+        let screen = h.screen(120, 24);
+        assert!(
+            screen.contains("no scope `wrok`; the config has work, oss"),
+            "{screen}"
+        );
+        assert!(
+            commands_of(&mut h)
+                .iter()
+                .all(|c| !matches!(c, Command::Scope(_)))
+        );
+    }
+
+    /// A saved scope that left the config hides nothing, and says so.
+    #[test]
+    fn a_broken_scope_shows_all_and_says_why() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.app.update(&Update::Scope(Active::Broken {
+            label: "old".into(),
+            why: "not in the config".into(),
+        }));
+        let screen = h.screen(200, 24);
+        assert_eq!(numbers_on(&screen).len(), 7, "{screen}");
+        assert!(top(&screen).starts_with(" ngt · scope old? "), "{screen}");
+        assert!(screen.contains("scope old: not in the config"), "{screen}");
+    }
+
+    /// `:next` counts and hides by the scope as the list does.
+    #[test]
+    fn next_hides_and_counts_by_the_scope() {
+        let mut h = next_view::with_queue(IconSet::Unicode);
+        let all = numbers_on(&h.screen(200, 50)).len();
+        h.app.update(&Update::Scope(Active::On(Arc::new(work()))));
+        let screen = h.screen(200, 50);
+        let n = numbers_on(&screen).len();
+        assert!(n < all, "{all} then {n}: {screen}");
+        assert!(
+            screen.contains("more wait on you outside scope work · S changes the scope"),
+            "{screen}"
+        );
+        assert!(top(&screen).starts_with(" ngt · scope work "), "{screen}");
+    }
+
+    /// A view opened after the scope was set, and one kept aside while
+    /// it changed, apply the scope in use: the app gives it to them.
+    #[test]
+    fn a_view_opened_or_brought_back_later_follows_the_scope() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.app.set_scopes(vec![work(), oss()]);
+        bar(&mut h, "scope work");
+        bar(&mut h, "next");
+        next_view::answered(&mut h, next_view::shown(), false, None);
+        let outside = "more wait on you outside scope work";
+        let screen = h.screen(200, 50);
+        assert!(screen.contains(outside), "{screen}");
+        // `:ci` keeps `:next` aside; `:next` comes back as it was.
+        bar(&mut h, "ci");
+        bar(&mut h, "scope off");
+        bar(&mut h, "next");
+        let screen = h.screen(200, 50);
+        assert!(top(&screen).starts_with(" ngt · next"), "{screen}");
+        assert!(!screen.contains(outside), "{screen}");
+    }
+
+    #[test]
+    fn scope_80x24() {
+        insta::assert_snapshot!(scoped(work()).screen(80, 24));
+    }
+
+    #[test]
+    fn scope_120x35() {
+        insta::assert_snapshot!(scoped(work()).screen(120, 35));
+    }
+
+    #[test]
+    fn scope_200x50() {
+        insta::assert_snapshot!(scoped(work()).screen(200, 50));
+    }
+
+    #[test]
+    fn scope_ascii_80x24() {
+        let mut h = Harness::new(IconSet::Ascii).with(normal());
+        h.app.update(&Update::Scope(Active::On(Arc::new(work()))));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    #[test]
+    fn scope_picker_80x24() {
+        let mut h = scoped(work());
+        h.press(KeyCode::Char('S'));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    #[test]
+    fn scope_next_80x24() {
+        let mut h = next_view::with_queue(IconSet::Unicode);
+        h.app.update(&Update::Scope(Active::On(Arc::new(work()))));
+        insta::assert_snapshot!(h.screen(80, 24));
     }
 }

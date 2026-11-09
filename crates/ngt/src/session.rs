@@ -19,12 +19,14 @@ fn label(owner: &Owner) -> String {
 pub fn start(
     dirs: Dirs,
     selector: Option<Selector>,
-    sections: Vec<Section>,
-    repos: Vec<String>,
-    alerts: Vec<ngt_core::alert::Kind>,
+    loaded: &ngt_core::config::Loaded,
     read_only: bool,
     doctor: ngt_core::doctor::Runner,
 ) -> impl FnOnce(mpsc::Sender<Update>, mpsc::Receiver<Command>) -> tokio::task::JoinHandle<()> {
+    let sections = loaded.sections.clone();
+    let repos = loaded.config.changes.repos.clone();
+    let alerts = loaded.config.alerts.kinds().0;
+    let scopes = loaded.scopes.clone();
     move |updates, commands| {
         tokio::spawn(async move {
             let (preload, last_host) = {
@@ -60,6 +62,7 @@ pub fn start(
                 alerts,
                 doctor: Some(doctor),
                 config_file: Some(config_file),
+                scopes,
             };
             session::run(
                 preload,

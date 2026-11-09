@@ -14,12 +14,12 @@ prints the path.
 - A bad value is a config error: every command but `ngt doctor` stops, with
   the file and line. A file TOML cannot read gives its first error. A
   file it reads gives every error of the checks after it (sections,
-  aliases, `[changes] repos`), each with its line, in file order:
+  aliases, scopes, `[changes] repos`), each with its line, in file order:
   `line 4: sections[0]: …; line 17: changes.repos: …` (NEX-224).
 - Choices made in the TUI are not config: the draft switch (Ctrl-D),
   each section's order (`s`, NEX-159), the diff's files pane hidden
   with `t` on a wide screen and its whitespace choice (`W`, NEX-258)
-  live per account in
+  and the scope in use (`S`, NEX-321) live per account in
   `<state dir>/prefs/<host>-<user id>.json`, which ngt writes
   (`docs/specs/cli.md`). There is no config key for a default order.
   The diff's seen hunks (NEX-258) live in
@@ -244,6 +244,52 @@ when broken:
 
 Aliases work in the TUI bar only. The CLI does not read them: a script must
 mean the same on every machine.
+
+## `[[scopes]]`
+
+Named scopes (NEX-321). A scope is one filter that every TUI view
+applies: the PR list, `:next`, and the views that open from them. Use it
+to see only the repos you care about, wherever you go. `S` or
+`:scope <name>` chooses one; `:scope off` turns it off.
+
+```toml
+[[scopes]]
+name = "work"
+filter = "org:acme -repo:acme/dotfiles"
+
+[[scopes]]
+name = "oss"
+filter = "repo:cli/cli|rust-lang/rust"
+```
+
+| Key | Meaning |
+|---|---|
+| `name` | One word, for `:scope <name>` and the top line |
+| `filter` | `repo:` and `org:` terms, as in `/` |
+
+- The filter takes only `repo:` and `org:` terms, with `-` to leave a
+  repo or org out and `|` for OR. Terms are ANDed. A full
+  `repo:owner/name` and an `org:` match whole: `-repo:acme/api` does not
+  hide `acme/api-gateway` (NEX-269). A part of a name matches a part.
+- A scope only hides rows. It never changes what ngt syncs, so a scope
+  you change shows its rows at once, from the cache.
+- An explicit ask wins: a `/` filter with a full `repo:owner/name` (or
+  `@owner/name`) the scope does not hold shows that repo, and so does a
+  PR opened by number. The top line then says `outside scope <name>`.
+- Each view counts what the scope hides (`12 outside scope work`), so
+  a hidden PR that waits on you is never lost in silence.
+- You can also type a scope that has no name: `:scope org:acme`, or the
+  same in the `S` picker.
+- The scope in use is kept per account in the prefs file (above), by
+  name for a named scope. If its name leaves the config, or a typed
+  scope no longer reads, views show everything and the top line says
+  why, in red.
+- The CLI and `ngt mcp` ignore the scope: a script and an agent must
+  mean the same on every machine.
+
+Rules, each a config error when broken: a name is one word without `:`
+or `"`, is not `off`, and comes once; a filter is not empty and has
+only `repo:` and `org:` terms.
 
 ## `[changes]`
 

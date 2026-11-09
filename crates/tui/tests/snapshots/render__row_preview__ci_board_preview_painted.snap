@@ -9,7 +9,7 @@ ccccc...........................................................................
   account  torben@github.com            j/k   move              o open in browser       r sync                  : command               p      the PR
   main     2 red, 2 green, 1 ?          enter checks / landed                           / filter                A activity              d      diff
   my PRs   2 of 7 failing, 2 ?          J/K   scroll preview                            f filter by value       L landed                ctrl-e header
-  filter   none                         esc   back                                      P preview               ? all keys
+  filter   none                         esc   back                                      P preview               ? all keys              S      scope
 
  CI · 2 of 5 branches red, 1 not known · my PRs: 2 failing, 1 running, 1 waiting, 2 not known · 1 in a merge queue
 ......rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr

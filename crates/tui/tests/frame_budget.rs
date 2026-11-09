@@ -114,6 +114,32 @@ fn a_filter_keystroke_repaints_within_budget() {
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
 
+/// NEX-321: under a scope that keeps most repos and leaves some out, a
+/// `/` keystroke and a change of scope each filter the full list and
+/// repaint within the budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_under_a_scope_repaints_within_budget() {
+    use ngt_core::scope::{Active, Scope};
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    let scope = |filter: &str| Active::On(std::sync::Arc::new(Scope::parse(None, filter).unwrap()));
+    let wide = scope(
+        "org:example-org|other-org -repo:example-org/service-01|example-org/service-02 -repo:svc",
+    );
+    let narrow = scope("repo:example-org/service-03|example-org/service-04");
+    app.update(&ngt_core::session::Update::Scope(wide.clone()));
+    let mut times = typed_filter(&mut app, &mut term, "refresh path retries 12");
+    for i in 0..40 {
+        let start = Instant::now();
+        let next = if i % 2 == 0 { &narrow } else { &wide };
+        app.update(&ngt_core::session::Update::Scope(next.clone()));
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        times.push(start.elapsed());
+    }
+    within_budget("key to frame under a scope", times);
+}
+
 /// The selected row's text on a 200x50 frame: the row in reverse video,
 /// up to the preview (NEX-254), whose text beside it changes when the
 /// row moves.

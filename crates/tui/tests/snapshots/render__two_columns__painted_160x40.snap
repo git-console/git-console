@@ -9,7 +9,7 @@ ccccc...........................................................................
   account  torben@github.com            j/k scroll              v approve               r      sync             : command               L landed
   state    open                                                 c comment               t      thread outline   d diff                  C checks
   CI       failing                                              o open in browser       b      fold             A activity              T x-ray
-  updated  12m ago                      esc back                                        ctrl-e header           ? all keys
+  updated  12m ago                      esc back                                        ctrl-e header           ? all keys              S scope
 
  Fix token refresh race in session middleware
  org/api-gateway#4812 · open · by mkoenig · head abc

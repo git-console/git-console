@@ -11,13 +11,14 @@ same change as a key.
   view (`A`, `L`, `C`, `T`, `O`). Ctrl and a letter switches something on
   or off (Ctrl-D drafts). Founder, NEX-158 and NEX-159.
 - Exceptions to the Shift rule: `R`, `X`, `W`, `E`, `N`, `G`, `Y`, `Z`,
-  `J`, `K` and `P` act and open no view. `N` and `G` go the other way of `n`
+  `J`, `K`, `P` and `S` act and open no view. `N` and `G` go the other way of `n`
   and `g`; `J` and `K` scroll the preview while `j` and `k` move the
   list (NEX-254; landed and activity too, founder 2026-11-05; `:next`,
   search, overlap and the CI board too); `P` shows or hides the CI
   board's preview, as `p` does elsewhere, because `p` there is the PR
-  (founder 2026-11-06); the others came before the rule and stay, as
-  keys are additive.
+  (founder 2026-11-06); `S` opens the scope picker, which acts on every
+  view (founder 2026-11-08, NEX-321); the others came before the rule
+  and stay, as keys are additive.
 - Keys are additive. A key that moves or goes keeps working for one
   release, and its old use prints a deprecation hint.
 - Every write asks first: the dialog shows what goes to GitHub, and only
@@ -74,7 +75,7 @@ keys`; `esc back` and `q quit` take a row there only when one is free
 (founder, 2026-11-01). A key that its full group leaves out takes a
 free cell of another group (NEX-278). The `?` overlay lists every key. While you
 type, letter keys and Ctrl-E go to the input and are not offered. The
-bar, the help, the copy menu, the theme picker and the write dialogs
+bar, the help, the copy menu, the theme and scope pickers and the write dialogs
 show their own keys:
 the header offers none under them. Each key has its group
 and short label in its table (`Entry::group`, `Entry::short`).
@@ -92,6 +93,7 @@ and short label in its table (`Entry::group`, `Entry::short`).
 | `:` | command bar and palette (NEX-257): an empty line lists this view's actions with their keys, the views, the PRs opened last, the commands and recent lines; type to narrow them, Enter runs the chosen one; `#48` finds a PR among the 200 newest cached by number, `@bil` filters the list with `repo:`; `:theme` picks the colours (NEX-256, NEX-306): `j` `k` preview each theme at once, `h` `l` (`←` `→`) pick Cendre's depth on its row only, `b` cycles the mode (auto, dark, light), `t` gives the background to the theme or the terminal; Enter keeps them and writes what changed to `[ui]` in `config.toml`, Esc or `q` puts all three back; `:theme dark` or `:theme cendre-soft` sets and saves one at once |
 | `[` `]` | back, forward (the diff uses them for hunks) |
 | `-` | last view: `-` `-` switches between the last two views. Esc counts as a move, so `-` after Esc goes forward again. Right after a top-level view (`A`, `L`, `:next`, `:ci`, search, overlap, doctor, the x-ray of a path), `-` brings back the views it replaced, for example a PR and its diff (NEX-278) |
+| `S` | scope (NEX-321): show only some repos in every view. The picker lists the config's `[[scopes]]` with what each shows and hides in the view under it, and `none`; type to narrow them, or type `repo:` and `org:` terms for a scope with no name. Enter uses it and keeps it per account, Esc closes. `:scope work`, `:scope org:acme` and `:scope off` do the same from the bar. The top line shows `scope work`, or `outside scope work` while a full `repo:` filter or a PR opened by number asks outside it |
 | `A` | activity (as you left it: the row, the filter; it reads again) |
 | `L` | landed (as you left it: the tab, the row, the filter; it reads again) |
 | `y` `Y` | copy menu, copy the ref (views with `o`) |

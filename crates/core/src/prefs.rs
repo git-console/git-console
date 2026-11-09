@@ -2,7 +2,7 @@
 //! whether the PR list hides drafts, each section's sort order, whether
 //! the diff wraps long lines (NEX-177), the header's size (NEX-253),
 //! whether the PR list shows its preview (NEX-254), and the order of the
-//! diff's files (NEX-258).
+//! diff's files (NEX-258), and the scope (NEX-321).
 //!
 //! It lives in the state directory, next to the command-bar history: the
 //! cache can be rebuilt from the host, these choices cannot. The file is
@@ -53,6 +53,10 @@ pub struct Prefs {
     /// (`diff::order::Order::name`). Empty: path, the host's order.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub diff_order: String,
+    /// The scope every view applies (`S`, `:scope`, NEX-321). `None`:
+    /// no scope.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<crate::scope::Saved>,
 }
 
 impl Prefs {

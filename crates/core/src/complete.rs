@@ -23,6 +23,10 @@ static BAR: LazyLock<clap::Command> = LazyLock::new(bar_command);
 /// Commands the TUI bar knows that the shared grammar does not.
 pub const TUI_ONLY: &[(&str, &str)] = &[
     ("theme", "Pick the colours, or set a mode or theme"),
+    (
+        "scope",
+        "Show only some repos in every view: a name, off, or org:x",
+    ),
     ("quit", "Leave the TUI"),
 ];
 
@@ -474,11 +478,11 @@ mod tests {
             texts("", &[]),
             [
                 "pr", "doctor", "sync", "activity", "landed", "next", "ci", "search", "xray",
-                "theme", "quit", "mine", "sh"
+                "theme", "scope", "quit", "mine", "sh"
             ]
         );
         // Prefix, then alias prefix; substring last.
-        assert_eq!(texts("s", &[]), ["sync", "search", "sh"]);
+        assert_eq!(texts("s", &[]), ["sync", "search", "scope", "sh"]);
         assert_eq!(texts("sh", &[]), ["sh"], "exact");
         assert_eq!(
             texts("i", &[]),
@@ -561,15 +565,15 @@ mod tests {
         );
         assert_eq!(
             texts("c", &[]),
-            ["ci", "doctor", "sync", "activity", "search"]
+            ["ci", "doctor", "sync", "activity", "search", "scope"]
         );
         assert_eq!(
             texts("c", &["activity"]),
-            ["ci", "activity", "doctor", "sync", "search"]
+            ["ci", "activity", "doctor", "sync", "search", "scope"]
         );
         // Recency never lifts a match over a better tier.
         // (The recent line itself follows, as a whole line.)
-        assert_eq!(texts("s", &["sh"]), ["sync", "search", "sh", "sh"]);
+        assert_eq!(texts("s", &["sh"]), ["sync", "search", "scope", "sh", "sh"]);
     }
 
     /// NEX-153: an empty line offers the newest lines first. A typed

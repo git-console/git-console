@@ -27,6 +27,17 @@ pub struct Config {
     pub safety: SafetyConfig,
     /// `[alerts]` (NEX-132).
     pub alerts: AlertsConfig,
+    /// `[[scopes]]` (NEX-321): named scopes the TUI can switch between.
+    pub scopes: Vec<ScopeConfig>,
+}
+
+/// One `[[scopes]]` entry.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ScopeConfig {
+    /// One word, for `:scope <name>` and the top line.
+    pub name: String,
+    /// `repo:` and `org:` terms in the `/` grammar.
+    pub filter: String,
 }
 
 /// `[alerts]`.
@@ -405,6 +416,8 @@ pub struct Loaded {
     pub unknown_keys: Vec<String>,
     /// The sections to show: the config's, else the defaults. Checked.
     pub sections: Vec<Section>,
+    /// The named scopes, in file order. Checked.
+    pub scopes: Vec<crate::scope::Scope>,
 }
 
 impl Default for Loaded {
@@ -413,6 +426,7 @@ impl Default for Loaded {
             config: Config::default(),
             unknown_keys: Vec::new(),
             sections: Section::defaults(),
+            scopes: Vec::new(),
         }
     }
 }
@@ -700,6 +714,7 @@ fn parse(text: &str) -> std::result::Result<Loaded, String> {
             ));
         }
     }
+    let scopes = scopes(&config.scopes, &mut problems);
     if !problems.is_empty() {
         return Err(located(text, problems));
     }
@@ -707,7 +722,35 @@ fn parse(text: &str) -> std::result::Result<Loaded, String> {
         config,
         unknown_keys,
         sections,
+        scopes,
     })
+}
+
+/// The `[[scopes]]` entries, parsed (NEX-321). A bad name or filter is a
+/// problem: a scope that hid nothing in silence would show repos the
+/// user meant to leave out.
+fn scopes(entries: &[ScopeConfig], problems: &mut Vec<Problem>) -> Vec<crate::scope::Scope> {
+    let mut out: Vec<crate::scope::Scope> = Vec::new();
+    for (i, entry) in entries.iter().enumerate() {
+        let at = |k: &str| vec![key("scopes"), Step::Index(i), key(k)];
+        let name = entry.name.trim();
+        if let Err(why) = crate::scope::check_name(name) {
+            problems.push((at("name"), format!("scopes[{i}]: {why}")));
+            continue;
+        }
+        if out.iter().any(|s| s.name() == Some(name)) {
+            problems.push((
+                at("name"),
+                format!("scopes[{i}]: a scope `{name}` comes before"),
+            ));
+            continue;
+        }
+        match crate::scope::Scope::parse(Some(name.to_owned()), &entry.filter) {
+            Ok(scope) => out.push(scope),
+            Err(why) => problems.push((at("filter"), format!("scopes[{i}] `{name}`: {why}"))),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -1134,6 +1177,43 @@ mod tests {
                 "[[sections]]\ntitle = \"a\"\nquery = \"is:open\"\n[[sections]]\ntitle = \"b\"\nquery = \"is:pr  is:open\"\n",
                 "same query",
             ),
+        ] {
+            let err = parse(text).unwrap_err();
+            assert!(err.contains(want), "{text:?}: {err}");
+        }
+    }
+
+    /// NEX-321: named scopes load in file order; a bad one stops the
+    /// load with its line, never hides nothing in silence.
+    #[test]
+    fn scopes_load_and_bad_ones_are_errors() {
+        let loaded = parse(
+            "[[scopes]]\nname = \"work\"\nfilter = \"org:org -repo:org/dotfiles\"\n\
+             [[scopes]]\nname = \"oss\"\nfilter = \"repo:cli/cli\"\n",
+        )
+        .unwrap();
+        let names: Vec<_> = loaded.scopes.iter().map(|s| s.label()).collect();
+        assert_eq!(names, ["work", "oss"]);
+        assert!(loaded.scopes[0].holds("org/api") && !loaded.scopes[0].holds("org/dotfiles"));
+        for (text, want) in [
+            (
+                "[[scopes]]\nname = \"w\"\nfilter = \"author:me\"\n",
+                "line 3: scopes[0] `w`",
+            ),
+            ("[[scopes]]\nname = \"w\"\nfilter = \"\"\n", "needs a repo"),
+            (
+                "[[scopes]]\nname = \"my work\"\nfilter = \"org:o\"\n",
+                "line 2: scopes[0]: scope name",
+            ),
+            (
+                "[[scopes]]\nname = \"off\"\nfilter = \"org:o\"\n",
+                "turns the scope off",
+            ),
+            (
+                "[[scopes]]\nname = \"w\"\nfilter = \"org:o\"\n[[scopes]]\nname = \"w\"\nfilter = \"org:p\"\n",
+                "comes before",
+            ),
+            ("[[scopes]]\nname = \"w\"\n", "filter"),
         ] {
             let err = parse(text).unwrap_err();
             assert!(err.contains(want), "{text:?}: {err}");

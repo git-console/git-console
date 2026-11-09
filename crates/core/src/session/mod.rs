@@ -57,6 +57,8 @@ pub struct Setup {
     /// The config file `:theme` writes (NEX-256). `None`: nothing is
     /// written (tests).
     pub config_file: Option<PathBuf>,
+    /// The config's named scopes (NEX-321).
+    pub scopes: Vec<crate::scope::Scope>,
 }
 
 /// The first event sync waits this long after connecting, so the section
@@ -252,6 +254,8 @@ pub enum Update {
     /// The account's view choices (NEX-159). Sent with each account the
     /// session shows, before its first section.
     Prefs(crate::prefs::Prefs),
+    /// The scope every view applies (NEX-321), sent after `Prefs`.
+    Scope(crate::scope::Active),
     /// What the `:` bar completes values from (NEX-159), read from the
     /// cache after connect, a sync and new events, and sent when it
     /// changed.
@@ -640,6 +644,7 @@ impl Update {
             Self::DetailFailed { .. } => "DetailFailed",
             Self::History(_) => "History",
             Self::Prefs(_) => "Prefs",
+            Self::Scope(_) => "Scope",
             Self::Values(_) => "Values",
             Self::Found { .. } => "Found",
             Self::FindFailed { .. } => "FindFailed",
@@ -777,6 +782,9 @@ pub enum Command {
     /// The PR list hides drafts (`true`) or shows them: save it for the
     /// account on screen (NEX-159).
     HideDrafts(bool),
+    /// The user chose this scope (`None`: no scope): save it for the
+    /// account on screen (NEX-321). The front-end applies it itself.
+    Scope(Option<crate::scope::Saved>),
     /// The diff wraps long lines (`true`) or cuts them: save it for the
     /// account on screen (NEX-177).
     DiffWrap(bool),
@@ -2303,6 +2311,8 @@ struct Session<P> {
     doctor: Option<crate::doctor::Runner>,
     /// Repos of my world beyond my sections' (NEX-48).
     world_repos: Vec<String>,
+    /// The config's named scopes (NEX-321).
+    scopes: Vec<crate::scope::Scope>,
     /// What alerts, when `:next`'s searches sync on their own for it, and
     /// what the last complete reads showed (NEX-132).
     alerts: Vec<crate::alert::Kind>,
@@ -2889,7 +2899,8 @@ impl<P: Provider + Send + Sync> Session<P> {
             .await
             .unwrap_or_default();
         self.diff_order = prefs.diff_order();
-        self.send(Update::Prefs(prefs)).await
+        let scope = crate::scope::Active::of(prefs.scope.as_ref(), &self.scopes);
+        self.send(Update::Prefs(prefs)).await && self.send(Update::Scope(scope)).await
     }
 
     /// Change and save the view choices. Awaited, so two saves never
@@ -6120,6 +6131,7 @@ pub async fn run<P, C, F>(
         alerts,
         doctor,
         config_file,
+        scopes,
     } = setup;
     assert!(
         !sections.is_empty(),
@@ -6128,6 +6140,7 @@ pub async fn run<P, C, F>(
     let mut s = Session {
         sections,
         world_repos: repos,
+        scopes,
         alerts,
         next_auto_ms: None,
         alert_seen: crate::alert::Seen::default(),
@@ -6550,6 +6563,10 @@ pub async fn run<P, C, F>(
                 }
                 Some(Command::HideDrafts(hide)) => {
                     s.save_prefs(move |p| p.hide_drafts = hide).await;
+                    true
+                }
+                Some(Command::Scope(saved)) => {
+                    s.save_prefs(move |p| p.scope = saved).await;
                     true
                 }
                 Some(Command::DiffWrap(wrap)) => {

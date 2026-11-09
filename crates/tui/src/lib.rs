@@ -88,7 +88,8 @@ pub struct Options {
 /// Run the TUI until the user quits or a signal asks us to stop.
 ///
 /// `sections` must be the list the session got, in the same order;
-/// `aliases` are the config's command-bar aliases. `start`
+/// `aliases` are the config's command-bar aliases; `scopes` its named
+/// scopes (NEX-321). `start`
 /// starts the session worker: it gets the sender for updates to the UI and
 /// the receiver for commands from it, and returns the worker's task, which
 /// quitting waits for.
@@ -96,6 +97,7 @@ pub async fn run(
     options: Options,
     sections: Vec<ngt_core::session::Section>,
     aliases: std::collections::BTreeMap<String, String>,
+    scopes: Vec<ngt_core::scope::Scope>,
     start: impl FnOnce(mpsc::Sender<AppEvent>, mpsc::Receiver<Command>) -> tokio::task::JoinHandle<()>,
 ) -> Result<Exit> {
     let Options {
@@ -142,6 +144,7 @@ pub async fn run(
         }
     };
     app.set_aliases(aliases);
+    app.set_scopes(scopes);
     app.set_cursor(cursor);
     app.set_read_only(read_only);
     // Reads the system time-zone database: before the first frame, on the

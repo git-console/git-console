@@ -40,6 +40,7 @@ pub mod provider;
 pub mod records;
 pub mod rerun;
 pub mod review;
+pub mod scope;
 pub mod search;
 pub mod seen;
 pub mod session;

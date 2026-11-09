@@ -482,6 +482,7 @@ async fn run(sc: Scenario) -> Outcome {
                 alerts: Vec::new(),
                 doctor: None,
                 config_file: None,
+                scopes: Vec::new(),
             },
             move |_rebuild| {
                 let provider = provider.lock().unwrap().take();

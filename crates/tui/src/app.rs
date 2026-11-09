@@ -24,6 +24,7 @@ use crate::components::landed::ROOMY;
 use crate::components::popup::{Choice, Filter, Look, Memories, PRS_KEPT, Step, centred, skip_to};
 use crate::components::pr_detail::PrDetailView;
 use crate::components::pr_list::PrListView;
+use crate::components::scope_picker::{Pick, ScopePicker};
 use crate::components::status::{MESSAGE_MS, Message, RedBadge, Tone};
 use crate::components::text::{clean, fit, fit_fact, fit_middle, wrap};
 use crate::components::{Component, Crumb, Ctx, Fact};
@@ -137,6 +138,17 @@ const GLOBAL: &[Entry] = &[
         group: Group::View,
         short: "header",
     },
+    // NEX-321: the scope every view applies. Last, as Ctrl-E: it takes
+    // only cells the view's keys leave free; the line under rows that
+    // the scope hides names it.
+    Entry {
+        keys: &[Key::char('S')],
+        hint: "S",
+        label: "scope",
+        priority: 9,
+        group: Group::GoTo,
+        short: "scope",
+    },
 ];
 
 /// What `A` opens: the activity of my world, default window.
@@ -197,6 +209,7 @@ const LAST: usize = 8;
 const ACTIVITY: usize = 9;
 const LANDED: usize = 10;
 const HEADER: usize = 11;
+const SCOPE: usize = 12;
 
 /// From this size the header is large: a context block and a grid of
 /// hints by group (NEX-253, k9s). Smaller, or after Ctrl-E, it is one
@@ -498,6 +511,12 @@ pub struct App {
     copy: Option<CopyMenu>,
     /// `:theme` (NEX-256), over the view without dimming it.
     theme_picker: Option<ThemePicker>,
+    /// The config's named scopes (NEX-321).
+    scopes: Vec<ngt_core::scope::Scope>,
+    /// The scope every view applies, as the session sent it.
+    scope: ngt_core::scope::Active,
+    /// `S` or `:scope` alone, while it is open.
+    scope_picker: Option<crate::components::scope_picker::ScopePicker>,
     /// The mode turned to `auto` before the terminal was asked: the run
     /// loop asks it (`take_ask_colours`).
     ask_colours: bool,
@@ -715,6 +734,9 @@ impl App {
             help: None,
             copy: None,
             theme_picker: None,
+            scopes: Vec::new(),
+            scope: ngt_core::scope::Active::Off,
+            scope_picker: None,
             ask_colours: false,
             may_ask: true,
             saved_look: None,
@@ -974,6 +996,9 @@ impl App {
         }
         if self.theme_picker.is_some() {
             return self.theme_key(key);
+        }
+        if self.scope_picker.is_some() {
+            return self.scope_key(key);
         }
         let action = match self.top_mut().handle_key(key) {
             Action::None => match keys::find(GLOBAL, &key) {
@@ -1498,7 +1523,9 @@ impl App {
         } else {
             BACK_KEY
         };
-        for i in [ACTIVITY, LANDED, back, FORWARD, LAST, HEADER, HELP, QUIT] {
+        for i in [
+            ACTIVITY, LANDED, SCOPE, back, FORWARD, LAST, HEADER, HELP, QUIT,
+        ] {
             if self.q_goes_back(i) {
                 // `q` goes back here: "quit" runs Ctrl-C, which quits from
                 // every view (NEX-278).
@@ -1529,6 +1556,31 @@ impl App {
             }
             "q" | "quit" => {
                 self.leave();
+                return;
+            }
+            "scope" => {
+                self.bar = None;
+                self.open_scope_picker();
+                return;
+            }
+            // `:scope work`, `:scope off`, `:scope org:acme` (NEX-321).
+            said if said.split_whitespace().next() == Some("scope") => {
+                let arg = said.trim_start_matches("scope").trim();
+                match ngt_core::scope::choose(arg, &self.scopes) {
+                    Ok(choice) => {
+                        self.bar = None;
+                        self.use_scope(match choice {
+                            ngt_core::scope::Choice::Off => Pick::Off,
+                            ngt_core::scope::Choice::On(s) => Pick::On(s),
+                        });
+                        self.remember(line);
+                    }
+                    Err(message) => {
+                        if let Some(bar) = self.bar.as_mut() {
+                            bar.show_error(message);
+                        }
+                    }
+                }
                 return;
             }
             "theme" => {
@@ -2080,6 +2132,7 @@ impl App {
         if let Some(prefs) = &self.prefs {
             view.update(&Update::Prefs(prefs.clone()));
         }
+        view.update(&Update::Scope(self.scope.clone()));
         // A diff opened from the list keeps its PR fresh, as `d` did; the
         // PR view under a diff does that itself (NEX-278).
         let opens = (view.name() == crate::components::diff::NAME
@@ -2215,6 +2268,90 @@ impl App {
     /// depth, b the next mode, t the other background (founder,
     /// 2026-11-05). Enter keeps them and writes what changed to the
     /// config; Esc puts all three back.
+    /// The config's named scopes (NEX-321), for `S` and `:scope`.
+    pub fn set_scopes(&mut self, scopes: Vec<ngt_core::scope::Scope>) {
+        self.scopes = scopes;
+    }
+
+    /// The top line's scope badge (NEX-321): `scope work`, in warn
+    /// `outside scope work` while the view shows what the user asked for
+    /// outside it, in alert `scope work?` when the saved scope cannot
+    /// apply.
+    fn scope_badge(&self) -> Option<(String, ratatui::style::Style)> {
+        use ngt_core::scope::Active;
+        match &self.scope {
+            Active::Off => None,
+            Active::On(s) if self.shows_outside(s) => Some((
+                format!("outside scope {}", clean(s.label())),
+                self.theme.warn,
+            )),
+            Active::On(s) => Some((format!("scope {}", clean(s.label())), self.theme.accent)),
+            Active::Broken { label, .. } => {
+                Some((format!("scope {}?", clean(label)), self.theme.alert))
+            }
+        }
+    }
+
+    /// The views on screen show what the user asked for outside `scope`
+    /// (NEX-321): from the top down to the list or the top-level view
+    /// they opened from, a view that says so, or a PR view, diff or
+    /// checks of a PR outside it (a PR opened by number).
+    fn shows_outside(&self, scope: &ngt_core::scope::Scope) -> bool {
+        for (i, view) in self.stack.iter().enumerate().rev() {
+            let base = i == 0 || view.top_level();
+            if view.outside_scope(scope)
+                || (!base
+                    && view
+                        .chosen_pr()
+                        .is_some_and(|p| !scope.holds(&p.pr_ref.full_name)))
+            {
+                return true;
+            }
+            if base {
+                return false;
+            }
+        }
+        false
+    }
+
+    fn open_scope_picker(&mut self) {
+        let top = self.top();
+        self.scope_picker = Some(ScopePicker::open(&self.scopes, &self.scope, |s| {
+            top.scope_counts(s)
+        }));
+    }
+
+    fn scope_key(&mut self, key: KeyEvent) {
+        let Some(mut picker) = self.scope_picker.take() else {
+            return;
+        };
+        let mut close = false;
+        let pick = picker.key(key, &mut close);
+        if !close {
+            self.scope_picker = Some(picker);
+        }
+        if let Some(pick) = pick {
+            self.use_scope(pick);
+        }
+    }
+
+    /// Apply a scope at once in every view, and have the session save
+    /// it for the account (NEX-321).
+    fn use_scope(&mut self, pick: Pick) {
+        let (active, saved) = match pick {
+            Pick::Off => (ngt_core::scope::Active::Off, None),
+            Pick::On(scope) => {
+                let saved = scope.saved();
+                (
+                    ngt_core::scope::Active::On(std::sync::Arc::new(scope)),
+                    Some(saved),
+                )
+            }
+        };
+        self.send(Command::Scope(saved));
+        self.update(&Update::Scope(active));
+    }
+
     fn theme_key(&mut self, key: KeyEvent) {
         let Some(mut picker) = self.theme_picker.take() else {
             return;
@@ -2281,6 +2418,7 @@ impl App {
             || self.dialog_open()
             || self.copy.is_some()
             || self.theme_picker.is_some()
+            || self.scope_picker.is_some()
             || self.top().typing()
     }
 
@@ -2374,6 +2512,10 @@ impl App {
             }
             COMMAND => {
                 self.bar = Some(CommandBar::new());
+                Action::Consumed
+            }
+            SCOPE => {
+                self.open_scope_picker();
                 Action::Consumed
             }
             SUSPEND => Action::Suspend,
@@ -2510,6 +2652,10 @@ impl App {
         if self.copy.is_some() || self.theme_picker.is_some() {
             return;
         }
+        if let Some(picker) = self.scope_picker.as_mut() {
+            picker.paste(text);
+            return;
+        }
         if let Some(help) = self.help.as_mut() {
             help.paste(text);
             return;
@@ -2548,6 +2694,7 @@ impl App {
                 if let Some(prefs) = &self.prefs {
                     view.update(&Update::Prefs(prefs.clone()));
                 }
+                view.update(&Update::Scope(self.scope.clone()));
                 view.share_file_picks(&self.file_picks);
                 view.share_preview(&self.pane);
                 let facets = self.facet_memory.entry(view.name()).or_default();
@@ -2899,6 +3046,9 @@ impl App {
                 if let Some(picker) = self.theme_picker.take() {
                     self.show_look(picker.before);
                 }
+                // The new account's scope comes after its prefs.
+                self.scope = ngt_core::scope::Active::Off;
+                self.scope_picker = None;
                 // What their popups last chose (NEX-246).
                 self.help_memory.clear();
                 self.copy_memory.clear();
@@ -3093,6 +3243,14 @@ impl App {
                 self.pane.set_hidden(prefs.hide_preview);
                 self.prefs = Some(prefs.clone());
             }
+            Update::Scope(scope) => {
+                if let ngt_core::scope::Active::Broken { label, why } = scope {
+                    self.say(Message::failure(format!(
+                        "scope {label}: {why}; every view shows all it reads; S chooses another"
+                    )));
+                }
+                self.scope = scope.clone();
+            }
             // What `o` did (NEX-70): the view on top asked.
             // Never over a failure: why a read failed matters more. The
             // line after quit still says it (NEX-191).
@@ -3253,6 +3411,7 @@ impl App {
             || self.flow.is_some()
             || self.copy.is_some()
             || self.theme_picker.is_some()
+            || self.scope_picker.is_some()
         {
             self.links.take();
         }
@@ -3284,6 +3443,9 @@ impl App {
         }
         if let Some(picker) = &self.theme_picker {
             self.render_theme_picker(frame, body, picker);
+        }
+        if let Some(picker) = &self.scope_picker {
+            picker.render(frame, body, &self.theme);
         }
         // A dialog covers the view's selection; the reviewer picker has
         // its own.
@@ -3934,6 +4096,24 @@ impl App {
             crate::components::status::fit_line(line, reserve - 1, self.theme.icons.ellipsis)
         };
         let reserve = if status.width() == 0 { 0 } else { reserve };
+        // The scope (NEX-321): after `ngt`, before the account and the
+        // breadcrumb, so a long breadcrumb never hides it. Only the
+        // freshness's room comes first.
+        if let Some((text, style)) = self.scope_badge() {
+            let free = width.saturating_sub(ngt + reserve + 2);
+            let ell = self.theme.icons.ellipsis;
+            let text = if crate::components::text::width(&text) < free {
+                Some(text)
+            } else {
+                (free > 8).then(|| fit(&text, free - 1, ell))
+            };
+            if let Some(text) = text {
+                spans.push(Span::styled("· ", self.theme.muted));
+                spans.push(Span::styled(text, style));
+                spans.push(Span::raw(" "));
+            }
+        }
+        let ngt = spans.iter().map(|s| s.width()).sum::<usize>();
         // After an account switch the header always says so. The large
         // header has it in its context block. Narrow, it takes the cells
         // the freshness's words leave: the previous account goes first,
@@ -4101,6 +4281,7 @@ impl App {
             || self.dialog_open()
             || self.copy.is_some()
             || self.theme_picker.is_some()
+            || self.scope_picker.is_some()
             || self.help.is_some()
         {
             return Vec::new();

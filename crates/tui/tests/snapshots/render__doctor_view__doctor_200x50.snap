@@ -8,7 +8,7 @@ expression: screen
 "  account  torben@github.com            j/k scroll                      y copy the report               r      run again                : command                                                       "
 "  result   1 warning                                                                                    ctrl-e small or large header    A activity                                                      "
 "  checks   8                                                                                                                            L landed                                                        "
-"  flags    --online                     esc back                                                                                        ? all keys                                                      "
+"  flags    --online                     esc back                                                                                        S scope         ? all keys                                      "
 "                                                                                                                                                                                                        "
 " :doctor --online                                                                                                                                                                                       "
 " y copies the report. It holds your login and local paths, never a token.                                                                                                                               "

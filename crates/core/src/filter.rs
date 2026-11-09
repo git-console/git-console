@@ -430,6 +430,21 @@ impl<R: Fields + ?Sized> Query<R> {
             .all(|t| t.test.check(row, now_ms) == Some(!t.negate))
     }
 
+    /// The full `owner/name`s that positive `repo:` terms ask for, as
+    /// typed (lower case unless case matters). An explicit ask for a
+    /// repo wins over the scope (NEX-321).
+    pub fn full_repos(&self) -> impl Iterator<Item = &str> {
+        self.terms
+            .iter()
+            .filter(|t| !t.negate)
+            .flat_map(|t| match &t.test {
+                Test::Text("repo", needles) => needles.as_slice(),
+                _ => &[],
+            })
+            .map(|n| n.text.as_str())
+            .filter(|text| full_repo_name(text))
+    }
+
     /// The texts a view may highlight in a row: positive text terms, with
     /// whether case matters.
     pub fn highlights(&self) -> Vec<(&str, bool)> {
@@ -517,6 +532,36 @@ fn repo_is(full_name: &str, n: &Needle) -> bool {
 /// `org:` (NEX-269): the owner, whole.
 fn org_is(full_name: &str, n: &Needle) -> bool {
     owner(full_name).is_some_and(|o| n.is(o))
+}
+
+/// A repo's `owner/name` as a row: what a scope tests (NEX-321).
+impl Fields for str {
+    const FIELDS: &'static [Field] = &[text("repo"), text("org")];
+    const AT: &'static str = "repo";
+
+    fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
+        match field {
+            "repo" => out.push(self.into()),
+            "org" => out.extend(owner(self).map(Cow::Borrowed)),
+            _ => {}
+        }
+    }
+
+    fn plain(&self, n: &Needle) -> bool {
+        n.has(self)
+    }
+
+    fn text(&self, field: &str, n: &Needle) -> Option<bool> {
+        Some(match field {
+            "repo" => repo_is(self, n),
+            "org" => org_is(self, n),
+            _ => return None,
+        })
+    }
+
+    fn value(&self, _: &str, _: &str, _: i64) -> Option<bool> {
+        None
+    }
 }
 
 impl Fields for PrSummary {

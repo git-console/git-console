@@ -7,6 +7,14 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Scopes (NEX-321): show only the repos you care about in every TUI
+  view, wherever you go. Name them in `[[scopes]]` in the config
+  (`filter = "org:acme -repo:acme/dotfiles"`), then choose one with `S`
+  or `:scope work`; `:scope org:acme` types one, `:scope off` ends it.
+  The list and `:next` hide the rest and count it (`12 outside scope
+  work`), and the top line shows the scope. A full `repo:` in `/` or a
+  PR opened by number still shows, marked `outside scope`. The scope is
+  kept per account; it changes no sync, and the CLI and MCP ignore it.
 - `i` on a push or force push in activity shows what it changed
   (NEX-314): the versions compare of its PR, from the head before the
   push to the head after it, with the base's changes folded and

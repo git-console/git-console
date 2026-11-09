@@ -8,7 +8,7 @@ ccccc
   CONTEXT                       NAVIGATE              ACT             VIEW             GO TO           MORE
   account  torben@github.com    j/k   move                            r      sync      : command
   path     file                 enter open                            ctrl-e header    A activity
-  open     2 PRs, 1 ?           {/}   sections                                         L landed
+  open     2 PRs, 1 ?           {/}   sections                                         L landed        S scope
   merged   4 in 30d, cut        esc   back                                             ? all keys
 
  org/api-gateway src/session/refresh.rs

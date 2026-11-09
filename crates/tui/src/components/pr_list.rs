@@ -268,6 +268,12 @@ pub struct PrListView {
     facets: facets::Picker,
     /// Drafts that pass the `/` filter but the switch hides.
     drafts_hidden: usize,
+    /// The scope every view applies (NEX-321).
+    scope: ngt_core::scope::Active,
+    /// Rows that pass the `/` filter and the drafts switch but the scope
+    /// hides, and the rows in the scope with no filter.
+    outside: usize,
+    in_scope: usize,
     /// The time of the last frame: `ci:` filters on the CI shown then
     /// (NEX-159). A section update filters again, so it lags at most one
     /// poll behind the frame.
@@ -333,6 +339,9 @@ impl PrListView {
             facets: facets::Picker::default(),
             picks: std::collections::HashMap::new(),
             drafts_hidden: 0,
+            scope: ngt_core::scope::Active::Off,
+            outside: 0,
+            in_scope: 0,
             now_ms: Cell::new(0),
             syncing: false,
             connecting: false,
@@ -410,7 +419,15 @@ impl PrListView {
     fn refilter(&mut self, keep: Option<PrId>, first: bool) {
         let filter = self.filter.as_ref().map(FilterLine::applied);
         let now = self.now_ms.get();
+        // The scope under the `/` filter (NEX-321): none while the filter
+        // asks for a repo outside it.
+        let scope = match filter {
+            Some(f) => self.scope.under(f),
+            None => self.scope.scope(),
+        };
+        let held = |p: &PrSummary| scope.is_none_or(|s| s.holds(&p.pr_ref.full_name));
         let mut drafts = 0;
+        let mut outside = 0;
         self.shown = self
             .prs()
             .iter()
@@ -421,8 +438,15 @@ impl PrListView {
                 drafts += usize::from(hide);
                 !hide
             })
+            .filter(|(_, p)| {
+                let held = held(p);
+                outside += usize::from(!held);
+                held
+            })
             .map(|(i, _)| i)
             .collect();
+        self.outside = outside;
+        self.in_scope = self.prs().iter().filter(|p| held(p)).count();
         let prs = self.view.as_ref().map_or(&[][..], |v| v.prs.as_slice());
         ngt_core::sort::sort(&mut self.shown, prs, self.order, now);
         self.marks_shown = if self.marks.is_empty() {
@@ -659,6 +683,8 @@ impl PrListView {
             self.facets = facets::Picker::default();
             self.picks.clear();
             self.drafts_hidden = 0;
+            self.scope = ngt_core::scope::Active::Off;
+            self.outside = 0;
             self.blocked = None;
             self.syncing = false;
             self.cursor = ListCursor::new(0);
@@ -815,6 +841,8 @@ impl PrListView {
     fn title_line(&self, ctx: &Ctx<'_>, width_cells: u16) -> Line<'static> {
         let t = ctx.theme;
         let n = self.prs().len();
+        // The tab counts the rows in the scope (NEX-321).
+        let held = self.in_scope;
         // No count before a successful sync: the count is unknown, not 0.
         let (count, count_style) = match self.sync() {
             Some(SyncStatus {
@@ -831,8 +859,8 @@ impl PrListView {
             Some(SyncStatus {
                 total: Some(total), ..
             }) if cut_at_limit(n, *total) => (format!("({n} of {total})"), t.warn),
-            Some(_) if t.has_colour() => (n.to_string(), t.accent),
-            Some(_) => (format!("({n})"), t.body),
+            Some(_) if t.has_colour() => (held.to_string(), t.accent),
+            Some(_) => (format!("({held})"), t.body),
         };
         let mut spans = self.tabs(ctx, &count, count_style, false);
         let mut filter: Vec<Span<'static>> = self.filter_spans(ctx);
@@ -876,7 +904,7 @@ impl PrListView {
             // hidden rows are always counted. The input shows the words.
             spans = self.tabs(ctx, &count, count_style, true);
             if let Some(f) = self.filter.as_ref().filter(|f| f.shown()) {
-                spans.extend(f.count_only(t, self.shown.len(), self.prs().len()));
+                spans.extend(f.count_only(t, self.shown.len(), self.in_scope));
             }
             spans.extend(self.drafts_span(ctx));
         }
@@ -903,9 +931,33 @@ impl PrListView {
     /// as chips (NEX-159).
     fn filter_spans(&self, ctx: &Ctx<'_>) -> Vec<Span<'static>> {
         match &self.filter {
-            Some(f) if f.shown() => f.chips(ctx.theme, self.shown.len(), self.prs().len()),
+            Some(f) if f.shown() => f.chips(ctx.theme, self.shown.len(), self.in_scope),
             _ => Vec::new(),
         }
+    }
+
+    /// The scope's name while it hides rows (NEX-321).
+    fn scope_label(&self) -> Option<String> {
+        self.scope
+            .scope()
+            .filter(|_| self.outside > 0)
+            .map(|s| clean(s.label()))
+    }
+
+    /// `2 PRs outside scope work · S changes the scope`: under the rows
+    /// while the scope hides some (NEX-321), so a hidden PR is never
+    /// silent.
+    fn outside_line(&self, ctx: &Ctx<'_>) -> Option<Line<'static>> {
+        let label = self.scope_label()?;
+        let t = ctx.theme;
+        Some(Line::from(vec![
+            Span::styled(
+                format!(" {} outside scope {label} · ", count(self.outside, "PR")),
+                t.muted,
+            ),
+            Span::styled("S", t.key),
+            Span::styled(" changes the scope", t.muted),
+        ]))
     }
 
     /// The section tabs: the active one with its count, the others dim.
@@ -1326,6 +1378,31 @@ impl Component for PrListView {
         self.filter_step(filter_line::Step::Changed)
     }
 
+    fn outside_scope(&self, scope: &ngt_core::scope::Scope) -> bool {
+        self.filter
+            .as_ref()
+            .is_some_and(|f| scope.asked_outside(f.applied()))
+    }
+
+    fn scope_counts(&self, scope: Option<&ngt_core::scope::Scope>) -> Option<(usize, usize)> {
+        self.view.as_ref()?;
+        let filter = self.filter.as_ref().map(FilterLine::applied);
+        let scope = scope.filter(|s| filter.is_none_or(|f| !s.asked_outside(f)));
+        let now = self.now_ms.get();
+        let (mut held, mut out) = (0, 0);
+        for p in self.prs() {
+            if filter.is_some_and(|f| !f.matches(p, now)) || (self.hide_drafts && p.is_draft) {
+                continue;
+            }
+            if scope.is_none_or(|s| s.holds(&p.pr_ref.full_name)) {
+                held += 1;
+            } else {
+                out += 1;
+            }
+        }
+        Some((held, out))
+    }
+
     fn name(&self) -> &'static str {
         "PR list"
     }
@@ -1409,14 +1486,19 @@ impl Component for PrListView {
     /// known (NEX-291).
     fn facts(&self, _ctx: &Ctx<'_>) -> Vec<Fact> {
         let mut facts = Vec::new();
-        let total = self.prs().len();
+        let total = self.in_scope;
         let shown = self.shown.len();
+        // Rows the scope hides are counted too (NEX-321).
+        let outside = match self.outside {
+            0 => String::new(),
+            n => format!(", {n} outside"),
+        };
         facts.push(Fact::new(
             "showing",
             match &self.view {
                 None => super::status::NOT_KNOWN.to_owned(),
-                Some(_) if shown == total => format!("{total} PRs"),
-                Some(_) => format!("{shown} of {total} PRs"),
+                Some(_) if shown == total => format!("{total} PRs{outside}"),
+                Some(_) => format!("{shown} of {total} PRs{outside}"),
             },
         ));
         facts.push(Fact::new(
@@ -1646,6 +1728,11 @@ impl Component for PrListView {
                 self.prefs = prefs.clone();
                 self.refilter(keep, false);
             }
+            Update::Scope(scope) => {
+                let keep = self.selected().map(|p| p.id.clone());
+                self.scope = scope.clone();
+                self.refilter(keep, true);
+            }
             // Other views' events: a new session event needs no edit here.
             _ => {}
         }
@@ -1713,9 +1800,20 @@ impl Component for PrListView {
                 .map(FilterLine::text)
                 .filter(|q| !q.trim().is_empty());
             let mut lines = vec![Line::raw("")];
+            // NEX-321: name the scope, and count what it hides.
+            let within = self
+                .scope_label()
+                .map(|l| format!(" in scope {l}"))
+                .unwrap_or_default();
             match query {
-                Some(q) => lines.push(Line::raw(format!("   No PRs match /{}", clean(q)))),
-                None => lines.push(Line::raw("   No PRs to show.")),
+                Some(q) => lines.push(Line::raw(format!("   No PRs match /{}{within}", clean(q)))),
+                None if within.is_empty() => lines.push(Line::raw("   No PRs to show.")),
+                None => lines.push(Line::raw(format!("   No PR{within}."))),
+            }
+            if let Some(line) = self.outside_line(ctx) {
+                let mut spans = vec![Span::raw("  ")];
+                spans.extend(line.spans);
+                lines.push(Line::from(spans));
             }
             // NEX-159: say what the switch hides, and how to show it.
             if self.drafts_hidden > 0 {
@@ -1763,8 +1861,16 @@ impl Component for PrListView {
         if let Some((pane, pr)) = pane {
             self.preview.render(frame, pane, pr, ctx);
         }
-        let [head, rows] =
-            Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
+        let outside = self.outside_line(ctx);
+        let [head, rows, below] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Fill(1),
+            Constraint::Length(u16::from(outside.is_some())),
+        ])
+        .areas(body);
+        if let Some(line) = outside {
+            frame.render_widget(line, below);
+        }
         let view = self
             .viewport
             .get()

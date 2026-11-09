@@ -600,7 +600,7 @@ actionable.
   first, since `r` sends the head it shows now.
 
 - The header's top line serves `ngt`, then the freshness's room, then
-  the account (NEX-224): after an account switch at 40 columns
+  the scope (NEX-321), then the account (NEX-224): after an account switch at 40 columns
   `(was …)` and the account would push the age out. The account then
   gives way: its login is cut, never its host (review of #453). A test of a
   narrow header switches the account first
@@ -617,3 +617,12 @@ actionable.
   an author column, never a literal. `ghost` is GitHub's real user for
   a deleted account. Group by the `Option` login, never by its text, and
   never merge two `None`s: they are not known to be one person.
+
+- The scope (NEX-321) reaches views as `Update::Scope`, after
+  `Update::Prefs`. A view that applies it keeps the `Active` and
+  refilters; `revive` and `Action::Push` replay it, as they replay the
+  prefs, or a view opened later shows everything. A view counts what it
+  hides through `Component::scope_counts`, and says it shows a repo
+  asked outside the scope through `Component::outside_scope`. `S` has
+  priority 9 in `GLOBAL`: at 3 it pushed `s sort` out of the list's
+  grid.

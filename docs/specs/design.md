@@ -348,13 +348,15 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
      says how old its data is, also at 40 columns (NEX-224). With no
      sync time yet it says `updating · not synced yet`, never "no data":
      a first sync shows the rows of its first pages before it ends.
-  3. The account where it shows. After an account switch on a narrow
+  3. The scope (NEX-321), after `ngt`: whole, or cut at the end when
+     more than 8 cells are free, or not at all.
+  4. The account where it shows. After an account switch on a narrow
      terminal, `(was old@host)` goes first, then the login is cut; the
      host stays whole (`· torb⋯@github.com`), so the same login on two
      hosts never looks the same.
-  4. A message, then the breadcrumb, by their own rules. The badge
+  5. A message, then the breadcrumb, by their own rules. The badge
      never shortens them. A long message hides it until the next key.
-  5. The badge: what is left. It shows whole, or as `✗ main red`, or
+  6. The badge: what is left. It shows whole, or as `✗ main red`, or
      not at all. A name or a number is never cut. Each form is measured
      as it shows: stale words are 4 cells longer, and `ago` 4 more, so
      a stale badge drops to its short form sooner.
@@ -366,6 +368,26 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   51 cells or more at 120 columns, `updating · data from 1m ago` leaves
   9 cells, and it needs 10. The badge has no key: `:ci` lists the
   branches.
+- The scope (NEX-321, founder 2026-11-08) is on the top line, right
+  after `ngt`, so a long breadcrumb never hides it. It names the scope
+  in `accent`; while the views on screen show what the user asked for
+  outside it, it says `outside scope` in `warn`. A saved scope that
+  cannot apply (its name left the config) says `scope work?` in
+  `alert`, and a message says why: views then show all they read.
+  ```
+  ngt · scope work · next › #4812 › diff         synced 3m ago
+  ngt · outside scope work · #9001 › diff        synced 3m ago
+  ```
+  Outside means: a `/` filter with a full `repo:owner/name` the scope
+  does not hold, or a PR view, its checks or its diff for a PR outside
+  it, from the top view down to the list or the top-level view it
+  opened from.
+  A view with a scope counts what it hides, in three places: a muted
+  line under the rows (`12 PRs outside scope work · S changes the
+  scope`; `:next`: `3 more wait on you outside scope work`), the
+  `showing` fact (`5 of 7 PRs, 12 outside`), and the empty state (`No
+  PR in scope work.` and the line). Tab counts count only the rows in
+  the scope.
 - The context block (NEX-291, founder 2026-11-03: "fill it per view",
   as landed does): the account, then up to three facts of the view on
   top, a muted label of at most 8 cells and a value of at most 20

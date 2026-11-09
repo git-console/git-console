@@ -8,7 +8,7 @@ ccccc
   CONTEXT                               NAVIGATE                ACT                     VIEW                    GO TO                   MORE
   account  torben@github.com            j/k   move              o open in browser       /      search           : command               d diff
   query    token refresh                enter open                                      p      preview          A activity              C checks
-  PRs      42                           J/K   scroll preview                            ctrl-e header           L landed
+  PRs      42                           J/K   scroll preview                            ctrl-e header           L landed                S scope
   commits  2                            esc   back                                                              ? all keys
 
  search token refresh

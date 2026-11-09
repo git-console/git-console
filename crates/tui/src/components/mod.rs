@@ -29,6 +29,7 @@ pub mod pr_list;
 pub(crate) mod prefetch;
 pub(crate) mod preview;
 pub mod runs;
+pub mod scope_picker;
 pub mod search;
 pub mod status;
 mod tabs;
@@ -268,6 +269,20 @@ pub trait Component {
     /// palette's `@repo`, NEX-257). Views without a filter ignore it.
     fn filter_to(&mut self, _query: &str) -> Action {
         Action::None
+    }
+
+    /// The view shows what the user asked for outside `scope` (NEX-321):
+    /// a `/` filter that names a repo outside it, or a PR opened by
+    /// number. The top line then says `outside scope`.
+    fn outside_scope(&self, _scope: &ngt_core::scope::Scope) -> bool {
+        false
+    }
+
+    /// How many rows the view shows with `scope` (`None`: no scope)
+    /// under its `/` filter, and how many the scope leaves out: the
+    /// scope picker's counts. `None` where the view does not count rows.
+    fn scope_counts(&self, _scope: Option<&ngt_core::scope::Scope>) -> Option<(usize, usize)> {
+        None
     }
 
     /// Whether entry `index` does anything now (for example the section keys

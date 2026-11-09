@@ -459,6 +459,12 @@ pub struct NextView {
     /// The values the session sent, for the filter's popup (NEX-179).
     values: std::sync::Arc<ngt_core::complete::Values>,
     passing: Vec<usize>,
+    /// The scope every view applies (NEX-321); the tab's rows that pass
+    /// the `/` filter but not the scope; the queue's and the snoozed
+    /// rows in the scope.
+    scope: ngt_core::scope::Active,
+    outside: usize,
+    held: (usize, usize),
     /// The widest reasons of the rows that pass (`why_width`), measured
     /// when they change, not at each frame: 6,000 rows took 6 ms.
     why_widest: usize,
@@ -693,6 +699,9 @@ impl NextView {
             facets: facets::Picker::default(),
             values: std::sync::Arc::default(),
             passing: Vec::new(),
+            scope: ngt_core::scope::Active::Off,
+            outside: 0,
+            held: (0, 0),
             why_widest: 0,
             who_widest: 0,
             now_ms: Cell::new(0),
@@ -719,6 +728,32 @@ impl NextView {
         }
     }
 
+    /// The tab's rows in the scope (NEX-321), before the `/` filter.
+    fn tab_held(&self) -> usize {
+        if self.snoozed {
+            self.held.1
+        } else {
+            self.held.0
+        }
+    }
+
+    /// `2 more wait on you outside scope work · S changes the scope`:
+    /// what the scope hides is never silent (NEX-321).
+    fn outside_line(&self, t: &crate::theme::Theme) -> Option<Line<'static>> {
+        let label = clean(self.scope.scope().filter(|_| self.outside > 0)?.label());
+        let n = self.outside;
+        let what = if self.snoozed {
+            format!("   {n} more snoozed outside scope {label} · ")
+        } else {
+            format!("   {n} more wait on you outside scope {label} · ")
+        };
+        Some(Line::from(vec![
+            Span::styled(what, t.muted),
+            Span::styled("S", t.key),
+            Span::styled(" changes the scope", t.muted),
+        ]))
+    }
+
     /// The tab's rows that pass the filter.
     fn rows(&self) -> Vec<&NextRow> {
         let all = self.tab_rows();
@@ -736,13 +771,32 @@ impl NextView {
     fn refilter(&mut self, keep: Option<ngt_proto::PrId>) {
         let filter = self.query.as_ref().map(FilterLine::applied);
         let now = self.now_ms.get();
+        // The scope under the `/` filter (NEX-321).
+        let scope = match filter {
+            Some(f) => self.scope.under(f),
+            None => self.scope.scope(),
+        };
+        let held = |r: &NextRow| scope.is_none_or(|s| s.holds(&r.pr.pr_ref.full_name));
+        let mut outside = 0;
         self.passing = self
             .tab_rows()
             .iter()
             .enumerate()
             .filter(|(_, r)| filter.is_none_or(|f| f.matches(r, now)))
+            .filter(|(_, r)| {
+                let held = held(r);
+                outside += usize::from(!held);
+                held
+            })
             .map(|(i, _)| i)
             .collect();
+        self.outside = outside;
+        self.held = self.shown.as_ref().map_or((0, 0), |s| {
+            (
+                s.queue.rows.iter().filter(|r| held(r)).count(),
+                s.snoozed.iter().filter(|r| held(r)).count(),
+            )
+        });
         // The rows in their lanes (NEX-261); core's order within each.
         let mut passing = std::mem::take(&mut self.passing);
         let all = self.tab_rows();
@@ -1321,9 +1375,10 @@ impl NextView {
         let waiting = if unread > 0 {
             t.icons.unknown.to_owned()
         } else {
-            q.rows.len().to_string()
+            self.held.0.to_string()
         };
-        // The tabs, as landed's (founder, 2026-11-02): one helper.
+        // The tabs, as landed's (founder, 2026-11-02): one helper. They
+        // count the rows in the scope (NEX-321).
         let tabs = [
             super::tabs::Tab {
                 name: "Waiting on me",
@@ -1332,7 +1387,7 @@ impl NextView {
             },
             super::tabs::Tab {
                 name: "Snoozed",
-                count: s.snoozed.len().to_string(),
+                count: self.held.1.to_string(),
                 tone: t.muted,
             },
         ];
@@ -1442,6 +1497,31 @@ impl Component for NextView {
         NAME
     }
 
+    fn outside_scope(&self, scope: &ngt_core::scope::Scope) -> bool {
+        self.query
+            .as_ref()
+            .is_some_and(|q| scope.asked_outside(q.applied()))
+    }
+
+    fn scope_counts(&self, scope: Option<&ngt_core::scope::Scope>) -> Option<(usize, usize)> {
+        self.shown.as_ref()?;
+        let filter = self.query.as_ref().map(FilterLine::applied);
+        let scope = scope.filter(|s| filter.is_none_or(|f| !s.asked_outside(f)));
+        let now = self.now_ms.get();
+        let (mut held, mut out) = (0, 0);
+        for r in self.tab_rows() {
+            if filter.is_some_and(|f| !f.matches(r, now)) {
+                continue;
+            }
+            if scope.is_none_or(|s| s.holds(&r.pr.pr_ref.full_name)) {
+                held += 1;
+            } else {
+                out += 1;
+            }
+        }
+        Some((held, out))
+    }
+
     fn crumb(&self) -> Option<super::Crumb> {
         Some(super::Crumb::new("next"))
     }
@@ -1488,7 +1568,7 @@ impl Component for NextView {
     /// never synced may hold more: its count is `?`, its wait not known.
     fn facts(&self, ctx: &Ctx<'_>) -> Vec<Fact> {
         let filter = filter_fact(self.query.as_ref().map(FilterLine::text));
-        let Some(s) = &self.shown else {
+        let Some(_) = &self.shown else {
             return vec![
                 Fact::new("showing", NOT_KNOWN.to_owned()),
                 Fact::new("oldest", NOT_KNOWN.to_owned()),
@@ -1499,13 +1579,24 @@ impl Component for NextView {
         let waiting = if unread {
             "?".to_owned()
         } else {
-            s.queue.rows.len().to_string()
+            self.held.0.to_string()
         };
-        let snoozed = s.snoozed.len();
+        let snoozed = self.held.1;
+        // Rows the scope hides are counted too (NEX-321).
+        let outside = match self.outside {
+            0 => String::new(),
+            n => format!(", {n} outside"),
+        };
         let showing = match (self.passing.len(), self.snoozed) {
-            (n, _) if n == self.tab_rows().len() => format!("{waiting} waiting, {snoozed} snoozed"),
-            (n, false) => format!("{n} of {waiting} waiting"),
-            (n, true) => format!("{n} of {snoozed} snoozed"),
+            // The tab counts the snoozed: a value has 20 to 28 cells.
+            (n, false) if n == self.tab_held() && self.outside > 0 => {
+                format!("{waiting} waiting{outside}")
+            }
+            (n, _) if n == self.tab_held() => {
+                format!("{waiting} waiting, {snoozed} snoozed{outside}")
+            }
+            (n, false) => format!("{n} of {waiting} waiting{outside}"),
+            (n, true) => format!("{n} of {snoozed} snoozed{outside}"),
         };
         // A request without a time may wait longer: `?` says so.
         let oldest = match self.asks {
@@ -1771,6 +1862,11 @@ impl Component for NextView {
             self.problem = problem.clone();
             self.refilter(before);
         }
+        if let Update::Scope(scope) = event {
+            let before = self.chosen().map(|r| r.pr.id.clone());
+            self.scope = scope.clone();
+            self.refilter(before);
+        }
         if let Update::NextFailed { problem } = event {
             self.syncing = false;
             self.problem = Some(problem.clone());
@@ -1830,24 +1926,29 @@ impl Component for NextView {
                     row,
                     t,
                     &self.values,
-                    (self.passing.len(), self.tab_rows().len()),
+                    (self.passing.len(), self.tab_held()),
                 );
                 body
             }
             _ => body,
         };
         let rows = self.rows();
-        if rows.is_empty() && !self.tab_rows().is_empty() {
-            frame.render_widget(
-                Line::styled(
-                    format!(
-                        "   No PR matches /{}. Esc clears the filter.",
-                        clean(self.query.as_ref().map_or("", FilterLine::text))
-                    ),
-                    t.muted,
+        let within = self
+            .scope
+            .scope()
+            .filter(|_| self.outside > 0)
+            .map(|s| format!(" in scope {}", clean(s.label())))
+            .unwrap_or_default();
+        if rows.is_empty() && self.tab_held() > 0 {
+            let mut lines = vec![Line::styled(
+                format!(
+                    "   No PR matches /{}{within}. Esc clears the filter.",
+                    clean(self.query.as_ref().map_or("", FilterLine::text))
                 ),
-                body,
-            );
+                t.muted,
+            )];
+            lines.extend(self.outside_line(t));
+            frame.render_widget(Paragraph::new(lines), body);
             return;
         }
         if rows.is_empty() {
@@ -1855,19 +1956,36 @@ impl Component for NextView {
             // (design.md, NEX-259).
             let (unread, searches) = self.unread_searches();
             let snoozed = self.shown.as_ref().map_or(0, |s| s.snoozed.len());
+            let snoozed = if self.scope.scope().is_some() {
+                self.held.1
+            } else {
+                snoozed
+            };
             let text = if self.snoozed {
-                "   No PR is snoozed. z on a row snoozes it until it changes.".to_owned()
+                format!("   No PR is snoozed{within}. z on a row snoozes it until it changes.")
             } else if unread > 0 {
                 format!(
                     "   No PR found yet: {unread} of {searches} searches not read yet. r syncs them."
                 )
             } else if snoozed > 0 {
-                format!("   Nothing waits on you. {snoozed} snoozed: tab shows them.")
+                format!("   Nothing waits on you{within}. {snoozed} snoozed: tab shows them.")
             } else {
-                "   Nothing waits on you.".to_owned()
+                format!("   Nothing waits on you{within}.")
             };
-            frame.render_widget(Line::styled(text, t.muted), body);
+            let mut lines = vec![Line::styled(text, t.muted)];
+            lines.extend(self.outside_line(t));
+            frame.render_widget(Paragraph::new(lines), body);
             return;
+        }
+        // What the scope hides, under the rows (NEX-321).
+        let outside = self.outside_line(t);
+        let [body, below] = Layout::vertical([
+            Constraint::Fill(1),
+            Constraint::Length(u16::from(outside.is_some())),
+        ])
+        .areas(body);
+        if let Some(line) = outside {
+            frame.render_widget(line, below);
         }
         // The preview beside the rows (founder, 2026-11-05).
         let body = match self.chosen() {

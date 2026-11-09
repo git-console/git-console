@@ -239,9 +239,7 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
             let session = session::start(
                 dirs.clone(),
                 account.clone(),
-                loaded.sections.clone(),
-                loaded.config.changes.repos.clone(),
-                loaded.config.alerts.kinds().0,
+                &loaded,
                 read_only,
                 doctor_runner(dirs.clone(), account),
             );
@@ -271,6 +269,7 @@ fn run(cli: &Cli, stdin_tty: bool, stdout_tty: bool, out: OutputMode, agent: boo
                 },
                 loaded.sections.clone(),
                 loaded.config.aliases.clone(),
+                loaded.scopes.clone(),
                 start,
             ));
             // A dropped runtime waits for its blocking tasks. A hung `gh`
