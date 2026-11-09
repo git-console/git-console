@@ -2256,6 +2256,9 @@ tool copies the matching section into the GitHub release notes.
   the end of the content.
 
 ### Security
+- rmcp, the MCP library, is now 3.9.0 for RUSTSEC-2026-0462 (NEX-323).
+  The advisory is about rmcp's HTTP client transports, which ngt does
+  not build. ngt builds only its server and stdio parts.
 - The auth hint no longer tells you to run `gh auth token`, which prints
   your token into the terminal, its scrollback and shared screens
   (NEX-224). It names `gh auth status` instead: it also asks for a
