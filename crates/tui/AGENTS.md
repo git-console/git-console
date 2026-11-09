@@ -640,8 +640,9 @@ actionable.
 - The scope (NEX-321) reaches views as `Update::Scope`, after
   `Update::Prefs`. A view that applies it keeps the `Active` and
   refilters; `revive` and `Action::Push` replay it, as they replay the
-  prefs, or a view opened later shows everything. A view counts what it
-  hides through `Component::scope_counts`, and says it shows a repo
+  prefs, or a view opened later shows everything. A view counts its rows
+  per repo through `Component::scope_tally`, so the `S` picker can count
+  any scope as the user types it, and says it shows a repo
   asked outside the scope through `Component::outside_scope`. `S` has
   priority 9 in `GLOBAL`: at 3 it pushed `s sort` out of the list's
   grid.

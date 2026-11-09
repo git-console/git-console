@@ -388,6 +388,32 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   `showing` fact (`5 of 7 PRs, 12 outside`), and the empty state (`No
   PR in scope work.` and the line). Tab counts count only the rows in
   the scope.
+  The `S` picker shows each scope in words a person reads at a glance,
+  not in filter syntax: `only acme/*, cli/cli · hide acme/dotfiles`,
+  `all · hide noisy/*` (`acme/*` is the whole org, `*api*` a part of a
+  name). Each row counts what it would show and hide in the view under
+  it, and the counts never give way: the words are cut first. While the
+  user types, the line itself is a row with its own counts, and the
+  word being typed lists up to six repos and orgs ngt knows (`org · 12
+  repos`, `repo`, `hide repo`); when no name holds the word, the names
+  an edit or two from it (`org · did you mean it?`). With nothing typed,
+  `none` is the first row, then the named scopes, the last typed ones
+  and the hide and only rows of the PR under the cursor; the picker
+  opens on the row in use. A word still being typed puts its
+  completions above the line, so Enter takes a real repo; a line whose
+  words all name a known repo comes first. Under the rows, in `warn`,
+  it says why a line is no scope, or which word names no repo you know
+  (`no repo you know matches acme/ap · tab completes`); a failed Enter
+  says it in `alert`.
+  ```
+  ┌ scope ───────────────────────────────────────────────────────────┐
+  │ S acme -acme/dot▏                                                │
+  │                                                                  │
+  │› -acme/dotfiles     hide repo               41 in, 160 outside   │
+  │  acme -acme/dot     only acme/* · hide acm⋯ 43 in, 158 outside   │
+  │  no repo you know matches acme/dot · tab completes               │
+  └ type owner/name, an org, -hides · tab complete · enter use · esc ┘
+  ```
 - The context block (NEX-291, founder 2026-11-03: "fill it per view",
   as landed does): the account, then up to three facts of the view on
   top, a muted label of at most 8 cells and a value of at most 20

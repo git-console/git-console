@@ -25,7 +25,7 @@ pub const TUI_ONLY: &[(&str, &str)] = &[
     ("theme", "Pick the colours, or set a mode or theme"),
     (
         "scope",
-        "Show only some repos in every view: a name, off, or org:x",
+        "Show only some repos in every view: a name, owner/name, an org, -owner/name, off",
     ),
     ("quit", "Leave the TUI"),
 ];
@@ -74,6 +74,8 @@ pub struct Context<'a> {
     /// The PR the view has chosen, as `owner/name#123`, with its title:
     /// the first value for `<PR>`.
     pub chosen: Option<(&'a str, &'a str)>,
+    /// The config's named scopes, for `:scope` (NEX-321).
+    pub scopes: &'a [crate::scope::Scope],
 }
 
 /// Values the session read from the cache for completion (NEX-159),
@@ -169,6 +171,50 @@ fn theme_words(word: &str) -> Vec<Candidate> {
     out.into_iter().map(|(_, c)| c).collect()
 }
 
+/// `:scope <word>` (NEX-321): as the first word `off` and the named
+/// scopes, by prefix then part; then, for any word, the repos and orgs of
+/// the cache ([`crate::scope::suggest`]).
+fn scope_words(word: &str, first: bool, ctx: Context<'_>) -> Vec<Candidate> {
+    let candidate = |text: &str, help: String| Candidate {
+        text: text.to_owned(),
+        help,
+        whole_line: false,
+        tag: None,
+        placeholder: false,
+    };
+    let mut out = Vec::new();
+    if first {
+        let needle = word.to_lowercase();
+        let mut names: Vec<(u8, Candidate)> = ctx
+            .scopes
+            .iter()
+            .filter_map(|s| Some((s.name()?, s)))
+            .filter_map(|(name, s)| {
+                let low = name.to_lowercase();
+                let tier = if low.starts_with(&needle) {
+                    0
+                } else if low.contains(&needle) {
+                    1
+                } else {
+                    return None;
+                };
+                Some((tier, candidate(name, s.describe())))
+            })
+            .collect();
+        if crate::scope::OFF.starts_with(&needle) {
+            names.push((0, candidate(crate::scope::OFF, "show all repos".to_owned())));
+        }
+        names.sort_by_key(|(tier, _)| *tier);
+        out.extend(names.into_iter().map(|(_, c)| c));
+    }
+    out.extend(
+        crate::scope::suggest(word, &ctx.values.repos)
+            .into_iter()
+            .map(|s| candidate(&s.word, s.what)),
+    );
+    out
+}
+
 /// Candidates for the word at the end of `line`.
 pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
     let (mut typed, open) = words(line);
@@ -192,6 +238,13 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
         if at_root && w == "theme" && typed.len() == 1 {
             return Completion {
                 candidates: theme_words(&word),
+                start,
+                word,
+            };
+        }
+        if at_root && w == "scope" {
+            return Completion {
+                candidates: scope_words(&word, typed.len() == 1, ctx),
                 start,
                 word,
             };
@@ -464,6 +517,7 @@ mod tests {
                 history: &history,
                 values: &Values::default(),
                 chosen: None,
+                scopes: &[],
             },
         )
         .candidates
@@ -645,6 +699,7 @@ mod tests {
                 history: &["pr show o/r#2".to_owned()],
                 values: &Values::default(),
                 chosen: None,
+                scopes: &[],
             },
         );
         assert!(!c.candidates[0].whole_line);
@@ -673,6 +728,7 @@ mod tests {
             history: &[],
             values: &Values::default(),
             chosen: None,
+            scopes: &[],
         };
         let c = complete("pr ", ctx);
         let tag = |name: &str| {
@@ -742,6 +798,45 @@ mod tests {
         }
     }
 
+    /// `:scope` (NEX-321): `off` and the names first, then repos and
+    /// orgs, for every word.
+    #[test]
+    fn scope_completes_names_then_repos_and_orgs() {
+        let values = values();
+        let scopes = [crate::scope::Scope::parse(Some("work".into()), "org -org/web").unwrap()];
+        let of = |line: &str| -> Vec<(String, String)> {
+            complete(
+                line,
+                Context {
+                    aliases: &BTreeMap::new(),
+                    sections: &[],
+                    history: &[],
+                    values: &values,
+                    chosen: None,
+                    scopes: &scopes,
+                },
+            )
+            .candidates
+            .into_iter()
+            .map(|c| (c.text, c.help))
+            .collect()
+        };
+        let texts = |line: &str| of(line).into_iter().map(|(t, _)| t).collect::<Vec<_>>();
+        assert_eq!(
+            of("scope "),
+            [
+                ("work".to_owned(), "only org/* · hide org/web".to_owned()),
+                ("off".to_owned(), "show all repos".to_owned()),
+            ]
+        );
+        assert_eq!(
+            texts("scope o"),
+            ["off", "work", "org/*", "org/api", "org/web"]
+        );
+        assert_eq!(texts("scope org/api -w"), ["-org/web"]);
+        assert_eq!(texts("scope cli"), ["cli/*", "cli/cli"]);
+    }
+
     /// Completions with values and a chosen PR, as `(text, help)`.
     fn with_values(line: &str, chosen: Option<(&str, &str)>) -> Vec<(String, String)> {
         let values = values();
@@ -753,6 +848,7 @@ mod tests {
                 history: &[],
                 values: &values,
                 chosen,
+                scopes: &[],
             },
         )
         .candidates
@@ -923,6 +1019,7 @@ mod tests {
                 history: &[],
                 values: &Values::default(),
                 chosen: None,
+                scopes: &[],
             },
         );
         assert_eq!((c.start, c.word.as_str()), (18, "My"));

@@ -1004,6 +1004,7 @@ mod tests {
                 history: &self.history,
                 values: &self.values,
                 chosen: None,
+                scopes: &[],
             }
         }
     }

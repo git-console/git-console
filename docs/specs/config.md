@@ -262,22 +262,33 @@ to see only the repos you care about, wherever you go. `S` or
 ```toml
 [[scopes]]
 name = "work"
-filter = "org:acme -repo:acme/dotfiles"
+filter = "acme -acme/dotfiles"
 
 [[scopes]]
 name = "oss"
-filter = "repo:cli/cli|rust-lang/rust"
+filter = "cli/cli rust-lang/rust"
 ```
 
 | Key | Meaning |
 |---|---|
 | `name` | One word, for `:scope <name>` and the top line |
-| `filter` | `repo:` and `org:` terms, as in `/` |
+| `filter` | The repos and orgs to show, and with `-` to hide |
 
-- The filter takes only `repo:` and `org:` terms, with `-` to leave a
-  repo or org out and `|` for OR. Terms are ANDed. A full
-  `repo:owner/name` and an `org:` match whole: `-repo:acme/api` does not
-  hide `acme/api-gateway` (NEX-269). A part of a name matches a part.
+- Each word names a repo or an org, as you would write it on GitHub:
+  `owner/name` is one repo; `acme` (also `acme/*`) is every repo of
+  the org or user `acme`. `repo:owner/name` and `org:acme` mean the
+  same. A link (`https://github.com/acme/api/pull/7`, with or without
+  `https://`), `@acme/api`, `acme/api#7` and `acme/api.git` name the
+  repo too, so a pasted one works; the scope keeps it as `acme/api`.
+- A repo shows when a word names it and no word with `-` does (`!`
+  works as `-`, as in fzf, and is kept as `-`). Words
+  without `-` add up: `cli/cli rust-lang/rust` shows both. A scope of
+  only `-` words shows everything else: `-noisy-org -acme/dotfiles`.
+  A hide always wins.
+- Names match whole and in any case, as GitHub's do: `-acme/api` does
+  not hide `acme/api-gateway` (NEX-269). `repo:api`, with no `/`,
+  matches every repo whose name holds `api`. `|` lists choices in one
+  word: `repo:cli/cli|rust-lang/rust`.
 - A scope only hides rows. It never changes what ngt syncs, so a scope
   you change shows its rows at once, from the cache.
 - An explicit ask wins: a `/` filter with a full `repo:owner/name` (or
@@ -285,8 +296,10 @@ filter = "repo:cli/cli|rust-lang/rust"
   PR opened by number. The top line then says `outside scope <name>`.
 - Each view counts what the scope hides (`12 outside scope work`), so
   a hidden PR that waits on you is never lost in silence.
-- You can also type a scope that has no name: `:scope org:acme`, or the
-  same in the `S` picker.
+- You can also type a scope that has no name: `:scope acme/api`, or
+  the same in the `S` picker. Both complete the repos and orgs ngt
+  knows, and offer the nearest names for a typo. The last five typed
+  scopes are kept per account, and `S` lists them.
 - The scope in use is kept per account in the prefs file (above), by
   name for a named scope. If its name leaves the config, or a typed
   scope no longer reads, views show everything and the top line says
@@ -295,8 +308,8 @@ filter = "repo:cli/cli|rust-lang/rust"
   mean the same on every machine.
 
 Rules, each a config error when broken: a name is one word without `:`
-or `"`, is not `off`, and comes once; a filter is not empty and has
-only `repo:` and `org:` terms.
+or `"`, is not `off`, and comes once; a filter is not empty, and each
+word names a repo or an org (`author:me` filters PRs, not repos).
 
 ## `[changes]`
 

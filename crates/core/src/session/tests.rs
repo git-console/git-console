@@ -4444,7 +4444,10 @@ async fn the_scope_survives_a_restart() {
     let section = at(|u| matches!(u, Update::Section(_)));
     assert!(scope.is_some() && scope < section, "{:?}", kinds(&run.seen));
     let file = crate::prefs::file(&state_dir.0, &owner().account);
-    assert_eq!(crate::prefs::load(&file).scope, Some(typed));
+    let prefs = crate::prefs::load(&file);
+    assert_eq!(prefs.scope, Some(typed));
+    // A typed scope is also kept among the recent ones, for `S`.
+    assert_eq!(prefs.recent_scopes, ["org:org -repo:org/app"]);
 }
 
 mod writes {

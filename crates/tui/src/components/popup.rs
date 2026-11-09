@@ -318,6 +318,13 @@ impl Filter {
         self.input.render(frame, area, prefix, Style::new());
     }
 
+    /// Replace the typed text, the cursor at its end, on the first row:
+    /// a completion put in the line.
+    pub fn set(&mut self, text: &str) {
+        self.input.set(text);
+        self.choice = Choice::default();
+    }
+
     /// Clear the typed text; the caller chooses the row again.
     pub fn clear(&mut self) {
         self.input.set("");

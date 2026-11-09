@@ -278,10 +278,10 @@ pub trait Component {
         false
     }
 
-    /// How many rows the view shows with `scope` (`None`: no scope)
-    /// under its `/` filter, and how many the scope leaves out: the
-    /// scope picker's counts. `None` where the view does not count rows.
-    fn scope_counts(&self, _scope: Option<&ngt_core::scope::Scope>) -> Option<(usize, usize)> {
+    /// The rows the view shows under its `/` filter, per repo, before
+    /// the scope: the scope picker counts any scope from it as the user
+    /// types. `None` where the view does not count rows.
+    fn scope_tally(&self) -> Option<ngt_core::scope::Tally> {
         None
     }
 

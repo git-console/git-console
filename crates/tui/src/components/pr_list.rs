@@ -1384,23 +1384,22 @@ impl Component for PrListView {
             .is_some_and(|f| scope.asked_outside(f.applied()))
     }
 
-    fn scope_counts(&self, scope: Option<&ngt_core::scope::Scope>) -> Option<(usize, usize)> {
+    fn scope_tally(&self) -> Option<ngt_core::scope::Tally> {
         self.view.as_ref()?;
         let filter = self.filter.as_ref().map(FilterLine::applied);
-        let scope = scope.filter(|s| filter.is_none_or(|f| !s.asked_outside(f)));
         let now = self.now_ms.get();
-        let (mut held, mut out) = (0, 0);
+        let mut tally = ngt_core::scope::Tally::new(
+            filter
+                .into_iter()
+                .flat_map(|f| f.full_repos().map(str::to_owned)),
+        );
         for p in self.prs() {
             if filter.is_some_and(|f| !f.matches(p, now)) || (self.hide_drafts && p.is_draft) {
                 continue;
             }
-            if scope.is_none_or(|s| s.holds(&p.pr_ref.full_name)) {
-                held += 1;
-            } else {
-                out += 1;
-            }
+            tally.add(&p.pr_ref.full_name);
         }
-        Some((held, out))
+        Some(tally)
     }
 
     fn name(&self) -> &'static str {

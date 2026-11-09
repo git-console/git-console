@@ -97,3 +97,44 @@ No usable Reddit threads were found.
    core, so counts follow the scope.
 3. People and bots (`@`, `author:`, `actor:`, `author-kind:`).
 4. Labels, where a view has them.
+
+## The picker (2026-11-09)
+
+How other tools let a user write and change a filter that is kept, and
+what ngt's `S` takes from them.
+
+- **Exclude syntax splits by kind of tool.** Web and query tools use
+  `-` (GitHub `-repo:`, Gmail, Datadog); terminal pickers use `!`
+  (fzf, Telescope, Helix, k9s's `/!`, Sentry). ngt is a terminal tool
+  for GitHub: it takes both and keeps `-`.
+  ([fzf](https://junegunn.github.io/fzf/search-syntax/),
+  [GitHub](https://docs.github.com/en/search-github/getting-started-with-searching-on-github/understanding-the-search-syntax))
+- **Shows add up, a hide wins.** Gitify ORs its include tokens and an
+  exclude always wins (`passes && !excludeTokens.some(...)`), as ngt
+  does. Space means AND in fzf and GitHub search, so the picker spells
+  the rule out in words (`only acme/*, cli/cli · hide acme/dotfiles`)
+  and counts each line as it is typed.
+  ([Gitify filter.ts](https://github.com/gitify-app/gitify/blob/main/src/renderer/utils/notifications/filters/filter.ts))
+- **Counts beside values** (Datadog facets) and **suggestions on an
+  empty field** (Gitify, GitHub code search): every row of `S` counts
+  what it would show and hide, and with nothing typed it lists the
+  scopes, the recent ones and the PR's repo.
+- **Silent empty results are the top complaint.** VS Code's excludes
+  are "not visualized" and hide results
+  ([#48090](https://github.com/Microsoft/vscode/issues/48090)); Kibana
+  pinned filters show "No results found" where they do not fit. Sentry
+  and GitHub's filter bar warn about a value that matches nothing. ngt
+  says which word names no repo you know, offers the nearest names for a
+  typo, and one word that is neither a scope nor an org is refused.
+- **Off without losing it.** gh-dash's `t`, Kibana's "Temporarily
+  disable" and VS Code's exclude toggle keep a filter while it is off.
+  ngt keeps the last five typed scopes per account, lists `none` first
+  and the scopes under it, and says how to bring a scope back when it
+  goes off.
+- **Pasted input.** gh takes `OWNER/REPO` or a URL; Gitify matches in
+  any case. A scope takes a link (with or without `https://`), `@`,
+  `#7` and `.git`, and keeps the plain `owner/name`.
+
+Not taken yet: a key on a row that flips show and hide (Kibana's pills,
+Gitify's green and red tokens), and one key in every view that turns
+the scope off and on (gh-dash `t`).

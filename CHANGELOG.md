@@ -47,12 +47,19 @@ tool copies the matching section into the GitHub release notes.
   sync that looked it up. `null` otherwise.
 - Scopes (NEX-321): show only the repos you care about in every TUI
   view, wherever you go. Name them in `[[scopes]]` in the config
-  (`filter = "org:acme -repo:acme/dotfiles"`), then choose one with `S`
-  or `:scope work`; `:scope org:acme` types one, `:scope off` ends it.
-  The list and `:next` hide the rest and count it (`12 outside scope
-  work`), and the top line shows the scope. A full `repo:` in `/` or a
-  PR opened by number still shows, marked `outside scope`. The scope is
-  kept per account; it changes no sync, and the CLI and MCP ignore it.
+  (`filter = "acme -acme/dotfiles"`), then choose one with `S` or
+  `:scope work`; `:scope acme/api` types one, `:scope off` ends it.
+  Words are repos (`owner/name`, a pasted link) and orgs (`acme`,
+  `acme/*`); `-` (or `!`) hides one. Shown words add up, and a hide
+  always wins. `S` and `:scope` complete the repos and orgs ngt knows
+  (the nearest names for a typo), count what a typed scope shows as you
+  type it, and Tab puts a completion or a scope's words in the line to
+  change. `S` also lists the last scopes you typed, and offers to hide,
+  or show only, the repo of the PR under the cursor. The list and `:next` hide
+  the rest and count it (`12 outside scope work`), and the top line
+  shows the scope. A full `repo:` in `/` or a PR opened by number still
+  shows, marked `outside scope`. The scope is kept per account; it
+  changes no sync, and the CLI and MCP ignore it.
 - `i` on a push or force push in activity shows what it changed
   (NEX-314): the versions compare of its PR, from the head before the
   push to the head after it, with the base's changes folded and

@@ -57,6 +57,11 @@ pub struct Prefs {
     /// no scope.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scope: Option<crate::scope::Saved>,
+    /// The scopes the user typed last, the newest first
+    /// (`scope::RECENT` at most): `S` lists them, so one turned off
+    /// comes back with one key.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent_scopes: Vec<String>,
 }
 
 impl Prefs {

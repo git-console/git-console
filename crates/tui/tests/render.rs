@@ -31238,6 +31238,20 @@ mod scope {
         screen.lines().next().unwrap_or_default().trim_matches('"')
     }
 
+    /// A line of `screen` holds each part, in order.
+    fn row_has(screen: &str, parts: &[&str]) -> bool {
+        screen.lines().any(|l| {
+            let mut rest = l;
+            parts.iter().all(|p| match rest.find(p) {
+                Some(at) => {
+                    rest = &rest[at + p.len()..];
+                    true
+                }
+                None => false,
+            })
+        })
+    }
+
     fn bar(h: &mut Harness, line: &str) {
         h.press(KeyCode::Char(':'));
         type_text(h, line);
@@ -31330,20 +31344,27 @@ mod scope {
         h.app.set_scopes(vec![work(), oss()]);
         h.press(KeyCode::Char('S'));
         let screen = h.screen(100, 24);
-        assert!(
-            screen.contains("work  -repo:org/dotfiles-shared -repo:org/web-app  5 in, 2 outside"),
-            "{screen}"
-        );
-        assert!(
-            screen.contains("oss   repo:cli/cli                                 0 in, 7 outside"),
-            "{screen}"
-        );
-        assert!(
-            screen.contains("none  all of my world                              7 shown"),
-            "{screen}"
-        );
-        // Opened on no scope; `k` goes to oss.
-        h.press(KeyCode::Up);
+        // Each scope in words, with what it shows and hides here.
+        for parts in [
+            ["work ", "all · hide org/dotfiles-share", "5 in, 2 outside"],
+            ["oss ", "only cli/cli", "0 in, 7 outside"],
+            [
+                "hide org/api-gateway",
+                "the chosen PR's repo",
+                "5 in, 2 outside",
+            ],
+            [
+                "only org/api-gateway",
+                "the chosen PR's repo",
+                "2 in, 5 outside",
+            ],
+            ["none ", "all of my world", "7 shown"],
+        ] {
+            assert!(row_has(&screen, &parts), "{parts:?}\n{screen}");
+        }
+        // Opened on no scope, the first row; down past work to oss.
+        h.press(KeyCode::Down);
+        h.press(KeyCode::Down);
         h.press(KeyCode::Enter);
         assert!(
             commands_of(&mut h).contains(&Command::Scope(Some(Saved::Named("oss".into())))),
@@ -31370,9 +31391,10 @@ mod scope {
         h.press(KeyCode::Char('S'));
         let screen = h.screen(100, 24);
         assert!(
-            screen
-                .lines()
-                .any(|l| l.contains("repo:org/billing  (typed)") && l.contains("1 in, 6 outside")),
+            row_has(
+                &screen,
+                &["repo:org/billing ", "only org/billing", "1 in, 6 outside"]
+            ),
             "{screen}"
         );
         h.press(KeyCode::Esc);
@@ -31394,13 +31416,18 @@ mod scope {
         bar(&mut h, "scope off");
         assert!(commands_of(&mut h).contains(&Command::Scope(None)));
         let screen = h.screen(200, 24);
+        assert!(
+            screen.contains("scope work off: every view shows all · S brings it back"),
+            "{screen}"
+        );
         assert_eq!(numbers_on(&screen).len(), 7, "{screen}");
-        assert!(!top(&screen).contains("scope"), "{screen}");
+        // No badge: only the message names the scope.
+        assert!(!top(&screen).starts_with(" ngt · scope"), "{screen}");
         // A name the config does not have: the bar says so.
         bar(&mut h, "scope wrok");
         let screen = h.screen(120, 24);
         assert!(
-            screen.contains("no scope `wrok`; the config has work, oss"),
+            screen.contains("no scope or org `wrok`; scopes: work, oss"),
             "{screen}"
         );
         assert!(
@@ -31480,6 +31507,138 @@ mod scope {
     fn scope_ascii_80x24() {
         let mut h = Harness::new(IconSet::Ascii).with(normal());
         h.app.update(&Update::Scope(Active::On(Arc::new(work()))));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// The case from the field: a repo's path is a scope, not an error.
+    #[test]
+    fn a_repo_path_is_a_scope() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.app.set_scopes(vec![work(), oss()]);
+        h.press(KeyCode::Char('S'));
+        type_text(&mut h, "org/billing");
+        let screen = h.screen(100, 24);
+        assert!(
+            row_has(
+                &screen,
+                &["org/billing ", "only org/billing", "1 in, 6 outside"]
+            ),
+            "{screen}"
+        );
+        assert!(!screen.contains("not `org/billing`"), "{screen}");
+        h.press(KeyCode::Enter);
+        assert!(
+            commands_of(&mut h).contains(&Command::Scope(Some(Saved::Typed("org/billing".into())))),
+            "saved"
+        );
+        let screen = h.screen(200, 24);
+        assert_eq!(numbers_on(&screen), [1204], "{screen}");
+        assert!(
+            top(&screen).starts_with(" ngt · scope org/billing "),
+            "{screen}"
+        );
+    }
+
+    /// A half word lists its repos first; Enter takes the completion.
+    /// Shown words add up, and `-` hides.
+    #[test]
+    fn the_picker_completes_repos_and_orgs() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('S'));
+        type_text(&mut h, "org -org/web");
+        let screen = h.screen(100, 24);
+        let first = screen
+            .lines()
+            .position(|l| l.contains('›') && l.contains("-org/web-app"))
+            .unwrap_or(0);
+        let typed = screen
+            .lines()
+            .position(|l| l.contains("org -org/web  only"))
+            .unwrap_or(0);
+        assert!(first > 0 && typed > first, "completion first:\n{screen}");
+        assert!(
+            row_has(&screen, &["-org/web-app", "hide repo", "6 in, 1 outside"]),
+            "{screen}"
+        );
+        assert!(
+            row_has(
+                &screen,
+                &[
+                    "   org -org/web",
+                    "only org/* · hide org/web",
+                    "7 in, 0 outside"
+                ]
+            ),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("no repo you know matches org/web · tab completes"),
+            "{screen}"
+        );
+        h.press(KeyCode::Enter);
+        let screen = h.screen(200, 24);
+        assert!(!numbers_on(&screen).contains(&9921), "{screen}");
+        assert_eq!(numbers_on(&screen).len(), 6, "{screen}");
+        assert!(
+            top(&screen).starts_with(" ngt · scope org -org/web-app "),
+            "{screen}"
+        );
+    }
+
+    /// Hide the noisy repo of the PR under the cursor, in two keys.
+    #[test]
+    fn the_picker_hides_the_chosen_prs_repo() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('S'));
+        // Opened on none, the first row; hide comes next.
+        h.press(KeyCode::Down);
+        h.press(KeyCode::Enter);
+        let screen = h.screen(200, 24);
+        assert!(!numbers_on(&screen).contains(&4812), "{screen}");
+        assert!(
+            top(&screen).starts_with(" ngt · scope -org/api-gateway "),
+            "{screen}"
+        );
+    }
+
+    #[test]
+    fn the_bar_completes_scope_words() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.app.set_scopes(vec![work(), oss()]);
+        // The repos the cache knows, as the session sends them.
+        h.app
+            .update(&Update::Values(Arc::new(ngt_core::complete::Values {
+                repos: vec![
+                    "cli/cli".into(),
+                    "org/api-gateway".into(),
+                    "org/billing".into(),
+                ],
+                ..Default::default()
+            })));
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "scope ");
+        let screen = h.screen(120, 30);
+        assert!(
+            row_has(&screen, &["work", "all · hide org/dotfiles-shared"]),
+            "{screen}"
+        );
+        type_text(&mut h, "org/bil");
+        let screen = h.screen(120, 30);
+        assert!(screen.contains("org/billing"), "{screen}");
+    }
+
+    #[test]
+    fn scope_picker_120x30() {
+        let mut h = scoped(work());
+        h.press(KeyCode::Char('S'));
+        insta::assert_snapshot!(h.screen(120, 30));
+    }
+
+    #[test]
+    fn scope_picker_typing_80x24() {
+        let mut h = scoped(work());
+        h.press(KeyCode::Char('S'));
+        type_text(&mut h, "org -org/dot");
         insta::assert_snapshot!(h.screen(80, 24));
     }
 

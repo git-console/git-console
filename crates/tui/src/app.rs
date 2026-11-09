@@ -1468,6 +1468,7 @@ impl App {
             history: &self.history,
             values: &self.values,
             chosen: chosen.as_ref().map(|(r, t)| (r.as_str(), t.as_str())),
+            scopes: &self.scopes,
         };
         let values = std::sync::Arc::clone(&self.values);
         let palette = Palette {
@@ -1572,7 +1573,8 @@ impl App {
             // `:scope work`, `:scope off`, `:scope org:acme` (NEX-321).
             said if said.split_whitespace().next() == Some("scope") => {
                 let arg = said.trim_start_matches("scope").trim();
-                match ngt_core::scope::choose(arg, &self.scopes) {
+                let known = self.known_repos();
+                match ngt_core::scope::choose(arg, &self.scopes, &known) {
                     Ok(choice) => {
                         self.bar = None;
                         self.use_scope(match choice {
@@ -2320,11 +2322,34 @@ impl App {
         false
     }
 
+    /// The repos the cache and the view on top know, by name: what a
+    /// typed scope completes from and is checked against (NEX-321).
+    fn known_repos(&self) -> Vec<String> {
+        let mut known = self.values.repos.clone();
+        if let Some(tally) = self.top().scope_tally() {
+            known.extend(tally.repos().map(str::to_owned));
+        }
+        known.sort_unstable_by_key(|r| r.to_lowercase());
+        known.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+        known
+    }
+
     fn open_scope_picker(&mut self) {
         let top = self.top();
-        self.scope_picker = Some(ScopePicker::open(&self.scopes, &self.scope, |s| {
-            top.scope_counts(s)
-        }));
+        let here = top.chosen_pr().map(|p| p.pr_ref.full_name.clone());
+        let recent = self
+            .prefs
+            .as_ref()
+            .map(|p| p.recent_scopes.clone())
+            .unwrap_or_default();
+        self.scope_picker = Some(ScopePicker::open(
+            &self.scopes,
+            &recent,
+            &self.scope,
+            top.scope_tally(),
+            &self.known_repos(),
+            here.as_deref(),
+        ));
     }
 
     fn scope_key(&mut self, key: KeyEvent) {
@@ -2345,9 +2370,25 @@ impl App {
     /// it for the account (NEX-321).
     fn use_scope(&mut self, pick: Pick) {
         let (active, saved) = match pick {
-            Pick::Off => (ngt_core::scope::Active::Off, None),
+            Pick::Off => {
+                // Say how to undo it: a scope turned off is one `S` away.
+                if let Some(was) = self.scope.scope() {
+                    self.say(Message::info(format!(
+                        "scope {} off: every view shows all · S brings it back",
+                        clean(was.label())
+                    )));
+                }
+                (ngt_core::scope::Active::Off, None)
+            }
             Pick::On(scope) => {
                 let saved = scope.saved();
+                // The session keeps it among the recent too; so does the
+                // copy here, so `S` lists it at once.
+                if let (ngt_core::scope::Saved::Typed(filter), Some(prefs)) =
+                    (&saved, self.prefs.as_mut())
+                {
+                    ngt_core::scope::remember(&mut prefs.recent_scopes, filter);
+                }
                 (
                     ngt_core::scope::Active::On(std::sync::Arc::new(scope)),
                     Some(saved),
@@ -3451,6 +3492,7 @@ impl App {
                 history: &self.history,
                 values: &self.values,
                 chosen: chosen.as_ref().map(|(r, t)| (r.as_str(), t.as_str())),
+                scopes: &self.scopes,
             };
             let actions = self.palette_actions();
             let palette = Palette {

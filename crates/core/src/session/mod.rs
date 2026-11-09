@@ -6617,7 +6617,13 @@ pub async fn run<P, C, F>(
                     true
                 }
                 Some(Command::Scope(saved)) => {
-                    s.save_prefs(move |p| p.scope = saved).await;
+                    s.save_prefs(move |p| {
+                        if let Some(crate::scope::Saved::Typed(filter)) = &saved {
+                            crate::scope::remember(&mut p.recent_scopes, filter);
+                        }
+                        p.scope = saved;
+                    })
+                    .await;
                     true
                 }
                 Some(Command::DiffWrap(wrap)) => {
