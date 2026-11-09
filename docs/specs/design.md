@@ -740,9 +740,23 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   (`deleted branch · fix-race`). The ref line holds the repo and PR, the
   ref and when; the facts are Event (the kind as the row says it, and
   the ref), Before and After (`none` for all zeros), Commits (when
-  known) and Actor. The heatmap keeps its rule: it shows when the body
-  has its rows with the detail there, so the pane does not bring it to
-  a 30-row terminal.
+  known) and Actor, then `Compare  i shows what changed` on a push or
+  force push to the head branch of a PR ngt knows (NEX-314), the key in
+  the key tone. A push to another branch whose commit a PR holds (a
+  landing, a fast-forward of main) is no step between two versions:
+  no `i`. `i` sits below `o` in the footer: a key that works never
+  gives way to `i`'s blank cell. The
+  heatmap keeps its rule: it shows when the body has its rows with the
+  detail there, so the pane does not bring it to a 30-row terminal.
+- What a push changed (NEX-314): `i` on such a push opens "Versions
+  compared" over the feed, from the head before the push to the head
+  after it, as the x-ray's `c` compares two versions: base changes
+  fold, counts are GitHub's. Its range names the push by short oids
+  (`force-push 7777777..8888888`); the line diffs say the same two
+  oids. While the PR is found the header says `comparing the force-push
+  to #4812`. A head GitHub collected says `the old head is gone from
+  GitHub (collected after a force push)` in alert, with no `r tries
+  again`: a read again finds nothing.
   Overlap's NOT KNOWN head is faint capitals with its count; a failed
   read while the map stays is in warn. Landed says passing,
   failing and not known; its `ci:` filter keeps its values

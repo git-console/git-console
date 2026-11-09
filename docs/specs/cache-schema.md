@@ -1735,6 +1735,12 @@ only when the stored field of its own direction is 0.
       or the PR list, and says it is later (`FeedRow::pr_size_later`).
       "After" compares ngt's own times: GitHub's event time is on another
       clock. Else not known.
+    - Whether a linked push is to its PR's own head branch (NEX-314,
+      `FeedRow::pr_branch`): yes when the PR read of its branch or the
+      branch itself linked it, or a stored head or commit of a PR whose
+      stored `head_ref` is the pushed branch. A landing, or a push of a
+      PR's commit to another branch, is not. Not stored: read with the
+      link.
     - GitHub's size is a three-dot diff from the base. At one head it
       stays while the base branch moves on, but it changes when the PR
       gets another base (a stack's parent is squash-merged and the child

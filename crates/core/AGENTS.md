@@ -459,6 +459,11 @@ actionable.
   after a force push is `Error::NotFound` with `compare::HEAD_GONE` as
   its `what`; `since::read` turns only that into "not known (force
   push)". Keep the GitHub provider's text equal to the constant.
+  NEX-314: the provider names the older head apart (`OLD_HEAD_GONE`),
+  also for a REST 404 or 422 from the compare of the base and a head.
+  Match both with `compare::head_gone`; the session says them through
+  `compare::failure_text`, which the compare view reads to drop "r
+  tries again".
   Opening a diff saves its head as looked at once (`save_looked`): read
   the head looked at before (`seen_entry`) ahead of `open_diff`, or it
   is the head just shown. `CommitDiff` and `SinceDiff` share one

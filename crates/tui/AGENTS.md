@@ -582,7 +582,10 @@ actionable.
 - `Component::update` returns nothing. A view that opens another view
   when a read comes (the runs view's log, NEX-290) keeps the `Action`
   for `take_action`: the app asks the view on top after each update, and
-  `came_back` drops what a hidden view held. An `Entry`'s words are
+  `came_back` drops what a hidden view held. Activity's `i` (NEX-314)
+  sends `Command::Find` itself and opens the compare from
+  `take_action` on `Update::Found`: `Goal` holds no data, and its
+  `opening` words live in landed. An `Entry`'s words are
   static: a view whose key means another thing on one row returns a
   second table from `keymap` (landed's `NO_PR_KEYS`), with a label of the
   same width, spaces too, or the footer moves the keys after it.

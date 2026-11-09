@@ -2124,6 +2124,7 @@ mod tests {
             commits: None,
             pr_size: None,
             pr_size_later: false,
+            pr_branch: false,
         }
     }
 

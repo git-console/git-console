@@ -177,6 +177,7 @@ each one.
 | `z` | diff | show or fold generated files |
 | `z` `Z` | `:next` | snooze or wake; the other tab |
 | `i` | `:next` | since you looked: the files changed from the head of the diff you last opened to the head now (NEX-261) |
+| `i` | activity | what changed: on a push or force push to the head branch of a PR ngt knows (not a landing on main), the versions compare from the head before the push to the head after it. On another row it says why; `o` still opens the change on GitHub. Its cell stays blank while another row shown has such a push (NEX-314) |
 | `i` | diff | since your review: only what changed from the commit of your latest review to the diff's head; with no review, from the head you last opened the diff at. `i` again or Esc: the whole PR. It leaves commit steps (`C`): one scope at a time. Offered only with a review or an earlier look; pressed without, it says why (NEX-299) |
 | `/` | list, activity, landed, `:next`, `:ci` | filter; on an applied filter, `/` edits it and Esc puts it back, a second Esc clears it (NEX-271) |
 | `/` | diff | filter to the hunks with a match in code, hunk sections, paths or thread text, with the list's smart case and keys; Esc clears it, and the line on top stays (NEX-296). In the files pane, `/` filters file names (NEX-298) |

@@ -24,7 +24,9 @@ use ngt_core::cache::{PrSummary, ThreadRecord};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ngt_core::xray::Stored;
-use ngt_core::xray::compare::{Compare, How, Lines, PathThreads, Size, threads_by_path};
+use ngt_core::xray::compare::{
+    Compare, How, Lines, NEW_HEAD_GONE_TEXT, OLD_HEAD_GONE_TEXT, PathThreads, Size, threads_by_path,
+};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -248,6 +250,29 @@ impl CompareView {
         v
     }
 
+    /// What one push to the PR's branch changed (NEX-314, `i` in
+    /// activity): from the head before it to the head after it, by their
+    /// short oids. No versions read, so no thread places; the range names
+    /// the push (`force-push 3138921..0f95a90`).
+    pub fn pushed(pr: PrSummary, before: String, after: String, kind: &str) -> Self {
+        let short = |o: &str| o.chars().take(7).collect::<String>();
+        let (from, to) = (short(&before), short(&after));
+        let side = |head: String, label: String, version| Side {
+            head,
+            label,
+            version,
+        };
+        let mut v = Self::new(
+            pr,
+            side(before, from.clone(), 0),
+            side(after, to.clone(), 1),
+            Threads::default(),
+            None,
+        );
+        v.range = Some(format!("{kind} {from}..{to}"));
+        v
+    }
+
     fn take_detail(&mut self, d: &ngt_core::cache::PrDetailView) {
         self.threads = d.threads.clone();
         self.thread_commits = d.thread_commits.clone();
@@ -369,8 +394,12 @@ impl CompareView {
             (&self.count_error, "counting lines failed"),
         ] {
             if let Some(e) = e {
+                // A head that is gone stays gone: `r` would find nothing
+                // (NEX-314).
+                let gone = [OLD_HEAD_GONE_TEXT, NEW_HEAD_GONE_TEXT].contains(&e.as_str());
+                let again = if gone { "" } else { " · r tries again" };
                 out.push(Line::styled(
-                    format!(" {} {what}: {} · r tries again", t.icons.bad, clean(e)),
+                    format!(" {} {what}: {}{again}", t.icons.bad, clean(e)),
                     t.alert,
                 ));
             }

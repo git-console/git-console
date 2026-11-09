@@ -72,6 +72,15 @@ impl Sandbox {
         Self { root }
     }
 
+    /// Private directories with no cache: the test writes its own.
+    fn bare(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("ngt-term-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("config")).unwrap();
+        std::fs::create_dir_all(root.join("empty-bin")).unwrap();
+        Self { root }
+    }
+
     /// An empty PATH: `gh` is not found, so the session never reaches the
     /// network. Without PATH the system would search /bin and /usr/bin.
     fn env(&self) -> Vec<(&'static str, PathBuf)> {
@@ -1878,4 +1887,167 @@ fn a_homebrew_install_is_told_to_brew_upgrade() {
     );
     let (_, bytes) = pty.quit();
     assert!(find(&bytes, b"Update: brew upgrade ngt").is_some());
+}
+
+/// A fake GitHub on a loopback port for a debug build
+/// (`NGT_DEBUG_GITHUB_URL`, NEX-174), as `FakeGitHub` in `cli.rs`: the
+/// viewer, and the compare's first query with the head `gone` answered
+/// `null`, as GitHub answers for a commit it collected (doc 34).
+/// Everything else is 404, so the session's syncs fail and store
+/// nothing. Counts the compare queries, and all requests.
+type Count = std::sync::Arc<std::sync::atomic::AtomicUsize>;
+fn gone_head_github(gone: &str) -> (String, Count, Count) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://127.0.0.1:{}/graphql",
+        listener.local_addr().unwrap().port()
+    );
+    let asked = std::sync::Arc::new(AtomicUsize::new(0));
+    let all = std::sync::Arc::new(AtomicUsize::new(0));
+    let (count, every) = (asked.clone(), all.clone());
+    let gone = gone.to_owned();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { break };
+            let (count, gone) = (count.clone(), gone.clone());
+            every.fetch_add(1, Ordering::SeqCst);
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 8192];
+                let body = loop {
+                    if let Some(end) = find(&buf, b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&buf[..end]).to_ascii_lowercase();
+                        let length: usize = head
+                            .lines()
+                            .find_map(|l| l.strip_prefix("content-length:"))
+                            .and_then(|v| v.trim().parse().ok())
+                            .unwrap_or(0);
+                        if buf.len() >= end + 4 + length {
+                            break String::from_utf8_lossy(&buf[end + 4..end + 4 + length])
+                                .into_owned();
+                        }
+                    }
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                };
+                let (status, scopes, answer) = if body.contains("viewer { login databaseId }") {
+                    (
+                        200,
+                        "x-oauth-scopes: repo, read:org\r\n",
+                        format!(
+                            "{{\"data\":{{\"viewer\":{{\"login\":\"{}\",\"databaseId\":4242}}}}}}",
+                            fixture::LOGIN
+                        ),
+                    )
+                } else if body.contains("object(oid: $a)") && body.contains(&gone) {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    let tree = "e".repeat(40);
+                    (
+                        200,
+                        "",
+                        format!(
+                            "{{\"data\":{{\"node\":{{\"__typename\":\"PullRequest\",\"baseRefOid\":\"{}\",\"repository\":{{\"id\":\"R_1\",\"a\":null,\"b\":{{\"tree\":{{\"oid\":\"{tree}\"}}}}}}}}}}}}",
+                            "f".repeat(40)
+                        ),
+                    )
+                } else {
+                    (404, "", "{\"message\":\"Not Found\"}".to_owned())
+                };
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\n{scopes}Content-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                    answer.len()
+                );
+            });
+        }
+    });
+    (url, asked, all)
+}
+
+/// NEX-314: `i` on a force push in activity, against a fake GitHub that
+/// no longer has the push's old head. The PR comes from the cache, the
+/// compare asks GitHub once, the view says the old head is gone with
+/// no "try again", and the cache holds no compare after it. (The REST
+/// 404 and 422 for a gone head are in the github crate's tests.)
+#[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "release builds ignore NGT_DEBUG_GITHUB_URL"
+)]
+fn i_on_a_force_push_says_when_the_old_head_is_gone() {
+    use std::sync::atomic::Ordering;
+    let _one_at_a_time = serial();
+    let sb = Sandbox::bare("old-head-gone");
+    let (cache_dir, state_dir) = (sb.root.join("cache"), sb.root.join("state"));
+    let (before, after) = fixture::write_force_push(&cache_dir, &state_dir);
+    let (url, asked, all) = gone_head_github(&before);
+    let mut pty = Pty::spawn_with(
+        &sb,
+        &[
+            // Not a token: the fake never checks it.
+            ("GH_TOKEN", "ngt-test-not-a-token"),
+            ("NGT_DEBUG_GITHUB_URL", &url),
+        ],
+    );
+    let text = |pty: &Pty| pty.screen.screen().contents();
+    let listed = pty.until(Duration::from_secs(5), |s| {
+        s.contents().contains("Refactor the session token")
+    });
+    assert!(listed, "{}", text(&pty));
+    // Connected: the session reads with the provider only after the
+    // viewer's answer, so a second request means it holds one.
+    let end = Instant::now() + Duration::from_secs(10);
+    while all.load(Ordering::SeqCst) < 2 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(all.load(Ordering::SeqCst) >= 2, "ngt never connected");
+    pty.master.write_all(b"A").unwrap();
+    let shown = pty.until(Duration::from_secs(5), |s| {
+        let t = s.contents();
+        t.contains("force-push") && t.contains("#10001")
+    });
+    assert!(shown, "{}", text(&pty));
+    pty.master.write_all(b"i").unwrap();
+    let said = pty.until(Duration::from_secs(10), |s| {
+        s.contents()
+            .contains("the old head is gone from GitHub (collected after a force push)")
+    });
+    let log = || {
+        std::fs::read_dir(state_dir.join("logs"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".log"))
+            .map(|e| std::fs::read_to_string(e.path()).unwrap_or_default())
+            .collect::<String>()
+    };
+    assert!(said, "{}\n{}", text(&pty), log());
+    assert!(!text(&pty).contains("r tries again"), "{}", text(&pty));
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "one compare query");
+    // `q` goes back above the list (NEX-278): from the compare, then the
+    // feed, then it quits.
+    pty.master.write_all(b"q").unwrap();
+    assert!(pty.until(Duration::from_secs(5), |s| {
+        !s.contents().contains("the old head is gone")
+    }));
+    pty.master.write_all(b"q").unwrap();
+    assert!(pty.until(Duration::from_secs(5), |s| {
+        !s.contents().contains("force-push")
+    }));
+    assert_eq!(pty.quit().0, Some(0));
+    let cache = ngt_core::cache::Cache::open(&cache_dir, &fixture::owner()).unwrap();
+    let id = ngt_proto::PrId {
+        host: ngt_proto::Host::github_com(),
+        repo_db_id: 1_001,
+        number: 10_001,
+    };
+    let stored = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(cache.version_compare(id, before, after))
+        .unwrap();
+    assert_eq!(stored, None, "the cache holds no compare");
 }

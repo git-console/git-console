@@ -8809,6 +8809,7 @@ mod activity_view {
             commits: None,
             pr_size: None,
             pr_size_later: false,
+            pr_branch: false,
             // Stored after my last look: the newest ones, and event 3,
             // which GitHub timed earlier but ngt stored late.
             new: id >= 7 || id == 3,
@@ -8908,6 +8909,9 @@ mod activity_view {
         });
         f.rows[2].pr = Some(4812);
         f.rows[3].pr = Some(4790);
+        // Both on their PR's own branch (NEX-314).
+        f.rows[2].pr_branch = true;
+        f.rows[3].pr_branch = true;
         f
     }
 
@@ -9395,6 +9399,186 @@ mod activity_view {
     #[test]
     fn activity_ascii_80x24() {
         insta::assert_snapshot!(opened(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// The activity view on the force push to #4812 (NEX-314).
+    fn on_the_force_push(icons: IconSet) -> Harness {
+        let mut h = opened(icons);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        assert!(h.screen(200, 34).contains("#4812"));
+        h
+    }
+
+    #[test]
+    fn activity_force_push_80x24() {
+        let screen = on_the_force_push(IconSet::Unicode).screen(80, 24);
+        insta::assert_snapshot!(screen);
+    }
+
+    /// Review of #470: `i` gives way to `o` and the other keys that work.
+    /// At 120 columns `o` stays in the footer on a row `i` cannot use (the
+    /// merge) and on the force push; `i` shows from 160 columns in the
+    /// footer, and always in the large header's grid.
+    #[test]
+    fn activity_force_push_shows_its_hint() {
+        let footer = |h: &Harness, w: u16| -> String {
+            let screen = h.screen(w, 30);
+            screen.lines().last().unwrap().to_owned()
+        };
+        let mut h = opened(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        assert!(footer(&h, 120).contains("o browser"), "{}", footer(&h, 120));
+        h.press(KeyCode::Char('j'));
+        assert!(footer(&h, 120).contains("o browser"), "{}", footer(&h, 120));
+        assert!(
+            footer(&h, 160).contains("i what changed"),
+            "{}",
+            footer(&h, 160)
+        );
+        assert!(h.screen(120, 40).contains("i what changed"));
+    }
+
+    #[test]
+    fn activity_force_push_ascii_80x24() {
+        let screen = on_the_force_push(IconSet::Ascii).screen(80, 24);
+        insta::assert_snapshot!(screen);
+    }
+
+    /// NEX-314: `i` on a force push to a PR ngt knows finds the PR, then
+    /// opens the versions compare from the head before the push to the
+    /// head after it: those heads go to the session, nothing else. Esc
+    /// comes back to the feed.
+    #[test]
+    fn i_compares_the_heads_before_and_after_a_push() {
+        let mut h = on_the_force_push(IconSet::Unicode);
+        let depth = h.app.depth();
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('i'));
+        let want = ngt_core::grammar::PrTarget::Ref {
+            host: None,
+            full_name: "org/api-gateway".into(),
+            number: 4812,
+        };
+        assert_eq!(commands_of(&mut h), [Command::Find(want.clone())]);
+        assert!(
+            h.screen(200, 34)
+                .contains("comparing the force-push to #4812"),
+            "{}",
+            h.screen(200, 34)
+        );
+        let pr = queue()[0].clone();
+        h.app.update(&Update::Found {
+            target: want,
+            pr: Box::new(pr.clone()),
+        });
+        assert_eq!(h.app.depth(), depth + 1, "on top of the feed");
+        let asked = commands_of(&mut h);
+        let (before, after) = ("7".repeat(40), "8".repeat(40));
+        assert!(
+            asked.contains(&Command::Compare {
+                id: pr.id.clone(),
+                a: before,
+                b: after,
+                refresh: false,
+            }),
+            "{asked:?}"
+        );
+        let screen = h.screen(120, 30);
+        assert!(screen.contains("force-push 7777777..8888888"), "{screen}");
+        // GitHub collected the old head: said in plain words, and no
+        // "try again", which would find nothing.
+        h.app.update(&Update::CompareFailed {
+            id: pr.id.clone(),
+            a: "7".repeat(40),
+            b: "8".repeat(40),
+            message: ngt_core::xray::compare::OLD_HEAD_GONE_TEXT.into(),
+            counting: false,
+        });
+        let screen = h.screen(120, 30);
+        assert!(
+            screen.contains(
+                "comparing failed: the old head is gone from GitHub (collected after a force push)"
+            ),
+            "{screen}"
+        );
+        assert!(!screen.contains("r tries again"), "{screen}");
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.depth(), depth);
+    }
+
+    /// Review of #470: a push to main whose PR is known (a landing, or a
+    /// fast-forward to a PR's head) is no step between two versions of
+    /// the PR. `i` is not offered there, says why, and asks nothing, so
+    /// nothing is read or stored.
+    #[test]
+    fn i_is_not_offered_on_a_landing_push() {
+        let mut h = opened(IconSet::Unicode);
+        let mut f = feed();
+        // The push to trunk, linked to #14437 as its landing.
+        f.rows[0].pr = Some(14437);
+        f.rows[0].pr_branch = false;
+        h.app.update(&Update::Activity(Box::new(f)));
+        assert!(h.screen(200, 34).contains("#14437"));
+        assert!(
+            !h.app
+                .hints()
+                .iter()
+                .any(|(e, hint)| e.hint == "i" && *hint == ngt_tui::keys::Hint::Plain)
+        );
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('i'));
+        assert!(commands_of(&mut h).is_empty(), "nothing read");
+        assert!(
+            h.screen(200, 34)
+                .contains("nothing to compare: this push is not to its PR's branch"),
+            "{}",
+            h.screen(200, 34)
+        );
+    }
+
+    /// NEX-314: `i` is offered only on a push to a PR ngt knows. On
+    /// another row its cell stays blank while such a push shows, and the
+    /// key says why; a PR not known leaves `o`.
+    #[test]
+    fn i_is_offered_only_on_a_push_to_a_known_pr() {
+        let mut h = opened(IconSet::Unicode);
+        // The push to trunk: no PR known.
+        let screen = h.screen(200, 34);
+        assert!(!screen.contains("what changed"), "{screen}");
+        assert!(screen.contains("o browser"), "{screen}");
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('i'));
+        assert!(commands_of(&mut h).is_empty());
+        assert!(
+            h.screen(200, 34)
+                .contains("this push's PR is not known; o opens the change on GitHub")
+        );
+        // The merge of #14437: a PR, but no push.
+        h.press(KeyCode::Char('j'));
+        assert!(!h.screen(200, 34).contains("what changed"));
+        h.press(KeyCode::Char('i'));
+        assert!(commands_of(&mut h).is_empty());
+        assert!(
+            h.screen(200, 34)
+                .contains("nothing to compare: this event is not a push")
+        );
+        // A push that made its branch has no head before it.
+        let mut f = feed();
+        f.rows[2].event.before_oid = Some("0".repeat(40));
+        h.app.update(&Update::Activity(Box::new(f)));
+        h.press(KeyCode::Char('j'));
+        assert!(h.screen(200, 34).contains("#4812"));
+        assert!(!h.screen(200, 34).contains("what changed"));
+        h.press(KeyCode::Char('i'));
+        assert!(commands_of(&mut h).is_empty());
+        // With no push to compare shown, `i` drops out.
+        let mut f = feed();
+        for r in &mut f.rows {
+            r.pr = None;
+        }
+        h.app.update(&Update::Activity(Box::new(f)));
+        assert!(!h.app.hints().iter().any(|(e, _)| e.hint == "i"));
     }
 
     /// NEX-162: the activity feed names the history progress too, while
@@ -24077,6 +24261,10 @@ fn a_key_the_row_cannot_use_keeps_its_cell_blank() {
         let without = keys(&h, w, rows);
         h.press(KeyCode::Char('j'));
         blanked(&keys(&h, w, rows), &without, &go);
+        // The merge, then a force push to a PR: only `i` (NEX-314).
+        let merge = keys(&h, w, rows);
+        h.press(KeyCode::Char('j'));
+        blanked(&keys(&h, w, rows), &merge, large(&["i what changed"]));
         // The CI board: a PR, then a red branch (NEX-289).
         let mut h = ci_board::shown(IconSet::Unicode);
         h.press(KeyCode::Char('j'));
@@ -26397,6 +26585,19 @@ mod feed_preview {
             "{screen}"
         );
         insta::assert_snapshot!(screen);
+    }
+
+    /// NEX-314: the preview of a push to a PR ngt knows names `i`; a
+    /// merge's does not.
+    #[test]
+    fn the_preview_of_a_push_names_i() {
+        let h = activity(200, 50, IconSet::Unicode);
+        let merge = pane(&h.screen(200, 50));
+        assert!(!merge.contains(" Compare"), "{merge}");
+        let mut h = h;
+        h.press(KeyCode::Char('j'));
+        let push = pane(&h.screen(200, 50));
+        assert!(push.contains(" Compare i shows what changed"), "{push}");
     }
 
     #[test]

@@ -15238,6 +15238,90 @@ mod compare {
         );
     }
 
+    /// NEX-314: a push's old head that GitHub collected. The compare
+    /// says so in plain words, with no "try again", and stores nothing;
+    /// the compare stored for other heads stays as it was. Another
+    /// failure is said as it is.
+    #[tokio::test(start_paused = true)]
+    async fn a_gone_old_head_is_said_and_stores_nothing() {
+        use crate::xray::compare::{NEW_HEAD_GONE_TEXT, OLD_HEAD_GONE, OLD_HEAD_GONE_TEXT};
+        fresh_clock();
+        let (mut run, state, dir) = open_session("compare-gone").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let mut kept = rewritten(2);
+        kept.a = o('c');
+        cache
+            .record_version_compare(pr_id(1), kept.clone())
+            .await
+            .unwrap();
+        let stored = async || {
+            (
+                cache
+                    .version_compare(pr_id(1), o('a'), o('b'))
+                    .await
+                    .unwrap(),
+                cache
+                    .version_compare(pr_id(1), o('c'), o('b'))
+                    .await
+                    .unwrap(),
+            )
+        };
+        let before = stored().await;
+        assert_eq!(before.0, None);
+        let failed = |u: &Update| match u {
+            Update::CompareFailed {
+                message, counting, ..
+            } => Some((message.clone(), *counting)),
+            _ => None,
+        };
+        for (error, said) in [
+            (
+                Error::NotFound {
+                    what: OLD_HEAD_GONE.into(),
+                },
+                OLD_HEAD_GONE_TEXT,
+            ),
+            (
+                Error::NotFound {
+                    what: crate::xray::compare::HEAD_GONE.into(),
+                },
+                NEW_HEAD_GONE_TEXT,
+            ),
+        ] {
+            state.compares.lock().unwrap().push_back(Err(error));
+            run.send(Command::Compare {
+                id: pr_id(1),
+                a: o('a'),
+                b: o('b'),
+                refresh: true,
+            })
+            .await;
+            let u = run.until(|u| failed(u).is_some()).await;
+            assert_eq!(failed(&u), Some((said.to_owned(), false)));
+            assert_eq!(stored().await, before, "the cache is unchanged");
+        }
+        state
+            .compares
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::Network {
+                host: "github.com".into(),
+                message: "timed out".into(),
+            }));
+        run.send(Command::Compare {
+            id: pr_id(1),
+            a: o('a'),
+            b: o('b'),
+            refresh: true,
+        })
+        .await;
+        let u = run.until(|u| failed(u).is_some()).await;
+        let (message, _) = failed(&u).unwrap();
+        assert!(message.contains("timed out"), "{message}");
+        assert_eq!(stored().await, before);
+        assert_eq!(state.lanes_of("compare_versions"), [Lane::User; 3]);
+    }
+
     /// A stored compare shows at once, with no read; leaving it stops its
     /// counting: a step that was running stores nothing.
     #[tokio::test(start_paused = true)]

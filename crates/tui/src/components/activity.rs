@@ -95,6 +95,19 @@ const KEYS: &[Entry] = &[
         group: Group::Act,
         short: "browser",
     },
+    // NEX-314: what a push changed, as `i` in `:next` and the diff: the
+    // PR's versions compare from the head before the push to the head
+    // after it.
+    Entry {
+        keys: &[Key::char('i')],
+        hint: "i",
+        label: "what changed",
+        // Below `o` (3): a key that works never gives way to `i`'s blank
+        // cell on a row it cannot use (review of #470).
+        priority: 4,
+        group: Group::Act,
+        short: "what changed",
+    },
     // NEX-159: the list's `/`, with the feed's own fields.
     Entry {
         keys: &[Key::char('/')],
@@ -143,14 +156,15 @@ const PAGE: usize = 2;
 const ENDS: usize = 3;
 const SYNC: usize = 4;
 const BROWSE: usize = 5;
-const FILTER: usize = 6;
-const CLEAR: usize = 7;
-const FACETS: usize = 8;
-const OLDER: usize = 9;
-const DIFF: usize = 11;
-const CHECKS: usize = 12;
-const PREVIEW: usize = 13;
-const SCROLL_PREVIEW: usize = 14;
+const COMPARE: usize = 6;
+const FILTER: usize = 7;
+const CLEAR: usize = 8;
+const FACETS: usize = 9;
+const OLDER: usize = 10;
+const DIFF: usize = 12;
+const CHECKS: usize = 13;
+const PREVIEW: usize = 14;
+const SCROLL_PREVIEW: usize = 15;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Row {
@@ -178,6 +192,10 @@ pub struct ActivityView {
     note: Option<Message>,
     /// The PR that Enter asked for, until it opens or fails (NEX-231).
     finding: Option<PrTarget>,
+    /// The push `i` compares, while its PR is found (NEX-314), and the
+    /// compare to open when it is.
+    comparing: Option<(PrTarget, Push)>,
+    then: Option<Action>,
     /// My world's sync runs now (NEX-157).
     reading: bool,
     /// The user's time zone: days and clock times are local.
@@ -191,11 +209,12 @@ pub struct ActivityView {
     /// The values the session sent, for the filter's popup (NEX-179).
     values: std::sync::Arc<ngt_core::complete::Values>,
     passing: usize,
-    /// A row shown has a known PR, or a page `o` opens: Enter and `o`
-    /// keep their cells on the others (NEX-280). Set where the rows are
-    /// built, never in a frame.
+    /// A row shown has a known PR, or a page `o` opens, or a push `i`
+    /// compares: Enter, `o` and `i` keep their cells on the others
+    /// (NEX-280). Set where the rows are built, never in a frame.
     any_pr: bool,
     any_page: bool,
+    any_push: bool,
     /// The feed's heat by weekday and local hour (NEX-263), built when
     /// a feed arrives, never in a frame.
     heat: Option<HeatGrid>,
@@ -372,6 +391,8 @@ impl ActivityView {
             page: std::cell::Cell::new(20),
             note: None,
             finding: None,
+            comparing: None,
+            then: None,
             reading: false,
             tz,
             pinned: None,
@@ -381,6 +402,7 @@ impl ActivityView {
             passing: 0,
             any_pr: false,
             any_page: false,
+            any_push: false,
             heat: None,
             preview: super::preview::Preview::default(),
             pane: super::preview::Shared::default(),
@@ -450,6 +472,17 @@ impl ActivityView {
             lines.extend(fact("Commits", vec![Span::raw(n.to_string())], cols, t));
         }
         lines.extend(fact("Actor", vec![Span::raw(who_of(e))], cols, t));
+        if push_of(row).is_some() {
+            lines.extend(fact(
+                "Compare",
+                vec![
+                    Span::styled("i", t.key),
+                    Span::styled(" shows what changed", t.muted),
+                ],
+                cols,
+                t,
+            ));
+        }
         // With nothing to read, the event itself is the title.
         let title = Self::preview_key(row)
             .is_none()
@@ -587,7 +620,7 @@ impl ActivityView {
         let mut rows = Vec::new();
         let mut day = None;
         let mut passing = 0;
-        let (mut any_pr, mut any_page) = (false, false);
+        let (mut any_pr, mut any_page, mut any_push) = (false, false, false);
         // No time on events: `now` does not change the answer.
         for (i, r) in feed
             .rows
@@ -598,6 +631,7 @@ impl ActivityView {
             passing += 1;
             any_pr |= r.pr.is_some();
             any_page |= Self::has_page(r);
+            any_push |= push_of(r).is_some();
             if let Some(d) = local(r.event.occurred_at_ms, tz).map(|z| z.date())
                 && Some(d) != day
             {
@@ -609,6 +643,7 @@ impl ActivityView {
         self.passing = passing;
         self.any_pr = any_pr;
         self.any_page = any_page;
+        self.any_push = any_push;
         self.rows = rows;
         self.top = self.top.min(self.rows.len().saturating_sub(1));
         let at = keep.and_then(|k| {
@@ -1022,6 +1057,61 @@ fn ref_name(git_ref: &str) -> String {
         .unwrap_or_else(|| git_ref.to_owned())
 }
 
+/// A push that `i` compares (NEX-314): the heads before and after it,
+/// and the kind as a row says it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Push {
+    before: String,
+    after: String,
+    kind: &'static str,
+}
+
+/// The PR and push of `row` that `i` compares: a push or a force push to
+/// the head branch of a PR ngt knows, with a head before it and one after
+/// it. A push to another branch (a landing on main) holds no two versions
+/// of the PR (review of #470).
+fn push_of(row: &FeedRow) -> Option<(u64, Push)> {
+    if !row.pr_branch {
+        return None;
+    }
+    let kind = match row.event.kind.as_str() {
+        "push" => "push",
+        "force_push" => "force-push",
+        _ => return None,
+    };
+    let head = |o: &Option<String>| {
+        o.as_deref()
+            .filter(|o| ngt_core::xray::compare::is_oid(o) && o.bytes().any(|b| b != b'0'))
+            .map(str::to_owned)
+    };
+    let (before, after) = (head(&row.event.before_oid)?, head(&row.event.after_oid)?);
+    (before != after).then_some((
+        row.pr?,
+        Push {
+            before,
+            after,
+            kind,
+        },
+    ))
+}
+
+/// Why `i` does not compare `row` (NEX-314).
+fn no_push(row: &FeedRow) -> &'static str {
+    let e = &row.event;
+    let none = |o: &Option<String>| o.as_deref().is_none_or(|o| o.bytes().all(|b| b == b'0'));
+    if !matches!(e.kind.as_str(), "push" | "force_push") {
+        "nothing to compare: this event is not a push"
+    } else if none(&e.before_oid) {
+        "nothing to compare: this push made the branch"
+    } else if row.pr.is_none() {
+        "this push's PR is not known; o opens the change on GitHub"
+    } else if !row.pr_branch {
+        "nothing to compare: this push is not to its PR's branch; o opens it on GitHub"
+    } else {
+        "nothing to compare: GitHub gave no head before and after this push"
+    }
+}
+
 /// Who acted, as an event's row says it.
 fn who_of(e: &EventRecord) -> String {
     super::text::author(e.actor_login.as_deref())
@@ -1066,6 +1156,29 @@ impl ActivityView {
         self.finding = Some(target.clone());
         self.note = Some(Message::info(super::landed::opening(goal, number)));
         Action::Find(target, goal)
+    }
+
+    /// `i`: find the chosen push's PR, then compare its heads (NEX-314).
+    /// The compare reads GitHub only now, in the user lane.
+    fn compare(&mut self) -> Action {
+        let Some(row) = self.chosen() else {
+            return Action::Consumed;
+        };
+        let Some((number, push)) = push_of(row) else {
+            self.note = Some(Message::info(no_push(row)));
+            return Action::Consumed;
+        };
+        let target = PrTarget::Ref {
+            host: None,
+            full_name: row.repo.clone(),
+            number,
+        };
+        self.note = Some(Message::info(format!(
+            "comparing the {} to #{number}",
+            push.kind
+        )));
+        self.comparing = Some((target.clone(), push));
+        Action::Send(Command::Find(target))
     }
 }
 
@@ -1119,6 +1232,14 @@ impl Component for ActivityView {
     /// again.
     fn came_back(&mut self) {
         self.preview.came_back();
+        // A compare found while another view was on top must not open
+        // over this one later (NEX-289).
+        self.comparing = None;
+        self.then = None;
+    }
+
+    fn take_action(&mut self) -> Option<Action> {
+        self.then.take()
     }
 
     fn share_preview(&mut self, pane: &super::preview::Shared) {
@@ -1140,6 +1261,8 @@ impl Component for ActivityView {
             // Only where the preview fits (NEX-44, as the list's).
             PREVIEW => self.pane.room(),
             SCROLL_PREVIEW => self.preview_on() && self.chosen().is_some(),
+            // A push to a PR ngt knows, with both heads (NEX-314).
+            COMPARE => !self.typing() && self.chosen().and_then(push_of).is_some(),
             OLDER => self.feed.as_ref().is_some_and(|f| {
                 if f.filter == self.filter {
                     self.filter.older(f.total).is_some()
@@ -1151,10 +1274,13 @@ impl Component for ActivityView {
         }
     }
 
-    /// Enter, `d` and `C` on an event whose PR is not known, and `o` on
-    /// one with nothing to open, say why.
+    /// Enter, `d` and `C` on an event whose PR is not known, `o` on one
+    /// with nothing to open, and `i` on one that is no push to a known
+    /// PR, say why.
     fn answers(&self, index: usize) -> bool {
-        matches!(index, OPEN | DIFF | CHECKS | BROWSE) && !self.typing() && self.chosen().is_some()
+        matches!(index, OPEN | DIFF | CHECKS | BROWSE | COMPARE)
+            && !self.typing()
+            && self.chosen().is_some()
     }
 
     /// They keep their cells there while another event shown has a PR
@@ -1163,6 +1289,7 @@ impl Component for ActivityView {
         self.answers(index)
             && match index {
                 OPEN | DIFF | CHECKS => self.any_pr,
+                COMPARE => self.any_push,
                 _ => self.any_page,
             }
     }
@@ -1344,6 +1471,7 @@ impl Component for ActivityView {
                 return Action::Send(cmd);
             }
             (SCROLL_PREVIEW, code) => self.preview.scroll(code == KeyCode::Char('J')),
+            (COMPARE, _) => return self.compare(),
             _ => return Action::None,
         }
         Action::Consumed
@@ -1378,6 +1506,24 @@ impl Component for ActivityView {
                 target, message, ..
             } if self.finding.as_ref() == Some(target) => {
                 self.finding = None;
+                self.note = Some(Message::failure(message.clone()));
+            }
+            Update::Found { target, pr }
+                if self.comparing.as_ref().is_some_and(|(t, _)| t == target) =>
+            {
+                if let Some((_, push)) = self.comparing.take() {
+                    self.then = Some(Action::Push(Box::new(super::compare::CompareView::pushed(
+                        (**pr).clone(),
+                        push.before,
+                        push.after,
+                        push.kind,
+                    ))));
+                }
+            }
+            Update::FindFailed {
+                target, message, ..
+            } if self.comparing.as_ref().is_some_and(|(t, _)| t == target) => {
+                self.comparing = None;
                 self.note = Some(Message::failure(message.clone()));
             }
             Update::PreviewNumber { .. }

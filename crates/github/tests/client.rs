@@ -7639,6 +7639,66 @@ mod xray {
         mock2.assert_async().await;
     }
 
+    /// NEX-314: which head is gone. GitHub's GraphQL gives `null` for a
+    /// collected commit, and its REST compare 422 or 404 (doc 34): the old
+    /// head (`a`, a force push's) and the new one are told apart, and
+    /// nothing is stored.
+    #[tokio::test]
+    async fn a_gone_head_is_named_and_stores_nothing() {
+        use ngt_core::xray::compare::{HEAD_GONE, OLD_HEAD_GONE};
+        let (dir, cache, id, _) = stored_tree("compare-gone").await;
+        let what = |e: ngt_core::Error| match e {
+            ngt_core::Error::NotFound { what } => what,
+            e => panic!("{e}"),
+        };
+        // GraphQL: the old head is `null`.
+        let (server, gh) = setup().await;
+        let mut gone = fixture("compare_start_ratatui_v2_v3.json");
+        gone["data"]["node"]["repository"]["a"] = Value::Null;
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(gone);
+            })
+            .await;
+        let e = ngt_core::xray::compare::read(&gh, &cache, &id, V2, V3, clock)
+            .await
+            .unwrap_err();
+        assert_eq!(what(e), OLD_HEAD_GONE);
+        // REST: GraphQL still names both, the compare of the base and a
+        // head answers 422 or 404.
+        for (status, gone, kept, said) in [
+            (422, V2, V3, OLD_HEAD_GONE),
+            (404, V2, V3, OLD_HEAD_GONE),
+            (422, V3, V2, HEAD_GONE),
+        ] {
+            let (server, gh) = setup().await;
+            mount_start(&server, "compare_start_ratatui_v2_v3.json", V2).await;
+            mount_relation(&server, BASE, kept, MB_OLD, "diverged").await;
+            server
+                .mock_async(|when, then| {
+                    when.method("GET").path(compare_path(BASE, gone));
+                    then.status(status)
+                        .json_body(json!({ "message": "No commit found for SHA" }));
+                })
+                .await;
+            let e = ngt_core::xray::compare::read(&gh, &cache, &id, V2, V3, clock)
+                .await
+                .unwrap_err();
+            assert_eq!(what(e), said, "{status} for {gone}");
+        }
+        assert_eq!(
+            cache
+                .version_compare(id.clone(), V2.into(), V3.into())
+                .await
+                .unwrap(),
+            None,
+            "nothing stored"
+        );
+        drop(cache);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A head GitHub no longer has stops the compare as not found. Each
     /// failure (403, 429, a timeout, malformed JSON, a failed later step)
     /// stores nothing: a stored compare stays as it was.

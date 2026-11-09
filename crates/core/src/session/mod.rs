@@ -4962,7 +4962,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                     id,
                     a,
                     b,
-                    message: e.to_string(),
+                    message: crate::xray::compare::failure_text(&e),
                     counting: false,
                 })
                 .await;

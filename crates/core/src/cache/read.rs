@@ -2082,6 +2082,7 @@ pub(super) fn event_feed(
             commits: None,
             pr_size: None,
             pr_size_later: false,
+            pr_branch: false,
         });
     }
     drop(stmt);
@@ -2429,6 +2430,7 @@ pub(super) fn event_page(
                     commits: None,
                     pr_size: None,
                     pr_size_later: false,
+                    pr_branch: false,
                 })
             },
         )
@@ -2567,7 +2569,12 @@ fn link_events(conn: &Connection, rows: &mut [crate::events::FeedRow]) -> Result
     let mut left = Vec::new();
     for i in ask {
         match read.get(&rows[i].event.key) {
-            Some(n) => rows[i].pr = Some(positive(*n, "PR number")?),
+            Some(n) => {
+                rows[i].pr = Some(positive(*n, "PR number")?);
+                // The read keeps only a PR whose head branch is the
+                // pushed branch.
+                rows[i].pr_branch = matches!(rows[i].event.kind.as_str(), "push" | "force_push");
+            }
             None => left.push(i),
         }
     }
@@ -2584,35 +2591,40 @@ fn link_events(conn: &Connection, rows: &mut [crate::events::FeedRow]) -> Result
     // Each (repo, commit) with the one PR that holds it; two PRs (a
     // stack) link none. CROSS JOIN keeps the asked commits outside: the
     // planner otherwise reads every PR of the repo for each.
-    let only =
-        |sql: &str, wanted: &BTreeSet<(i64, String)>| -> Result<HashMap<(i64, String), u64>> {
-            let mut stmt = conn
-                .prepare_cached(sql)
-                .map_err(|e| Error::cache("prepare event PRs", e))?;
-            let found = stmt
-                .query_map([json(&wanted)?], |r| {
-                    Ok((
-                        (r.get(0)?, r.get(1)?),
-                        r.get::<_, i64>(2)?,
-                        r.get::<_, i64>(3)?,
-                    ))
-                })
-                .map_err(|e| Error::cache("read event PR", e))?;
-            let mut out = HashMap::new();
-            for row in found {
-                let (commit, prs, number) = row.map_err(|e| Error::cache("read event PR", e))?;
-                if prs == 1 {
-                    out.insert(commit, positive(number, "PR number")?);
-                }
+    // With the PR's stored head branch, to tell its own branch's pushes
+    // from a push of its commit to another branch (NEX-314).
+    type Linked = HashMap<(i64, String), (u64, Option<String>)>;
+    let only = |sql: &str, wanted: &BTreeSet<(i64, String)>| -> Result<Linked> {
+        let mut stmt = conn
+            .prepare_cached(sql)
+            .map_err(|e| Error::cache("prepare event PRs", e))?;
+        let found = stmt
+            .query_map([json(&wanted)?], |r| {
+                Ok((
+                    (r.get(0)?, r.get(1)?),
+                    r.get::<_, i64>(2)?,
+                    r.get::<_, i64>(3)?,
+                    r.get::<_, Option<String>>(4)?,
+                ))
+            })
+            .map_err(|e| Error::cache("read event PR", e))?;
+        let mut out = HashMap::new();
+        for row in found {
+            let (commit, prs, number, head_ref) =
+                row.map_err(|e| Error::cache("read event PR", e))?;
+            if prs == 1 {
+                out.insert(commit, (positive(number, "PR number")?, head_ref));
             }
-            Ok(out)
-        };
+        }
+        Ok(out)
+    };
     let wanted = ask
         .iter()
         .map(|&i| commit_of(&rows[i]))
         .collect::<Result<BTreeSet<_>>>()?;
     let by_head = only(
-        "SELECT j.value ->> 0, j.value ->> 1, count(DISTINCT p.number), max(p.number)
+        "SELECT j.value ->> 0, j.value ->> 1, count(DISTINCT p.number), max(p.number),
+                max(p.head_ref)
          FROM json_each(?1) j
          CROSS JOIN pull_requests p
            ON p.repo_db_id = j.value ->> 0 AND p.head_sha = j.value ->> 1
@@ -2627,7 +2639,8 @@ fn link_events(conn: &Connection, rows: &mut [crate::events::FeedRow]) -> Result
         HashMap::new()
     } else {
         only(
-            "SELECT j.value ->> 0, j.value ->> 1, count(DISTINCT p.number), max(p.number)
+            "SELECT j.value ->> 0, j.value ->> 1, count(DISTINCT p.number), max(p.number),
+                    max(p.head_ref)
              FROM json_each(?1) j
              CROSS JOIN pr_commits c ON c.oid = j.value ->> 1
              CROSS JOIN pull_requests p ON p.pk = c.pr_pk AND p.repo_db_id = j.value ->> 0
@@ -2638,10 +2651,15 @@ fn link_events(conn: &Connection, rows: &mut [crate::events::FeedRow]) -> Result
     let mut left = Vec::new();
     for i in ask {
         let commit = commit_of(&rows[i])?;
-        rows[i].pr = by_head
-            .get(&commit)
-            .or_else(|| by_commit.get(&commit))
-            .copied();
+        let linked = by_head.get(&commit).or_else(|| by_commit.get(&commit));
+        rows[i].pr = linked.map(|(n, _)| *n);
+        // Its own branch only when the PR's stored head branch is the
+        // pushed one: a PR's head can also be main's new tip.
+        rows[i].pr_branch = matches!(rows[i].event.kind.as_str(), "push" | "force_push")
+            && linked.is_some_and(|(_, head)| {
+                head.as_deref()
+                    .is_some_and(|h| rows[i].event.git_ref.strip_prefix("refs/heads/") == Some(h))
+            });
         if rows[i].pr.is_none() {
             left.push(i);
         }
@@ -2820,6 +2838,8 @@ fn link_by_branch(
             .collect();
         if let [(Fits::Yes, n)] = fits.as_slice() {
             rows[i].pr = Some(positive(*n, "PR number")?);
+            // Linked by its branch, which is the PR's head branch.
+            rows[i].pr_branch = true;
         }
     }
     Ok(())

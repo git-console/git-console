@@ -11229,6 +11229,67 @@ mod flow_rows {
         drop(dir);
     }
 
+    /// NEX-314 review: only a push to the PR's own head branch is a step
+    /// between two versions of the PR. A landing push on main and a
+    /// fast-forward of main to the PR's head link the PR, but not its
+    /// branch.
+    #[tokio::test]
+    async fn only_a_push_to_the_prs_own_branch_is_on_its_branch() {
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup(
+            "activity-pr-branch",
+            vec![
+                ev(1, "push", main, 'd'),
+                ev(2, "push", "refs/heads/feature", '7'),
+                ev(3, "push", main, '7'),
+                ev(4, "force_push", "refs/heads/other", '7'),
+            ],
+        )
+        .await;
+        let mut d = detail(vec![], vec![]);
+        d.pr = with_ci(pr(1, 43, "Stored title", 10), Some(CiState::Success), None);
+        let details = d.pr.details.as_mut().unwrap();
+        details.head_sha = Some(oid('7'));
+        details.head_ref = Some("feature".into());
+        cache.record_pr_detail(T, d).await.unwrap();
+        cache
+            .record_landed(
+                landed(
+                    vec![commit(1, 'd', 0, PrLink::Pr(43), Some("Stored title"))],
+                    &[1],
+                    vec![],
+                ),
+                T,
+                T,
+            )
+            .await
+            .unwrap();
+        let window = read::Window {
+            since_ms: Some(T - 86_400_000),
+            after: None,
+            mark_after: None,
+            now_ms: 0,
+        };
+        let feed = cache
+            .event_feed(crate::events::Filter::default(), window, vec![1])
+            .await
+            .unwrap();
+        let got: Vec<_> = feed
+            .rows
+            .iter()
+            .map(|r| (r.event.key.as_str(), r.pr, r.pr_branch))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("activity:1", Some(43), false),
+                ("activity:2", Some(43), true),
+                ("activity:3", Some(43), false),
+                ("activity:4", Some(43), false),
+            ]
+        );
+    }
+
     #[tokio::test]
     async fn activity_pr_sizes_belong_to_the_event_head_or_its_landing() {
         let main = "refs/heads/main";

@@ -626,10 +626,38 @@ pub struct Ask {
     pub b: String,
 }
 
-/// What `Error::NotFound` says when a version's head is gone from the
+/// What `Error::NotFound` says when the newer head `b` is gone from the
 /// host (collected after a force push). The diff since my review
-/// (NEX-299) tells this case apart by it.
+/// (NEX-299) tells this case apart by it (`head_gone`).
 pub const HEAD_GONE: &str = "a version's head on GitHub (collected after a force push)";
+
+/// What `Error::NotFound` says when the older head `a` is gone from the
+/// host (NEX-314): GitHub's GraphQL gives `null` for it, its REST
+/// compare 404 or 422 (doc 34). A force push's old head is the one at
+/// risk.
+pub const OLD_HEAD_GONE: &str = "the old head on GitHub (collected after a force push)";
+
+/// What a failed compare says when a head is gone: a read again finds
+/// nothing, so the view offers none.
+pub const OLD_HEAD_GONE_TEXT: &str =
+    "the old head is gone from GitHub (collected after a force push)";
+pub const NEW_HEAD_GONE_TEXT: &str =
+    "the new head is gone from GitHub (collected after a force push)";
+
+/// A head of the compare is gone from the host.
+pub fn head_gone(e: &Error) -> bool {
+    matches!(e, Error::NotFound { what } if what == HEAD_GONE || what == OLD_HEAD_GONE)
+}
+
+/// What a failed compare says to the user: a head that is gone in plain
+/// words (NEX-314), else the error as it is.
+pub fn failure_text(e: &Error) -> String {
+    match e {
+        Error::NotFound { what } if what == OLD_HEAD_GONE => OLD_HEAD_GONE_TEXT.to_owned(),
+        Error::NotFound { what } if what == HEAD_GONE => NEW_HEAD_GONE_TEXT.to_owned(),
+        e => e.to_string(),
+    }
+}
 
 /// A 40- or 64-character lower-case hex object ID.
 pub fn is_oid(s: &str) -> bool {

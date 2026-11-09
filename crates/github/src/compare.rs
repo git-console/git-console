@@ -196,17 +196,24 @@ pub async fn compare_versions(
         .filter(|o| is_oid(o))
         .ok_or_else(|| bad(client, "base"))?;
     let repo = node.repository.ok_or_else(|| bad(client, "repository"))?;
+    use ngt_core::xray::compare::{HEAD_GONE, OLD_HEAD_GONE};
     let tree = |c: Option<WithTree>| c.and_then(|c| c.tree).map(|t| t.oid);
-    let (Some(a_tree), Some(b_tree)) = (tree(repo.a), tree(repo.b)) else {
-        return Err(Error::NotFound {
-            what: ngt_core::xray::compare::HEAD_GONE.into(),
-        });
+    // Which head is gone (NEX-314): a force push's old head is the one
+    // GitHub collects.
+    let gone = |what: &str| Error::NotFound { what: what.into() };
+    let Some(a_tree) = tree(repo.a) else {
+        return Err(gone(OLD_HEAD_GONE));
+    };
+    let Some(b_tree) = tree(repo.b) else {
+        return Err(gone(HEAD_GONE));
     };
     // A head that is its own merge base is in the base (a merged PR):
     // its merge base says nothing.
     let own = |head: &str, r: Relation| (r.merge_base != head).then_some(r);
-    let a_rel = own(a, relation(client, ask.repo_db_id, &base_oid, a).await?);
-    let b_rel = own(b, relation(client, ask.repo_db_id, &base_oid, b).await?);
+    let a_rel = relation(client, ask.repo_db_id, &base_oid, a).await;
+    let a_rel = own(a, a_rel.map_err(|e| head_gone(e, OLD_HEAD_GONE))?);
+    let b_rel = relation(client, ask.repo_db_id, &base_oid, b).await;
+    let b_rel = own(b, b_rel.map_err(|e| head_gone(e, HEAD_GONE))?);
     let a_base = a_rel.as_ref().map(|r| r.merge_base.clone());
     let b_base = b_rel.as_ref().map(|r| r.merge_base.clone());
     let how = match (&a_base, &b_base) {
@@ -269,6 +276,27 @@ pub async fn compare_versions(
         fetched_at_ms: started_ms,
         own_complete,
     })
+}
+
+/// The compare of the base and a head that GraphQL still found: REST
+/// answers 404 or 422 for a commit GitHub collected (doc 34), so that
+/// is the head gone, never a missing repo or base.
+///
+/// This is an assumption: GitHub documents no reason for a 404 or 422
+/// here. It is safe enough because the first query found the PR, its
+/// repository, its base and both heads' trees a moment before, so the
+/// one thing this compare can still miss is the head itself (collected
+/// between the two reads, or answered by REST before GraphQL forgets
+/// it). Nothing is stored on this path, and the error says only that
+/// the head is gone.
+fn head_gone(e: Error, what: &str) -> Error {
+    match e {
+        Error::NotFound { .. } => Error::NotFound { what: what.into() },
+        Error::Host { message, .. } if message.starts_with("HTTP 422") => {
+            Error::NotFound { what: what.into() }
+        }
+        e => e,
+    }
 }
 
 /// The files of `a...b` when `b` descends from `a`: page 1 of GitHub's

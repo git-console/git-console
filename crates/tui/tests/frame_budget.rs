@@ -1793,6 +1793,7 @@ fn open_full_activity(app: &mut ngt_tui::app::App, pr: impl Fn(usize) -> Option<
             commits: None,
             pr_size: None,
             pr_size_later: false,
+            pr_branch: false,
             new: i % 5 == 0,
         })
         .collect();

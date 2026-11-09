@@ -24,7 +24,7 @@ use crate::diff::order::Order;
 use crate::diff::rows::{DiffRows, Inner, Row};
 use crate::diff::{FileDiff, LineKind, PrDiff};
 use crate::xray::compare::{
-    Compare, CompareFile, HEAD_GONE, How, Lines, OwnChange, OwnPair, Size, is_oid, own_pairs,
+    Compare, CompareFile, How, Lines, OwnChange, OwnPair, Size, head_gone, is_oid, own_pairs,
 };
 use crate::xray::interdiff::{self, NoLines};
 use crate::{Error, Result};
@@ -127,7 +127,7 @@ pub async fn read<P: crate::provider::Provider>(
             let provider = connected(provider)?;
             match crate::xray::compare::read(provider, cache, id, from, to, clock).await {
                 Ok(_) => {}
-                Err(Error::NotFound { what }) if what == HEAD_GONE => {
+                Err(e) if head_gone(&e) => {
                     return not_known(NotKnown::ForcePush);
                 }
                 Err(e) => return Err(e),

@@ -22,6 +22,12 @@ actionable.
   Any test that needs an `NGT_DEBUG_*` override gets the same
   `cfg_attr(not(debug_assertions), ignore)`: the speed gates job runs
   `terminal.rs` in release (NEX-191).
+- A TUI test against a fake GitHub (`gone_head_github` in
+  `terminal.rs`, NEX-314) must wait until the session holds its
+  provider: the list draws from the cache before the viewer's answer,
+  and a key pressed then says "not connected to the host" (5 of 8
+  runs). Nothing on screen tells; wait for the fake's second request.
+  A fresh cached section syncs nothing at start.
 - Terminal tests find a frame's end (`ESC[?2026l`) and the probe
   (`ESC[c`) across reads (`arrived`, NEX-211): a marker split over two
   reads was missed before. A key test waits for the frame that shows

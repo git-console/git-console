@@ -138,6 +138,54 @@ fn record(cache_dir: &Path, state_dir: &Path, prs: Vec<PrRecord>, now_ms: i64) {
     accounts::remember(state_dir, &owner).unwrap();
 }
 
+/// A cache whose review queue holds one PR, `example-org/service-01#10001`,
+/// and whose activity holds a force push to it (NEX-314): from `before`
+/// to the PR's head. Returns `(before, after)`.
+#[allow(dead_code)]
+pub fn write_force_push(cache_dir: &Path, state_dir: &Path) -> (String, String) {
+    let now_ms = ngt_core::time::now_ms();
+    let mut one = pr(1, now_ms);
+    // The force push is to the PR's own head branch.
+    one.details.as_mut().unwrap().head_ref = Some("fix-race".into());
+    let repo_db_id = one.repo.db_id;
+    let after = one.details.as_ref().unwrap().head_sha.clone().unwrap();
+    let before = "ab".repeat(20);
+    record(cache_dir, state_dir, vec![one], now_ms);
+    let cache = Cache::open(cache_dir, &owner()).unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    rt.block_on(cache.mark_world(vec![repo_db_id], now_ms))
+        .unwrap();
+    let event = ngt_core::events::EventRecord {
+        key: "activity:1".into(),
+        repo_db_id,
+        kind: "force_push".into(),
+        git_ref: "refs/heads/fix-race".into(),
+        before_oid: Some(before.clone()),
+        after_oid: Some(after.clone()),
+        actor_login: Some("lena".into()),
+        actor_db_id: Some(3),
+        occurred_at: "host time 1".into(),
+        occurred_at_ms: now_ms - 60_000,
+    };
+    rt.block_on(cache.record_repo_events(
+        ngt_core::events::RepoEvents {
+            repo_db_id,
+            events: vec![event],
+            etag: None,
+            complete_since_ms: Some(0),
+            not_modified: false,
+            older_cursor: None,
+        },
+        now_ms,
+        now_ms,
+    ))
+    .unwrap();
+    (before, after)
+}
+
 /// An event store for the agent commands (NEX-62): one repo, `org/app`,
 /// in the account marked as the last one. Only `cli.rs` uses it; the
 /// other test binary compiles it too.

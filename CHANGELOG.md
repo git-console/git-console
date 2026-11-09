@@ -7,6 +7,17 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `i` on a push or force push in activity shows what it changed
+  (NEX-314): the versions compare of its PR, from the head before the
+  push to the head after it, with the base's changes folded and
+  GitHub's counts. It needs the push's PR; on other rows `o` still
+  opens the change on GitHub. The preview says `Compare  i shows what
+  changed`. It reads GitHub only on the key: the PR when ngt has not
+  stored it, then for a plain push 1 GraphQL and 4 REST reads; a force
+  push reads more (up to 10 tree queries, and the blobs whose lines ngt
+  counts). Only a push to the PR's own branch offers `i`: a landing on
+  main does not. When GitHub no longer has the old head, the compare
+  says so and stores nothing.
 - `ngt sync` on a terminal says each step on stderr before it reads it:
   each section, then my world (NEX-224). A sync can take a minute.
   JSON output and pipes get none of these lines.

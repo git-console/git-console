@@ -1324,6 +1324,13 @@ pub struct FeedRow {
     /// newest size ngt read after the push (founder report 2026-11-06).
     /// `false`: the size at this event's head, or no size.
     pub pr_size_later: bool,
+    /// The event is a push or force push to its PR's own head branch
+    /// (NEX-314): linked by the PR read of its branch, by the branch, or
+    /// by a stored head or commit of a PR whose head branch it names.
+    /// Never a landing, nor a push to another branch whose commit a PR
+    /// holds (a fast-forward of main to a PR's head). Only then are its
+    /// two heads two versions of the PR.
+    pub pr_branch: bool,
 }
 
 /// One look at the feed: when, and the store's insertion cursor then.
