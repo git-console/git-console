@@ -255,8 +255,9 @@ mean the same on every machine.
 ## `[[scopes]]`
 
 Named scopes (NEX-321). A scope is one filter that every TUI view
-applies: the PR list, `:next`, and the views that open from them. Use it
-to see only the repos you care about, wherever you go. `S` or
+applies: the PR list, `:next`, activity, landed, `:ci`, `:overlap`, the
+views that open from them, the red-main badge and the alerts. Use it to
+see only the repos you care about, wherever you go. `S` or
 `:scope <name>` chooses one; `:scope off` turns it off.
 
 ```toml
@@ -294,8 +295,15 @@ filter = "cli/cli rust-lang/rust"
 - An explicit ask wins: a `/` filter with a full `repo:owner/name` (or
   `@owner/name`) the scope does not hold shows that repo, and so does a
   PR opened by number. The top line then says `outside scope <name>`.
-- Each view counts what the scope hides (`12 outside scope work`), so
-  a hidden PR that waits on you is never lost in silence.
+- Each view counts what the scope hides (`12 PRs outside scope work`;
+  activity, landed and `:ci`: `3 repos outside scope work`), so a hidden
+  PR that waits on you is never lost in silence. Activity's heatmap and
+  landed's counts, release lines and red line count only the repos in
+  the scope. `--repo` names one repo, read whatever the scope, and
+  marked `outside scope`.
+- The red-main badge counts only the default branches in the scope,
+  and alerts come only for PRs and branches in it. One outside it never
+  alerts, also when the scope later grows to hold it.
 - You can also type a scope that has no name: `:scope acme/api`, or
   the same in the `S` picker. Both complete the repos and orgs ngt
   knows, and offer the nearest names for a typo. The last five typed

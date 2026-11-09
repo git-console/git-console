@@ -643,6 +643,11 @@ actionable.
   prefs, or a view opened later shows everything. A view counts its rows
   per repo through `Component::scope_tally`, so the `S` picker can count
   any scope as the user types it, and says it shows a repo
-  asked outside the scope through `Component::outside_scope`. `S` has
+  asked outside the scope through `Component::outside_scope`. The feeds,
+  `:ci` and `:overlap` read under the session's copy of the scope
+  (`Session::scoped_world`, never the CLI's world): they hold the
+  `Active` only to say what it hides (`outside` in their data), and
+  `Component::on_scope_changed` reads the view on top again; the views
+  under it read again on Back. `S` has
   priority 9 in `GLOBAL`: at 3 it pushed `s sort` out of the list's
   grid.

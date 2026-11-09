@@ -150,6 +150,8 @@ pub struct OverlapView {
     error: Option<String>,
     /// A section syncs now (NEX-157).
     syncing: bool,
+    /// The scope (NEX-321): the session reads the map under it.
+    scope: ngt_core::scope::Active,
     /// Every row, built once per map; only the rows on screen are drawn.
     rows: Vec<Row>,
     /// The rows that hold a PR, in order: the cursor moves over these.
@@ -176,6 +178,7 @@ impl OverlapView {
             map: None,
             error: None,
             syncing: false,
+            scope: ngt_core::scope::Active::Off,
             rows: Vec::new(),
             items: Vec::new(),
             sel: 0,
@@ -416,11 +419,16 @@ impl OverlapView {
         if !map.not_known.is_empty() {
             counts.push_str(&format!(", {} not known", map.not_known.len()));
         }
-        let mut out = vec![Line::from(vec![
+        let mut head = vec![
             Span::styled(" Overlap", t.title),
             Span::raw(format!(" in {scope} · ")),
             Span::raw(counts),
-        ])];
+        ];
+        let hidden = super::outside_scope(&self.scope, map.outside as u64, "open PR", "open PRs");
+        if let Some(hidden) = hidden {
+            head.push(Span::styled(format!(" · {hidden}"), t.muted));
+        }
+        let mut out = vec![Line::from(head)];
         // The rows stay: warn, as the list's banner (design.md); only a
         // map that cannot be read at all is in alert.
         for p in &map.problems {
@@ -658,6 +666,15 @@ impl Component for OverlapView {
         Some(self.read())
     }
 
+    fn on_scope_changed(&self) -> Option<Command> {
+        Some(self.read())
+    }
+
+    /// `--repo` names one repo, read whatever the scope (NEX-321).
+    fn outside_scope(&self, scope: &ngt_core::scope::Scope) -> bool {
+        self.repo.as_deref().is_some_and(|r| !scope.holds(r))
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         KEYS
     }
@@ -745,6 +762,7 @@ impl Component for OverlapView {
             }
             Update::OverlapFailed(e) => self.error = Some(e.clone()),
             Update::Syncing(on) => self.syncing = *on,
+            Update::Scope(scope) => self.scope = scope.clone(),
             _ => {}
         }
         self.pane.update(event);

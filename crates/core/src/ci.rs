@@ -129,6 +129,11 @@ pub struct CiBoard {
     pub landed_synced_at_ms: Option<i64>,
     /// My PRs in a merge queue, by repo and position.
     pub queue: Vec<QueueRow>,
+    /// Repos of my world the TUI's scope hides (NEX-321), whose branches
+    /// are not on the board. Set by the session.
+    pub outside: usize,
+    /// My open PRs the scope hides, not on the board nor in its counts.
+    pub mine_outside: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -594,11 +594,13 @@ fn branch_rows(tx: &Connection, world: &[u64], now_ms: i64) -> Result<BranchRows
 /// The `:ci` board (NEX-31, NEX-162): my open PRs from `:next`'s author
 /// search, with their stored details, and the default branches of
 /// `world` from their newest landed commits. One read transaction, so
-/// every part is one moment's.
+/// every part is one moment's. `scope`: the TUI's; my PRs it leaves out
+/// are only counted (NEX-321).
 pub(super) fn ci_board(
     conn: &Connection,
     host: &Host,
     world: &[u64],
+    scope: Option<&crate::scope::Scope>,
     limit: usize,
     now_ms: i64,
 ) -> Result<crate::ci::CiBoard> {
@@ -606,7 +608,11 @@ pub(super) fn ci_board(
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
     let key = crate::next::Source::Mine.section().key;
-    let (mine_sync, prs) = section_rows(&tx, host, &key, limit)?;
+    let (mine_sync, mut prs) = section_rows(&tx, host, &key, limit)?;
+    let all = prs.len();
+    if let Some(scope) = scope {
+        prs.retain(|p| scope.holds(&p.pr_ref.full_name));
+    }
     let mine_total = prs.len();
     let mut details = std::collections::HashMap::new();
     for pr in &prs {
@@ -625,6 +631,8 @@ pub(super) fn ci_board(
     let branches = repos.len();
     let (red, retried, branches_unknown) = crate::ci::branches(repos, now_ms);
     Ok(crate::ci::CiBoard {
+        outside: 0,
+        mine_outside: all - mine_total,
         mine,
         mine_sync,
         mine_total,
@@ -1961,6 +1969,32 @@ pub(super) fn world_repos(conn: &Connection, since_ms: i64) -> Result<Vec<u64>> 
     .collect()
 }
 
+/// The repos of my world, as `world_repos`, with their names: the TUI's
+/// scope keeps those it holds (NEX-321). `None`: the cache has no name.
+pub(super) fn world_named(conn: &Connection, since_ms: i64) -> Result<Vec<(u64, Option<String>)>> {
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT w.id, r.full_name FROM (
+               SELECT p.repo_db_id AS id FROM section_members m
+                 JOIN pull_requests p ON p.pk = m.pr_pk
+               UNION
+               SELECT repo_db_id FROM world WHERE last_in_world_ms >= ?1) w
+             LEFT JOIN repos r ON r.repo_db_id = w.id
+             ORDER BY 1",
+        )
+        .map_err(|e| Error::cache("prepare world repos", e))?;
+    let rows = stmt
+        .query_map([since_ms], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?))
+        })
+        .map_err(|e| Error::cache("read world repos", e))?;
+    rows.map(|r| {
+        let (id, name) = r.map_err(|e| Error::cache("read world repo", e))?;
+        Ok((positive(id, "repo ID")?, name))
+    })
+    .collect()
+}
+
 /// Repos of my world (as `world_repos`) that never had an event sync
 /// (NEX-162): they joined since the last one.
 pub(super) fn unsynced_world(conn: &Connection, since_ms: i64) -> Result<u64> {
@@ -2199,6 +2233,7 @@ pub(super) fn event_feed(
     let heat = event_heat(&tx, f, &kinds, &hidden, &world_json, w.now_ms, &state)?;
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     Ok(Feed {
+        outside: 0,
         filter: f.clone(),
         rows: out,
         total,
@@ -5257,6 +5292,7 @@ pub(super) fn landed_feed(
     };
     let n = |v: i64| v.max(0) as u64;
     Ok(Feed {
+        outside: 0,
         filter: f.clone(),
         rows,
         total: n(total),
@@ -6162,14 +6198,23 @@ pub(super) fn overlap_map(
     conn: &Connection,
     host: &Host,
     repo: Option<u64>,
+    scope: Option<&crate::scope::Scope>,
     now_ms: i64,
 ) -> Result<crate::overlap::Map> {
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
-    let (inputs, problems) = open_inputs(&tx, host, repo)?;
+    let (mut inputs, problems) = open_inputs(&tx, host, repo)?;
     tx.commit().map_err(|e| Error::cache("end read", e))?;
-    Ok(crate::overlap::map(inputs, now_ms, problems))
+    let all = inputs.len();
+    if let Some(scope) = scope {
+        inputs.retain(|i| scope.holds(&i.pr.pr_ref.full_name));
+    }
+    let outside = all - inputs.len();
+    Ok(crate::overlap::Map {
+        outside,
+        ..crate::overlap::map(inputs, now_ms, problems)
+    })
 }
 
 /// The open PRs in my world, of every repo or one, each with its files

@@ -402,6 +402,8 @@ pub struct LandedView {
     facets: facets::Picker,
     /// The values the session sent, for the filter's popup (NEX-179).
     values: std::sync::Arc<ngt_core::complete::Values>,
+    /// The scope (NEX-321): the session reads the feed under it.
+    scope: ngt_core::scope::Active,
     passing: usize,
     /// A row shown has a known PR: `d` keeps its cell on the others
     /// (NEX-280). Set where the rows are built, never in a frame.
@@ -643,6 +645,7 @@ impl LandedView {
             query: None,
             facets: facets::Picker::default(),
             values: std::sync::Arc::default(),
+            scope: ngt_core::scope::Active::Off,
             passing: 0,
             any_pr: false,
             any_open: false,
@@ -970,6 +973,9 @@ impl LandedView {
                     .trim_start_matches("repo "),
             )),
         ];
+        if let Some(hidden) = super::outside_scope(&self.scope, f.outside, "repo", "repos") {
+            spans.push(Span::styled(format!(" · {hidden}"), t.muted));
+        }
         // Over the whole window, not the rows loaded (NEX-266, NEX-262).
         let red = f.failed;
         if red > 0 {
@@ -2423,6 +2429,15 @@ impl Component for LandedView {
         Some(Command::Landed(self.filter.clone()))
     }
 
+    fn on_scope_changed(&self) -> Option<Command> {
+        Some(Command::Landed(self.filter.clone()))
+    }
+
+    /// A landed view of one repo reads it whatever the scope (NEX-321).
+    fn outside_scope(&self, scope: &ngt_core::scope::Scope) -> bool {
+        self.filter.repo.as_deref().is_some_and(|r| !scope.holds(r))
+    }
+
     /// As in the activity feed: my world follows my sections (NEX-185).
     fn on_section_changed(&self) -> Option<Command> {
         Some(Command::Landed(self.filter.clone()))
@@ -2538,6 +2553,7 @@ impl Component for LandedView {
                 self.error = Some(message.clone());
             }
             Update::Reading(r) => self.reading = r.feeds,
+            Update::Scope(scope) => self.scope = scope.clone(),
             Update::Found { target, .. } if self.finding.as_ref() == Some(target) => {
                 self.finding = None;
             }
@@ -2654,6 +2670,9 @@ impl Component for LandedView {
                 Some(why) => why,
                 None => "   Nothing landed in this window.",
             };
+            let all = feed.repos + feed.unsynced == 0;
+            let text = super::empty_in_scope(text, &self.scope, feed.outside, all)
+                .unwrap_or_else(|| text.to_owned());
             frame.render_widget(Line::styled(text, ctx.theme.muted), body);
             return;
         }

@@ -132,6 +132,11 @@ pub fn of_landed(rows: &[crate::landed::LandedRow], now_ms: i64) -> BTreeMap<Str
     out
 }
 
+/// The repo an alert item names: a branch's repo, or a PR ref's.
+pub fn repo_of(name: &str) -> &str {
+    name.split_once('#').map_or(name, |(repo, _)| repo)
+}
+
 /// What the last complete reads showed, per account: PRs by reason and
 /// stable ID. `None`: no read yet, so the next one is the baseline.
 #[derive(Debug, Default)]
@@ -241,6 +246,13 @@ pub fn text(items: &[(Kind, String)]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// NEX-321: the scope judges an alert by its repo.
+    #[test]
+    fn an_alert_names_its_repo() {
+        assert_eq!(repo_of("org/app#7"), "org/app");
+        assert_eq!(repo_of("org/app"), "org/app");
+    }
 
     /// A read whose stable IDs are the refs.
     fn set(items: &[(Kind, &str)]) -> Prs {

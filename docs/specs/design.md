@@ -388,6 +388,12 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   `showing` fact (`5 of 7 PRs, 12 outside`), and the empty state (`No
   PR in scope work.` and the line). Tab counts count only the rows in
   the scope.
+  Activity, landed, `:ci` and `:overlap` read my world under the scope
+  in the session, so their counts, heatmap and summary lines follow it.
+  They say what it hides at the end of the status line, muted (`· 3
+  repos outside scope work`; `:ci`: `· 3 repos, 2 PRs outside scope
+  work`), and an empty feed says why: `No repo of yours is in scope oss
+  (3 repos outside it) · S changes the scope`, never "nothing yet".
   The `S` picker shows each scope in words a person reads at a glance,
   not in filter syntax: `only acme/*, cli/cli · hide acme/dotfiles`,
   `all · hide noisy/*` (`acme/*` is the whole org, `*api*` a part of a

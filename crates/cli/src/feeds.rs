@@ -1301,7 +1301,7 @@ pub async fn overlap(
     src: &Source,
 ) -> Result<String> {
     use ngt_core::text::clean;
-    let map = ngt_core::overlap::read(&src.cache, args.repo.as_deref(), src.now_ms).await?;
+    let map = ngt_core::overlap::read(&src.cache, args.repo.as_deref(), None, src.now_ms).await?;
     if out == OutputMode::Human {
         let mut lines = Vec::new();
         for g in &map.groups {

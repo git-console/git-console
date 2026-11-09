@@ -628,6 +628,14 @@ impl Active {
         }
     }
 
+    /// The scope in use, to keep beyond a borrow.
+    pub fn shared(&self) -> Option<Arc<Scope>> {
+        match self {
+            Self::On(scope) => Some(Arc::clone(scope)),
+            Self::Off | Self::Broken { .. } => None,
+        }
+    }
+
     /// Whether the repo shows: always, unless a scope is on and leaves
     /// it out.
     pub fn holds(&self, full_name: &str) -> bool {

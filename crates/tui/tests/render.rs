@@ -9437,6 +9437,7 @@ mod activity_view {
 
     pub(super) fn feed() -> Feed {
         let mut f = Feed {
+            outside: 0,
             filter: Default::default(),
             rows: vec![
                 row(
@@ -15550,6 +15551,8 @@ mod ci_board {
         let mut waits = q[3].clone();
         waits.details.as_mut().unwrap().waiting = Some(2);
         CiBoard {
+            outside: 0,
+            mine_outside: 0,
             mine: vec![
                 BoardRow {
                     pr: q[0].clone(),
@@ -21352,6 +21355,7 @@ mod change_areas {
         let mut d = on_main(14, "Bump the HTTP client", Some(Mergeable::Unknown));
         d.is_draft = true;
         Map {
+            outside: 0,
             groups: vec![
                 Group {
                     repo: "org/api-gateway".into(),
@@ -31486,6 +31490,92 @@ mod scope {
         let screen = h.screen(200, 50);
         assert!(top(&screen).starts_with(" ngt · next"), "{screen}");
         assert!(!screen.contains(outside), "{screen}");
+    }
+
+    /// NEX-321: the session reads the feeds under the scope. Activity
+    /// counts the repos it hides; a new scope reads the view on top
+    /// again, the same one does not.
+    #[test]
+    fn activity_counts_what_the_scope_hides_and_reads_again() {
+        let mut h = activity_view::opened(IconSet::Unicode);
+        h.app.set_scopes(vec![work(), oss()]);
+        let _ = commands_of(&mut h);
+        h.app.update(&Update::Scope(Active::On(Arc::new(work()))));
+        let asked = commands_of(&mut h);
+        assert!(
+            asked.iter().any(|c| matches!(c, Command::Activity { .. })),
+            "{asked:?}"
+        );
+        let mut f = activity_view::feed();
+        f.outside = 2;
+        let first = NOW / HOUR - 28 * 24 + 1;
+        f.heat = ngt_core::events::Heat {
+            first_ms: first * HOUR,
+            hours: vec![Some(1); 28 * 24],
+        };
+        h.app.update(&Update::Activity(Box::new(f)));
+        let screen = h.screen(200, 30);
+        assert!(screen.contains("· 2 repos outside scope work"), "{screen}");
+        // The heatmap, from 50 rows, names what it counts.
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("your repos in scope work"), "{screen}");
+        h.app.update(&Update::Scope(Active::On(Arc::new(work()))));
+        assert!(commands_of(&mut h).is_empty());
+    }
+
+    /// NEX-321: a feed the scope empties says so, never "nothing yet".
+    #[test]
+    fn a_feed_the_scope_empties_says_why() {
+        let mut h = activity_view::opened(IconSet::Unicode);
+        h.app.set_scopes(vec![work(), oss()]);
+        h.app.update(&Update::Scope(Active::On(Arc::new(oss()))));
+        let mut f = activity_view::feed();
+        f.rows.clear();
+        (f.total, f.repos, f.unsynced, f.outside) = (0, 0, 0, 3);
+        h.app.update(&Update::Activity(Box::new(f)));
+        let screen = h.screen(200, 30);
+        assert!(
+            screen.contains(
+                "No repo of yours is in scope oss (3 repos outside it) · S changes the scope"
+            ),
+            "{screen}"
+        );
+        assert!(!screen.contains("No events yet"), "{screen}");
+    }
+
+    /// NEX-321: `--repo` names one repo, read whatever the scope: the top
+    /// line says the view is outside it.
+    #[test]
+    fn activity_of_a_repo_outside_the_scope_says_so() {
+        let mut h = scoped(work());
+        bar(&mut h, "activity --repo org/web-app");
+        let screen = h.screen(200, 30);
+        assert!(
+            top(&screen).starts_with(" ngt · outside scope work "),
+            "{screen}"
+        );
+    }
+
+    /// NEX-321: the CI board counts the repos and my PRs the scope keeps
+    /// off it, and a part it empties says so.
+    #[test]
+    fn the_ci_board_counts_what_the_scope_hides() {
+        let mut h = ci_board::shown(IconSet::Unicode);
+        h.app.set_scopes(vec![work(), oss()]);
+        h.app.update(&Update::Scope(Active::On(Arc::new(oss()))));
+        let mut b = ci_board::board();
+        (b.outside, b.mine_outside) = (4, 2);
+        b.mine.clear();
+        h.app.update(&Update::CiBoard(Arc::new(b)));
+        let screen = h.screen(200, 40);
+        assert!(
+            screen.contains("· 4 repos, 2 PRs outside scope oss"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("none failing, running or waiting · 2 PRs outside scope oss"),
+            "{screen}"
+        );
     }
 
     #[test]

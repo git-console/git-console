@@ -2336,6 +2336,9 @@ struct Session<P> {
     world_repos: Vec<String>,
     /// The config's named scopes (NEX-321).
     scopes: Vec<crate::scope::Scope>,
+    /// The scope of the account on screen, as the front-end applies it:
+    /// the feeds, the red badge and the alerts read my world under it.
+    scope: crate::scope::Active,
     /// What alerts, when `:next`'s searches sync on their own for it, and
     /// what the last complete reads showed (NEX-132).
     alerts: Vec<crate::alert::Kind>,
@@ -2874,6 +2877,26 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
     }
 
+    /// My world under the scope (NEX-321): the repos it holds, and how
+    /// many it hides. `asked`: a repo the view names (`--repo`), read
+    /// whatever the scope, as an explicit ask wins.
+    async fn scoped_world(&self, cache: &Cache, now: i64, asked: bool) -> Result<(Vec<u64>, u64)> {
+        let since = now - ms(crate::events::STAY);
+        let scope = match self.scope.shared() {
+            Some(scope) if !asked => scope,
+            _ => return Ok((cache.world_repos(since).await?, 0)),
+        };
+        let (held, hid): (Vec<_>, Vec<_>) = cache
+            .world_named(since)
+            .await?
+            .into_iter()
+            .partition(|(_, name)| scope.holds(name.as_deref().unwrap_or("")));
+        Ok((
+            held.into_iter().map(|(id, _)| id).collect(),
+            hid.len() as u64,
+        ))
+    }
+
     /// Tell the front-end which default branches are red, when that
     /// changed (NEX-292). Only the cache, by the board's rule, after each
     /// world sync: the top line never reads on its own. A read that fails
@@ -2886,7 +2909,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let now = (self.clock)();
         let every = ms(schedule::FOCUSED);
         let red = async {
-            let world = cache.world_repos(now - ms(crate::events::STAY)).await?;
+            let (world, _) = self.scoped_world(&cache, now, false).await?;
             cache.red_mains(world, now).await
         }
         .await;
@@ -2916,6 +2939,8 @@ impl<P: Provider + Send + Sync> Session<P> {
     /// Send the view choices of the account on screen (NEX-159).
     async fn send_prefs(&mut self) -> bool {
         let Some(path) = self.prefs_file() else {
+            // Another account starts with no scope, as the front-end's.
+            self.scope = crate::scope::Active::Off;
             return true;
         };
         let prefs = tokio::task::spawn_blocking(move || crate::prefs::load(&path))
@@ -2923,6 +2948,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             .unwrap_or_default();
         self.diff_order = prefs.diff_order();
         let scope = crate::scope::Active::of(prefs.scope.as_ref(), &self.scopes);
+        self.scope = scope.clone();
         self.send(Update::Prefs(prefs)).await && self.send(Update::Scope(scope)).await
     }
 
@@ -3420,7 +3446,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         pinned: Option<Option<crate::events::Look>>,
     ) -> bool {
         use crate::cache::Window;
-        use crate::events::{DEFAULT_SINCE, STAY, Since, looked};
+        use crate::events::{DEFAULT_SINCE, Since, looked};
         // A failure names its request, so only the view that asked shows
         // it (NEX-149).
         let asked = filter.clone();
@@ -3471,7 +3497,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 now_ms: now,
             },
         };
-        let world = match cache.world_repos(now - ms(STAY)).await {
+        let (world, outside) = match self.scoped_world(&cache, now, filter.repo.is_some()).await {
             Ok(w) => w,
             Err(e) => {
                 return self
@@ -3485,6 +3511,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             .is_some_and(|s| s >= now - ms(crate::events::HISTORY));
         let feed = match cache.event_feed(filter, window, world).await {
             Ok(mut feed) => {
+                feed.outside = outside;
                 feed.last_looked = last;
                 feed.look_lost = look_lost;
                 feed.problem = self.events_problem.clone();
@@ -3543,7 +3570,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         let now = (self.clock)();
         let since = now - ms(filter.since);
-        let world = match cache.world_repos(now - ms(crate::events::STAY)).await {
+        let (world, outside) = match self.scoped_world(&cache, now, filter.repo.is_some()).await {
             Ok(w) => w,
             Err(e) => {
                 return self
@@ -3553,6 +3580,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         match cache.landed_feed(filter, since, now, world, true).await {
             Ok(mut feed) => {
+                feed.outside = outside;
                 feed.problem = self.events_problem.clone();
                 feed.history.reading = since >= now - ms(crate::events::HISTORY);
                 self.send(Update::Landed(Box::new(feed))).await
@@ -3600,8 +3628,11 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         let now = (self.clock)();
         let board = async {
-            let world = cache.world_repos(now - ms(crate::events::STAY)).await?;
-            cache.ci_board(world, LIST_LIMIT, now).await
+            let (world, outside) = self.scoped_world(&cache, now, false).await?;
+            let scope = self.scope.shared();
+            let mut board = cache.ci_board(world, scope, LIST_LIMIT, now).await?;
+            board.outside = outside as usize;
+            Ok::<_, Error>(board)
         }
         .await;
         match board {
@@ -3729,7 +3760,8 @@ impl<P: Provider + Send + Sync> Session<P> {
                 .await;
         };
         let now = (self.clock)();
-        match crate::overlap::read(&cache, repo.as_deref(), now).await {
+        let scope = self.scope.shared();
+        match crate::overlap::read(&cache, repo.as_deref(), scope, now).await {
             Ok(map) => self.send(Update::Overlap(std::sync::Arc::new(map))).await,
             Err(e) => {
                 tracing::warn!(
@@ -4305,9 +4337,14 @@ impl<P: Provider + Send + Sync> Session<P> {
 
     /// Ring the terminal for what is new, when the user is away
     /// (NEX-132). The reads alerts compare with move on either way.
-    async fn alert(&mut self, items: Vec<(crate::alert::Kind, String)>) {
+    async fn alert(&mut self, mut items: Vec<(crate::alert::Kind, String)>) {
         if self.presence() == Presence::Here {
             return;
+        }
+        // Only what the scope holds (NEX-321): `:next` still counts the
+        // rest. Each is seen all the same, so it does not alert later.
+        if let Some(scope) = self.scope.scope() {
+            items.retain(|(_, name)| scope.holds(crate::alert::repo_of(name)));
         }
         if let Some(text) = crate::alert::text(&items) {
             tracing::info!(count = items.len(), "alert");
@@ -4343,6 +4380,8 @@ impl<P: Provider + Send + Sync> Session<P> {
         // still says whether its branch was green (NEX-134).
         let since = crate::landed::REACH;
         let feed = async {
+            // Every branch, scope or not: `alert` keeps what the scope
+            // holds, and one outside it is seen, so it never alerts late.
             let world = cache.world_repos(now - ms(crate::events::STAY)).await?;
             let filter = crate::landed::Filter {
                 limit: crate::landed::FEED_LIMIT,
@@ -6183,6 +6222,7 @@ pub async fn run<P, C, F>(
         sections,
         world_repos: repos,
         scopes,
+        scope: crate::scope::Active::Off,
         alerts,
         next_auto_ms: None,
         alert_seen: crate::alert::Seen::default(),
@@ -6617,6 +6657,7 @@ pub async fn run<P, C, F>(
                     true
                 }
                 Some(Command::Scope(saved)) => {
+                    s.scope = crate::scope::Active::of(saved.as_ref(), &s.scopes);
                     s.save_prefs(move |p| {
                         if let Some(crate::scope::Saved::Typed(filter)) = &saved {
                             crate::scope::remember(&mut p.recent_scopes, filter);
@@ -6624,7 +6665,8 @@ pub async fn run<P, C, F>(
                         p.scope = saved;
                     })
                     .await;
-                    true
+                    // The badge counts the branches in the scope.
+                    s.send_red_mains().await
                 }
                 Some(Command::DiffWrap(wrap)) => {
                     s.save_prefs(move |p| p.diff_no_wrap = !wrap).await;

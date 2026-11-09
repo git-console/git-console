@@ -8738,6 +8738,61 @@ mod activity {
             .collect();
         assert_eq!(rows, [("activity:3", true), ("activity:1", false)]);
     }
+
+    /// NEX-321: the feed reads my world under the TUI's scope and counts
+    /// the repos it hides; `--repo` asks for one whatever the scope; off,
+    /// the feed is whole again.
+    #[tokio::test(start_paused = true)]
+    async fn the_feed_follows_the_scope() {
+        use crate::scope::Saved;
+        fresh_clock();
+        let (mut run, _state, dir) = open_session("scope-feed").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let web = RepoRecord {
+            db_id: 8,
+            node_id: "R_8".into(),
+            full_name: "acme/web".into(),
+            is_private: false,
+        };
+        cache.record_repo(web, clock()).await.unwrap();
+        cache.mark_world(vec![8], clock()).await.unwrap();
+        store(&cache, 1, MIN).await;
+        store_in(&cache, 8, 2, MIN).await;
+        let ask = |repo: Option<&str>| Command::Activity {
+            filter: Filter {
+                repo: repo.map(Into::into),
+                ..filter(Since::Ago(crate::events::DEFAULT_SINCE))
+            },
+            pinned: None,
+        };
+        let read = async |run: &mut Run, cmd| {
+            run.send(cmd).await;
+            let u = run.until(|u| feed(u).is_some()).await;
+            let f = feed(&u).unwrap();
+            let keys: Vec<String> = f.rows.iter().map(|r| r.event.key.clone()).collect();
+            (keys, f.outside)
+        };
+        assert_eq!(
+            read(&mut run, ask(None)).await,
+            (vec!["activity:2".into(), "activity:1".into()], 0)
+        );
+
+        run.send(Command::Scope(Some(Saved::Typed("org".into()))))
+            .await;
+        assert_eq!(
+            read(&mut run, ask(None)).await,
+            (vec!["activity:1".into()], 1),
+            "acme/web is outside the scope, and counted"
+        );
+        assert_eq!(
+            read(&mut run, ask(Some("acme/web"))).await,
+            (vec!["activity:2".into()], 0),
+            "an explicit ask wins"
+        );
+
+        run.send(Command::Scope(None)).await;
+        assert_eq!(read(&mut run, ask(None)).await.1, 0);
+    }
 }
 
 mod landed {
@@ -9368,6 +9423,47 @@ mod landed {
         let said = red_said(&s);
         assert_eq!(said.len(), 2, "{said:?}");
         assert!(said[1].is_empty(), "{said:?}");
+    }
+
+    /// NEX-321: the red badge and landed count only what the scope
+    /// holds. A scope that hides the red repo takes the badge away at
+    /// once; off, it is back.
+    #[tokio::test(start_paused = true)]
+    async fn the_red_badge_and_landed_follow_the_scope() {
+        use crate::scope::Saved;
+        fresh_clock();
+        let (_dir, cache, state) = setup("red-mains-scope").await;
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        first_sync(&state);
+        if let Some(Ok(RunsPage::Page { runs, .. })) = state.runs.lock().unwrap().front_mut() {
+            runs.push(run(15, 2, 'b', "success", 110 * MIN));
+        }
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut s = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        s.sync_done().await;
+        let first = landed_after_sync(&mut s).await;
+        assert_eq!(red_said(&s).len(), 1);
+        assert!(!first.rows.is_empty());
+
+        s.send(Command::Scope(Some(Saved::Typed("-org/app".into()))))
+            .await;
+        s.until(|u| matches!(u, Update::RedMains(r) if r.is_empty()))
+            .await;
+        s.send(Command::Landed(Filter {
+            limit: crate::landed::FEED_LIMIT,
+            repo: None,
+            since: Duration::from_secs(24 * 3600),
+        }))
+        .await;
+        let Update::Landed(hidden) = s.until(|u| matches!(u, Update::Landed(_))).await else {
+            unreachable!()
+        };
+        assert!(hidden.rows.is_empty(), "{:?}", hidden.rows);
+        assert_eq!(hidden.outside, 1);
+
+        s.send(Command::Scope(None)).await;
+        s.until(|u| matches!(u, Update::RedMains(r) if r.len() == 1))
+            .await;
     }
 
     /// NEX-292: CI that runs, or a commit with no run, says nothing about

@@ -94,7 +94,10 @@ No usable Reddit threads were found.
 1. NEX-269: exact repo and org names (#475).
 2. Repos and orgs: config, `S` and `:scope`, the badge, every view, and
    the counts outside the scope. Feeds narrow their repo ID list in
-   core, so counts follow the scope.
+   core, so counts follow the scope. Done in two steps: the list,
+   `:next` and the picker (#475, #481), then activity, landed, `:ci`,
+   `:overlap`, the red badge and the alerts, read in the session under
+   its copy of the scope (2026-11-09).
 3. People and bots (`@`, `author:`, `actor:`, `author-kind:`).
 4. Labels, where a view has them.
 

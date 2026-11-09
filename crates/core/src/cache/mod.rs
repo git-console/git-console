@@ -502,6 +502,12 @@ impl Cache {
             .await
     }
 
+    /// The repos of my world with their names (NEX-321).
+    pub async fn world_named(&self, since_ms: i64) -> Result<Vec<(u64, Option<String>)>> {
+        self.read(move |conn| read::world_named(conn, since_ms))
+            .await
+    }
+
     /// Repos of my world that never had an event sync (NEX-162).
     pub async fn unsynced_world(&self, since_ms: i64) -> Result<u64> {
         self.read(move |conn| read::unsynced_world(conn, since_ms))
@@ -1067,7 +1073,18 @@ impl Cache {
     /// The overlap map of my world's open PRs, or of one repo's (NEX-173).
     pub async fn overlap(&self, repo: Option<u64>, now_ms: i64) -> Result<crate::overlap::Map> {
         let host = self.account.host.clone();
-        self.read(move |conn| read::overlap_map(conn, &host, repo, now_ms))
+        self.read(move |conn| read::overlap_map(conn, &host, repo, None, now_ms))
+            .await
+    }
+
+    /// The overlap map of the repos `scope` holds (NEX-321).
+    pub async fn overlap_in(
+        &self,
+        scope: std::sync::Arc<crate::scope::Scope>,
+        now_ms: i64,
+    ) -> Result<crate::overlap::Map> {
+        let host = self.account.host.clone();
+        self.read(move |conn| read::overlap_map(conn, &host, None, Some(&scope), now_ms))
             .await
     }
 
@@ -1222,11 +1239,12 @@ impl Cache {
     pub async fn ci_board(
         &self,
         world: Vec<u64>,
+        scope: Option<std::sync::Arc<crate::scope::Scope>>,
         limit: usize,
         now_ms: i64,
     ) -> Result<crate::ci::CiBoard> {
         let host = self.account.host.clone();
-        self.read(move |conn| read::ci_board(conn, &host, &world, limit, now_ms))
+        self.read(move |conn| read::ci_board(conn, &host, &world, scope.as_deref(), limit, now_ms))
             .await
     }
 

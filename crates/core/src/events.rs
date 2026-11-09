@@ -1426,6 +1426,9 @@ pub struct Feed {
     /// Events per hour over the last `HEAT_DAYS`, for the heatmap
     /// (NEX-263).
     pub heat: Heat,
+    /// Repos of my world the TUI's scope hides (NEX-321): 0 without a
+    /// scope, for a repo asked by name, and in the CLI. Set by the session.
+    pub outside: u64,
 }
 
 /// Days the activity heatmap covers (NEX-263, round 3 mockup 4).

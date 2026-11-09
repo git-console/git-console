@@ -230,6 +230,8 @@ pub struct ActivityView {
     facets: facets::Picker,
     /// The values the session sent, for the filter's popup (NEX-179).
     values: std::sync::Arc<ngt_core::complete::Values>,
+    /// The scope (NEX-321): the session reads the feed under it.
+    scope: ngt_core::scope::Active,
     passing: usize,
     /// A row shown has a known PR, or a page `o` opens, or a push `i`
     /// compares: Enter, `o` and `i` keep their cells on the others
@@ -468,6 +470,7 @@ impl ActivityView {
             query: None,
             facets: facets::Picker::default(),
             values: std::sync::Arc::default(),
+            scope: ngt_core::scope::Active::Off,
             passing: 0,
             any_pr: false,
             any_page: false,
@@ -878,6 +881,9 @@ impl ActivityView {
             scope(self.filter.repo.as_deref(), f.repos),
             count(f.total, "event", "events")
         )));
+        if let Some(hidden) = super::outside_scope(&self.scope, f.outside, "repo", "repos") {
+            spans.push(Span::styled(format!(" · {hidden}"), t.muted));
+        }
         if let Some(a) = &self.filter.actor {
             spans.push(Span::raw(format!(" · by {}", clean(a))));
         }
@@ -2034,6 +2040,15 @@ impl Component for ActivityView {
         })
     }
 
+    fn on_scope_changed(&self) -> Option<Command> {
+        Some(self.refresh())
+    }
+
+    /// `--repo` names one repo, read whatever the scope (NEX-321).
+    fn outside_scope(&self, scope: &ngt_core::scope::Scope) -> bool {
+        self.filter.repo.as_deref().is_some_and(|r| !scope.holds(r))
+    }
+
     fn on_events_changed(&self) -> Option<Command> {
         Some(self.refresh())
     }
@@ -2152,6 +2167,7 @@ impl Component for ActivityView {
                 self.error = Some(message.clone());
             }
             Update::Reading(r) => self.reading = r.feeds,
+            Update::Scope(scope) => self.scope = scope.clone(),
             Update::Found { target, .. } if self.finding.as_ref() == Some(target) => {
                 self.finding = None;
             }
@@ -2287,7 +2303,14 @@ impl Component for ActivityView {
                 // What the heat counts: the feed's repo, actor and kinds,
                 // not the `/` filter, which works on the rows read.
                 let f = &feed.filter;
-                let mut scope = f.repo.as_deref().map_or("your repos".to_owned(), clean);
+                // NEX-321: under a scope that hides repos, its repos.
+                let mut scope = match (f.repo.as_deref(), self.scope.scope()) {
+                    (Some(r), _) => clean(r),
+                    (None, Some(s)) if feed.outside > 0 => {
+                        format!("your repos in scope {}", clean(s.label()))
+                    }
+                    (None, _) => "your repos".to_owned(),
+                };
                 if let Some(a) = &f.actor {
                     scope.push_str(&format!(" · by {}", clean(a)));
                 }
@@ -2320,6 +2343,9 @@ impl Component for ActivityView {
                 }
                 None => "   Nothing happened in this window.",
             };
+            let all = feed.repos + feed.unsynced == 0;
+            let text = super::empty_in_scope(text, &self.scope, feed.outside, all)
+                .unwrap_or_else(|| text.to_owned());
             frame.render_widget(Line::styled(text, ctx.theme.muted), body);
             return;
         }

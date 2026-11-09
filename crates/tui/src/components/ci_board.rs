@@ -372,6 +372,8 @@ pub struct CiBoardView {
     facets: facets::Picker,
     /// The values the session sent, for the filter's popup (NEX-179).
     values: std::sync::Arc<ngt_core::complete::Values>,
+    /// The scope (NEX-321): the session reads the board under it.
+    scope: ngt_core::scope::Active,
     passing: (usize, usize),
     /// Items a new read changed, not chosen yet, and their tints (NEX-259,
     /// founder 2026-11-02: the list's change marks, NEX-255).
@@ -521,6 +523,7 @@ impl CiBoardView {
             query: None,
             facets: facets::Picker::default(),
             values: std::sync::Arc::default(),
+            scope: ngt_core::scope::Active::Off,
             passing: (0, 0),
             marks: Default::default(),
             tints: Default::default(),
@@ -1024,21 +1027,35 @@ impl CiBoardView {
                 }
                 vec![Line::from(spans)]
             }
-            Row::Empty(part) => vec![Line::styled(
-                format!(
-                    "   {}",
-                    match part {
-                        Part::Mine if b.mine_sync.is_none() =>
-                            "not read yet: r reads your open PRs with the searches of :next",
-                        Part::Mine => "none failing, running or waiting",
-                        Part::Branches if b.branches == 0 =>
-                            "none read yet: r reads the repos of your sections and of :next",
-                        Part::Branches => "none red",
-                        Part::Queue => "none known to be in a merge queue",
+            Row::Empty(part) => {
+                // What the scope hides of this part (NEX-321).
+                let hidden = match part {
+                    Part::Mine => {
+                        super::outside_scope(&self.scope, b.mine_outside as u64, "PR", "PRs")
                     }
-                ),
-                t.muted,
-            )],
+                    Part::Branches => {
+                        super::outside_scope(&self.scope, b.outside as u64, "repo", "repos")
+                    }
+                    Part::Queue => None,
+                };
+                let text = match part {
+                    Part::Mine if b.mine_sync.is_none() => {
+                        "not read yet: r reads your open PRs with the searches of :next"
+                    }
+                    Part::Mine => "none failing, running or waiting",
+                    Part::Branches if b.branches == 0 && hidden.is_some() => "none in the scope",
+                    Part::Branches if b.branches == 0 => {
+                        "none read yet: r reads the repos of your sections and of :next"
+                    }
+                    Part::Branches => "none red",
+                    Part::Queue => "none known to be in a merge queue",
+                };
+                let text = match hidden {
+                    Some(h) => format!("   {text} · {h}"),
+                    None => format!("   {text}"),
+                };
+                vec![Line::styled(text, t.muted)]
+            }
             Row::Hidden(_, n) => vec![Line::styled(
                 format!(
                     "   {} hidden by the filter",
@@ -1327,6 +1344,26 @@ impl CiBoardView {
         if !b.queue.is_empty() {
             spans.push(Span::raw(format!(" · {} in a merge queue", b.queue.len())));
         }
+        // What the scope leaves off the board (NEX-321).
+        if let Some(s) = self.scope.scope() {
+            let mut hidden = Vec::new();
+            if b.outside > 0 {
+                hidden.push(plural(b.outside as u64, "repo", "repos"));
+            }
+            if b.mine_outside > 0 {
+                hidden.push(plural(b.mine_outside as u64, "PR", "PRs"));
+            }
+            if !hidden.is_empty() {
+                spans.push(Span::styled(
+                    format!(
+                        " · {} outside scope {}",
+                        hidden.join(", "),
+                        clean(s.label())
+                    ),
+                    t.muted,
+                ));
+            }
+        }
         // NEX-255: a read changed too many items to tint them.
         if self.burst && !self.marks.is_empty() {
             spans.push(Span::styled(
@@ -1406,6 +1443,10 @@ impl Component for CiBoardView {
 
     /// A stored detail or a sync of my PRs (NEX-31).
     fn on_section_changed(&self) -> Option<Command> {
+        Some(Command::CiBoard)
+    }
+
+    fn on_scope_changed(&self) -> Option<Command> {
         Some(Command::CiBoard)
     }
 
@@ -1648,6 +1689,7 @@ impl Component for CiBoardView {
             Update::CiBoardFailed(e) => self.error = Some(e.clone()),
             Update::Next { syncing, .. } => self.next_syncing = *syncing,
             Update::Reading(r) => self.feeds_reading = r.feeds,
+            Update::Scope(scope) => self.scope = scope.clone(),
             _ => {}
         }
         if self.facets.is_open() && matches!(event, Update::CiBoard(_)) {

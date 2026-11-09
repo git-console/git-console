@@ -7094,7 +7094,10 @@ async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
         )
         .await
         .unwrap();
-    let board = cache.ci_board(vec![1, 2], 100, at + 20).await.unwrap();
+    let board = cache
+        .ci_board(vec![1, 2], None, 100, at + 20)
+        .await
+        .unwrap();
     let rows: Vec<(u64, CiState, bool)> = board
         .mine
         .iter()
@@ -7127,6 +7130,14 @@ async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
             .collect::<Vec<_>>()
     );
     assert_eq!(cache.red_mains(vec![2], at + 20).await.unwrap(), []);
+    // NEX-321: my PRs the TUI's scope hides are counted, not on the board.
+    let scope = crate::scope::Scope::parse(None, "-org/repo1").unwrap();
+    let scoped = cache
+        .ci_board(vec![1, 2], Some(std::sync::Arc::new(scope)), 100, at + 20)
+        .await
+        .unwrap();
+    assert!(scoped.mine.is_empty(), "{:?}", scoped.mine);
+    assert_eq!((scoped.mine_total, scoped.mine_outside), (0, 5));
 }
 
 /// NEX-32: local search over titles and bodies.
@@ -8786,7 +8797,7 @@ async fn an_old_busy_cache_reads_fast() {
     );
     time!(
         "CI board",
-        cache.ci_board(world.clone(), crate::session::LIST_LIMIT, NOW)
+        cache.ci_board(world.clone(), None, crate::session::LIST_LIMIT, NOW)
     );
     time!("search \"token\"", cache.search("token".into(), 50));
     // NEX-159: read after each sync and each event read.
@@ -11991,6 +12002,14 @@ async fn open_prs_overlap_on_their_repo_and_base() {
     assert_eq!(not_known, [(7, "not_read"), (5, "cut")]);
     assert_eq!((map.prs, map.repos), (7, 2), "the closed PR is out");
     assert_eq!(cache.overlap(Some(2), 900).await.unwrap().prs, 1);
+    // NEX-321: the TUI's scope leaves repo 2's PR out, and counts it.
+    let scope = crate::scope::Scope::parse(None, "-org/repo2").unwrap();
+    let scoped = cache
+        .overlap_in(std::sync::Arc::new(scope), 900)
+        .await
+        .unwrap();
+    assert_eq!((scoped.prs, scoped.repos, scoped.outside), (6, 1, 1));
+    assert_eq!(scoped.groups, map.groups, "repo 2's PR was in no group");
 
     let v = cache.get_pr(id(1, 2)).await.unwrap().unwrap();
     let o = v.overlap.unwrap();

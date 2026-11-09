@@ -150,6 +150,51 @@ pub fn merge_note(
     })
 }
 
+/// What the scope hides of what a view reads in the session (NEX-321):
+/// `3 repos outside scope work`. `None` without a scope, or when it hides
+/// nothing.
+pub(crate) fn outside_scope(
+    scope: &ngt_core::scope::Active,
+    n: u64,
+    one: &str,
+    many: &str,
+) -> Option<String> {
+    let s = scope.scope().filter(|_| n > 0)?;
+    let what = if n == 1 { one } else { many };
+    Some(format!(
+        "{n} {what} outside scope {}",
+        ngt_core::text::clean(s.label())
+    ))
+}
+
+/// An empty feed's line when the scope hides `n` repos (NEX-321): what
+/// the view would say, then that, and how to change it. `all`: the scope
+/// hides every repo. `None` when it hides none.
+pub(crate) fn empty_in_scope(
+    text: &str,
+    scope: &ngt_core::scope::Active,
+    n: u64,
+    all: bool,
+) -> Option<String> {
+    let s = scope.scope().filter(|_| n > 0)?;
+    let label = ngt_core::text::clean(s.label());
+    let repos = if n == 1 {
+        "1 repo".to_owned()
+    } else {
+        format!("{n} repos")
+    };
+    Some(if all {
+        format!(
+            "   No repo of yours is in scope {label} ({repos} outside it) · S changes the scope"
+        )
+    } else {
+        format!(
+            "{} · {repos} outside scope {label} · S changes the scope",
+            text.trim_end_matches('.')
+        )
+    })
+}
+
 /// A fact for the large header's context block (NEX-253, NEX-291): a
 /// label of at most 8 cells and its value.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -490,6 +535,13 @@ pub trait Component {
     /// changed in the cache (a sync, a stored detail, or Back to this
     /// view), if this view reads it (the CI board).
     fn on_section_changed(&self) -> Option<ngt_core::session::Command> {
+        None
+    }
+
+    /// What to ask the session when the scope changed, if this view reads
+    /// my world under it in the session (the feeds, the CI board and the
+    /// overlap map, NEX-321). Views that hide rows themselves need none.
+    fn on_scope_changed(&self) -> Option<ngt_core::session::Command> {
         None
     }
 

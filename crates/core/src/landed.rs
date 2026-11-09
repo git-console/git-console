@@ -897,6 +897,9 @@ pub struct Feed {
     /// Why the last sync of my world stopped or left repos out, if it did
     /// (NEX-52). Filled in by the session, not the cache.
     pub problem: Option<String>,
+    /// Repos of my world the TUI's scope hides (NEX-321): 0 without a
+    /// scope, for a repo asked by name, and in the CLI. Set by the session.
+    pub outside: u64,
 }
 
 /// Runs-list pages read per event kind in one sync.

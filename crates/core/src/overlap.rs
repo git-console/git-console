@@ -100,6 +100,9 @@ pub struct Map {
     pub problems: Vec<String>,
     /// When the map was read.
     pub read_at_ms: i64,
+    /// Open PRs of my world the TUI's scope hides (NEX-321), not looked
+    /// at. 0 without a scope, for one repo, and in the CLI.
+    pub outside: usize,
 }
 
 impl Map {
@@ -213,15 +216,18 @@ pub fn map(inputs: Vec<Input>, read_at_ms: i64, problems: Vec<String>) -> Map {
         oldest_row_ms,
         problems,
         read_at_ms,
+        outside: 0,
     }
 }
 
 /// The map as stored now, of every repo of my world or of one
 /// `owner/name`. A name that is not `owner/name` is a usage error; a repo
-/// the cache does not hold is `not_found`.
+/// the cache does not hold is `not_found`. `scope`: the TUI's, for every
+/// repo; one named repo is read whatever the scope (NEX-321).
 pub async fn read(
     cache: &crate::cache::Cache,
     repo: Option<&str>,
+    scope: Option<std::sync::Arc<crate::scope::Scope>>,
     now_ms: i64,
 ) -> crate::Result<Map> {
     let id =
@@ -245,7 +251,10 @@ pub async fn read(
                 })?)
             }
         };
-    cache.overlap(id, now_ms).await
+    match (id, scope) {
+        (None, Some(scope)) => cache.overlap_in(scope, now_ms).await,
+        _ => cache.overlap(id, now_ms).await,
+    }
 }
 
 /// One PR's overlap with the other open PRs on its repo and base, for the

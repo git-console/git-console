@@ -57,7 +57,12 @@ tool copies the matching section into the GitHub release notes.
   change. `S` also lists the last scopes you typed, and offers to hide,
   or show only, the repo of the PR under the cursor. The list and `:next` hide
   the rest and count it (`12 outside scope work`), and the top line
-  shows the scope. A full `repo:` in `/` or a PR opened by number still
+  shows the scope. Activity, landed, `:ci` and `:overlap` read only the
+  repos in the scope, so their counts, heatmap and summary lines follow
+  it, and they say how many repos it hides; an empty feed says the
+  scope emptied it. The red-main badge and the alerts count only what
+  the scope holds. `--repo` still reads its repo, marked `outside
+  scope`. A full `repo:` in `/` or a PR opened by number still
   shows, marked `outside scope`. The scope is kept per account; it
   changes no sync, and the CLI and MCP ignore it.
 - `i` on a push or force push in activity shows what it changed

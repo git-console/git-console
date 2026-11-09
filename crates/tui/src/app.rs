@@ -3083,6 +3083,7 @@ impl App {
 
     /// Give a worker result to every view on the stack.
     pub fn update(&mut self, event: &AppEvent) {
+        let scope_changed = matches!(event, Update::Scope(s) if *s != self.scope);
         if self.awaited.is_some()
             && crate::components::preview::Key::of_answer(event) == self.awaited
         {
@@ -3137,6 +3138,10 @@ impl App {
         if matches!(event, Update::EventsChanged)
             && let Some(cmd) = self.top().on_events_changed()
         {
+            self.send(cmd);
+        }
+        // The views under it read again on Back (`on_back`).
+        if scope_changed && let Some(cmd) = self.top().on_scope_changed() {
             self.send(cmd);
         }
         if matches!(event, Update::Section(_))
