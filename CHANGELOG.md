@@ -1460,6 +1460,11 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `repo:org/api` in `/`, in `:search` and from the `f` picker or
+  `@repo` no longer keeps `org/api-gateway` too: a full `owner/name`
+  and `org:` match the whole name, and the picker counts only that
+  repo's or org's rows. `repo:api` and `repo:org/` still match a part
+  of a name (NEX-269).
 - The preview names a PR's failing and running checks for as long as
   its CI state holds. Each sync moved the row's CI time, also when
   nothing changed, so 30 s after a prefetch the pane showed only

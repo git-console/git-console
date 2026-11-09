@@ -7654,6 +7654,13 @@ mod search_more {
         assert_eq!(found("repo:repo2").await, (vec![3, 4], none.clone()));
         assert_eq!(found("org:org").await, (vec![1, 2, 3, 4], vec![5, 6, 7]));
         assert_eq!(found("org:repo").await, (none.clone(), none.clone()));
+        // A name with a `/` and `org:` take the whole name (NEX-269).
+        assert_eq!(found("repo:org/repo").await, (none.clone(), none.clone()));
+        assert_eq!(found("repo:org/").await, (vec![1, 2, 3, 4], vec![5, 6, 7]));
+        assert_eq!(found("repo:org/repo1").await, (vec![1, 2], vec![5, 6, 7]));
+        assert_eq!(found("-repo:org/repo1").await, (vec![3, 4], none.clone()));
+        assert_eq!(found("repo:Org/repo1").await, (none.clone(), none.clone()));
+        assert_eq!(found("org:or").await, (none.clone(), none.clone()));
         assert_eq!(found("is:merged|closed").await, (vec![2, 4], none.clone()));
         assert_eq!(found("-is:open").await, (vec![2, 4], none.clone()));
         assert_eq!(found("is:draft token").await, (vec![3], none.clone()));

@@ -11829,7 +11829,7 @@ mod landed_view {
         h.press(KeyCode::BackTab);
         assert!(h.screen(120, 34).contains("[1 All 5]"));
         // The `/` filter on top: the counts follow it.
-        for c in "/repo:org/web".chars() {
+        for c in "/repo:org/web-app".chars() {
             h.press(KeyCode::Char(c));
         }
         h.press(KeyCode::Enter);
@@ -11842,13 +11842,13 @@ mod landed_view {
         let screen = h.screen(120, 34);
         assert!(
             screen.contains(
-                "No commit matches /repo:org/web here. esc clears the filter · 1 shows all"
+                "No commit matches /repo:org/web-app here. esc clears the filter · 1 shows all"
             ),
             "{screen}"
         );
-        // The context block names the tab.
-        let large = h.screen(120, 35);
-        assert!(large.contains("filter   Red, repo:org/web"), "{large}");
+        // The context block names the tab (28 cells from 160 columns).
+        let large = h.screen(160, 35);
+        assert!(large.contains("filter   Red, repo:org/web-app"), "{large}");
     }
 
     /// NEX-255: a new read of the same window marks and tints a new

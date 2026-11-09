@@ -14,8 +14,10 @@
 //! - A plain term matches the texts a row shows (for a PR: the title,
 //!   `owner/repo`, `#number`, the author or a label).
 //! - `name:value` matches one field; `@login` is the row's person field
-//!   (`author:` or `actor:`). Text fields match a part of their text;
-//!   state fields (`is:`, `ci:`, …) take a value from a fixed list.
+//!   (`author:` or `actor:`). Text fields match a part of their text,
+//!   except that a full `repo:owner/name` and `org:` match a whole
+//!   name (NEX-269); state fields (`is:`, `ci:`, …) take a value
+//!   from a fixed list.
 //! - `|` inside a term is OR (`repo:api|web`, as in fzf; NEX-159).
 //! - `-term` excludes.
 //! - A value ngt does not know (CI not read, a merge check GitHub has not
@@ -493,6 +495,30 @@ fn owner(full_name: &str) -> Option<&str> {
     full_name.split_once('/').map(|(owner, _)| owner)
 }
 
+/// Whether a `repo:` value is a full `owner/name` (NEX-269): both
+/// parts, so `owner/` and `/name` stay parts of a name.
+pub fn full_repo_name(value: &str) -> bool {
+    value
+        .split_once('/')
+        .is_some_and(|(owner, name)| !owner.is_empty() && !name.is_empty())
+}
+
+/// `repo:` (NEX-269): a full `owner/name` names one repo whole, so
+/// `repo:org/api` does not keep `org/api-gateway`. A part of a name
+/// (`repo:api`, `repo:org/`) matches as other text does.
+fn repo_is(full_name: &str, n: &Needle) -> bool {
+    if full_repo_name(&n.text) {
+        n.is(full_name)
+    } else {
+        n.has(full_name)
+    }
+}
+
+/// `org:` (NEX-269): the owner, whole.
+fn org_is(full_name: &str, n: &Needle) -> bool {
+    owner(full_name).is_some_and(|o| n.is(o))
+}
+
 impl Fields for PrSummary {
     const FIELDS: &'static [Field] = PR_FIELDS;
     const AT: &'static str = "author";
@@ -518,8 +544,8 @@ impl Fields for PrSummary {
     fn text(&self, field: &str, n: &Needle) -> Option<bool> {
         Some(match field {
             "author" => self.author_login.as_deref().is_some_and(|a| n.has(a)),
-            "repo" => n.has(&self.pr_ref.full_name),
-            "org" => owner(&self.pr_ref.full_name).is_some_and(|o| n.has(o)),
+            "repo" => repo_is(&self.pr_ref.full_name, n),
+            "org" => org_is(&self.pr_ref.full_name, n),
             "label" => self.labels.iter().any(|l| n.has(&l.name)),
             _ => return None,
         })
@@ -693,8 +719,8 @@ impl Fields for crate::events::FeedRow {
         let e = &self.event;
         Some(match field {
             "actor" => e.actor_login.as_deref().is_some_and(|a| n.has(a)),
-            "repo" => n.has(&self.repo),
-            "org" => owner(&self.repo).is_some_and(|o| n.has(o)),
+            "repo" => repo_is(&self.repo, n),
+            "org" => org_is(&self.repo, n),
             "ref" => n.has(short_ref(&e.git_ref)),
             // Not known: none, or not in the cache (NEX-162).
             "pr" => return pr_is(self.pr, n),
@@ -779,8 +805,8 @@ impl Fields for crate::landed::LandedRow {
         Some(match field {
             "author" => self.author().is_some_and(|a| n.has(a)),
             "actor" => self.actor_login.as_deref().is_some_and(|a| n.has(a)),
-            "repo" => n.has(&self.repo),
-            "org" => owner(&self.repo).is_some_and(|o| n.has(o)),
+            "repo" => repo_is(&self.repo, n),
+            "org" => org_is(&self.repo, n),
             "pr" => match self.pr {
                 PrLink::Pr(p) => return pr_is(Some(p), n),
                 PrLink::None => false,
@@ -974,8 +1000,8 @@ impl Fields for BoardItem<'_> {
     fn text(&self, field: &str, n: &Needle) -> Option<bool> {
         Some(match field {
             "author" => self.author().is_some_and(|a| n.has(a)),
-            "repo" => n.has(self.repo()),
-            "org" => owner(self.repo()).is_some_and(|o| n.has(o)),
+            "repo" => repo_is(self.repo(), n),
+            "org" => org_is(self.repo(), n),
             _ => return None,
         })
     }
@@ -1083,11 +1109,14 @@ fn text_facets<R: Fields>(rows: &[&R], field: &str) -> Vec<(String, usize)> {
         .map(|v| (v.as_ref(), v.to_lowercase()))
         .collect();
     let mut counted = vec![usize::MAX; rows.len()];
-    // Unlike other text fields, `pr:` matches the whole number (`pr_is`).
-    let held = if field == "pr" {
-        (0..distinct.len()).map(|i| vec![i]).collect()
-    } else {
-        holders(&distinct)
+    let held = match field {
+        // Unlike other text fields, `pr:` matches the whole number
+        // (`pr_is`).
+        "pr" => (0..distinct.len()).map(|i| vec![i]).collect(),
+        // A stored repo is a full name, and `org:` takes the owner whole
+        // (NEX-269): the word written keeps only rows with that value.
+        "repo" | "org" => whole_holders(&distinct),
+        _ => holders(&distinct),
     };
     let mut out = held
         .into_iter()
@@ -1128,6 +1157,34 @@ fn order(v: &mut [(String, usize)]) {
 /// Each pair is tried, or, when that is more work, each part of each
 /// value is looked up among the needles: a section of 1,000 PRs can have
 /// 1,000 authors, and the popup opens on a key (NEX-159).
+/// For each value, the values its word matches whole (`repo:`, `org:`;
+/// NEX-269), with the same smart case as `/`.
+fn whole_holders(values: &[(&str, String)]) -> Vec<Vec<usize>> {
+    use std::collections::HashMap;
+    let needles: Vec<Option<Needle>> = values
+        .iter()
+        .map(|(v, _)| writable(v).then(|| needle(v)))
+        .collect();
+    let mut by_text: HashMap<(&str, bool), Vec<usize>> = HashMap::new();
+    for (i, n) in needles.iter().enumerate() {
+        if let Some(n) = n {
+            by_text
+                .entry((n.text.as_str(), n.case_sensitive))
+                .or_default()
+                .push(i);
+        }
+    }
+    let mut out = vec![Vec::new(); values.len()];
+    for (j, (w, low)) in values.iter().enumerate() {
+        for key in [(*w, true), (low.as_str(), false)] {
+            for &i in by_text.get(&key).into_iter().flatten() {
+                out[i].push(j);
+            }
+        }
+    }
+    out
+}
+
 fn holders(values: &[(&str, String)]) -> Vec<Vec<usize>> {
     use std::collections::HashMap;
     let needles: Vec<Option<Needle>> = values
@@ -1634,6 +1691,28 @@ mod tests {
         assert_eq!(hits("author:api"), Vec::<u64>::new());
     }
 
+    /// NEX-269: a repo name with a `/` and `org:` take the whole name,
+    /// so a repo chosen in the picker or with `@repo` is that repo only.
+    #[test]
+    fn a_full_repo_name_and_an_org_match_whole() {
+        let mut rows = rows();
+        rows.push(pr("org/api-gateway", 78, "Gateway", "lena", &[]));
+        rows.push(pr("organic/api", 90, "Other owner", "lena", &[]));
+        assert_eq!(hits_in(&rows, "repo:org/api"), [12, 56]);
+        assert_eq!(hits_in(&rows, "-repo:org/api"), [34, 78, 90]);
+        assert_eq!(hits_in(&rows, "repo:org/api|org/web"), [12, 34, 56]);
+        assert_eq!(hits_in(&rows, "repo:Org/api"), Vec::<u64>::new(), "case");
+        assert_eq!(hits_in(&rows, "repo:api"), [12, 56, 78, 90], "a part");
+        assert_eq!(hits_in(&rows, "repo:org/"), [12, 34, 56, 78], "no name");
+        assert_eq!(hits_in(&rows, "repo:/api"), [12, 56, 78, 90], "no owner");
+        assert_eq!(hits_in(&rows, "org:org"), [12, 34, 56, 78]);
+        assert_eq!(hits_in(&rows, "-org:org"), [90]);
+        assert_eq!(hits_in(&rows, "org:or"), Vec::<u64>::new(), "no part");
+        let facets = Facets::of(&rows);
+        assert!(facets.field("repo").contains(&("org/api".to_owned(), 2)));
+        assert!(facets.field("org").contains(&("org".to_owned(), 4)));
+    }
+
     /// NEX-237: `author-kind:` reads the type GitHub gives the author.
     /// An unknown kind fails the term and its negation (NEX-159), and so
     /// does `is:bot`: unknown is not "not a bot".
@@ -1665,10 +1744,15 @@ mod tests {
         let mut rows = rows();
         rows.push(pr("api-team/tools", 78, "Lint", "lena", &[]));
         assert_eq!(hits_in(&rows, "org:org"), [12, 34, 56]);
-        assert_eq!(hits_in(&rows, "org:api"), [78], "not the repo name");
+        assert_eq!(hits_in(&rows, "org:api-team"), [78], "not the repo name");
+        assert_eq!(
+            hits_in(&rows, "org:api"),
+            Vec::<u64>::new(),
+            "whole (NEX-269)"
+        );
         assert_eq!(hits_in(&rows, "repo:api"), [12, 56, 78]);
         assert_eq!(hits_in(&rows, "-org:org"), [78]);
-        assert_eq!(hits_in(&rows, "org:API"), Vec::<u64>::new(), "smart case");
+        assert_eq!(hits_in(&rows, "org:ORG"), Vec::<u64>::new(), "smart case");
     }
 
     /// NEX-159: `|` is OR inside one term, also negated and in states.
@@ -1920,7 +2004,8 @@ mod tests {
         assert_eq!(
             f.field("repo"),
             [
-                ("org/api".to_owned(), 3),
+                // Not `org/api-v2` (NEX-269).
+                ("org/api".to_owned(), 2),
                 ("org/web".to_owned(), 2),
                 ("org/api-v2".to_owned(), 1),
                 ("other/web".to_owned(), 1),

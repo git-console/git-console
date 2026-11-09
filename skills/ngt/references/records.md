@@ -146,8 +146,9 @@ ngt last read that PR. `--limit` caps the list (at most 200); `--after`
 and `--sync` are usage errors. Qualifiers (NEX-159) narrow it by stored
 columns, alone or with terms: `author:x`, `repo:x`, `org:x`, `is:pr`,
 `is:commit`, `is:open|closed|merged|draft`, `#123`, `since:7d`; `|` is
-OR, `-` excludes (after `--`). A value the cache does not know matches
-neither a qualifier nor its negation.
+OR, `-` excludes (after `--`). A full `repo:owner/name` and `org:x`
+match the whole name; other `repo:` values match a part of it. A value
+the cache does not know matches neither a qualifier nor its negation.
 
 | Record | Fields |
 |---|---|

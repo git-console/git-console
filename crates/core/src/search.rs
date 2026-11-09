@@ -34,9 +34,10 @@ pub struct Needle {
 pub enum Test {
     /// The PR's author, or the landed commit's.
     Author(Vec<Needle>),
-    /// A part of `owner/name`.
+    /// `owner/name` whole when the value is a full name, else a part of
+    /// it (NEX-269).
     Repo(Vec<Needle>),
-    /// A part of the owner.
+    /// The owner, whole (NEX-269).
     Org(Vec<Needle>),
     /// `is:`: each of `IS`.
     Is(Vec<&'static str>),

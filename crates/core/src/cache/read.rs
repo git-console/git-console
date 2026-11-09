@@ -899,6 +899,27 @@ fn qualifiers_sql(query: &crate::search::Query, commit: bool, args: &mut Vec<Str
             .collect();
         format!("({})", any.join(" OR "))
     };
+    // A full `repo:owner/name` and `org:` take a whole name, as in the
+    // `/` filter (NEX-269); a part of a repo's name matches as text.
+    let whole = |column: &str, needles: &[Needle], part: bool, args: &mut Vec<String>| {
+        let any: Vec<String> = needles
+            .iter()
+            .map(|n| {
+                args.push(n.text.clone());
+                let i = args.len();
+                match (
+                    part && !crate::filter::full_repo_name(&n.text),
+                    n.case_sensitive,
+                ) {
+                    (true, true) => format!("coalesce(instr({column}, ?{i}), 0) > 0"),
+                    (true, false) => format!("coalesce(instr(lower({column}), ?{i}), 0) > 0"),
+                    (false, true) => format!("({column} = ?{i})"),
+                    (false, false) => format!("(lower({column}) = ?{i})"),
+                }
+            })
+            .collect();
+        format!("({})", any.join(" OR "))
+    };
     let mut all = Vec::new();
     for q in &query.qualifiers {
         let sql = match &q.test {
@@ -906,10 +927,11 @@ fn qualifiers_sql(query: &crate::search::Query, commit: bool, args: &mut Vec<Str
             // `:landed` shows it.
             Test::Author(n) if commit => text("coalesce(c.pr_author, c.author_login)", n, args),
             Test::Author(n) => text("p.author_login", n, args),
-            Test::Repo(n) => text("r.full_name", n, args),
-            Test::Org(n) => text(
+            Test::Repo(n) => whole("r.full_name", n, true, args),
+            Test::Org(n) => whole(
                 "substr(r.full_name, 1, instr(r.full_name, '/') - 1)",
                 n,
+                false,
                 args,
             ),
             // GitHub linked no PR, or ngt does not know: no side.
