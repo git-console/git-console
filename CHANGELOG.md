@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `activity` and `landed` give `meta.repo_not_found_at_ms` with
+  `--repo` (NEX-312): when GitHub did not find that `[changes] repos`
+  entry (a wrong name, or a repo this token cannot see) in the last
+  sync that looked it up. `null` otherwise.
 - Scopes (NEX-321): show only the repos you care about in every TUI
   view, wherever you go. Name them in `[[scopes]]` in the config
   (`filter = "org:acme -repo:acme/dotfiles"`), then choose one with `S`
@@ -1479,6 +1483,19 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A `[changes] repos` entry that GitHub did not find says so in later
+  runs too, with when ngt looked (NEX-312). Only the run that synced
+  knew it; a later run said "has not synced yet: run again with
+  --sync", which was untrue. The cache now keeps the answer until a
+  sync finds the repo or the config drops it, and a repo stored since
+  no longer counts as not found.
+- `ngt mcp`: an auth error without gh on ngt's PATH names the client's
+  short PATH first, then "if gh is not installed, install it"
+  (NEX-312). It said to install gh first, which is wrong for most
+  desktop clients.
+- The "not in your repos" note of `activity` and `landed` names all of
+  my world, as `ngt --help` does: also the repos of the PRs in `ngt
+  next`'s searches (NEX-312).
 - An author GitHub gave no account for shows as `(unknown)` in every
   view and in the CLI's text, as in the PR list (NEX-311). Overlap, the
   x-ray and `ngt xray` said `ghost`, which is also GitHub's real user

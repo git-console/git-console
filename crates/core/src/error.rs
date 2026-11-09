@@ -490,6 +490,25 @@ impl Error {
     }
 }
 
+/// What the hint asks first when gh is not installed.
+const INSTALL_GH: &str = "Install gh (https://cli.github.com), then run ";
+
+/// `fix`, when gh is not on `PATH`: a person installs gh before
+/// `gh auth login` (NEX-224). CI hints name only the token variable.
+pub fn install_gh(fix: String) -> String {
+    match fix.strip_prefix("Run ") {
+        Some(rest) => format!("{INSTALL_GH}{rest}"),
+        None => fix,
+    }
+}
+
+/// What an `install_gh` hint asks after the install (`` `gh auth login`,
+/// or set GH_TOKEN.``); `None` for any other hint. `ngt mcp` puts the
+/// install step after its PATH hint (NEX-312).
+pub fn after_install_gh(remediation: &str) -> Option<&str> {
+    remediation.strip_prefix(INSTALL_GH)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

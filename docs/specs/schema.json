@@ -58,6 +58,14 @@
                 "null"
               ]
             },
+            "repo_not_found_at_ms": {
+              "description": "With `--repo` of a `[changes] repos` entry that GitHub did not\nfind (or this token cannot see) when ngt last looked it up: when\nthat was (NEX-312). ngt reads no data for it. `null` otherwise.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "repos": {
               "format": "uint64",
               "minimum": 0,
@@ -106,6 +114,7 @@
             "synced_at_ms",
             "complete_since_ms",
             "repo_in_world",
+            "repo_not_found_at_ms",
             "untrusted_fields",
             "trust"
           ],
@@ -2902,6 +2911,14 @@
                 "null"
               ]
             },
+            "repo_not_found_at_ms": {
+              "description": "With `--repo` of a `[changes] repos` entry that GitHub did not\nfind (or this token cannot see) when ngt last looked it up: when\nthat was (NEX-312). ngt reads no data for it. `null` otherwise.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "repos": {
               "format": "uint64",
               "minimum": 0,
@@ -2960,6 +2977,7 @@
             "ci_took_median_ms",
             "ci_took_p90_ms",
             "repo_in_world",
+            "repo_not_found_at_ms",
             "untrusted_fields",
             "trust"
           ],

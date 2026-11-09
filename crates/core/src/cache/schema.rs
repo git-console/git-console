@@ -1739,6 +1739,15 @@ CREATE INDEX pr_head_ref ON pull_requests (repo_db_id, head_ref) WHERE head_ref 
     r#"
 ALTER TABLE pr_detail_state ADD COLUMN ci_state TEXT;
 "#,
+    // Step 62 (NEX-312): the `[changes] repos` that GitHub did not find
+    // in the last world sync that looked them up, with the time it looked.
+    // A later run without a sync says so; a find removes the row.
+    r#"
+CREATE TABLE config_repos_not_found (
+  full_name     TEXT PRIMARY KEY COLLATE NOCASE CHECK (full_name LIKE '%_/_%'),
+  checked_at_ms INTEGER NOT NULL
+) STRICT, WITHOUT ROWID;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

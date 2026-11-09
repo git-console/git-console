@@ -1205,6 +1205,33 @@ mod agent {
         assert_eq!(refused.status.code(), Some(2));
     }
 
+    /// NEX-312: a `[changes] repos` entry that a world sync did not find
+    /// says so in a later run without `--sync`: the cache holds when ngt
+    /// looked (`meta.repo_not_found_at_ms`), never "not synced yet".
+    #[test]
+    fn a_config_repo_github_did_not_find_says_so_later() {
+        let sb = Sandbox::new("agent-config-not-found");
+        let store = events(&sb);
+        let at = ngt_core::time::now_ms() - HOUR;
+        store.not_found(&["Acme/gone"], "Acme/gone", at);
+        std::fs::write(
+            sb.root.join("config/config.toml"),
+            "[changes]\nrepos = [\"Acme/gone\"]\n",
+        )
+        .unwrap();
+        for cmd in ["activity", "landed"] {
+            let meta =
+                |repo: &str| records(&sb.run(&[cmd, "--ndjson", "--repo", repo], &[]))[0].clone();
+            let m = meta("acme/gone");
+            assert_eq!(m["repo_in_world"], true, "{cmd}: {m}");
+            assert_eq!(m["repo_not_found_at_ms"], at, "{cmd}: {m}");
+            assert_eq!(
+                meta("ORG/app")["repo_not_found_at_ms"],
+                serde_json::Value::Null
+            );
+        }
+    }
+
     /// NEX-224: `--repo` narrows my world. `meta.repo_in_world` says
     /// whether the repo is in it (`null` without `--repo`), so 0 rows of a
     /// repo outside it never read as "nothing happened". A value that is

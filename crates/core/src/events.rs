@@ -496,6 +496,10 @@ async fn world<P: crate::provider::Provider>(
     // leaves when the stay ends (NEX-106).
     let mut current = cache.section_repos().await?;
     let mut unknown_config = Vec::new();
+    // What the lookups learned, stored for later runs (NEX-312): a name
+    // found, or one GitHub did not find and when ngt looked.
+    let mut found = Vec::new();
+    let mut not_found = Vec::new();
     for name in extra {
         let id = match cache.repo_id(name.clone()).await? {
             Some(id) => id,
@@ -510,17 +514,24 @@ async fn world<P: crate::provider::Provider>(
                     Err(e) if e.stops_all() => return Err(e),
                     Err(e) => {
                         tracing::warn!(code = e.code().as_str(), "a config repo cannot be read");
+                        if e.code() == crate::ErrorCode::NotFound {
+                            not_found.push((name.clone(), started));
+                        }
                         unknown_config.push((name.clone(), e.to_string()));
                         continue;
                     }
                 }
             }
         };
+        found.push(name.clone());
         if !repos.contains(&id) {
             repos.push(id);
         }
         current.push(id);
     }
+    cache
+        .record_config_lookups(extra.to_vec(), found, not_found)
+        .await?;
     cache.mark_world(current, now).await?;
     let world = repos.clone();
     let mut out = WorldSync {

@@ -57,7 +57,7 @@ additive-only after 1.0.
 | 0 | | Success |
 | 1 | `config`, `io`, `cache`, `network`, `host`, `not_implemented`, `internal` | Other error |
 | 2 | `usage` | Bad command line; also a review write the PR does not allow now (approving your own PR, resolving a resolved thread, a reviewer who never reviewed): nothing was sent |
-| 3 | `auth` | No token, or the host refused it. Also when `gh auth token` gives no token within 65 s (NEX-148): gh waits up to 60 s for a locked keyring's password. ngt then stops gh; it never leaves gh running when it exits. The remediation never names a command that prints the token (NEX-224). After a timeout it says to run `gh auth status` first: it also asks for the keyring's password, and prints no token. When gh says it is not logged in (gh says so for a locked keyring too) or gives no token, it names `gh auth login` or `GH_TOKEN` first, then `gh auth status`. When gh is not on `PATH`, it says to install gh (https://cli.github.com) first, then `gh auth login` (NEX-224). In CI, only the token variable |
+| 3 | `auth` | No token, or the host refused it. Also when `gh auth token` gives no token within 65 s (NEX-148): gh waits up to 60 s for a locked keyring's password. ngt then stops gh; it never leaves gh running when it exits. The remediation never names a command that prints the token (NEX-224). After a timeout it says to run `gh auth status` first: it also asks for the keyring's password, and prints no token. When gh says it is not logged in (gh says so for a locked keyring too) or gives no token, it names `gh auth login` or `GH_TOKEN` first, then `gh auth status`. When gh is not on `PATH`, it says to install gh (https://cli.github.com) first, then `gh auth login` (NEX-224). In `ngt mcp` the usual cause is a client's short PATH: the tool's remediation says that first, then "if gh is not installed, install it" (NEX-312). In CI, only the token variable |
 | 4 | `not_found` | Not on the host, or not in the local cache yet (NEX-224). For a thing ngt has not read yet (no cache for the account, a PR whose detail or commits it never read) the message says so and the `remediation` says to run the command again with `--sync`, or `ngt sync` first for `search` and `pr overlap`. The code stays `not_found` |
 | 5 | `rate_limited` | |
 | 6 | `refused_write` | A write without `--confirm`: a dry run. Its records name the `plan_id` that `--confirm` needs (NEX-45). Also `skill install` over a file that changed since ngt wrote it, without `--force`: nothing was written (NEX-164) |
@@ -479,7 +479,11 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   is in my world: a repo of my sections, of `[changes] repos` (also
   before its first sync, and when GitHub did not find it), or one that
   was there lately. `false` means ngt reads no data for R, so 0 rows say
-  nothing about it; `null` without `--repo`. To add R, put it in
+  nothing about it; `null` without `--repo`. `meta.repo_not_found_at_ms`
+  (NEX-312) is when GitHub did not find R, a `[changes] repos` entry,
+  in the last world sync that looked it up (a wrong name, or a repo this
+  token cannot see): ngt reads no data for R then either. It is `null`
+  otherwise, also before the first lookup. To add R, put it in
   `[changes] repos` in the config file, then run with `--sync`. A value
   that is not `owner/name` is `usage` (2), also in the TUI's bar and for
   `sync --full --repo`.
@@ -679,9 +683,16 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   landings too deep in the history (later syncs read on below, NEX-175).
   A whole feed has no such line. With a `--repo` that the feed does not
   cover, that line says why instead, and the last line gives no sync age
-  (NEX-224): not in my world (with the config file to add it to); in
-  `[changes] repos` but not synced yet (run with `--sync`); or in
-  `[changes] repos` but GitHub did not find it in this run's sync.
+  (NEX-224): not in my world (it names what my world holds, as `ngt
+  --help` does: the repos of the PRs in my sections and in `ngt next`'s
+  searches, and `[changes] repos`; and the config file to add it to);
+  in `[changes] repos` but not synced yet (run with `--sync`); or in
+  `[changes] repos` but GitHub did not find it, with when ngt looked:
+  "GitHub did not find it 2h ago (a wrong name, or a repo this token
+  cannot see): check the name in …, then run again with --sync". The
+  cache keeps that answer (NEX-312), so a run without `--sync` says it
+  too, never "not synced yet". The answer can be old, so the line ends
+  with `--sync`; a name that finds a stored repo now does not count.
 - **Untrusted text:** host text is cleaned of control, bidi and invisible
   characters, and of every default-ignorable character that can hide
   text: Unicode Tags, variation selectors, Hangul fillers and the rest
@@ -917,7 +928,8 @@ GitHub fails with `auth`. So the lines above start ngt by its absolute
 path and pass your shell's PATH in the server's env. They use `command
 -v ngt` (for Homebrew a link such as `/opt/homebrew/bin/ngt`), not the
 file ngt runs from: that path names the version and breaks after an
-update.
+update. An `auth` error without `gh` on ngt's PATH says to fix the PATH
+first, and to install gh second (NEX-312).
 
 In a JSON config: `{"command":"/opt/homebrew/bin/ngt","args":["mcp"],
 "env":{"PATH":"/opt/homebrew/bin:/usr/bin:/bin"}}` (use the output of

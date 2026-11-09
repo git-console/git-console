@@ -215,16 +215,25 @@ pub fn check_fields(command: &str, fields: &[String]) -> Result<()> {
     }
 }
 
+/// What a feed's `meta` says of its `--repo` (NEX-224, NEX-312).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RepoScope {
+    /// Whether the repo is in my world; `None` without `--repo`.
+    pub in_world: Option<bool>,
+    /// When GitHub did not find the `[changes] repos` entry.
+    pub not_found_at_ms: Option<i64>,
+}
+
 fn opt(v: Option<&str>) -> Option<String> {
     v.map(clean)
 }
 
-/// The `meta` record of `activity`. `repo_in_world`: with `--repo`,
-/// whether that repo is in my world.
+/// The `meta` record of `activity`. `repo`: with `--repo`, whether that
+/// repo is in my world, and when GitHub did not find it.
 pub fn activity_meta(
     account: &str,
     page: &EventPage,
-    repo_in_world: Option<bool>,
+    repo: RepoScope,
     now_ms: i64,
     vis: &Visibility,
 ) -> Value {
@@ -243,7 +252,8 @@ pub fn activity_meta(
         unsynced_repos: page.unsynced,
         synced_at_ms: page.synced_at_ms,
         complete_since_ms: page.complete_since_ms,
-        repo_in_world,
+        repo_in_world: repo.in_world,
+        repo_not_found_at_ms: repo.not_found_at_ms,
         untrusted_fields: UNTRUSTED_ACTIVITY,
         trust,
     }))
@@ -284,11 +294,11 @@ pub fn activity_end(page: &EventPage) -> Value {
     }))
 }
 
-/// The `meta` record of `landed`. `repo_in_world` as in `activity_meta`.
+/// The `meta` record of `landed`. `repo` as in `activity_meta`.
 pub fn landed_meta(
     account: &str,
     feed: &Feed,
-    repo_in_world: Option<bool>,
+    repo: RepoScope,
     now_ms: i64,
     vis: &Visibility,
 ) -> Value {
@@ -318,7 +328,8 @@ pub fn landed_meta(
         ci_took_count: feed.facts.as_ref().map(|w| w.took.n),
         ci_took_median_ms: feed.facts.as_ref().and_then(|w| w.took.median_ms),
         ci_took_p90_ms: feed.facts.as_ref().and_then(|w| w.took.p90_ms),
-        repo_in_world,
+        repo_in_world: repo.in_world,
+        repo_not_found_at_ms: repo.not_found_at_ms,
         untrusted_fields: UNTRUSTED_LANDED,
         trust,
     }))
@@ -3493,7 +3504,16 @@ mod golden {
             complete_since_ms: Some(4),
             ..EventPage::default()
         };
-        out.push(activity_meta("me@github.com", &page, Some(true), 10, &vis));
+        out.push(activity_meta(
+            "me@github.com",
+            &page,
+            RepoScope {
+                in_world: Some(true),
+                not_found_at_ms: Some(6),
+            },
+            10,
+            &vis,
+        ));
         out.push(activity_end(&page));
 
         let feed = Feed {
@@ -3510,7 +3530,13 @@ mod golden {
             pending: 1,
             ..Feed::default()
         };
-        out.push(landed_meta("me@github.com", &feed, None, 10, &vis));
+        out.push(landed_meta(
+            "me@github.com",
+            &feed,
+            RepoScope::default(),
+            10,
+            &vis,
+        ));
         out.push(landed_end(&feed));
         use crate::landed::RevertLink;
         for (pr, release, reverts) in [

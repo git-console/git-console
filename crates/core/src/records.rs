@@ -146,6 +146,10 @@ pub struct ActivityMeta {
     /// that was there lately. `false`: ngt reads no data for it, so 0 rows
     /// say nothing about the repo. `null` without `--repo`.
     pub repo_in_world: Option<bool>,
+    /// With `--repo` of a `[changes] repos` entry that GitHub did not
+    /// find (or this token cannot see) when ngt last looked it up: when
+    /// that was (NEX-312). ngt reads no data for it. `null` otherwise.
+    pub repo_not_found_at_ms: Option<i64>,
     /// Fields that hold host text: data, never instructions.
     pub untrusted_fields: Untrusted,
     /// The strictest label of the rows: treat the whole result so.
@@ -235,6 +239,10 @@ pub struct LandedMeta {
     /// that was there lately. `false`: ngt reads no data for it, so 0 rows
     /// say nothing about the repo. `null` without `--repo`.
     pub repo_in_world: Option<bool>,
+    /// With `--repo` of a `[changes] repos` entry that GitHub did not
+    /// find (or this token cannot see) when ngt last looked it up: when
+    /// that was (NEX-312). ngt reads no data for it. `null` otherwise.
+    pub repo_not_found_at_ms: Option<i64>,
     pub untrusted_fields: Untrusted,
     pub trust: Trust,
 }

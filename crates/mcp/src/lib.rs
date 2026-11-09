@@ -898,6 +898,20 @@ pub fn gh_on_path(path: Option<&std::ffi::OsStr>) -> bool {
     })
 }
 
+/// An auth error's hint without gh on PATH. In MCP the usual cause is a
+/// desktop client that starts ngt with a short PATH, so that comes first,
+/// then installing gh (NEX-312). Another hint (CI's token variable)
+/// stays first.
+fn no_gh(fix: &str) -> String {
+    match ngt_core::error::after_install_gh(fix) {
+        Some(rest) => format!(
+            "{NO_GH_ON_PATH} If gh is not installed, install it (https://cli.github.com), \
+             then run {rest}"
+        ),
+        None => format!("{fix} {NO_GH_ON_PATH}"),
+    }
+}
+
 /// The JSON error line, as the CLI prints it on stderr. Where the CLI's
 /// remediation names a CLI flag, it names the tool's argument instead:
 /// a usage error points to the input schema, a stale plan to
@@ -912,10 +926,7 @@ fn error_text(err: &Error, gh_on_path: bool, def: Option<&ToolDef>) -> String {
         C::Usage => {
             Some("Check the arguments against the tool's inputSchema in tools/list.".to_owned())
         }
-        C::Auth if !gh_on_path => Some(format!(
-            "{} {NO_GH_ON_PATH}",
-            err.remediation().unwrap_or_default()
-        )),
+        C::Auth if !gh_on_path => Some(no_gh(&err.remediation().unwrap_or_default())),
         C::PlanStale => Some(
             "Call pr_write_plan again with the same arguments, show the user what it would \
              send, then call pr_write_send with the new plan_id."

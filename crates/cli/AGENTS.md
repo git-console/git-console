@@ -26,3 +26,7 @@ actionable.
   `global`, so a group's copy hides the root's flag from the commands
   under it: each command needs its own copy, or it stops parsing the
   flag (`every_command_still_parses_every_feed_flag` catches it).
+- `Source::config_not_found` comes from the cache in every run
+  (`config_repos_not_found`, NEX-312), never only from this run's world
+  sync: a run without `--sync` must know what an earlier sync learned.
+  A fact a later run needs goes into the cache, not into `Source` alone.

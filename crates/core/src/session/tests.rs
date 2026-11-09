@@ -382,6 +382,13 @@ impl Provider for Fake {
     }
 
     async fn repo(&self, full_name: &str) -> Result<crate::cache::RepoRecord> {
+        // A repo under `down/` cannot be looked up: the network failed.
+        if full_name.starts_with("down/") {
+            return Err(Error::Network {
+                host: "github.com".into(),
+                message: "connection reset".into(),
+            });
+        }
         Err(Error::NotFound {
             what: full_name.into(),
         })
@@ -7775,6 +7782,98 @@ mod events {
         let names: Vec<&str> = w.unknown_config.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["org/unknown"]);
         assert_eq!(w.repos, 1, "repo 7 still synced");
+    }
+
+    /// NEX-312: the config repos GitHub did not find are stored with the
+    /// time ngt looked, so a later run without a sync still knows. A
+    /// later find removes the row, and so does the name leaving the
+    /// config.
+    #[tokio::test(start_paused = true)]
+    async fn a_config_repo_github_did_not_find_is_stored_until_found() {
+        fresh_clock();
+        let dir = Dir::new("events-not-found-stored");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], MIN).await;
+        let state = Arc::new(State::default());
+        let sync = |config: &[&str]| {
+            for _ in 0..4 {
+                state
+                    .activity
+                    .lock()
+                    .unwrap()
+                    .push_back(Ok(ActivityPage::NotModified));
+            }
+            let config: Vec<String> = config.iter().map(|c| (*c).to_owned()).collect();
+            let fake = Fake(state.clone());
+            let cache = &cache;
+            async move {
+                crate::events::sync_world(&fake, cache, &config, clock)
+                    .await
+                    .unwrap();
+            }
+        };
+        let first = clock();
+        sync(&["org/unknown", "Org/Other"]).await;
+        assert_eq!(
+            cache.config_not_found().await.unwrap(),
+            [
+                ("Org/Other".to_owned(), first),
+                ("org/unknown".to_owned(), first)
+            ]
+        );
+        // GitHub finds org/unknown now (here: another read stored it).
+        tokio::time::advance(std::time::Duration::from_secs(60)).await;
+        cache
+            .record_repo(
+                RepoRecord {
+                    db_id: 8,
+                    node_id: "R_8".into(),
+                    full_name: "org/unknown".into(),
+                    is_private: false,
+                },
+                clock(),
+            )
+            .await
+            .unwrap();
+        let second = clock();
+        sync(&["org/unknown", "org/other"]).await;
+        assert_eq!(
+            cache.config_not_found().await.unwrap(),
+            [("org/other".to_owned(), second)]
+        );
+        // org/other leaves the config.
+        sync(&["org/unknown"]).await;
+        assert_eq!(cache.config_not_found().await.unwrap(), []);
+    }
+
+    /// NEX-312: a lookup that fails another way (here the network) says
+    /// nothing of the name: it adds no row, and a stored row stays.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_config_repo_lookup_keeps_what_is_stored() {
+        fresh_clock();
+        let dir = Dir::new("events-not-found-network");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], MIN).await;
+        let at = clock() - 60_000;
+        let config = vec!["down/stored".to_owned(), "down/new".to_owned()];
+        cache
+            .record_config_lookups(config.clone(), vec![], vec![("down/stored".into(), at)])
+            .await
+            .unwrap();
+        let state = Arc::new(State::default());
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &config, clock)
+            .await
+            .unwrap();
+        assert_eq!(w.unknown_config.len(), 2, "both reported for this run");
+        assert_eq!(
+            cache.config_not_found().await.unwrap(),
+            [("down/stored".to_owned(), at)]
+        );
     }
 
     /// The repos one `sync_world` run read, in ID order.

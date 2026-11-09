@@ -524,6 +524,11 @@ CREATE VIEW pr_text (pk, title, body) AS             -- rule 58: what the search
 CREATE TRIGGER pr_ai ...; CREATE TRIGGER pr_bd ...; CREATE TRIGGER pr_au ...;  -- rule 58: keep
 CREATE TRIGGER pr_body_ai ...; CREATE TRIGGER pr_body_au ...;                  --   both search
 CREATE TRIGGER pr_body_ad ...;                                                 --   indexes
+CREATE TABLE config_repos_not_found (    -- rule 61: [changes] repos GitHub did not find
+  full_name     TEXT PRIMARY KEY COLLATE NOCASE   -- as the config spells it
+                CHECK (full_name LIKE '%_/_%'),
+  checked_at_ms INTEGER NOT NULL                   -- when the lookup started
+) STRICT, WITHOUT ROWID;
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -1593,6 +1598,26 @@ only when the stored field of its own direction is 0.
       patches from the cache or else the host (user lane), and builds its
       rows as the PR's diff does. A merge commit is not read: its step
       says why.
+61. The `[changes] repos` GitHub did not find (schema step 62, NEX-312).
+    - The world sync looks up each `[changes] repos` name that no stored
+      repo has. A name GitHub answers "not found" for (also a repo this
+      token cannot see: GitHub gives both as 404) gets a row in
+      `config_repos_not_found` with the time the lookup started.
+    - One world sync's lookups are one transaction
+      (`Cache::record_config_lookups`): a name found, by the lookup or as
+      a stored repo, loses its row, and so does a name the config no
+      longer lists. A lookup that failed another way (network, a 5xx)
+      keeps what is stored. A run that stops on a rate limit or a refused
+      token stores nothing. An older check never replaces a newer one,
+      within the clock-step rule.
+    - `activity` and `landed` read the rows in every run, also without
+      `--sync`: a `--repo` the config lists and GitHub did not find says
+      so, with the time, never "not synced yet" (`meta.
+      repo_not_found_at_ms`). Before the step, only the run that synced
+      knew it. The read leaves out a row whose name finds a stored repo
+      now (another read stored it since): that row is old news until
+      the next world sync removes it. A stored answer can be old, so
+      the note ends with "then run again with --sync".
 60. The CI state of a detail's checks (schema step 61).
     - `pr_detail_state.ci_state` is the row's CI state when the detail's
       checks were stored, `''` for none. Kept checks keep theirs (NEX-75).
@@ -1938,6 +1963,12 @@ only when the stored field of its own direction is 0.
 - A detail keeps the CI state of its checks; a sync that sees the same
   state does not change it, and prefetch reads a detail again only for
   another state or head (rule 60).
+- A world sync stores each `[changes] repos` name GitHub did not find
+  with the lookup's time; a later find and a name the config drops
+  remove it; a lookup that failed another way (the network) adds no row
+  and keeps a stored one; the read leaves out a name that finds a
+  stored repo now; a later run without `--sync` reads the time (rule
+  61).
 - A partial section fetch never removes members.
 - Retention keeps a PR that is in a section or was opened recently.
 - Two account directories never see each other's rows.

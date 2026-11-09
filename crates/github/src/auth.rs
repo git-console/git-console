@@ -110,7 +110,7 @@ pub fn resolve(
         }),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(Error::Auth {
             message: "no GitHub token found and the gh CLI is not installed".into(),
-            remediation: install_gh(fix),
+            remediation: ngt_core::error::install_gh(fix),
         }),
         Err(e) => Err(Error::Auth {
             message: format!("cannot run gh: {}", e.kind()),
@@ -145,15 +145,6 @@ fn logged_out(fix: &str, env: &impl Fn(&str) -> Option<String>) -> String {
         "{fix} If gh is logged in, run `gh auth status` in a terminal: a locked keyring may \
          ask for its password."
     )
-}
-
-/// `fix`, when gh is not on `PATH`: a person installs gh before
-/// `gh auth login` (NEX-224). CI hints name only the token variable.
-fn install_gh(fix: String) -> String {
-    match fix.strip_prefix("Run ") {
-        Some(rest) => format!("Install gh (https://cli.github.com), then run {rest}"),
-        None => fix,
-    }
 }
 
 /// Context-aware hint, as gh does: Actions, other CI, or a person.

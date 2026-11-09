@@ -683,11 +683,13 @@ fn a_result_is_the_json_the_cli_prints() {
 #[test]
 fn failures_are_error_results_with_code_and_remediation() {
     let ran = std::cell::Cell::new(false);
+    // The hint the GitHub provider gives when gh is not installed.
+    let cli_fix = ngt_core::error::install_gh("Run `gh auth login`, or set GH_TOKEN.".into());
     let run = |_: Cli| {
         ran.set(true);
         std::future::ready(Err::<Printed, _>(Error::Auth {
             message: "no GitHub token found and the gh CLI is not installed".into(),
-            remediation: "Run `gh auth login`, or set GH_TOKEN.".into(),
+            remediation: cli_fix.clone(),
         }))
     };
     let result = now(call(&run, "pr_status", &args(json!({})), opts(true, false)));
@@ -709,20 +711,29 @@ fn failures_are_error_results_with_code_and_remediation() {
     assert_eq!(result.is_error, Some(true));
     let e = text(&result);
     assert_eq!(e["error"]["code"], "auth");
-    assert_eq!(
-        e["error"]["remediation"],
-        "Run `gh auth login`, or set GH_TOKEN."
-    );
-    // Without gh on PATH, it says how a client hides gh.
+    assert_eq!(e["error"]["remediation"], cli_fix.as_str());
+    // Without gh on PATH, the usual cause in MCP is the client's short
+    // PATH (NEX-312): that first, then installing gh.
     let e = text(&now(call(&run, "pr_status", &a, opts(false, false))));
     let fix = e["error"]["remediation"].as_str().unwrap();
-    assert!(
-        fix.starts_with("Run `gh auth login`, or set GH_TOKEN. "),
-        "{fix}"
+    assert_eq!(
+        fix,
+        format!(
+            "{NO_GH_ON_PATH} If gh is not installed, install it (https://cli.github.com), \
+             then run `gh auth login`, or set GH_TOKEN."
+        ),
     );
-    assert!(
-        fix.contains("absolute path") && fix.contains("PATH"),
-        "{fix}"
+    // Another hint (CI names the token variable) comes first.
+    let ci = |_: Cli| {
+        std::future::ready(Err::<Printed, _>(Error::Auth {
+            message: "no GitHub token found and the gh CLI is not installed".into(),
+            remediation: "Set GH_TOKEN in the CI environment.".into(),
+        }))
+    };
+    let e = text(&now(call(&ci, "pr_status", &a, opts(false, false))));
+    assert_eq!(
+        e["error"]["remediation"],
+        format!("Set GH_TOKEN in the CI environment. {NO_GH_ON_PATH}"),
     );
 }
 

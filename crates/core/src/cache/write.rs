@@ -3024,6 +3024,51 @@ pub(super) fn record_events_failure(
     Ok(())
 }
 
+/// What one world sync learned of the `[changes] repos` (NEX-312), in
+/// one transaction. `config` is the whole list: a stored name not in it
+/// goes. A name in `found` goes. A name in `not_found` is stored with
+/// the time its lookup started; an older check never replaces a newer
+/// one. A name whose lookup failed another way keeps what is stored.
+pub(super) fn record_config_lookups(
+    conn: &mut Connection,
+    config: &[String],
+    found: &[String],
+    not_found: &[(String, i64)],
+) -> Result<()> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    let stored: Vec<String> = {
+        let mut stmt = tx
+            .prepare("SELECT full_name FROM config_repos_not_found")
+            .map_err(|e| Error::cache("read the config repos not found", e))?;
+        stmt.query_map([], |r| r.get(0))
+            .and_then(Iterator::collect)
+            .map_err(|e| Error::cache("read the config repos not found", e))?
+    };
+    let has = |names: &[String], n: &str| names.iter().any(|c| c.eq_ignore_ascii_case(n));
+    for name in stored.iter().filter(|n| !has(config, n) || has(found, n)) {
+        tx.execute(
+            "DELETE FROM config_repos_not_found WHERE full_name = ?1",
+            [name],
+        )
+        .map_err(|e| Error::cache("forget a config repo not found", e))?;
+    }
+    for (name, at_ms) in not_found {
+        tx.execute(
+            "INSERT INTO config_repos_not_found (full_name, checked_at_ms) VALUES (?1, ?2)
+             ON CONFLICT (full_name) DO UPDATE SET
+               full_name = excluded.full_name, checked_at_ms = excluded.checked_at_ms
+             WHERE excluded.checked_at_ms >= config_repos_not_found.checked_at_ms
+                OR config_repos_not_found.checked_at_ms > excluded.checked_at_ms + ?3",
+            params![name, at_ms, CLOCK_STEP_MS],
+        )
+        .map_err(|e| Error::cache("store a config repo not found", e))?;
+    }
+    tx.commit()
+        .map_err(|e| Error::cache("commit the config repos not found", e))
+}
+
 /// Store a repo seen outside a PR (a repo listed in the config).
 pub(super) fn record_repo(conn: &Connection, repo: &RepoRecord, started_ms: i64) -> Result<()> {
     let tx = conn

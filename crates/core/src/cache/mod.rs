@@ -520,6 +520,24 @@ impl Cache {
             .await
     }
 
+    /// Store what one world sync learned of the `[changes] repos`
+    /// (NEX-312). See [`write::record_config_lookups`].
+    pub async fn record_config_lookups(
+        &self,
+        config: Vec<String>,
+        found: Vec<String>,
+        not_found: Vec<(String, i64)>,
+    ) -> Result<()> {
+        self.call(move |conn| write::record_config_lookups(conn, &config, &found, &not_found))
+            .await
+    }
+
+    /// The `[changes] repos` GitHub did not find, with when ngt looked
+    /// (NEX-312).
+    pub async fn config_not_found(&self) -> Result<Vec<(String, i64)>> {
+        self.read(|conn| read::config_not_found(conn)).await
+    }
+
     /// A cached repo's ID by `owner/repo`.
     pub async fn repo_id(&self, full_name: String) -> Result<Option<u64>> {
         self.read(move |conn| read::repo_id(conn, &full_name)).await

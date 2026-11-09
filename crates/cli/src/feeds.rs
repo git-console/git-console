@@ -41,8 +41,10 @@ pub struct Source {
     /// `[changes] repos` of the config: in my world before their first
     /// sync (NEX-224).
     pub config_repos: Vec<String>,
-    /// Of those, the ones this run's sync of my world could not find.
-    pub config_not_found: Vec<String>,
+    /// Of those, the ones GitHub did not find when a sync of my world
+    /// last looked them up, with that time (NEX-312): stored in the
+    /// cache, so a run without `--sync` knows it too.
+    pub config_not_found: Vec<(String, i64)>,
 }
 
 /// The CLI-only options of the two commands.
@@ -106,14 +108,15 @@ pub async fn activity(
         .iter()
         .map(|r| agent::project(agent::event(r, &vis), opts.fields.as_deref()))
         .collect();
-    let (in_world, note) = repo_scope(
+    let (scope, note) = repo_scope(
         args.repo.as_deref(),
         page.repos + page.unsynced,
         &src.config_repos,
         &src.config_not_found,
         &src.config_file,
+        src.now_ms,
     );
-    let meta = agent::activity_meta(&src.account, &page, in_world, src.now_ms, &vis);
+    let meta = agent::activity_meta(&src.account, &page, scope, src.now_ms, &vis);
     let gaps = note.or_else(|| gaps(&meta, since_ms));
     Ok(render(out, meta, rows, agent::activity_end(&page), gaps))
 }
@@ -147,14 +150,15 @@ pub async fn landed(
         .map(|r| agent::project(agent::landed(r, src.now_ms, &vis), opts.fields.as_deref()))
         .collect();
     rows.extend(agent::branches(&feed.rows, src.now_ms, &vis));
-    let (in_world, note) = repo_scope(
+    let (scope, note) = repo_scope(
         args.repo.as_deref(),
         feed.repos + feed.unsynced,
         &src.config_repos,
         &src.config_not_found,
         &src.config_file,
+        src.now_ms,
     );
-    let meta = agent::landed_meta(&src.account, &feed, in_world, src.now_ms, &vis);
+    let meta = agent::landed_meta(&src.account, &feed, scope, src.now_ms, &vis);
     let gaps = note.or_else(|| gaps(&meta, Some(since)));
     Ok(render(out, meta, rows, agent::landed_end(&feed), gaps))
 }
@@ -1682,32 +1686,46 @@ fn code_hidden_words(n: u64) -> String {
 /// `repo_in_world`), and, when the feed covers none of my world's repos
 /// (`covered`), the one line that says why. The feed's own gaps say
 /// nothing true then. A repo of `[changes] repos` (any case) is in my
-/// world before its first sync, and also when this run's sync could not
-/// find it (`not_found`).
+/// world before its first sync, and also when GitHub did not find it
+/// (`not_found`, stored with the time of the lookup; NEX-312).
 fn repo_scope(
     repo: Option<&str>,
     covered: u64,
     config_repos: &[String],
-    not_found: &[String],
+    not_found: &[(String, i64)],
     config: &std::path::Path,
-) -> (Option<bool>, Option<String>) {
+    now_ms: i64,
+) -> (agent::RepoScope, Option<String>) {
     let Some(repo) = repo else {
-        return (None, None);
+        return (agent::RepoScope::default(), None);
+    };
+    let scope = |in_world: bool, not_found_at_ms: Option<i64>| agent::RepoScope {
+        in_world: Some(in_world),
+        not_found_at_ms,
     };
     if covered > 0 {
-        return (Some(true), None);
+        return (scope(true, None), None);
     }
-    let listed = |names: &[String]| names.iter().any(|n| n.eq_ignore_ascii_case(repo));
+    let same = |n: &str| n.eq_ignore_ascii_case(repo);
+    let listed = config_repos.iter().any(|n| same(n));
+    // Only a name the config still lists: the row of a removed one says
+    // nothing of the repo now.
+    let gone_at = not_found
+        .iter()
+        .find(|(n, _)| listed && same(n))
+        .map(|&(_, at)| at);
     let path = config.display();
-    let (in_world, note) = if listed(not_found) {
+    let (in_world, note) = if let Some(at) = gone_at {
         (
             true,
             format!(
-                "{repo} is in [changes] repos, but GitHub did not find it or this token cannot \
-                 see it: check the name in {path}"
+                "{repo} is in [changes] repos, but GitHub did not find it {} (a wrong name, or a \
+                 repo this token cannot see): check the name in {path}, then run again with \
+                 --sync",
+                ngt_core::time::ago(now_ms, at)
             ),
         )
-    } else if listed(config_repos) {
+    } else if listed {
         (
             true,
             format!("{repo} is in [changes] repos but has not synced yet: run again with --sync"),
@@ -1716,13 +1734,13 @@ fn repo_scope(
         (
             false,
             format!(
-                "{repo} is not in your repos: ngt reads the repos of your sections and of \
-                 [changes] repos. To add it, put it in [changes] repos in {path}, then run \
-                 again with --sync"
+                "{repo} is not in your repos: ngt reads the repos of the PRs in your sections \
+                 and in `ngt next`'s searches, and the repos in [changes] repos. To add it, put \
+                 it in [changes] repos in {path}, then run again with --sync"
             ),
         )
     };
-    (Some(in_world), Some(note))
+    (scope(in_world, gone_at), Some(note))
 }
 
 /// What makes a feed less than whole, in the words of the TUI's feeds
@@ -2126,16 +2144,19 @@ mod tests {
 
     /// NEX-224: a `--repo` the feed does not cover says why: outside my
     /// world (and how to add it), in `[changes] repos` but not synced yet,
-    /// or not found by GitHub. Never "history not complete yet" or "not
-    /// all repos synced yet" for it.
+    /// or not found by GitHub, with when ngt looked (NEX-312: stored, so
+    /// a run without `--sync` says it too). Never "history not complete
+    /// yet" or "not all repos synced yet" for it.
     #[test]
     fn a_repo_the_feed_does_not_cover_says_why() {
         let config = std::path::Path::new("/home/u/.config/ngt/config.toml");
         let listed = vec!["CLI/cli".to_owned()];
+        let gone = vec![("cli/CLI".to_owned(), NOW - 2 * HOUR)];
         // The human text and `repo_in_world` for `--repo cli/cli`, when
         // the feed covers `covered` repos of my world.
-        let text = |covered: u64, repos: &[String], not_found: &[String]| {
-            let (in_world, note) = repo_scope(Some("cli/cli"), covered, repos, not_found, config);
+        let text = |covered: u64, repos: &[String], not_found: &[(String, i64)]| {
+            let (scope, note) = repo_scope(Some("cli/cli"), covered, repos, not_found, config, NOW);
+            let in_world = scope.in_world;
             let m = serde_json::json!({
                 "command": "landed",
                 "account": "speed@github.com",
@@ -2155,9 +2176,10 @@ mod tests {
             (
                 Some(false),
                 format!(
-                    "cli/cli is not in your repos: ngt reads the repos of your sections and of \
-                     [changes] repos. To add it, put it in [changes] repos in {}, then run \
-                     again with --sync\n0 landed commits · 0 repos · speed@github.com",
+                    "cli/cli is not in your repos: ngt reads the repos of the PRs in your \
+                     sections and in `ngt next`'s searches, and the repos in [changes] repos. \
+                     To add it, put it in [changes] repos in {}, then run again with --sync\n\
+                     0 landed commits · 0 repos · speed@github.com",
                     config.display()
                 )
             )
@@ -2172,17 +2194,33 @@ mod tests {
                     .to_owned()
             )
         );
-        // The sync of this run could not find it.
+        // A sync, this run's or an earlier one, did not find it.
         assert_eq!(
-            text(0, &listed, &listed),
+            text(0, &listed, &gone),
             (
                 Some(true),
                 format!(
-                    "cli/cli is in [changes] repos, but GitHub did not find it or this token \
-                     cannot see it: check the name in {}\n0 landed commits · 0 repos · speed@github.com",
+                    "cli/cli is in [changes] repos, but GitHub did not find it 2h ago (a wrong \
+                     name, or a repo this token cannot see): check the name in {}, then run \
+                     again with --sync\n0 landed commits · 0 repos · speed@github.com",
                     config.display()
                 )
             )
+        );
+        assert_eq!(
+            repo_scope(Some("cli/cli"), 0, &listed, &gone, config, NOW).0,
+            agent::RepoScope {
+                in_world: Some(true),
+                not_found_at_ms: Some(NOW - 2 * HOUR),
+            }
+        );
+        // A stored name the config no longer lists says nothing of it.
+        assert_eq!(
+            repo_scope(Some("cli/cli"), 0, &[], &gone, config, NOW).0,
+            agent::RepoScope {
+                in_world: Some(false),
+                not_found_at_ms: None,
+            }
         );
         // Covered: the feed's own gaps, as before.
         assert_eq!(
@@ -2194,7 +2232,10 @@ mod tests {
                     .to_owned()
             )
         );
-        assert_eq!(repo_scope(None, 0, &listed, &[], config), (None, None));
+        assert_eq!(
+            repo_scope(None, 0, &listed, &gone, config, NOW),
+            (agent::RepoScope::default(), None)
+        );
     }
 
     /// NEX-110: the human footer says what the JSON `meta` says about a

@@ -212,6 +212,19 @@ impl Events {
         Self { cache, rt }
     }
 
+    /// Store that a world sync of `config` did not find `name` at `at_ms`
+    /// (NEX-312).
+    pub fn not_found(&self, config: &[&str], name: &str, at_ms: i64) {
+        let config = config.iter().map(|c| (*c).to_owned()).collect();
+        self.rt
+            .block_on(self.cache.record_config_lookups(
+                config,
+                vec![],
+                vec![(name.to_owned(), at_ms)],
+            ))
+            .unwrap();
+    }
+
     /// Store pushes to main by activity ID and host time (ms before now),
     /// as one sync at `now_ms` would. The retention runs too.
     pub fn store(&self, events: &[(u64, i64)], now_ms: i64) {

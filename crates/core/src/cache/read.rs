@@ -661,6 +661,27 @@ pub(super) fn schedule_state(conn: &Connection, section_key: &str) -> Result<Sch
 /// rate limit, or a section's. The landed step reads GraphQL, the bucket
 /// of the section search. A section's wait after another failure is a
 /// backoff, not a limit (`session::rate_hold`).
+/// The `[changes] repos` GitHub did not find, with when ngt looked
+/// (NEX-312), by name. A name that finds a stored repo now (`repo_id`:
+/// another read stored it since) is left out: its row is old news until
+/// the next world sync removes it.
+pub(super) fn config_not_found(conn: &Connection) -> Result<Vec<(String, i64)>> {
+    let mut stmt = conn
+        .prepare("SELECT full_name, checked_at_ms FROM config_repos_not_found ORDER BY full_name")
+        .map_err(|e| Error::cache("read the config repos not found", e))?;
+    let rows: Vec<(String, i64)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .and_then(Iterator::collect)
+        .map_err(|e| Error::cache("read the config repos not found", e))?;
+    let mut out = Vec::with_capacity(rows.len());
+    for (name, at) in rows {
+        if repo_id(conn, &name)?.is_none() {
+            out.push((name, at));
+        }
+    }
+    Ok(out)
+}
+
 pub(super) fn world_hold(conn: &Connection) -> Result<Option<i64>> {
     conn.query_row(
         "SELECT max(next_allowed_at_ms) FROM sync_state

@@ -123,7 +123,6 @@ pub async fn source(
     let mut rerun = None;
     let mut write = None;
     let mut failures = None;
-    let mut config_not_found = Vec::new();
     let (cache, account) = if fetch != ngt_cli::Fetch::Nothing {
         let host = last.map(|o| o.account.host);
         let c = connect(dirs, selector, host, read_only, Rebuild::Allowed).await?;
@@ -267,7 +266,6 @@ pub async fn source(
                     failed = w.failed.len(),
                     "events synced for a command"
                 );
-                config_not_found = w.unknown_config.into_iter().map(|(n, _)| n).collect();
             }
         }
         (c.cache, c.label)
@@ -292,6 +290,8 @@ pub async fn source(
     let now = ngt_core::time::now_ms();
     let stay = i64::try_from(ngt_core::events::STAY.as_millis()).unwrap_or(i64::MAX);
     let world = cache.world_repos(now - stay).await?;
+    // Stored by the world sync, this run's or an earlier one (NEX-312).
+    let config_not_found = cache.config_not_found().await?;
     Ok(ngt_cli::feeds::Source {
         cache,
         account,

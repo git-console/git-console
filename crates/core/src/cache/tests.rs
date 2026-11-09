@@ -25,11 +25,13 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes steps 61 to 58, as a cache from an older release holds them:
-/// no CI state with a detail (step 61), no index on head branches (step
-/// 60; step 59 changes data only), the body in the PR row (here last),
-/// and the search indexes read it there.
+/// Undoes steps 62 to 58, as a cache from an older release holds them:
+/// no config repos not found (step 62), no CI state with a detail (step
+/// 61), no index on head branches (step 60; step 59 changes data only),
+/// the body in the PR row (here last), and the search indexes read it
+/// there.
 const UNDO_58: &str = "
+DROP TABLE config_repos_not_found;
 ALTER TABLE pr_detail_state DROP COLUMN ci_state;
 DROP INDEX pr_head_ref;
 DROP TRIGGER pr_ai; DROP TRIGGER pr_bd; DROP TRIGGER pr_au;
@@ -3255,6 +3257,7 @@ async fn releases_placed_below_the_chain_are_placed_again_after_the_step() {
          INSERT INTO release_tags (repo_db_id, name, commit_oid, at_ms, prerelease, moving, base_seq)
            VALUES (7, 'v1', '{a}', 1, 0, 0, 0), (7, 'v2', '{a}', 2, 0, 0, 5),
                   (7, 'v3', '{a}', 3, 0, 0, NULL), (7, 'nightly', '{a}', 4, 0, 1, NULL);
+         DROP TABLE config_repos_not_found;
          ALTER TABLE pr_detail_state DROP COLUMN ci_state;
          DROP INDEX pr_head_ref;
          PRAGMA user_version = 58;",
@@ -3576,6 +3579,38 @@ async fn a_failed_section_sync_keeps_its_members_and_rows() {
 }
 
 /// A cache from before step 3 upgrades in place and keeps its rows.
+/// NEX-312: a stored "not found" whose name finds a stored repo now (a
+/// section sync read it, or GitHub made it visible) says nothing: the
+/// read leaves it out, though no world sync looked again yet.
+#[tokio::test]
+async fn a_config_repo_not_found_that_is_stored_now_reads_as_found() {
+    let dir = Dir::new("config-not-found-stored-now");
+    let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let config = vec!["Org/Gone".to_owned(), "org/still".to_owned()];
+    c.record_config_lookups(
+        config,
+        vec![],
+        vec![("Org/Gone".into(), 5), ("org/still".into(), 5)],
+    )
+    .await
+    .unwrap();
+    c.record_repo(
+        RepoRecord {
+            db_id: 9,
+            node_id: "R_9".into(),
+            full_name: "org/gone".into(),
+            is_private: true,
+        },
+        6,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        c.config_not_found().await.unwrap(),
+        [("org/still".to_owned(), 5)]
+    );
+}
+
 #[tokio::test]
 async fn a_step_two_cache_upgrades_and_keeps_its_data() {
     let dir = Dir::new("detail-migrate");
