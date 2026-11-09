@@ -3168,10 +3168,15 @@ async fn opening_a_pr_drops_its_own_prefetch() {
     run.until(|u| matches!(u, Update::Pr(p) if p.detail.is_some()))
         .await;
     detail_calls_reach(&state, 3, Duration::from_secs(5)).await;
+    // The open's read and the next prefetch run side by side: either
+    // may start first. PR_2 read while the held PR_1 read never ends
+    // proves the prefetch did not wait for it.
+    let mut nodes = state.detail_nodes.lock().unwrap().clone();
+    nodes[1..].sort();
     assert_eq!(
-        *state.detail_nodes.lock().unwrap(),
+        nodes,
         ["PR_1", "PR_1", "PR_2"],
-        "the open's read, then the next prefetch"
+        "the held prefetch, then the open's read and the next prefetch"
     );
 }
 
