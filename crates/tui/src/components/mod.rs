@@ -518,6 +518,12 @@ pub trait Component {
         None
     }
 
+    /// The list's section holds PR `id`: the breadcrumb starts with the
+    /// section only for its own PRs (NEX-349).
+    fn lists_pr(&self, _id: &ngt_proto::PrId) -> bool {
+        false
+    }
+
     /// Where review thread `thread` of PR `pr` sits, as "path:line",
     /// cleaned, if this view shows it: a thread write's dialog names it
     /// (NEX-200).

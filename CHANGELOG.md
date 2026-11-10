@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- The path view's `m` reads a longer window of merged PRs (NEX-349):
+  twice the window, up to 90 days, as `m` reads older data in activity
+  and landed. `T` in "Versions compared" opens the path view of the
+  file under the cursor, as in the x-ray and the diff.
 - Activity has two tabs (NEX-314): `Events` and `By PR`, switched with
   Tab or `1` `2`, as in landed. By PR has one row per PR, newest first:
   its stored title, who acted, its pushes and force pushes, its merge,
@@ -962,6 +966,15 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The x-ray, the compare and the path view polish (NEX-349). Under 35
+  rows the x-ray's footer offers `c compare` and `T path` before `A`
+  and `L`, and both keep their cells as the cursor moves. The path
+  view's open and merged PRs share one column grid, so titles, facts
+  and authors line up. "Files that change with it" says `needs 3 PRs;
+  4 read in 30d`. A breadcrumb too long for the top line leaves out
+  whole steps from its start (`⋯ › #4812 x-ray › compare v2..v3`),
+  never a cut word, and a PR the bar opens no longer starts it with
+  the list's section.
 - `:next`, search and the CI board read ahead as the PR list does
   (#460). Once the cursor rests, the chosen row and the 5 rows ahead
   in the way it moves get their detail, so opening a PR from them no
@@ -1529,6 +1542,8 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A cut version row in the x-ray ends with `⋯`, never a `·` with
+  nothing after it (NEX-349).
 - Landed links a stacked PR to its landing (NEX-334). A stacked PR
   merges with the layer below as its base, so its landing showed as a
   direct push with no PR, in the Direct tab. ngt now also links the PR

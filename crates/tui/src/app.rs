@@ -4229,8 +4229,14 @@ impl App {
         let room = width.saturating_sub(used).saturating_sub(reserve);
         // Where the user is, once a view is open on top of the list. A
         // top-level view starts the breadcrumb: it does not depend on the
-        // list's section (NEX-158).
-        let first = usize::from(self.stack.get(1).is_some_and(|v| v.top_level()));
+        // list's section (NEX-158). So does a PR the section does not
+        // list, which the bar opened: the PR did not come from there
+        // (NEX-349).
+        let first = usize::from(self.stack.get(1).is_some_and(|v| {
+            v.top_level()
+                || v.chosen_pr()
+                    .is_some_and(|p| !self.stack[0].lists_pr(&p.id))
+        }));
         let steps: Vec<Crumb> = if self.stack.len() > 1 {
             self.stack[first..]
                 .iter()
@@ -4240,35 +4246,40 @@ impl App {
             Vec::new()
         };
         // The breadcrumb's forms, longest first (NEX-282, founder
-        // 2026-11-03): wide every step, narrow the last two; then the last
-        // step alone. Each form says the PR's number at its first step that
-        // shows the PR, so dropping steps never loses it. The wide form's
-        // middle cut can still cut the number out.
+        // 2026-11-03): wide every step, then fewer whole steps from the
+        // start, an ellipsis in place of those left out (NEX-349: never a
+        // cut word); narrow the last two; then the last step alone. Each
+        // form says the PR's number at its first step that shows the PR,
+        // so dropping steps never loses it.
+        let ell = self.theme.icons.ellipsis;
         let joined = |from: usize| {
-            Some(
-                Crumb::words(&steps[from.min(steps.len())..])
-                    .join(&format!(" {} ", self.theme.icons.crumb)),
-            )
+            let sep = format!(" {} ", self.theme.icons.crumb);
+            let words = Crumb::words(&steps[from.min(steps.len())..]).join(&sep);
+            Some(if from > 0 && wide && !words.is_empty() {
+                format!("{ell}{sep}{words}")
+            } else {
+                words
+            })
             .filter(|c| !c.is_empty())
         };
-        let forms = [
-            joined(if wide {
-                0
-            } else {
-                steps.len().saturating_sub(2)
-            }),
-            joined(steps.len().saturating_sub(1)),
-        ];
-        // The breadcrumb, cut in the middle to `free` when wide; one cut
-        // to a letter or two tells nothing and is left out. Narrow, a form
-        // shows whole, or not at all.
-        let crumb_in = |c: &str, free: usize| {
-            let text = fit_middle(c, free.saturating_sub(3), self.theme.icons.ellipsis);
+        let last = steps.len().saturating_sub(1);
+        let mut forms: Vec<Option<String>> = if wide {
+            (0..last).map(joined).collect()
+        } else {
+            vec![joined(steps.len().saturating_sub(2))]
+        };
+        forms.push(joined(last));
+        let cut = |i: usize| wide && i + 1 == forms.len();
+        // A form shows whole, or not at all. Wide, the last step alone may
+        // be cut in the middle to `free`; one cut to a letter or two tells
+        // nothing and is left out.
+        let crumb_in = |c: &str, free: usize, may_cut: bool| {
+            let text = fit_middle(c, free.saturating_sub(3), ell);
             let kept = text
                 .chars()
                 .count()
                 .saturating_sub(if text == c { 0 } else { 1 });
-            (text == c || (wide && kept >= 3))
+            (text == c || (may_cut && kept >= 3))
                 .then(|| Span::styled(format!("· {text} "), self.theme.body))
         };
         match self.message() {
@@ -4278,8 +4289,8 @@ impl App {
                 // that leaves the message its room (NEX-231).
                 let crumb = forms
                     .iter()
-                    .flatten()
-                    .filter_map(|c| crumb_in(c, room))
+                    .enumerate()
+                    .filter_map(|(i, c)| crumb_in(c.as_deref()?, room, cut(i)))
                     .find(|c| c.width() + need < room);
                 let free = room.saturating_sub(crumb.as_ref().map_or(0, Span::width) + 1);
                 spans.extend(crumb);
@@ -4296,14 +4307,12 @@ impl App {
                 }
                 spans.push(span);
             }
-            // Wide, the whole breadcrumb cut in the middle; narrow, the
-            // first form that fits.
+            // The first form that fits.
             None => spans.extend(
                 forms
                     .iter()
-                    .take(if wide { 1 } else { 2 })
-                    .flatten()
-                    .find_map(|c| crumb_in(c, room)),
+                    .enumerate()
+                    .find_map(|(i, c)| crumb_in(c.as_deref()?, room, cut(i))),
             ),
         }
         let taken = spans.iter().map(Span::width).sum::<usize>();

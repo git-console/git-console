@@ -441,8 +441,10 @@ actionable.
   only by the row under the cursor also returns `true` from
   `Component::reserved`: `App::hints` gives it `Hint::Blank`, which
   takes its cell in the grid and the footer, drawn empty, so no key
-  moves (founder, 2026-11-03). The xray's `c` on rows that are not
-  versions, and `T`, still drop out per row (they did before NEX-280).
+  moves (founder, 2026-11-03). The xray's `c` and `T` keep their cells
+  too (NEX-349). A view's own keys that the footer must show take
+  priority 2 or less: `A` and `L` are 2, and a view key of the same
+  priority comes first (the sort is stable; view keys go in first).
 - `d` and `C` on a row with a PR are `keys::DIFF` and `keys::CHECKS`
   (NEX-289). They return `Action::Diff` or `Action::Ci`; a row that
   knows its PR only by number returns `Action::Find(target, Goal)`, and

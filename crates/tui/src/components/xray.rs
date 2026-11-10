@@ -112,7 +112,8 @@ const KEYS: &[Entry] = &[
         keys: &[Key::char('c')],
         hint: "c",
         label: "compare with another version",
-        priority: 3,
+        // NEX-349: the view's own keys before `A` and `L` (priority 2).
+        priority: 2,
         group: Group::Act,
         short: "compare",
     },
@@ -121,7 +122,7 @@ const KEYS: &[Entry] = &[
         keys: &[Key::char('T')],
         hint: "T",
         label: "path: open PRs, merges, owners",
-        priority: 5,
+        priority: 2,
         group: Group::GoTo,
         short: "path",
     },
@@ -1131,24 +1132,48 @@ impl XrayView {
     ) -> Line<'static> {
         let tail_w = width(&tail.0);
         let room = cols.saturating_sub(tail_w + if tail_w > 0 { 2 } else { 0 });
+        let ell = ctx.theme.icons.ellipsis;
+        // A cut row ends with the ellipsis, never with a `·` and nothing
+        // after it (NEX-349): while the lead is too long, every span
+        // leaves room for it.
+        let cut = lead.iter().map(|s| width(&s.content)).sum::<usize>() > room;
+        let keep = if cut {
+            room.saturating_sub(width(ell))
+        } else {
+            room
+        };
         let mut used = 0;
         let mut spans = Vec::new();
         for s in lead {
             let w = width(&s.content);
-            if used + w <= room {
+            if used + w <= keep {
                 used += w;
                 spans.push(s);
-            } else {
-                let left = room - used;
-                if left > 0 {
-                    spans.push(Span::styled(
-                        fit(&s.content, left, ctx.theme.icons.ellipsis),
-                        s.style,
-                    ));
-                    used = room;
-                }
-                break;
+                continue;
             }
+            let left = room - used;
+            let sep = |s: &Span<'_>| s.content.trim() == "·";
+            let shown = left.saturating_sub(width(ell));
+            // No cell of the value is left: the ellipsis takes the
+            // separator's place.
+            if shown == 0 && spans.last().is_some_and(sep) {
+                spans.pop();
+                spans.push(Span::styled(format!(" {ell}"), ctx.theme.muted));
+            } else if sep(&s) {
+                spans.push(Span::styled(
+                    format!("{}{ell}", " ".repeat(shown.min(1))),
+                    s.style,
+                ));
+            } else {
+                // Cut before the ellipsis, also when the value alone
+                // would fit: more follows it.
+                spans.push(Span::styled(
+                    format!("{}{ell}", fit(&s.content, shown, "")),
+                    s.style,
+                ));
+            }
+            used = spans.iter().map(|s| width(&s.content)).sum();
+            break;
         }
         if tail_w > 0 && cols > tail_w {
             spans.push(Span::raw(" ".repeat(cols - used - tail_w)));
@@ -1634,10 +1659,21 @@ impl Component for XrayView {
         index == COMPARE && self.picker.is_none() && self.version_here().is_some()
     }
 
-    /// `c` keeps its cell on a version whose head is gone while two
-    /// other versions can be compared; with one version it drops out.
+    /// `c` keeps its cell on every row while two versions can be
+    /// compared, and `T` while a row has a file (NEX-349): the keys after
+    /// them never move as the cursor moves.
     fn reserved(&self, index: usize) -> bool {
-        self.answers(index) && self.versions().iter().filter(|v| v.head.is_some()).count() > 1
+        if self.picker.is_some() {
+            return false;
+        }
+        match index {
+            COMPARE => self.versions().iter().filter(|v| v.head.is_some()).count() > 1,
+            PATH => self
+                .rows
+                .iter()
+                .any(|r| matches!(r, Row::File(..) | Row::Thread(..))),
+            _ => false,
+        }
     }
 
     fn status(&self, ctx: &Ctx<'_>) -> Line<'static> {

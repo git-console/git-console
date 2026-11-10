@@ -1480,6 +1480,10 @@ impl Component for PrListView {
         Some(super::Crumb::new(self.sections[self.active].title.clone()))
     }
 
+    fn lists_pr(&self, id: &PrId) -> bool {
+        self.prs().iter().any(|p| p.id == *id)
+    }
+
     /// NEX-253: how many PRs show of how many, the order, and the filter,
     /// from what the list holds. Before the first read the count is not
     /// known (NEX-291).

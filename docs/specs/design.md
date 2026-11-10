@@ -263,7 +263,9 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   A step names what it shows when the noun does not (`log Tests`,
   `path src/a.rs`, `compare v1..v5`), once: after `compare v1..v5` the
   diff is `diff`. A top-level view starts the breadcrumb, without the
-  list's section.
+  list's section. So does a PR that the section does not list, such as
+  one `:xray pr` or `:pr` opens: the breadcrumb does not say it came
+  from there (NEX-349).
   ```
   wide:   ngt · next › #4812 › diff
           ngt · ci › #4812 checks › log Tests
@@ -271,9 +273,12 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
           ngt · doctor
   narrow: ngt · #4812 › diff
   ```
-  From 120 columns it shows every step, cut in the middle when the room
-  is short. Narrower, it shows the last two steps, else the last one,
-  each whole; the first step shown keeps its PR's number. A message
+  From 120 columns it shows every step. When the room is short, it
+  leaves out whole steps from the start and puts `⋯ ›` in their place
+  (`ngt · ⋯ › #4812 x-ray › compare v2..v3 › diff`); it never cuts a
+  word (NEX-349). Only the last step alone is cut in the middle, when
+  even it does not fit. Narrower, it shows the last two steps, else the
+  last one, each whole; the first step shown keeps its PR's number. A message
   takes the breadcrumb's room the same way. The PR view's step always
   keeps its number (`#4812 checks › #4812` after `p` in the checks). A
   thread has no step: it opens inline in the diff, so the founder's
@@ -949,10 +954,15 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   - CI board: the repo, past a fifth of the width. Search: only the cap.
   - X-ray: the author. The thread counts stay at the right end, as they
     line up with the rows of files and threads.
-  - Overlap and the path view have no column grid: a PR's row ends at
-    138 and 154 cells. The title stops at 72 cells, and the note or the
-    facts end in one place, so the author starts in one place. Longer
-    facts take cells from the title.
+  - The path view (NEX-349): its open and merged PRs share one grid:
+    number, title, facts, author, age. The facts column is as wide as
+    the widest facts, so titles, facts and authors each start in one
+    column. The author gives way to keep the title; the facts never do.
+    Facts that grew since the rows came (CI that waits too long) take
+    cells from their row's title.
+  - Overlap has no column grid: a PR's row ends at 138 cells. The title
+    stops at 72 cells, and the note ends in one place, so the author
+    starts in one place. A longer note takes cells from the title.
   - The CI view, the runs view and the PR view's check rows have no
     title that takes the rest, so they do not change.
   The board has one grid for its three parts, under faint heads: REPO,

@@ -7,8 +7,8 @@ ccccc
 
   CONTEXT                       NAVIGATE              ACT             VIEW             GO TO           MORE
   account  torben@github.com    j/k   move                            r      sync      : command
-  path     file                 enter open                            ctrl-e header    A activity
-  open     2 PRs, 1 ?           {/}   sections                                         L landed        S scope
+  path     file                 enter open                            m      older     A activity
+  open     2 PRs, 1 ?           {/}   sections                        ctrl-e header    L landed        S scope
   merged   4 in 30d, cut        esc   back                                             ? all keys
 
  org/api-gateway src/session/refresh.rs
@@ -16,19 +16,19 @@ ccccc
 
  ▾ Open PRs on it  2 of 4 open PRs in your sections and :next's searches, 1 not known · read 3m ago · not whole
 .....................................................................................yyyyyyyyyyyyyyyyyyyyyyyyyy
-   ↯ #21  Fix token refresh race                                      CI passing · approved  mkoenig             21m ago
+   ↯ #21  Fix token refresh race                             CI passing · approved                mkoenig       21m ago
 ...r
-     #22  Retry refresh with backoff                                  CI passing · approved  mkoenig             22m ago
-   ? #24  Rename the crate                              100 of 412 files read: may touch it  mkoenig             24m ago
+     #22  Retry refresh with backoff                         CI passing · approved                mkoenig       22m ago
+   ? #24  Rename the crate                                   100 of 412 files read: may touch it  mkoenig       24m ago
 ...y
 
  ▾ Merged PRs on it  4 · last 30d · read 20m ago · cut
 .................................yyyyyyyyyyyyyyyyyyyyy
-     #31  Session change 31                                        CI running · not released  mkoenig             2h ago
-     #32  Session change 32                                   CI failing · v2.4.0 · reverted  lena-s              1d ago
-............................................................yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
-     #33  Session change 33                                                     CI not known  (dependabot)        3d ago
-     #34  Session change 34                                                     CI not known  lena-s              9d ago
+     #31  Session change 31                                  CI running · not released            mkoenig       2h ago
+     #32  Session change 32                                  CI failing · v2.4.0 · reverted       lena-s        1d ago
+...........................................................yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
+     #33  Session change 33                                  CI not known                         (dependabot)  3d ago
+     #34  Session change 34                                  CI not known                         lena-s        9d ago
      1 PR with more than 100 files may touch it too
 yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 
@@ -42,7 +42,7 @@ yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
      lena-s              wrote #32 1d ago, #34 9d ago
      (dependabot)        wrote #33 3d ago
 
- ▾ Files that change with it  of 4 PRs with at most 50 files, from 3 on · read 20m ago · cut
-.......................................................................yyyyyyyyyyyyyyyyyyyyy
+ ▾ Files that change with it  needs 3 PRs; 4 read in 30d · read 20m ago · cut
+........................................................yyyyyyyyyyyyyyyyyyyyy
        4 of 4    tests/session.rs
        3 of 4    src/session/store.rs

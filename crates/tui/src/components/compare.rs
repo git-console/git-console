@@ -120,6 +120,16 @@ const KEYS: &[Entry] = &[
         group: Group::Navigate,
         short: "page",
     },
+    // NEX-349: the file under the cursor as a path of the repo, as `T` in
+    // the x-ray and the diff.
+    Entry {
+        keys: &[Key::char('T')],
+        hint: "T",
+        label: "path: open PRs, merges, owners",
+        priority: 2,
+        group: Group::GoTo,
+        short: "path",
+    },
 ];
 
 const MOVE: usize = 0;
@@ -129,6 +139,7 @@ const ENDS: usize = 3;
 const READ: usize = 4;
 const BROWSE: usize = 5;
 const PAGE: usize = 7;
+const PATH: usize = 8;
 
 /// One row of the view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -324,6 +335,16 @@ impl CompareView {
             self.sel = i;
         }
         self.sel = self.sel.min(self.rows.len().saturating_sub(1));
+    }
+
+    /// The path of the file under the cursor: one the PR changed, or
+    /// one only the new base changed.
+    fn path_here(&self) -> Option<String> {
+        let c = self.compare.as_ref()?;
+        match self.rows.get(self.sel)? {
+            Row::File(i) | Row::BaseFile(i) => Some(c.files.get(*i)?.path.clone()),
+            Row::Base => None,
+        }
     }
 
     fn fold_base(&mut self, open: bool) {
@@ -784,8 +805,14 @@ impl Component for CompareView {
         match index {
             MOVE | ENDS | ENTER => !self.rows.is_empty(),
             FOLD => self.rows.contains(&Row::Base),
+            PATH => self.path_here().is_some(),
             _ => true,
         }
+    }
+
+    /// `T` keeps its cell on the base's folded row (NEX-280).
+    fn reserved(&self, index: usize) -> bool {
+        index == PATH && !self.rows.is_empty()
     }
 
     fn take_message(&mut self) -> Option<Message> {
@@ -837,6 +864,15 @@ impl Component for CompareView {
                 });
             }
             (BROWSE, _) => return Action::Send(Command::Browse(self.page())),
+            (PATH, _) => {
+                let Some(path) = self.path_here() else {
+                    return Action::Consumed;
+                };
+                return ngt_core::xray::path::Ask::new(&self.pr.pr_ref.full_name, &path, None)
+                    .map_or(Action::Consumed, |ask| {
+                        Action::Push(Box::new(super::xray_path::PathView::new(ask)))
+                    });
+            }
             _ => return Action::None,
         }
         Action::Consumed

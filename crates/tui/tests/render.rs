@@ -22803,6 +22803,40 @@ mod xray_view {
         assert!(h.screen(100, 24).contains("reading commits"));
     }
 
+    /// NEX-349: a PR the bar opens is not a row of the list's section:
+    /// the breadcrumb does not start with the section, as if the PR came
+    /// from there. A PR opened from the list keeps it.
+    #[test]
+    fn the_breadcrumb_names_the_section_only_for_its_prs() {
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "xray pr org/other#77");
+        h.press(KeyCode::Enter);
+        let target = commands_of(&mut h)
+            .into_iter()
+            .find_map(|c| match c {
+                Command::Find(t) => Some(t),
+                _ => None,
+            })
+            .expect("the bar finds the PR");
+        let mut other = queue()[0].clone();
+        other.id.number = 77;
+        other.id.repo_db_id = 99;
+        other.pr_ref.full_name = "org/other".into();
+        other.pr_ref.number = 77;
+        h.app.update(&Update::Found {
+            target,
+            pr: Box::new(other),
+        });
+        let top = h.screen(120, 30).lines().next().unwrap().to_owned();
+        assert!(top.contains("#77 x-ray"), "{top}");
+        assert!(!top.contains("Needs my review"), "{top}");
+
+        let h = tree(IconSet::Unicode);
+        let top = h.screen(120, 30).lines().next().unwrap().to_owned();
+        assert!(top.contains("Needs my review › #"), "{top}");
+    }
+
     /// NEX-228: `:xray pr` opens without the PR's detail. Its threads are
     /// not known: the tree never says "0 threads", and its age is not
     /// the commit list's. While the detail is read, it says so; once it
@@ -23091,6 +23125,65 @@ mod xray_view {
         assert!(
             v2.contains("ghost approved, (unknown) changes requested, (unknown) commented"),
             "{v2}"
+        );
+    }
+
+    /// NEX-349: a version row cut at its end shows the ellipsis, never a
+    /// `·` with nothing after it.
+    #[test]
+    fn a_cut_version_row_ends_with_the_ellipsis() {
+        let h = versioned_tree(IconSet::Unicode);
+        let ell = ngt_tui::theme::Icons::for_set(IconSet::Unicode).ellipsis;
+        for cols in 60..=140 {
+            let screen = h.screen(cols, 30);
+            for row in screen.lines().filter(|l| l.contains("v2 aaaaaaa")) {
+                let lead = row.trim_end_matches('"').trim_end();
+                assert!(
+                    !lead.ends_with('·') && !lead.contains("·  "),
+                    "{cols} columns: {row}"
+                );
+                assert!(
+                    lead.contains("ann approved") || lead.contains(ell),
+                    "{cols} columns: cut with no ellipsis: {row}"
+                );
+            }
+        }
+    }
+
+    /// The tree's row under the cursor and the footer, at 120x30: the
+    /// footer shows below 35 rows.
+    fn footer_on(h: &mut Harness, row: &str) -> String {
+        h.press(KeyCode::Char('g'));
+        for _ in 0..30 {
+            let screen = h.screen(120, 30);
+            let chosen = screen.lines().find(|l| l.starts_with("\"›")).unwrap();
+            if chosen.contains(row) {
+                return screen.lines().nth(29).unwrap().to_owned();
+            }
+            h.press(KeyCode::Char('j'));
+        }
+        panic!("no row {row:?}");
+    }
+
+    /// NEX-349: under 35 rows the footer offers the x-ray's own keys
+    /// before `A` and `L`: `c` on a version, `T` on a file. Each keeps
+    /// its cell on other rows, so the keys after it never move.
+    #[test]
+    fn the_footer_offers_the_xrays_own_keys_first() {
+        let mut h = versioned_tree(IconSet::Unicode);
+        // v1 holds the gone commit: unfold it, so its file shows.
+        let _ = footer_on(&mut h, "9999999 no longer");
+        h.press(KeyCode::Char('l'));
+        let on_version = footer_on(&mut h, "v2 aaaaaaa");
+        let on_file = footer_on(&mut h, "src/client.rs");
+        assert!(on_version.contains("c compare"), "{on_version}");
+        assert!(!on_version.contains("T path"), "{on_version}");
+        assert!(on_file.contains("T path"), "{on_file}");
+        assert!(!on_file.contains("c compare"), "{on_file}");
+        assert_eq!(
+            on_version.find("esc back"),
+            on_file.find("esc back"),
+            "\n{on_version}\n{on_file}"
         );
     }
 
@@ -23667,6 +23760,48 @@ mod xray_view {
             h.press(KeyCode::Char('G'));
             h.press(KeyCode::Char('h'));
             assert!(!h.screen(120, 24).contains("Cargo.lock"));
+        }
+
+        /// NEX-349: `T` opens the path view of the file under the cursor.
+        #[test]
+        fn t_opens_the_file_as_a_path() {
+            let mut h = shown(IconSet::Unicode, same_base(), false);
+            let _ = h.screen(120, 30);
+            h.press(KeyCode::Char('j'));
+            let _ = commands_of(&mut h);
+            h.press(KeyCode::Char('T'));
+            let cmds = commands_of(&mut h);
+            assert!(
+                cmds.iter().any(|c| matches!(
+                    c,
+                    Command::XrayPath { ask, .. }
+                        if ask.repo == "org/api-gateway" && ask.path == "src/lock.rs"
+                )),
+                "{cmds:?}"
+            );
+            assert_eq!(h.app.view_name(), "path");
+        }
+
+        /// NEX-349: a breadcrumb too long for the top line drops whole
+        /// steps from its start, never cuts a word.
+        #[test]
+        fn a_long_breadcrumb_drops_whole_steps() {
+            let mut h = shown(IconSet::Unicode, same_base(), false);
+            h.press(KeyCode::Char('j'));
+            h.press(KeyCode::Enter);
+            let ell = ngt_tui::theme::Icons::for_set(IconSet::Unicode).ellipsis;
+            for cols in 120..=200 {
+                let screen = h.screen(cols, 30);
+                let top = screen.lines().next().unwrap();
+                assert!(top.contains("diff"), "{cols} columns: {top}");
+                let crumb = top.split(" · ").find(|p| p.contains("diff")).unwrap();
+                for (i, _) in crumb.match_indices(ell) {
+                    assert!(
+                        crumb[i + ell.len()..].starts_with(" › "),
+                        "{cols} columns: a cut step in {top}"
+                    );
+                }
+            }
         }
 
         /// Enter on a file opens its line diff between the two versions,
@@ -25225,6 +25360,97 @@ mod xray_path_view {
         }
         assert!(col(&screen, "#22 ", "mkoenig") < 140, "{screen}");
         assert!(cut_cells(&h.screen(159, 50), "A very") > 72);
+    }
+
+    /// NEX-349: the PR rows of both sections share one column grid
+    /// (NEX-288): titles, facts and authors each start in one column,
+    /// whatever a row's facts hold.
+    #[test]
+    fn pr_rows_line_up_in_columns() {
+        let h = shown(IconSet::Unicode);
+        for cols in [80, 120, 200] {
+            let screen = h.screen(cols, 50);
+            let rows = ["#21 ", "#22 ", "#24 ", "#31 ", "#32 ", "#33 ", "#34 "];
+            let title = |row: &str| {
+                let n = col(&screen, row, row.trim());
+                n + row.trim().len() + 2
+            };
+            let starts: Vec<usize> = rows.iter().map(|r| title(r)).collect();
+            assert!(
+                starts.windows(2).all(|w| w[0] == w[1]),
+                "{cols}: {starts:?}\n{screen}"
+            );
+            let facts: Vec<usize> = [
+                ("#21 ", "CI passing"),
+                ("#22 ", "CI passing"),
+                ("#24 ", "100 of 412"),
+                ("#31 ", "CI running"),
+                ("#32 ", "CI failing"),
+                ("#33 ", "CI not known"),
+            ]
+            .iter()
+            .map(|(r, w)| col(&screen, r, w))
+            .collect();
+            assert!(
+                facts.windows(2).all(|w| w[0] == w[1]),
+                "{cols}: {facts:?}\n{screen}"
+            );
+        }
+    }
+
+    /// NEX-349: the files that change with the path say in plain words
+    /// what they need and what they count.
+    #[test]
+    fn files_that_change_with_it_say_what_they_count() {
+        let screen = shown(IconSet::Unicode).screen(200, 50);
+        let head = screen
+            .lines()
+            .find(|l| l.contains("Files that change with it"))
+            .unwrap();
+        assert!(head.contains("needs 3 PRs; 4 read in 30d"), "{head}");
+        assert!(!head.contains("from 3 on"), "{head}");
+    }
+
+    /// NEX-349: `m` reads a longer window of merged PRs, as `m` reads
+    /// older data in activity and landed: 60 days, then 90, the most.
+    /// What shows keeps its own window until the answer comes.
+    #[test]
+    fn m_reads_a_longer_window() {
+        let mut h = shown(IconSet::Unicode);
+        let _ = h.screen(120, 40);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('m'));
+        let cmds = commands_of(&mut h);
+        let day = 24 * HOUR;
+        assert!(
+            cmds.iter().any(|c| matches!(
+                c,
+                Command::XrayPath { ask, refresh: false } if ask.since_ms == 60 * day && ask.path == PATH
+            )),
+            "{cmds:?}"
+        );
+        let screen = h.screen(120, 40);
+        assert!(screen.contains("last 30d"), "{screen}");
+        let mut wider = ask();
+        wider.since_ms = 60 * day;
+        h.app.update(&Update::XrayPath {
+            view: std::sync::Arc::new(build(&wider, &stored(), NOW)),
+            reading: true,
+        });
+        assert!(h.screen(120, 40).contains("last 60d"));
+        h.press(KeyCode::Char('m'));
+        assert!(
+            commands_of(&mut h)
+                .iter()
+                .any(|c| matches!(c, Command::XrayPath { ask, .. } if ask.since_ms == 90 * day))
+        );
+        h.press(KeyCode::Char('m'));
+        assert!(
+            !commands_of(&mut h)
+                .iter()
+                .any(|c| matches!(c, Command::XrayPath { .. }))
+        );
+        assert!(h.screen(120, 40).contains("90d is the longest window"));
     }
 
     /// The bar, then the session's answer.

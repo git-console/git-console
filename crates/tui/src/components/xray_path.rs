@@ -20,7 +20,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-use super::landed::{TITLE_CAP, row_cells, title_before_note};
+use super::landed::{TITLE_MIN, share_title};
 use super::status::{Fresh, Message, NOT_KNOWN, count as plural};
 use super::text::{clean, fit, fit_middle, width, wrap_line};
 use super::{Component, Ctx, Fact};
@@ -106,6 +106,16 @@ const KEYS: &[Entry] = &[
     // NEX-289: an open or merged PR's diff and checks, as in the list.
     crate::keys::DIFF,
     crate::keys::CHECKS,
+    // NEX-349: as `m` in activity and landed: older data, here a longer
+    // window of merged PRs.
+    Entry {
+        keys: &[Key::char('m')],
+        hint: "m",
+        label: "older: a longer window of merges",
+        priority: 3,
+        group: Group::View,
+        short: "older",
+    },
 ];
 
 const MOVE: usize = 0;
@@ -117,13 +127,51 @@ const READ: usize = 5;
 const BROWSE: usize = 6;
 const DIFF: usize = 8;
 const CHECKS: usize = 9;
+const OLDER: usize = 10;
 
-/// The author's cells in a PR row.
+/// The author's cells in a PR row at most.
 const AUTHOR_CELLS: usize = 18;
-/// A PR row's cells from `ROOMY` on (NEX-283): the lead and a number of
-/// 6 digits, the title, its facts (36 cells hold the usual ones), the
-/// author and the age. A row with longer facts gives way in the title.
-const ROW_MOST: usize = 5 + 7 + 2 + TITLE_CAP + 2 + 36 + 2 + AUTHOR_CELLS + 2 + AGO_W;
+/// A PR row's cells before its number: the indent, the mark, a space.
+const LEAD: usize = 5;
+
+/// The widest value of each column of the PR rows, measured when the
+/// rows change (`build`), never in `render` (NEX-288).
+#[derive(Debug, Clone, Copy, Default)]
+struct Widest {
+    number: usize,
+    facts: usize,
+    author: usize,
+}
+
+/// The cells of each column of a PR row (NEX-349): open and merged PRs
+/// share one grid, so titles, facts and authors each start in one
+/// column. The title takes the rest; 0: not shown.
+#[derive(Debug, Clone, Copy)]
+struct Columns {
+    title: usize,
+    author: usize,
+}
+
+impl Columns {
+    /// The author gives way first to keep the title `TITLE_MIN`, as
+    /// landed's extra columns; the facts never do. From `ROOMY` the
+    /// title stops at `TITLE_CAP` and the row ends sooner (NEX-283).
+    fn new(cols: usize, w: Widest) -> Self {
+        let fixed = LEAD + w.number + 2 + 2 + w.facts + 2 + AGO_W;
+        let mut c = Self {
+            title: 0,
+            author: w.author.min(AUTHOR_CELLS),
+        };
+        if cols.saturating_sub(fixed + c.author + 2) < TITLE_MIN {
+            c.author = 0;
+        }
+        let gap = if c.author > 0 { 2 } else { 0 };
+        let mut title = cols.saturating_sub(fixed + c.author + gap);
+        share_title(cols, &mut title, &mut []);
+        c.title = title;
+        c
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Sec {
@@ -194,6 +242,7 @@ pub struct PathView {
     /// fails: a failure says why (NEX-289).
     finding: Option<PrTarget>,
     note: Option<Message>,
+    widest: Widest,
 }
 
 impl PathView {
@@ -212,6 +261,7 @@ impl PathView {
             page: Cell::new(20),
             finding: None,
             note: None,
+            widest: Widest::default(),
         }
     }
 
@@ -327,6 +377,7 @@ impl PathView {
                 self.items.push(i);
             }
         }
+        self.widest = Self::widest(&v);
         self.sel = before
             .and_then(|b| {
                 self.items
@@ -442,13 +493,25 @@ impl PathView {
                 ),
                 Self::state_words(v.merged.state, v.merged.read_at_ms, ctx),
             ),
+            // NEX-349: plain words. A file shows once this many of the
+            // merged PRs changed it too; the PRs counted, and those left
+            // out for their size.
             Sec::Co => (
                 "Files that change with it",
                 format!(
-                    "of {} PRs with at most {} files, from {} on{}",
+                    "needs {}; {} read in {}{}{}",
+                    plural(ngt_core::xray::path::MIN_CO_CHANGE as u64, "PR", "PRs"),
                     v.co_change.base,
-                    ngt_core::xray::path::MAX_PR_FILES,
-                    ngt_core::xray::path::MIN_CO_CHANGE,
+                    ngt_core::xray::path::since_text(v.ask.since_ms),
+                    if v.co_change.big > 0 {
+                        format!(
+                            ", {} over {} files left out",
+                            v.co_change.big,
+                            ngt_core::xray::path::MAX_PR_FILES
+                        )
+                    } else {
+                        String::new()
+                    },
                     if v.co_change.total > v.co_change.rows.len() {
                         format!(
                             ", first {} of {}",
@@ -469,21 +532,11 @@ impl PathView {
         ])
     }
 
-    fn open_line(
-        pr: &PrSummary,
-        note: Option<String>,
-        cols: usize,
-        ctx: &Ctx<'_>,
-    ) -> Line<'static> {
-        let t = ctx.theme;
+    /// An open PR's facts: its CI and review in the PR view's words,
+    /// never GitHub's (NEX-259).
+    fn open_facts(pr: &PrSummary, now_ms: i64) -> String {
         let d = pr.details.as_ref();
-        let (mark, style) = match d.and_then(|d| d.mergeable) {
-            Some((Mergeable::Conflicting, _)) => (t.icons.conflict, t.alert),
-            Some((Mergeable::Mergeable, _)) => (" ", t.muted),
-            Some((Mergeable::Unknown, _)) | None => (t.icons.unknown, t.muted),
-        };
-        let ci = match d.map(|d| d.ci(ctx.now_ms)) {
-            // The PR view's words, never GitHub's (NEX-259).
+        let ci = match d.map(|d| d.ci(now_ms)) {
             Some(ngt_core::ci::CiNow::Known(Some(c))) => {
                 format!("CI {}", super::pr_detail::ci_word(Some(c)))
             }
@@ -498,31 +551,144 @@ impl PathView {
             },
             _ => "review unknown",
         };
-        let facts = note.unwrap_or(format!("{ci} · {review}"));
-        let number = format!("#{}", pr.pr_ref.number);
-        let (author, author_style) =
-            super::text::author_cell(pr.author_login.as_deref(), pr.author_kind, t);
-        let age = ago(ctx.now_ms, pr.updated_at_ms);
-        let fixed = 3 + 2 + number.len() + 2 + 2 + width(&facts) + 2 + AUTHOR_CELLS + 2 + age.len();
-        let title_w = row_cells(cols, ROW_MOST).saturating_sub(fixed).max(4);
-        let draft = if pr.is_draft { "[draft] " } else { "" };
-        Line::from(vec![
+        format!("{ci} · {review}")
+    }
+
+    /// Why an open PR's files are not known: it may touch the path.
+    fn not_known_facts(n: &ngt_core::xray::path::OpenNotKnown) -> String {
+        let why = match n.why {
+            ngt_core::overlap::Why::NotRead => "files not read".to_owned(),
+            ngt_core::overlap::Why::Cut { listed, total } => {
+                format!("{listed} of {total} files read")
+            }
+            ngt_core::overlap::Why::NoBase => "base not known".to_owned(),
+        };
+        format!("{why}: may touch it")
+    }
+
+    /// A merged PR's facts from landed (landed's words, never core's,
+    /// NEX-285), and whether it was reverted.
+    fn merged_facts(r: &ngt_core::xray::path::MergedRow, now_ms: i64) -> (String, bool) {
+        let mut facts = Vec::new();
+        match &r.landed {
+            Some(l) => {
+                facts.push(format!("CI {}", super::landed::ci_word(l.ci_at(now_ms))));
+                match &l.release {
+                    ngt_core::landed::Release::Tag { name, .. } => facts.push(clean(name)),
+                    ngt_core::landed::Release::NotYet => facts.push("not released".into()),
+                    _ => {}
+                }
+                if matches!(l.reverted_by, ngt_core::landed::RevertLink::Commit { .. }) {
+                    facts.push("reverted".into());
+                }
+            }
+            None => facts.push("CI not known".into()),
+        }
+        let reverted = r
+            .landed
+            .as_ref()
+            .is_some_and(|l| matches!(l.reverted_by, ngt_core::landed::RevertLink::Commit { .. }));
+        (facts.join(" · "), reverted)
+    }
+
+    /// The PR rows' widest values. The facts' words can change with the
+    /// clock (CI that waits too long); a row whose facts grew since
+    /// gives way in its title.
+    fn widest(v: &View) -> Widest {
+        let now = v.read_at_ms;
+        let author = |login: Option<&str>, kind| width(&super::text::author_label(login, kind).0);
+        let mut w = Widest::default();
+        let mut take = |number: u64, facts: String, author: usize| {
+            w.number = w.number.max(format!("#{number}").len());
+            w.facts = w.facts.max(width(&facts));
+            w.author = w.author.max(author);
+        };
+        for o in &v.open.prs {
+            take(
+                o.pr.pr_ref.number,
+                Self::open_facts(&o.pr, now),
+                author(o.pr.author_login.as_deref(), o.pr.author_kind),
+            );
+        }
+        for n in &v.open.not_known {
+            take(
+                n.pr.pr_ref.number,
+                Self::not_known_facts(n),
+                author(n.pr.author_login.as_deref(), n.pr.author_kind),
+            );
+        }
+        for r in &v.merged.rows {
+            take(
+                r.pr.number,
+                Self::merged_facts(r, now).0,
+                author(r.pr.author.as_deref(), r.pr.author_kind),
+            );
+        }
+        w
+    }
+
+    /// One PR row in the grid: the mark, the number, the title, the
+    /// facts, the author and the age.
+    #[allow(clippy::too_many_arguments)]
+    fn pr_row(
+        &self,
+        mark: Span<'static>,
+        number: u64,
+        title: &str,
+        facts: (String, ratatui::style::Style),
+        author: (String, ratatui::style::Style),
+        age: String,
+        cols: usize,
+        ctx: &Ctx<'_>,
+    ) -> Line<'static> {
+        let t = ctx.theme;
+        let ell = t.icons.ellipsis;
+        let w = self.widest;
+        let c = Columns::new(cols, w);
+        let facts_w = width(&facts.0).max(w.facts);
+        let title_w = c.title.saturating_sub(facts_w - w.facts);
+        let mut spans = vec![
             Span::raw("   "),
-            Span::styled(mark, style),
+            mark,
             Span::raw(" "),
-            Span::styled(number, t.body),
+            Span::styled(fit(&format!("#{number}"), w.number, ell), t.body),
             Span::raw("  "),
-            Span::raw(title_before_note(
-                &format!("{draft}{}", clean(&pr.title)),
-                cols,
-                title_w,
-                t.icons.ellipsis,
-            )),
-            Span::styled(format!("  {facts}"), t.muted),
-            Span::raw("  "),
-            Span::styled(fit(&author, AUTHOR_CELLS, t.icons.ellipsis), author_style),
-            Span::styled(format!("  {age}"), t.muted),
-        ])
+            Span::raw(fit(title, title_w, ell)),
+            Span::styled(format!("  {}", fit(&facts.0, facts_w, ell)), facts.1),
+        ];
+        if c.author > 0 {
+            spans.push(Span::raw("  "));
+            spans.push(Span::styled(fit(&author.0, c.author, ell), author.1));
+        }
+        spans.push(Span::styled(format!("  {age}"), t.muted));
+        Line::from(spans)
+    }
+
+    fn open_line(
+        &self,
+        pr: &PrSummary,
+        note: Option<String>,
+        cols: usize,
+        ctx: &Ctx<'_>,
+    ) -> Line<'static> {
+        let t = ctx.theme;
+        let (mark, style) = match pr.details.as_ref().and_then(|d| d.mergeable) {
+            Some((Mergeable::Conflicting, _)) => (t.icons.conflict, t.alert),
+            Some((Mergeable::Mergeable, _)) => (" ", t.muted),
+            Some((Mergeable::Unknown, _)) | None => (t.icons.unknown, t.muted),
+        };
+        let facts = note.unwrap_or_else(|| Self::open_facts(pr, ctx.now_ms));
+        let draft = if pr.is_draft { "[draft] " } else { "" };
+        self.pr_row(
+            Span::styled(mark, style),
+            pr.pr_ref.number,
+            &format!("{draft}{}", clean(&pr.title)),
+            (facts, t.muted),
+            super::text::author_cell(pr.author_login.as_deref(), pr.author_kind, t),
+            ago(ctx.now_ms, pr.updated_at_ms),
+            cols,
+            ctx,
+        )
     }
 
     fn line(&self, row: Row, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
@@ -533,72 +699,27 @@ impl PathView {
         match row {
             Row::Head(sec) => self.head(sec, v, ctx),
             Row::Blank => Line::default(),
-            Row::Open(i) => Self::open_line(&v.open.prs[i].pr, None, cols, ctx),
+            Row::Open(i) => self.open_line(&v.open.prs[i].pr, None, cols, ctx),
             Row::NotKnown(i) => {
                 let n = &v.open.not_known[i];
-                let why = match n.why {
-                    ngt_core::overlap::Why::NotRead => "files not read".to_owned(),
-                    ngt_core::overlap::Why::Cut { listed, total } => {
-                        format!("{listed} of {total} files read")
-                    }
-                    ngt_core::overlap::Why::NoBase => "base not known".to_owned(),
-                };
-                let mut line =
-                    Self::open_line(&n.pr, Some(format!("{why}: may touch it")), cols, ctx);
+                let mut line = self.open_line(&n.pr, Some(Self::not_known_facts(n)), cols, ctx);
                 line.spans[1] = Span::styled(t.icons.unknown, t.warn);
                 line
             }
             Row::Merged(i) => {
                 let r = &v.merged.rows[i];
-                let mut facts = Vec::new();
-                match &r.landed {
-                    Some(l) => {
-                        // Landed's words, never core's (NEX-285).
-                        facts.push(format!(
-                            "CI {}",
-                            super::landed::ci_word(l.ci_at(ctx.now_ms))
-                        ));
-                        match &l.release {
-                            ngt_core::landed::Release::Tag { name, .. } => facts.push(clean(name)),
-                            ngt_core::landed::Release::NotYet => facts.push("not released".into()),
-                            _ => {}
-                        }
-                        if matches!(l.reverted_by, ngt_core::landed::RevertLink::Commit { .. }) {
-                            facts.push("reverted".into());
-                        }
-                    }
-                    None => facts.push("CI not known".into()),
-                }
-                let facts = facts.join(" · ");
-                let number = format!("#{}", r.pr.number);
-                // As the list shows it (NEX-259, NEX-311).
-                let (author, author_style) =
-                    super::text::author_cell(r.pr.author.as_deref(), r.pr.author_kind, t);
-                let age = ago(ctx.now_ms, r.pr.merged_at_ms);
-                let fixed =
-                    5 + number.len() + 2 + 2 + width(&facts) + 2 + AUTHOR_CELLS + 2 + age.len();
-                let title_w = row_cells(cols, ROW_MOST).saturating_sub(fixed).max(4);
-                let reverted = r.landed.as_ref().is_some_and(|l| {
-                    matches!(l.reverted_by, ngt_core::landed::RevertLink::Commit { .. })
-                });
-                Line::from(vec![
-                    Span::raw("     "),
-                    Span::styled(number, t.body),
-                    Span::raw("  "),
-                    Span::raw(title_before_note(
-                        &clean(&r.pr.title),
-                        cols,
-                        title_w,
-                        t.icons.ellipsis,
-                    )),
-                    Span::styled(
-                        format!("  {facts}"),
-                        if reverted { t.warn } else { t.muted },
-                    ),
-                    Span::raw("  "),
-                    Span::styled(fit(&author, AUTHOR_CELLS, t.icons.ellipsis), author_style),
-                    Span::styled(format!("  {age}"), t.muted),
-                ])
+                let (facts, reverted) = Self::merged_facts(r, ctx.now_ms);
+                self.pr_row(
+                    Span::raw(" "),
+                    r.pr.number,
+                    &clean(&r.pr.title),
+                    (facts, if reverted { t.warn } else { t.muted }),
+                    // As the list shows it (NEX-259, NEX-311).
+                    super::text::author_cell(r.pr.author.as_deref(), r.pr.author_kind, t),
+                    ago(ctx.now_ms, r.pr.merged_at_ms),
+                    cols,
+                    ctx,
+                )
             }
             Row::Cut => Line::styled(
                 format!(
@@ -876,8 +997,14 @@ impl Component for PathView {
         match index {
             READ => true,
             BROWSE | DIFF | CHECKS => self.chosen_row().is_some_and(Row::pr),
+            OLDER => self.ask.since_ms < ngt_core::xray::path::MAX_SINCE_MS,
             _ => !self.items.is_empty(),
         }
+    }
+
+    /// `m` at the longest window says so.
+    fn answers(&self, index: usize) -> bool {
+        index == OLDER
     }
 
     /// `o`, `d` and `C` keep their cells on a heading or a file while a
@@ -956,6 +1083,27 @@ impl Component for PathView {
             (DIFF, _) => return self.open_pr(Goal::Diff),
             (CHECKS, _) => return self.open_pr(Goal::Checks),
             (READ, _) => return Action::Send(self.read(true)),
+            // Twice the window, up to the longest (NEX-349). The rows
+            // shown keep their own window, in their heading, until the
+            // answer comes; the session reads from the host what the
+            // cache lacks.
+            (OLDER, _) => {
+                let most = ngt_core::xray::path::MAX_SINCE_MS;
+                if self.ask.since_ms >= most {
+                    self.note = Some(Message::info(format!(
+                        "{} is the longest window",
+                        ngt_core::xray::path::since_text(most)
+                    )));
+                    return Action::Consumed;
+                }
+                self.ask.since_ms = (self.ask.since_ms * 2).min(most);
+                self.reading = true;
+                self.note = Some(Message::info(format!(
+                    "reading merged PRs of the last {}",
+                    ngt_core::xray::path::since_text(self.ask.since_ms)
+                )));
+                return Action::Send(self.read(false));
+            }
             (BROWSE, _) => {
                 let number = match self.chosen_row() {
                     Some(Row::Merged(i)) => self.view.as_ref().map(|v| v.merged.rows[i].pr.number),

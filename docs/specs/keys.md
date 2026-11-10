@@ -35,7 +35,10 @@ same change as a key.
   known, `o` on a deleted branch, `enter log` on a check with no
   log, `enter log` on a run that passed, `R` on a job whose workflow
   passed, `d` and `C` on a row with no known PR, `p` on a branch in
-  `:ci`, `o` on a heading or a file in the path view. A key that cannot
+  `:ci`, `o` on a heading or a file in the path view, `c` on a row of
+  the x-ray that is not a version, `T` on a row of the x-ray with no
+  file, and on the folded row of the base's files in "Versions
+  compared" (NEX-349). A key that cannot
   act
   anywhere in the view drops out. The palette and `?` leave out both
   (founder, 2026-11-03, NEX-280).
@@ -134,6 +137,7 @@ each one.
 | Enter, `l` | a landing's runs | read the run's jobs and open the failing job's log (NEX-290) |
 | `m` | list, PR | merge, when ready |
 | `m` | activity, landed | read older cached data: more rows in a cut window first, then a longer window, up to 30 days; keep the selection and `/` filter |
+| `m` | path | older: twice the window of merged PRs, up to 90 days; what the cache lacks is read from GitHub. The rows shown keep their own window in their heading until the answer comes; at 90 days `m` says it is the longest window (NEX-349) |
 | `n` `N` | PR, diff | next, previous open thread |
 | Ctrl-N Ctrl-P | PR, diff | next, previous thread, resolved ones too |
 | `n` `N` | log | next, previous error |
@@ -163,7 +167,7 @@ each one.
 | `t` | diff | files pane: from 140 columns it shows beside the diff and `t` hides or shows it (kept per account); from 100 columns `t` opens it beside the diff; below 100 columns `t` shows the tree in place of the diff, with the keys (NEX-258, NEX-298) |
 | `t` | log | times |
 | `T` | PR | x-ray: commits, files, threads |
-| `T` | diff, x-ray | path: the file on top, which holds the current hunk (diff), or the file or thread's file under the cursor (x-ray): open PRs, merges, owners, files that change with it |
+| `T` | diff, x-ray, versions compared | path: the file on top, which holds the current hunk (diff), or the file or thread's file under the cursor (x-ray, versions compared; NEX-349): open PRs, merges, owners, files that change with it |
 | `{` `}` | diff | previous, next file |
 | `{` `}` | path | previous, next section |
 | `u` | diff | next unviewed file |
