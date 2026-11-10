@@ -16762,8 +16762,8 @@ mod next_view {
         }
     }
 
-    /// One of each group, one PR with two reasons, one snoozed, and two
-    /// PRs whose state is not known. The first has activity the user has
+    /// One of each group, one PR with two reasons, one snoozed, and one
+    /// PR whose merge state and CI are not known. The first has activity the user has
     /// not read (NEX-119); GitHub says the second was read.
     pub(super) fn shown() -> Shown {
         let mut q = queue();
@@ -16778,6 +16778,12 @@ mod next_view {
         // Three commits came after my review of the second.
         let mut second = row(q[4].clone(), vec![Reason::ReReview]);
         second.gates = vec![Gate::CommitsSince(3)];
+        // Ready to merge is approved and green, with its merge facts'
+        // read time, as core derives it (NEX-342).
+        let mut ready = q[6].clone();
+        ready.details = q[2].details.clone();
+        let mut ready = row(ready, vec![Reason::ReadyToMerge]);
+        ready.facts_at_ms = Some(NOW - 2 * MIN);
         Shown {
             queue: NextQueue {
                 rows: vec![
@@ -16802,12 +16808,15 @@ mod next_view {
                             eta_secs: None,
                         })],
                     ),
-                    row(q[6].clone(), vec![Reason::ReadyToMerge]),
+                    ready,
                 ],
+                // One PR of mine: its merge state not read, its CI not
+                // known.
                 unknown: Unknown {
                     merge_not_read: 1,
                     state_not_known: 1,
                     review_not_known: 0,
+                    prs: 1,
                 },
                 sources: Source::ALL
                     .iter()
@@ -17394,7 +17403,11 @@ mod next_view {
         );
         let screen = h.screen(120, 24);
         assert!(screen.contains("since you looked 2h ago"), "{screen}");
-        insta::assert_snapshot!("since_you_looked_compare_80x24", h.screen(80, 24));
+        // NEX-342: a wrapped title starts under the header's text, never
+        // at the screen's edge.
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("\n\" idempotently"), "{screen}");
+        insta::assert_snapshot!("since_you_looked_compare_80x24", screen);
     }
 
     /// Review of #366: the filter's arrows move by rows, so Down from a
@@ -17460,6 +17473,41 @@ mod next_view {
         h
     }
 
+    /// NEX-342: the preview leaves the rows 119 cells at 200 columns,
+    /// just under `WIDE`: the reasons take the title's cells over 40, as
+    /// from 120 columns. At 80 columns the title keeps its share.
+    #[test]
+    fn the_reasons_take_the_titles_room_beside_the_preview() {
+        let h = with_queue(IconSet::Unicode);
+        let wide = h.screen(200, 50);
+        let row = wide
+            .lines()
+            .find(|l| l.starts_with("\"›"))
+            .expect("the chosen row");
+        assert!(
+            row.contains("2 workflows wait for approval · re-review"),
+            "{wide}"
+        );
+        assert!(row.contains("│ "), "the preview is on: {wide}");
+        let narrow = h.screen(80, 24);
+        assert!(
+            narrow.contains("[new activity] Fix token⋯  2 workflows wait for ⋯"),
+            "{narrow}"
+        );
+    }
+
+    /// NEX-342: one PR whose merge state was not read and whose CI is
+    /// not known counts once; the header says what is not known, and the
+    /// key when a sync reads it.
+    #[test]
+    fn the_header_counts_each_pr_not_known_once() {
+        let screen = with_queue(IconSet::Unicode).screen(120, 30);
+        assert!(
+            screen.contains("· 1 not known (merge, CI or review) · r syncs "),
+            "{screen}"
+        );
+    }
+
     #[test]
     fn next_old_facts_80x24() {
         insta::assert_snapshot!(with_old_facts().screen(80, 24));
@@ -17488,7 +17536,7 @@ mod next_view {
             }
             panic!("`{text}` is not on the screen");
         };
-        let warn = find("2 not known");
+        let warn = find("1 not known");
         assert_eq!(find("2 with old facts"), warn);
         assert_eq!(find("facts 2h"), warn);
         assert_eq!(find("facts 3d"), warn);
@@ -17534,7 +17582,7 @@ mod next_view {
             panic!("`{text}` is not on the screen");
         };
         let style = |at: (u16, u16)| buf[at].style();
-        let warn = style(find("2 not known"));
+        let warn = style(find("1 not known"));
         assert_eq!(style(find("1 not in last sync")), warn);
         let (x, y) = find("[not seen 3h]");
         let dim = style((x, y));
@@ -17555,13 +17603,24 @@ mod next_view {
         s.queue.rows.clear();
         s.snoozed.clear();
         s.queue.sources[2].1 = None;
+        // The first search met the rate limit, which holds every search
+        // (NEX-342): `r` would meet it again.
+        s.queue.sources[0].1 = Some(synced(3 * MIN, Some("rate limited")));
+        for (_, sync) in &mut s.queue.sources {
+            if let Some(sync) = sync {
+                sync.next_allowed_at_ms = Some(NOW + 60_000);
+            }
+        }
         answered(
             &mut h,
             s,
             true,
             Some("rate limited by github.com; retry in 60 s"),
         );
-        insta::assert_snapshot!(h.screen(80, 24));
+        let screen = h.screen(80, 24);
+        assert!(!screen.contains("r syncs"), "{screen}");
+        assert!(screen.contains("Rate limited: wait 1m."), "{screen}");
+        insta::assert_snapshot!(screen);
     }
 
     #[test]
@@ -22161,8 +22220,8 @@ mod feed_filters {
         assert_eq!(count(&filtered(open, "is:new")), "(1 of 6)");
         // Not read: no side; GitHub's "read" is "nothing new known".
         assert_eq!(count(&filtered(open, "-is:new")), "(1 of 6)");
-        // 2210's CI was never read.
-        assert_eq!(count(&filtered(open, "-ci:fail")), "(3 of 6)");
+        // Pending and passing: 9921, 4807, 311 and 2210.
+        assert_eq!(count(&filtered(open, "-ci:fail")), "(4 of 6)");
         // The filter stays on the other tab.
         let mut h = open(IconSet::Unicode);
         h.press(KeyCode::Char('/'));
@@ -31465,7 +31524,7 @@ mod scope {
         let n = numbers_on(&screen).len();
         assert!(n < all, "{all} then {n}: {screen}");
         assert!(
-            screen.contains("more wait on you outside scope work · S changes the scope"),
+            screen.contains("1 more waits on you outside scope work · S changes the scope"),
             "{screen}"
         );
         assert!(top(&screen).starts_with(" ngt · scope work "), "{screen}");
@@ -31480,7 +31539,7 @@ mod scope {
         bar(&mut h, "scope work");
         bar(&mut h, "next");
         next_view::answered(&mut h, next_view::shown(), false, None);
-        let outside = "more wait on you outside scope work";
+        let outside = "1 more waits on you outside scope work";
         let screen = h.screen(200, 50);
         assert!(screen.contains(outside), "{screen}");
         // `:ci` keeps `:next` aside; `:next` comes back as it was.

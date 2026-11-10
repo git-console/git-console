@@ -296,6 +296,9 @@ pub struct Unknown {
     pub state_not_known: usize,
     /// PRs I reviewed whose latest review of mine is not known.
     pub review_not_known: usize,
+    /// The PRs in any of the counts above, each once (NEX-342): one PR
+    /// can have its merge state not read and its CI not known.
+    pub prs: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -408,7 +411,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
     for pr in inputs
         .review_requested
         .iter()
-        .filter(|p| !mine.contains(&p.id))
+        .filter(|p| !mine.contains(&p.id) && !answered(p))
     {
         let i = add(pr, Reason::ReviewRequested, &mut rows);
         mark_unseen(&mut rows[i], &inputs.syncs, Source::ReviewRequested, pr);
@@ -429,12 +432,16 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
                     mark_unseen(&mut rows[i], &inputs.syncs, Source::Reviewed, pr);
                 }
             }
-            _ => unknown.review_not_known += 1,
+            _ => {
+                unknown.review_not_known += 1;
+                unknown.prs += 1;
+            }
         }
     }
     for pr in &inputs.mine {
         let Some(d) = pr.details.as_ref() else {
             unknown.state_not_known += 1;
+            unknown.prs += 1;
             continue;
         };
         let mut own = Vec::new();
@@ -461,6 +468,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
         }
         unknown.state_not_known += usize::from(not_known);
         let detail = inputs.details.get(&pr.id);
+        let mut merge_not_read = false;
         let (verdict, blockers) = crate::merge::of(pr, detail);
         match verdict {
             // Ready means approved and green (the scope): GitHub also
@@ -488,8 +496,10 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
                     own.push(Reason::Blocked(rest));
                 }
             }
-            Verdict::Unknown | Verdict::NotRead => unknown.merge_not_read += 1,
+            Verdict::Unknown | Verdict::NotRead => merge_not_read = true,
         }
+        unknown.merge_not_read += usize::from(merge_not_read);
+        unknown.prs += usize::from(not_known || merge_not_read);
         // A merge reason rests on the stored detail of this head: say
         // how old it is (NEX-126).
         let facts_at_ms = own
@@ -532,6 +542,21 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
         unknown,
         sources: inputs.syncs,
     }
+}
+
+/// My latest review came after the review-requested search last saw
+/// `pr` (NEX-342): a read after that search stored it, such as the read
+/// after my own review. GitHub drops a request when its reviewer submits
+/// a review, so that review answered the request the search saw; a later
+/// search that still returns the PR (asked again) brings it back. The
+/// review's time is GitHub's and the sighting ngt's: clocks a few seconds
+/// apart can only delay this by one sync.
+fn answered(pr: &PrSummary) -> bool {
+    let review = pr.details.as_ref().and_then(|d| d.my_review.as_ref());
+    matches!(
+        (review, pr.seen_ms),
+        (Some(Some(r)), Some(seen)) if r.submitted_at_ms > seen
+    )
 }
 
 /// Mark `row` when the last sync of `source` did not see `pr` in it
@@ -1044,6 +1069,34 @@ mod tests {
         d.my_review = None;
         d.waiting = None;
         assert_eq!(Gate::of(&asked), []);
+    }
+
+    /// NEX-342: one PR can be in two of the counts (its merge state not
+    /// read, its CI not known); `prs` counts it once.
+    #[test]
+    fn each_pr_not_known_counts_once() {
+        let mut both = pr(1, "abc", None);
+        both.details.as_mut().unwrap().ci_known = false;
+        let mut no_details = pr(2, "abc", None);
+        no_details.details = None;
+        let reviewed = pr(3, "abc", None);
+        let q = derive(
+            Inputs {
+                mine: vec![both, no_details],
+                reviewed: vec![reviewed],
+                ..Inputs::default()
+            },
+            1_000,
+        );
+        assert_eq!(
+            q.unknown,
+            Unknown {
+                merge_not_read: 1,
+                state_not_known: 2,
+                review_not_known: 1,
+                prs: 3,
+            }
+        );
     }
 
     /// NEX-261: what changed since my review. A dismissal comes first of

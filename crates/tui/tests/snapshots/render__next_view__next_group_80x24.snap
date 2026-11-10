@@ -3,7 +3,7 @@ source: crates/tui/tests/render.rs
 expression: screen
 ---
 " ngt · next                                                       synced 3m ago "
-" [1 Waiting on me 6]  2 Snoozed 1 · 2 not known   ───────────────────────────── "
+" [1 Waiting on me 6]  2 Snoozed 1 · 1 not known (merge, CI or review) · r syncs "
 "                                                                                "
 "       PR                TITLE                      WHY IT IS HERE          AGE "
 "  WAITING ON YOU  2                                                             "
@@ -16,7 +16,7 @@ expression: screen
 "  WORKING  1                                                                    "
 "  ✓ ◦  infra-terra⋯#311  Bump aws provider to 6.14  in merge queue #2        5h "
 "  READY TO MERGE  1                                                             "
-"  ? ?  mobile-ios#2210   Cache avatar images on d⋯  ready to merge           2w "
+"  ✓ ✓  mobile-ios#2210   Cache avatar images on d⋯  ready to merge           2w "
 "                                                                                "
 "                                                                                "
 "                                                                                "

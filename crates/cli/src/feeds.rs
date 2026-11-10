@@ -307,14 +307,14 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
             })
             .collect();
         let u = &q.unknown;
-        let unknown = u.merge_not_read + u.state_not_known + u.review_not_known;
         let never = q.sources.iter().filter(|(_, sync)| sync.is_none()).count();
         let mut notes = Vec::new();
         if never > 0 {
             notes.push(format!("{never} of 3 searches never synced"));
         }
-        if unknown > 0 {
-            notes.push(format!("{unknown} PRs not known yet"));
+        // Each PR once (NEX-342): one can be in two of the counts.
+        if u.prs > 0 {
+            notes.push(format!("{} PRs not known yet", u.prs));
         }
         let old = q.old_facts(src.now_ms);
         if old > 0 {

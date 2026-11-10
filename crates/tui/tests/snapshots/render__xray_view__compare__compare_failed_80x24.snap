@@ -4,7 +4,7 @@ expression: screen
 ---
 " ngt · #4812 x-ray › compare v2..after v2                              ✗ failed "
 " org/api-gateway#4812 · v2..after v2  Fix token refresh race in session         "
-"middleware                                                                      "
+" middleware                                                                     "
 " ✗ comparing failed: rate limited by github.com · r tries again                 "
 "                                                                                "
 "                                                                                "

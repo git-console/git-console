@@ -1529,6 +1529,22 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `:next` (NEX-342): the header counts each PR not known once, says what
+  is not known (`1 not known (merge, CI or review)`) and `· r syncs`
+  when a sync reads it. It added three counts, so one PR could count
+  twice. `ngt next` says the same count, and its `meta.unknown` has a
+  new `prs` field.
+- A PR leaves `:next` once you review it (NEX-342): your review, stored
+  by the read after it, answers the request the last search saw. It
+  stayed "review requested" until the next sync of the search; a search
+  that still returns it brings it back.
+- `:next` gives WHY IT IS HERE the title's cells over 40 also under 120
+  columns (NEX-342): with the preview on, a screen of 200 columns cut
+  the reasons at 22 cells beside blank titles.
+- `:next` says `1 more waits on you outside scope`, and an empty queue
+  held by a rate limit says how long to wait, not `r syncs them`
+  (NEX-342). A compare's wrapped title no longer starts at the screen's
+  edge.
 - SINCE YOUR REVIEW counts a reply by another person in a thread you
   started since your review (NEX-315). Before, your new thread hid it.
 - A `[changes] repos` entry that GitHub did not find says so in later

@@ -120,6 +120,7 @@ expression: v
     "type": "meta",
     "unknown": {
       "merge_not_read": 0,
+      "prs": 0,
       "review_not_known": 0,
       "state_not_known": 0
     },

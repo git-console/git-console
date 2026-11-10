@@ -4,8 +4,8 @@ expression: "super::diff_view::painted(&h, 120, 24)"
 ---
  ngt · torben@github.com · next                                                                           synced 3m ago
 ccccc
- 1 Waiting on me 6   2 Snoozed 1 · 2 not known   ──────────────────────────────────────────────────────────────────────
-................cc..............yyyyyyyyyyyyyy
+ 1 Waiting on me 6   2 Snoozed 1 · 1 not known (merge, CI or review) · r syncs   ──────────────────────────────────────
+................cc..............yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 
        PR                      TITLE                    WHY IT IS HERE                          WHO                 AGE
   WAITING ON YOU  2
@@ -26,8 +26,8 @@ c.g.g......cr
   ✓ ◦  inf│ - ◦  org/api-gateway#4790  Guard session refresh with a lock            akira                  2d│       5h
 c.g
   READY TO└ j/k move · g/G ends · enter open · esc/q close ──────────────────────────────────────────────────┘
-  ? ?  mobile-ios#2210         Cache avatar images on⋯  ready to merge                          nina                 2w
-c.......................................................gggggggggggggg
+  ✓ ✓  mobile-ios#2210         Cache avatar images on⋯  ready to merge                          nina                 2w
+c.g.g...................................................gggggggggggggg
 
 
 

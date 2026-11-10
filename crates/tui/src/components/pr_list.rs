@@ -1215,7 +1215,7 @@ fn count(n: usize, what: &str) -> String {
 }
 
 /// A short wait: "40s", "3m". Rounded up, so it never reads "0s".
-fn wait(now_ms: i64, at_ms: i64) -> String {
+pub(crate) fn wait(now_ms: i64, at_ms: i64) -> String {
     let secs = u64::try_from(at_ms - now_ms).unwrap_or(0).div_ceil(1_000);
     if secs < 60 {
         format!("{secs}s")

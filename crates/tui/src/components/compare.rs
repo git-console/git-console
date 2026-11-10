@@ -34,7 +34,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::status::{Fresh, Message, count as plural};
-use super::text::{clean, fit, fit_middle, width, wrap_line};
+use super::text::{clean, fit, fit_middle, width, wrap_indented};
 use super::{Component, Ctx};
 use crate::action::Action;
 use crate::event::AppEvent;
@@ -900,7 +900,7 @@ impl Component for CompareView {
         let head: Vec<Line<'static>> = self
             .header(ctx)
             .iter()
-            .flat_map(|l| wrap_line(l, cols))
+            .flat_map(|l| wrap_indented(l, cols))
             .collect();
         let head_h = u16::try_from(head.len() + 1).unwrap_or(u16::MAX);
         let [top, body] =

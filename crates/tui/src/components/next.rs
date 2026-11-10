@@ -377,6 +377,17 @@ impl Columns {
             c.why = c.why.saturating_sub(TITLE_MIN - c.title).max(REASONS_WIDE);
             c.title = cols.saturating_sub(fixed(pr, c.why));
         }
+        // Under `WIDE`, the reasons take the title's cells over
+        // `TITLE_MIN` too (NEX-342): the preview leaves the rows 119
+        // cells on a screen of 200.
+        if who == 0 && c.title > TITLE_MIN {
+            let more = why_widest
+                .min(REASONS_MAX)
+                .saturating_sub(c.why)
+                .min(c.title - TITLE_MIN);
+            c.why += more;
+            c.title -= more;
+        }
         if c.title < 12 {
             c.pr = pr.min(12);
             c.title = cols.saturating_sub(fixed(c.pr, c.why));
@@ -745,7 +756,8 @@ impl NextView {
         let what = if self.snoozed {
             format!("   {n} more snoozed outside scope {label} · ")
         } else {
-            format!("   {n} more wait on you outside scope {label} · ")
+            let wait = if n == 1 { "waits" } else { "wait" };
+            format!("   {n} more {wait} on you outside scope {label} · ")
         };
         Some(Line::from(vec![
             Span::styled(what, t.muted),
@@ -1401,10 +1413,30 @@ impl NextView {
                 t.warn,
             ));
         }
+        // Each PR once, what is not known, and the key when a sync reads
+        // it (NEX-342): CI or a review GitHub did not give stays unknown.
         let u = &q.unknown;
-        let unknown = u.merge_not_read + u.state_not_known + u.review_not_known;
-        if unknown > 0 {
-            spans.push(Span::styled(format!(" · {unknown} not known"), t.warn));
+        if u.prs > 0 {
+            let what: Vec<&str> = [
+                (u.merge_not_read, "merge"),
+                (u.state_not_known, "CI or review"),
+                (u.review_not_known, "your review"),
+            ]
+            .into_iter()
+            .filter(|(n, _)| *n > 0)
+            .map(|(_, what)| what)
+            .collect();
+            spans.push(Span::styled(
+                format!(" · {} not known ({})", u.prs, what.join(", ")),
+                t.warn,
+            ));
+            if u.merge_not_read > 0 && self.rate_held(ctx.now_ms).is_none() {
+                spans.extend([
+                    Span::styled(" · ", t.muted),
+                    Span::styled("r", t.key),
+                    Span::styled(" syncs", t.muted),
+                ]);
+            }
         }
         let old = q.old_facts(ctx.now_ms);
         if !self.snoozed && old > 0 {
@@ -1434,6 +1466,17 @@ impl NextView {
             ));
         }
         out
+    }
+
+    /// Until when a stored rate limit holds the searches: it holds every
+    /// one, so `r` would only meet it again (NEX-342).
+    fn rate_held(&self, now_ms: i64) -> Option<i64> {
+        let s = self.shown.as_ref()?;
+        s.queue
+            .sources
+            .iter()
+            .filter_map(|(_, s)| ngt_core::session::rate_hold(s.as_ref()?, now_ms))
+            .max()
     }
 
     /// The built-in searches that never synced, and how many there are.
@@ -1963,9 +2006,14 @@ impl Component for NextView {
             let text = if self.snoozed {
                 format!("   No PR is snoozed{within}. z on a row snoozes it until it changes.")
             } else if unread > 0 {
-                format!(
-                    "   No PR found yet: {unread} of {searches} searches not read yet. r syncs them."
-                )
+                let next = match self.rate_held(ctx.now_ms) {
+                    Some(at) => format!(
+                        "Rate limited: wait {}.",
+                        super::pr_list::wait(ctx.now_ms, at)
+                    ),
+                    None => "r syncs them.".to_owned(),
+                };
+                format!("   No PR found yet: {unread} of {searches} searches not read yet. {next}")
             } else if snoozed > 0 {
                 format!("   Nothing waits on you{within}. {snoozed} snoozed: tab shows them.")
             } else {

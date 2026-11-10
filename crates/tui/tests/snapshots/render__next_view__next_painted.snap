@@ -4,8 +4,8 @@ expression: "super::diff_view::painted(&h, 120, 24)"
 ---
  ngt · torben@github.com · next                                                                           synced 3m ago
 ccccc
- 1 Waiting on me 6   2 Snoozed 1 · 2 not known   ──────────────────────────────────────────────────────────────────────
-................cc..............yyyyyyyyyyyyyy
+ 1 Waiting on me 6   2 Snoozed 1 · 1 not known (merge, CI or review) · r syncs   ──────────────────────────────────────
+................cc..............yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 
        PR                      TITLE                    WHY IT IS HERE                          WHO                 AGE
   WAITING ON YOU  2
@@ -23,8 +23,8 @@ c.g.g...................................................mmmmmmmmmmmmmmmmmmmmmmmm
   ✓ ◦  infra-terraform-m⋯#311  Bump aws provider to 6⋯  in merge queue #2                       (renovate)           5h
 c.g
   READY TO MERGE  1
-  ? ?  mobile-ios#2210         Cache avatar images on⋯  ready to merge                          nina                 2w
-c.......................................................gggggggggggggg
+  ✓ ✓  mobile-ios#2210         Cache avatar images on⋯  ready to merge                          nina                 2w
+c.g.g...................................................gggggggggggggg
 
 
 

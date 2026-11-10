@@ -676,6 +676,8 @@ pub struct NextUnknown {
     pub merge_not_read: usize,
     pub state_not_known: usize,
     pub review_not_known: usize,
+    /// The PRs in any of the counts above, each once (NEX-342).
+    pub prs: usize,
 }
 
 /// Why a PR waits on me: a code, with blockers or a queue place.

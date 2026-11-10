@@ -11,8 +11,8 @@ ccccc
   oldest   not known                    J/K   scroll preview                            tab/1-2 tabs            L landed                p      preview
   filter   none                         esc   back                                      f       values          ? all keys              ctrl-e header
 
- 1 Waiting on me 6   2 Snoozed 1 · 2 not known   ──────────────────────────────────────────────────────────────────────────────────────────────────────────────
-................cc..............yyyyyyyyyyyyyy
+ 1 Waiting on me 6   2 Snoozed 1 · 1 not known (merge, CI or review) · r syncs   ──────────────────────────────────────────────────────────────────────────────
+................cc..............yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 
        PR                TITLE                                     WHY IT IS HERE          AGE │ Fix token refresh race in session middleware
   WAITING ON YOU  2                                                                            │ org/api-gateway#4812 · mkoenig · open · opened 5d ago
@@ -31,8 +31,8 @@ c.g.g..............................................................mmmmmmmmmmmmm
   ✓ ◦  infra-terra⋯#311  Bump aws provider to 6.14                 in merge queue #2        5h │ Review  ◦ review required · asked: org/platform
 c.g
   READY TO MERGE  1                                                                            │ Merge   ? not known (not read for this head yet)
-  ? ?  mobile-ios#2210   Cache avatar images on disk               ready to merge           2w │ Size    not known (not read for this head yet) · 1 open thread
-c..................................................................gggggggggggggg
+  ✓ ✓  mobile-ios#2210   Cache avatar images on disk               ready to merge           2w │ Size    not known (not read for this head yet) · 1 open thread
+c.g.g..............................................................gggggggggggggg
                                                                                                │ updated 12m ago · 3 comments · data from 2m ago · detail from
                                                                                                │ 1m ago
                                                                                                │

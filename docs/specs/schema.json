@@ -3932,6 +3932,12 @@
               "minimum": 0,
               "type": "integer"
             },
+            "prs": {
+              "description": "The PRs in any of the counts above, each once (NEX-342).",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
             "review_not_known": {
               "format": "uint",
               "minimum": 0,
@@ -3946,7 +3952,8 @@
           "required": [
             "merge_not_read",
             "state_not_known",
-            "review_not_known"
+            "review_not_known",
+            "prs"
           ],
           "type": "object"
         },

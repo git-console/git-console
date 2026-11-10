@@ -553,3 +553,9 @@ actionable.
   (15 min) before the next read. Bound every "newest landing" by
   `REACH`: events stay 90 days, and after 30 quiet days `sync_repo`
   stops reading releases (review of #472).
+
+- `:next`'s `Unknown` counts overlap (NEX-342): one PR of mine can have
+  its merge state not read and its CI not known. Show `Unknown::prs`,
+  never a sum. A review-requested hit is answered when my stored review
+  is newer than the search's sighting (`seen_ms`): the read after a
+  write stores the review before the next search sync.

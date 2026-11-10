@@ -384,7 +384,7 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   opened from.
   A view with a scope counts what it hides, in three places: a muted
   line under the rows (`12 PRs outside scope work · S changes the
-  scope`; `:next`: `3 more wait on you outside scope work`), the
+  scope`; `:next`: `3 more wait on you outside scope work`, `1 more waits`), the
   `showing` fact (`5 of 7 PRs, 12 outside`), and the empty state (`No
   PR in scope work.` and the line). Tab counts count only the rows in
   the scope.
@@ -1082,7 +1082,15 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   `2×`, whose width terminals do not agree on). A gate that says what
   changed stands for the head's `re-review`. From 120 columns WHY IT IS
   HERE grows to its widest reason, at most 80 cells, while the title
-  keeps 40.
+  keeps 40. Under 120 columns (the preview beside the rows takes its
+  share first: 119 of 200) it grows the same way into the title's
+  cells over 40 (NEX-342). The tabs line counts the PRs ngt could not
+  tell, each once, in warn, with what it could not tell in brackets
+  (`1 not known (merge, CI or review)`, also `your review`), then `·
+  r syncs` when a merge state was not read: CI or a review GitHub did
+  not give stays unknown after a sync. While a stored rate limit holds
+  the searches, `r` is not offered, and an empty queue says `Rate
+  limited: wait 1m.`
   A row whose issue other open PRs also close has a line under it per
   such issue (founder 2026-11-02): `≃ 3 open PRs link issue #4402 · 1
   by bots`, the glyph in the accent under the PR column, the words

@@ -8094,6 +8094,38 @@ mod next {
         assert!(q.sources.iter().all(|(_, s)| s.is_some()));
     }
 
+    /// NEX-342: the read after my review stores it before the
+    /// review-requested search syncs again. My review after the search
+    /// last saw the PR answered that request: the PR leaves the queue at
+    /// once. A later search that still returns it (asked again) brings
+    /// it back.
+    #[tokio::test]
+    async fn my_newer_review_answers_the_review_request() {
+        let dir = Dir::new("next-answered");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let asked = row(1, 50, Some(CiState::Success), None);
+        store(&cache, Source::ReviewRequested, vec![asked.clone()]).await;
+        let q = derive(cache.next_inputs(100).await.unwrap(), NOW);
+        assert_eq!(codes(&q), [(1, vec!["review_requested"])]);
+        // I approve at 150; the write reads the PR again at 200.
+        let mut reviewed = asked;
+        reviewed.updated_at_ms = 150;
+        reviewed.details.as_mut().unwrap().my_review = Some(Some(crate::review::ReviewedAt {
+            commit_oid: "a".repeat(40),
+            submitted_at_ms: 150,
+        }));
+        stored_detail(&cache, reviewed.clone(), facts("CLEAN", None)).await;
+        let q = derive(cache.next_inputs(100).await.unwrap(), NOW);
+        assert_eq!(codes(&q), [], "my review answered the request");
+        let key = Source::ReviewRequested.section().key;
+        cache
+            .record_section_fetch(fetch(&key, 300, true, vec![reviewed]))
+            .await
+            .unwrap();
+        let q = derive(cache.next_inputs(100).await.unwrap(), NOW);
+        assert_eq!(codes(&q), [(1, vec!["review_requested"])], "asked again");
+    }
+
     /// The prune keeps the built-in searches' rows as it keeps the
     /// configured sections'.
     #[tokio::test]

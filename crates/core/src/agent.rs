@@ -868,6 +868,7 @@ pub fn next_meta(
             merge_not_read: q.unknown.merge_not_read,
             state_not_known: q.unknown.state_not_known,
             review_not_known: q.unknown.review_not_known,
+            prs: q.unknown.prs,
         },
         old_facts: q.old_facts(now_ms),
         snoozed: q
@@ -3833,6 +3834,7 @@ mod golden {
                 merge_not_read: 1,
                 state_not_known: 2,
                 review_not_known: 3,
+                prs: 4,
             },
             sources: vec![
                 (Source::ReviewRequested, None),
