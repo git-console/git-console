@@ -2035,6 +2035,7 @@ fn open_full_landed(app: &mut ngt_tui::app::App) -> Duration {
                             .collect(),
                         changes_total: 12,
                         green_again: Some(format!("{:040x}", i.saturating_sub(1))),
+                        green_on_retry: None,
                         still_red: false,
                         first_red_at_ms: None,
                     })
@@ -2056,6 +2057,8 @@ fn open_full_landed(app: &mut ngt_tui::app::App) -> Duration {
             retention: ngt_core::ci::Retention::default(),
             pr_facts: None,
             size: None,
+            ci_on: None,
+            cancelled: vec![],
             passed_on_retry: vec![],
             timing: Default::default(),
         })
@@ -2171,6 +2174,8 @@ fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
             retention: ngt_core::ci::Retention::default(),
             pr_facts: None,
             size: None,
+            ci_on: None,
+            cancelled: vec![],
             passed_on_retry: vec![],
             timing: Default::default(),
         }],
@@ -2703,6 +2708,8 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
             author_kind: ngt_proto::AuthorKind::User,
         }),
         size: None,
+        ci_on: None,
+        cancelled: vec![],
         passed_on_retry: vec![],
         timing: Default::default(),
     };

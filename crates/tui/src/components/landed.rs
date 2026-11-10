@@ -178,9 +178,9 @@ const C_RUNS: Entry = Entry {
     ..ENTRIES[CHECKS]
 };
 
-/// The keys on a red landing with a PR: Enter stays, `C` opens its runs.
-/// The failing `push` run sits on the merge commit, so the PR head's
-/// checks do not hold it.
+/// The keys on a landing with a PR that did not pass: Enter stays, `C`
+/// opens its runs. The `push` runs sit on the merge commit, so the PR
+/// head's checks do not hold them.
 const RED_PR_KEYS: &[Entry] = &{
     let mut keys = ENTRIES;
     keys[CHECKS] = C_RUNS;
@@ -530,11 +530,36 @@ fn opens_runs(r: &LandedRow) -> bool {
     !matches!(r.pr, PrLink::Pr(_)) && !r.oid.is_empty()
 }
 
-/// `C` on this commit opens its runs: a red landing's failing run is on
-/// the commit itself, whatever its PR link. Elsewhere `C` is the PR's
+/// `C` on this commit opens its runs: the runs of a landing that did not
+/// pass are on the commit itself (or its push's tip), whatever its PR
+/// link (NEX-335; NEX-290 for red ones). Elsewhere `C` is the PR's
 /// checks (NEX-289).
 fn c_opens_runs(r: &LandedRow, now_ms: i64) -> bool {
-    opens_runs(r) || (r.ci_at(now_ms) == Ci::Fail && !r.oid.is_empty())
+    opens_runs(r) || (r.ci_at(now_ms) != Ci::Pass && !r.oid.is_empty())
+}
+
+/// What the CI shown on this commit ran on, in words, when not on the
+/// commit itself (NEX-335): GitHub runs push workflows only on a push's
+/// newest commit.
+fn ci_on_words(r: &LandedRow) -> Option<String> {
+    r.ci_on
+        .as_deref()
+        .map(|tip| format!("CI ran on the push's tip {}", short_oid(tip)))
+}
+
+/// The workflows a cancelled landing names (NEX-335): why it did not
+/// pass.
+fn cancelled_words(r: &LandedRow) -> Option<String> {
+    let names: Vec<String> = r.cancelled.iter().map(|n| clean(n)).collect();
+    match names.len() {
+        0 => None,
+        1 => Some(format!("workflow {}", names[0])),
+        _ => Some(format!("workflows {}", names.join(", "))),
+    }
+}
+
+fn short_oid(oid: &str) -> String {
+    oid.chars().take(7).collect()
 }
 
 /// Enter and `C` open something on this commit: its PR, or its runs.
@@ -1504,6 +1529,13 @@ impl LandedView {
                 t.muted,
             ));
         }
+        // NEX-335: where the CI ran, and why it did not pass.
+        for words in [ci_on_words(row), cancelled_words(row)]
+            .into_iter()
+            .flatten()
+        {
+            landed.push(Span::styled(format!(" · {words}"), t.muted));
+        }
         lines.extend(fact("Landed", landed, cols, t));
         if !row.passed_on_retry.is_empty() {
             let names: Vec<String> = row.passed_on_retry.iter().map(|n| clean(n)).collect();
@@ -1665,6 +1697,10 @@ impl LandedView {
                 }
             ));
         }
+        // NEX-335: a pass on a re-run of the same code is no fix.
+        if let Some(g) = &w.green_on_retry {
+            text.push_str(&format!(" · passed on retry at {}", short(g)));
+        }
         match (&w.green_again, w.still_red) {
             (Some(g), _) => text.push_str(&format!(" · green again at {}", short(g))),
             (None, true) => text.push_str(" · still red at the newest run"),
@@ -1735,7 +1771,11 @@ impl LandedView {
         // time against the window's median, a revert in the notable tone.
         let (ci, ci_style) = ci_label(row.ci, t);
         let mut second = vec![Span::styled(format!(" {ci}"), ci_style)];
-        let mut ci_facts = Vec::new();
+        // NEX-335: where the CI ran, and why it did not pass.
+        let mut ci_facts: Vec<String> = [ci_on_words(row), cancelled_words(row)]
+            .into_iter()
+            .flatten()
+            .collect();
         if let Some(took) = row.timing.took_ms {
             let mut text = format!("CI took {}", duration(took));
             // Against the window's usual time (NEX-262).
@@ -2161,8 +2201,8 @@ pub(crate) fn view_key(filter: &Filter) -> String {
 impl LandedView {
     /// Open the chosen landing's PR, its diff or its checks (Enter, `d`,
     /// `C`); the PR is found by number. On a commit with no PR number,
-    /// Enter and `C` open its runs, and `C` does on any red landing
-    /// (NEX-290). Else a commit with no known PR says why it opens
+    /// Enter and `C` open its runs, and `C` does on any landing that did
+    /// not pass (NEX-290, NEX-335). Else a commit with no known PR says why it opens
     /// nothing.
     fn find(&mut self, goal: Goal) -> Action {
         let Some(row) = self.chosen() else {
@@ -2174,10 +2214,18 @@ impl LandedView {
             Goal::Diff => false,
         };
         if runs {
+            // NEX-335: a commit inside a push shows its tip's runs.
+            let (oid, title) = match &row.ci_on {
+                Some(tip) => (
+                    tip.clone(),
+                    format!("the push's tip, with {}", short_oid(&row.oid)),
+                ),
+                None => (row.oid.clone(), row.headline.clone()),
+            };
             return Action::Push(Box::new(super::runs::RunsView::new(
                 row.repo.clone(),
-                row.oid.clone(),
-                row.headline.clone(),
+                oid,
+                title,
                 self.tz.clone(),
             )));
         }

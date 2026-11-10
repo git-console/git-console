@@ -176,6 +176,54 @@ pub struct WorkflowRun {
     pub updated_at_ms: Option<i64>,
 }
 
+/// How one attempt of a run ended, as the host says it (NEX-335).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunAttempt {
+    /// `queued`, `in_progress`, `completed`, … verbatim.
+    pub status: String,
+    pub conclusion: Option<String>,
+}
+
+impl RunAttempt {
+    /// It failed, by the rule of `ci_of`.
+    pub fn failed(&self) -> bool {
+        matches!(
+            self.conclusion.as_deref(),
+            Some("failure" | "timed_out" | "startup_failure")
+        )
+    }
+}
+
+/// The attempt before a stored re-run's attempt, read once (NEX-335): the
+/// runs list gives only a run's newest attempt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EarlierAttempt {
+    pub run_id: u64,
+    /// The stored attempt: the one read is `attempt - 1`.
+    pub attempt: u32,
+    /// The earlier attempt failed. `false` also when GitHub no longer
+    /// has it: then nothing says that it failed.
+    pub failed: bool,
+}
+
+/// How many jobs the stored attempt of a cancelled run ran (NEX-335).
+/// GitHub's rollup counts jobs: a run cancelled before any job started
+/// (a newer push cancelled a helper workflow) does not count.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttemptJobs {
+    pub run_id: u64,
+    pub attempt: u32,
+    pub jobs: u64,
+}
+
+/// What a landed sync read about stored runs (NEX-335), beyond the runs
+/// list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunFacts {
+    pub earlier: Vec<EarlierAttempt>,
+    pub jobs: Vec<AttemptJobs>,
+}
+
 /// One page of the runs list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunsPage {
@@ -468,6 +516,14 @@ pub struct LandedRow {
     /// Its merged PR's size, as the landed sync read it, or as
     /// the cache holds it for the PR's head (NEX-160).
     pub size: Option<crate::cache::Size>,
+    /// The tip of the push it came inside, when its CI is the tip's
+    /// (NEX-335): GitHub runs push workflows only on a push's newest
+    /// commit, so a commit inside it has no run of its own. `ci` and
+    /// `failed` are then the tip's.
+    pub ci_on: Option<String>,
+    /// The workflows whose newest run was cancelled, by name, when `ci`
+    /// is `Cancelled` (NEX-335): why it did not pass.
+    pub cancelled: Vec<String>,
     /// Workflows whose newest run passed after ngt saw an earlier attempt
     /// of the same run fail: "passed on retry" (NEX-162). The only
     /// evidence is that failed attempt; ngt never says "flaky".
@@ -638,6 +694,9 @@ pub const CHANGES_SHOWN: usize = 5;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Finished {
     pub green: bool,
+    /// Green, but an earlier attempt of the same run failed (NEX-335):
+    /// a re-run of the same code, not a fix.
+    pub retried: bool,
     pub created_at_ms: i64,
 }
 
@@ -650,8 +709,12 @@ pub struct Streak {
     /// The last green run before it; `None` when the complete stored runs
     /// reach no green one.
     pub last_green: Option<i64>,
-    /// The first green run after this commit.
+    /// The first green run after this commit that passed at its first
+    /// attempt, or after a failed attempt ngt does not know of.
     pub green_again: Option<i64>,
+    /// The first run after this commit, before `green_again`, that passed
+    /// only on a re-run (NEX-335): not "green again".
+    pub green_on_retry: Option<i64>,
     /// Newer finished runs exist, and all are red.
     pub still_red: bool,
 }
@@ -677,19 +740,25 @@ pub fn streak(
         first_red = *seq;
     }
     let mut green_again = None;
+    let mut green_on_retry = None;
     let mut red_after = false;
     for (seq, r) in runs.range(at + 1..) {
-        if r.green {
+        if r.green && !r.retried {
             green_again = Some(*seq);
             break;
         }
-        red_after = true;
+        if r.green {
+            green_on_retry = green_on_retry.or(Some(*seq));
+        } else {
+            red_after = true;
+        }
     }
     Streak {
         first_red,
         last_green,
         green_again,
-        still_red: green_again.is_none() && red_after,
+        green_on_retry,
+        still_red: green_again.is_none() && green_on_retry.is_none() && red_after,
     }
 }
 
@@ -718,6 +787,9 @@ pub struct RedWorkflow {
     pub changes: Vec<Change>,
     pub changes_total: u64,
     pub green_again: Option<String>,
+    /// The first commit after it where the workflow passed only on a
+    /// re-run, before `green_again` (NEX-335).
+    pub green_on_retry: Option<String>,
     pub still_red: bool,
     /// When the first red commit of the streak landed (NEX-162): this
     /// commit's landing when it turned red here. `None` when the stored
@@ -978,6 +1050,13 @@ pub struct LandedWork {
     /// PRs of landed commits in reach whose size was not read yet, newest
     /// landing first, at most `SIZES_PER_SYNC`.
     pub no_size: Vec<u64>,
+    /// Stored re-runs that passed and whose earlier attempt is not known,
+    /// as (run, attempt), newest first, at most `RUN_FACTS_PER_SYNC`
+    /// (NEX-335).
+    pub earlier_due: Vec<(u64, u32)>,
+    /// Stored cancelled runs whose job count is not known, as (run,
+    /// attempt), newest first, at most `RUN_FACTS_PER_SYNC` (NEX-335).
+    pub jobs_due: Vec<(u64, u32)>,
 }
 
 /// One repo's landed sync, to store in one transaction.
@@ -1003,6 +1082,8 @@ pub struct RepoLanded {
     pub chain_below: Option<ChainBelow>,
     /// The merged PR sizes read in this sync.
     pub sizes: Vec<PrSize>,
+    /// Earlier attempts read in this sync (NEX-335).
+    pub run_facts: RunFacts,
 }
 
 /// The commit a later sync reads the history on from, below the commits
@@ -1070,6 +1151,11 @@ pub const PLACES_PER_SYNC: usize = 20;
 /// of 50, 1 point and about 1 s each (cli/cli, 2026-11-05). PRs stored
 /// before get theirs over the next syncs.
 pub const SIZES_PER_SYNC: usize = 100;
+
+/// The most earlier attempts, and the most job counts, one repo's sync
+/// reads (NEX-335): one REST call each. The rest wait for the next syncs,
+/// newest first.
+pub const RUN_FACTS_PER_SYNC: usize = 20;
 
 /// Where a repo's releases come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1554,6 +1640,7 @@ pub async fn sync_repo<P: crate::provider::Provider>(
         frontier: Frontier::Keep,
         chain_below: None,
         sizes: Vec::new(),
+        run_facts: RunFacts::default(),
     };
     // No landing in reach waits below it: rows above it need not stay.
     if work.frontier.is_some() && work.unreached.is_empty() {
@@ -1749,7 +1836,65 @@ pub async fn sync_repo<P: crate::provider::Provider>(
             ),
         }
     }
+    out.run_facts = run_facts(provider, repo_db_id, &work).await?;
     Ok(out)
+}
+
+/// How each due re-run's earlier attempt ended, and how many jobs each
+/// due cancelled run ran (NEX-335). The runs list says neither: a re-run
+/// that passed showed as a plain pass, and a helper workflow cancelled
+/// before it started made a green landing "cancelled". A failed read
+/// leaves the rest for the next sync.
+async fn run_facts<P: crate::provider::Provider>(
+    provider: &P,
+    repo_db_id: u64,
+    work: &LandedWork,
+) -> crate::Result<RunFacts> {
+    let mut facts = RunFacts::default();
+    for &(run_id, attempt) in work.earlier_due.iter().take(RUN_FACTS_PER_SYNC) {
+        let failed = match provider.run_attempt(repo_db_id, run_id, attempt - 1).await {
+            Ok(a) => a.failed(),
+            // GitHub no longer has it: asked once, nothing says it failed.
+            Err(e) if e.code() == crate::ErrorCode::NotFound => false,
+            Err(e) if e.stops_all() => return Err(e),
+            Err(e) => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "earlier attempt of run {run_id} in repo {repo_db_id}: {}",
+                    e.log_text()
+                );
+                break;
+            }
+        };
+        facts.earlier.push(EarlierAttempt {
+            run_id,
+            attempt,
+            failed,
+        });
+    }
+    for &(run_id, attempt) in work.jobs_due.iter().take(RUN_FACTS_PER_SYNC) {
+        match provider.attempt_jobs(repo_db_id, run_id, attempt).await {
+            Ok(jobs) => facts.jobs.push(AttemptJobs {
+                run_id,
+                attempt,
+                jobs,
+            }),
+            // GitHub deleted the run: its count stays unknown, and the
+            // runs after it are still read (review of #493).
+            Err(e) if e.code() == crate::ErrorCode::NotFound => continue,
+            Err(e) if e.stops_all() => return Err(e),
+            // The run stays cancelled, as stored; a later sync asks again.
+            Err(e) => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "jobs of run {run_id} in repo {repo_db_id}: {}",
+                    e.log_text()
+                );
+                break;
+            }
+        }
+    }
+    Ok(facts)
 }
 
 /// The commit a later walk reads on from (NEX-175): the commit of the cut
@@ -3045,7 +3190,8 @@ mod tests {
     }
 
     fn results(line: &str) -> std::collections::BTreeMap<i64, Finished> {
-        // One char per chain number from 1: `+` green, `x` red, `.` no run.
+        // One char per chain number from 1: `+` green, `r` green on a
+        // re-run after a failed attempt, `x` red, `.` no run.
         line.chars()
             .enumerate()
             .filter(|(_, c)| *c != '.')
@@ -3053,7 +3199,8 @@ mod tests {
                 (
                     i as i64 + 1,
                     Finished {
-                        green: c == '+',
+                        green: c == '+' || c == 'r',
+                        retried: c == 'r',
                         created_at_ms: 100 + i as i64,
                     },
                 )
@@ -3075,6 +3222,7 @@ mod tests {
                 first_red: 4,
                 last_green: Some(2),
                 green_again: Some(8),
+                green_on_retry: None,
                 still_red: false,
             },
             "first failure at 4, the commit without a run joins the range"
@@ -3085,6 +3233,7 @@ mod tests {
                 first_red: 4,
                 last_green: Some(2),
                 green_again: Some(8),
+                green_on_retry: None,
                 still_red: false,
             },
             "red since 4"
@@ -3095,6 +3244,7 @@ mod tests {
                 first_red: 9,
                 last_green: Some(8),
                 green_again: None,
+                green_on_retry: None,
                 still_red: false,
             },
             "no newer run: neither green again nor still red"
@@ -3107,11 +3257,32 @@ mod tests {
                 first_red: 6,
                 last_green: None,
                 green_again: Some(8),
+                green_on_retry: None,
                 still_red: false,
             }
         );
         let r = results("+xxx");
         assert!(streak(&r, 2, 0).still_red);
         assert_eq!(streak(&results("xx"), 2, 0).last_green, None, "never green");
+    }
+
+    /// NEX-335 (astral-sh/uv da84b72aa): a run that passed only on a
+    /// re-run is not "green again": the same code failed first. The
+    /// streak names it apart, and "green again" waits for a run that
+    /// passed at once.
+    #[test]
+    fn a_pass_on_a_rerun_is_not_green_again() {
+        let r = results("+xrx+");
+        let s = streak(&r, 2, 0);
+        assert_eq!(
+            (s.green_on_retry, s.green_again, s.still_red),
+            (Some(3), Some(5), false)
+        );
+        let s = streak(&results("+xxr"), 2, 0);
+        assert_eq!(
+            (s.green_on_retry, s.green_again, s.still_red),
+            (Some(4), None, false),
+            "green on its re-run, so not still red"
+        );
     }
 }

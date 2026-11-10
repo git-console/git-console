@@ -320,7 +320,9 @@ refactor, test, perf, build, ci, chore. Reference the Linear issue.
 5. **Live check** data paths: build release, run `ngt` in tmux with scratch
    `NGT_STATE_DIR`, `NGT_CACHE_DIR`, `NGT_CONFIG_DIR` (a config with public
    repos such as `cli/cli` in `[changes] repos`), then read the cache with
-   `sqlite3 "file:…/cache.db?mode=ro"`. Compare with `gh api`. For private
+   `sqlite3 "file:…/cache.db?mode=ro"` (after ngt quit, `mode=ro` once
+   failed with "unable to open database file"; `immutable=1` worked,
+   NEX-335). Compare with `gh api`. For private
    repos print counts and states only, never titles or bodies.
 6. **Gate.** `cargo fmt`, touch a source file, `cargo clippy --workspace
    --all-targets --locked -- -D warnings`, `cargo test --workspace

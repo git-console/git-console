@@ -1310,6 +1310,8 @@ mod merged_pr {
             retention: ngt_core::ci::Retention::default(),
             pr_facts: None,
             size: None,
+            ci_on: None,
+            cancelled: vec![],
             passed_on_retry: vec![],
             timing: Default::default(),
         }
@@ -11720,6 +11722,52 @@ mod runs_view {
         assert!(top(&h).contains("ccccccc runs"), "{}", top(&h));
     }
 
+    /// NEX-335 (astral-sh/uv 6d9249ab6): `C` opens the runs of any
+    /// landing that did not pass, not only a red one: a cancelled landing
+    /// with a PR has its runs on the merge commit too.
+    #[test]
+    fn c_on_a_cancelled_landing_with_a_pr_opens_its_runs() {
+        let mut h = super::landed_view::opened(IconSet::Unicode);
+        let mut f = super::landed_view::feed();
+        f.rows[0].ci = Ci::Cancelled;
+        f.rows[0].cancelled = vec!["Rebase conflicted pull requests".into()];
+        h.app.update(&Update::Landed(Box::new(f)));
+        assert!(offers(&mut h, "enter", "open PR"));
+        assert!(offers(&mut h, "C", "runs"));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('C'));
+        assert!(
+            commands_of(&mut h)
+                .iter()
+                .any(|c| matches!(c, Command::LandingRuns { .. }))
+        );
+        assert!(top(&h).contains("aaaaaaa runs"), "{}", top(&h));
+    }
+
+    /// NEX-335 (astral-sh/uv 588a741): the CI of a commit inside a push
+    /// ran on the push's tip, so `C` opens the tip's runs and says so.
+    #[test]
+    fn c_inside_a_push_opens_the_tips_runs() {
+        let mut h = super::landed_view::opened(IconSet::Unicode);
+        let mut f = super::landed_view::feed();
+        f.rows[1].ci_on = Some("e".repeat(40));
+        h.app.update(&Update::Landed(Box::new(f)));
+        h.press(KeyCode::Char('j'));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('C'));
+        let asked = commands_of(&mut h);
+        assert!(
+            asked.contains(&Command::LandingRuns {
+                repo: "org/api-gateway".into(),
+                oid: "e".repeat(40),
+            }),
+            "{asked:?}"
+        );
+        assert!(top(&h).contains("eeeeeee runs"), "{}", top(&h));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("the push's tip, with bbbbbbb"), "{screen}");
+    }
+
     /// The Direct tab shows only rows with no PR: Enter stays, as it
     /// opens their runs; `d` drops out, as no row has a diff.
     #[test]
@@ -11848,6 +11896,8 @@ mod landed_view {
             retention: ngt_core::ci::Retention::default(),
             pr_facts: None,
             size: None,
+            ci_on: None,
+            cancelled: vec![],
             passed_on_retry: vec![],
             timing: Default::default(),
         }
@@ -11876,6 +11926,7 @@ mod landed_view {
                 ],
                 changes_total: 2,
                 green_again: Some(sha('a')),
+                green_on_retry: None,
                 still_red: false,
                 first_red_at_ms: None,
             },
@@ -11892,6 +11943,7 @@ mod landed_view {
                     .collect(),
                 changes_total: 9,
                 green_again: None,
+                green_on_retry: None,
                 still_red: true,
                 first_red_at_ms: None,
             },
@@ -11903,6 +11955,7 @@ mod landed_view {
                 changes: vec![],
                 changes_total: 0,
                 green_again: None,
+                green_on_retry: None,
                 still_red: false,
                 first_red_at_ms: None,
             },
@@ -12683,6 +12736,69 @@ mod landed_view {
             let screen = h.screen(width, 24);
             assert!(screen.contains("Failed CI: Publish artifacts"), "{screen}");
             assert!(!screen.contains("failed here"), "{screen}");
+        }
+    }
+
+    /// NEX-335 (astral-sh/uv da84b72aa): a workflow that passed on the
+    /// next commit only on a re-run is not "green again" there.
+    #[test]
+    fn a_pass_on_a_rerun_is_not_green_again() {
+        let mut h = opened(IconSet::Unicode).no_preview();
+        let mut f = feed();
+        f.rows[1].red[0].green_on_retry = f.rows[1].red[0].green_again.take();
+        h.app.update(&Update::Landed(Box::new(f)));
+        h.press(KeyCode::Char('j'));
+        let screen = h.screen(200, 50);
+        let line = screen
+            .lines()
+            .find(|l| l.contains(" Lint first failed here"))
+            .unwrap_or_else(|| panic!("{screen}"));
+        assert!(line.contains(" · passed on retry at aaaaaaa"), "{line}");
+        assert!(!line.contains("green again"), "{line}");
+    }
+
+    /// NEX-335: a commit inside a push says that its CI ran on the push's
+    /// tip (astral-sh/uv 588a741); a cancelled landing names the
+    /// cancelled workflows (6d9249ab6). In the footer and in the pane.
+    #[test]
+    fn the_ci_says_where_it_ran_and_what_was_cancelled() {
+        let mut f = feed();
+        f.rows[0].ci_on = Some("e".repeat(40));
+        f.rows[2].ci = Ci::Cancelled;
+        f.rows[2].cancelled = vec!["Rebase conflicted pull requests".into(), "Docs".into()];
+        for pane in [false, true] {
+            let h = opened(IconSet::Unicode);
+            let mut h = if pane { h } else { h.no_preview() };
+            h.app.update(&Update::Landed(Box::new(f.clone())));
+            // The words, as one line: the pane wraps them.
+            let words = |h: &mut Harness| {
+                let screen = h.screen(200, 50);
+                let text: Vec<&str> = screen
+                    .lines()
+                    .filter_map(|l| {
+                        if pane {
+                            l.split_once('│').map(|p| p.1)
+                        } else {
+                            Some(l)
+                        }
+                    })
+                    .collect();
+                text.join(" ")
+                    .replace('"', " ")
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            };
+            let text = words(&mut h);
+            assert!(text.contains("CI ran on the push's tip eeeeeee"), "{text}");
+            h.press(KeyCode::Char('j'));
+            h.press(KeyCode::Char('j'));
+            let text = words(&mut h);
+            assert!(
+                text.contains("workflows Rebase conflicted pull requests, Docs"),
+                "{text}"
+            );
+            assert!(!text.contains("CI ran on the push's tip"), "{text}");
         }
     }
 
@@ -15530,6 +15646,8 @@ mod ci_board {
                 author_kind: ngt_proto::AuthorKind::User,
             }),
             size: None,
+            ci_on: None,
+            cancelled: vec![],
             passed_on_retry: if ci == Ci::Pass {
                 vec!["Tests".into()]
             } else {
@@ -16683,6 +16801,8 @@ mod search_view {
             retention: ngt_core::ci::Retention::default(),
             pr_facts: None,
             size: None,
+            ci_on: None,
+            cancelled: vec![],
             passed_on_retry: vec![],
             timing: Default::default(),
         };
@@ -25458,6 +25578,8 @@ mod xray_path_view {
             retention: ngt_core::ci::Retention::default(),
             pr_facts: None,
             size: None,
+            ci_on: None,
+            cancelled: vec![],
             passed_on_retry: vec![],
             timing: Default::default(),
         }

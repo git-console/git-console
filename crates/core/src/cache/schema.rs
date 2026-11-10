@@ -1757,6 +1757,17 @@ DELETE FROM landed_events
   WHERE state = 'done'
     AND event_key IN (SELECT event_key FROM landed_commits WHERE pr_state = 'none');
 "#,
+    // Step 64 (NEX-335): the runs list gives only a run's newest attempt.
+    // `earlier_read`: the attempt whose earlier attempt ngt knows the end
+    // of, as it stored it or read it once. `jobs`: how many jobs the
+    // stored attempt has, read once for a cancelled run: GitHub's rollup
+    // does not count a run cancelled before a job started. NULL: not
+    // known.
+    r#"
+ALTER TABLE workflow_runs ADD COLUMN earlier_read INTEGER
+  CHECK (earlier_read IS NULL OR (earlier_read >= 2 AND earlier_read <= attempt));
+ALTER TABLE workflow_runs ADD COLUMN jobs INTEGER CHECK (jobs IS NULL OR jobs >= 0);
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

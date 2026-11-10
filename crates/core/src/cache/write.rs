@@ -3535,7 +3535,18 @@ pub(super) fn record_landed(
                           AND workflow_runs.status = 'completed'
                           AND workflow_runs.conclusion IN ('failure', 'timed_out', 'startup_failure')
                      THEN workflow_runs.attempt
-                     ELSE workflow_runs.failed_attempt END
+                     ELSE workflow_runs.failed_attempt END,
+                   -- NEX-335: ngt saw how the attempt just before this
+                   -- one ended, so it need not read it. Not after a skip:
+                   -- the attempt between is not known.
+                   earlier_read = CASE
+                     WHEN excluded.attempt = workflow_runs.attempt + 1
+                          AND workflow_runs.status = 'completed'
+                     THEN excluded.attempt
+                     ELSE workflow_runs.earlier_read END,
+                   -- A job count holds for its attempt only.
+                   jobs = CASE WHEN excluded.attempt > workflow_runs.attempt THEN NULL
+                               ELSE workflow_runs.jobs END
                  WHERE (excluded.fetched_at_ms >= workflow_runs.fetched_at_ms
                         OR workflow_runs.fetched_at_ms > excluded.fetched_at_ms + ?12)
                    AND (excluded.attempt > workflow_runs.attempt
@@ -3577,6 +3588,44 @@ pub(super) fn record_landed(
                     r.updated_at_ms
                 ])
                 .map_err(|e| Error::cache(format!("store run {}", r.run_id), e))?;
+        }
+        // NEX-335: an earlier attempt read, and a job count, hold only
+        // while the run is still at the attempt they were read for.
+        let mut earlier = tx
+            .prepare_cached(
+                "UPDATE workflow_runs SET earlier_read = ?3,
+                   failed_attempt = CASE WHEN ?4 THEN ?3 - 1 ELSE failed_attempt END
+                 WHERE run_id = ?1 AND repo_db_id = ?2 AND attempt = ?3
+                   AND earlier_read IS NOT ?3",
+            )
+            .map_err(|e| Error::cache("prepare earlier attempts", e))?;
+        for a in &l.run_facts.earlier {
+            added += earlier
+                .execute(params![
+                    to_i64(a.run_id, "run ID")?,
+                    repo,
+                    i64::from(a.attempt),
+                    a.failed
+                ])
+                .map_err(|e| {
+                    Error::cache(format!("store the earlier attempt of run {}", a.run_id), e)
+                })?;
+        }
+        let mut jobs = tx
+            .prepare_cached(
+                "UPDATE workflow_runs SET jobs = ?4
+                 WHERE run_id = ?1 AND repo_db_id = ?2 AND attempt = ?3 AND jobs IS NOT ?4",
+            )
+            .map_err(|e| Error::cache("prepare job counts", e))?;
+        for j in &l.run_facts.jobs {
+            added += jobs
+                .execute(params![
+                    to_i64(j.run_id, "run ID")?,
+                    repo,
+                    i64::from(j.attempt),
+                    to_i64(j.jobs, "job count")?
+                ])
+                .map_err(|e| Error::cache(format!("store the jobs of run {}", j.run_id), e))?;
         }
     }
     let (push_etag, push_since) = l

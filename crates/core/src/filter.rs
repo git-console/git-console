@@ -2376,6 +2376,8 @@ mod tests {
             retention: Retention { days: Some(90) },
             pr_facts: None,
             size: None,
+            ci_on: None,
+            cancelled: vec![],
             passed_on_retry: vec![],
             timing: Default::default(),
         }

@@ -739,6 +739,25 @@ fn cases() -> Vec<Case> {
                 "/repos/servo/servo/check-runs/109862428211/annotations?per_page=50",
             ),
         },
+        // NEX-335: an earlier attempt of a re-run that passed.
+        Case {
+            fixtures: &["run_attempt_uv_f4dc197.json"],
+            replay: Replay::Rest("/repos/astral-sh/uv/actions/runs/42696859945/attempts/1"),
+        },
+        // NEX-335: the job count of a cancelled run: none (a helper
+        // workflow cancelled before it started), and many.
+        Case {
+            fixtures: &["attempt_jobs_uv_none.json"],
+            replay: Replay::Rest(
+                "/repos/astral-sh/uv/actions/runs/42730816480/attempts/1/jobs?per_page=1",
+            ),
+        },
+        Case {
+            fixtures: &["attempt_jobs_uv_some.json"],
+            replay: Replay::Rest(
+                "/repos/astral-sh/uv/actions/runs/40752187332/attempts/1/jobs?per_page=1",
+            ),
+        },
         Case {
             fixtures: &["annotations_pytest_generic.json"],
             replay: Replay::Rest(

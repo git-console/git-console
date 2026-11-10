@@ -300,8 +300,14 @@ pub struct Landed {
     pub pr: PrLink,
     /// `pass`, `fail`, `running`, `cancelled`, `no_runs` or `unknown`.
     pub ci: &'static str,
+    /// The tip of the push it came inside, when `ci` and `failed` are the
+    /// tip's (NEX-335): GitHub runs push workflows only on a push's newest
+    /// commit. `null`: `ci` is this commit's own.
+    pub ci_on: Option<String>,
     /// Red workflow names.
     pub failed: Vec<String>,
+    /// Cancelled workflow names, when `ci` is `cancelled` (NEX-335).
+    pub cancelled: Vec<String>,
     pub release: Release,
     pub red: Vec<Red>,
     /// The commit this one reverts: `null` for none, `"unknown"` for a row
@@ -349,7 +355,11 @@ pub struct Red {
     /// Newest first, at most 5.
     pub changes: Vec<CommitLink>,
     pub changes_total: u64,
+    /// The first newer commit where the workflow passed at once.
     pub green_again: Option<String>,
+    /// The first newer commit, before `green_again`, where it passed only
+    /// on a re-run after a failed attempt (NEX-335).
+    pub green_on_retry: Option<String>,
     pub still_red: bool,
     /// When the first red commit of the streak landed (NEX-162); `null`
     /// when no green run is stored, or its landing is not.

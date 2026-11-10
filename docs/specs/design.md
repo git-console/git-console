@@ -731,7 +731,11 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   (`cli/cli#14437 · sam-k · merged by lena-s · Today 11:51`; the short
   commit for a change with no PR; `force push` in the notable tone),
   then Landed (the CI state in its tone, `CI 12m (median 6m)`, `waited
-  2m`, and `passed on retry (Tests)` under it), Release, `Reverts` and
+  2m`, and `passed on retry (Tests)` under it; NEX-335: `CI ran on the
+  push's tip 1a2b3c4` for a commit inside a push, `workflow Rebase
+  conflicted pull requests` for a cancelled one, also in the detail;
+  a red line says `passed on retry at da84b72` for a pass that came only
+  on a re-run, never `green again`), Release, `Reverts` and
   `Reverted by` in the notable tone, Failed (failed workflows no red
   streak explains) and Red (each red workflow, as the detail says it).
   Above the column heads, the quick filters as tabs, as the PR

@@ -439,6 +439,19 @@ impl Provider for GitHub {
         landed::push_prs(&self.client, repo_node_id, pushes).await
     }
 
+    async fn run_attempt(
+        &self,
+        repo_db_id: u64,
+        run_id: u64,
+        attempt: u32,
+    ) -> Result<ngt_core::landed::RunAttempt> {
+        landed::run_attempt(&self.client, repo_db_id, run_id, attempt).await
+    }
+
+    async fn attempt_jobs(&self, repo_db_id: u64, run_id: u64, attempt: u32) -> Result<u64> {
+        landed::attempt_jobs(&self.client, repo_db_id, run_id, attempt).await
+    }
+
     async fn workflow_runs(
         &self,
         repo_db_id: u64,

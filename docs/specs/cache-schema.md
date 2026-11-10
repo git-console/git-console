@@ -931,7 +931,9 @@ only when the stored field of its own direction is 0.
     after it, up to the first red one. The walk stops at runs created
     before both runs lists are complete: past that, "no green run stored
     since <date>", and no range. "Green again" is the first green result
-    after the commit.
+    after the commit whose run had no failed attempt (`failed_attempt`).
+    A green result before it after a failed attempt is "passed on retry
+    at" that commit: a re-run of the same code is no fix (NEX-335).
 
 22. Blobs for diff syntax colour (schema step 13, NEX-72). `blobs` holds
     a file's text at the head by its object ID, or that it is `binary` or
@@ -1295,7 +1297,8 @@ only when the stored field of its own direction is 0.
     `startup_failure`) when the same run came back with a higher attempt;
     it must be below `attempt`, and a later re-run keeps it. It is the
     only evidence for "passed on retry": the runs list shows only the
-    newest attempt. Indexes `pr_commits (oid)` and `pull_requests
+    newest attempt. Since step 64 a landed sync also reads the earlier
+    attempt of a re-run that ngt did not see fail (rule 63). Indexes `pr_commits (oid)` and `pull_requests
     (repo_db_id, head_sha)` link an event to its PR by the pushed commit.
     A feed reads these links, and a landed row's runs and reverts, for
     all its rows in one statement each, not one per row (NEX-219).
@@ -1645,6 +1648,34 @@ only when the stored field of its own direction is 0.
     deletes the `done` mark of each event with a `none` commit, so the
     next landed sync maps it again (a walk from the tip, once) and links
     the PR by its merge commit. Its rows stay until then.
+63. Re-runs, commits inside a push, cancelled helpers (schema step 64,
+    NEX-335; astral-sh/uv, 2026-11-10).
+    - `workflow_runs.earlier_read` is the attempt whose earlier attempt
+      ngt knows the end of: it stored the attempt just before (not after
+      a skipped attempt), or read it once
+      (`actions/runs/{id}/attempts/{n-1}`, about 19 KB). Each landed sync
+      reads at most 20 a repo, newest first: runs in reach that passed at
+      an attempt above 1. A failed one sets `failed_attempt`, so the
+      landing says "passed on retry" (uv f4dc197fe). An attempt GitHub no
+      longer has (404) counts as read, with nothing failed. A failed read
+      leaves the rest for the next sync.
+    - `workflow_runs.jobs` is the job count of the stored attempt of a
+      cancelled run, read once (`attempts/{n}/jobs?per_page=1`, about
+      2 KB), at most 20 a repo a sync. A run GitHub deleted (404) keeps
+      NULL, and the runs after it are still read. A new attempt sets it
+      to NULL. A
+      run with no job (a newer push cancelled a helper workflow before it
+      started) is no run: GitHub's rollup lists no check for it (uv
+      6d9249ab6: SUCCESS). It is left out of the row's CI, the window's
+      counts and CI time, and the landing's runs. A run cancelled with
+      jobs stays, and the row names the cancelled workflows.
+    - GitHub runs push workflows only on a push's newest commit. A commit
+      inside a push or a rebase merge (position above 0) with no run of
+      its own takes the CI of its event's tip (position 0): its state,
+      failed workflows, time and retries. The row names the tip
+      (`ci_on`); the red line stays on the tip's row. The window's
+      "failed CI" count follows the same rule. A merge-queue merge's
+      commits keep their own runs (uv 588a741).
 60. The CI state of a detail's checks (schema step 61).
     - `pr_detail_state.ci_state` is the row's CI state when the detail's
       checks were stored, `''` for none. Kept checks keep theirs (NEX-75).

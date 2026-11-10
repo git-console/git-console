@@ -563,3 +563,8 @@ actionable.
   NEX-341): the TUI and `ngt next --json` show the same order. Change
   the order there, never in a front-end. Lane names are TUI text and
   not in a snooze fingerprint, so a rename wakes no snooze.
+- A landed row's CI has one rule in two places (NEX-335): `landed_rows`
+  in Rust and `FAILED_CI` in SQL (the window's "failed CI" count). A
+  commit inside a push with no run of its own takes its tip's runs, and
+  a cancelled run with `jobs = 0` is no run. Change both together;
+  `the_window_counts_reverts_ci_time_and_main_now` compares them.

@@ -118,7 +118,7 @@ each one.
 | `c` | x-ray | on a version: compare it with another one |
 | `C` | list, PR | checks |
 | `C` | `:next`, landed, activity, search, overlap, path | the checks of the PR on the row (NEX-289) |
-| `C` | landed, on a red landing or a commit with no PR number | its workflow runs (NEX-290): `C runs` |
+| `C` | landed, on a landing that did not pass or a commit with no PR number | its workflow runs (NEX-290, NEX-335): `C runs`; the push tip's runs for a commit inside a push |
 | `C` | `:ci` | a PR's checks, or a branch's red commit in landed (as Enter) |
 | `d` | list, PR | diff |
 | `d` | `:next`, landed, activity, `:ci`, search, overlap, path | the diff of the PR on the row (NEX-289) |
@@ -256,10 +256,13 @@ commit in landed).
 
 A landing's runs (NEX-290) open from landed. Enter and `C` open them on
 a commit with no PR number; runs need only the commit's SHA. `C` also
-opens them on a red landing with a PR: the failing `push` run sits on
-the merge commit, so the PR head's checks do not hold it. Enter there
-still opens the PR, and `C` on a landing that is not red still opens the
-PR's checks. A force push that names a PR opens that PR. `o` opens the
+opens them on a landing with a PR that did not pass (failing,
+cancelled, running, no runs or not known; NEX-335): its `push` runs
+sit on the merge commit, so the PR head's checks do not hold them.
+Enter there still opens the PR, and `C` on a passing landing still
+opens the PR's checks. On a commit inside a push whose CI is the
+tip's, they open the tip's runs (`<tip> runs`, "the push's tip, with
+<commit>"). A force push that names a PR opens that PR. `o` opens the
 chosen run, or the commit when the runs list does not reach it, and `o`
 in the log the job. Enter on a run that passed reads nothing and says
 why. `r` syncs.

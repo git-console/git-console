@@ -62,6 +62,12 @@ struct State {
     run_jobs: Mutex<VecDeque<Result<Vec<crate::rerun::JobInfo>>>>,
     /// `runs_for_head` answers.
     head_runs: Mutex<VecDeque<Result<Vec<crate::rerun::RunInfo>>>>,
+    /// `run_attempt` answers (NEX-335), and the (run, attempt) asked.
+    run_attempts: Mutex<VecDeque<Result<crate::landed::RunAttempt>>>,
+    attempts_asked: Mutex<Vec<(u64, u32)>>,
+    /// `attempt_jobs` answers (NEX-335), and the (run, attempt) asked.
+    attempt_jobs: Mutex<VecDeque<Result<u64>>>,
+    jobs_asked: Mutex<Vec<(u64, u32)>>,
     /// Runs `rerun_failed` was sent for, and its answers.
     reruns: Mutex<Vec<u64>>,
     rerun_answers: Mutex<VecDeque<Result<()>>>,
@@ -571,6 +577,27 @@ impl Provider for Fake {
         self.0.request("run_jobs").await;
         let next = self.0.run_jobs.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no jobs answer".into())))
+    }
+
+    async fn run_attempt(
+        &self,
+        _repo_db_id: u64,
+        run_id: u64,
+        attempt: u32,
+    ) -> Result<crate::landed::RunAttempt> {
+        self.0
+            .attempts_asked
+            .lock()
+            .unwrap()
+            .push((run_id, attempt));
+        let next = self.0.run_attempts.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no attempt answer".into())))
+    }
+
+    async fn attempt_jobs(&self, _repo_db_id: u64, run_id: u64, attempt: u32) -> Result<u64> {
+        self.0.jobs_asked.lock().unwrap().push((run_id, attempt));
+        let next = self.0.attempt_jobs.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Err(Error::Internal("no jobs count answer".into())))
     }
 
     async fn runs_for_head(
@@ -9125,6 +9152,182 @@ mod landed {
         );
     }
 
+    /// NEX-335 (astral-sh/uv f4dc197fe): the runs list gives a re-run's
+    /// newest attempt only. The next landed sync reads the attempt before
+    /// it once; a failed one makes the landing "passed on retry".
+    #[tokio::test(start_paused = true)]
+    async fn the_landed_sync_reads_a_reruns_earlier_attempt_once() {
+        use crate::landed::RunAttempt;
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-earlier-attempt").await;
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        first_sync(&state);
+        if let Some(Ok(RunsPage::Page { runs, .. })) = state.runs.lock().unwrap().front_mut() {
+            runs[2].attempt = 2;
+        }
+        state.run_attempts.lock().unwrap().push_back(Ok(RunAttempt {
+            status: "completed".into(),
+            conclusion: Some("failure".into()),
+        }));
+        let quiet = || {
+            state
+                .activity
+                .lock()
+                .unwrap()
+                .push_back(Ok(ActivityPage::NotModified));
+            state
+                .runs
+                .lock()
+                .unwrap()
+                .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+        };
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut s = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        s.sync_done().await;
+        let retried = |feed: &crate::landed::Feed| {
+            feed.rows
+                .iter()
+                .find(|r| r.oid == o('b'))
+                .map(|r| r.passed_on_retry.clone())
+        };
+        let first = landed_after_sync(&mut s).await;
+        assert_eq!(retried(&first), Some(vec![]), "not known yet");
+        quiet();
+        let read = landed_after_sync(&mut s).await;
+        assert_eq!(retried(&read), Some(vec!["w1".to_owned()]));
+        quiet();
+        let _ = landed_after_sync(&mut s).await;
+        assert_eq!(*state.attempts_asked.lock().unwrap(), [(13, 1)]);
+    }
+
+    /// NEX-335 (astral-sh/uv 6d9249ab6): a newer push cancelled a helper
+    /// workflow before any job ran; GitHub's rollup does not count it. The
+    /// next landed sync reads its job count once: with none, the landing
+    /// passes.
+    #[tokio::test(start_paused = true)]
+    async fn the_landed_sync_reads_a_cancelled_runs_jobs_once() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-cancelled-jobs").await;
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        first_sync(&state);
+        if let Some(Ok(RunsPage::Page { runs, .. })) = state.runs.lock().unwrap().front_mut() {
+            runs.push(run(14, 2, 'b', "cancelled", 110 * MIN));
+        }
+        state.attempt_jobs.lock().unwrap().push_back(Ok(0));
+        let quiet = || {
+            state
+                .activity
+                .lock()
+                .unwrap()
+                .push_back(Ok(ActivityPage::NotModified));
+            state
+                .runs
+                .lock()
+                .unwrap()
+                .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+        };
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut s = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        s.sync_done().await;
+        let ci = |feed: &crate::landed::Feed| {
+            feed.rows
+                .iter()
+                .find(|r| r.oid == o('b'))
+                .map(|r| (r.ci, r.cancelled.clone()))
+        };
+        let first = landed_after_sync(&mut s).await;
+        assert_eq!(
+            ci(&first),
+            Some((Ci::Cancelled, vec!["w2".to_owned()])),
+            "not known yet"
+        );
+        quiet();
+        let read = landed_after_sync(&mut s).await;
+        assert_eq!(ci(&read), Some((Ci::Pass, vec![])));
+        quiet();
+        let _ = landed_after_sync(&mut s).await;
+        assert_eq!(*state.jobs_asked.lock().unwrap(), [(14, 1)]);
+    }
+
+    /// Review of #493: GitHub deleted a cancelled run, so its job count
+    /// answers 404. The runs after it are still read, and the deleted one
+    /// is asked again later. A rate limit on the read keeps the cache as
+    /// it was.
+    #[tokio::test(start_paused = true)]
+    async fn a_deleted_cancelled_run_does_not_stop_the_job_counts() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-cancelled-gone").await;
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        first_sync(&state);
+        if let Some(Ok(RunsPage::Page { runs, .. })) = state.runs.lock().unwrap().front_mut() {
+            runs.push(run(14, 2, 'b', "cancelled", 110 * MIN));
+            runs.push(run(15, 3, 'c', "cancelled", 40 * MIN));
+        }
+        let gone = || Err(Error::NotFound { what: "run".into() });
+        state
+            .attempt_jobs
+            .lock()
+            .unwrap()
+            .extend([gone(), Ok(0), gone()]);
+        let quiet = || {
+            state
+                .activity
+                .lock()
+                .unwrap()
+                .push_back(Ok(ActivityPage::NotModified));
+            state
+                .runs
+                .lock()
+                .unwrap()
+                .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+        };
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut s = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        s.sync_done().await;
+        let ci = |feed: &crate::landed::Feed, c: char| {
+            feed.rows
+                .iter()
+                .find(|r| r.oid == o(c))
+                .map(|r| (r.ci, r.cancelled.clone()))
+        };
+        let first = landed_after_sync(&mut s).await;
+        assert_eq!(
+            ci(&first, 'b'),
+            Some((Ci::Cancelled, vec!["w2".to_owned()]))
+        );
+        quiet();
+        let read = landed_after_sync(&mut s).await;
+        assert_eq!(
+            ci(&read, 'b'),
+            Some((Ci::Pass, vec![])),
+            "read past the 404"
+        );
+        quiet();
+        let again = landed_after_sync(&mut s).await;
+        assert_eq!(
+            *state.jobs_asked.lock().unwrap(),
+            [(15, 1), (14, 1), (15, 1)]
+        );
+        let rows = |feed: &crate::landed::Feed| {
+            feed.rows
+                .iter()
+                .map(|r| (r.oid.clone(), r.ci, r.cancelled.clone()))
+                .collect::<Vec<_>>()
+        };
+        state
+            .attempt_jobs
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::RateLimited {
+                host: "github.com".into(),
+                retry_after_secs: 300,
+            }));
+        quiet();
+        let limited = landed_after_sync(&mut s).await;
+        assert_eq!(state.jobs_asked.lock().unwrap().len(), 4);
+        assert_eq!(rows(&limited), rows(&again), "the cache is unchanged");
+    }
+
     /// Founder report 2026-11-06 ("Landed showed the sizes only after I
     /// opened a PR and came back"): a landed sync that stores only sizes
     /// tells the open feeds at once, not only when the sync of every repo
@@ -9590,6 +9793,7 @@ mod landed {
                     frontier: crate::landed::Frontier::Keep,
                     chain_below: None,
                     sizes: Vec::new(),
+                    run_facts: Default::default(),
                 },
                 at,
                 at,
@@ -11510,6 +11714,7 @@ mod landed {
                 ],
                 changes_total: 2,
                 green_again: Some(o('e')),
+                green_on_retry: None,
                 still_red: false,
                 // NEX-162: it turned red here, so it is red since d landed.
                 first_red_at_ms: Some(d.landed_at_ms),
@@ -12638,6 +12843,7 @@ mod landing_runs {
                     frontier: Frontier::Keep,
                     chain_below: None,
                     sizes: Vec::new(),
+                    run_facts: Default::default(),
                 },
                 clock(),
                 clock(),

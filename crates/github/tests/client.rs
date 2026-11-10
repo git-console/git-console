@@ -3062,6 +3062,79 @@ mod landed {
         mock.assert_async().await;
     }
 
+    /// NEX-335, a real answer (astral-sh/uv, 2026-11-10): run
+    /// 42696859945 on f4dc197fe passed at attempt 2; attempt 1 failed.
+    /// An attempt GitHub does not have is `not_found`.
+    #[tokio::test]
+    async fn a_runs_earlier_attempt_comes_from_a_real_answer() {
+        let (server, gh) = setup().await;
+        let body: Value =
+            serde_json::from_str(include_str!("fixtures/run_attempt_uv_f4dc197.json")).unwrap();
+        let one = server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path("/repositories/2/actions/runs/42696859945/attempts/1");
+                then.status(200).json_body(body);
+            })
+            .await;
+        let gone = server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path("/repositories/2/actions/runs/42696859945/attempts/9");
+                then.status(404)
+                    .json_body(json!({ "message": "Not Found" }));
+            })
+            .await;
+        let a = gh.run_attempt(2, 42_696_859_945, 1).await.unwrap();
+        assert_eq!(
+            (a.status.as_str(), a.conclusion.as_deref(), a.failed()),
+            ("completed", Some("failure"), true)
+        );
+        let err = gh.run_attempt(2, 42_696_859_945, 9).await.unwrap_err();
+        assert_eq!(err.code(), ErrorCode::NotFound);
+        one.assert_async().await;
+        gone.assert_async().await;
+    }
+
+    /// NEX-335, real answers (astral-sh/uv, 2026-11-10): run
+    /// 42730816480 ("Rebase conflicted pull requests" on 6d9249ab6) was
+    /// cancelled before any job started; CI run 40752187332 has 132 jobs.
+    /// One job a page: only the count is read.
+    #[tokio::test]
+    async fn an_attempts_job_count_comes_from_a_real_answer() {
+        let (server, gh) = setup().await;
+        let mut mocks = Vec::new();
+        for (run, file) in [
+            (
+                42_730_816_480_u64,
+                include_str!("fixtures/attempt_jobs_uv_none.json"),
+            ),
+            (
+                40_752_187_332,
+                include_str!("fixtures/attempt_jobs_uv_some.json"),
+            ),
+        ] {
+            let body: Value = serde_json::from_str(file).unwrap();
+            mocks.push(
+                server
+                    .mock_async(move |when, then| {
+                        when.method("GET")
+                            .path(format!(
+                                "/repositories/2/actions/runs/{run}/attempts/1/jobs"
+                            ))
+                            .query_param("per_page", "1");
+                        then.status(200).json_body(body);
+                    })
+                    .await,
+            );
+        }
+        assert_eq!(gh.attempt_jobs(2, 42_730_816_480, 1).await.unwrap(), 0);
+        assert_eq!(gh.attempt_jobs(2, 40_752_187_332, 1).await.unwrap(), 132);
+        for m in mocks {
+            m.assert_async().await;
+        }
+    }
+
     /// NEX-334, a real answer (ratatui/ratatui, 2026-11-10): #2872 was
     /// the top of a stack, merged with the layer below as its base, and
     /// its merge commit landed on main. It links as #2871, which merged
@@ -3739,6 +3812,7 @@ mod landed {
                 frontier: ngt_core::landed::Frontier::Keep,
                 chain_below: None,
                 sizes: Vec::new(),
+                run_facts: Default::default(),
             };
             cache.record_landed(landed, at, at).await.unwrap();
         }

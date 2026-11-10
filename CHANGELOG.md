@@ -1561,6 +1561,19 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Landed says the true CI in three common cases (NEX-335). A re-run
+  that passed after a failed attempt said plain "passing": ngt now reads
+  the earlier attempt once and says "passed on retry", and a red line
+  says "passed on retry at" such a commit, never "green again". A
+  commit inside a push said "not known · CI history may have expired":
+  GitHub runs push workflows only on the push's tip, so it now shows the
+  tip's CI and says `CI ran on the push's tip`. A helper workflow
+  cancelled before it started (a newer push) made a passing landing
+  "cancelled": ngt now reads a cancelled run's job count once and, as
+  GitHub's rollup does, leaves out a run with no job; a cancelled
+  landing names its cancelled workflows. `C` opens the runs of any
+  landing that did not pass. JSON: `ci_on`, `cancelled` and a red
+  entry's `green_on_retry` are new.
 - A cut version row in the x-ray ends with `⋯`, never a `·` with
   nothing after it (NEX-349).
 - Landed links a stacked PR to its landing (NEX-334). A stacked PR

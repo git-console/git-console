@@ -25,12 +25,15 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes steps 63 to 58, as a cache from an older release holds them
-/// (step 63 changes data only): no config repos not found (step 62), no CI state with a detail (step
+/// Undoes steps 64 to 58, as a cache from an older release holds them:
+/// no earlier attempt read (step 64; step 63 changes data only), no
+/// config repos not found (step 62), no CI state with a detail (step
 /// 61), no index on head branches (step 60; step 59 changes data only),
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+ALTER TABLE workflow_runs DROP COLUMN jobs;
+ALTER TABLE workflow_runs DROP COLUMN earlier_read;
 DROP TABLE config_repos_not_found;
 ALTER TABLE pr_detail_state DROP COLUMN ci_state;
 DROP INDEX pr_head_ref;
@@ -3257,6 +3260,8 @@ async fn releases_placed_below_the_chain_are_placed_again_after_the_step() {
          INSERT INTO release_tags (repo_db_id, name, commit_oid, at_ms, prerelease, moving, base_seq)
            VALUES (7, 'v1', '{a}', 1, 0, 0, 0), (7, 'v2', '{a}', 2, 0, 0, 5),
                   (7, 'v3', '{a}', 3, 0, 0, NULL), (7, 'nightly', '{a}', 4, 0, 1, NULL);
+         ALTER TABLE workflow_runs DROP COLUMN jobs;
+         ALTER TABLE workflow_runs DROP COLUMN earlier_read;
          DROP TABLE config_repos_not_found;
          ALTER TABLE pr_detail_state DROP COLUMN ci_state;
          DROP INDEX pr_head_ref;
@@ -3315,6 +3320,8 @@ async fn landings_with_no_pr_are_mapped_again_after_the_step() {
            VALUES (7, '{a}', 'activity:1', 0, 'top of a stack (#2872)', 'none', NULL),
                   (7, '{b}', 'activity:2', 0, 'a PR', 'pr', 2871),
                   (7, '{c}', 'activity:3', 0, 'not found', 'unknown', NULL);
+         ALTER TABLE workflow_runs DROP COLUMN jobs;
+         ALTER TABLE workflow_runs DROP COLUMN earlier_read;
          PRAGMA user_version = 62;",
         a = o('a'),
         b = o('b'),
@@ -3384,6 +3391,7 @@ async fn a_chain_read_below_goes_under_the_lowest_row() {
             rows: rows.iter().map(|c| o(*c)).collect(),
         }),
         sizes: Vec::new(),
+        run_facts: Default::default(),
     };
     let state = || {
         let chain: Vec<(char, i64)> = conn
@@ -6442,6 +6450,7 @@ async fn after_a_clock_step_a_rename_and_a_rerun_still_land() {
         frontier: crate::landed::Frontier::Keep,
         chain_below: None,
         sizes: Vec::new(),
+        run_facts: Default::default(),
     };
     cache
         .record_landed(landed("completed", 1), t, t)
@@ -6510,6 +6519,7 @@ fn runs_landed(runs: Vec<crate::landed::WorkflowRun>, etag: &str) -> crate::land
         frontier: crate::landed::Frontier::Keep,
         chain_below: None,
         sizes: Vec::new(),
+        run_facts: Default::default(),
     }
 }
 
@@ -7141,6 +7151,7 @@ async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
                 frontier: crate::landed::Frontier::Keep,
                 chain_below: None,
                 sizes: Vec::new(),
+                run_facts: Default::default(),
             },
             at + 10,
             at + 10,
@@ -7477,6 +7488,7 @@ mod search_more {
             frontier: crate::landed::Frontier::Keep,
             chain_below: None,
             sizes: Vec::new(),
+            run_facts: Default::default(),
         };
         cache.record_landed(landed, now, now).await.unwrap();
     }
@@ -8801,6 +8813,7 @@ async fn an_old_busy_cache_reads_fast() {
                     frontier: crate::landed::Frontier::Keep,
                     chain_below: None,
                     sizes: Vec::new(),
+                    run_facts: Default::default(),
                 },
                 NOW,
                 NOW,
@@ -9607,6 +9620,7 @@ mod flow_rows {
             frontier: crate::landed::Frontier::Keep,
             chain_below: None,
             sizes: Vec::new(),
+            run_facts: Default::default(),
         }
     }
 
@@ -9952,7 +9966,15 @@ mod flow_rows {
             )
             .await
             .unwrap();
-        let by_rows = Took::of(all.rows.iter().filter_map(|r| r.timing.took_ms).collect());
+        // A row inside a push shows its tip's time (NEX-335): the window
+        // counts each run once, on its own commit.
+        let by_rows = Took::of(
+            all.rows
+                .iter()
+                .filter(|r| r.ci_on.is_none())
+                .filter_map(|r| r.timing.took_ms)
+                .collect(),
+        );
         assert_eq!(
             feed.facts.as_ref().unwrap().took,
             by_rows,
@@ -9960,7 +9982,15 @@ mod flow_rows {
         );
         assert_eq!(feed.facts.as_ref().unwrap().took.median_ms, minutes(7));
         assert_eq!(feed.facts.as_ref().unwrap().took.p90_ms, minutes(11));
-        assert_eq!(all.rows.iter().filter(|r| r.ci == Ci::Fail).count(), 1);
+        // One red run, on the tip. The commits inside the push with no run
+        // of their own show the tip's CI and name the tip (NEX-335).
+        let red_rows: Vec<_> = all.rows.iter().filter(|r| r.ci == Ci::Fail).collect();
+        assert_eq!(red_rows.iter().filter(|r| r.ci_on.is_none()).count(), 1);
+        assert!(
+            red_rows
+                .iter()
+                .all(|r| r.oid == sha(0) || r.ci_on.as_deref() == Some(sha(0).as_str()))
+        );
         assert_eq!(feed.facts.as_ref().unwrap().main.repos, 1);
         assert_eq!(
             feed.facts.as_ref().unwrap().main.red.len(),
@@ -10539,6 +10569,371 @@ mod flow_rows {
         assert_eq!(all.rows.len(), count);
         let by_rows = all.rows.iter().filter(|r| r.ci == Ci::Fail).count() as u64;
         assert_eq!(all.failed, by_rows);
+    }
+
+    /// NEX-335 (astral-sh/uv f4dc197fe): the runs list gave attempt 2,
+    /// which passed; attempt 1 had failed, and ngt never saw it. Such a
+    /// re-run is due once. Its earlier attempt, read from GitHub, makes
+    /// it "passed on retry". A re-run whose earlier attempt ngt saw end
+    /// is not due, nor a first attempt, nor a re-run already read.
+    #[tokio::test]
+    async fn a_rerun_whose_earlier_attempt_ngt_did_not_see_is_read_once() {
+        use crate::landed::{EarlierAttempt, RunFacts};
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup("rerun-earlier", vec![ev(1, "pr_merge", main, 'd')]).await;
+        let commits = vec![commit(1, 'd', 0, PrLink::Pr(42), None)];
+        let runs = vec![
+            run(10, 1, "CI", 'd', "success", 2),
+            run(11, 2, "Lint", 'd', "success", 3),
+            run(12, 3, "Docs", 'd', "success", 1),
+            run(13, 4, "Tests", 'd', "failure", 1),
+            run(14, 5, "Bench", 'd', "failure", 2),
+        ];
+        cache
+            .record_landed(landed(commits, &[1], runs), T, T)
+            .await
+            .unwrap();
+        // ngt sees the re-run of "Tests" pass: its earlier attempt is known.
+        cache
+            .record_landed(
+                landed(vec![], &[], vec![run(13, 4, "Tests", 'd', "success", 2)]),
+                T + 1,
+                T + 1,
+            )
+            .await
+            .unwrap();
+        let due = |cache: Cache| async move {
+            cache
+                .landed_work(1, T - crate::landed::REACH.as_millis() as i64)
+                .await
+                .unwrap()
+                .earlier_due
+        };
+        assert_eq!(due(cache.clone()).await, [(11, 3), (10, 2)]);
+        let mut read = landed(vec![], &[], vec![]);
+        read.run_facts = RunFacts {
+            earlier: vec![
+                EarlierAttempt {
+                    run_id: 10,
+                    attempt: 2,
+                    failed: true,
+                },
+                EarlierAttempt {
+                    run_id: 11,
+                    attempt: 3,
+                    failed: false,
+                },
+            ],
+            jobs: vec![],
+        };
+        cache.record_landed(read, T + 2, T + 2).await.unwrap();
+        assert!(due(cache.clone()).await.is_empty(), "each is read once");
+        let feed = cache
+            .landed_feed(
+                crate::landed::Filter::default(),
+                T - 86_400_000,
+                T + 2,
+                vec![1],
+                true,
+            )
+            .await
+            .unwrap();
+        let row = feed.rows.iter().find(|r| r.oid == oid('d')).unwrap();
+        assert_eq!(row.passed_on_retry, ["CI", "Tests"]);
+    }
+
+    /// Review of #493: ngt stored attempt 1 of run 10, which passed;
+    /// the list then gave attempt 3. Attempt 2 was never seen, so it is
+    /// due. Run 11 went from attempt 1 to 2 in ngt's sight: not due.
+    #[tokio::test]
+    async fn a_skipped_attempt_is_not_known() {
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup("rerun-skipped", vec![ev(1, "pr_merge", main, 'd')]).await;
+        let commits = vec![commit(1, 'd', 0, PrLink::Pr(42), None)];
+        let runs = vec![
+            run(10, 1, "CI", 'd', "success", 1),
+            run(11, 2, "Lint", 'd', "success", 1),
+        ];
+        cache
+            .record_landed(landed(commits, &[1], runs), T, T)
+            .await
+            .unwrap();
+        let rerun = vec![
+            run(10, 1, "CI", 'd', "success", 3),
+            run(11, 2, "Lint", 'd', "success", 2),
+        ];
+        cache
+            .record_landed(landed(vec![], &[], rerun), T + 1, T + 1)
+            .await
+            .unwrap();
+        let due = cache
+            .landed_work(1, T - crate::landed::REACH.as_millis() as i64)
+            .await
+            .unwrap()
+            .earlier_due;
+        assert_eq!(due, [(10, 3)]);
+    }
+
+    /// NEX-335 (astral-sh/uv da84b72aa): CI failed on b; on c it passed
+    /// only on a re-run, after its first attempt failed. The red line on b
+    /// says "passed on retry at c", never "green again at c".
+    #[tokio::test]
+    async fn a_pass_on_a_rerun_is_not_green_again() {
+        use crate::landed::{ChainUpdate, Ci, EarlierAttempt, RunFacts};
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup(
+            "rerun-not-green-again",
+            vec![
+                ev(1, "push", main, 'c'),
+                ev(2, "push", main, 'b'),
+                ev(3, "push", main, 'a'),
+            ],
+        )
+        .await;
+        let mut first = landed(
+            vec![
+                commit(1, 'c', 0, PrLink::None, None),
+                commit(2, 'b', 0, PrLink::None, None),
+                commit(3, 'a', 0, PrLink::None, None),
+            ],
+            &[1, 2, 3],
+            vec![
+                run(30, 1, "CI", 'a', "success", 1),
+                run(31, 1, "CI", 'b', "failure", 1),
+                run(32, 1, "CI", 'c', "success", 2),
+            ],
+        );
+        first.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('c'), 3), (oid('b'), 2), (oid('a'), 1)],
+        });
+        cache.record_landed(first, T, T).await.unwrap();
+        let mut read = landed(vec![], &[], vec![]);
+        read.run_facts = RunFacts {
+            earlier: vec![EarlierAttempt {
+                run_id: 32,
+                attempt: 2,
+                failed: true,
+            }],
+            jobs: vec![],
+        };
+        cache.record_landed(read, T + 1, T + 1).await.unwrap();
+        let feed = cache
+            .landed_feed(
+                crate::landed::Filter::default(),
+                T - 86_400_000,
+                T + 1,
+                vec![1],
+                true,
+            )
+            .await
+            .unwrap();
+        let b = feed.rows.iter().find(|r| r.oid == oid('b')).unwrap();
+        assert_eq!(b.ci, Ci::Fail);
+        let red = &b.red[0];
+        assert_eq!(
+            (
+                red.green_again.clone(),
+                red.green_on_retry.clone(),
+                red.still_red
+            ),
+            (None, Some(oid('c')), false)
+        );
+    }
+
+    /// NEX-335 (astral-sh/uv 588a741): GitHub runs push workflows only on
+    /// a push's newest commit. A commit inside a push with no run of its
+    /// own shows the tip's CI and names the tip; a red tip makes it red
+    /// with the tip's failed workflows. A commit with runs of its own, and
+    /// one inside a merge-queue merge (each has its own run there), keep
+    /// their own CI.
+    #[tokio::test]
+    async fn a_commit_inside_a_push_shows_its_tips_ci() {
+        use crate::landed::Ci;
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup(
+            "inside-a-push",
+            vec![
+                ev(1, "pr_merge", main, 'd'),
+                ev(2, "push", main, 'f'),
+                ev(3, "merge_queue_merge", main, 'b'),
+            ],
+        )
+        .await;
+        let commits = vec![
+            commit(1, 'd', 0, PrLink::Pr(42), None),
+            commit(1, 'e', 1, PrLink::Pr(42), None),
+            commit(2, 'f', 0, PrLink::None, None),
+            commit(2, '1', 1, PrLink::None, None),
+            commit(2, '2', 2, PrLink::None, None),
+            commit(3, 'b', 0, PrLink::Pr(43), None),
+            commit(3, '3', 1, PrLink::Pr(44), None),
+        ];
+        let runs = vec![
+            run(10, 1, "CI", 'd', "success", 1),
+            run(11, 1, "CI", 'f', "failure", 1),
+            run(12, 1, "CI", '2', "success", 1),
+            run(13, 1, "CI", 'b', "success", 1),
+        ];
+        let mut l = landed(commits, &[1, 2, 3], runs);
+        l.push = Some(crate::landed::RunsRead {
+            etag: None,
+            since_ms: Some(T - 86_400_000),
+        });
+        l.queue = l.push.clone();
+        cache.record_landed(l, T, T).await.unwrap();
+        let feed = cache
+            .landed_feed(
+                crate::landed::Filter::default(),
+                T - 86_400_000,
+                T,
+                vec![1],
+                true,
+            )
+            .await
+            .unwrap();
+        let by = |c: char| feed.rows.iter().find(|r| r.oid == oid(c)).unwrap();
+        assert_eq!(
+            (by('e').ci, by('e').ci_on.clone()),
+            (Ci::Pass, Some(oid('d')))
+        );
+        // The tip's time too: the row's TIME was blank.
+        assert!(by('e').timing.took_ms.is_some());
+        assert_eq!(by('e').timing, by('d').timing);
+        assert_eq!(
+            (by('1').ci, by('1').ci_on.clone()),
+            (Ci::Fail, Some(oid('f')))
+        );
+        assert_eq!(by('1').failed, ["CI"]);
+        assert!(by('1').red.is_empty(), "the tip's row says why it is red");
+        // The window's count follows the rows: f, and 1 inside its push.
+        assert_eq!(feed.failed, 2);
+        assert_eq!((by('2').ci, by('2').ci_on.clone()), (Ci::Pass, None));
+        assert_eq!((by('3').ci, by('3').ci_on.clone()), (Ci::NoRuns, None));
+        assert_eq!((by('d').ci, by('d').ci_on.clone()), (Ci::Pass, None));
+    }
+
+    /// NEX-335 (astral-sh/uv 6d9249ab6, #23162): CI passed; a newer push
+    /// cancelled "Rebase conflicted pull requests" before any job ran.
+    /// GitHub's rollup counts jobs, so it said SUCCESS; ngt said
+    /// "cancelled". A cancelled run's job count is read once: with none it
+    /// is no result, in the row and in the landing's runs. A run cancelled
+    /// with jobs stays cancelled, and the row names it. A re-run asks
+    /// again.
+    #[tokio::test]
+    async fn a_run_cancelled_before_a_job_ran_does_not_count() {
+        use crate::landed::{AttemptJobs, Ci, RunFacts};
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup(
+            "cancelled-helper",
+            vec![ev(1, "pr_merge", main, 'd'), ev(2, "pr_merge", main, 'e')],
+        )
+        .await;
+        let commits = vec![
+            commit(1, 'd', 0, PrLink::Pr(42), None),
+            commit(2, 'e', 0, PrLink::Pr(43), None),
+        ];
+        let runs = vec![
+            run(20, 1, "CI", 'd', "success", 1),
+            run(
+                21,
+                2,
+                "Rebase conflicted pull requests",
+                'd',
+                "cancelled",
+                1,
+            ),
+            run(22, 1, "CI", 'e', "cancelled", 1),
+            run(23, 2, "Rebase conflicted pull requests", 'e', "success", 1),
+        ];
+        cache
+            .record_landed(landed(commits, &[1, 2], runs), T, T)
+            .await
+            .unwrap();
+        let rows = |cache: Cache| async move {
+            cache
+                .landed_feed(
+                    crate::landed::Filter::default(),
+                    T - 86_400_000,
+                    T,
+                    vec![1],
+                    true,
+                )
+                .await
+                .unwrap()
+                .rows
+        };
+        let ci = |rows: &[crate::landed::LandedRow], c: char| {
+            let r = rows.iter().find(|r| r.oid == oid(c)).unwrap();
+            (r.ci, r.cancelled.clone())
+        };
+        let before = rows(cache.clone()).await;
+        assert_eq!(
+            ci(&before, 'd'),
+            (
+                Ci::Cancelled,
+                vec!["Rebase conflicted pull requests".to_owned()]
+            )
+        );
+        let due = |cache: Cache| async move {
+            cache
+                .landed_work(1, T - crate::landed::REACH.as_millis() as i64)
+                .await
+                .unwrap()
+                .jobs_due
+        };
+        assert_eq!(due(cache.clone()).await, [(22, 1), (21, 1)]);
+        let mut read = landed(vec![], &[], vec![]);
+        read.run_facts = RunFacts {
+            earlier: vec![],
+            jobs: vec![
+                AttemptJobs {
+                    run_id: 21,
+                    attempt: 1,
+                    jobs: 0,
+                },
+                AttemptJobs {
+                    run_id: 22,
+                    attempt: 1,
+                    jobs: 132,
+                },
+            ],
+        };
+        cache.record_landed(read, T + 1, T + 1).await.unwrap();
+        assert!(due(cache.clone()).await.is_empty(), "each is read once");
+        let after = rows(cache.clone()).await;
+        assert_eq!(ci(&after, 'd'), (Ci::Pass, vec![]));
+        assert_eq!(ci(&after, 'e'), (Ci::Cancelled, vec!["CI".to_owned()]));
+        let repo = after[0].repo.clone();
+        let runs = cache.landing_runs(repo, oid('d')).await.unwrap();
+        assert_eq!(runs.ci, Ci::Pass);
+        assert_eq!(
+            runs.runs.iter().map(|r| r.run_id).collect::<Vec<_>>(),
+            [20],
+            "GitHub lists no check for it"
+        );
+        // A re-run of it is a new attempt: its count is not known.
+        cache
+            .record_landed(
+                landed(
+                    vec![],
+                    &[],
+                    vec![run(
+                        21,
+                        2,
+                        "Rebase conflicted pull requests",
+                        'd',
+                        "cancelled",
+                        2,
+                    )],
+                ),
+                T + 2,
+                T + 2,
+            )
+            .await
+            .unwrap();
+        assert_eq!(due(cache.clone()).await, [(21, 2)]);
     }
 
     /// A landed row names its PR by the merged read's title and author,

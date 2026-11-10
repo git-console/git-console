@@ -121,7 +121,9 @@ Controls:
   show, and job names are read only for the run the user chose, in the
   user's lane. The log itself reaches the same view as a PR's job log, by
   the job's numeric ID, under the same rules. Nothing of a run's jobs is
-  stored.
+  stored but the job count of a cancelled run, a number (NEX-335). The
+  names of a landing's cancelled workflows reach its row, the preview and
+  `landed`'s JSON `cancelled` field: `clean`ed, and tagged untrusted.
 - PRs that close the same issue (NEX-261): the titles and logins of open
   PRs from any repo and author, also outside the user's queue, reach
   `:next`'s popup and `ngt next --json` (`duplicates`). Both go through

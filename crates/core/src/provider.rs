@@ -557,6 +557,24 @@ pub trait Provider {
         etag: Option<String>,
     ) -> impl Future<Output = Result<crate::landed::RunsPage>> + Send;
 
+    /// How attempt `attempt` of a run of a repo (by numeric ID) ended
+    /// (NEX-335). An attempt GitHub does not have is `NotFound`.
+    fn run_attempt(
+        &self,
+        repo_db_id: u64,
+        run_id: u64,
+        attempt: u32,
+    ) -> impl Future<Output = Result<crate::landed::RunAttempt>> + Send;
+
+    /// How many jobs attempt `attempt` of a run of a repo (by numeric
+    /// ID) has (NEX-335).
+    fn attempt_jobs(
+        &self,
+        repo_db_id: u64,
+        run_id: u64,
+        attempt: u32,
+    ) -> impl Future<Output = Result<u64>> + Send;
+
     /// A repo's published releases, newest first, back to `from_ms`; its
     /// tags if it has no published release (NEX-65).
     fn tags(
@@ -1050,6 +1068,24 @@ impl<P: Provider> Provider for Guarded<P> {
         run_id: u64,
     ) -> impl Future<Output = Result<Vec<crate::rerun::JobInfo>>> + Send {
         self.inner.run_jobs(full_name, run_id)
+    }
+
+    fn run_attempt(
+        &self,
+        repo_db_id: u64,
+        run_id: u64,
+        attempt: u32,
+    ) -> impl Future<Output = Result<crate::landed::RunAttempt>> + Send {
+        self.inner.run_attempt(repo_db_id, run_id, attempt)
+    }
+
+    fn attempt_jobs(
+        &self,
+        repo_db_id: u64,
+        run_id: u64,
+        attempt: u32,
+    ) -> impl Future<Output = Result<u64>> + Send {
+        self.inner.attempt_jobs(repo_db_id, run_id, attempt)
     }
 
     fn runs_for_head(

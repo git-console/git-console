@@ -2676,9 +2676,23 @@
                 "null"
               ]
             },
+            "cancelled": {
+              "description": "Cancelled workflow names, when `ci` is `cancelled` (NEX-335).",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
             "ci": {
               "description": "`pass`, `fail`, `running`, `cancelled`, `no_runs` or `unknown`.",
               "type": "string"
+            },
+            "ci_on": {
+              "description": "The tip of the push it came inside, when `ci` and `failed` are the\ntip's (NEX-335): GitHub runs push workflows only on a push's newest\ncommit. `null`: `ci` is this commit's own.",
+              "type": [
+                "string",
+                "null"
+              ]
             },
             "ci_queued_ms": {
               "description": "The longest a first attempt waited to start; `null`: not known.",
@@ -2820,7 +2834,9 @@
             "position",
             "pr",
             "ci",
+            "ci_on",
             "failed",
+            "cancelled",
             "release",
             "red",
             "reverts",
@@ -3052,6 +3068,14 @@
               "type": "integer"
             },
             "green_again": {
+              "description": "The first newer commit where the workflow passed at once.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "green_on_retry": {
+              "description": "The first newer commit, before `green_again`, where it passed only\non a re-run after a failed attempt (NEX-335).",
               "type": [
                 "string",
                 "null"
@@ -3101,6 +3125,7 @@
             "changes",
             "changes_total",
             "green_again",
+            "green_on_retry",
             "still_red",
             "red_since_ms"
           ],

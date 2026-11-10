@@ -523,7 +523,8 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   publish time only; `null` for a tag, an unreleased or unknown commit,
   or a release published before the commit landed.
 - `landed`'s `meta` counts the whole window, not only the rows printed
-  (NEX-262, NEX-266): `landings`, `landings_failed` (CI failed),
+  (NEX-262, NEX-266): `landings`, `landings_failed` (CI failed, by the
+  rows' `ci`, so a commit inside a red push counts; NEX-335),
   `landings_reverted` (a stored landed commit reverts it), and how long
   CI took: `ci_took_count` commits with a time, `ci_took_median_ms` from
   3 of them and `ci_took_p90_ms` from 10, by nearest rank; `null` with
@@ -544,9 +545,18 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   the cache holds the PR, else `null`. `no_pr` is `true` for a direct
   push the host links to no PR and for every force push: such a change
   skipped review. `passed_on_retry` lists the workflows whose newest run
-  passed after ngt saw an earlier attempt of the same run on this commit
-  fail; the runs list gives only the newest attempt, so a re-run that ngt
-  did not see fail is not listed, and ngt never says "flaky".
+  passed after an earlier attempt of the same run on this commit failed:
+  ngt saw it fail, or read the earlier attempt once (NEX-335; the runs
+  list gives only the newest attempt, so a re-run not read yet is not
+  listed). ngt never says "flaky". `ci_on` (NEX-335) is the tip of the
+  push a commit came inside, when `ci`, `failed`, `passed_on_retry` and
+  the CI times are the tip's: GitHub runs push workflows only on a
+  push's newest commit; `null` when they are the commit's own.
+  `cancelled` names the cancelled workflows when `ci` is `cancelled`. A
+  run cancelled before any job ran is no run, as in GitHub's rollup. A
+  `red` entry's `green_on_retry` is the first newer commit where the
+  workflow passed only on a re-run; `green_again` is the first where it
+  passed at once.
   `ci_took_ms` is from the first run's creation to the last run's end
   (newest run of each workflow; `null` while one runs);
   `ci_queued_ms` is the longest a first attempt waited to start. A

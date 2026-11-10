@@ -546,6 +546,8 @@ mod board_tests {
             retention: Retention { days: Some(90) },
             pr_facts: None,
             size: None,
+            ci_on: None,
+            cancelled: vec![],
             passed_on_retry: vec![],
             timing: Default::default(),
         }
@@ -560,6 +562,7 @@ mod board_tests {
             changes: vec![],
             changes_total: 0,
             green_again: None,
+            green_on_retry: None,
             still_red: false,
             first_red_at_ms: at,
         }

@@ -4302,6 +4302,57 @@ pub(super) fn landed_work(
         .into_iter()
         .map(|n| positive(n, "PR number"))
         .collect::<Result<Vec<u64>>>()?;
+    // NEX-335: re-runs that passed, whose earlier attempt is not known.
+    let earlier_due = tx
+        .prepare(
+            "SELECT run_id, attempt FROM workflow_runs
+             WHERE repo_db_id = ?1 AND created_at_ms >= ?2
+               AND attempt > 1 AND status = 'completed' AND conclusion = 'success'
+               AND failed_attempt IS NULL AND earlier_read IS NOT attempt
+             ORDER BY created_at_ms DESC, run_id DESC
+             LIMIT ?3",
+        )
+        .and_then(|mut s| {
+            s.query_map(
+                params![repo, from_ms, crate::landed::RUN_FACTS_PER_SYNC as i64],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| Error::cache("read re-runs to check", e))?
+        .into_iter()
+        .map(|(run, attempt)| {
+            Ok((
+                positive(run, "run ID")?,
+                u32::try_from(attempt).map_err(|_| corrupt("attempt", &attempt.to_string()))?,
+            ))
+        })
+        .collect::<Result<Vec<(u64, u32)>>>()?;
+    // NEX-335: cancelled runs whose job count is not known.
+    let jobs_due = tx
+        .prepare(
+            "SELECT run_id, attempt FROM workflow_runs
+             WHERE repo_db_id = ?1 AND created_at_ms >= ?2
+               AND status = 'completed' AND conclusion = 'cancelled' AND jobs IS NULL
+             ORDER BY created_at_ms DESC, run_id DESC
+             LIMIT ?3",
+        )
+        .and_then(|mut s| {
+            s.query_map(
+                params![repo, from_ms, crate::landed::RUN_FACTS_PER_SYNC as i64],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| Error::cache("read cancelled runs to check", e))?
+        .into_iter()
+        .map(|(run, attempt)| {
+            Ok((
+                positive(run, "run ID")?,
+                u32::try_from(attempt).map_err(|_| corrupt("attempt", &attempt.to_string()))?,
+            ))
+        })
+        .collect::<Result<Vec<(u64, u32)>>>()?;
     Ok(LandedWork {
         node_id,
         full_name,
@@ -4322,6 +4373,8 @@ pub(super) fn landed_work(
         runs_unsettled,
         runs_full_ms,
         no_size,
+        earlier_due,
+        jobs_due,
     })
 }
 
@@ -4450,7 +4503,11 @@ fn landed_rows<P: rusqlite::Params>(
                     c.reverts_known, c.reverts_oid, t.pr_state, t.pr_number,
                     t.oid IS NOT NULL OR tm.oid IS NOT NULL,
                     CASE WHEN c.pr_title IS NOT NULL THEN c.pr_author_kind ELSE p.author_kind END,
-                    e.fetched_at_ms
+                    e.fetched_at_ms,
+                    -- NEX-335: the tip of the push a commit came inside.
+                    CASE WHEN c.position > 0 AND e.kind IN ('push', 'pr_merge') THEN
+                      (SELECT t0.oid FROM landed_commits t0
+                       WHERE t0.event_key = c.event_key AND t0.position = 0) END
              FROM landed_commits c
              JOIN events e ON e.event_key = c.event_key
              JOIN repos r ON r.repo_db_id = c.repo_db_id
@@ -4491,8 +4548,9 @@ fn landed_rows<P: rusqlite::Params>(
             Option<i64>,
             Option<i64>,
         ),
-        // The repo's CI retention, and when ngt fetched the landing's event.
-        (Option<i64>, i64),
+        // The repo's CI retention, when ngt fetched the landing's event,
+        // and the tip of the push it came inside (NEX-335).
+        (Option<i64>, i64, Option<String>),
         PrPart,
         RevertPart,
     );
@@ -4529,7 +4587,7 @@ fn landed_rows<P: rusqlite::Params>(
                     r.get(12)?,
                     r.get(13)?,
                 ),
-                (r.get(14)?, r.get(26)?),
+                (r.get(14)?, r.get(26)?, r.get(27)?),
                 (
                     r.get(15)?,
                     r.get(16)?,
@@ -4546,9 +4604,12 @@ fn landed_rows<P: rusqlite::Params>(
         .map_err(|e| Error::cache("read landed row", e))?;
     // The runs of every row and the commits that revert them, in one
     // statement each, not one per row (NEX-219).
+    // With the tip of each push a row came inside (NEX-335).
     let commits: Vec<(i64, &str)> = raw
         .iter()
-        .map(|((_, oid, ..), (.., repo_id, _, _, _), ..)| (*repo_id, oid.as_str()))
+        .flat_map(|((_, oid, ..), (.., repo_id, _, _, _), (_, _, tip), ..)| {
+            std::iter::once((*repo_id, oid.as_str())).chain(tip.as_deref().map(|t| (*repo_id, t)))
+        })
         .collect();
     let commits = serde_json::to_string(&commits).map_err(|e| Error::Internal(e.to_string()))?;
     // Each run, and whether ngt saw an earlier attempt of it fail.
@@ -4563,6 +4624,9 @@ fn landed_rows<P: rusqlite::Params>(
                  FROM json_each(?1) j
                  CROSS JOIN workflow_runs w
                    ON w.repo_db_id = j.value ->> 0 AND w.head_sha = j.value ->> 1
+                 -- NEX-335: a run cancelled before any job started is
+                 -- no result, as in GitHub's rollup.
+                 WHERE w.conclusion IS NOT 'cancelled' OR w.jobs IS NOT 0
                  ORDER BY w.run_id",
             )
             .map_err(|e| Error::cache("prepare landed runs", e))?;
@@ -4631,13 +4695,25 @@ fn landed_rows<P: rusqlite::Params>(
     for (
         (repo, oid, headline, author, at, kind),
         (actor, pos, state, number, repo_id, push, queue, seq),
-        (retention_days, fetched),
+        (retention_days, fetched, tip),
         (pr_title, pr_author, additions, deletions, changed_files, author_kind),
         (known, target, t_state, t_number, on_branch),
     ) in raw
     {
+        // NEX-335: GitHub runs push workflows only on a push's newest
+        // commit (doc 34). A commit inside the push with no run of its own
+        // takes the tip's CI, and says so: its state, time and retries.
         let key = (repo_id, oid.clone());
-        let stored = runs_of.remove(&key).unwrap_or_default();
+        let own = runs_of.get(&key).filter(|r| !r.is_empty());
+        let on_tip = match (own, tip) {
+            (None, Some(t)) => runs_of
+                .get(&(repo_id, t.clone()))
+                .filter(|r| !r.is_empty())
+                .map(|r| (t, r)),
+            _ => None,
+        };
+        let ci_on = on_tip.as_ref().map(|(t, _)| t.clone());
+        let stored = on_tip.map(|(_, r)| r).or(own).cloned().unwrap_or_default();
         let retried: std::collections::HashSet<u64> = stored
             .iter()
             .filter(|(_, failed)| *failed)
@@ -4657,6 +4733,16 @@ fn landed_rows<P: rusqlite::Params>(
             .map(|r| r.name.clone())
             .collect();
         let timing = crate::landed::CiTiming::of(&refs);
+        // Why it did not pass (NEX-335): the cancelled workflows.
+        let cancelled: Vec<String> = if ci == Ci::Cancelled {
+            crate::landed::newest_runs(&refs)
+                .into_iter()
+                .filter(|r| r.conclusion.as_deref() == Some("cancelled"))
+                .map(|r| r.name.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut failed: Vec<String> = Vec::new();
         let mut red = Vec::new();
         if ci == Ci::Fail {
@@ -4678,8 +4764,9 @@ fn landed_rows<P: rusqlite::Params>(
                 .collect();
             red_runs.sort_by(|a, b| a.name.cmp(&b.name).then(a.workflow_id.cmp(&b.workflow_id)));
             failed = red_runs.iter().map(|r| r.name.clone()).collect();
-            // What changed since each was green (NEX-68): only on the chain.
-            if let Some(at_seq) = seq {
+            // What changed since each was green (NEX-68): only on the
+            // chain, and on the tip's own row.
+            if let Some(at_seq) = seq.filter(|_| ci_on.is_none()) {
                 let results = match results.entry(repo_id) {
                     std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
                     std::collections::hash_map::Entry::Vacant(e) => {
@@ -4784,6 +4871,8 @@ fn landed_rows<P: rusqlite::Params>(
                 }),
                 _ => None,
             },
+            ci_on,
+            cancelled,
             passed_on_retry,
             timing,
             release,
@@ -4805,7 +4894,8 @@ type Results =
 fn workflow_results(conn: &Connection, repo: i64) -> Result<Results> {
     let mut stmt = conn
         .prepare_cached(
-            "SELECT w.workflow_id, m.seq, w.conclusion, w.created_at_ms
+            "SELECT w.workflow_id, m.seq, w.conclusion, w.created_at_ms,
+                    w.failed_attempt IS NOT NULL
              FROM workflow_runs w
              JOIN main_chain m ON m.repo_db_id = w.repo_db_id AND m.oid = w.head_sha
              WHERE w.repo_db_id = ?1 AND w.status = 'completed'
@@ -4820,18 +4910,22 @@ fn workflow_results(conn: &Connection, repo: i64) -> Result<Results> {
                 r.get::<_, i64>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, i64>(3)?,
+                r.get::<_, bool>(4)?,
             ))
         })
         .map_err(|e| Error::cache("read workflow results", e))?;
     let mut out = Results::new();
     for row in rows {
-        let (workflow, seq, conclusion, created_at_ms) =
+        let (workflow, seq, conclusion, created_at_ms, retried) =
             row.map_err(|e| Error::cache("read workflow result", e))?;
+        let green = matches!(conclusion.as_str(), "success" | "neutral");
         // Newest last: a later run of the same commit replaces an earlier one.
         out.entry(workflow as u64).or_default().insert(
             seq,
             crate::landed::Finished {
-                green: matches!(conclusion.as_str(), "success" | "neutral"),
+                green,
+                // NEX-335: green only after a failed attempt.
+                retried: green && retried,
                 created_at_ms,
             },
         );
@@ -4935,6 +5029,7 @@ fn red_workflow(
         changes,
         changes_total,
         green_again: s.green_again.map(oid_at).transpose()?,
+        green_on_retry: s.green_on_retry.map(oid_at).transpose()?,
         still_red: s.still_red,
     })
 }
@@ -5054,6 +5149,8 @@ pub(super) fn landing_runs(
                     created_at_ms, started_at_ms, updated_at_ms
              FROM workflow_runs
              WHERE repo_db_id = ?1 AND head_sha = ?2
+               -- NEX-335: no job ran, so GitHub lists no check.
+               AND (conclusion IS NOT 'cancelled' OR jobs IS NOT 0)
              ORDER BY run_id",
         )
         .map_err(|e| Error::cache("prepare landing runs", e))?;
@@ -5455,18 +5552,30 @@ fn repo_releases(
     }))
 }
 
-/// A landed commit `c` whose CI failed, by `ci_of`'s rule (NEX-266): a
-/// workflow's newest run (by creation, run, attempt) failed, timed out or
-/// did not start. Only failed runs are looked at: ranking every run
-/// doubled the 30-day read.
+/// A landed commit `c` (of event `e`) whose CI failed, by the rows' rule
+/// (NEX-266): a workflow's newest run (by creation, run, attempt) failed,
+/// timed out or did not start. Only failed runs are looked at: ranking
+/// every run doubled the 30-day read. A run cancelled before any job ran
+/// is no run; a commit inside a push with no run of its own has its tip's
+/// CI (NEX-335).
 const FAILED_CI: &str = "EXISTS (
     SELECT 1 FROM workflow_runs w
-    WHERE w.repo_db_id = c.repo_db_id AND w.head_sha = c.oid
+    WHERE w.repo_db_id = c.repo_db_id
+      AND w.head_sha = CASE
+        WHEN c.position > 0 AND e.kind IN ('push', 'pr_merge')
+             AND NOT EXISTS (
+               SELECT 1 FROM workflow_runs o
+               WHERE o.repo_db_id = c.repo_db_id AND o.head_sha = c.oid
+                 AND (o.conclusion IS NOT 'cancelled' OR o.jobs IS NOT 0))
+        THEN (SELECT t0.oid FROM landed_commits t0
+              WHERE t0.event_key = c.event_key AND t0.position = 0)
+        ELSE c.oid END
       AND w.conclusion IN ('failure', 'timed_out', 'startup_failure')
       AND NOT EXISTS (
         SELECT 1 FROM workflow_runs v
         WHERE v.repo_db_id = w.repo_db_id AND v.head_sha = w.head_sha
           AND v.workflow_id = w.workflow_id
+          AND (v.conclusion IS NOT 'cancelled' OR v.jobs IS NOT 0)
           AND (v.created_at_ms, v.run_id, v.attempt)
             > (w.created_at_ms, w.run_id, w.attempt)))";
 
@@ -5538,7 +5647,7 @@ fn window_took<P: rusqlite::Params>(
              JOIN events e ON e.event_key = c.event_key
              JOIN repos r ON r.repo_db_id = c.repo_db_id
              JOIN workflow_runs w ON w.repo_db_id = c.repo_db_id AND w.head_sha = c.oid
-             WHERE {scope}
+             WHERE ({scope}) AND (w.conclusion IS NOT 'cancelled' OR w.jobs IS NOT 0)
              ORDER BY c.rowid"
         ))
         .map_err(|e| Error::cache("prepare landed CI times", e))?;

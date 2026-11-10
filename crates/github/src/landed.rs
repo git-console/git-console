@@ -1114,6 +1114,64 @@ pub async fn runs(
 }
 
 #[derive(Debug, Deserialize)]
+struct AttemptRow {
+    status: Option<String>,
+    conclusion: Option<String>,
+}
+
+/// How attempt `attempt` of a run ended (NEX-335): REST
+/// `actions/runs/{id}/attempts/{n}`, about 19 KB (astral-sh/uv,
+/// 2026-11-10). An attempt GitHub does not have answers 404.
+pub async fn run_attempt(
+    client: &Client,
+    repo_db_id: u64,
+    run_id: u64,
+    attempt: u32,
+) -> Result<ngt_core::landed::RunAttempt> {
+    if run_id == 0 || attempt == 0 {
+        return Err(Error::Internal("bad run attempt request".into()));
+    }
+    let (a, _) = client
+        .rest_get::<AttemptRow>(&format!(
+            "/repositories/{repo_db_id}/actions/runs/{run_id}/attempts/{attempt}"
+        ))
+        .await?;
+    Ok(ngt_core::landed::RunAttempt {
+        status: a
+            .status
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| bad(client, "run status"))?,
+        conclusion: a.conclusion.filter(|c| !c.is_empty()),
+    })
+}
+
+#[derive(Debug, Deserialize)]
+struct JobCount {
+    total_count: u64,
+}
+
+/// How many jobs attempt `attempt` of a run has (NEX-335): REST
+/// `actions/runs/{id}/attempts/{n}/jobs` with one job a page, about 2 KB.
+/// A run cancelled before it started has none (astral-sh/uv
+/// 42730816480, 2026-11-10).
+pub async fn attempt_jobs(
+    client: &Client,
+    repo_db_id: u64,
+    run_id: u64,
+    attempt: u32,
+) -> Result<u64> {
+    if run_id == 0 || attempt == 0 {
+        return Err(Error::Internal("bad run jobs request".into()));
+    }
+    let (c, _) = client
+        .rest_get::<JobCount>(&format!(
+            "/repositories/{repo_db_id}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=1"
+        ))
+        .await?;
+    Ok(c.total_count)
+}
+
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ReleasesRepo {
     #[serde(rename = "__typename")]

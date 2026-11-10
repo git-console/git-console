@@ -323,6 +323,7 @@ impl Events {
             frontier: Frontier::Keep,
             chain_below: None,
             sizes: Vec::new(),
+            run_facts: Default::default(),
         };
         self.rt
             .block_on(self.cache.record_landed(landed, now_ms, now_ms))

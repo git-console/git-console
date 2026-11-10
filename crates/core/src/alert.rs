@@ -340,6 +340,8 @@ mod tests {
             retention: crate::ci::Retention::default(),
             pr_facts: None,
             size: None,
+            ci_on: None,
+            cancelled: vec![],
             passed_on_retry: vec![],
             timing: Default::default(),
         };
