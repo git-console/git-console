@@ -16759,6 +16759,7 @@ mod next_view {
             facts_at_ms: None,
             not_seen_since_ms: None,
             looked: None,
+            stale: false,
         }
     }
 
@@ -17040,10 +17041,10 @@ mod next_view {
             .collect();
         assert_eq!(
             lanes,
-            ["YOURS · FAILING  2", "WORKING  1", "READY TO MERGE  1"],
+            ["YOUR MOVE  2", "MERGING  1", "READY TO MERGE  1"],
             "{screen}"
         );
-        // The third row is the merge queue's, under WORKING.
+        // The third row is the merge queue's, under MERGING (NEX-341).
         h.press(KeyCode::Char('j'));
         h.press(KeyCode::Char('j'));
         let screen = h.screen(80, 24);
@@ -17078,7 +17079,7 @@ mod next_view {
                 .to_owned()
         };
         assert!(
-            line("WAITING ON YOU").contains("2 · oldest waits 17h"),
+            line("WAITING ON ME").contains("2 · oldest waits 17h"),
             "{screen}"
         );
         let rows: Vec<&str> = screen.lines().filter(|l| l.contains("waits 17h")).collect();
@@ -17156,7 +17157,8 @@ mod next_view {
 
     /// NEX-261 (founder, 2026-11-01): a PR that only being a draft blocks
     /// waits on no one: it goes to WORKING, as the mockup shows. A draft
-    /// with another blocker you can fix stays under FAILING.
+    /// with another blocker you can fix stays under YOUR MOVE; the merge
+    /// queue is MERGING (NEX-341).
     #[test]
     fn a_draft_alone_is_working() {
         use ngt_core::merge::Blocker;
@@ -17177,11 +17179,16 @@ mod next_view {
         };
         assert_eq!(
             lanes(vec![Blocker::Draft]),
-            ["YOURS · FAILING  1", "WORKING  2", "READY TO MERGE  1"]
+            [
+                "YOUR MOVE  1",
+                "WORKING  1",
+                "MERGING  1",
+                "READY TO MERGE  1"
+            ]
         );
         assert_eq!(
             lanes(vec![Blocker::Draft, Blocker::Conflicts]),
-            ["YOURS · FAILING  2", "WORKING  1", "READY TO MERGE  1"]
+            ["YOUR MOVE  2", "MERGING  1", "READY TO MERGE  1"]
         );
     }
 
@@ -17458,6 +17465,93 @@ mod next_view {
     #[test]
     fn next_ascii_80x24() {
         insta::assert_snapshot!(with_queue(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-341 (founder 2026-11-10): two requests with no activity for
+    /// 14 days, after the queue's own waiting rows, as core orders them.
+    fn with_stale(icons: IconSet) -> Harness {
+        let mut s = shown();
+        let stale = |number: u64, title: &str, ago: i64| {
+            let mut r = row(
+                pr(
+                    "org/legacy-auth",
+                    number,
+                    title,
+                    Some("sam"),
+                    ago,
+                    Some((Some(CiState::Success), Some(ReviewDecision::ReviewRequired))),
+                ),
+                vec![Reason::ReviewRequested],
+            );
+            r.stale = true;
+            r
+        };
+        s.queue.rows.insert(
+            2,
+            stale(77, "Port login form to the design system", 204 * DAY),
+        );
+        s.queue
+            .rows
+            .insert(3, stale(78, "Drop the old session cookie", 30 * DAY));
+        let mut h = opened(icons);
+        answered(&mut h, s, false, None);
+        h
+    }
+
+    #[test]
+    fn next_stale_80x24() {
+        insta::assert_snapshot!(with_stale(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn next_stale_200x50() {
+        insta::assert_snapshot!(with_stale(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn next_stale_ascii_80x24() {
+        insta::assert_snapshot!(with_stale(IconSet::Ascii).screen(80, 24));
+    }
+
+    #[test]
+    fn next_stale_unfolded_80x24() {
+        let mut h = with_stale(IconSet::Unicode);
+        h.press(KeyCode::Char('l'));
+        insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// NEX-341: the stale requests fold into one line at the lane's end,
+    /// and the lane's head still counts them. `l` and `h` keep the cursor
+    /// on its PR; on a row that folds, it goes to the row before them.
+    #[test]
+    fn stale_requests_fold_and_the_cursor_keeps_its_pr() {
+        let chosen = |h: &Harness| {
+            let screen = h.screen(80, 24);
+            screen
+                .lines()
+                .find(|l| l.starts_with("\"›"))
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let mut h = with_stale(IconSet::Unicode);
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("WAITING ON ME  4"), "{screen}");
+        assert!(screen.contains("stale · 2"), "{screen}");
+        assert!(!screen.contains("#77"), "folded: {screen}");
+        // On a row below the fold: `l` keeps it, though its place moves.
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        assert!(chosen(&h).contains("#9921"), "{}", chosen(&h));
+        h.press(KeyCode::Char('l'));
+        assert!(chosen(&h).contains("#9921"), "{}", chosen(&h));
+        assert!(h.screen(80, 24).contains("#77"));
+        // On a stale row: `h` puts the cursor on the row before them.
+        h.press(KeyCode::Char('k'));
+        h.press(KeyCode::Char('k'));
+        assert!(chosen(&h).contains("#77"), "{}", chosen(&h));
+        h.press(KeyCode::Char('h'));
+        assert!(chosen(&h).contains("#1204"), "{}", chosen(&h));
+        assert!(!h.screen(80, 24).contains("#77"));
     }
 
     /// NEX-126 (founder, 2026-10-01): a merge reason on facts older than
@@ -28801,7 +28895,7 @@ mod row_preview {
             " Fix token refresh race in session middleware",
             " org/api-gateway#4812 · mkoenig · open · opened 5d ago",
             " Why     2 workflows wait for approval · re-review asked",
-            " Lane    waiting on you",
+            " Lane    waiting on me",
             " New     activity you have not read",
             " CI      ✗ failing",
             "── DESCRIPTION",
@@ -28848,7 +28942,7 @@ mod row_preview {
         super::next_view::answered(&mut h, s, false, None);
         let p = pane(&h.screen(200, 50));
         for text in [
-            " Lane    waiting on you · your review asked 17h ago",
+            " Lane    waiting on me · your review asked 17h ago",
             " Seen    not by the last sync; last seen 3h ago, its reason may be gone",
             " Facts   read 3d ago: the merge state may have changed",
             " Looked  you opened its diff 2d ago",

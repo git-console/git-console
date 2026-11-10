@@ -21,6 +21,7 @@ expression: v
       "gates": [],
       "group": 1,
       "id": "pr:gh:1001:10001",
+      "lane": "waiting_on_me",
       "mergeable": "unknown",
       "not_seen_since_ms": null,
       "number": 10001,
@@ -35,6 +36,7 @@ expression: v
       "repo": "example-org/service-01",
       "size": "unknown",
       "snoozed": false,
+      "stale": false,
       "title": "Refactor the session token refresh path so retries back off (1)",
       "trust": {
         "confidentiality": "public",
@@ -54,6 +56,7 @@ expression: v
       "gates": [],
       "group": 1,
       "id": "pr:gh:1000:10000",
+      "lane": "waiting_on_me",
       "mergeable": "unknown",
       "not_seen_since_ms": null,
       "number": 10000,
@@ -68,6 +71,7 @@ expression: v
       "repo": "example-org/service-00",
       "size": "unknown",
       "snoozed": false,
+      "stale": false,
       "title": "Refactor the session token refresh path so retries back off (0)",
       "trust": {
         "confidentiality": "private",

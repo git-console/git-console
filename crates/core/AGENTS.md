@@ -559,3 +559,7 @@ actionable.
   never a sum. A review-requested hit is answered when my stored review
   is newer than the search's sighting (`seen_ms`): the read after a
   write stores the review before the next search sync.
+- `:next`'s lanes and order live in core (`next::Lane`, `next::order`,
+  NEX-341): the TUI and `ngt next --json` show the same order. Change
+  the order there, never in a front-end. Lane names are TUI text and
+  not in a snooze fingerprint, so a rename wakes no snooze.

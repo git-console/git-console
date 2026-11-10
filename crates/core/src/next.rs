@@ -7,8 +7,8 @@
 //! review requested; re-review; mine with changes requested or failing
 //! CI; mine blocked by something I can act on; mine ready to merge or in
 //! the merge queue. A PR of mine that waits only on others (reviews to
-//! come, checks that run) is not in the queue. Within a group the PR with
-//! the oldest update comes first.
+//! come, checks that run) is not in the queue. The rows show in lanes
+//! (`Lane`); within a lane, the order of `derive` (NEX-341).
 
 use crate::cache::{PrDetailView, PrDetailsView, PrSummary, SyncStatus};
 use crate::merge::{Blocker, QueueEntry, Verdict};
@@ -21,6 +21,10 @@ pub const STALE_MS: i64 = 5 * 60 * 1000;
 
 /// Most details a `:next` sync reads: my open PRs, 1 point each.
 pub const DETAILS: usize = 30;
+
+/// A PR that waits on my review and had no activity for this long is
+/// stale (NEX-341, founder 2026-11-10): it goes to its lane's end.
+pub const STALE_REQUEST_MS: i64 = 14 * 24 * 60 * 60 * 1000;
 
 /// The built-in searches, by role.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -141,6 +145,64 @@ impl Reason {
     }
 }
 
+/// What a row asks of the user (NEX-261, round 3 mockup 2; names
+/// NEX-341, founder 2026-11-10): the queue shows its rows in these
+/// lanes, in this order. From the row's reasons only, which are host
+/// facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Lane {
+    /// A review asked of me, or asked again.
+    WaitingOnMe,
+    /// My PR: changes requested, CI failed, or a blocker I can fix.
+    YourMove,
+    /// Nothing to ask of anyone now: a draft that only being a draft
+    /// blocks (founder, 2026-11-01).
+    Working,
+    /// In the merge queue.
+    Merging,
+    ReadyToMerge,
+}
+
+impl Lane {
+    pub const ALL: [Lane; 5] = [
+        Lane::WaitingOnMe,
+        Lane::YourMove,
+        Lane::Working,
+        Lane::Merging,
+        Lane::ReadyToMerge,
+    ];
+
+    /// The lane of a row with these reasons.
+    pub fn of(reasons: &[Reason]) -> Self {
+        let group = reasons.iter().map(Reason::group).min().unwrap_or(u8::MAX);
+        match group {
+            1 | 2 => Self::WaitingOnMe,
+            // Group 4 is a blocker alone: no change asked, no red CI.
+            4 if reasons.iter().all(|r| match r {
+                Reason::Blocked(b) => b.iter().all(|b| *b == Blocker::Draft),
+                _ => true,
+            }) =>
+            {
+                Self::Working
+            }
+            3 | 4 => Self::YourMove,
+            _ if reasons.contains(&Reason::ReadyToMerge) => Self::ReadyToMerge,
+            _ => Self::Merging,
+        }
+    }
+
+    /// The stable code, for records.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::WaitingOnMe => "waiting_on_me",
+            Self::YourMove => "your_move",
+            Self::Working => "working",
+            Self::Merging => "merging",
+            Self::ReadyToMerge => "ready_to_merge",
+        }
+    }
+}
+
 /// A host fact that says more about a PR that waits on my review
 /// (NEX-261, founder 2026-11-02): shown after its reasons, never in
 /// place of one. From stored facts only; a fact not known is no gate.
@@ -239,6 +301,10 @@ pub struct NextRow {
     /// from the local state (`looked_at`). `None`: never opened, or not
     /// kept.
     pub looked: Option<crate::seen::Looked>,
+    /// In WAITING ON ME, and the PR's stored last update is at least
+    /// `STALE_REQUEST_MS` before the queue's time (NEX-341): it sorts
+    /// after the other rows of its lane, and the TUI folds it.
+    pub stale: bool,
 }
 
 impl NextRow {
@@ -267,6 +333,20 @@ impl NextRow {
             .map(Reason::group)
             .min()
             .unwrap_or(u8::MAX)
+    }
+
+    pub fn lane(&self) -> Lane {
+        Lane::of(&self.reasons)
+    }
+
+    /// When my review was asked, for a row that asks it (NEX-261,
+    /// founder 2026-11-01). `None`: a re-review or my own PR, or not
+    /// known (cache rule 51).
+    pub fn asked_at_ms(&self) -> Option<i64> {
+        if !self.reasons.contains(&Reason::ReviewRequested) {
+            return None;
+        }
+        self.pr.details.as_ref()?.asked_at_ms
     }
 
     /// The read time of its merge facts, when they are older than
@@ -403,6 +483,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
                 not_seen_since_ms: None,
                 looked: None,
                 gates: Vec::new(),
+                stale: false,
             });
             rows.len() - 1
         }
@@ -529,19 +610,34 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
         if row.group() <= 2 {
             row.gates = Gate::of(&row.pr);
         }
+        row.stale =
+            row.lane() == Lane::WaitingOnMe && now_ms - row.pr.updated_at_ms >= STALE_REQUEST_MS;
     }
-    // Others first, by group; the oldest update first within a group.
-    rows.sort_by(|a, b| {
-        a.group()
-            .cmp(&b.group())
-            .then(a.pr.updated_at_ms.cmp(&b.pr.updated_at_ms))
-            .then(a.pr.id.to_string().cmp(&b.pr.id.to_string()))
-    });
+    order(&mut rows);
     NextQueue {
         rows,
         unknown,
         sources: inputs.syncs,
     }
+}
+
+/// The queue's order (NEX-341, founder 2026-11-10), for the TUI and the
+/// CLI alike: by lane; in WAITING ON ME the stale rows last. Then as the
+/// AGE column reads, the oldest first: a known ask time first, by when
+/// my review was asked; then the rows without one (a re-review, an ask
+/// time not known), by their last update. Ties by the PR's ID. Never a
+/// guessed ask time.
+fn order(rows: &mut [NextRow]) {
+    rows.sort_by_cached_key(|r| {
+        let asked = r.asked_at_ms();
+        (
+            r.lane(),
+            r.stale,
+            asked.is_none(),
+            asked.unwrap_or(r.pr.updated_at_ms),
+            r.pr.id.to_string(),
+        )
+    });
 }
 
 /// My latest review came after the review-requested search last saw
@@ -811,7 +907,7 @@ pub fn looked_at<'a>(rows: impl IntoIterator<Item = &'a mut NextRow>, seen: &cra
     }
 }
 
-/// When my review was asked (NEX-261, founder 2026-11-01: WAITING ON YOU
+/// When my review was asked (NEX-261, founder 2026-11-01: WAITING ON ME
 /// shows how long it waited), from the PR's open requests and its newest
 /// request events. A request to me counts first. Else, with `teams` (the
 /// teams I am in, NEX-273), the open requests to them: my review has
@@ -989,6 +1085,7 @@ mod tests {
                     facts_at_ms: None,
                     not_seen_since_ms: None,
                     looked: None,
+                    stale: false,
                 })
                 .collect(),
             unknown: Unknown::default(),
@@ -1069,6 +1166,120 @@ mod tests {
         d.my_review = None;
         d.waiting = None;
         assert_eq!(Gate::of(&asked), []);
+    }
+
+    /// NEX-341 (founder 2026-11-10): in WAITING ON ME a known ask time
+    /// comes first, the oldest ask first, as the `waits` column reads;
+    /// then the rows without one (a re-review, an ask time not known),
+    /// the oldest update first; the stale rows last. A PR updated long
+    /// ago no longer sorts above today's requests.
+    #[test]
+    fn requests_sort_by_when_i_was_asked_and_stale_ones_go_last() {
+        const DAY: i64 = 24 * 60 * 60 * 1000;
+        let now = 300 * DAY;
+        let asked = |n: u64, updated: i64, at: Option<i64>| {
+            let mut p = pr(n, "abc", None);
+            p.updated_at_ms = updated;
+            p.details.as_mut().unwrap().asked_at_ms = at;
+            p
+        };
+        // Asked 10 days ago, active an hour ago.
+        let early = asked(1, now - DAY / 24, Some(now - 10 * DAY));
+        // Asked 2 hours ago.
+        let today = asked(2, now - 2 * DAY / 24, Some(now - 2 * DAY / 24));
+        // Ask time not known, updated 3 days ago.
+        let unknown = asked(3, now - 3 * DAY, None);
+        // No activity for 204 days: stale, though it was asked first.
+        let old = asked(4, now - 204 * DAY, Some(now - 204 * DAY));
+        // Exactly 14 days: stale; a millisecond less: not.
+        let edge = asked(5, now - STALE_REQUEST_MS, None);
+        let inside = asked(6, now - STALE_REQUEST_MS + 1, None);
+        // A re-review: no ask, updated a day ago.
+        let mut again = pr(7, "new", None);
+        again.updated_at_ms = now - DAY;
+        again.details.as_mut().unwrap().my_review = Some(Some(crate::review::ReviewedAt {
+            commit_oid: "old".into(),
+            submitted_at_ms: 1,
+        }));
+        let q = derive(
+            Inputs {
+                review_requested: vec![old, today, edge, unknown, early, inside],
+                reviewed: vec![again],
+                ..Inputs::default()
+            },
+            now,
+        );
+        let order: Vec<(u64, bool)> = q.rows.iter().map(|r| (r.pr.id.number, r.stale)).collect();
+        assert_eq!(
+            order,
+            [
+                (1, false),
+                (2, false),
+                (6, false),
+                (3, false),
+                (7, false),
+                (4, true),
+                (5, true),
+            ]
+        );
+    }
+
+    /// NEX-341: the lanes in their order, whatever the update times: a
+    /// draft (WORKING) before the merge queue (MERGING) before ready to
+    /// merge. My own PRs are never stale, however old.
+    #[test]
+    fn rows_follow_their_lanes_and_mine_are_never_stale() {
+        use crate::merge::QueueEntry;
+        let now = 400 * 24 * 60 * 60 * 1000;
+        let row = |n: u64, updated: i64, reason: Reason| {
+            let mut p = pr(n, "abc", None);
+            p.updated_at_ms = updated;
+            NextRow {
+                gates: Vec::new(),
+                pr: p,
+                reasons: vec![reason],
+                facts_at_ms: None,
+                not_seen_since_ms: None,
+                looked: None,
+                stale: false,
+            }
+        };
+        let queue = Reason::InMergeQueue(QueueEntry {
+            position: 1,
+            state: "QUEUED".into(),
+            eta_secs: None,
+        });
+        let mut rows = vec![
+            row(1, 1, Reason::ReadyToMerge),
+            row(2, 2, queue),
+            row(3, 3, Reason::Blocked(vec![Blocker::Draft])),
+            row(4, 4, Reason::Blocked(vec![Blocker::Conflicts])),
+            row(5, now, Reason::ReviewRequested),
+        ];
+        order(&mut rows);
+        let lanes: Vec<(u64, Lane)> = rows.iter().map(|r| (r.pr.id.number, r.lane())).collect();
+        assert_eq!(
+            lanes,
+            [
+                (5, Lane::WaitingOnMe),
+                (4, Lane::YourMove),
+                (3, Lane::Working),
+                (2, Lane::Merging),
+                (1, Lane::ReadyToMerge),
+            ]
+        );
+        // Mine, failing for a year: not stale.
+        let mut mine = pr(8, "abc", Some(CiState::Failure));
+        mine.updated_at_ms = 1;
+        let q = derive(
+            Inputs {
+                mine: vec![mine],
+                ..Inputs::default()
+            },
+            now,
+        );
+        assert_eq!(q.rows[0].lane(), Lane::YourMove);
+        assert!(!q.rows[0].stale);
     }
 
     /// NEX-342: one PR can be in two of the counts (its merge state not

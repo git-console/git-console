@@ -587,7 +587,7 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   │ org/api-gateway#4812 · mkoenig · open · opened 5d ago
   │
   │ Why     2 workflows wait for approval · re-review asked
-  │ Lane    waiting on you · your review asked 17h ago
+  │ Lane    waiting on me · your review asked 17h ago
   │ New     activity you have not read
   │
   │ CI      ✗ failing · 2m ago
@@ -1061,24 +1061,39 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   reviewer and send no node for it (`showing 0 of 1 requested
   reviewers`).
 - `:next` (NEX-261, part 1, from round 3 mockup 2): the rows in lanes
-  by what they ask of you, in this order: WAITING ON YOU (a review asked
-  of you, or asked again), YOURS · FAILING (changes requested, CI
-  failed, or a blocker you can fix), WORKING (in the merge queue, or a
-  draft that nothing else blocks: founder, 2026-11-01), READY TO MERGE.
-  A lane's head is faint capitals with its count (the accent for
-  WAITING ON YOU); a lane with no row folds. Within a lane, core's
-  order. Faint column heads: PR (the repo without its owner, and the
+  by what they ask of you, in this order (names NEX-341, founder
+  2026-11-10): WAITING ON ME (a review asked of me, or asked again),
+  YOUR MOVE (changes requested, CI failed, or a blocker you can fix),
+  WORKING (a draft that nothing else blocks: founder, 2026-11-01),
+  MERGING (in the merge queue), READY TO MERGE. A lane's head is faint
+  capitals with its count (the accent for WAITING ON ME); a lane with
+  no row folds. Within a lane, core's order (`next::derive`, NEX-341):
+  as the AGE column reads, the oldest first. In WAITING ON ME a known
+  ask time comes first, by when my review was asked; then the rows
+  without one (a re-review, or an ask time not known: cache rule 51),
+  by the PR's last update; ties by the PR's ID. No ask time is ever
+  guessed. A request is stale when the PR's stored last update
+  (`updated_at_ms`, GitHub's `updatedAt`) is 14 days or more before
+  the queue's read time: it goes after the lane's other rows. The
+  queue tab folds the stale rows into one muted line at the lane's
+  end, `stale · 2 · no activity for 14 days · l shows them`; the
+  lane's head still counts them and its oldest wait speaks for them.
+  `l` shows them under the same line (`· h folds them`), `h` folds
+  them again; the cursor stays on its PR, and on a row that folds it
+  goes to the row before them (or after, when none is before). The
+  snoozed tab never folds. A draft says `[draft]` before its title, as
+  in the list (NEX-341). Faint column heads: PR (the repo without its owner, and the
   number), TITLE, WHY IT IS HERE, WHO (from 120 columns; a bot
   `(name)` faint and italic, as in the list), AGE. A row that asks my
   review says how long it has waited instead, from when it was asked
-  (`waits 17h`, founder 2026-11-01), and WAITING ON YOU's head says
+  (`waits 17h`, founder 2026-11-01), and WAITING ON ME's head says
   `· oldest waits 17h`; a re-review, or a request time not known, keeps
   the PR's age (cache rule 51). AGE reads `12m`, as the list's
   (founder 2026-11-02), and the tabs `[1 Waiting on me 6]  2 Snoozed 1`,
   as landed's. Each row starts with
   the cursor, then CI and review glyphs, as in the list. The reason's
   tone follows its lane: failing in alert, a blocker notable, working
-  muted, ready good.
+  and merging muted, ready good.
   A row that waits on my review says its gates in place of "review
   requested" (NEX-261, part 2, founder 2026-11-02), warnings first and
   in the warn tone, ` · ` faint between parts: `2 workflows wait for

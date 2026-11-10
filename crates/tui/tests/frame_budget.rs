@@ -3073,6 +3073,7 @@ fn open_full_next(
             facts_at_ms: Some(0),
             not_seen_since_ms: Some(0),
             looked: None,
+            stale: false,
         })
         .collect();
     std::sync::Arc::new(Shown {

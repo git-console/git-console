@@ -1,5 +1,5 @@
 //! What changed since my latest review of some PRs (NEX-261, founder
-//! 2026-11-02), by node ID, for `:next`'s WAITING ON YOU.
+//! 2026-11-02), by node ID, for `:next`'s WAITING ON ME.
 //!
 //! Live on the founder's account (2026-11-02, 100 reviewed PRs, counts
 //! only): when the reviewed commit is among the PR's last 100 commits, no

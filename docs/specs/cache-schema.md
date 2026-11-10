@@ -1519,7 +1519,7 @@ only when the stored field of its own direction is 0.
       (`byteSize`): text whose length is not that size is `not_utf8`
       (rule 46).
 51. When my review was asked (schema step 51, NEX-261; founder
-    2026-11-01: WAITING ON YOU shows how long it waited).
+    2026-11-01: WAITING ON ME shows how long it waited).
     - After a sync of the review-requested search, its open rows that
       are due are read, most recently updated first, 25 per query, at
       most 60: never read, updated since the read (`asked_updated_ms`

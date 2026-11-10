@@ -302,7 +302,7 @@ pub trait Provider {
     ) -> impl Future<Output = Result<Vec<ReviewAsks>>> + Send;
 
     /// What changed since my latest review of these PRs (node IDs), at
-    /// most 25 (NEX-261): for `:next`'s WAITING ON YOU. A PR the host
+    /// most 25 (NEX-261): for `:next`'s WAITING ON ME. A PR the host
     /// does not return, or with no submitted review of mine, is left out.
     fn since_my_reviews(
         &self,

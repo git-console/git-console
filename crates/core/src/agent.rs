@@ -900,6 +900,8 @@ pub fn next_row(
         author_kind: pr.author_kind.as_str(),
         draft: pr.is_draft,
         group: row.group(),
+        lane: row.lane().code(),
+        stale: row.stale,
         reasons: row
             .reasons
             .iter()
@@ -3829,6 +3831,7 @@ mod golden {
                 facts_at_ms: Some(5),
                 not_seen_since_ms: Some(4),
                 looked: None,
+                stale: false,
             }],
             unknown: Unknown {
                 merge_not_read: 1,

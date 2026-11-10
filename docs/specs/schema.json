@@ -3775,6 +3775,10 @@
             "id": {
               "type": "string"
             },
+            "lane": {
+              "description": "The TUI's lane (NEX-341): `waiting_on_me`, `your_move`, `working`\n(a draft only being a draft blocks), `merging` (in the merge\nqueue), `ready_to_merge`. The rows come in lane order.",
+              "type": "string"
+            },
             "mergeable": {
               "$ref": "#/$defs/OrUnknown",
               "description": "GitHub's `mergeable` for the head at the last read, verbatim:\n`MERGEABLE`, `CONFLICTING` or `UNKNOWN` (GitHub is still checking)\n(NEX-160)."
@@ -3824,6 +3828,10 @@
               "description": "The user snoozed it in the TUI (`z`), and it has not changed since\n(NEX-120). It still waits; the user chose to see it later.",
               "type": "boolean"
             },
+            "stale": {
+              "description": "Waits on my review and had no activity (the PR's last update) for\n14 days or more: it comes after the other rows of its lane, and\nthe TUI folds it (NEX-341).",
+              "type": "boolean"
+            },
             "title": {
               "type": "string"
             },
@@ -3844,6 +3852,8 @@
             "author_kind",
             "draft",
             "group",
+            "lane",
+            "stale",
             "reasons",
             "gates",
             "updated_at_ms",

@@ -277,11 +277,13 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
                     }
                 }));
                 format!(
-                    "{}#{}  {}  [{}]{}{}{}{}",
+                    "{}#{}  {}  [{}]{}{}{}{}{}",
                     clean(&r.pr.pr_ref.full_name),
                     r.pr.pr_ref.number,
                     clean(&r.pr.title),
                     reasons.join(", "),
+                    // No activity for 14 days (NEX-341): the TUI folds it.
+                    if r.stale { "  (stale)" } else { "" },
                     match r.not_seen_since_ms {
                         Some(at) => format!(
                             "  (not in last sync; seen {})",

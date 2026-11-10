@@ -8,20 +8,20 @@ ccccc
 ................cc..............yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 
        PR                      TITLE                    WHY IT IS HERE                          WHO                 AGE
-  WAITING ON YOU  2
-................ccc
+  WAITING ON ME  2
+...............ccc
   ✗ ◦  api-gateway#4812        [new activity] Fix tok⋯  2 workflows wait for approval · re-re⋯  mkoenig             12m
 c.r.....................................................yyyyyyyyyyyyyyyyyyyyyyyyyyyyy
 ›      ≃ 3 open PRs link issue #4402 · 1 by bots
 c......c
   ! ◦  billing#1204            Handle Stripe webhook ⋯  3 commits since your review             akira               23h
 c.r
-  YOURS · FAILING  2
+  YOUR MOVE  2
   ◉ ◦  web┌ 3 open PRs link org/api-gateway#4402 · read 5m ago ──────────────────────────────────────────────┐       1h
 c.c
   ✓ ✓  api│›✗ ◦  org/api-gateway#4812  [this PR] Fix token refresh race in sessio⋯  mkoenig                2d│       3h
 c.g.g......cr
-  WORKING │ ◉ ◦  org/api-gateway#4815  [draft] Retry token refresh on 401           (copilot-swe-agent)    2d│
+  MERGING │ ◉ ◦  org/api-gateway#4815  [draft] Retry token refresh on 401           (copilot-swe-agent)    2d│
 ............c
   ✓ ◦  inf│ - ◦  org/api-gateway#4790  Guard session refresh with a lock            akira                  2d│       5h
 c.g

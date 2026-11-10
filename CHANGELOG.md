@@ -966,6 +966,19 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- `:next` sorts each lane as its AGE column reads, the oldest first
+  (NEX-341). In WAITING ON ME a request with a known ask time comes
+  first, by when your review was asked; a re-review or a request whose
+  ask time is not known follows, by its last update. A request whose PR
+  had no activity for 14 days is stale: it goes to the lane's end, and
+  the TUI folds such rows into one line, `stale · 2 · no activity for
+  14 days`; `l` shows them and `h` folds them again. The lanes have new
+  names: WAITING ON ME (the tab says "Waiting on me" too), YOUR MOVE
+  (changes requested, CI failing or a blocker you can fix), WORKING (a
+  draft only), MERGING (the merge queue, before part of WORKING) and
+  READY TO MERGE. A draft says `[draft]` before its title. `ngt next
+  --json` keeps the TUI's order, and each record says its `lane` and
+  whether it is `stale`; human output says `(stale)`.
 - The x-ray, the compare and the path view polish (NEX-349). Under 35
   rows the x-ray's footer offers `c compare` and `T path` before `A`
   and `L`, and both keep their cells as the cursor moves. The path

@@ -2481,6 +2481,7 @@ mod tests {
                 facts_at_ms: None,
                 not_seen_since_ms: None,
                 looked: None,
+                stale: false,
             }
         };
         let rows = vec![

@@ -3,7 +3,9 @@
 //! session syncs the three built-in searches when they are stale, and on
 //! `r`. `z` snoozes the chosen PR until its head, CI or review changes.
 //! Two tabs, with the PR list's tab keys (NEX-158): what waits on me, and
-//! the snoozed PRs, where `z` wakes one. `Z` switches too.
+//! the snoozed PRs, where `z` wakes one. `Z` switches too. Stale review
+//! requests fold into one line at their lane's end; `l` and `h` unfold
+//! and fold them (NEX-341).
 
 use std::cell::Cell;
 use std::sync::Arc;
@@ -12,7 +14,7 @@ use crossterm::event::{KeyCode, KeyEvent};
 use ngt_core::changes::Change;
 use ngt_core::links::Issue;
 use ngt_core::merge::Blocker;
-use ngt_core::next::{NextRow, Reason, Shown};
+use ngt_core::next::{Lane, NextRow, Reason, Shown};
 use ngt_core::review::ReviewNow;
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
@@ -168,6 +170,15 @@ const KEYS: &[Entry] = &[
     // The preview, as the list's (founder, 2026-11-05).
     crate::keys::PREVIEW,
     crate::keys::SCROLL_PREVIEW,
+    // NEX-341 (founder 2026-11-10): as the x-ray's fold keys.
+    Entry {
+        keys: &[Key::char('l'), Key::char('h')],
+        hint: "l/h",
+        label: "unfold/fold stale",
+        priority: 3,
+        group: Group::View,
+        short: "stale",
+    },
 ];
 
 const MOVE: usize = 0;
@@ -187,6 +198,7 @@ const DIFF: usize = 14;
 const CHECKS: usize = 15;
 const PREVIEW: usize = 16;
 const SCROLL_PREVIEW: usize = 17;
+const FOLD: usize = 18;
 
 /// Older than two missed alert rounds, `:next`'s data is stale.
 const STALE_AFTER_MS: i64 = 2 * ngt_core::alert::EVERY.as_millis() as i64;
@@ -219,56 +231,38 @@ enum Tone {
     New,
 }
 
-/// What a row asks of the user (NEX-261, round 3 mockup 2): the queue
-/// shows its rows in these lanes, in this order. From the row's reasons
-/// only, which are host facts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Lane {
-    /// A review asked of you, or asked again.
-    Waiting,
-    /// Your PR: changes requested, CI failed, or a blocker you can fix.
-    Failing,
-    /// Nothing to ask of anyone now: in the merge queue, or a draft that
-    /// only being a draft blocks (founder, 2026-11-01).
-    Working,
-    Ready,
+/// A lane's name, as its head says it (NEX-341, founder 2026-11-10).
+fn lane_name(lane: Lane) -> &'static str {
+    match lane {
+        Lane::WaitingOnMe => "WAITING ON ME",
+        Lane::YourMove => "YOUR MOVE",
+        Lane::Working => "WORKING",
+        Lane::Merging => "MERGING",
+        Lane::ReadyToMerge => "READY TO MERGE",
+    }
 }
 
-impl Lane {
-    fn of(row: &NextRow) -> Self {
-        match row.group() {
-            1 | 2 => Self::Waiting,
-            // Group 4 is a blocker alone: no change asked, no red CI.
-            4 if row.reasons.iter().all(|r| match r {
-                Reason::Blocked(b) => b.iter().all(|b| *b == Blocker::Draft),
-                _ => true,
-            }) =>
-            {
-                Self::Working
-            }
-            3 | 4 => Self::Failing,
-            _ if row.reasons.contains(&Reason::ReadyToMerge) => Self::Ready,
-            _ => Self::Working,
-        }
-    }
-
-    fn name(self) -> &'static str {
-        match self {
-            Self::Waiting => "WAITING ON YOU",
-            Self::Failing => "YOURS · FAILING",
-            Self::Working => "WORKING",
-            Self::Ready => "READY TO MERGE",
-        }
+/// The tone of a lane's reasons: failing in alert, a blocker notable,
+/// working and merging muted, ready good.
+fn lane_style(row: &NextRow, t: &crate::theme::Theme) -> Style {
+    match row.lane() {
+        Lane::WaitingOnMe => t.body,
+        Lane::YourMove if row.group() == 3 => t.alert,
+        Lane::YourMove => t.notable,
+        Lane::Working | Lane::Merging => t.muted,
+        Lane::ReadyToMerge => t.good,
     }
 }
 
 /// A line of the queue under its column heads: a lane's head, row `k`
-/// of the rows shown, or its group `g` (NEX-261).
+/// of the rows shown, or its group `g` (NEX-261); the stale requests'
+/// line, with their count and whether they are folded (NEX-341).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
     Lane(Lane, usize),
     Row(usize),
     Group(usize, usize),
+    Stale(usize, bool),
 }
 
 /// The issues the row's PR closes that other open PRs close too
@@ -283,20 +277,38 @@ fn groups(row: &NextRow) -> impl Iterator<Item = &Issue> {
 }
 
 /// The lane heads, rows and groups in order: a lane with no row shows no
-/// head.
-fn places(rows: &[&NextRow]) -> Vec<Place> {
-    let mut out = Vec::with_capacity(rows.len() + 4);
+/// head. `folded` stale requests are not among `rows`: their line ends
+/// WAITING ON ME, and its head counts them (NEX-341). Shown stale rows
+/// come last in their lane, under their line.
+fn places(rows: &[&NextRow], folded: usize) -> Vec<Place> {
+    let mut out = Vec::with_capacity(rows.len() + 5);
     let mut lane = None;
+    let fold = |out: &mut Vec<Place>, lane: Option<Lane>| {
+        if folded > 0 && lane == Some(Lane::WaitingOnMe) {
+            out.push(Place::Stale(folded, true));
+        }
+    };
+    if folded > 0 && rows.first().is_none_or(|r| r.lane() != Lane::WaitingOnMe) {
+        out.push(Place::Lane(Lane::WaitingOnMe, folded));
+        lane = Some(Lane::WaitingOnMe);
+    }
     for (k, r) in rows.iter().enumerate() {
-        let l = Lane::of(r);
+        let l = r.lane();
         if lane != Some(l) {
-            let n = rows[k..].iter().take_while(|r| Lane::of(r) == l).count();
+            fold(&mut out, lane);
+            let n = rows[k..].iter().take_while(|r| r.lane() == l).count();
+            let n = n + if l == Lane::WaitingOnMe { folded } else { 0 };
             out.push(Place::Lane(l, n));
             lane = Some(l);
+        }
+        if r.stale && (k == 0 || !rows[k - 1].stale) {
+            let n = rows[k..].iter().take_while(|r| r.stale).count();
+            out.push(Place::Stale(n, false));
         }
         out.push(Place::Row(k));
         out.extend((0..groups(r).count()).map(|g| Place::Group(k, g)));
     }
+    fold(&mut out, lane);
     out
 }
 
@@ -422,20 +434,11 @@ fn short_ref(row: &NextRow, w: usize, ell: &str) -> String {
     }
 }
 
-/// When my review was asked, for a row of WAITING ON YOU that asks it
-/// (NEX-261, founder 2026-11-01). `None`: another lane, or not known.
-fn asked_at(row: &NextRow) -> Option<i64> {
-    if Lane::of(row) != Lane::Waiting || !row.reasons.contains(&Reason::ReviewRequested) {
-        return None;
-    }
-    row.pr.details.as_ref()?.asked_at_ms
-}
-
 /// How long my review has waited (NEX-261); else when the PR changed, or
 /// how old the merge facts behind its reason are, and whether that is a
 /// warning (founder, 2026-10-01; NEX-126).
 fn age_of(row: &NextRow, now_ms: i64) -> (String, bool) {
-    if let Some(at) = asked_at(row) {
+    if let Some(at) = row.asked_at_ms() {
         return (format!("waits {}", crate::format::age(now_ms, at)), false);
     }
     match row.old_facts(now_ms) {
@@ -464,12 +467,18 @@ pub struct NextView {
     /// Rows on screen less one, from the last draw: a page (NEX-231).
     page: Cell<usize>,
     /// The `/` filter (NEX-159), and the positions in the tab's rows
-    /// that pass it.
+    /// that pass it and show.
     query: Option<FilterLine<NextRow>>,
     facets: facets::Picker,
     /// The values the session sent, for the filter's popup (NEX-179).
     values: std::sync::Arc<ngt_core::complete::Values>,
     passing: Vec<usize>,
+    /// The stale requests that pass the filter and the scope, folded
+    /// into one line (NEX-341); how many there are, folded or not, in
+    /// the queue's tab; whether `l` unfolded them.
+    folded: Vec<usize>,
+    stale: usize,
+    unfolded: bool,
     /// The scope every view applies (NEX-321); the tab's rows that pass
     /// the `/` filter but not the scope; the queue's and the snoozed
     /// rows in the scope.
@@ -710,6 +719,9 @@ impl NextView {
             facets: facets::Picker::default(),
             values: std::sync::Arc::default(),
             passing: Vec::new(),
+            folded: Vec::new(),
+            stale: 0,
+            unfolded: false,
             scope: ngt_core::scope::Active::Off,
             outside: 0,
             held: (0, 0),
@@ -726,8 +738,20 @@ impl NextView {
         }
     }
 
+    /// The values count the folded rows too: the term keeps them.
     fn facet_data(&self) -> ngt_core::filter::Facets {
-        ngt_core::filter::Facets::for_rows(self.rows(), self.now_ms.get())
+        let all = self.tab_rows();
+        let rows = self
+            .passing
+            .iter()
+            .chain(&self.folded)
+            .filter_map(|&i| all.get(i));
+        ngt_core::filter::Facets::for_rows(rows, self.now_ms.get())
+    }
+
+    /// The tab's rows that pass the filter and the scope, folded or not.
+    fn matched(&self) -> usize {
+        self.passing.len() + self.folded.len()
     }
 
     /// The tab's rows, before the filter.
@@ -809,10 +833,24 @@ impl NextView {
                 s.snoozed.iter().filter(|r| held(r)).count(),
             )
         });
-        // The rows in their lanes (NEX-261); core's order within each.
+        // The rows in their lanes (NEX-261), the stale last; core's
+        // order within each (NEX-341).
         let mut passing = std::mem::take(&mut self.passing);
         let all = self.tab_rows();
-        passing.sort_by_key(|&i| Lane::of(&all[i]));
+        passing.sort_by_key(|&i| (all[i].lane(), all[i].stale));
+        // The queue's stale requests fold into one line until `l`.
+        let stale = if self.snoozed {
+            0
+        } else {
+            passing.iter().filter(|&&i| all[i].stale).count()
+        };
+        let fold = !self.snoozed && !self.unfolded;
+        let folded: Vec<usize> = passing
+            .iter()
+            .copied()
+            .filter(|&i| fold && all[i].stale)
+            .collect();
+        passing.retain(|&i| !(fold && all[i].stale));
         let widest = |cells: &dyn Fn(&NextRow) -> usize| {
             passing.iter().map(|&i| cells(&all[i])).max().unwrap_or(0)
         };
@@ -820,6 +858,8 @@ impl NextView {
         self.why_widest = why;
         self.who_widest = who;
         self.passing = passing;
+        self.folded = folded;
+        self.stale = stale;
         self.keep(keep);
     }
 
@@ -939,16 +979,10 @@ impl NextView {
         use super::preview::fact;
         let t = ctx.theme;
         let now = ctx.now_ms;
-        let lane = Lane::of(row);
+        let lane = row.lane();
         let mut lines = super::preview::ref_line(&row.pr, ctx, cols);
         lines.push(Line::raw(""));
-        let lane_style = match lane {
-            Lane::Waiting => t.body,
-            Lane::Failing if row.group() == 3 => t.alert,
-            Lane::Failing => t.notable,
-            Lane::Working => t.muted,
-            Lane::Ready => t.good,
-        };
+        let lane_style = lane_style(row, t);
         let mut why: Vec<Span<'static>> = Vec::new();
         for (i, (text, tone)) in Self::why(row).into_iter().enumerate() {
             if i > 0 {
@@ -963,8 +997,8 @@ impl NextView {
             why.push(Span::styled(clean(&text), style));
         }
         lines.extend(fact("Why", why, cols, t));
-        let mut queue = vec![Span::styled(lane.name().to_lowercase(), t.muted)];
-        if let Some(at) = asked_at(row) {
+        let mut queue = vec![Span::styled(lane_name(lane).to_lowercase(), t.muted)];
+        if let Some(at) = row.asked_at_ms() {
             queue.push(Span::styled(
                 format!(" · your review asked {}", crate::format::ago(now, at)),
                 t.muted,
@@ -1091,13 +1125,7 @@ impl NextView {
                 s
             }
         };
-        let why_style = match Lane::of(row) {
-            Lane::Waiting => t.body,
-            Lane::Failing if row.group() == 3 => t.alert,
-            Lane::Failing => t.notable,
-            Lane::Working => t.muted,
-            Lane::Ready => t.good,
-        };
+        let why_style = lane_style(row, t);
         let details = row.pr.details.as_ref();
         // No checks on an old head may be expired history: unknown (NEX-75).
         let (ci, ci_style) = t.ci(details.and_then(|d| match d.ci(ctx.now_ms) {
@@ -1118,6 +1146,10 @@ impl NextView {
             Some(at) => format!("[not seen {}] ", crate::format::age(ctx.now_ms, at)),
             None => String::new(),
         };
+        // A draft says so, as in the list (NEX-341).
+        if row.pr.is_draft {
+            tag.push_str("[draft] ");
+        }
         // GitHub says the user has not read its latest activity (NEX-119):
         // a tag before the title, as `[draft]` in the list.
         if row.new_activity() {
@@ -1338,7 +1370,7 @@ impl NextView {
     }
 
     /// A lane's head: its name faint, its count (NEX-261), and for
-    /// WAITING ON YOU how long the oldest known request waits.
+    /// WAITING ON ME how long the oldest known request waits.
     fn lane_line(
         lane: Lane,
         n: usize,
@@ -1346,22 +1378,73 @@ impl NextView {
         now_ms: i64,
         t: &crate::theme::Theme,
     ) -> Line<'static> {
-        let count = if lane == Lane::Waiting {
+        let count = if lane == Lane::WaitingOnMe {
             t.accent
         } else {
             t.muted
         };
         let mut spans = vec![
-            Span::styled(format!("  {}", lane.name()), t.faint),
+            Span::styled(format!("  {}", lane_name(lane)), t.faint),
             Span::styled(format!("  {n}"), count),
         ];
-        if let Some(at) = oldest.filter(|_| lane == Lane::Waiting) {
+        if let Some(at) = oldest.filter(|_| lane == Lane::WaitingOnMe) {
             spans.push(Span::styled(
                 format!(" · oldest waits {}", crate::format::age(now_ms, at)),
                 t.muted,
             ));
         }
         Line::from(spans)
+    }
+
+    /// The stale requests' line (NEX-341, founder 2026-11-10): how many,
+    /// why, and the key that unfolds or folds them.
+    fn stale_line(n: usize, folded: bool, cols: usize, t: &crate::theme::Theme) -> Line<'static> {
+        let (key, what) = if folded {
+            ("l", " shows them")
+        } else {
+            ("h", " folds them")
+        };
+        let line = Line::from(vec![
+            Span::styled(format!("       stale · {n}"), t.muted),
+            Span::styled(" · no activity for 14 days · ", t.faint),
+            Span::styled(key, t.key),
+            Span::styled(what, t.faint),
+        ]);
+        crate::components::status::fit_line(line, cols, t.icons.ellipsis)
+    }
+
+    /// Fold or unfold the stale requests. The cursor stays on its PR; on a
+    /// row that folds, it goes to the row before them (NEX-341).
+    fn fold(&mut self, unfold: bool) {
+        if unfold == self.unfolded {
+            return;
+        }
+        let rows = self.rows();
+        let keep = match rows.get(self.sel) {
+            Some(r) if !unfold && r.stale => rows[..self.sel]
+                .iter()
+                .rev()
+                .find(|r| !r.stale)
+                .map(|r| r.pr.id.clone()),
+            r => r.map(|r| r.pr.id.clone()),
+        };
+        let moves = rows
+            .get(self.sel)
+            .is_some_and(|r| keep.as_ref() != Some(&r.pr.id));
+        let first_stale = rows.iter().position(|r| r.stale);
+        self.unfolded = unfold;
+        // Off a group line of a row that folds.
+        if moves {
+            self.group = None;
+        }
+        self.refilter(keep.clone());
+        // No row before them: the row after them, in their place.
+        if keep.is_none()
+            && let Some(at) = first_stale
+        {
+            self.sel = at.min(self.passing.len().saturating_sub(1));
+            self.group = None;
+        }
     }
 
     fn header(&self, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
@@ -1629,7 +1712,7 @@ impl Component for NextView {
             0 => String::new(),
             n => format!(", {n} outside"),
         };
-        let showing = match (self.passing.len(), self.snoozed) {
+        let showing = match (self.matched(), self.snoozed) {
             // The tab counts the snoozed: a value has 20 to 28 cells.
             (n, false) if n == self.tab_held() && self.outside > 0 => {
                 format!("{waiting} waiting{outside}")
@@ -1688,6 +1771,7 @@ impl Component for NextView {
     fn available(&self, index: usize) -> bool {
         match index {
             SYNC | TABS | SWITCH | FILTER | FACETS => true,
+            FOLD => self.stale > 0,
             CLEAR => self.query.is_some(),
             // Only where the preview fits (NEX-44, as the list's).
             PREVIEW => self.pane.room(),
@@ -1838,6 +1922,7 @@ impl Component for NextView {
                 }
             }
             (SYNC, _) => return Action::Send(Command::Next { sync: true }),
+            (FOLD, code) => self.fold(code == KeyCode::Char('l')),
             (PREVIEW, _) => return Action::Send(self.pane.toggle('p')),
             (SCROLL_PREVIEW, code) => self.pane.scroll(code == KeyCode::Char('J')),
             (FACETS, _) => self.facets.open(self.facet_data()),
@@ -1894,10 +1979,12 @@ impl Component for NextView {
         {
             let before = self.chosen().map(|r| r.pr.id.clone());
             self.note_changes(shown);
-            let asks = shown.queue.rows.iter().filter(|r| {
-                Lane::of(r) == Lane::Waiting && r.reasons.contains(&Reason::ReviewRequested)
-            });
-            let known: Vec<i64> = asks.clone().filter_map(asked_at).collect();
+            let asks = shown
+                .queue
+                .rows
+                .iter()
+                .filter(|r| r.reasons.contains(&Reason::ReviewRequested));
+            let known: Vec<i64> = asks.clone().filter_map(NextRow::asked_at_ms).collect();
             self.asks = (asks.count(), known.len(), known.into_iter().min());
             self.shown = Some(Arc::clone(shown));
             self.syncing = *syncing;
@@ -1968,7 +2055,7 @@ impl Component for NextView {
                     row,
                     t,
                     &self.values,
-                    (self.passing.len(), self.tab_held()),
+                    (self.matched(), self.tab_held()),
                 );
                 body
             }
@@ -1981,7 +2068,7 @@ impl Component for NextView {
             .filter(|_| self.outside > 0)
             .map(|s| format!(" in scope {}", clean(s.label())))
             .unwrap_or_default();
-        if rows.is_empty() && self.tab_held() > 0 {
+        if rows.is_empty() && self.folded.is_empty() && self.tab_held() > 0 {
             let mut lines = vec![Line::styled(
                 format!(
                     "   No PR matches /{}{within}. Esc clears the filter.",
@@ -1993,7 +2080,7 @@ impl Component for NextView {
             frame.render_widget(Paragraph::new(lines), body);
             return;
         }
-        if rows.is_empty() {
+        if rows.is_empty() && self.folded.is_empty() {
             // An empty tab says why and names the key that helps
             // (design.md, NEX-259).
             let (unread, searches) = self.unread_searches();
@@ -2051,7 +2138,7 @@ impl Component for NextView {
         let [heads, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
         frame.render_widget(Self::heads(c, t), heads);
-        let places = places(&rows);
+        let places = places(&rows, self.folded.len());
         let height = usize::from(body.height).max(1);
         self.page.set(height.saturating_sub(1).max(1));
         let here = match self.group {
@@ -2060,12 +2147,15 @@ impl Component for NextView {
         };
         let at = places.iter().position(|p| *p == here).unwrap_or(0);
         let mut top = self.top.get().min(places.len().saturating_sub(1));
-        // The chosen row's lane head shows when the row is the lane's first.
-        let first = if at > 0 && height > 1 && matches!(places[at - 1], Place::Lane(..)) {
-            at - 1
-        } else {
-            at
-        };
+        // The chosen row's lane head shows when the row is the lane's
+        // first, and the stale line when it is their first.
+        let first =
+            if at > 0 && height > 1 && matches!(places[at - 1], Place::Lane(..) | Place::Stale(..))
+            {
+                at - 1
+            } else {
+                at
+            };
         if first < top {
             top = first;
         } else if at >= top + height {
@@ -2073,12 +2163,20 @@ impl Component for NextView {
         }
         self.top.set(top);
         let shown = places.iter().skip(top).take(height);
-        let oldest = rows.iter().filter_map(|r| asked_at(r)).min();
+        // The lane's head speaks for its folded rows too.
+        let all = self.tab_rows();
+        let oldest = rows
+            .iter()
+            .copied()
+            .chain(self.folded.iter().filter_map(|&i| all.get(i)))
+            .filter_map(NextRow::asked_at_ms)
+            .min();
         let lines: Vec<Line> = shown
             .clone()
             .enumerate()
             .map(|(y, p)| match *p {
                 Place::Lane(lane, n) => Self::lane_line(lane, n, oldest, ctx.now_ms, t),
+                Place::Stale(n, folded) => Self::stale_line(n, folded, cols, t),
                 Place::Group(k, g) => {
                     let chosen = here == Place::Group(k, g);
                     if chosen {

@@ -1253,7 +1253,7 @@ async fn sync_section_showing<P: Provider>(
                 }
             }
             // What changed since my latest review (NEX-261), for `:next`'s
-            // WAITING ON YOU: in the two searches whose rows I may have
+            // WAITING ON ME: in the two searches whose rows I may have
             // reviewed. As for request times, a failure keeps what is
             // stored; a row then shows nothing for a head not read, never
             // an old count.

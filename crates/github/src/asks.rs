@@ -1,6 +1,6 @@
 //! When reviews were asked (NEX-261): the open review requests of some
 //! PRs and their newest request events, by node ID, for `:next`'s
-//! WAITING ON YOU. `ngt_core::next::asked_at` finds mine in them.
+//! WAITING ON ME. `ngt_core::next::asked_at` finds mine in them.
 //!
 //! Live on cli/cli (2026-11-01): a request to a team the token cannot
 //! see names no reviewer (`null`), in the open list and in the events.

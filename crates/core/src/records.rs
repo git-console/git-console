@@ -731,6 +731,14 @@ pub struct NextPr {
     pub draft: bool,
     /// 1 review requested … 5 ready to merge; the first reason decides.
     pub group: u8,
+    /// The TUI's lane (NEX-341): `waiting_on_me`, `your_move`, `working`
+    /// (a draft only being a draft blocks), `merging` (in the merge
+    /// queue), `ready_to_merge`. The rows come in lane order.
+    pub lane: &'static str,
+    /// Waits on my review and had no activity (the PR's last update) for
+    /// 14 days or more: it comes after the other rows of its lane, and
+    /// the TUI folds it (NEX-341).
+    pub stale: bool,
     pub reasons: Vec<Reason>,
     /// What else the host says, for a PR that waits on my review (groups
     /// 1 and 2), warnings first; `[]` for my own PRs (NEX-261).

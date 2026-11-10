@@ -133,6 +133,7 @@ each one.
 | `h` `l` `0` | diff, log | scroll sideways |
 | `l` `h` | x-ray | unfold, fold |
 | `l` `h` | versions compared | unfold, fold the files only the new base changed |
+| `l` `h` | `:next` | show, fold the stale review requests: no activity for 14 days (NEX-341) |
 | Enter, `l` | checks | job log |
 | Enter, `l` | a landing's runs | read the run's jobs and open the failing job's log (NEX-290) |
 | `m` | list, PR | merge, when ready |
