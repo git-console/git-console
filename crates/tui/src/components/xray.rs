@@ -12,9 +12,10 @@
 //! Versions (NEX-233): when the stored list holds them, each push is a
 //! top node over its commits, oldest first, with who pushed, when, its
 //! head's CI and the reviews given on it. A version GitHub no longer
-//! lists says why under it, with the threads written on its head. A
-//! list stored before ngt read versions shows the commits flat and says
-//! so.
+//! lists starts folded; unfolded, it says why, with the threads written
+//! on its head. The view opens on the version I last reviewed, else on
+//! the newest (NEX-348). A list stored before ngt read versions shows
+//! the commits flat and says so.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -205,8 +206,13 @@ pub struct XrayView {
     /// Groups the user unfolded, and files the user folded.
     open: HashSet<GroupKey>,
     folded: HashMap<GroupKey, HashSet<String>>,
-    /// Versions the user folded, by `version_key`; versions start open.
+    /// Versions the user folded and unfolded, by `version_key`. A
+    /// listed version starts open, a replaced one folded (NEX-348).
     closed: HashSet<String>,
+    opened: HashSet<String>,
+    /// The cursor went to its first version (NEX-348): once, when the
+    /// first versions came.
+    placed: bool,
     /// The groups under each version, and whether a group is under one.
     version_groups: Vec<Vec<usize>>,
     nested: Vec<bool>,
@@ -323,6 +329,8 @@ impl XrayView {
             open: HashSet::new(),
             folded: HashMap::new(),
             closed: HashSet::new(),
+            opened: HashSet::new(),
+            placed: false,
             version_groups: Vec::new(),
             nested: Vec::new(),
             reading_files: HashSet::new(),
@@ -522,6 +530,39 @@ impl XrayView {
             self.sel = i;
         }
         self.sel = self.sel.min(self.rows.len().saturating_sub(1));
+        self.place();
+    }
+
+    /// The first time versions come, the cursor goes to the version I
+    /// last reviewed, else to the newest (founder, NEX-348), at the top
+    /// of the screen, so the versions after it show.
+    fn place(&mut self) {
+        let versions = self.versions();
+        if self.placed || versions.is_empty() {
+            return;
+        }
+        let v = versions
+            .iter()
+            .rposition(|v| v.mine)
+            .unwrap_or(versions.len() - 1);
+        self.placed = true;
+        if let Some(i) = self.rows.iter().position(|r| *r == Row::Version(v)) {
+            self.sel = i;
+            self.top.set(i);
+        }
+    }
+
+    /// The version's rows show: the user's choice, else a listed version
+    /// is open and a replaced one folded (NEX-348).
+    fn version_open(&self, v: usize) -> bool {
+        let key = self.version_key(v);
+        if self.opened.contains(&key) {
+            true
+        } else if self.closed.contains(&key) {
+            false
+        } else {
+            !self.versions()[v].replaced()
+        }
     }
 
     /// The widest author, size, file count and thread count of the
@@ -587,7 +628,7 @@ impl XrayView {
         let mut rows = Vec::new();
         for v in 0..self.versions().len() {
             rows.push(Row::Version(v));
-            if self.closed.contains(&self.version_key(v)) {
+            if !self.version_open(v) {
                 continue;
             }
             if self.versions()[v].replaced() {
@@ -630,6 +671,7 @@ impl XrayView {
 
     fn fold_version(&mut self, v: usize) {
         let key = self.version_key(v);
+        self.opened.remove(&key);
         self.closed.insert(key);
         self.lay_out();
         if let Some(i) = self.rows.iter().position(|r| *r == Row::Version(v)) {
@@ -640,6 +682,7 @@ impl XrayView {
     fn unfold_version(&mut self, v: usize) {
         let key = self.version_key(v);
         self.closed.remove(&key);
+        self.opened.insert(key);
         self.lay_out();
     }
 
@@ -692,10 +735,10 @@ impl XrayView {
     fn enter(&mut self) -> Action {
         match self.rows.get(self.sel).copied() {
             Some(Row::Version(v)) => {
-                if self.closed.contains(&self.version_key(v)) {
-                    self.unfold_version(v);
-                } else {
+                if self.version_open(v) {
                     self.fold_version(v);
+                } else {
+                    self.unfold_version(v);
                 }
                 Action::Consumed
             }
@@ -1247,7 +1290,7 @@ impl XrayView {
         let t = ctx.theme;
         let versions = self.versions();
         let ver = &versions[v];
-        let open = !self.closed.contains(&self.version_key(v));
+        let open = self.version_open(v);
         let mark = self.fold_mark(open, false, ctx);
         let groups = &self.version_groups[v];
         let threads = groups.iter().map(|&g| self.tree.groups[g].threads).sum();
@@ -1261,9 +1304,6 @@ impl XrayView {
                 lead.push(Span::styled(format!("v{n} "), t.body));
                 if let Some(h) = &ver.head {
                     lead.push(Span::styled(format!("{} ", &h[..7.min(h.len())]), t.body));
-                }
-                if let Some(h) = &ver.headline {
-                    lead.push(Span::raw(format!("{}  ", clean(h))));
                 }
                 let how = match ver.how {
                     How::Opened => Some("opened"),
@@ -1312,6 +1352,11 @@ impl XrayView {
         parts.push(Self::ci_span(ver, ctx));
         if let Some(r) = self.reviews_text(ver) {
             parts.push(Span::styled(r, t.muted));
+        }
+        // A replaced head's headline comes last: a narrow row cuts it,
+        // not the push facts (NEX-348).
+        if let Some(h) = ver.headline.as_deref().filter(|_| ver.number.is_some()) {
+            parts.push(Span::raw(clean(h)));
         }
         for (i, p) in parts.into_iter().enumerate() {
             if i > 0 {
@@ -1834,7 +1879,8 @@ impl Component for XrayView {
         }
         let t = ctx.theme;
         let sel = self.sel.min(self.rows.len() - 1);
-        let mut top_row = self.top.get().min(self.rows.len() - 1);
+        // No empty rows at the end while rows above are hidden.
+        let mut top_row = self.top.get().min(self.rows.len().saturating_sub(height));
         if sel < top_row {
             top_row = sel;
         } else if sel >= top_row + height {

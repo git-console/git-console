@@ -23159,9 +23159,9 @@ mod xray_view {
     /// The versions with the gone commit under v1 and commit b unfolded.
     fn versions_unfolded(icons: IconSet) -> Harness {
         let mut h = versioned_tree(icons);
-        // v1, its note, the gone commit: unfold it (its file and thread
-        // follow); then v2, commit a, the group and commit b.
-        for k in "gjjljjjjjjl".chars() {
+        // v1 (unfold it), its note, the gone commit: unfold it (its file
+        // and thread follow); then v2, commit a, the group and commit b.
+        for k in "gljjljjjjjjl".chars() {
             h.press(KeyCode::Char(k));
         }
         h
@@ -23180,6 +23180,23 @@ mod xray_view {
     #[test]
     fn versions_ascii_80x24() {
         insta::assert_snapshot!(versions_unfolded(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-348: the tree as it opens: the replaced v1 folded, the cursor
+    /// on my reviewed v2.
+    #[test]
+    fn versions_opened_80x24() {
+        insta::assert_snapshot!(versioned_tree(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn versions_opened_200x50() {
+        insta::assert_snapshot!(versioned_tree(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn versions_opened_ascii_80x24() {
+        insta::assert_snapshot!(versioned_tree(IconSet::Ascii).screen(80, 24));
     }
 
     /// NEX-311: a review GitHub gave no account for and a review by
@@ -23265,7 +23282,9 @@ mod xray_view {
     #[test]
     fn the_footer_offers_the_xrays_own_keys_first() {
         let mut h = versioned_tree(IconSet::Unicode);
-        // v1 holds the gone commit: unfold it, so its file shows.
+        // v1 holds the gone commit: unfold both, so its file shows.
+        let _ = footer_on(&mut h, "v1 9999999");
+        h.press(KeyCode::Char('l'));
         let _ = footer_on(&mut h, "9999999 no longer");
         h.press(KeyCode::Char('l'));
         let on_version = footer_on(&mut h, "v2 aaaaaaa");
@@ -23300,7 +23319,6 @@ mod xray_view {
         assert!(v1.contains("replaced"), "{v1}");
         assert!(v1.contains("pending (replaced)"), "{v1}");
         assert!(v1.contains("✓ 1"), "the thread on its head: {v1}");
-        assert!(screen.contains("head no longer in the PR (replaced by a force push)"));
         let v2 = line(&screen, "v2 aaaaaaa");
         for want in [
             "force push",
@@ -23329,8 +23347,6 @@ mod xray_view {
         // Fold v2: its commit leaves the screen.
         h.press(KeyCode::Char('g'));
         h.press(KeyCode::Char('j'));
-        h.press(KeyCode::Char('j'));
-        h.press(KeyCode::Char('j'));
         h.press(KeyCode::Char('h'));
         let screen = h.screen(160, 24);
         assert!(!screen.contains("Add the session lock"), "{screen}");
@@ -23344,6 +23360,110 @@ mod xray_view {
                 repo: "org/api-gateway".into(),
                 oid: oid('a')
             }]
+        );
+    }
+
+    /// The row under the `›` cursor.
+    fn chosen_row(screen: &str) -> String {
+        screen
+            .lines()
+            .find(|l| l.starts_with("\"›"))
+            .unwrap_or_else(|| panic!("no cursor in\n{screen}"))
+            .to_owned()
+    }
+
+    /// `versioned` without my review: no version is mine.
+    fn versioned_not_reviewed() -> Stored {
+        use ngt_core::xray::versions::MyReview;
+        let mut s = versioned();
+        let list = s.commits.as_ref().unwrap();
+        let facts = list.versions.as_ref().unwrap();
+        s.versions = Some(ngt_core::xray::Versions::derive(
+            list,
+            facts,
+            None,
+            &MyReview::NoReview,
+        ));
+        s
+    }
+
+    /// NEX-348: the tree opens on the version I last reviewed, and a
+    /// new read keeps the cursor on its row.
+    #[test]
+    fn the_tree_opens_on_my_reviewed_version() {
+        let mut h = versioned_tree(IconSet::Unicode);
+        let row = chosen_row(&h.screen(160, 24));
+        assert!(row.contains("v2 aaaaaaa"), "{row}");
+        h.press(KeyCode::Char('k'));
+        let id = with_detail(MIN).summary.id;
+        h.app.update(&Update::Xray {
+            id,
+            stored: std::sync::Arc::new(versioned()),
+            reading: false,
+            files_of: None,
+        });
+        let row = chosen_row(&h.screen(160, 24));
+        assert!(row.contains("v1 9999999"), "{row}");
+    }
+
+    /// NEX-348: without my review the tree opens on the newest version,
+    /// with the rows after it on screen.
+    #[test]
+    fn the_tree_opens_on_the_newest_version() {
+        let mut h = tree(IconSet::Unicode);
+        let id = with_detail(MIN).summary.id;
+        h.app.update(&Update::Xray {
+            id,
+            stored: std::sync::Arc::new(versioned_not_reviewed()),
+            reading: false,
+            files_of: None,
+        });
+        let screen = h.screen(120, 10);
+        let row = chosen_row(&screen);
+        assert!(row.contains("after v2"), "{screen}");
+        assert!(screen.contains("ccccccc"), "{screen}");
+    }
+
+    /// NEX-348: a replaced version is one row until it is unfolded;
+    /// `l` shows why it has no commits and the thread on its head.
+    #[test]
+    fn a_replaced_version_starts_folded() {
+        let mut h = versioned_tree(IconSet::Unicode);
+        let screen = h.screen(160, 24);
+        assert!(!screen.contains("head no longer in the PR"), "{screen}");
+        assert!(!screen.contains("9999999 no longer"), "{screen}");
+        // The listed versions stay open.
+        assert!(screen.contains("Add the session lock"), "{screen}");
+        h.press(KeyCode::Char('g'));
+        h.press(KeyCode::Char('l'));
+        let screen = h.screen(160, 24);
+        assert!(screen.contains("head no longer in the PR"), "{screen}");
+        assert!(screen.contains("9999999 no longer"), "{screen}");
+        h.press(KeyCode::Char('h'));
+        let screen = h.screen(160, 24);
+        assert!(!screen.contains("head no longer in the PR"), "{screen}");
+    }
+
+    /// NEX-348: a version's push facts come before its headline, so a
+    /// narrow row cuts the headline, not the facts.
+    #[test]
+    fn push_facts_come_before_the_headline() {
+        let h = versioned_tree(IconSet::Unicode);
+        let v1 = |cols| {
+            h.screen(cols, 24)
+                .lines()
+                .find(|l| l.contains("v1 9999999"))
+                .unwrap()
+                .to_owned()
+        };
+        let wide = v1(160);
+        let fact = wide.find("commit CI ◉ pending (replaced)").expect(&wide);
+        let headline = wide.find("Lock the whole session").expect(&wide);
+        assert!(fact < headline, "{wide}");
+        let narrow = v1(80);
+        assert!(
+            narrow.contains("commit CI ◉ pending (replaced)"),
+            "{narrow}"
         );
     }
 
@@ -23366,7 +23486,7 @@ mod xray_view {
         fn on_group(icons: IconSet) -> Harness {
             let mut h = versioned_tree(icons);
             h.press(KeyCode::Char('g'));
-            for _ in 0..5 {
+            for _ in 0..3 {
                 h.press(KeyCode::Char('j'));
             }
             h
@@ -23391,9 +23511,9 @@ mod xray_view {
                 reading: false,
                 files_of: None,
             });
-            // v1 has no head row now: the group is one row up.
+            // v1 starts folded (NEX-348): the group is the fourth row.
             h.press(KeyCode::Char('g'));
-            for _ in 0..4 {
+            for _ in 0..3 {
                 h.press(KeyCode::Char('j'));
             }
             let screen = h.screen(120, 24);
@@ -23629,7 +23749,7 @@ mod xray_view {
                 files_of: None,
             });
             h.press(KeyCode::Char('g'));
-            for _ in 0..5 {
+            for _ in 0..3 {
                 h.press(KeyCode::Char('j'));
             }
             h.press(KeyCode::Char('c'));

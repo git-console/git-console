@@ -653,3 +653,10 @@ actionable.
   under it read again on Back. `S` has
   priority 9 in `GLOBAL`: at 3 it pushed `s sort` out of the list's
   grid.
+
+- The x-ray (NEX-348) places its cursor once, when the first versions
+  come (`XrayView::placed`): on my reviewed version, else the newest.
+  Later reads keep the row by identity. A replaced version starts
+  folded (`version_open`). A test that walks the tree from `g` with
+  `j` counts a folded replaced version as one row; unfold it with `l`
+  first to reach its gone commit.

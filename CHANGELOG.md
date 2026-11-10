@@ -966,6 +966,12 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The x-ray opens where you review (NEX-348). The cursor starts on the
+  version you last reviewed, else on the newest, and the versions after
+  it show. A version a force push replaced is one folded row, `v1
+  9999999 replaced · commit CI ◉ pending (replaced) · Lock the session`;
+  `l` unfolds it. A version row puts who pushed, CI and reviews before
+  the head's headline, so a narrow row cuts the headline first.
 - `:next` sorts each lane as its AGE column reads, the oldest first
   (NEX-341). In WAITING ON ME a request with a known ask time comes
   first, by when your review was asked; a re-review or a request whose

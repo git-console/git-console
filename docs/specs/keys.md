@@ -131,7 +131,7 @@ each one.
 | `f` | list, activity, landed, `:next`, `:ci` | filter by a value of the rows shown; Enter adds or removes its term in `/`. In activity's By PR a value counts the PRs that have an event with it: the PRs its term keeps (NEX-314) |
 | `f` | diff | deprecated: as Tab, then `/`; Esc in its input goes back to the diff. It leaves a note and goes in the next release (NEX-298) |
 | `h` `l` `0` | diff, log | scroll sideways |
-| `l` `h` | x-ray | unfold, fold |
+| `l` `h` | x-ray | unfold, fold. A replaced version starts folded (NEX-348) |
 | `l` `h` | versions compared | unfold, fold the files only the new base changed |
 | `l` `h` | `:next` | show, fold the stale review requests: no activity for 14 days (NEX-341) |
 | Enter, `l` | checks | job log |
