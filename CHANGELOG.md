@@ -1529,6 +1529,11 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Landed links a stacked PR to its landing (NEX-334). A stacked PR
+  merges with the layer below as its base, so its landing showed as a
+  direct push with no PR, in the Direct tab. ngt now also links the PR
+  whose merge commit is the landed commit. The upgrade maps stored
+  landings with no PR again at the next sync.
 - `:next` (NEX-342): the header counts each PR not known once, says what
   is not known (`1 not known (merge, CI or review)`) and `· r syncs`
   when a sync reads it. It added three counts, so one PR could count

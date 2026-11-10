@@ -363,6 +363,19 @@ fn cases() -> Vec<Case> {
                 }),
             ),
         },
+        // NEX-334: a stacked PR merged into the layer below whose merge
+        // commit landed on main, and a PR merged into main.
+        Case {
+            fixtures: &["commit_prs_ratatui_stack.json"],
+            replay: Replay::Graphql(
+                crate::landed::commit_prs_query(2),
+                json!({
+                    "id": "R_kgDOI9DLBw",
+                    "o0": "314aa5f332a8108d53109e022d2101429e68536b",
+                    "o1": "d5ec4369b59f37eb703a2f8f3efd6563e254612b",
+                }),
+            ),
+        },
         // NEX-162: merged PRs with their title and author, cut to 5.
         Case {
             fixtures: &["merged_cli_trunk.json"],

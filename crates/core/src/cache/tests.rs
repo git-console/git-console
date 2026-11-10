@@ -25,8 +25,8 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes steps 62 to 58, as a cache from an older release holds them:
-/// no config repos not found (step 62), no CI state with a detail (step
+/// Undoes steps 63 to 58, as a cache from an older release holds them
+/// (step 63 changes data only): no config repos not found (step 62), no CI state with a detail (step
 /// 61), no index on head branches (step 60; step 59 changes data only),
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
@@ -3284,6 +3284,59 @@ async fn releases_placed_below_the_chain_are_placed_again_after_the_step() {
             ("v3".into(), None),
         ]
     );
+}
+
+/// NEX-334: before step 63 a stacked PR's landing was stored as a direct
+/// push (`none`). The step forgets that its event was mapped, so the next
+/// sync maps it again and asks for its PR; a landing with a PR, or one
+/// GitHub did not find, stays done.
+#[tokio::test]
+async fn landings_with_no_pr_are_mapped_again_after_the_step() {
+    let dir = Dir::new("no-pr-landing-upgrade");
+    let path = Cache::open(&dir.0, &owner(1, "repo"))
+        .unwrap()
+        .path()
+        .to_owned();
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    let o = |c: char| c.to_string().repeat(40);
+    conn.execute_batch(&format!(
+        "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
+           VALUES (7, 'R_7', 'o/r', 0, 1);
+         INSERT INTO events (event_key, repo_db_id, kind, git_ref, after_oid, occurred_at,
+                             occurred_at_ms, fetched_at_ms, seq)
+           VALUES ('activity:1', 7, 'push', 'refs/heads/main', '{a}', 't', 1, 1, 1),
+                  ('activity:2', 7, 'push', 'refs/heads/main', '{b}', 't', 2, 2, 2),
+                  ('activity:3', 7, 'push', 'refs/heads/main', '{c}', 't', 3, 3, 3);
+         INSERT INTO landed_events (event_key, state)
+           VALUES ('activity:1', 'done'), ('activity:2', 'done'), ('activity:3', 'done');
+         INSERT INTO landed_commits (repo_db_id, oid, event_key, position, headline, pr_state,
+                                     pr_number)
+           VALUES (7, '{a}', 'activity:1', 0, 'top of a stack (#2872)', 'none', NULL),
+                  (7, '{b}', 'activity:2', 0, 'a PR', 'pr', 2871),
+                  (7, '{c}', 'activity:3', 0, 'not found', 'unknown', NULL);
+         PRAGMA user_version = 62;",
+        a = o('a'),
+        b = o('b'),
+        c = o('c'),
+    ))
+    .unwrap();
+    drop(conn);
+    drop(Cache::open(&dir.0, &owner(1, "repo")).unwrap());
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    let states: Vec<String> = conn
+        .prepare("SELECT event_key FROM landed_events ORDER BY event_key")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(states, ["activity:2", "activity:3"]);
+    let rows: i64 = conn
+        .query_row("SELECT count(*) FROM landed_commits", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 3, "the rows stay until the next sync maps them");
 }
 
 /// NEX-175: the chain read below goes under the stored chain's lowest

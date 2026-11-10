@@ -849,7 +849,10 @@ only when the stored field of its own direction is 0.
     commit left the branch) or `unreached` (not reached yet: deeper than
     the history read so far; rule 39). `landed_commits` holds one row per commit (the newest event
     wins) with its PR: `pr` with a number, `none` (a direct push) or
-    `unknown`. `workflow_runs` holds the Actions runs of `push` (default
+    `unknown`. The PR is the merged PR into the branch, else the merged
+    PR whose merge commit is the commit: a stacked PR merges with the
+    layer below as its base, and its merge commit lands on the branch
+    (ratatui#2872, NEX-334). `workflow_runs` holds the Actions runs of `push` (default
     branch only) and `merge_group` (its queue branches), upserted by run
     ID. An upsert writes only a run whose state, attempt, name or times
     changed (NEX-222): the full re-read every 15 minutes (NEX-91) rewrote
@@ -1637,6 +1640,11 @@ only when the stored field of its own direction is 0.
       now (another read stored it since): that row is old news until
       the next world sync removes it. A stored answer can be old, so
       the note ends with "then run again with --sync".
+62. Landings with no PR mapped again (schema step 63, NEX-334). Before
+    the step a stacked PR's landing was stored as `none`. The step
+    deletes the `done` mark of each event with a `none` commit, so the
+    next landed sync maps it again (a walk from the tip, once) and links
+    the PR by its merge commit. Its rows stay until then.
 60. The CI state of a detail's checks (schema step 61).
     - `pr_detail_state.ci_state` is the row's CI state when the detail's
       checks were stored, `''` for none. Kept checks keep theirs (NEX-75).

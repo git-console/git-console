@@ -514,8 +514,9 @@ pub trait Provider {
         since_ms: i64,
     ) -> impl Future<Output = Result<crate::landed::MergedPrs>> + Send;
 
-    /// The merged PR into `branch` of each commit, for commits the merged
-    /// list did not match.
+    /// The merged PR into `branch` of each commit, else the merged PR
+    /// whose merge commit it is (a stacked PR, NEX-334), for commits the
+    /// merged list did not match.
     fn commit_prs(
         &self,
         repo_node_id: &str,

@@ -3022,6 +3022,7 @@ mod landed {
                     "c2": null,
                     "c3": { "associatedPullRequests": { "nodes": [
                         { "number": 9, "merged": true, "baseRefName": "release",
+                          "mergeCommit": { "oid": "e".repeat(40) },
                           "title": "Backport", "author": null } ] } }
                 } } }));
             })
@@ -3058,6 +3059,35 @@ mod landed {
             .await
             .unwrap_err();
         assert_eq!(err.code(), ErrorCode::Internal);
+        mock.assert_async().await;
+    }
+
+    /// NEX-334, a real answer (ratatui/ratatui, 2026-11-10): #2872 was
+    /// the top of a stack, merged with the layer below as its base, and
+    /// its merge commit landed on main. It links as #2871, which merged
+    /// into main, does.
+    #[tokio::test]
+    async fn a_stacked_pr_links_by_its_merge_commit() {
+        let (server, gh) = setup().await;
+        let body: Value =
+            serde_json::from_str(include_str!("fixtures/commit_prs_ratatui_stack.json")).unwrap();
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(body);
+            })
+            .await;
+        let oids = [
+            "314aa5f332a8108d53109e022d2101429e68536b".to_owned(),
+            "d5ec4369b59f37eb703a2f8f3efd6563e254612b".to_owned(),
+        ];
+        let got = gh.commit_prs("R_1", "main", &oids).await.unwrap();
+        let links: Vec<&PrLink> = got.iter().map(|c| &c.link).collect();
+        assert_eq!(links, [&PrLink::Pr(2872), &PrLink::Pr(2871)]);
+        assert_eq!(
+            got[0].facts.as_ref().map(|f| f.title.as_str()),
+            Some("perf(chart): map line dataset points to the grid once")
+        );
         mock.assert_async().await;
     }
 

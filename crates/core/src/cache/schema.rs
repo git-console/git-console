@@ -1748,6 +1748,15 @@ CREATE TABLE config_repos_not_found (
   checked_at_ms INTEGER NOT NULL
 ) STRICT, WITHOUT ROWID;
 "#,
+    // Step 63 (NEX-334): a stacked PR merges with the layer below as its
+    // base, so its landing was stored as a direct push. The next sync maps
+    // each landing with no PR again and links the PR whose merge commit
+    // it is.
+    r#"
+DELETE FROM landed_events
+  WHERE state = 'done'
+    AND event_key IN (SELECT event_key FROM landed_commits WHERE pr_state = 'none');
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

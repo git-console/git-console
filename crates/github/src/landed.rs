@@ -624,6 +624,7 @@ struct AssocPr {
     number: u64,
     merged: bool,
     base_ref_name: String,
+    merge_commit: Option<Oid>,
     title: String,
     author: Option<Login>,
 }
@@ -635,7 +636,7 @@ pub(crate) fn commit_prs_query(commits: usize) -> String {
     for i in 0..commits {
         vars.push(format!("$o{i}: GitObjectID!"));
         fields.push_str(&format!(
-            "c{i}: object(oid: $o{i}) {{ ... on Commit {{ associatedPullRequests(first: 5) {{ nodes {{ number merged baseRefName title author {{ __typename login }} }} }} }} }}\n"
+            "c{i}: object(oid: $o{i}) {{ ... on Commit {{ associatedPullRequests(first: 5) {{ nodes {{ number merged baseRefName mergeCommit {{ oid }} title author {{ __typename login }} }} }} }} }}\n"
         ));
     }
     format!(
@@ -644,9 +645,13 @@ pub(crate) fn commit_prs_query(commits: usize) -> String {
     )
 }
 
-/// The merged PR into `branch` of each commit, with its title and author.
-/// A commit with no merged PR into the branch was pushed directly; a
-/// commit the host does not find is unknown.
+/// The merged PR of each commit, with its title and author: a PR merged
+/// into `branch`, else a PR whose merge commit is the commit. A stacked PR
+/// merges with the layer below as its base, yet its merge commit lands on
+/// the branch (ratatui#2872, NEX-334). A commit with neither was pushed
+/// directly; a commit the host does not find is unknown. `mergeCommit`
+/// costs no point and no time we could measure (25 astral-sh/ruff
+/// commits, 8 runs each, 2026-11-10).
 pub async fn commit_prs(
     client: &Client,
     repo_node_id: &str,
@@ -682,10 +687,21 @@ pub async fn commit_prs(
                     let prs = a
                         .associated_pull_requests
                         .ok_or_else(|| bad(client, "commit PRs"))?;
-                    prs.nodes
+                    let mut merged: Vec<AssocPr> = prs
+                        .nodes
                         .into_iter()
                         .flatten()
-                        .find(|p| p.merged && p.base_ref_name == branch)
+                        .filter(|p| p.merged)
+                        .collect();
+                    let into_branch = merged.iter().position(|p| p.base_ref_name == branch);
+                    let landed_here = || {
+                        merged
+                            .iter()
+                            .position(|p| p.merge_commit.as_ref().is_some_and(|m| m.oid == *oid))
+                    };
+                    into_branch
+                        .or_else(landed_here)
+                        .map(|i| merged.swap_remove(i))
                         .map_or((PrLink::None, None), |p| {
                             (PrLink::Pr(p.number), Some(facts(p.title, p.author)))
                         })

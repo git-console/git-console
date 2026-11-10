@@ -342,3 +342,10 @@ actionable.
   history: match what the client sent (`header_missing`,
   `header_exists`, a sentinel mock asserted at 0 calls) or record it in
   a `respond_with` closure.
+
+- A stacked PR's landing (NEX-334, live 2026-11-10): the top of a
+  stack merges with the layer below as its base, yet its merge commit
+  lands on main (ratatui#2872: base `joshka/canvas-grid-scale`). Over
+  30 days that was 23 ruff and 47 uv landings. Link a landed commit to
+  the PR merged into the branch, else to the merged PR whose
+  `mergeCommit.oid` is the commit (`commit_prs`); never by base alone.
