@@ -209,6 +209,11 @@ nearest one.
   Add steps to an existing job; add a job only with a reason.
   Every CI job has `timeout-minutes`: a stalled apt mirror once held the
   speed gates 6 h (NEX-267). A new job or a network step gets one too.
+  An apt outage can take all of ubuntu.com, archive.ubuntu.com too
+  (2026-11-11, NEX-363): an apt step falls back to a mirror outside
+  ubuntu.com, as `speed.yml` does. Test a workflow step in a temporary
+  workflow that runs on a push to your branch, before the PR: a probe
+  job bills about 2 minutes, a speed run 8 or more.
   A CI run bills about 21 minutes, and the project spent its monthly
   cap in 11 days (NEX-357). CI and Audit no longer run on pushes to
   `main`; they run daily there. Push a PR only when it is ready: each

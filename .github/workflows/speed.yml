@@ -53,14 +53,26 @@ jobs:
         with:
           key: bench-symbols
       # A stalled mirror hung this step for hours (NEX-267): fail fast,
-      # with retries and network timeouts, so a rerun helps.
+      # with retries and network timeouts, so a rerun helps. On
+      # 2026-11-11 no ubuntu.com name resolved on the runners for hours,
+      # archive.ubuntu.com too, which the image's mirror list already
+      # tries (NEX-363). So after a bounded first try, try once more
+      # through kernel.org's copy of the archive. apt checks the
+      # archive's signatures on any mirror.
       - name: Install Valgrind and tmux
         timeout-minutes: 5
         run: |
           printf 'Acquire::Retries "3";\nAcquire::http::Timeout "20";\nAcquire::https::Timeout "20";\n' \
             | sudo tee /etc/apt/apt.conf.d/80-retries > /dev/null
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends valgrind tmux
+          install() {
+            sudo timeout 90 apt-get update -q "$@" &&
+              sudo timeout 90 apt-get install -y -q --no-install-recommends valgrind tmux
+          }
+          if ! install --error-on=any; then
+            echo "::warning::Ubuntu's mirrors failed; trying mirrors.edge.kernel.org (NEX-363)"
+            echo 'https://mirrors.edge.kernel.org/ubuntu/' | sudo tee /etc/apt/apt-mirrors.txt > /dev/null
+            install
+          fi
       # Must match the gungraun version in Cargo.lock. rust-cache keeps the
       # binary; cargo install skips the same version and replaces another.
       - name: Install gungraun-runner
