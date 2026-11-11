@@ -8048,8 +8048,9 @@ mod next {
     }
 
     /// Every reason from stored facts, others first, in lanes; with no
-    /// ask time known, the oldest update first within a lane (NEX-341);
-    /// what ngt cannot tell is counted, not shown.
+    /// ask time known, the oldest update first within a lane (NEX-341),
+    /// failing before blocked in YOUR MOVE (NEX-355); what ngt cannot
+    /// tell is counted, not shown.
     #[tokio::test]
     async fn the_queue_gives_a_reason_per_pr_in_the_founders_order() {
         let dir = Dir::new("next-queue");
@@ -8140,9 +8141,10 @@ mod next {
                 (3, vec!["review_requested", "re_review"]),
                 (2, vec!["review_requested"]),
                 (1, vec!["review_requested"]),
-                (11, vec!["blocked"]),
+                // YOUR MOVE: failing first (NEX-355), then blocked.
                 (15, vec!["ci_failed_on_mine"]),
                 (10, vec!["changes_requested_on_mine", "ci_failed_on_mine"]),
+                (11, vec!["blocked"]),
                 (13, vec!["in_merge_queue"]),
                 (12, vec!["ready_to_merge"]),
             ]

@@ -622,17 +622,22 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
 }
 
 /// The queue's order (NEX-341, founder 2026-11-10), for the TUI and the
-/// CLI alike: by lane; in WAITING ON ME the stale rows last. Then as the
-/// AGE column reads, the oldest first: a known ask time first, by when
-/// my review was asked; then the rows without one (a re-review, an ask
-/// time not known), by their last update. Ties by the PR's ID. Never a
-/// guessed ask time.
+/// CLI alike: by lane; in WAITING ON ME the stale rows last; in YOUR
+/// MOVE failed CI and changes requested before a blocker alone (NEX-355,
+/// founder 2026-11-11). Then as the AGE column reads, the oldest first:
+/// a known ask time first, by when my review was asked; then the rows
+/// without one (a re-review, an ask time not known), by their last
+/// update. Ties by the PR's ID. Never a guessed ask time.
 fn order(rows: &mut [NextRow]) {
     rows.sort_by_cached_key(|r| {
         let asked = r.asked_at_ms();
+        let lane = r.lane();
         (
-            r.lane(),
+            lane,
             r.stale,
+            // Only YOUR MOVE holds two groups whose order matters: 3
+            // (red CI, changes requested) and 4 (a blocker alone).
+            if lane == Lane::YourMove { r.group() } else { 0 },
             asked.is_none(),
             asked.unwrap_or(r.pr.updated_at_ms),
             r.pr.id.to_string(),
@@ -1280,6 +1285,37 @@ mod tests {
         );
         assert_eq!(q.rows[0].lane(), Lane::YourMove);
         assert!(!q.rows[0].stale);
+    }
+
+    /// NEX-355 (founder 2026-11-11): in YOUR MOVE, failed CI and
+    /// changes requested come before a blocker alone, however old the
+    /// blocked PR; inside each part the oldest update first.
+    #[test]
+    fn failing_prs_lead_your_move() {
+        let now = 400 * 24 * 60 * 60 * 1000;
+        let row = |n: u64, updated: i64, reason: Reason| {
+            let mut p = pr(n, "abc", None);
+            p.updated_at_ms = updated;
+            NextRow {
+                gates: Vec::new(),
+                pr: p,
+                reasons: vec![reason],
+                facts_at_ms: None,
+                not_seen_since_ms: None,
+                looked: None,
+                stale: false,
+            }
+        };
+        let mut rows = vec![
+            row(1, 10, Reason::Blocked(vec![Blocker::Conflicts])),
+            row(2, now, Reason::CiFailedOnMine),
+            row(3, 20, Reason::Blocked(vec![Blocker::BehindBase])),
+            row(4, 30, Reason::ChangesRequestedOnMine),
+        ];
+        order(&mut rows);
+        let ids: Vec<u64> = rows.iter().map(|r| r.pr.id.number).collect();
+        assert_eq!(ids, [4, 2, 1, 3]);
+        assert!(rows.iter().all(|r| r.lane() == Lane::YourMove));
     }
 
     /// NEX-342: one PR can be in two of the counts (its merge state not

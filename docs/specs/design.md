@@ -1072,7 +1072,9 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   MERGING (in the merge queue), READY TO MERGE. A lane's head is faint
   capitals with its count (the accent for WAITING ON ME); a lane with
   no row folds. Within a lane, core's order (`next::derive`, NEX-341):
-  as the AGE column reads, the oldest first. In WAITING ON ME a known
+  in YOUR MOVE failed CI and changes requested come before a blocker
+  alone (NEX-355, founder 2026-11-11); then, as the AGE column reads,
+  the oldest first. In WAITING ON ME a known
   ask time comes first, by when my review was asked; then the rows
   without one (a re-review, or an ask time not known: cache rule 51),
   by the PR's last update; ties by the PR's ID. No ask time is ever

@@ -966,6 +966,10 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- In `:next`, YOUR MOVE puts failed CI and changes requested before a
+  PR that is only blocked again (NEX-355, founder 2026-11-11). Inside
+  each part, and in the other lanes, the oldest comes first (NEX-341).
+  `ngt next --json` keeps the same order.
 - "Versions compared" after a rebase answers "did the author change
   anything?" first (NEX-346). The PR's own changes come first. Files the
   same at both heads (part of the PR went into the new base, `=`) fold
