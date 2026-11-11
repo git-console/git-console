@@ -112,6 +112,7 @@ pub(crate) fn documents() -> Vec<(Hosts, String, String)> {
         (All, "landed_commit_prs", crate::landed::commit_prs_query(2)),
         (All, "landed_pr_sizes", crate::landed::pr_sizes_query(2)),
         (All, "push_prs", crate::landed::push_prs_query(2)),
+        (All, "push_branch_prs", crate::landed::branch_prs_query(2)),
         (All, "landed_rollups", crate::rollups::states_query(2)),
         (
             All,
@@ -227,6 +228,11 @@ mod tests {
             "landed_pr_sizes",
         ),
         ("landed.rs", "&push_prs_query(batch.len())", "push_prs"),
+        (
+            "landed.rs",
+            "&branch_prs_query(branches.len())",
+            "push_branch_prs",
+        ),
         ("rollups.rs", "&states_query(chunk.len())", "landed_rollups"),
         (
             "rollups.rs",

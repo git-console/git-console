@@ -1611,6 +1611,15 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A push to a stacked branch links its own PR in Activity (NEX-319).
+  GitHub gives a commit on the default branch only the PR that brought
+  it there, so pushes to a stack's upper branches showed no PR (7 of 8
+  force pushes on cli/cli on 6 Nov). When the pushed commit gives no
+  PR from its branch, ngt reads the branch's PRs and links the one
+  that GitHub records with the pushed commit as a head: its head, or
+  a force push to or from it. A reused branch name, two such PRs, or a
+  branch with more than 10 PRs link none. Pushes stored with no PR are
+  read again once.
 - An empty Activity or Landed says how many repos wait to be read and
   what ngt reads first; it named only sections and `:next` as sources
   (NEX-337). A `--repo` that ngt does not read says so and how to add

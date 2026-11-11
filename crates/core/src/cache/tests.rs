@@ -25,7 +25,8 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes steps 66 to 58, as a cache from an older release holds them:
+/// Undoes steps 67 to 58, as a cache from an older release holds them
+/// (step 67 changes data only):
 /// no failed push workflows or missing rollups (step 66), no rollup on
 /// landed commits (step 65), no earlier attempt read (step
 /// 64; step 63 changes data only), no
@@ -3361,6 +3362,50 @@ async fn landings_with_no_pr_are_mapped_again_after_the_step() {
         .query_row("SELECT count(*) FROM landed_commits", [], |r| r.get(0))
         .unwrap();
     assert_eq!(rows, 3, "the rows stay until the next sync maps them");
+}
+
+/// NEX-319: a push to a stacked branch read before step 67 has no PR,
+/// and a push older than a day is not read again for it. After the step
+/// the next sync reads it again, by its branch's PRs too. A push read
+/// with its PR is not read again.
+#[tokio::test]
+async fn pushes_read_with_no_pr_are_read_again_after_the_step() {
+    let dir = Dir::new("no-pr-push-upgrade");
+    let path = Cache::open(&dir.0, &owner(1, "repo"))
+        .unwrap()
+        .path()
+        .to_owned();
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    let o = |c: char| c.to_string().repeat(40);
+    conn.execute_batch(&format!(
+        "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
+           VALUES (7, 'R_7', 'o/r', 0, 1);
+         INSERT INTO events (event_key, repo_db_id, kind, git_ref, after_oid, occurred_at,
+                             occurred_at_ms, fetched_at_ms, seq)
+           VALUES ('activity:1', 7, 'force_push', 'refs/heads/stack-2', '{a}', 't', 1, 1, 1),
+                  ('activity:2', 7, 'push', 'refs/heads/feature', '{b}', 't', 2, 2, 2);
+         INSERT INTO event_pr_reads (event_key, repo_db_id, read_at_ms)
+           VALUES ('activity:1', 7, 3);
+         INSERT INTO event_pr_reads (event_key, repo_db_id, read_at_ms, pr_number, head_oid)
+           VALUES ('activity:2', 7, 3, 5, '{b}');
+         PRAGMA user_version = 66;",
+        a = o('a'),
+        b = o('b'),
+    ))
+    .unwrap();
+    drop(conn);
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let week = 7 * 24 * 3_600_000;
+    let (_, pushes) = cache.pushes_to_read(7, 0, week, 10).await.unwrap();
+    assert_eq!(
+        pushes,
+        [crate::events::PushToRead {
+            event_key: "activity:1".into(),
+            oid: o('a'),
+            branch: "stack-2".into(),
+        }]
+    );
 }
 
 /// NEX-356: names of a failure stored before step 66 lack the failed

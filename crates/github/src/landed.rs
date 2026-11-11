@@ -871,8 +871,10 @@ const TIMEOUTS_PER_READ: usize = 3;
 /// The PR of each push (founder report 2026-11-06): of the PRs that hold
 /// the pushed commit, the one from the pushed branch in this repo, with
 /// its head and size now. A commit in a stack is in every PR above it:
-/// the branch picks one. No such PR, or two, give none; so does a commit
-/// the host does not find.
+/// the branch picks one. Two such PRs give none. When the commit's PRs
+/// hold none from the branch, or the host does not find the commit, the
+/// branch's own PRs are read (`branch_pr`, NEX-319): a second query, for
+/// those pushes only.
 ///
 /// What was read stays, whatever fails after it (review of #430). A batch
 /// that fails is read in halves, down to one push, as `merged_pr_sizes`
@@ -940,7 +942,8 @@ pub async fn push_prs(
     Ok(out)
 }
 
-/// One query of push PRs. `None`: the host does not show the repo.
+/// One query of push PRs, and one more for the pushes it found no PR
+/// for (NEX-319). `None`: the host does not show the repo.
 async fn push_prs_batch(
     client: &Client,
     repo_node_id: &str,
@@ -961,8 +964,10 @@ async fn push_prs_batch(
         return Ok(None);
     };
     let mut out = Vec::with_capacity(batch.len());
+    // Pushes with no PR from their branch among the commit's PRs.
+    let mut gaps = Vec::new();
     for (i, push) in batch.iter().enumerate() {
-        let nodes = match repo.get(&format!("c{i}")) {
+        let nodes: Vec<PushPrNode> = match repo.get(&format!("c{i}")) {
             Some(serde_json::Value::Null) | None => Vec::new(),
             Some(v) => {
                 let a: PushAssociated =
@@ -976,27 +981,16 @@ async fn push_prs_batch(
                     .collect()
             }
         };
+        if nodes.is_empty() {
+            gaps.push(i);
+        }
         let pr = match <[PushPrNode; 1]>::try_from(nodes) {
-            Ok([p]) => {
-                if !is_oid(&p.head_ref_oid) {
-                    return Err(bad(client, "push PRs"));
-                }
-                let size = match (p.additions, p.deletions, p.changed_files) {
-                    (Some(additions), Some(deletions), Some(changed_files)) => {
-                        Some(ngt_core::cache::Size {
-                            additions,
-                            deletions,
-                            changed_files,
-                        })
-                    }
-                    _ => None,
-                };
-                Some(PrRead {
-                    number: p.number,
-                    head_oid: p.head_ref_oid.to_ascii_lowercase(),
-                    size,
-                })
-            }
+            Ok([p]) => Some(pr_read(
+                client,
+                p.number,
+                &p.head_ref_oid,
+                (p.additions, p.deletions, p.changed_files),
+            )?),
             Err(_) => None,
         };
         out.push(PushPr {
@@ -1004,7 +998,203 @@ async fn push_prs_batch(
             pr,
         });
     }
+    if gaps.is_empty() {
+        return Ok(Some(out));
+    }
+    let mut branches: Vec<&str> = gaps.iter().map(|&i| batch[i].branch.as_str()).collect();
+    branches.sort_unstable();
+    branches.dedup();
+    let Some(prs) = branch_prs(client, repo_node_id, &branches).await? else {
+        return Ok(None);
+    };
+    for i in gaps {
+        let push = batch[i];
+        let at = branches
+            .binary_search(&push.branch.as_str())
+            .map_err(|_| bad(client, "branch PRs"))?;
+        if let Some(p) = branch_pr(&prs[at], &push.oid) {
+            out[i].pr = Some(pr_read(
+                client,
+                p.number,
+                &p.head_ref_oid,
+                (p.additions, p.deletions, p.changed_files),
+            )?);
+        }
+    }
     Ok(Some(out))
+}
+
+/// A PR as a push read found it, from the host's head and counts.
+fn pr_read(
+    client: &Client,
+    number: u64,
+    head: &str,
+    counts: (Option<u64>, Option<u64>, Option<u64>),
+) -> Result<PrRead> {
+    if !is_oid(head) {
+        return Err(bad(client, "push PRs"));
+    }
+    let size = match counts {
+        (Some(additions), Some(deletions), Some(changed_files)) => Some(ngt_core::cache::Size {
+            additions,
+            deletions,
+            changed_files,
+        }),
+        _ => None,
+    };
+    Ok(PrRead {
+        number,
+        head_oid: head.to_ascii_lowercase(),
+        size,
+    })
+}
+
+/// PRs read per branch (NEX-319). A branch with more is not read for a
+/// PR: the rule needs every PR of the branch. On astral-sh/uv in 30 days,
+/// 11 of 1,218 pushes were to such a branch (bots that reuse one branch).
+const PRS_PER_BRANCH: usize = 10;
+
+/// Force pushes read per PR (NEX-319). None of 1,401 PRs read on cli/cli,
+/// ratatui and uv had more.
+const FORCE_PUSHES_PER_PR: usize = 100;
+
+/// The query for the PRs from `branches` branches: branch `i` is `b{i}`.
+/// With 50 branches it costs 6 points and takes 1.5 to 6 s (cli/cli,
+/// astral-sh/uv, 2026-11-11).
+pub(crate) fn branch_prs_query(branches: usize) -> String {
+    let mut vars = vec!["$id: ID!".to_owned()];
+    let mut fields = String::new();
+    for i in 0..branches {
+        vars.push(format!("$h{i}: String!"));
+        fields.push_str(&format!(
+            "b{i}: pullRequests(headRefName: $h{i}, first: {PRS_PER_BRANCH}) {{ totalCount nodes {{ number headRefOid isCrossRepository additions deletions changedFiles timelineItems(last: {FORCE_PUSHES_PER_PR}, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT]) {{ pageInfo {{ hasPreviousPage }} nodes {{ ... on HeadRefForcePushedEvent {{ beforeCommit {{ oid }} afterCommit {{ oid }} }} }} }} }} }}\n"
+        ));
+    }
+    format!(
+        "query ({}) {{ node(id: $id) {{ ... on Repository {{\n{fields}}} }} }}",
+        vars.join(", ")
+    )
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BranchPrs {
+    total_count: u64,
+    nodes: Vec<Option<BranchPr>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BranchPr {
+    number: u64,
+    head_ref_oid: String,
+    is_cross_repository: bool,
+    additions: Option<u64>,
+    deletions: Option<u64>,
+    changed_files: Option<u64>,
+    timeline_items: ForcePushes,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ForcePushes {
+    page_info: Earlier,
+    nodes: Vec<Option<ForcePush>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Earlier {
+    has_previous_page: bool,
+}
+
+/// A commit is `null` once GitHub lost the force-pushed commits.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ForcePush {
+    before_commit: Option<Oid>,
+    after_commit: Option<Oid>,
+}
+
+/// The PRs from each of `branches` in a repo, in that order (NEX-319).
+/// `None`: the host does not show the repo.
+async fn branch_prs(
+    client: &Client,
+    repo_node_id: &str,
+    branches: &[&str],
+) -> Result<Option<Vec<BranchPrs>>> {
+    let mut values = serde_json::Map::new();
+    values.insert("id".into(), repo_node_id.into());
+    for (i, b) in branches.iter().enumerate() {
+        values.insert(format!("h{i}"), (*b).into());
+    }
+    let answer = client
+        .graphql::<NodeData<serde_json::Map<String, serde_json::Value>>>(
+            &branch_prs_query(branches.len()),
+            serde_json::Value::Object(values),
+        )
+        .await?;
+    let Some(mut repo) = answer.data.node else {
+        return Ok(None);
+    };
+    (0..branches.len())
+        .map(|i| {
+            repo.remove(&format!("b{i}"))
+                .and_then(|v| serde_json::from_value(v).ok())
+                .ok_or_else(|| bad(client, "branch PRs"))
+        })
+        .collect::<Result<Vec<_>>>()
+        .map(Some)
+}
+
+/// The PR of a push to a branch, from the branch's PRs, when the pushed
+/// commit's own PRs held none from the branch (NEX-319). GitHub gives a
+/// commit on the default branch only the PR that brought it there: a
+/// stacked PR merged into the layer below links that layer's PR (cli/cli
+/// `0f95a906` gives #14951, not #14952).
+///
+/// A PR from the branch in this repo is the push's when GitHub recorded
+/// the pushed commit as a head of that PR: its head now, or the head a
+/// force push made (`afterCommit`). Else when a force push on the PR
+/// replaced it (`beforeCommit`): a branch that a closed PR left at a
+/// commit, and a new PR opened from, has that commit as the new PR's
+/// first `beforeCommit` too (astral-sh/uv #22506 and #22511). Never by
+/// time or by the newest PR: a branch name is reused (cli/cli
+/// `bagtoad/triage-ghmock-skill` has 4 PRs). Two PRs, a PR not read, or
+/// force pushes not read give none.
+fn branch_pr<'a>(prs: &'a BranchPrs, oid: &str) -> Option<&'a BranchPr> {
+    if prs.total_count > prs.nodes.len() as u64 || prs.nodes.iter().any(Option::is_none) {
+        return None;
+    }
+    let own: Vec<&BranchPr> = prs
+        .nodes
+        .iter()
+        .flatten()
+        .filter(|p| !p.is_cross_repository)
+        .collect();
+    if own
+        .iter()
+        .any(|p| p.timeline_items.page_info.has_previous_page)
+    {
+        return None;
+    }
+    let is = |c: &Option<Oid>| c.as_ref().is_some_and(|c| c.oid.eq_ignore_ascii_case(oid));
+    let pushed = |p: &BranchPr, side: fn(&ForcePush) -> &Option<Oid>| {
+        p.timeline_items.nodes.iter().flatten().any(|e| is(side(e)))
+    };
+    let made: Vec<&BranchPr> = own
+        .iter()
+        .copied()
+        .filter(|p| p.head_ref_oid.eq_ignore_ascii_case(oid) || pushed(p, |e| &e.after_commit))
+        .collect();
+    let picked = if made.is_empty() {
+        own.into_iter()
+            .filter(|p| pushed(p, |e| &e.before_commit))
+            .collect()
+    } else {
+        made
+    };
+    <[&BranchPr; 1]>::try_from(picked).ok().map(|[p]| p)
 }
 
 #[derive(Debug, Deserialize)]
@@ -1421,5 +1611,59 @@ mod tests {
     fn branch_names_are_encoded() {
         assert_eq!(encode("main"), "main");
         assert_eq!(encode("release/1.0+x&y=z"), "release%2F1.0%2Bx%26y%3Dz");
+    }
+
+    /// NEX-319, a real answer (astral-sh/uv, 2026-11-11): #22506 closed at
+    /// `6c908230`, and #22511 opened from the same branch there, so its
+    /// first force push replaced `6c908230`. A PR whose head was the
+    /// commit wins over one where a force push replaced it: the push of
+    /// `6c908230` is #22506's. A commit only a force push replaced, its
+    /// head, or a head a force push made is #22511's. An unknown commit
+    /// has none, and so has a branch whose PRs or force pushes were not
+    /// all read, or a commit two PRs hold.
+    #[test]
+    fn a_branch_pr_is_picked_by_the_pushed_commit() {
+        let answer: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/push_branch_prs_uv.json"))
+                .unwrap();
+        let branch = &answer["data"]["node"]["b0"];
+        let prs =
+            |v: &serde_json::Value| -> BranchPrs { serde_json::from_value(v.clone()).unwrap() };
+        let pick = |v: &serde_json::Value, oid: &str| branch_pr(&prs(v), oid).map(|p| p.number);
+        let closed_head = "6c9082309d1034946a265ed90cbf6fe7dcc0163a";
+        assert_eq!(pick(branch, closed_head), Some(22506));
+        assert_eq!(pick(branch, &closed_head.to_uppercase()), Some(22506));
+        for oid in [
+            "2eb459ab", // replaced by a force push only
+            "9e26ce4f", // the head now
+            "298b85d2", // made by a force push
+        ] {
+            let full = full_oid(branch, oid);
+            assert_eq!(pick(branch, &full), Some(22511), "{oid}");
+        }
+        assert_eq!(pick(branch, &"1".repeat(40)), None);
+
+        let mut more = branch.clone();
+        more["totalCount"] = 3.into();
+        assert_eq!(pick(&more, closed_head), None, "a PR not read");
+        let mut earlier = branch.clone();
+        earlier["nodes"][1]["timelineItems"]["pageInfo"]["hasPreviousPage"] = true.into();
+        assert_eq!(pick(&earlier, closed_head), None, "force pushes not read");
+        let mut gap = branch.clone();
+        gap["nodes"][1] = serde_json::Value::Null;
+        assert_eq!(pick(&gap, closed_head), None, "a PR hidden");
+        let mut twice = branch.clone();
+        twice["nodes"][1]["headRefOid"] = closed_head.into();
+        assert_eq!(pick(&twice, closed_head), None, "two PRs");
+        let mut fork = twice;
+        fork["nodes"][1]["isCrossRepository"] = true.into();
+        assert_eq!(pick(&fork, closed_head), Some(22506), "a fork's PR");
+    }
+
+    /// The one commit of `branch` whose OID starts with `prefix`.
+    fn full_oid(branch: &serde_json::Value, prefix: &str) -> String {
+        let text = branch.to_string();
+        let at = text.find(&format!("\"{prefix}")).unwrap() + 1;
+        text[at..at + 40].to_owned()
     }
 }

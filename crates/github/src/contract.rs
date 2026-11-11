@@ -363,6 +363,51 @@ fn cases() -> Vec<Case> {
                 }),
             ),
         },
+        // NEX-319: pushes to a stack's branches. The commits give only
+        // the PR of the layer below; the branches' own PRs give each
+        // push's PR: by its head, by a force push, and in a reused branch.
+        Case {
+            fixtures: &["push_prs_stack_cli.json"],
+            replay: Replay::Graphql(
+                crate::landed::push_prs_query(3),
+                json!({
+                    "id": CLI_REPO,
+                    "o0": "0f95a906f44f80ce4c718d664bc238e4e8cee8b6",
+                    "o1": "810eba8083328420293efab653503c506dd76dc7",
+                    "o2": "3138921e9d0854c84d1b7d96001f48df9b7d7bea",
+                }),
+            ),
+        },
+        Case {
+            fixtures: &["push_branch_prs_stack_cli.json"],
+            replay: Replay::Graphql(
+                crate::landed::branch_prs_query(2),
+                json!({
+                    "id": CLI_REPO,
+                    "h0": "bagtoad/triage-ghmock-schema",
+                    "h1": "bagtoad/triage-ghmock-skill",
+                }),
+            ),
+        },
+        Case {
+            fixtures: &["push_branch_prs_cli.json"],
+            replay: Replay::Graphql(
+                crate::landed::branch_prs_query(2),
+                json!({
+                    "id": CLI_REPO,
+                    "h0": "gone",
+                    "h1": "williammartin-git-real-repo-test-harness",
+                }),
+            ),
+        },
+        // NEX-319: a closed PR and a new one from the same branch.
+        Case {
+            fixtures: &["push_branch_prs_uv.json"],
+            replay: Replay::Graphql(
+                crate::landed::branch_prs_query(1),
+                json!({ "id": "R_kgDOKbIFZQ", "h0": "konsti/variant-json-fetch" }),
+            ),
+        },
         // NEX-333: GitHub's rollup of landed commits: a state failing in
         // Buildkite, a passing one, an unknown commit; the contexts of a
         // commit status, of another app's check run, and two pages.

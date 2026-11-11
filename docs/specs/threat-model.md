@@ -230,6 +230,11 @@ Controls:
   push events (`head_ref`) is only compared in SQL as a bound value,
   never built into a query, a path or a URL. Test
   `every_record_shape_is_golden` (a bidi character in a pusher).
+  The events sync's read of a push's PR by its branch (NEX-319) sends
+  the pushed branch name (host text from the activity feed) only as a
+  GraphQL variable (`pullRequests(headRefName:)`), never in a query, a
+  path or a URL. Its answer adds only PR numbers, OIDs, counts and
+  flags (`crates/github/src/landed.rs`).
   Compare (NEX-233, part 2) adds paths from the two heads' trees and
   from GitHub's compare. The view cleans them when it draws them
   (`crates/tui/src/components/compare.rs`). Paths never go into a

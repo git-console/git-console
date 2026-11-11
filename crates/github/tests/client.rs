@@ -3474,15 +3474,32 @@ mod landed {
     /// Real answers (cli/cli, 2026-11-06), founder report 2026-11-06: a
     /// commit in a stack is in five open PRs; the pushed branch picks
     /// #14953, at the pushed head. An older push of a merged PR gives the
-    /// PR at its later head. A force-pushed-away commit has no PR, and a
-    /// commit GitHub does not know is `null`: both none. A push to a
-    /// branch no PR of this repo comes from has none either.
+    /// PR at its later head. A force-pushed-away commit has no PR by its
+    /// commit; its branch's one PR names it as the head a force push
+    /// replaced, so it is #14348 (NEX-319, answer of 2026-11-11). A commit
+    /// GitHub does not know is `null`, and its branch has no PR: none. A
+    /// push to a branch no PR of this repo comes from has none either.
     #[tokio::test]
     async fn push_prs_come_from_real_answers() {
         use ngt_core::events::{PrRead, PushPr, PushToRead};
         let (server, gh) = setup().await;
         let answer: Value =
             serde_json::from_str(include_str!("fixtures/push_prs_cli.json")).unwrap();
+        let branches: Value =
+            serde_json::from_str(include_str!("fixtures/push_branch_prs_cli.json")).unwrap();
+        let no_pr = branches["data"]["node"]["b0"].clone();
+        let branch_mock = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(
+                    json!({ "variables": {
+                        "h0": "gone",
+                        "h1": "williammartin-git-real-repo-test-harness",
+                    } })
+                    .to_string(),
+                );
+                then.status(200).json_body(branches);
+            })
+            .await;
         let mock1 = server
             .mock_async(|when, then| {
                 when.method("POST").json_body_includes(
@@ -3555,20 +3572,36 @@ mod landed {
                         (1005, 459, 5)
                     ),
                 },
-                none(3),
+                PushPr {
+                    event_key: "activity:3".into(),
+                    pr: read(
+                        14348,
+                        "bc612ed3d618e6ce6ec9d1f1f66d2d112373e914",
+                        (532, 330, 3)
+                    ),
+                },
                 none(4),
             ]
         );
+        mock1.assert_async().await;
+        branch_mock.assert_async().await;
         // The same commit pushed to another branch: no PR from there.
         let other = [push(
             5,
             "7ab99285057425a0b4bd3838dbea45f5cb2ad0e4",
             "someone-elses-branch",
         )];
-        mock1.assert_async().await;
         server.reset_async().await;
         let one: Value = serde_json::from_str(include_str!("fixtures/push_prs_cli.json")).unwrap();
         let c0 = json!({ "data": { "node": { "c0": one["data"]["node"]["c0"] } } });
+        let b0 = json!({ "data": { "node": { "b0": no_pr } } });
+        let mock3 = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("pullRequests(headRefName");
+                then.status(200).json_body(b0);
+            })
+            .await;
         let mock2 = server
             .mock_async(|when, then| {
                 when.method("POST");
@@ -3577,6 +3610,108 @@ mod landed {
             .await;
         assert_eq!(gh.push_prs("R_1", &other).await.unwrap().reads, [none(5)]);
         mock2.assert_async().await;
+        mock3.assert_async().await;
+    }
+
+    /// NEX-319, real answers (cli/cli, 2026-11-11): force pushes to a
+    /// stack's branches. #14952 (base `bagtoad/triage-ghmock-runner`)
+    /// merged into the layer below, which merged into `trunk`, so GitHub
+    /// gives each pushed commit only #14951, the PR from another branch.
+    /// The commit lookup alone links none of them. The branches' own PRs
+    /// link each push to its PR: #14952 at its head, and for the earlier
+    /// push, as the head a force push made. `bagtoad/triage-ghmock-skill`
+    /// has 4 PRs: the one whose head is the pushed commit is #14960, not
+    /// the newest. The two pushes to one branch ask for it once.
+    #[tokio::test]
+    async fn a_push_to_a_stacked_branch_links_its_own_pr() {
+        use ngt_core::events::{PrRead, PushPr, PushToRead};
+        let (server, gh) = setup().await;
+        let commits: Value =
+            serde_json::from_str(include_str!("fixtures/push_prs_stack_cli.json")).unwrap();
+        let branches: Value =
+            serde_json::from_str(include_str!("fixtures/push_branch_prs_stack_cli.json")).unwrap();
+        let (schema, skill) = (
+            "bagtoad/triage-ghmock-schema",
+            "bagtoad/triage-ghmock-skill",
+        );
+        let push = |id: u64, oid: &str, branch: &str| PushToRead {
+            event_key: format!("activity:{id}"),
+            oid: oid.into(),
+            branch: branch.into(),
+        };
+        let pushes = [
+            push(1, "0f95a906f44f80ce4c718d664bc238e4e8cee8b6", schema),
+            push(2, "810eba8083328420293efab653503c506dd76dc7", skill),
+            push(3, "3138921e9d0854c84d1b7d96001f48df9b7d7bea", schema),
+        ];
+        let mount = |b: Value| {
+            let (server, commits) = (&server, commits.clone());
+            async move {
+                server.reset_async().await;
+                let by_branch = server
+                    .mock_async(|when, then| {
+                        when.method("POST")
+                            .body_includes("pullRequests(headRefName")
+                            .json_body_includes(
+                                json!({ "variables": { "h0": schema, "h1": skill } }).to_string(),
+                            )
+                            .body_excludes("\"h2\"");
+                        then.status(200).json_body(b);
+                    })
+                    .await;
+                let by_commit = server
+                    .mock_async(|when, then| {
+                        when.method("POST").body_includes("associatedPullRequests");
+                        then.status(200).json_body(commits);
+                    })
+                    .await;
+                (by_commit, by_branch)
+            }
+        };
+        let (by_commit, by_branch) = mount(branches.clone()).await;
+        let got = gh.push_prs("R_1", &pushes).await.unwrap();
+        assert!(got.failed.is_empty() && got.error.is_none(), "{got:?}");
+        let pr = |id: u64, number, head: &str, size: (u64, u64, u64)| PushPr {
+            event_key: format!("activity:{id}"),
+            pr: Some(PrRead {
+                number,
+                head_oid: head.into(),
+                size: Some(ngt_core::cache::Size {
+                    additions: size.0,
+                    deletions: size.1,
+                    changed_files: size.2,
+                }),
+            }),
+        };
+        let schema_head = "0f95a906f44f80ce4c718d664bc238e4e8cee8b6";
+        assert_eq!(
+            got.reads,
+            [
+                pr(1, 14952, schema_head, (4029, 100, 23)),
+                pr(
+                    2,
+                    14960,
+                    "810eba8083328420293efab653503c506dd76dc7",
+                    (196, 0, 3)
+                ),
+                pr(3, 14952, schema_head, (4029, 100, 23)),
+            ]
+        );
+        by_commit.assert_async().await;
+        by_branch.assert_async().await;
+
+        // The commit lookup alone links no wrong PR: with no PR from the
+        // branches, #14951 is never the answer.
+        let mut no_pr = branches;
+        for b in ["b0", "b1"] {
+            no_pr["data"]["node"][b] = json!({ "totalCount": 0, "nodes": [] });
+        }
+        let (by_commit, by_branch) = mount(no_pr).await;
+        let got = gh.push_prs("R_1", &pushes).await.unwrap();
+        assert!(got.reads.iter().all(|p| p.pr.is_none()), "{got:?}");
+        assert_eq!(got.reads.len(), 3);
+        by_commit.assert_async().await;
+        by_branch.assert_async().await;
     }
 
     /// Review of #430: what was read stays, whatever fails after it. A
@@ -3608,6 +3743,16 @@ mod landed {
             let first = first.clone();
             async move {
                 server.reset_async().await;
+                // Branch "b" has no PR (NEX-319).
+                server
+                    .mock_async(|when, then| {
+                        when.method("POST")
+                            .body_includes("pullRequests(headRefName");
+                        then.status(200).json_body(json!({ "data": { "node": {
+                            "b0": { "totalCount": 0, "nodes": [] }
+                        } } }));
+                    })
+                    .await;
                 server
                     .mock_async(|when, then| {
                         when.method("POST").json_body_includes(
@@ -3709,6 +3854,16 @@ mod landed {
                 }));
             })
             .await;
+        // Branch "b" has no PR (NEX-319): asked once per batch read.
+        let branch = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("pullRequests(headRefName");
+                then.status(200).json_body(json!({ "data": { "node": {
+                    "b0": { "totalCount": 0, "nodes": [] }
+                } } }));
+            })
+            .await;
         let rest = server
             .mock_async(|when, then| {
                 when.method("POST");
@@ -3738,6 +3893,7 @@ mod landed {
         assert_eq!(read, others);
         assert_eq!(got.failed, ["activity:6"]);
         assert_eq!(failing.calls_async().await + rest.calls_async().await, 7);
+        assert_eq!(branch.calls_async().await, 3, "one per batch read");
 
         let many: Vec<PushToRead> = (1..=100u64)
             .map(|id| PushToRead {

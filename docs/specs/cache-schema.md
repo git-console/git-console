@@ -1768,6 +1768,44 @@ only when the stored field of its own direction is 0.
     - The preview of a landing reads its runs by the row's rule: a
       commit inside a push with no run and no check of its own shows its
       tip's runs, CI and failed checks, and names the tip (`ci_on`).
+66. A push to a stacked branch (schema step 67, NEX-319; cli/cli,
+    ratatui/ratatui, astral-sh/uv, 2026-11-11).
+    - GitHub gives a commit on the default branch only the PR that
+      brought it there. A stacked PR merged into the layer below, so its
+      pushed commits name only that layer's PR (cli/cli `0f95a906`
+      gives #14951, not #14952), and rule 57 found no PR from the
+      branch. In 30 days that was 154 of 200 pushes to a branch on
+      cli/cli, 29 of 44 on ratatui, 1,218 of 1,767 on uv.
+    - For such a push, and for a commit GitHub does not know, the read
+      asks for the branch's own PRs (`pullRequests(headRefName:)`, at
+      most 10) with their head and their force pushes (at most 100
+      each). A PR from the branch in this repo is the push's when
+      GitHub recorded the pushed commit as a head of that PR: its head
+      now, or the head a force push made. Else when a force push on the
+      PR replaced the commit. Only when exactly one PR fits.
+    - Why this rule, not time and not the newest PR: a branch name is
+      reused (cli/cli `bagtoad/triage-ghmock-skill` has 4 PRs; uv's
+      bots reuse one branch for over 100), and a PR is often opened
+      after its first push, so a time window guesses. The pushed commit
+      as the PR's own recorded head is GitHub's evidence. A closed PR's
+      head can be the first commit a new PR from the same branch
+      replaced (uv #22506 and #22511): a head the PR had wins over one
+      it replaced.
+    - None, as before: two PRs fit; the branch has more PRs than were
+      read, or a PR more force pushes; a PR is hidden; no PR names the
+      commit (a plain push inside a PR, later replaced; a push with no
+      PR yet).
+    - Measured on the pushes rule 57 left with no PR: the rule linked
+      146 of 154 on cli/cli, 28 of 29 on ratatui and 951 of 1,218 on
+      uv. On the 361 pushes where the commit gave one PR, it gave the
+      same PR every time.
+    - Cost: one more query per batch of pushes with a gap, one alias per
+      branch: 6 points and 1.5 to 6 s for 50 branches, 1 point for 4.
+      On uv about 40 pushes a day need it, on cli/cli about 5. It runs
+      in the push reads, after every repo's new events and landings.
+      A failure of this query fails its batch, as rule 57 says.
+    - Step 67 marks each push read with no PR and no strike as due, so
+      the next sync reads it again, within the 30 days.
 60. The CI state of a detail's checks (schema step 61).
     - `pr_detail_state.ci_state` is the row's CI state when the detail's
       checks were stored, `''` for none. Kept checks keep theirs (NEX-75).
@@ -1844,7 +1882,8 @@ only when the stored field of its own direction is 0.
     - The events sync reads the PR of each push to a branch
       (`Provider::push_prs`): by the pushed commit, the one PR from the
       pushed branch in this repo that holds it, with the PR's head and
-      size at that read. These reads run after every repo of the sync has
+      size at that read. When the commit's PRs hold none from the
+      branch, the branch's own PRs (rule 66). These reads run after every repo of the sync has
       its new events and landings, before older events: a slow read does
       not hold up the next repo's new events. The feeds are told after
       each repo whose reads changed a row. A push to the default branch,

@@ -81,8 +81,9 @@ pub struct PushToRead {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PushPr {
     pub event_key: String,
-    /// The one PR from the pushed branch that holds the commit. `None`:
-    /// no such PR, more than one, or the host does not know the commit.
+    /// The one PR from the pushed branch that holds the commit, or else
+    /// the one PR of the branch the host records with the commit as a
+    /// head (NEX-319). `None`: no such PR, or more than one.
     pub pr: Option<PrRead>,
 }
 

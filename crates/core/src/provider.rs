@@ -534,8 +534,10 @@ pub trait Provider {
     ) -> impl Future<Output = Result<Vec<crate::landed::PrSize>>> + Send;
 
     /// The PR of each push, in a repo by its node ID: the one PR from
-    /// the pushed branch that holds the pushed commit, with its head and
-    /// size now (founder report 2026-11-06). One answer per push that was
+    /// the pushed branch that holds the pushed commit, or else the one PR
+    /// of the branch the host records with the commit as a head
+    /// (NEX-319), with its head and size now (founder report
+    /// 2026-11-06). One answer per push that was
     /// read. A failure keeps what was read, and names the pushes that
     /// failed (review of #430). `Err`: nothing was read.
     fn push_prs(

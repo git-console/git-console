@@ -338,6 +338,18 @@ actionable.
   PR gives the PR at its final head. A force-pushed-away commit gives
   no PR; an unknown OID gives `null`. 50 aliases cost 1 point and take
   about 1.7 s.
+- A commit on the default branch gives only the PR that brought it
+  there (NEX-319, live 2026-11-11): a stacked PR merged into the layer
+  below names only that layer's PR (cli/cli `0f95a906`: #14951, not
+  #14952). Read the branch's PRs then (`pullRequests(headRefName:)`,
+  every state, also forks' PRs of that name) with
+  `HeadRefForcePushedEvent { beforeCommit afterCommit }`: a PR whose
+  head is, or a force push made, the pushed commit is the push's. A
+  branch a closed PR left is often the start of a new PR from it: its
+  first force push has the old head as `beforeCommit` (uv #22506 and
+  #22511). 50 branches cost 6 points and 1.5 to 6 s. A mock that
+  matches `headRefName` also answers the commit query: match
+  `pullRequests(headRefName`.
 - A batch read that halves on each failure must tell a failure of the
   batch's contents from a failure of the host. The client already sends
   a network or HTTP 5xx failure 3 times (`client::retryable`): halving

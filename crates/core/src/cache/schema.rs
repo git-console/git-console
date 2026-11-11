@@ -1799,6 +1799,14 @@ ALTER TABLE landed_commits ADD COLUMN rollup_failed_push TEXT
 ALTER TABLE landed_commits ADD COLUMN rollup_missing_ms INTEGER
   CHECK (rollup_missing_ms IS NULL OR rollup_read_ms IS NULL);
 "#,
+    // Step 67 (NEX-319): a push to a stacked branch was read with no PR:
+    // GitHub gives its commit only the PR of the layer below. The next
+    // sync reads each push read with no PR again, now also by its
+    // branch's PRs. A push with a strike keeps its wait.
+    r#"
+UPDATE event_pr_reads SET due = 1
+  WHERE pr_number IS NULL AND read_at_ms IS NOT NULL AND failures = 0;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.
