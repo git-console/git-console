@@ -685,7 +685,7 @@ impl Sent {
             | Command::FeedOnScreen(_) => Self::Kept,
             // A versions diff (NEX-233) is its view's read: the view asks
             // again through `reopen` when it is lost.
-            Command::VersionDiff { .. } => Self::Read,
+            Command::CompareDiff { .. } => Self::Read,
             _ => Self::Read,
         }
     }

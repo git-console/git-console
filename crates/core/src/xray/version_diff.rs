@@ -1,5 +1,6 @@
 //! The line diff of one file between two versions of a PR (NEX-233,
-//! part 3): Enter on a file in the compare view.
+//! part 3): each file of the whole compare's diff that Enter in the
+//! compare view opens (NEX-347, `xray::compare_diff`).
 //!
 //! Founder decisions (2026-10-24): "files first, lines next"; line
 //! counts and line diffs between blobs use `similar` (ADR 0021). Versions
@@ -12,6 +13,7 @@
 //! How, by kind of compare:
 //! - A plain push: GitHub's compare patch of the file, with GitHub's
 //!   counts, so the diff and the compare's row show the same numbers.
+//!   The compare of the two heads is read once for all files (`Owns`).
 //!   Only the newer blob is read, for syntax colour and the lines around
 //!   the hunks. A file GitHub sends no patch for (a binary, a diff too
 //!   large to show) is diffed from both blobs, as below.
@@ -35,7 +37,7 @@ use std::time::{Duration, Instant};
 use crate::diff::rows::{DiffRows, Row};
 use crate::diff::{Blob, DiffLine, FileDiff, FileStatus, FileText, Hunk, LineKind, PrDiff};
 use crate::syntax::LineColours;
-use crate::xray::compare::{Compare, CompareFile, How, is_oid};
+use crate::xray::compare::{Compare, CompareFile, How, Lines, OwnChange};
 use crate::{Error, Result};
 
 /// A diff that takes longer is "too slow to diff": a diff cut by a
@@ -1014,9 +1016,82 @@ pub fn build(
     )
 }
 
+/// The own changes a compare's files are read from (NEX-347): read once
+/// for the whole compare, never once per file.
+#[derive(Debug, Clone)]
+pub enum Owns {
+    /// An amend or a squash: the files are diffed from both blobs.
+    None,
+    /// A plain push: GitHub's compare of the two heads, with its patches
+    /// and counts.
+    Pushed(std::sync::Arc<OwnChange>),
+    /// After a new base (NEX-247): each version's own change.
+    NewBase(std::sync::Arc<OwnChange>, std::sync::Arc<OwnChange>),
+}
+
+impl Owns {
+    /// The own changes `compare`'s kind reads its files from: none after
+    /// an amend, GitHub's compare of the two heads after a plain push,
+    /// each version's own change after a new base.
+    pub async fn read<P: crate::provider::Provider>(
+        provider: Option<&P>,
+        compare: &Compare,
+        repo_db_id: u64,
+    ) -> Result<Self> {
+        let connected =
+            || provider.ok_or_else(|| Error::Internal("not connected to the host".into()));
+        let (a, b) = (compare.a.as_str(), compare.b.as_str());
+        Ok(match compare.how {
+            How::Rewritten => Self::None,
+            How::Pushed => Self::Pushed(connected()?.own_change(repo_db_id, a, b).await?),
+            How::NewBase => {
+                let (Some(ma), Some(mb)) = (&compare.a_base, &compare.b_base) else {
+                    return Err(Error::Internal(
+                        "a compare after a new base without its merge bases".into(),
+                    ));
+                };
+                let p = connected()?;
+                Self::NewBase(
+                    p.own_change(repo_db_id, ma, a).await?,
+                    p.own_change(repo_db_id, mb, b).await?,
+                )
+            }
+            How::BaseNotKnown => return Err(no_base()),
+        })
+    }
+}
+
+fn no_base() -> Error {
+    Error::Usage(
+        "base not known (a head is in the base): no line diff between these versions".into(),
+    )
+}
+
+/// Why compared file `f` has no line diff, known before any read.
+pub fn no_lines(compare: &Compare, f: &CompareFile) -> Option<Error> {
+    if f.dir {
+        return Some(Error::Usage("a whole directory: no line diff".into()));
+    }
+    match (compare.how, f.from_base) {
+        (How::BaseNotKnown, _) => Some(no_base()),
+        (How::NewBase, Some(true)) => Some(Error::Usage(
+            "only the new base changed this file: the PR's own change to it is the same in both versions"
+                .into(),
+        )),
+        // GitHub's lists could not tell whether it changed (no patches):
+        // its own changes say why there are no lines.
+        (How::NewBase, None) if f.lines == Lines::NotCounted => Some(Error::Usage(
+            "base not checked for this path (a submodule, or a file that became a directory): no line diff"
+                .into(),
+        )),
+        _ => None,
+    }
+}
+
 /// The line diff of `path` between versions `a` (older) and `b` of PR
-/// `id`, from the stored compare. Stored blobs come from the cache; the
-/// rest from the host, in one query. Stores nothing.
+/// `id`, from their stored compare: one file as the whole compare's read
+/// reads each (`read_file`), with its own changes read for it. A file
+/// with no line diff says why with no request. Stores nothing.
 pub async fn read<P: crate::provider::Provider>(
     provider: Option<&P>,
     cache: &crate::cache::Cache,
@@ -1026,17 +1101,7 @@ pub async fn read<P: crate::provider::Provider>(
     path: &str,
     clock: crate::session::Clock,
 ) -> Result<(VersionDiff, Option<ColourJob>)> {
-    if !is_oid(a) || !is_oid(b) || a == b {
-        return Err(Error::Internal(
-            "a version diff needs two object IDs".into(),
-        ));
-    }
-    let compare: Compare = cache
-        .version_compare(id.clone(), a.to_owned(), b.to_owned())
-        .await?
-        .ok_or_else(|| Error::NotFound {
-            what: "the compare of the two versions in the cache".into(),
-        })?;
+    let compare = stored(cache, id, a, b).await?;
     let f = compare
         .files
         .iter()
@@ -1045,19 +1110,77 @@ pub async fn read<P: crate::provider::Provider>(
             what: "the file in the stored compare".into(),
         })?
         .clone();
-    if f.dir {
-        return Err(Error::Usage("a whole directory has no line diff".into()));
+    if let Some(e) = no_lines(&compare, &f) {
+        return Err(e);
     }
-    match compare.how {
-        How::Pushed | How::Rewritten => {}
+    let owns = Owns::read(provider, &compare, id.repo_db_id).await?;
+    let r = read_file(provider, cache, id, &compare, f, &owns, clock).await?;
+    Ok((r.diff, r.colour))
+}
+
+/// The stored compare of versions `a` and `b` of PR `id`.
+pub async fn stored(
+    cache: &crate::cache::Cache,
+    id: &ngt_proto::PrId,
+    a: &str,
+    b: &str,
+) -> Result<Compare> {
+    if !crate::xray::compare::is_oid(a) || !crate::xray::compare::is_oid(b) || a == b {
+        return Err(Error::Internal(
+            "a version diff needs two object IDs".into(),
+        ));
+    }
+    cache
+        .version_compare(id.clone(), a.to_owned(), b.to_owned())
+        .await?
+        .ok_or_else(|| Error::NotFound {
+            what: "the compare of the two versions in the cache".into(),
+        })
+}
+
+/// One file of a compare, read: its diff, the job that colours it, and
+/// the blob text read from the host for it (the budget's measure).
+#[derive(Debug)]
+pub struct FileRead {
+    pub diff: VersionDiff,
+    pub colour: Option<ColourJob>,
+    pub bytes: u64,
+}
+
+/// The line diff of compared file `f` between the two versions of
+/// `compare` (of PR `id`), by its kind of compare, from `owns`. Stored
+/// blobs come from the cache; the rest from the host, in one query.
+/// Stores nothing. An error of kind `Usage` or `NotFound` is this file's
+/// alone: why it has no lines.
+pub async fn read_file<P: crate::provider::Provider>(
+    provider: Option<&P>,
+    cache: &crate::cache::Cache,
+    id: &ngt_proto::PrId,
+    compare: &Compare,
+    f: CompareFile,
+    owns: &Owns,
+    clock: crate::session::Clock,
+) -> Result<FileRead> {
+    let (a, b) = (compare.a.as_str(), compare.b.as_str());
+    if let Some(e) = no_lines(compare, &f) {
+        return Err(e);
+    }
+    match (compare.how, owns) {
+        (How::Pushed, Owns::Pushed(_)) | (How::Rewritten, Owns::None) => {}
         // After a rebase: the PR's own change at each version (NEX-247).
-        How::NewBase => {
-            return crate::xray::interdiff::read(provider, cache, id, &compare, f, clock).await;
+        (How::NewBase, Owns::NewBase(own_a, own_b)) => {
+            let (diff, colour, bytes) =
+                crate::xray::interdiff::read(provider, cache, id, compare, f, own_a, own_b, clock)
+                    .await?;
+            return Ok(FileRead {
+                diff,
+                colour,
+                bytes,
+            });
         }
-        How::BaseNotKnown => {
-            return Err(Error::Usage(
-                "base not known (a head is in the base): no line diff between these versions"
-                    .into(),
+        _ => {
+            return Err(Error::Internal(
+                "the own changes are not of this compare's kind".into(),
             ));
         }
     }
@@ -1072,14 +1195,29 @@ pub async fn read<P: crate::provider::Provider>(
                 what: "the PR in the cache".into(),
             })
     };
-    // A plain push: GitHub's patch and counts, as the compare's row.
-    let patch = match (compare.how, provider) {
-        (How::Pushed, Some(p)) => p.pushed_patch(id.repo_db_id, a, b, path).await?,
-        (How::Pushed, None) => {
-            return Err(Error::Internal("not connected to the host".into()));
-        }
-        _ => None,
-    };
+    // A plain push: GitHub's patch and counts, as the compare's row. No
+    // patch (a binary, a diff too large to show, a file past the list's
+    // end): diffed from both blobs.
+    let patch =
+        match owns {
+            Owns::Pushed(own) => own.files.iter().find(|o| o.path == f.path).and_then(|o| {
+                match (&o.patch, o.lines) {
+                    (
+                        Some(patch),
+                        Lines::Counted {
+                            additions,
+                            deletions,
+                        },
+                    ) => Some(FilePatch {
+                        patch: patch.clone(),
+                        additions,
+                        deletions,
+                    }),
+                    _ => None,
+                }
+            }),
+            _ => None,
+        };
     let old = if patch.is_some() { Side::Absent } else { old };
     let wanted: Vec<&BlobAt> = [&old, &new]
         .into_iter()
@@ -1113,6 +1251,7 @@ pub async fn read<P: crate::provider::Provider>(
         }
         read
     };
+    let bytes = read.iter().map(crate::xray::compare::fetched_bytes).sum();
     let text_of = |side: &Side, which: &str| -> Result<Text> {
         let Side::At(at) = side else {
             return Ok(Text::Absent);
@@ -1136,11 +1275,16 @@ pub async fn read<P: crate::provider::Provider>(
     let old = text_of(&old, "older")?;
     let new = text_of(&new, "newer")?;
     let (a, b) = (a.to_owned(), b.to_owned());
-    tokio::task::spawn_blocking(move || {
+    let (diff, colour) = tokio::task::spawn_blocking(move || {
         build(&f, &a, &b, &old, &new, patch, started, DIFF_DEADLINE)
     })
     .await
-    .map_err(|e| Error::stopped("the diff worker", &e))
+    .map_err(|e| Error::stopped("the diff worker", &e))?;
+    Ok(FileRead {
+        diff,
+        colour,
+        bytes,
+    })
 }
 
 #[cfg(test)]

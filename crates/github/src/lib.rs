@@ -510,16 +510,6 @@ impl Provider for GitHub {
         blobs::blobs_at(&self.client, full_name, at).await
     }
 
-    async fn pushed_patch(
-        &self,
-        repo_db_id: u64,
-        a: &str,
-        b: &str,
-        path: &str,
-    ) -> Result<Option<ngt_core::xray::version_diff::FilePatch>> {
-        compare::pushed_patch(&self.client, repo_db_id, a, b, path).await
-    }
-
     async fn own_change(
         &self,
         repo_db_id: u64,

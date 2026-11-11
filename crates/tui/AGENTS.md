@@ -667,3 +667,13 @@ actionable.
   folded (`version_open`). A test that walks the tree from `g` with
   `j` counts a folded replaced version as one row; unfold it with `l`
   first to reach its gone commit.
+
+- The versions diff (NEX-347) holds the whole compare: `DiffView`'s
+  `compared` is the last `WholeDiff` step (per file: its kind, whether
+  it is still read, its text). A file not read yet has one `Row::Note`
+  from core; the view draws it as `status::reading` with the theme's
+  ellipsis (`waiting`), never core's text. Counts of a file with no
+  lines or not read are left out (`has_counts`) in the header, the
+  pane and the large header. The compare learns the file the diff
+  left on through `diff::FileAt` (`on_leave` writes it, `came_back`
+  reads it). `whole` (the files shown whole by `E`) is another field.

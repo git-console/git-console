@@ -22,7 +22,7 @@ pub const READ_FAILED: &str = "read failed";
 
 /// `Reading the checks…`: the one word for data on its way (NEX-231),
 /// from the cache or from the host.
-fn reading(what: &str, ellipsis: &str) -> String {
+pub fn reading(what: &str, ellipsis: &str) -> String {
     format!(" Reading {what}{ellipsis}")
 }
 

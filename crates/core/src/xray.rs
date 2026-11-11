@@ -21,6 +21,7 @@ use crate::{Error, Result};
 pub mod codeowners;
 pub mod commit_diff;
 pub mod compare;
+pub mod compare_diff;
 pub mod interdiff;
 pub mod path;
 pub mod since;

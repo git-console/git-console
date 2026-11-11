@@ -999,6 +999,14 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- Enter in "Versions compared" opens one diff of the whole compare at
+  the chosen file (NEX-347), not a diff of that file alone: every file
+  the compare lists open, in its order, with `}`/`{`, the files pane
+  and `/`. Each file keeps its rules (GitHub's patch after a push, the
+  blob diff after an amend, the patch of patches after a rebase). The
+  chosen file shows at once; the others are read after it and say
+  "Reading this file…" until they come, within the 20 MB budget of
+  file text. Esc goes back to the compare at the file you were on.
 - A new repo in Activity and Landed shows within seconds (NEX-337, GitHub
   #485). The world sync reads the newest events page of every repo
   first, then the rest of each repo's pages and its landings. A repo

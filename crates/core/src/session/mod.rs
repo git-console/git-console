@@ -403,29 +403,27 @@ pub enum Update {
         message: String,
         counting: bool,
     },
-    /// The line diff of `path` between versions `a` (older) and `b` of
-    /// PR `id` (NEX-233), built off the UI loop.
-    VersionDiff {
+    /// The whole compare of versions `a` (older) and `b` of PR `id` as
+    /// one diff (NEX-347), as one step of reading left it, built off the
+    /// UI loop. More come while `whole.reading`.
+    CompareDiff {
         id: PrId,
         a: String,
         b: String,
-        path: String,
-        diff: std::sync::Arc<crate::xray::version_diff::VersionDiff>,
+        whole: std::sync::Arc<crate::xray::compare_diff::WholeDiff>,
     },
-    /// The syntax colour of that line diff, found after it (NEX-233).
-    VersionColours {
+    /// The syntax colour of one file of that diff, found after its rows.
+    CompareColours {
         id: PrId,
         a: String,
         b: String,
-        path: String,
-        colours: std::sync::Arc<crate::xray::version_diff::Colours>,
+        colours: std::sync::Arc<crate::xray::compare_diff::FileColours>,
     },
-    /// The line diff could not be read or built: why. Nothing was stored.
-    VersionDiffFailed {
+    /// The whole diff could not be read: why. Nothing was stored.
+    CompareDiffFailed {
         id: PrId,
         a: String,
         b: String,
-        path: String,
         message: String,
     },
     /// One commit of a PR as a diff (NEX-258, commit steps), with the PR's
@@ -682,11 +680,11 @@ impl Update {
             Self::XrayFailed { .. } => "XrayFailed",
             Self::Compare { .. } => "Compare",
             Self::CompareFailed { .. } => "CompareFailed",
-            Self::VersionDiff { .. } => "VersionDiff",
-            Self::VersionDiffFailed { .. } => "VersionDiffFailed",
+            Self::CompareDiff { .. } => "CompareDiff",
+            Self::CompareDiffFailed { .. } => "CompareDiffFailed",
             Self::CommitDiff { .. } => "CommitDiff",
             Self::CommitDiffFailed { .. } => "CommitDiffFailed",
-            Self::VersionColours { .. } => "VersionColours",
+            Self::CompareColours { .. } => "CompareColours",
             Self::Viewed { .. } => "Viewed",
             Self::ViewedFailed { .. } => "ViewedFailed",
             Self::FilesFailed { .. } => "FilesFailed",
@@ -915,16 +913,20 @@ pub enum Command {
     /// The compare of PR `id` left the screen (NEX-233): its counting
     /// stops.
     CompareLeft(PrId),
-    /// The line diff of `path` between versions `a` (older) and `b` of PR
-    /// `id`, from their stored compare (NEX-233): blobs from the cache,
-    /// else from the host in the user lane, built on the blocking pool.
-    /// Stores nothing. One at a time; a newer one replaces it. Answered
-    /// with `VersionDiff` or `VersionDiffFailed`.
-    VersionDiff {
+    /// The whole compare of versions `a` (older) and `b` of PR `id` as one
+    /// diff (NEX-347): `paths` in the compare's order, read from their
+    /// stored compare one at a time from `first` on (an index into
+    /// `paths`), the first in the user lane, the rest in the background
+    /// lane. Blobs from the cache, else from the host. Stores nothing.
+    /// One at a time; a newer one replaces it, and `DiffLeft` of its PR
+    /// stops it. Answered with `CompareDiff` after each step, then
+    /// `CompareColours` per file, or `CompareDiffFailed`.
+    CompareDiff {
         id: PrId,
         a: String,
         b: String,
-        path: String,
+        paths: Vec<String>,
+        first: usize,
     },
     /// One commit of a PR as a diff (NEX-258, commit steps; `None`: the
     /// first that is not a merge). Answered with `CommitDiff` or
@@ -1884,6 +1886,26 @@ async fn fetch_by_number<P: Provider>(
 /// Work that runs while the loop serves commands.
 type Pending<'a, P> = Pin<Box<dyn Future<Output = Done<P>> + Send + 'a>>;
 
+/// The colour jobs of a whole compare's diff (NEX-347), in read order:
+/// its PR, heads, path, job and where its rows start.
+type CompareColours = std::collections::VecDeque<(
+    PrId,
+    String,
+    String,
+    String,
+    crate::xray::version_diff::ColourJob,
+    usize,
+)>;
+
+/// The next colour job of a whole compare's diff, as a pending answer.
+fn next_compare_colour<'a, P: 'a>(queue: &mut CompareColours) -> Option<Pending<'a, P>> {
+    let (id, a, b, path, job, start) = queue.pop_front()?;
+    Some(Box::pin(async move {
+        let result = job.run_async().await;
+        Done::CompareColoured(id, a, b, path, start, result)
+    }))
+}
+
 enum Done<P> {
     Connected(Result<Connected<P>>),
     Synced(std::result::Result<(), Failure>),
@@ -1928,18 +1950,12 @@ enum Done<P> {
         PathBuf,
         Result<crate::xray::compare::Counted>,
     ),
-    /// A version diff (NEX-233): the PR, both heads, the path, and the
-    /// cache of the account it read.
-    VersionDiffed(
-        PrId,
-        String,
-        String,
-        String,
+    /// A step of a whole compare's diff (NEX-347): the read, the cache
+    /// of the account it read, and the diff as it stands.
+    CompareDiffStep(
+        Box<crate::xray::compare_diff::Job>,
         PathBuf,
-        Result<(
-            crate::xray::version_diff::VersionDiff,
-            Option<crate::xray::version_diff::ColourJob>,
-        )>,
+        Result<crate::xray::compare_diff::WholeDiff>,
     ),
     /// A commit's diff (NEX-258): the PR, the commit asked for, the cache
     /// of the account it read.
@@ -1958,12 +1974,14 @@ enum Done<P> {
         PathBuf,
         Result<crate::xray::since::Since>,
     ),
-    /// A version diff's colours (NEX-233), for its PR, heads and path.
-    VersionColoured(
+    /// A file's colours in a whole compare's diff (NEX-347), for its
+    /// PR, heads and path, and where its rows start in its own diff.
+    CompareColoured(
         PrId,
         String,
         String,
         String,
+        usize,
         Result<crate::xray::version_diff::Colours>,
     ),
     /// Syntax colour, and the cache of the account it read.
@@ -5349,64 +5367,87 @@ impl<P: Provider + Send + Sync> Session<P> {
         self.send(update).await
     }
 
-    /// A version diff ended (NEX-233): send it, or why it failed, and
-    /// return the job that colours it. A result for an account no longer
-    /// on screen is dropped; one whose account never showed (`cache`
-    /// empty) says why.
-    async fn version_diffed<'a>(
+    /// The next step of a whole compare's diff (NEX-347). `user`: the
+    /// user waits for it (the first step).
+    fn compare_step<'a>(
         &self,
-        id: PrId,
-        a: String,
-        b: String,
-        path: String,
-        cache: PathBuf,
-        result: Result<(
-            crate::xray::version_diff::VersionDiff,
-            Option<crate::xray::version_diff::ColourJob>,
-        )>,
-    ) -> (bool, Option<Pending<'a, P>>)
+        mut job: Box<crate::xray::compare_diff::Job>,
+        user: bool,
+    ) -> Pending<'a, P>
     where
         P: 'a,
     {
+        let (provider, shown, clock) = (self.provider.clone(), self.shown.clone(), self.clock);
+        let work = async move {
+            match shown {
+                Some((cache, _)) => {
+                    let r = crate::xray::compare_diff::step(
+                        provider.as_deref(),
+                        &cache,
+                        &mut job,
+                        clock,
+                    )
+                    .await;
+                    Done::CompareDiffStep(job, cache.path().to_owned(), r)
+                }
+                None => Done::CompareDiffStep(
+                    job,
+                    PathBuf::new(),
+                    Err(Error::Internal("no account yet".into())),
+                ),
+            }
+        };
+        if user {
+            Box::pin(as_user(work))
+        } else {
+            Box::pin(work)
+        }
+    }
+
+    /// A step of a whole compare's diff ended (NEX-347): send the diff,
+    /// or why it failed. Returns the job, to read on, when files are left
+    /// and the answer was this account's.
+    async fn compare_stepped(
+        &self,
+        job: Box<crate::xray::compare_diff::Job>,
+        cache: PathBuf,
+        result: Result<crate::xray::compare_diff::WholeDiff>,
+    ) -> (bool, Option<Box<crate::xray::compare_diff::Job>>) {
         let ours = cache.as_os_str().is_empty()
             || self.shown.as_ref().is_some_and(|(c, _)| c.path() == cache);
         if !ours {
             return (true, None);
         }
-        let mut colour: Option<Pending<'a, P>> = None;
-        let update = match result {
-            Ok((diff, job)) => {
-                colour = job.map(|job| {
-                    let (id, a, b, path) = (id.clone(), a.clone(), b.clone(), path.clone());
-                    Box::pin(async move {
-                        let result = job.run_async().await;
-                        Done::VersionColoured(id, a, b, path, result)
-                    }) as Pending<'a, P>
-                });
-                Update::VersionDiff {
-                    id,
-                    a,
-                    b,
-                    path,
-                    diff: std::sync::Arc::new(diff),
-                }
+        let (id, a, b) = (job.id.clone(), job.a.clone(), job.b.clone());
+        match result {
+            Ok(whole) => {
+                let alive = self
+                    .send(Update::CompareDiff {
+                        id,
+                        a,
+                        b,
+                        whole: std::sync::Arc::new(whole),
+                    })
+                    .await;
+                (alive, Some(job))
             }
             Err(e) => {
                 tracing::warn!(
                     code = e.code().as_str(),
-                    "a version diff failed: {}",
+                    "a whole compare's diff failed: {}",
                     e.log_text()
                 );
-                Update::VersionDiffFailed {
-                    id,
-                    a,
-                    b,
-                    path,
-                    message: e.to_string(),
-                }
+                let alive = self
+                    .send(Update::CompareDiffFailed {
+                        id,
+                        a,
+                        b,
+                        message: e.to_string(),
+                    })
+                    .await;
+                (alive, None)
             }
-        };
-        (self.send(update).await, colour)
+        }
     }
 
     /// Colour files of the stored diff (NEX-72) as one job. `user`: the
@@ -6497,9 +6538,11 @@ pub async fn run<P, C, F>(
     let mut compare_pending: Option<Pending<'_, P>> = None;
     let mut compare_for: Option<(PrId, String, String)> = None;
     let mut count_pending: Option<Pending<'_, P>> = None;
-    // One version diff at a time; a newer one replaces it, and its
-    // colours, found after its rows (NEX-233).
+    // One whole compare's diff at a time (NEX-347); a newer one replaces
+    // it, and its colours, found after its rows, one file at a time.
     let mut version_pending: Option<Pending<'_, P>> = None;
+    let mut compare_diff_for: Option<PrId> = None;
+    let mut compare_colours: CompareColours = std::collections::VecDeque::new();
     // The commit diff the user waits for (NEX-258): a newer ask replaces it.
     let mut commit_pending: Option<Pending<'_, P>> = None;
     let mut version_colour_pending: Option<Pending<'_, P>> = None;
@@ -7198,29 +7241,15 @@ pub async fn run<P, C, F>(
                     })));
                     true
                 }
-                Some(Command::VersionDiff { id, a, b, path }) => {
+                Some(Command::CompareDiff { id, a, b, paths, first }) => {
+                    // A newer whole diff replaces the one before, and its
+                    // colours.
                     version_colour_pending = None;
-                    // The user waits for the lines (NEX-154).
-                    let (provider, shown, clock) = (s.provider.clone(), s.shown.clone(), s.clock);
-                    version_pending = Some(Box::pin(as_user(async move {
-                        let (cache, result) = match shown {
-                            Some((cache, _)) => {
-                                let r = crate::xray::version_diff::read(
-                                    provider.as_deref(),
-                                    &cache,
-                                    &id,
-                                    &a,
-                                    &b,
-                                    &path,
-                                    clock,
-                                )
-                                .await;
-                                (cache.path().to_owned(), r)
-                            }
-                            None => (PathBuf::new(), Err(Error::Internal("no account yet".into()))),
-                        };
-                        Done::VersionDiffed(id, a, b, path, cache, result)
-                    })));
+                    compare_colours.clear();
+                    compare_diff_for = Some(id.clone());
+                    let job = crate::xray::compare_diff::Job::new(id, a, b, paths, first);
+                    // The user waits for the first file (NEX-154).
+                    version_pending = Some(s.compare_step(Box::new(job), true));
                     true
                 }
                 Some(Command::CompareLeft(id)) => {
@@ -7241,6 +7270,13 @@ pub async fn run<P, C, F>(
                 Some(Command::DiffLeft(id)) => {
                     if s.diff_shown.as_ref() == Some(&id) {
                         s.diff_shown = None;
+                    }
+                    // A whole compare's diff reads for nobody now (NEX-347).
+                    if compare_diff_for.as_ref() == Some(&id) {
+                        compare_diff_for = None;
+                        version_pending = None;
+                        version_colour_pending = None;
+                        compare_colours.clear();
                     }
                     colour_queue.retain(|(queued, ..)| *queued != id);
                     ahead_queue.retain(|(queued, _)| *queued != id);
@@ -7343,10 +7379,10 @@ pub async fn run<P, C, F>(
                     | Done::CommitFilesRead(..)
                     | Done::Compared(..)
                     | Done::Counted(..)
-                    | Done::VersionDiffed(..)
+                    | Done::CompareDiffStep(..)
                     | Done::CommitDiffed(..)
                     | Done::SinceDiffed(..)
-                    | Done::VersionColoured(..)
+                    | Done::CompareColoured(..)
                     | Done::Coloured(..)
                     | Done::ViewedRead(..)
                     | Done::FilesRead(..)
@@ -7585,27 +7621,39 @@ pub async fn run<P, C, F>(
             done = async { version_pending.as_mut().expect("guarded").await }, if version_pending.is_some() => {
                 version_pending = None;
                 match done {
-                    Done::VersionDiffed(id, a, b, path, cache, result) => {
-                        let (alive, colour) = s.version_diffed(id, a, b, path, cache, result).await;
-                        version_colour_pending = colour;
+                    Done::CompareDiffStep(job, cache, result) => {
+                        let (alive, job) = s.compare_stepped(job, cache, result).await;
+                        if let Some(mut job) = job {
+                            // Its colours wait in turn; the lines first.
+                            while let Some((path, colour, start)) = job.next_colour() {
+                                compare_colours.push_back((job.id.clone(), job.a.clone(), job.b.clone(), path, colour, start));
+                            }
+                            if !job.done() {
+                                version_pending = Some(s.compare_step(job, false));
+                            }
+                        }
+                        if version_colour_pending.is_none() {
+                            version_colour_pending = next_compare_colour(&mut compare_colours);
+                        }
                         alive
                     }
-                    _ => unreachable!("only version diffs run here"),
+                    _ => unreachable!("only whole compare diffs run here"),
                 }
             },
             done = async { version_colour_pending.as_mut().expect("guarded").await }, if version_colour_pending.is_some() => {
-                version_colour_pending = None;
+                version_colour_pending = next_compare_colour(&mut compare_colours);
                 match done {
-                    Done::VersionColoured(id, a, b, path, Ok(colours)) => {
-                        s.send(Update::VersionColours { id, a, b, path, colours: Arc::new(colours) }).await
+                    Done::CompareColoured(id, a, b, path, start, Ok(colours)) => {
+                        let colours = crate::xray::compare_diff::relative(path, colours, start);
+                        s.send(Update::CompareColours { id, a, b, colours: Arc::new(colours) }).await
                     }
-                    Done::VersionColoured(_, _, _, _, Err(e)) => {
+                    Done::CompareColoured(.., Err(e)) => {
                         // The lines stay plain, as a file of no known
                         // language does.
-                        tracing::warn!("a version diff got no colour: {}", e.log_text());
+                        tracing::warn!("a file of a whole compare got no colour: {}", e.log_text());
                         true
                     }
-                    _ => unreachable!("only version colours run here"),
+                    _ => unreachable!("only whole compare colours run here"),
                 }
             },
             done = async { count_pending.as_mut().expect("guarded").await }, if count_pending.is_some() => {

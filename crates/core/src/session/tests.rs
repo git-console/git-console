@@ -149,9 +149,6 @@ struct State {
     /// `blobs_at` answers and calls (NEX-233).
     blobs_at: Mutex<VecDeque<Result<Vec<crate::xray::version_diff::Fetched>>>>,
     blobs_at_calls: Mutex<Vec<Vec<crate::xray::version_diff::BlobAt>>>,
-    /// `pushed_patch` answers and calls (NEX-233).
-    pushed_patches: Mutex<VecDeque<Result<Option<crate::xray::version_diff::FilePatch>>>>,
-    pushed_patch_calls: Mutex<Vec<String>>,
     /// `own_change` answers (NEX-247), and each call's base and head.
     owns: Mutex<VecDeque<Result<crate::xray::compare::OwnChange>>>,
     own_calls: Mutex<Vec<(String, String)>>,
@@ -562,23 +559,6 @@ impl Provider for Fake {
         }
         let next = self.0.blobs_at.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no blobs_at answer".into())))
-    }
-
-    async fn pushed_patch(
-        &self,
-        _repo_db_id: u64,
-        _a: &str,
-        _b: &str,
-        path: &str,
-    ) -> Result<Option<crate::xray::version_diff::FilePatch>> {
-        self.0.request("pushed_patch").await;
-        self.0
-            .pushed_patch_calls
-            .lock()
-            .unwrap()
-            .push(path.to_owned());
-        let next = self.0.pushed_patches.lock().unwrap().pop_front();
-        next.unwrap_or_else(|| Err(Error::Internal("no pushed_patch answer".into())))
     }
 
     async fn own_change(
@@ -16858,132 +16838,112 @@ mod compare {
         assert_eq!(state.blobs_at_calls.lock().unwrap().len(), 2);
     }
 
-    /// A version diff's path, and its counts or why it failed.
-    type Told = (String, Result<(u64, u64), String>);
+    /// What a whole compare's diff says of each file: its path, and its
+    /// counts once read, else its note (`waiting` when not read yet).
+    type Told = Vec<(String, Result<(u64, u64), String>)>;
 
-    /// The version diff a session sends, by what it names.
-    fn version_diff(u: &Update) -> Option<Told> {
+    fn whole(u: &Update) -> Option<&crate::xray::compare_diff::WholeDiff> {
         match u {
-            Update::VersionDiff {
-                path, diff, a, b, ..
-            } if *a == o('a') && *b == o('b') => {
-                let f = &diff.rows.diff.files[0];
-                Some((path.clone(), Ok((f.additions, f.deletions))))
-            }
-            Update::VersionDiffFailed {
-                path,
-                message,
-                a,
-                b,
-                ..
-            } if *a == o('a') && *b == o('b') => Some((path.clone(), Err(message.clone()))),
+            Update::CompareDiff { whole, a, b, .. } if *a == o('a') && *b == o('b') => Some(whole),
             _ => None,
         }
     }
 
-    fn ask_lines(path: &str) -> Command {
-        Command::VersionDiff {
+    fn told(w: &crate::xray::compare_diff::WholeDiff) -> Told {
+        let d = &w.rows;
+        (0..d.files().len())
+            .map(|i| {
+                let f = &d.files()[i];
+                let first = crate::xray::compare_diff::rows_start(d, i).unwrap();
+                let said = match (&w.files[i], d.rows.get(first)) {
+                    (s, _) if s.waiting => Err("waiting".to_owned()),
+                    (s, _) if s.kind.is_some() && f.patch.is_some() => {
+                        Ok((f.additions, f.deletions))
+                    }
+                    (_, Some(crate::diff::rows::Row::Note(n))) => Err(n.clone()),
+                    _ => Err("no note".to_owned()),
+                };
+                (f.path.clone(), said)
+            })
+            .collect()
+    }
+
+    fn ask_whole(n: usize, first: usize) -> Command {
+        Command::CompareDiff {
             id: pr_id(1),
             a: o('a'),
             b: o('b'),
-            path: path.into(),
+            paths: (0..n).map(|i| format!("f{i}.rs")).collect(),
+            first,
         }
     }
 
-    /// NEX-233 part 3: Enter on a file reads both blobs in the user lane,
-    /// in one request, and the answer names the versions and the path.
-    /// Blobs the cache holds are not read again. Nothing is stored.
-    #[tokio::test(start_paused = true)]
-    async fn a_version_diff_reads_its_blobs_for_the_user() {
+    /// One file's two blobs: one line at the older head, `n` at the newer.
+    fn grown(n: usize) -> Result<Vec<Fetched>> {
         use crate::diff::Blob;
-        use crate::xray::version_diff::{BlobAt, Fetched};
+        let new: String = (0..n).map(|i| format!("x{i}\n")).collect();
+        Ok(vec![
+            Fetched::Blob(Blob::Text("x0\n".into())),
+            Fetched::Blob(Blob::Text(new)),
+        ])
+    }
+
+    /// NEX-347: Enter on a file reads the whole compare, the chosen file
+    /// first and for the user: it shows at once, every other file says
+    /// it is not read yet. Then the files after it, then those before
+    /// it, in the background lane. Each file keeps its own counts; the
+    /// files stay in the compare's order. Nothing is stored.
+    #[tokio::test(start_paused = true)]
+    async fn a_whole_compare_reads_the_chosen_file_first() {
         fresh_clock();
-        let (mut run, state, dir) = open_session("version-diff").await;
+        let (mut run, state, dir) = open_session("whole-compare").await;
         let cache = Cache::open(&dir.0, &owner()).unwrap();
-        let c = rewritten(2);
+        let c = rewritten(3);
         cache
             .record_version_compare(pr_id(1), c.clone())
-            .await
-            .unwrap();
-        state.blobs_at.lock().unwrap().push_back(Ok(vec![
-            Fetched::Blob(Blob::Text("x\n".into())),
-            Fetched::Blob(Blob::Text("x\ny\nz\n".into())),
-        ]));
-        run.send(ask_lines("f0.rs")).await;
-        let got = run.until(|u| version_diff(u).is_some()).await;
-        assert_eq!(version_diff(&got), Some(("f0.rs".into(), Ok((2, 0)))));
-        assert_eq!(state.lanes_of("blobs_at"), [Lane::User]);
-        assert_eq!(
-            *state.blobs_at_calls.lock().unwrap(),
-            [vec![
-                BlobAt {
-                    oid: c.files[0].a_blob.clone(),
-                    commit: o('a'),
-                    path: "f0.rs".into(),
-                },
-                BlobAt {
-                    oid: c.files[0].b_blob.clone(),
-                    commit: o('b'),
-                    path: "f0.rs".into(),
-                },
-            ]]
-        );
-        // The newer blob is stored (the PR's diff names it): only the
-        // older one is asked for.
-        let (a1, b1) = (
-            c.files[1].a_blob.clone().unwrap(),
-            c.files[1].b_blob.clone().unwrap(),
-        );
-        cache
-            .record_pr_diff(
-                pr_id(1),
-                clock(),
-                crate::diff::PrDiff {
-                    head_oid: o('b'),
-                    base_oid: o('f'),
-                    base_ref: None,
-                    files: vec![crate::diff::FileDiff {
-                        path: "f1.rs".into(),
-                        previous_path: None,
-                        status: crate::diff::FileStatus::Modified,
-                        additions: 1,
-                        deletions: 1,
-                        patch: Some("@@ -1 +1 @@\n-a\n+b".into()),
-                        blob_oid: Some(b1.clone()),
-                    }],
-                    files_total: 1,
-                    fetched_at_ms: clock(),
-                    blob_oids_known: true,
-                },
-            )
-            .await
-            .unwrap();
-        cache
-            .record_blobs(clock(), vec![(b1, Blob::Text("b\n".into()))])
             .await
             .unwrap();
         state
             .blobs_at
             .lock()
             .unwrap()
-            .push_back(Ok(vec![Fetched::Blob(Blob::Text("a\n".into()))]));
-        run.send(ask_lines("f1.rs")).await;
-        let got = run.until(|u| version_diff(u).is_some()).await;
-        assert_eq!(version_diff(&got), Some(("f1.rs".into(), Ok((1, 1)))));
+            .extend([grown(2), grown(3), grown(4)]);
+        run.send(ask_whole(3, 1)).await;
+        let got = run.until(|u| whole(u).is_some()).await;
+        let w = whole(&got).unwrap();
+        assert!(w.reading);
+        let waiting = || Err("waiting".to_owned());
         assert_eq!(
-            state.blobs_at_calls.lock().unwrap()[1],
-            [BlobAt {
-                oid: Some(a1),
-                commit: o('a'),
-                path: "f1.rs".into(),
-            }]
+            told(w),
+            [
+                ("f0.rs".into(), waiting()),
+                ("f1.rs".into(), Ok((1, 0))),
+                ("f2.rs".into(), waiting()),
+            ]
         );
-        // A failed read says why, for its path; the compare stays.
-        run.send(ask_lines("f0.rs")).await;
-        let got = run.until(|u| version_diff(u).is_some()).await;
-        assert!(
-            matches!(version_diff(&got), Some((p, Err(m))) if p == "f0.rs" && m.contains("no blobs_at answer")),
-            "{got:?}"
+        let last = run.until(|u| whole(u).is_some_and(|w| !w.reading)).await;
+        let w = whole(&last).unwrap();
+        assert_eq!(
+            told(w),
+            [
+                ("f0.rs".into(), Ok((3, 0))),
+                ("f1.rs".into(), Ok((1, 0))),
+                ("f2.rs".into(), Ok((2, 0))),
+            ]
+        );
+        assert_eq!(w.error, None);
+        assert!(!w.budget_reached);
+        let paths: Vec<String> = state
+            .blobs_at_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|at| at[0].path.clone())
+            .collect();
+        assert_eq!(paths, ["f1.rs", "f2.rs", "f0.rs"]);
+        assert_eq!(
+            state.lanes_of("blobs_at"),
+            [Lane::User, Lane::Background, Lane::Background]
         );
         let stored = cache
             .version_compare(pr_id(1), o('a'), o('b'))
@@ -16993,63 +16953,221 @@ mod compare {
         assert_eq!(stored, c);
     }
 
+    /// A host failure stops the read: the files left say why, the diff
+    /// says it stopped, and the files read stay. A file's own reason
+    /// (its text is gone) is its note alone; the others still read.
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_read_stops_and_says_so() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("whole-compare-failed").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_version_compare(pr_id(1), rewritten(3))
+            .await
+            .unwrap();
+        state.blobs_at.lock().unwrap().extend([
+            grown(2),
+            Ok(vec![
+                Fetched::Blob(crate::diff::Blob::Text("x\n".into())),
+                Fetched::Missing,
+            ]),
+        ]);
+        run.send(ask_whole(3, 0)).await;
+        let last = run.until(|u| whole(u).is_some_and(|w| !w.reading)).await;
+        let w = whole(&last).unwrap();
+        let said = told(w);
+        assert_eq!(said[0], ("f0.rs".into(), Ok((1, 0))));
+        assert!(
+            matches!(&said[1].1, Err(n) if n.contains("text at the newer version")),
+            "{said:?}"
+        );
+        assert!(
+            matches!(&said[2].1, Err(n) if n.starts_with("not read: ") && n.contains("no blobs_at answer") && n.ends_with("r tries again")),
+            "{said:?}"
+        );
+        assert!(
+            w.error
+                .as_deref()
+                .is_some_and(|e| e.contains("no blobs_at answer"))
+        );
+    }
+
+    /// The budget of blob text counting has (20 MB) holds for the whole
+    /// diff: the files past it say so and are not read.
+    #[tokio::test(start_paused = true)]
+    async fn the_files_past_the_budget_are_not_read() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("whole-compare-budget").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_version_compare(pr_id(1), rewritten(3))
+            .await
+            .unwrap();
+        let half = crate::xray::compare::COUNT_BUDGET_BYTES / 2;
+        state.blobs_at.lock().unwrap().push_back(Ok(vec![
+            Fetched::NotUtf8 { bytes: half },
+            Fetched::NotUtf8 { bytes: half },
+        ]));
+        run.send(ask_whole(3, 0)).await;
+        let last = run.until(|u| whole(u).is_some_and(|w| !w.reading)).await;
+        let w = whole(&last).unwrap();
+        assert!(w.budget_reached);
+        let said = told(w);
+        assert!(
+            matches!(&said[0].1, Err(n) if n.contains("not UTF-8")),
+            "{said:?}"
+        );
+        for (_, note) in &said[1..] {
+            assert_eq!(note, &Err(crate::xray::compare_diff::past_budget()));
+        }
+        assert_eq!(state.blobs_at_calls.lock().unwrap().len(), 1);
+    }
+
+    /// After a plain push GitHub's compare of the two heads is read once
+    /// for every file: each file shows its patch and counts, and only the
+    /// newer blob is read.
+    #[tokio::test(start_paused = true)]
+    async fn a_push_reads_githubs_compare_once() {
+        use crate::xray::compare::{OwnChange, OwnFile};
+        fresh_clock();
+        let (mut run, state, dir) = open_session("whole-compare-push").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let mut c = rewritten(2);
+        c.how = How::Pushed;
+        cache.record_version_compare(pr_id(1), c).await.unwrap();
+        let own = |path: &str, patch: &str, additions| OwnFile {
+            path: path.into(),
+            previous_path: None,
+            status: crate::diff::FileStatus::Modified,
+            blob: None,
+            lines: Lines::Counted {
+                additions,
+                deletions: 1,
+            },
+            patch: Some(patch.into()),
+        };
+        state.owns.lock().unwrap().push_back(Ok(OwnChange {
+            files: vec![
+                own("f0.rs", "@@ -1 +1,2 @@\n-a\n+b\n+c", 2),
+                own("f1.rs", "@@ -1 +1 @@\n-a\n+b", 1),
+            ],
+            complete: true,
+        }));
+        let blob = || {
+            Ok(vec![Fetched::Blob(crate::diff::Blob::Text(
+                "b\nc\n".into(),
+            ))])
+        };
+        state.blobs_at.lock().unwrap().extend([blob(), blob()]);
+        run.send(ask_whole(2, 0)).await;
+        let last = run.until(|u| whole(u).is_some_and(|w| !w.reading)).await;
+        assert_eq!(
+            told(whole(&last).unwrap()),
+            [("f0.rs".into(), Ok((2, 1))), ("f1.rs".into(), Ok((1, 1)))]
+        );
+        assert_eq!(*state.own_calls.lock().unwrap(), [(o('a'), o('b'))]);
+        let calls = state.blobs_at_calls.lock().unwrap();
+        assert!(
+            calls
+                .iter()
+                .all(|at| at.len() == 1 && at[0].commit == o('b')),
+            "{calls:?}"
+        );
+    }
+
     fn colours_for(u: &Update) -> Option<(String, bool)> {
         match u {
-            Update::VersionColours { path, colours, .. } => {
-                Some((path.clone(), colours.painted.is_some()))
+            Update::CompareColours { colours, .. } => {
+                Some((colours.path.clone(), colours.colours.painted.is_some()))
             }
             _ => None,
         }
     }
 
-    /// The colours follow the rows, as their own answer. A newer version
-    /// diff drops the colours of the one before: only its own come.
+    /// The colours follow the rows, as their own answers. A newer whole
+    /// diff drops the colours of the one before, those queued too, and
+    /// `DiffLeft` stops the read and its colours.
     #[tokio::test(start_paused = true)]
     async fn colours_follow_the_rows_and_a_newer_diff_drops_old_colours() {
         use crate::diff::Blob;
-        use crate::xray::version_diff::Fetched;
         fresh_clock();
-        let (mut run, state, dir) = open_session("version-colours").await;
+        let (mut run, state, dir) = open_session("whole-colours").await;
         let cache = Cache::open(&dir.0, &owner()).unwrap();
         cache
-            .record_version_compare(pr_id(1), rewritten(2))
+            .record_version_compare(pr_id(1), rewritten(3))
             .await
             .unwrap();
-        // f0.rs is big: its colours take a while on the blocking pool.
+        // f0.rs and f1.rs are big: their colours take a while on the
+        // blocking pool, so f2.rs's wait in the queue.
         let big: String = (0..1_000)
             .map(|i| format!("fn f{i}() -> u32 {{ let x = {i}; x * 2 }} // a comment\n"))
             .collect();
         let bigger = format!("{big}fn end() {{}}\n");
-        state.blobs_at.lock().unwrap().extend([
+        let large = || {
             Ok(vec![
-                Fetched::Blob(Blob::Text(big)),
-                Fetched::Blob(Blob::Text(bigger)),
-            ]),
+                Fetched::Blob(Blob::Text(big.clone())),
+                Fetched::Blob(Blob::Text(bigger.clone())),
+            ])
+        };
+        let small = || {
             Ok(vec![
                 Fetched::Blob(Blob::Text("fn a() {}\n".into())),
                 Fetched::Blob(Blob::Text("fn b() {}\n".into())),
-            ]),
-        ]);
-        run.send(ask_lines("f0.rs")).await;
-        let got = run.until(|u| version_diff(u).is_some()).await;
-        assert_eq!(version_diff(&got), Some(("f0.rs".into(), Ok((1, 0)))));
-        // f1.rs's blobs take a second: f0.rs's colours would arrive
-        // meanwhile, were they not dropped.
+            ])
+        };
+        state
+            .blobs_at
+            .lock()
+            .unwrap()
+            .extend([large(), large(), small()]);
+        run.send(ask_whole(3, 0)).await;
+        run.until(|u| whole(u).is_some_and(|w| !w.reading)).await;
+        // The newer read's blobs take a second: the older colours would
+        // arrive meanwhile, were they not dropped.
         *state.serial.lock().unwrap() = Some(Duration::from_secs(1));
-        run.send(ask_lines("f1.rs")).await;
-        let got = run.until(|u| version_diff(u).is_some()).await;
-        assert_eq!(version_diff(&got), Some(("f1.rs".into(), Ok((1, 1)))));
+        state.blobs_at.lock().unwrap().push_back(small());
+        run.send(Command::CompareDiff {
+            id: pr_id(1),
+            a: o('a'),
+            b: o('b'),
+            paths: vec!["f1.rs".into()],
+            first: 0,
+        })
+        .await;
         let got = run.until(|u| colours_for(u).is_some()).await;
         assert_eq!(
             colours_for(&got),
             Some(("f1.rs".into(), true)),
             "only the newer diff's colours"
         );
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        run.drain();
         assert!(
             !run.seen
                 .iter()
-                .any(|u| matches!(colours_for(u), Some((p, _)) if p == "f0.rs")),
-            "the older diff's colours never came"
+                .any(|u| matches!(colours_for(u), Some((p, _)) if p != "f1.rs")),
+            "the older diff's colours never came: {:?}",
+            run.seen.iter().filter_map(colours_for).collect::<Vec<_>>()
+        );
+        // Left: nothing more comes for it.
+        state
+            .blobs_at
+            .lock()
+            .unwrap()
+            .extend([small(), small(), small()]);
+        run.send(ask_whole(3, 0)).await;
+        run.until(|u| whole(u).is_some()).await;
+        run.send(Command::DiffLeft(pr_id(1))).await;
+        run.drain();
+        let before = run.seen.len();
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        run.drain();
+        assert!(
+            run.seen[before..]
+                .iter()
+                .all(|u| whole(u).is_none() && colours_for(u).is_none()),
+            "{:?}",
+            &run.seen[before..]
         );
     }
 }

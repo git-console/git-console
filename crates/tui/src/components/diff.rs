@@ -25,11 +25,13 @@
 //! allows it. Each goes through the same prepare and confirmation as in
 //! the PR view (ADR 0019).
 //!
-//! NEX-233: the same view shows one file's line diff between two versions
-//! of the PR (`DiffView::versions`, Enter in the compare view). That diff
-//! is not the PR's: it has no writes, no Viewed marks and no threads
-//! (they belong to the PR's diff), and `r` and `o` act on the two
-//! versions.
+//! NEX-233: the same view shows the line diff between two versions of
+//! the PR (`DiffView::versions`, Enter in the compare view). That diff is
+//! not the PR's: it has no writes, no Viewed marks and no threads (they
+//! belong to the PR's diff), and `r` and `o` act on the two versions.
+//! NEX-347: it holds every file of the compare, in the compare's order,
+//! and opens at the chosen file. The files come one by one: a file not
+//! read yet says so, and the view keeps its place as they come.
 //!
 //! NEX-247: after a rebase that view shows the PR's own change at each
 //! version as a patch of patches (`xray::interdiff`), as `git range-diff`
@@ -922,7 +924,8 @@ impl Asked {
     }
 }
 
-/// The two versions a versions diff is between, and its file (NEX-233).
+/// The two versions a versions diff is between, and its files (NEX-233,
+/// NEX-347).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Versions {
     /// The older head and its name (`v2`).
@@ -931,9 +934,15 @@ pub struct Versions {
     /// The newer head and its name.
     pub b: String,
     pub b_label: String,
-    /// Host text.
+    /// The file it opens at. Host text.
     pub path: String,
+    /// Every file it shows, in the compare's order; `path` is one.
+    pub paths: Vec<String>,
 }
+
+/// The file a versions diff showed when it left (NEX-347): the compare
+/// that opened it puts its cursor there on Back.
+pub type FileAt = Rc<RefCell<Option<String>>>;
 
 /// The files pane while it has the keys (NEX-298).
 struct Pane {
@@ -958,12 +967,15 @@ struct Pane {
 
 pub struct DiffView {
     pr: PrSummary,
-    /// A file's diff between two versions, not the PR's diff (NEX-233).
+    /// A diff between two versions, not the PR's diff (NEX-233).
     versions: Option<Versions>,
-    /// A versions diff's newer text came but did not match its diff.
-    text_misfit: bool,
-    /// What a versions diff compares, once it came (NEX-247).
-    compared: Option<Kind>,
+    /// Files of a versions diff whose newer text came but did not match.
+    text_misfit: HashSet<String>,
+    /// A versions diff as its last step left it (NEX-347): per file, what
+    /// it compares, whether it is read yet, and its text.
+    compared: Option<Arc<ngt_core::xray::compare_diff::WholeDiff>>,
+    /// Where a versions diff tells its opener the file it left on.
+    left_at: Option<FileAt>,
     /// The diff and its rows, built by core (NEX-109).
     diff: Option<Arc<DiffRows>>,
     /// The diff is for the PR's latest known head.
@@ -1142,8 +1154,9 @@ impl DiffView {
         Self {
             pr,
             versions: None,
-            text_misfit: false,
+            text_misfit: HashSet::new(),
             compared: None,
+            left_at: None,
             diff: None,
             current: false,
             error: None,
@@ -1222,11 +1235,17 @@ impl DiffView {
         }
     }
 
-    /// The line diff of one file between two versions (NEX-233). It
-    /// offers no writes and shows no threads: they are the PR diff's.
-    pub fn versions(pr: PrSummary, versions: Versions) -> Self {
+    /// The line diff between two versions (NEX-233): every file of
+    /// `versions.paths`, at `versions.path` (NEX-347). It offers no
+    /// writes and shows no threads: they are the PR diff's. `left_at`
+    /// gets the file in view when it leaves.
+    pub fn versions(pr: PrSummary, versions: Versions, left_at: Option<FileAt>) -> Self {
+        let goal = (versions.path.clone(), true, None);
         Self {
             versions: Some(versions),
+            left_at,
+            goal: Some(goal),
+            resume: false,
             ..Self::new(pr, &[])
         }
     }
@@ -1238,22 +1257,72 @@ impl DiffView {
             .map(|v| format!("{}..{}", v.a_label, v.b_label))
     }
 
-    /// The command that reads a versions diff.
+    /// The command that reads a versions diff: from the file in view,
+    /// else the file it opens at (NEX-347).
     fn read_versions(&self) -> Option<Command> {
-        self.versions.as_ref().map(|v| Command::VersionDiff {
+        let v = self.versions.as_ref()?;
+        let here = self.path_in_view().unwrap_or(&v.path);
+        Some(Command::CompareDiff {
             id: self.id().clone(),
             a: v.a.clone(),
             b: v.b.clone(),
-            path: v.path.clone(),
+            paths: v.paths.clone(),
+            first: v.paths.iter().position(|p| p == here).unwrap_or(0),
         })
     }
 
-    /// An answer for this versions diff (NEX-149): its PR, versions and
-    /// file.
-    fn is_mine(&self, id: &PrId, a: &str, b: &str, path: &str) -> bool {
+    /// The path of the file in view, once the diff shows.
+    fn path_in_view(&self) -> Option<&str> {
+        self.diff.as_ref()?;
+        let i = self.file_at(self.top.get())?;
+        self.files().get(i).map(|f| f.path.as_str())
+    }
+
+    /// An answer for this versions diff (NEX-149): its PR and versions.
+    fn is_mine(&self, id: &PrId, a: &str, b: &str) -> bool {
         self.versions
             .as_ref()
-            .is_some_and(|v| id == self.id() && v.a == a && v.b == b && v.path == path)
+            .is_some_and(|v| id == self.id() && v.a == a && v.b == b)
+    }
+
+    /// A whole diff for this view's files, in its order.
+    fn has_my_files(&self, d: &DiffRows) -> bool {
+        self.versions.as_ref().is_some_and(|v| {
+            v.paths.len() == d.files().len()
+                && v.paths.iter().zip(d.files()).all(|(p, f)| *p == f.path)
+        })
+    }
+
+    /// What file `i` of a versions diff compares, once read (NEX-247).
+    fn kind_of(&self, i: usize) -> Option<Kind> {
+        self.compared.as_ref()?.files.get(i)?.kind
+    }
+
+    /// File `i` of a versions diff is not read yet (NEX-347).
+    fn waiting(&self, i: usize) -> bool {
+        self.compared
+            .as_ref()
+            .and_then(|w| w.files.get(i))
+            .is_some_and(|f| f.waiting)
+    }
+
+    /// File `i` has line counts to show: a versions diff's file has none
+    /// with no lines (a binary is not "+0 −0", NEX-233), or after a
+    /// rebase when its own change could not be read (NEX-247).
+    fn has_counts(&self, i: usize) -> bool {
+        if self.versions.is_none() {
+            return true;
+        }
+        match self.kind_of(i) {
+            Some(Kind::Changes { own }) => own.is_some(),
+            _ => self.files().get(i).is_some_and(|f| f.patch.is_some()),
+        }
+    }
+
+    /// The file whose rows hold row `at` of the diff.
+    fn file_of_row(&self, at: usize) -> Option<usize> {
+        let d = self.diff.as_ref()?;
+        d.file_rows.partition_point(|&r| r <= at).checked_sub(1)
     }
 
     /// The PR's host ID, when the view that opens the diff knows it: the
@@ -3089,7 +3158,7 @@ impl DiffView {
         }
         if self.versions.is_some() {
             // Its text came with the diff, or there is none.
-            self.note(if self.text_misfit {
+            self.note(if self.text_misfit.contains(&path) {
                 "the newer text does not match this diff: no lines around it"
             } else {
                 "no lines around the hunks: no text of the file at the newer version"
@@ -3113,45 +3182,47 @@ impl DiffView {
     /// threads, marks and colours are for another diff.
     fn update_versions(&mut self, event: &AppEvent) {
         match event {
-            Update::VersionDiff {
-                id,
-                a,
-                b,
-                path,
-                diff,
-            } if self.is_mine(id, a, b, path) => {
-                self.compared = Some(diff.kind);
-                self.set_diff(Arc::clone(&diff.rows), true);
+            Update::CompareDiff { id, a, b, whole }
+                if self.is_mine(id, a, b) && self.has_my_files(&whole.rows) =>
+            {
+                // Rows of the files read so far (NEX-347): the place stays
+                // by file and line as more come.
+                self.compared = Some(Arc::clone(whole));
+                self.set_diff(Arc::clone(&whole.rows), !whole.reading);
                 // After `set_diff`, which starts a diff's colour afresh.
-                self.colour_error.clone_from(&diff.colour_error);
-                self.take_text(path, diff.text.as_ref());
+                self.error.clone_from(&whole.error);
+                for (i, f) in whole.files.iter().enumerate() {
+                    let path = &whole.rows.files()[i].path;
+                    if !self.texts.contains_key(path) && !self.text_misfit.contains(path) {
+                        self.take_text(i, f.text.as_ref());
+                    }
+                }
             }
             // Its colours come after its rows: the lines never wait.
-            Update::VersionColours {
-                id,
-                a,
-                b,
-                path,
-                colours,
-            } if self.is_mine(id, a, b, path) && self.diff.is_some() => {
-                // Painted off the UI loop: only placed here.
-                if let Some(painted) = &colours.painted {
+            Update::CompareColours { id, a, b, colours } if self.is_mine(id, a, b) => {
+                let Some(d) = self.diff.clone() else { return };
+                let Some(i) = d.files().iter().position(|f| f.path == colours.path) else {
+                    return;
+                };
+                let Some(start) = ngt_core::xray::compare_diff::rows_start(&d, i) else {
+                    return;
+                };
+                let end = d.file_rows.get(i + 1).copied().unwrap_or(d.rows.len());
+                // Painted off the UI loop: only placed here, and only
+                // into its own file's rows.
+                if let Some(painted) = &colours.colours.painted {
                     for (at, p) in painted {
-                        if let Some(slot) = self.paint.get_mut(*at) {
+                        if start + at < end
+                            && let Some(slot) = self.paint.get_mut(start + at)
+                        {
                             *slot = Some(p.clone());
                         }
                     }
-                    self.coloured.insert(path.clone());
+                    self.coloured.insert(colours.path.clone());
                 }
-                self.take_text(path, colours.text.as_ref());
+                self.take_text(i, colours.colours.text.as_ref());
             }
-            Update::VersionDiffFailed {
-                id,
-                a,
-                b,
-                path,
-                message,
-            } if self.is_mine(id, a, b, path) => {
+            Update::CompareDiffFailed { id, a, b, message } if self.is_mine(id, a, b) => {
                 self.error = Some(message.clone());
             }
             Update::Pr(view) if view.summary.id == *self.id() => {
@@ -3166,16 +3237,19 @@ impl DiffView {
         }
     }
 
-    /// A versions diff's newer text, for the lines around its hunks,
-    /// when it matches the diff.
-    fn take_text(&mut self, path: &str, text: Option<&Arc<FileText>>) {
+    /// File `i`'s newer text in a versions diff, for the lines around its
+    /// hunks, when it matches the diff.
+    fn take_text(&mut self, i: usize, text: Option<&Arc<FileText>>) {
         let Some(text) = text else { return };
-        if self.text_fits(0, text) {
-            self.texts.insert(path.to_owned(), Arc::clone(text));
-            self.text_misfit = false;
+        let Some(path) = self.files().get(i).map(|f| f.path.clone()) else {
+            return;
+        };
+        if self.text_fits(i, text) {
+            self.texts.insert(path.clone(), Arc::clone(text));
+            self.text_misfit.remove(&path);
             self.reshow();
         } else {
-            self.text_misfit = true;
+            self.text_misfit.insert(path);
         }
     }
 
@@ -3410,7 +3484,7 @@ impl DiffView {
     /// the keys, give it the keys or take them back (NEX-298).
     fn toggle_pane(&mut self) -> Action {
         let w = self.body_w.get();
-        if w >= FILES_PANE && self.versions.is_none() {
+        if w >= FILES_PANE {
             self.hide_files = !self.hide_files;
             self.said = Some((
                 if self.hide_files {
@@ -3897,9 +3971,10 @@ impl DiffView {
     }
 
     /// A versions diff's header (NEX-233): the PR, the two versions, the
-    /// file's counts when it has lines, and the heads. After a rebase
-    /// (NEX-247): the size of the PR's own change at each version, and
-    /// what the outer marks say.
+    /// counts of the file in view when it has lines, and the heads. After
+    /// a rebase (NEX-247): the size of the PR's own change at each
+    /// version, and what the outer marks say. While files are read, how
+    /// many are (NEX-347).
     fn versions_header(&self, v: &Versions, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
         let range = self.range_label().unwrap_or_default();
@@ -3908,9 +3983,29 @@ impl DiffView {
             t.body,
         )];
         let short = |o: &str| o.chars().take(7).collect::<String>();
+        // How far the files are read (NEX-347), and the budget: first, so
+        // a narrow screen keeps them.
+        if let Some(w) = &self.compared {
+            let n = w.files.len();
+            let done = w.files.iter().filter(|f| !f.waiting).count();
+            if w.reading {
+                spans.push(Span::styled(
+                    format!("· {done} of {n} files read{} ", t.icons.ellipsis),
+                    t.muted,
+                ));
+            }
+            if w.budget_reached {
+                spans.push(Span::styled("· budget reached: r reads on ", t.warn));
+            }
+        }
+        let here = self
+            .diff
+            .as_ref()
+            .map(|_| self.file_at(self.top.get()).unwrap_or(0));
+        let read = here.filter(|&i| !self.waiting(i));
         match (
-            self.diff.as_ref().and_then(|d| d.files().first()),
-            self.compared,
+            read.and_then(|i| self.files().get(i)),
+            read.and_then(|i| self.kind_of(i)),
         ) {
             (Some(_), Some(Kind::Changes { own })) => {
                 if let Some(o) = own {
@@ -3925,10 +4020,12 @@ impl DiffView {
                 }
                 // The marks' legend only over lines (review of #294): a
                 // note's facts come first.
-                let lines = self
-                    .diff
-                    .as_ref()
-                    .is_some_and(|d| d.rows.iter().any(|r| matches!(r, Row::Line(_))));
+                let lines = self.diff.as_ref().zip(read).is_some_and(|(d, i)| {
+                    let end = d.file_rows.get(i + 1).copied().unwrap_or(d.rows.len());
+                    d.rows[d.file_rows[i]..end]
+                        .iter()
+                        .any(|r| matches!(r, Row::Line(_)))
+                });
                 let legend = if lines { "· + new, - dropped " } else { "" };
                 spans.push(Span::styled(
                     format!("{legend}· {}..{} · base moved", short(&v.a), short(&v.b)),
@@ -3951,23 +4048,32 @@ impl DiffView {
                     t.muted,
                 ));
             }
-            (None, _) if self.error.is_none() => spans.push(Span::styled(
-                self.wait.label(
-                    &format!("the lines of {}", clean(&v.path)),
-                    t.icons.ellipsis,
-                    ctx.now_ms,
-                ),
+            (None, _) if self.diff.is_none() && self.error.is_none() => {
+                spans.push(Span::styled(
+                    self.wait.label(
+                        &format!("the lines of {}", clean(&v.path)),
+                        t.icons.ellipsis,
+                        ctx.now_ms,
+                    ),
+                    t.muted,
+                ));
+            }
+            (None, _) => spans.push(Span::styled(
+                format!("· {}..{}", short(&v.a), short(&v.b)),
                 t.muted,
             )),
-            (None, _) => {}
         }
+
         if let Some(e) = &self.error {
             spans.push(Span::styled(
                 format!(" · {} {}", t.icons.bad, clean(e)),
                 t.alert,
             ));
         }
-        if let Some(e) = self.colour_error.as_ref().filter(|_| t.syntax) {
+        let colour_error = read
+            .and_then(|i| self.compared.as_ref()?.files.get(i)?.colour_error.as_ref())
+            .or(self.colour_error.as_ref());
+        if let Some(e) = colour_error.filter(|_| t.syntax) {
             spans.push(Span::styled(
                 format!(" · no syntax colour: {}", clean(e)),
                 t.warn,
@@ -4018,6 +4124,14 @@ impl DiffView {
                 Line::styled(text, t.muted)
             }
             Row::Folded => Line::styled("   generated file, folded", t.muted),
+            // A file of a versions diff not read yet (NEX-347).
+            Row::Note(_) if self.file_of_row(at).is_some_and(|i| self.waiting(i)) => Line::styled(
+                format!(
+                    "  {}",
+                    super::status::reading("this file", t.icons.ellipsis)
+                ),
+                t.muted,
+            ),
             Row::Note(text) => Line::styled(format!("   {}", clean(text)), t.muted),
             // A head `/` folds (NEX-296) does not say what is hidden
             // around it: its match does.
@@ -4724,7 +4838,7 @@ impl DiffView {
         // or too large file is not "+0 −0". After a rebase: the PR's own
         // change at each version, when it could be read (NEX-247). A
         // plain count shows added and removed in their tones (NEX-258).
-        let counts: Vec<Span<'static>> = match self.compared {
+        let counts: Vec<Span<'static>> = match self.kind_of(i) {
             Some(Kind::Changes { own: Some(o) }) => vec![Span::styled(
                 format!(
                     "  {} {}",
@@ -5106,7 +5220,8 @@ impl DiffView {
                 &built
             }
         };
-        let with_legend = area.height >= 6;
+        // A versions diff has no seen or Viewed marks to explain.
+        let with_legend = area.height >= 6 && self.versions.is_none();
         let height = usize::from(area.height) - usize::from(with_legend);
         let cols = usize::from(area.width);
         let here = match focus {
@@ -5186,10 +5301,18 @@ impl DiffView {
                             ),
                         ];
                         let threads = self.tree_threads.get(k).copied().unwrap_or(0);
-                        let mut right = vec![
-                            Span::styled(format!(" +{}", f.additions), t.added),
-                            Span::styled(format!(" {}{}", i.minus, f.deletions), t.removed),
-                        ];
+                        // A versions diff's file not read yet, or with no
+                        // counts (NEX-347), as its header says.
+                        let mut right = if self.waiting(*index) {
+                            vec![Span::styled(format!(" {}", i.ellipsis), t.muted)]
+                        } else if self.has_counts(*index) {
+                            vec![
+                                Span::styled(format!(" +{}", f.additions), t.added),
+                                Span::styled(format!(" {}{}", i.minus, f.deletions), t.removed),
+                            ]
+                        } else {
+                            Vec::new()
+                        };
                         if threads > 0 {
                             right.push(Span::styled(format!(" {}{threads}", i.pending), t.pending));
                         }
@@ -5199,8 +5322,8 @@ impl DiffView {
                         // Not known (no marks for this head yet) is `?`,
                         // never a blank, which reads as not viewed (review
                         // of #368). A commit's files have none: Viewed is
-                        // the PR's (NEX-258).
-                        if self.shown_commit().is_none() {
+                        // the PR's (NEX-258), and so have a versions diff's.
+                        if self.shown_commit().is_none() && self.versions.is_none() {
                             right.push(match self.file_viewed.get(*index).copied().flatten() {
                                 Some(Viewed::Viewed) => {
                                     Span::styled(format!(" {}", i.viewed), t.faint)
@@ -5914,13 +6037,14 @@ impl Component for DiffView {
         })
     }
 
-    /// Colour still queued for this diff waits for nobody (NEX-169).
+    /// Colour still queued for this diff waits for nobody (NEX-169), and
+    /// a versions diff's files are read for nobody (NEX-347).
     fn on_leave(&self) -> Option<Command> {
         // `-`, `A`, `L` and `:` leave with the keys in the pane.
         self.keep_pick(false);
-        // A versions diff queues no colour jobs (NEX-233).
-        if self.versions.is_some() {
-            return None;
+        // The compare puts its cursor on the file in view (NEX-347).
+        if let Some(at) = &self.left_at {
+            *at.borrow_mut() = self.path_in_view().map(str::to_owned);
         }
         Some(Command::DiffLeft(self.id().clone()))
     }
@@ -6029,7 +6153,17 @@ impl Component for DiffView {
                 .to_vec();
         };
         let files = self.files();
-        let shown = if d.diff.complete() {
+        // A versions diff's files not read yet, or with no lines, have no
+        // counts: never a sum that holds them as 0 (NEX-347).
+        let waiting = (0..files.len()).filter(|&i| self.waiting(i)).count();
+        let uncounted = (0..files.len())
+            .filter(|&i| !self.waiting(i) && !self.has_counts(i))
+            .count();
+        let shown = if waiting > 0 {
+            format!("{}, {} read", files.len(), files.len() - waiting)
+        } else if uncounted > 0 {
+            format!("{}, {uncounted} without counts", files.len())
+        } else if d.diff.complete() {
             let (adds, dels) = files
                 .iter()
                 .fold((0, 0), |(a, r), f| (a + f.additions, r + f.deletions));
@@ -6779,8 +6913,9 @@ impl Component for DiffView {
         // only while it has the keys (NEX-298). From `FILES_PANE` columns
         // it shows unless hidden (NEX-258); the keys show it too.
         self.body_w.set(body.width);
-        // A versions diff keeps `t` as before (review of #368).
-        let open = if self.versions.is_none() && body.width >= FILES_PANE {
+        // A versions diff holds every file of the compare (NEX-347): it
+        // shows the pane as the PR's diff does.
+        let open = if body.width >= FILES_PANE {
             !self.hide_files
         } else {
             self.tree

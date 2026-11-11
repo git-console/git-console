@@ -11,9 +11,13 @@
 //! new base), the rows say "counting" until the session's background
 //! steps arrive.
 //!
-//! Part 3: Enter on a file opens its line diff between the two versions
+//! Part 3: Enter on a file opens the line diff between the two versions
 //! (`DiffView::versions`). After a rebase that view shows the PR's own
-//! change at each version as a patch of patches (NEX-247).
+//! change at each version as a patch of patches (NEX-247). NEX-347: it
+//! holds every file this view lists open (the PR's own files, and the
+//! files that only moved with the new base while their group shows), in
+//! this view's order, at the chosen file. Back puts the cursor on the
+//! file the diff showed.
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -59,7 +63,7 @@ const KEYS: &[Entry] = &[
     Entry {
         keys: &[Key::plain(KeyCode::Enter)],
         hint: "enter",
-        label: "unfold, or the file's line diff",
+        label: "unfold, or the line diff at the file",
         priority: 2,
         group: Group::Navigate,
         short: "open",
@@ -211,6 +215,8 @@ pub struct CompareView {
     /// The header's range when no versions name it: "since you looked"
     /// (NEX-261).
     range: Option<String>,
+    /// The file the line diff showed when it left (NEX-347).
+    left_at: super::diff::FileAt,
 }
 
 impl CompareView {
@@ -247,6 +253,7 @@ impl CompareView {
             page: Cell::new(20),
             message: None,
             range: None,
+            left_at: super::diff::FileAt::default(),
         };
         v.place_threads();
         v
@@ -755,8 +762,9 @@ impl CompareView {
         }
     }
 
-    /// Enter on file `i`: its line diff between the two versions; after
-    /// a new base, the PR's own change at each version (NEX-247). Else why
+    /// Enter on file `i`: the line diff between the two versions at
+    /// file `i`, with every file this view lists open (NEX-347); after a
+    /// new base, the PR's own change at each version (NEX-247). Else why
     /// there is none.
     fn open_lines(&mut self, i: usize) -> Action {
         let Some(c) = &self.compare else {
@@ -778,6 +786,17 @@ impl CompareView {
             self.message = Some(Message::info(why));
             return Action::Consumed;
         }
+        // The files with lines, in this view's order: the base's alone
+        // have none (NEX-346).
+        let paths: Vec<String> = self
+            .rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::File(k) | Row::In(Fold::Moved, k) => Some(c.files[*k].path.clone()),
+                Row::In(Fold::Base, _) | Row::Fold(_) => None,
+            })
+            .collect();
+        *self.left_at.borrow_mut() = None;
         Action::Push(Box::new(super::diff::DiffView::versions(
             self.pr.clone(),
             super::diff::Versions {
@@ -786,8 +805,25 @@ impl CompareView {
                 b: self.b.head.clone(),
                 b_label: self.b.label.clone(),
                 path: f.path.clone(),
+                paths,
             },
+            Some(std::rc::Rc::clone(&self.left_at)),
         )))
+    }
+
+    /// Back from the line diff (NEX-347): the cursor on the file it
+    /// showed, by path.
+    fn back_at(&mut self) {
+        let Some(path) = self.left_at.borrow_mut().take() else {
+            return;
+        };
+        let Some(c) = &self.compare else { return };
+        if let Some(at) = self.rows.iter().position(|r| match r {
+            Row::File(k) | Row::In(_, k) => c.files[*k].path == path,
+            Row::Fold(_) => false,
+        }) {
+            self.sel = at;
+        }
     }
 
     /// The page `o` opens: the change between the two heads (two dots).
@@ -871,6 +907,10 @@ impl Component for CompareView {
 
     fn on_leave(&self) -> Option<Command> {
         Some(Command::CompareLeft(self.pr.id.clone()))
+    }
+
+    fn came_back(&mut self) {
+        self.back_at();
     }
 
     fn keymap(&self) -> &'static [Entry] {

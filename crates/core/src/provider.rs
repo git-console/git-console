@@ -621,18 +621,6 @@ pub trait Provider {
         at: &[crate::xray::version_diff::BlobAt],
     ) -> impl Future<Output = Result<Vec<crate::xray::version_diff::Fetched>>> + Send;
 
-    /// GitHub's patch of `path` in the compare of `a` and `b` of a repo
-    /// (by numeric ID) and its counts, when `b` descends from `a` (a
-    /// plain push, NEX-233). `None`: no patch (a binary, a diff too large
-    /// to show) or the path is not listed.
-    fn pushed_patch(
-        &self,
-        repo_db_id: u64,
-        a: &str,
-        b: &str,
-        path: &str,
-    ) -> impl Future<Output = Result<Option<crate::xray::version_diff::FilePatch>>> + Send;
-
     /// A version's own change (NEX-247): the files the host lists between
     /// a merge base `base` and a head `head` of a repo (by numeric ID),
     /// with its counts, renames and patches.
@@ -1032,16 +1020,6 @@ impl<P: Provider> Provider for Guarded<P> {
         at: &[crate::xray::version_diff::BlobAt],
     ) -> impl Future<Output = Result<Vec<crate::xray::version_diff::Fetched>>> + Send {
         self.inner.blobs_at(full_name, at)
-    }
-
-    fn pushed_patch(
-        &self,
-        repo_db_id: u64,
-        a: &str,
-        b: &str,
-        path: &str,
-    ) -> impl Future<Output = Result<Option<crate::xray::version_diff::FilePatch>>> + Send {
-        self.inner.pushed_patch(repo_db_id, a, b, path)
     }
 
     fn own_change(

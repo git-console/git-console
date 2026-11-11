@@ -1,0 +1,387 @@
+//! The whole compare as one diff (NEX-347): Enter on a file in the
+//! compare view opens every file the PR changed between the two
+//! versions, in the compare's order, at the chosen file. Reviewable,
+//! Gerrit and `git range-diff` show an interdiff this way.
+//!
+//! Each file keeps its own rules (`version_diff::read_file`): GitHub's
+//! patch and counts after a plain push, a line diff of the two blobs
+//! after an amend, the PR's own change at each version as a patch of
+//! patches after a new base (NEX-247), and a note that says why when it
+//! has no lines. The own changes are read once for all files.
+//!
+//! The files are read one at a time: the chosen file first, then the
+//! files after it, then those before it. Each step sends the whole diff:
+//! the files read so far with their rows, every other file with one note
+//! row. The first step ends after the chosen file, so it shows at once;
+//! a later step ends after `STEP_MS`, so the view does not take a new
+//! diff for each small file. Blob text read from the host stops at
+//! `COUNT_BUDGET_BYTES`, as counting does: the files past it say so.
+//!
+//! Nothing here runs on the UI loop, and nothing is stored.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+use crate::diff::rows::{DiffRows, Row};
+use crate::diff::{FileDiff, FileText, PrDiff};
+use crate::xray::compare::{COUNT_BUDGET_BYTES, Compare, CompareFile};
+use crate::xray::version_diff::{ColourJob, Colours, Kind, Owns, VersionDiff, read_file, stored};
+use crate::{Error, Result};
+
+/// A step after the first ends once it ran this long.
+pub const STEP_MS: i64 = 200;
+
+/// The note of a file not read yet. The view says it its own way.
+pub const WAITING: &str = "not read yet";
+
+/// The note of a file past the budget.
+pub fn past_budget() -> String {
+    format!(
+        "not read: this diff read its {} MB of file text · r reads on from the file in view",
+        COUNT_BUDGET_BYTES / (1024 * 1024)
+    )
+}
+
+/// One file of the whole diff, as read so far.
+#[derive(Debug, Clone)]
+enum Part {
+    Waiting,
+    Read(Arc<VersionDiff>),
+    /// Why it shows no lines: its own reason, the budget, or a read that
+    /// stopped.
+    NotRead(String),
+}
+
+/// What the view shows of one file, beside its rows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileState {
+    /// Not read yet: its one row is a note.
+    pub waiting: bool,
+    /// What its rows compare, once read.
+    pub kind: Option<Kind>,
+    /// The file at the newer version, for the lines around its hunks.
+    pub text: Option<Arc<FileText>>,
+    /// Why its lines stay plain.
+    pub colour_error: Option<String>,
+}
+
+/// The whole compare as one diff, as one step left it.
+#[derive(Debug, Clone)]
+pub struct WholeDiff {
+    /// Every file, in the compare's order.
+    pub rows: Arc<DiffRows>,
+    /// By file index.
+    pub files: Vec<FileState>,
+    /// More steps come.
+    pub reading: bool,
+    /// Files were left out at the budget.
+    pub budget_reached: bool,
+    /// Why reading stopped before the end; the files left say "not read".
+    pub error: Option<String>,
+}
+
+/// The colours of one file, by its rows' place after its header (and
+/// its folded row): the whole diff's rows move as files come.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileColours {
+    pub path: String,
+    pub colours: Colours,
+}
+
+/// A whole-compare read between its steps.
+#[derive(Debug)]
+pub struct Job {
+    pub id: ngt_proto::PrId,
+    pub a: String,
+    pub b: String,
+    /// The files, in the compare's order. Host text.
+    pub paths: Vec<String>,
+    /// File indexes in the order they are read.
+    order: Vec<usize>,
+    next: usize,
+    parts: Vec<Part>,
+    compare: Option<Arc<Compare>>,
+    owns: Option<Owns>,
+    /// Blob text read from the host.
+    spent: u64,
+    budget_reached: bool,
+    error: Option<String>,
+    /// Each read file's colour job, in read order, with where its rows
+    /// start in the job's rows.
+    colours: VecDeque<(String, ColourJob, usize)>,
+}
+
+impl Job {
+    /// Read `paths` of the compare of `a` and `b`, from file `first` on.
+    pub fn new(
+        id: ngt_proto::PrId,
+        a: String,
+        b: String,
+        paths: Vec<String>,
+        first: usize,
+    ) -> Self {
+        let n = paths.len();
+        let first = first.min(n.saturating_sub(1));
+        Self {
+            id,
+            a,
+            b,
+            order: (first..n).chain(0..first).collect(),
+            next: 0,
+            parts: vec![Part::Waiting; n],
+            paths,
+            compare: None,
+            owns: None,
+            spent: 0,
+            budget_reached: false,
+            error: None,
+            colours: VecDeque::new(),
+        }
+    }
+
+    /// Every file is read, or said why not.
+    pub fn done(&self) -> bool {
+        self.next >= self.order.len()
+    }
+
+    /// The next file's colours, in read order: its path and job.
+    pub fn next_colour(&mut self) -> Option<(String, ColourJob, usize)> {
+        self.colours.pop_front()
+    }
+
+    /// Stop: the files left say `why`.
+    fn stop(&mut self, why: &str) {
+        for &i in &self.order[self.next..] {
+            self.parts[i] = Part::NotRead(format!("not read: {why} · r tries again"));
+        }
+        self.next = self.order.len();
+        self.error = Some(why.to_owned());
+    }
+}
+
+/// Where a file's own rows start in `d`: after its header and its
+/// folded row.
+pub fn rows_start(d: &DiffRows, i: usize) -> Option<usize> {
+    let header = *d.file_rows.get(i)?;
+    Some(header + 1 + usize::from(d.generated.get(i).copied().unwrap_or(false)))
+}
+
+/// `colours` of a file whose rows start at `start`, by place from there.
+pub fn relative(path: String, mut colours: Colours, start: usize) -> FileColours {
+    if let Some(painted) = colours.painted.as_mut() {
+        painted.retain(|(at, _)| *at >= start);
+        for (at, _) in painted.iter_mut() {
+            *at -= start;
+        }
+    }
+    FileColours { path, colours }
+}
+
+/// Read the next files of `job`: the first file alone, else until
+/// `STEP_MS` passed. Then the whole diff as it stands. An error ends the
+/// read before any file: the compare is not stored, or its kind has no
+/// line diff.
+pub async fn step<P: crate::provider::Provider>(
+    provider: Option<&P>,
+    cache: &crate::cache::Cache,
+    job: &mut Job,
+    clock: crate::session::Clock,
+) -> Result<WholeDiff> {
+    if job.compare.is_none() {
+        open(provider, cache, job).await?;
+    }
+    let compare = job.compare.clone().expect("opened");
+    let started = clock();
+    let first = job.next == 0;
+    while !job.done() {
+        let i = job.order[job.next];
+        if job.spent >= COUNT_BUDGET_BYTES {
+            job.budget_reached = true;
+            for &k in &job.order[job.next..] {
+                job.parts[k] = Part::NotRead(past_budget());
+            }
+            job.next = job.order.len();
+            break;
+        }
+        let Some(f) = file_of(&compare, &job.paths[i]) else {
+            job.parts[i] = Part::NotRead("not in the stored compare: r compares again".into());
+            job.next += 1;
+            continue;
+        };
+        let owns = job.owns.as_ref().expect("opened");
+        match read_file(provider, cache, &job.id, &compare, f, owns, clock).await {
+            Ok(read) => {
+                job.spent += read.bytes;
+                let diff = Arc::new(read.diff);
+                if let Some(c) = read.colour {
+                    let start = rows_start(&diff.rows, 0).unwrap_or(0);
+                    job.colours.push_back((job.paths[i].clone(), c, start));
+                }
+                job.parts[i] = Part::Read(diff);
+                job.next += 1;
+            }
+            // This file's own reason: the others still read.
+            Err(e @ (Error::Usage(_) | Error::NotFound { .. })) => {
+                job.parts[i] = Part::NotRead(e.to_string());
+                job.next += 1;
+            }
+            Err(e) => {
+                tracing::warn!(
+                    code = e.code().as_str(),
+                    "reading a file of a whole compare failed: {}",
+                    e.log_text()
+                );
+                job.stop(&e.to_string());
+            }
+        }
+        if first || clock() - started >= STEP_MS {
+            break;
+        }
+    }
+    let parts = job.parts.clone();
+    let files: Vec<(String, Option<CompareFile>)> = job
+        .paths
+        .iter()
+        .map(|p| (p.clone(), file_of(&compare, p)))
+        .collect();
+    let (a, b) = (job.a.clone(), job.b.clone());
+    let complete = compare.complete;
+    let mut whole =
+        tokio::task::spawn_blocking(move || assemble(&a, &b, &files, &parts, complete, started))
+            .await
+            .map_err(|e| Error::stopped("the diff worker", &e))?;
+    whole.reading = !job.done();
+    whole.budget_reached = job.budget_reached;
+    whole.error.clone_from(&job.error);
+    Ok(whole)
+}
+
+/// The stored compare and the own changes its kind reads from.
+async fn open<P: crate::provider::Provider>(
+    provider: Option<&P>,
+    cache: &crate::cache::Cache,
+    job: &mut Job,
+) -> Result<()> {
+    let compare = stored(cache, &job.id, &job.a, &job.b).await?;
+    job.owns = Some(Owns::read(provider, &compare, job.id.repo_db_id).await?);
+    job.compare = Some(Arc::new(compare));
+    Ok(())
+}
+
+/// The whole diff of `files` in order, each with its own diff once read
+/// (`None`: not read yet), as a step sends it: a fixture's way to it.
+/// Its time is the first file's read.
+pub fn of(
+    a: &str,
+    b: &str,
+    files: Vec<(CompareFile, Option<VersionDiff>)>,
+    reading: bool,
+) -> WholeDiff {
+    let at = files
+        .iter()
+        .find_map(|(_, d)| d.as_ref())
+        .map_or(0, |d| d.rows.diff.fetched_at_ms);
+    let (named, parts): (Vec<_>, Vec<_>) = files
+        .into_iter()
+        .map(|(f, d)| {
+            let part = d.map_or(Part::Waiting, |d| Part::Read(Arc::new(d)));
+            ((f.path.clone(), Some(f)), part)
+        })
+        .unzip();
+    let mut w = assemble(a, b, &named, &parts, true, at);
+    w.reading = reading;
+    w
+}
+
+fn file_of(c: &Compare, path: &str) -> Option<CompareFile> {
+    c.files.iter().find(|f| f.path == path).cloned()
+}
+
+/// The whole diff of `parts` (by file, in the compare's order): a read
+/// file's header and rows as its own diff has them, any other file with
+/// one note. `files`: each file's path, and the file in the compare
+/// (`None`: gone from it). Slow for big diffs: never on the UI loop.
+fn assemble(
+    a: &str,
+    b: &str,
+    files: &[(String, Option<CompareFile>)],
+    parts: &[Part],
+    complete: bool,
+    fetched_at_ms: i64,
+) -> WholeDiff {
+    let mut diffs = Vec::with_capacity(parts.len());
+    let mut rows = Vec::with_capacity(parts.len());
+    let mut states = Vec::with_capacity(parts.len());
+    for ((path, f), part) in files.iter().zip(parts) {
+        let header = |f: &CompareFile| FileDiff {
+            path: f.path.clone(),
+            previous_path: f.previous_path.clone(),
+            status: f.status.clone(),
+            additions: 0,
+            deletions: 0,
+            patch: None,
+            blob_oid: None,
+        };
+        let noted = |note: &str| vec![Row::Note(note.to_owned())];
+        match (part, f) {
+            (Part::Read(d), _) => {
+                let own = &d.rows;
+                diffs.push(own.diff.files[0].clone());
+                let start = rows_start(own, 0).unwrap_or(own.rows.len());
+                rows.push(own.rows[start..].to_vec());
+                states.push(FileState {
+                    waiting: false,
+                    kind: Some(d.kind),
+                    text: d.text.clone(),
+                    colour_error: d.colour_error.clone(),
+                });
+            }
+            (part, Some(f)) => {
+                diffs.push(header(f));
+                let (waiting, note) = match part {
+                    Part::NotRead(why) => (false, why.as_str()),
+                    _ => (true, WAITING),
+                };
+                rows.push(noted(note));
+                states.push(FileState {
+                    waiting,
+                    ..FileState::default()
+                });
+            }
+            // Not in the compare: the read said so (`NotRead`).
+            (part, None) => {
+                diffs.push(FileDiff {
+                    path: path.clone(),
+                    previous_path: None,
+                    status: crate::diff::FileStatus::Unchanged,
+                    additions: 0,
+                    deletions: 0,
+                    patch: None,
+                    blob_oid: None,
+                });
+                rows.push(noted(match part {
+                    Part::NotRead(why) => why,
+                    _ => WAITING,
+                }));
+                states.push(FileState::default());
+            }
+        }
+    }
+    let listed = diffs.len() as u64;
+    let diff = PrDiff {
+        head_oid: b.to_owned(),
+        base_oid: a.to_owned(),
+        base_ref: None,
+        files: diffs,
+        files_total: if complete { listed } else { listed + 1 },
+        fetched_at_ms,
+        blob_oids_known: false,
+    };
+    WholeDiff {
+        rows: Arc::new(DiffRows::with_rows(diff, rows)),
+        files: states,
+        reading: false,
+        budget_reached: false,
+        error: None,
+    }
+}

@@ -1430,16 +1430,25 @@ fn a_versions_diff_of_large_blobs_repaints_within_budget() {
                 b: b.clone(),
                 b_label: "v3".into(),
                 path: path.into(),
+                paths: vec![path.into()],
             },
+            None,
         ))));
         draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        // As the session sends it (NEX-347): built off the UI loop.
+        let start_row = ngt_core::xray::compare_diff::rows_start(&diff.rows, 0).unwrap();
+        let whole = std::sync::Arc::new(ngt_core::xray::compare_diff::of(
+            &a,
+            &b,
+            vec![(f.clone(), Some(diff))],
+            false,
+        ));
         let start = Instant::now();
-        app.update(&Update::VersionDiff {
+        app.update(&Update::CompareDiff {
             id: queue::pr(0).id,
             a: a.clone(),
             b: b.clone(),
-            path: path.into(),
-            diff: std::sync::Arc::new(diff),
+            whole,
         });
         draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
         let arrival = start.elapsed();
@@ -1465,13 +1474,17 @@ fn a_versions_diff_of_large_blobs_repaints_within_budget() {
                 .len()
         };
         let before = colour_cells(&app);
+        let colours = std::sync::Arc::new(ngt_core::xray::compare_diff::relative(
+            path.into(),
+            colours,
+            start_row,
+        ));
         let start = Instant::now();
-        app.update(&Update::VersionColours {
+        app.update(&Update::CompareColours {
             id: queue::pr(0).id,
             a: "a".repeat(40),
             b: "b".repeat(40),
-            path: path.into(),
-            colours: std::sync::Arc::new(colours),
+            colours,
         });
         draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
         let arrival = start.elapsed();
@@ -1610,16 +1623,25 @@ fn a_patch_of_patches_of_large_blobs_repaints_within_budget() {
                 b: b.clone(),
                 b_label: "v3".into(),
                 path: path.into(),
+                paths: vec![path.into()],
             },
+            None,
         ))));
         draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        // As the session sends it (NEX-347): built off the UI loop.
+        let start_row = ngt_core::xray::compare_diff::rows_start(&diff.rows, 0).unwrap();
+        let whole = std::sync::Arc::new(ngt_core::xray::compare_diff::of(
+            &a,
+            &b,
+            vec![(f.clone(), Some(diff))],
+            false,
+        ));
         let start = Instant::now();
-        app.update(&Update::VersionDiff {
+        app.update(&Update::CompareDiff {
             id: queue::pr(0).id,
             a: a.clone(),
             b: b.clone(),
-            path: path.into(),
-            diff: std::sync::Arc::new(diff),
+            whole,
         });
         draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
         let arrival = start.elapsed();
@@ -1630,13 +1652,17 @@ fn a_patch_of_patches_of_large_blobs_repaints_within_budget() {
         eprintln!("{what}: coloured by the worker in {:?}", start.elapsed());
         // The Rust file takes colour; the 4 MiB line stays plain.
         assert_eq!(colours.painted.is_some(), path.ends_with(".rs"), "{what}");
+        let colours = std::sync::Arc::new(ngt_core::xray::compare_diff::relative(
+            path.into(),
+            colours,
+            start_row,
+        ));
         let start = Instant::now();
-        app.update(&Update::VersionColours {
+        app.update(&Update::CompareColours {
             id: queue::pr(0).id,
             a: a.clone(),
             b: b.clone(),
-            path: path.into(),
-            colours: std::sync::Arc::new(colours),
+            colours,
         });
         draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
         let arrival = start.elapsed();
@@ -1668,6 +1694,156 @@ fn a_patch_of_patches_of_large_blobs_repaints_within_budget() {
         let screen = check.backend().to_string();
         assert!(screen.contains("base moved"), "{screen}");
     }
+}
+
+/// NEX-347: the whole compare as one diff at its limit: 300 files (the
+/// compare's `MAX_FILES`), each GitHub's patch of 100 changed line pairs
+/// (60,000 rows). The files come as the session reads them: the chosen
+/// one, then the rest in steps; each step's arrival fits one frame, and
+/// keeps the file in view. Then `}`, `{`, `j`, a page, `t` and the ends
+/// fit one frame each.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_whole_compare_at_its_limit_repaints_within_budget() {
+    let _serial = serial();
+    use ngt_core::diff::{Blob, FileStatus};
+    use ngt_core::session::Update;
+    use ngt_core::xray::compare::{CompareFile, Lines, MAX_FILES};
+    use ngt_core::xray::compare_diff::of;
+    use ngt_core::xray::version_diff::{FilePatch, Text, build};
+    use ngt_tui::components::diff::{DiffView, Versions};
+    let (a, b) = ("a".repeat(40), "b".repeat(40));
+    let lines: Vec<String> = (0..100)
+        .flat_map(|i| {
+            [
+                format!("-    let value_{i} = compute(input, {i}); // a line of ordinary width"),
+                format!(
+                    "+    let value_{i} = compute(input, {i} + 1); // a line of ordinary width"
+                ),
+            ]
+        })
+        .collect();
+    let patch = format!("@@ -1,100 +1,100 @@\n{}", lines.join("\n"));
+    let files: Vec<CompareFile> = (0..MAX_FILES)
+        .map(|i| CompareFile {
+            path: format!("src/module_{i:03}/file.rs"),
+            previous_path: None,
+            status: FileStatus::Modified,
+            dir: false,
+            a_blob: Some("1".repeat(40)),
+            b_blob: Some("2".repeat(40)),
+            lines: Lines::Counted {
+                additions: 100,
+                deletions: 100,
+            },
+            from_base: None,
+        })
+        .collect();
+    let paths: Vec<String> = files.iter().map(|f| f.path.clone()).collect();
+    let start = Instant::now();
+    let read: Vec<_> = files
+        .iter()
+        .map(|f| {
+            build(
+                f,
+                &a,
+                &b,
+                &Text::Absent,
+                &Text::Blob(Blob::Binary),
+                Some(FilePatch {
+                    patch: patch.clone(),
+                    additions: 100,
+                    deletions: 100,
+                }),
+                0,
+                Duration::from_secs(30),
+            )
+            .0
+        })
+        .collect();
+    // The steps as the session sends them: the chosen file (the 150th)
+    // first, then the files after it and those before it.
+    let chosen = 150;
+    let order: Vec<usize> = (chosen..MAX_FILES).chain(0..chosen).collect();
+    let steps: Vec<_> = [1, 40, 80, 120, 160, 200, 240, 280, MAX_FILES]
+        .iter()
+        .map(|&n| {
+            let done: std::collections::HashSet<usize> = order[..n].iter().copied().collect();
+            let parts = (0..MAX_FILES)
+                .map(|i| (files[i].clone(), done.contains(&i).then(|| read[i].clone())))
+                .collect();
+            std::sync::Arc::new(of(&a, &b, parts, n < MAX_FILES))
+        })
+        .collect();
+    eprintln!(
+        "whole compare: {} rows, built by the worker in {:?}",
+        steps.last().unwrap().rows.rows.len(),
+        start.elapsed()
+    );
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    app.handle_action(ngt_tui::action::Action::Push(Box::new(DiffView::versions(
+        queue::pr(0),
+        Versions {
+            a: a.clone(),
+            a_label: "v2".into(),
+            b: b.clone(),
+            b_label: "v3".into(),
+            path: paths[chosen].clone(),
+            paths,
+        },
+        None,
+    ))));
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    let screen = |app: &ngt_tui::app::App| {
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+        t.draw(|f| app.render(f)).unwrap();
+        t.backend().to_string()
+    };
+    let mut arrivals = Vec::new();
+    for whole in steps {
+        let start = Instant::now();
+        app.update(&Update::CompareDiff {
+            id: queue::pr(0).id,
+            a: a.clone(),
+            b: b.clone(),
+            whole,
+        });
+        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+        arrivals.push(start.elapsed());
+        let shown = screen(&app);
+        assert!(shown.contains("src/module_150/file.rs  +100"), "{shown}");
+    }
+    arrivals.sort();
+    let max = arrivals[arrivals.len() - 1];
+    eprintln!(
+        "whole compare arrival: median {:?}, max {max:?}",
+        arrivals[arrivals.len() / 2]
+    );
+    assert!(max < BUDGET, "arrival {max:?} ≥ {BUDGET:?}");
+    let key = |c| KeyEvent::from(KeyCode::Char(c));
+    let keys = [
+        key('}'),
+        key('j'),
+        KeyEvent::from(KeyCode::PageDown),
+        key('{'),
+        key('}'),
+        key('t'),
+        key(']'),
+        key('G'),
+        key('g'),
+        key('t'),
+    ];
+    let times = (0..300)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(keys[i % keys.len()]);
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("whole compare", times);
+    assert!(screen(&app).contains("FILES 300"));
 }
 
 /// GitHub's limit of 3,000 files, as the pane lists them.

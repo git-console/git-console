@@ -24520,6 +24520,92 @@ mod xray_view {
             }
         }
 
+        /// The paths of `c`'s own files, as Enter asks for them
+        /// (NEX-347).
+        fn own_paths(c: &Compare) -> Vec<String> {
+            c.pr_files().map(|i| c.files[i].path.clone()).collect()
+        }
+
+        /// The whole diff the session sends for `c`'s own files
+        /// (NEX-347): those in `read` with their own diff, the others not
+        /// read yet.
+        fn whole_of(
+            c: &Compare,
+            read: &[&ngt_core::xray::version_diff::VersionDiff],
+            reading: bool,
+        ) -> Update {
+            let files = c
+                .pr_files()
+                .map(|i| {
+                    let f = &c.files[i];
+                    let d = read
+                        .iter()
+                        .find(|d| d.rows.diff.files[0].path == f.path)
+                        .map(|d| (*d).clone());
+                    (f.clone(), d)
+                })
+                .collect();
+            Update::CompareDiff {
+                id: with_detail(MIN).summary.id,
+                a: oid('a'),
+                b: oid('c'),
+                whole: std::sync::Arc::new(ngt_core::xray::compare_diff::of(
+                    &oid('a'),
+                    &oid('c'),
+                    files,
+                    reading,
+                )),
+            }
+        }
+
+        /// A whole diff of one file, read.
+        fn one(d: &ngt_core::xray::version_diff::VersionDiff) -> Update {
+            Update::CompareDiff {
+                id: with_detail(MIN).summary.id,
+                a: oid('a'),
+                b: oid('c'),
+                whole: std::sync::Arc::new(ngt_core::xray::compare_diff::of(
+                    &oid('a'),
+                    &oid('c'),
+                    vec![(same_base().files[3].clone(), Some(d.clone()))],
+                    false,
+                )),
+            }
+        }
+
+        /// The colours of file `d`, found by `job`, as the session sends
+        /// them.
+        fn colours_of(
+            d: &ngt_core::xray::version_diff::VersionDiff,
+            job: ngt_core::xray::version_diff::ColourJob,
+        ) -> Update {
+            use ngt_core::xray::compare_diff::{relative, rows_start};
+            let start = rows_start(&d.rows, 0).unwrap();
+            Update::CompareColours {
+                id: with_detail(MIN).summary.id,
+                a: oid('a'),
+                b: oid('c'),
+                colours: std::sync::Arc::new(relative(
+                    d.rows.diff.files[0].path.clone(),
+                    job.run(),
+                    start,
+                )),
+            }
+        }
+
+        /// A versions diff of src/session.rs alone, as `DiffView::versions`
+        /// takes it.
+        fn session_only() -> ngt_tui::components::diff::Versions {
+            ngt_tui::components::diff::Versions {
+                a: oid('a'),
+                a_label: "v2".into(),
+                b: oid('c'),
+                b_label: "v3".into(),
+                path: "src/session.rs".into(),
+                paths: vec!["src/session.rs".into()],
+            }
+        }
+
         /// v2 → the group: one merge base, history rewritten; one file
         /// still counting.
         pub(in super::super) fn same_base() -> Compare {
@@ -24983,20 +25069,22 @@ mod xray_view {
             }
         }
 
-        /// Enter on a file opens its line diff between the two versions,
-        /// which asks for it; Back returns to the compare. `o` opens the
-        /// two-dot compare; Back tells the session.
+        /// Enter on a file opens the line diff between the two versions
+        /// at it, which asks for every file of the compare (NEX-347);
+        /// Back returns to the compare. `o` opens the two-dot compare;
+        /// Back tells the session.
         #[test]
         fn enter_o_and_back() {
             let mut h = shown(IconSet::Unicode, same_base(), false);
             let _ = commands_of(&mut h);
             h.press(KeyCode::Enter);
             assert_eq!(h.app.view_name(), "Diff");
-            assert!(commands_of(&mut h).contains(&Command::VersionDiff {
+            assert!(commands_of(&mut h).contains(&Command::CompareDiff {
                 id: with_detail(MIN).summary.id,
                 a: oid('a'),
                 b: oid('c'),
-                path: "assets/logo.png".into(),
+                paths: own_paths(&same_base()),
+                first: 0,
             }));
             h.press(KeyCode::Esc);
             assert_eq!(h.app.view_name(), "Versions compared");
@@ -25055,6 +25143,8 @@ mod xray_view {
             lines_shown(icons, lines_of(old_session()))
         }
 
+        /// Its first step (NEX-347): src/session.rs read, the other
+        /// files not yet.
         fn lines_shown(
             icons: IconSet,
             (diff, job): (
@@ -25067,21 +25157,9 @@ mod xray_view {
                 h.press(KeyCode::Char('j'));
             }
             h.press(KeyCode::Enter);
-            h.app.update(&Update::VersionDiff {
-                id: with_detail(MIN).summary.id,
-                a: oid('a'),
-                b: oid('c'),
-                path: "src/session.rs".into(),
-                diff: std::sync::Arc::new(diff),
-            });
+            h.app.update(&whole_of(&same_base(), &[&diff], true));
             if let Some(job) = job {
-                h.app.update(&Update::VersionColours {
-                    id: with_detail(MIN).summary.id,
-                    a: oid('a'),
-                    b: oid('c'),
-                    path: "src/session.rs".into(),
-                    colours: std::sync::Arc::new(job.run()),
-                });
+                h.app.update(&colours_of(&diff, job));
             }
             h
         }
@@ -25093,30 +25171,111 @@ mod xray_view {
             );
         }
 
-        /// Review of #368: a versions diff has no files pane, and `t`
-        /// opens its tree as before, also on a wide screen.
+        /// NEX-347: the versions diff holds every file of the compare:
+        /// its files pane shows on a wide screen, as the PR's diff's does,
+        /// and `t` hides it.
         #[test]
-        fn t_opens_a_versions_diffs_tree() {
+        fn a_versions_diff_has_the_files_pane() {
             let mut h = lines_shown(IconSet::Unicode, lines_of(old_session()));
-            assert!(!h.screen(200, 50).contains("FILES 1"));
+            let screen = h.screen(200, 50);
+            assert!(screen.contains("FILES 4"), "{screen}");
             h.press(KeyCode::Char('t'));
             let screen = h.screen(200, 50);
-            assert!(screen.contains("FILES 1"), "{screen}");
+            assert!(!screen.contains("FILES 4"), "{screen}");
         }
 
-        /// NEX-280: a versions diff holds one file: no other file to go
-        /// to or pick, so `}`/`{` and `f` are not offered. Pressed
-        /// anyway, `}` says it is the last file.
+        /// The other files of `same_base()`, read: the logo a binary, the
+        /// lock added, old.rs removed.
+        fn others_read() -> Vec<ngt_core::xray::version_diff::VersionDiff> {
+            use ngt_core::diff::Blob;
+            use ngt_core::xray::version_diff::{Text, build};
+            let c = same_base();
+            let read = |i: usize, old: Text, new: Text| {
+                build(
+                    &c.files[i],
+                    &oid('a'),
+                    &oid('c'),
+                    &old,
+                    &new,
+                    None,
+                    NOW - MIN,
+                    std::time::Duration::from_secs(30),
+                )
+                .0
+            };
+            let lines = |n: usize, w: &str| {
+                Text::Blob(Blob::Text((1..=n).map(|i| format!("{w} {i}\n")).collect()))
+            };
+            vec![
+                read(0, Text::Blob(Blob::Binary), Text::Blob(Blob::Binary)),
+                read(1, Text::Absent, lines(30, "lock")),
+                read(2, lines(9, "old"), Text::Absent),
+            ]
+        }
+
+        /// The file header on the diff's first row.
+        fn file_on_top(h: &mut Harness) -> String {
+            h.screen(120, 24)
+                .lines()
+                .nth(2)
+                .unwrap_or_default()
+                .to_owned()
+        }
+
+        /// NEX-347: `}`/`{` step between the compare's files. A file not
+        /// read yet says so; when it comes the view stays on the same
+        /// file, though the files above it grew. Esc goes back to the
+        /// compare with the cursor on that file.
         #[test]
-        fn a_versions_diff_offers_no_file_keys() {
-            let mut h = lines_shown(IconSet::Unicode, lines_of(old_session()));
-            assert!(!offers(&mut h, "}/{", "next/previous file"));
-            assert!(!offers(&mut h, "f", "filter file names"));
-            assert!(!offers(&mut h, "tab", "go to the files pane"));
-            assert!(offers(&mut h, "]/[", "next/previous hunk"));
-            h.press(KeyCode::Char('}'));
+        fn braces_step_between_files_and_back_keeps_the_file() {
+            let (session, _) = lines_of(old_session());
+            let mut h = lines_shown(IconSet::Unicode, (session.clone(), None));
+            assert!(offers(&mut h, "}/{", "next/previous file"));
+            assert!(
+                file_on_top(&mut h).contains("src/session.rs"),
+                "{}",
+                h.screen(120, 24)
+            );
+            h.press(KeyCode::Char('{'));
             let screen = h.screen(120, 24);
-            assert!(screen.contains("this is the last file"), "{screen}");
+            assert!(file_on_top(&mut h).contains("src/old.rs"), "{screen}");
+            let ell = ngt_tui::theme::Icons::for_set(IconSet::Unicode).ellipsis;
+            assert!(
+                screen.contains(&format!("Reading this file{ell}")),
+                "{screen}"
+            );
+            assert!(
+                screen.contains(&format!("1 of 4 files read{ell}")),
+                "{screen}"
+            );
+            // Every file came: the logo, the lock and old.rs above
+            // session.rs grew; old.rs stays on top.
+            let others = others_read();
+            let all: Vec<_> = others.iter().chain([&session]).collect();
+            h.app.update(&whole_of(&same_base(), &all, false));
+            let screen = h.screen(120, 24);
+            assert!(file_on_top(&mut h).contains("src/old.rs"), "{screen}");
+            assert!(screen.contains("- old 1"), "{screen}");
+            assert!(!screen.contains("Reading this file"), "{screen}");
+            assert!(!screen.contains("files read"), "{screen}");
+            h.press(KeyCode::Char('{'));
+            assert!(file_on_top(&mut h).contains("src/lock.rs"));
+            h.press(KeyCode::Char('{'));
+            assert!(file_on_top(&mut h).contains("assets/logo.png"));
+            assert!(h.screen(120, 24).contains("binary file"));
+            h.press(KeyCode::Char('}'));
+            h.press(KeyCode::Char('}'));
+            assert!(file_on_top(&mut h).contains("src/old.rs"));
+            // Back: the compare's cursor on old.rs, not on session.rs where
+            // Enter was.
+            h.press(KeyCode::Esc);
+            assert_eq!(h.app.view_name(), "Versions compared");
+            let screen = h.screen(120, 24);
+            let chosen = screen
+                .lines()
+                .find(|l| l.starts_with("\"›"))
+                .unwrap_or_default();
+            assert!(chosen.contains("src/old.rs"), "{screen}");
         }
 
         #[test]
@@ -25170,13 +25329,7 @@ mod xray_view {
                     h.press(KeyCode::Char('j'));
                 }
                 h.press(KeyCode::Enter);
-                h.app.update(&Update::VersionDiff {
-                    id: with_detail(MIN).summary.id,
-                    a: oid('a'),
-                    b: oid('c'),
-                    path: "src/session.rs".into(),
-                    diff: std::sync::Arc::new(d),
-                });
+                h.app.update(&whole_of(&same_base(), &[&d], true));
                 h.press(KeyCode::Char('e'));
                 let screen = h.screen(160, 24);
                 assert!(screen.contains(said), "{screen}");
@@ -25188,26 +25341,11 @@ mod xray_view {
         #[test]
         fn a_versions_diff_with_a_host_id_offers_no_writes() {
             use ngt_tui::components::Component;
-            use ngt_tui::components::diff::{DiffView, Versions};
+            use ngt_tui::components::diff::DiffView;
             let pr = with_detail(MIN);
-            let mut view = DiffView::versions(
-                pr.summary.clone(),
-                Versions {
-                    a: oid('a'),
-                    a_label: "v2".into(),
-                    b: oid('c'),
-                    b_label: "v3".into(),
-                    path: "src/session.rs".into(),
-                },
-            )
-            .with_node_id(Some(pr.node_id.clone()));
-            view.update(&Update::VersionDiff {
-                id: pr.summary.id.clone(),
-                a: oid('a'),
-                b: oid('c'),
-                path: "src/session.rs".into(),
-                diff: std::sync::Arc::new(lines_of(old_session()).0),
-            });
+            let mut view = DiffView::versions(pr.summary.clone(), session_only(), None)
+                .with_node_id(Some(pr.node_id.clone()));
+            view.update(&one(&lines_of(old_session()).0));
             let keys = view.keymap();
             for label in [
                 "approve",
@@ -25252,12 +25390,14 @@ mod xray_view {
                 !sent.iter().any(|c| matches!(c, Command::Prepare { .. })),
                 "{sent:?}"
             );
+            // From the file in view (NEX-347).
             h.press(KeyCode::Char('r'));
-            assert!(commands_of(&mut h).contains(&Command::VersionDiff {
+            assert!(commands_of(&mut h).contains(&Command::CompareDiff {
                 id: with_detail(MIN).summary.id,
                 a: oid('a'),
                 b: oid('c'),
-                path: "src/session.rs".into(),
+                paths: own_paths(&same_base()),
+                first: 3,
             }));
             h.press(KeyCode::Char('o'));
             assert_eq!(
@@ -25268,36 +25408,41 @@ mod xray_view {
                     to: oid('c'),
                 }]
             );
-            // Another file's answer (NEX-149), and the PR's own diff.
-            h.app.update(&Update::VersionDiff {
-                id: with_detail(MIN).summary.id,
-                a: oid('a'),
-                b: oid('c'),
-                path: "src/old.rs".into(),
-                diff: std::sync::Arc::new(lines_of(ngt_core::diff::Blob::Binary).0),
+            // An answer for other versions, or for other files (NEX-149).
+            let binary = lines_of(ngt_core::diff::Blob::Binary).0;
+            let Update::CompareDiff { id, a, whole, .. } = whole_of(&same_base(), &[&binary], true)
+            else {
+                unreachable!()
+            };
+            h.app.update(&Update::CompareDiff {
+                id,
+                a,
+                b: oid('d'),
+                whole,
             });
+            h.app.update(&one(&binary));
             assert!(h.screen(160, 24).contains("+3 −2"));
-            h.app.update(&Update::VersionDiffFailed {
+            h.app.update(&Update::CompareDiffFailed {
                 id: with_detail(MIN).summary.id,
                 a: oid('a'),
                 b: oid('c'),
-                path: "src/session.rs".into(),
-                message: "not found: the file's text at the older version on GitHub".into(),
+                message: "not found: the compare of the two versions in the cache".into(),
             });
             let screen = h.screen(160, 24);
-            assert!(screen.contains("older version on GitHub"), "{screen}");
+            assert!(screen.contains("versions in the cache"), "{screen}");
             // A binary: a note, no "+0 −0".
             let h = lines_shown(IconSet::Unicode, lines_of(ngt_core::diff::Blob::Binary));
             let screen = h.screen(120, 24);
             assert!(screen.contains("binary file"), "{screen}");
             assert!(!screen.contains("+0"), "{screen}");
-            // Back to the compare: no colour jobs to drop.
+            // Back to the compare: its files are read for nobody now
+            // (NEX-347).
             let mut h = lines_shown(IconSet::Unicode, lines_of(old_session()));
             let _ = commands_of(&mut h);
             h.press(KeyCode::Esc);
             assert_eq!(h.app.view_name(), "Versions compared");
             assert!(
-                !commands_of(&mut h)
+                commands_of(&mut h)
                     .iter()
                     .any(|c| matches!(c, Command::DiffLeft(_)))
             );
@@ -25327,7 +25472,7 @@ mod xray_view {
             assert!(
                 !commands_of(&mut h)
                     .iter()
-                    .any(|c| matches!(c, Command::VersionDiff { .. }))
+                    .any(|c| matches!(c, Command::CompareDiff { .. }))
             );
         }
 
@@ -25525,13 +25670,7 @@ mod xray_view {
             );
             let mut h = shown(IconSet::Unicode, new_base(), false);
             h.press(KeyCode::Enter);
-            h.app.update(&Update::VersionDiff {
-                id: with_detail(MIN).summary.id,
-                a: oid('a'),
-                b: oid('c'),
-                path: "src/session.rs".into(),
-                diff: std::sync::Arc::new(diff),
-            });
+            h.app.update(&whole_of(&new_base(), &[&diff], true));
             let screen = h.screen(160, 24);
             assert!(
                 screen.contains("GitHub sends no patch of this file at the older version"),
@@ -25612,21 +25751,9 @@ mod xray_view {
             let mut h = shown(icons, new_base(), false);
             h.press(KeyCode::Enter);
             assert_eq!(h.app.view_name(), "Diff");
-            h.app.update(&Update::VersionDiff {
-                id: with_detail(MIN).summary.id,
-                a: oid('a'),
-                b: oid('c'),
-                path: "src/session.rs".into(),
-                diff: std::sync::Arc::new(diff),
-            });
+            h.app.update(&whole_of(&new_base(), &[&diff], true));
             if let Some(job) = job {
-                h.app.update(&Update::VersionColours {
-                    id: with_detail(MIN).summary.id,
-                    a: oid('a'),
-                    b: oid('c'),
-                    path: "src/session.rs".into(),
-                    colours: std::sync::Arc::new(job.run()),
-                });
+                h.app.update(&colours_of(&diff, job));
             }
             h
         }
@@ -25652,7 +25779,7 @@ mod xray_view {
         /// line's colour. `palette`: the colour-blind one turns green
         /// into blue.
         fn changes_painted(palette: Palette) -> String {
-            use ngt_tui::components::diff::{DiffView, Versions};
+            use ngt_tui::components::diff::DiffView;
             let (diff, job) = changes_of();
             let mut h =
                 Harness::themed(Theme::new(IconSet::Unicode, true).palette(palette)).with(normal());
@@ -25660,28 +25787,12 @@ mod xray_view {
             h.app
                 .handle_action(ngt_tui::action::Action::Push(Box::new(DiffView::versions(
                     pr.summary.clone(),
-                    Versions {
-                        a: oid('a'),
-                        a_label: "v2".into(),
-                        b: oid('c'),
-                        b_label: "v3".into(),
-                        path: "src/session.rs".into(),
-                    },
+                    session_only(),
+                    None,
                 ))));
-            h.app.update(&Update::VersionDiff {
-                id: pr.summary.id.clone(),
-                a: oid('a'),
-                b: oid('c'),
-                path: "src/session.rs".into(),
-                diff: std::sync::Arc::new(diff),
-            });
-            h.app.update(&Update::VersionColours {
-                id: pr.summary.id,
-                a: oid('a'),
-                b: oid('c'),
-                path: "src/session.rs".into(),
-                colours: std::sync::Arc::new(job.expect("lines to colour").run()),
-            });
+            h.app.update(&one(&diff));
+            h.app
+                .update(&colours_of(&diff, job.expect("lines to colour")));
             super::super::diff_view::painted(&h, 100, 24)
         }
 
@@ -25689,7 +25800,7 @@ mod xray_view {
         /// limit): the lines show plain, and the header says why.
         #[test]
         fn a_failed_colour_read_says_why() {
-            use ngt_tui::components::diff::{DiffView, Versions};
+            use ngt_tui::components::diff::DiffView;
             let (mut diff, _) = changes_of();
             diff.colour_error = Some("rate limited by GitHub".into());
             let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
@@ -25697,21 +25808,10 @@ mod xray_view {
             h.app
                 .handle_action(ngt_tui::action::Action::Push(Box::new(DiffView::versions(
                     pr.summary.clone(),
-                    Versions {
-                        a: oid('a'),
-                        a_label: "v2".into(),
-                        b: oid('c'),
-                        b_label: "v3".into(),
-                        path: "src/session.rs".into(),
-                    },
+                    session_only(),
+                    None,
                 ))));
-            h.app.update(&Update::VersionDiff {
-                id: pr.summary.id,
-                a: oid('a'),
-                b: oid('c'),
-                path: "src/session.rs".into(),
-                diff: std::sync::Arc::new(diff),
-            });
+            h.app.update(&one(&diff));
             let screen = h.screen(220, 24);
             assert!(
                 screen.contains("no syntax colour: rate limited by GitHub"),
@@ -25739,11 +25839,12 @@ mod xray_view {
             let mut h = shown(IconSet::Unicode, new_base(), false);
             let _ = commands_of(&mut h);
             h.press(KeyCode::Enter);
-            assert!(commands_of(&mut h).contains(&Command::VersionDiff {
+            assert!(commands_of(&mut h).contains(&Command::CompareDiff {
                 id: with_detail(MIN).summary.id,
                 a: oid('a'),
                 b: oid('c'),
-                path: "src/session.rs".into(),
+                paths: own_paths(&new_base()),
+                first: 0,
             }));
             let mut h = changes_shown(IconSet::Unicode);
             h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
@@ -25780,26 +25881,11 @@ mod xray_view {
             // show (`e`, `E` are not offered), and no writes even with the
             // PR's host ID.
             use ngt_tui::components::Component;
-            use ngt_tui::components::diff::{DiffView, Versions};
+            use ngt_tui::components::diff::DiffView;
             let pr = with_detail(MIN);
-            let mut view = DiffView::versions(
-                pr.summary.clone(),
-                Versions {
-                    a: oid('a'),
-                    a_label: "v2".into(),
-                    b: oid('c'),
-                    b_label: "v3".into(),
-                    path: "src/session.rs".into(),
-                },
-            )
-            .with_node_id(Some(pr.node_id.clone()));
-            view.update(&Update::VersionDiff {
-                id: pr.summary.id.clone(),
-                a: oid('a'),
-                b: oid('c'),
-                path: "src/session.rs".into(),
-                diff: std::sync::Arc::new(changes_of().0),
-            });
+            let mut view = DiffView::versions(pr.summary.clone(), session_only(), None)
+                .with_node_id(Some(pr.node_id.clone()));
+            view.update(&one(&changes_of().0));
             let keys = view.keymap();
             for label in [
                 "20 more lines around a hunk",

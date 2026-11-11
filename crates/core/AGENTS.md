@@ -635,6 +635,16 @@ actionable.
   test of the real first open calls `open_file`, as
   `a_seeded_cache_equals_a_migrated_one` does. A new schema step needs
   no change here.
+
+- The whole compare's diff (NEX-347, `xray::compare_diff`) reads in
+  steps: `Job` goes into each step's future and comes back in
+  `Done::CompareDiffStep`, as counting does. Each file is read with
+  `version_diff::read_file` and the `Owns` read once for the job, never
+  once per file (a page can be 2.7 MB). Colour jobs wait in the
+  session's queue; a new `CompareDiff` or `DiffLeft` of its PR clears
+  the read, the running colour job and the queue. `version_diff::read`
+  is the same path for one file (the GitHub client tests use it).
+
 - A sync that asks the host outside a section's schedule (`:next`,
   the world sync, `pr list --sync`) checks `events::rate_limit_held`
   first and stores a limit it meets with `events::hold_rate_limit`

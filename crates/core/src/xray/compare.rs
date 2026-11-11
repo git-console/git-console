@@ -951,6 +951,18 @@ pub async fn read<P: crate::provider::Provider>(
     cache.record_version_compare(id.clone(), compare).await
 }
 
+/// The blob text one answer of the host cost: a blob GitHub cut counts
+/// as `TRUNCATED_BLOB_BYTES`, changed text (not UTF-8) its length.
+pub fn fetched_bytes(b: &Fetched) -> u64 {
+    match b {
+        Fetched::Blob(crate::diff::Blob::Text(t)) => t.len() as u64,
+        Fetched::Blob(crate::diff::Blob::TooLarge) => TRUNCATED_BLOB_BYTES,
+        // Not counted, but GitHub sent the text all the same.
+        Fetched::NotUtf8 { bytes } => *bytes,
+        _ => 0,
+    }
+}
+
 /// What one step of counting did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Counted {
@@ -1030,16 +1042,7 @@ pub async fn count_step<P: crate::provider::Provider>(
         .zip(read)
         .filter_map(|(x, f)| Some((x.oid?, f)))
         .collect();
-    let bytes: u64 = blobs
-        .values()
-        .map(|b| match b {
-            Fetched::Blob(crate::diff::Blob::Text(t)) => t.len() as u64,
-            Fetched::Blob(crate::diff::Blob::TooLarge) => TRUNCATED_BLOB_BYTES,
-            // Not counted, but GitHub sent the text all the same.
-            Fetched::NotUtf8 { bytes } => *bytes,
-            _ => 0,
-        })
-        .sum();
+    let bytes: u64 = blobs.values().map(fetched_bytes).sum();
     let jobs: Vec<(usize, CompareFile)> = batch
         .iter()
         .map(|&i| (i, compare.files[i].clone()))

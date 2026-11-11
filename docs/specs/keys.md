@@ -201,14 +201,18 @@ each one.
 The x-ray's `c` picker takes the popup keys to move, Enter to compare
 and `esc` or `q` to close (NEX-233).
 
-In "Versions compared", Enter on a file opens its line diff between the
-two versions (NEX-233); after a rebase, the PR's own change at each
-version as a patch of patches (NEX-247). There `l` shows and `h` hides
+In "Versions compared", Enter on a file opens the line diff between the
+two versions at that file (NEX-233); after a rebase, the PR's own change
+at each version as a patch of patches (NEX-247). The diff holds every
+file the compare lists open, in its order (NEX-347): `}`/`{` step
+between them, `t` hides or shows the files pane, `/` filters, and Esc
+goes back to the compare with the cursor on the file the diff showed. There `l` shows and `h` hides
 the folded files under the cursor, else the first fold: the files that
 only moved with the new base, and the files only the new base changed
 (NEX-346). That diff takes the diff's
 keys, but offers no writes (`v`, `c`, `a`) and no Viewed marks (`u`);
-`r` reads it again and `o` opens GitHub's compare of the two versions.
+`r` reads it again from the file in view and `o` opens GitHub's compare
+of the two versions.
 A patch of patches has no lines around its hunks to show (`e`, `E` are
 not offered).
 

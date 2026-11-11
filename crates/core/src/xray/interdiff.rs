@@ -516,35 +516,23 @@ pub fn build(
 }
 
 /// The patch of patches of compared file `f` between versions `a` and
-/// `b` of PR `id` after a new base (`compare`): each version's own change
-/// from GitHub (two requests), then the file's blobs for syntax colour
-/// (stored ones from the cache, the rest in one query). Stores nothing.
+/// `b` of PR `id` after a new base (`compare`), from each version's own
+/// change (`own_a`, `own_b`: GitHub's compare of its merge base and its
+/// head), then the file's blobs for syntax colour (stored ones from the
+/// cache, the rest in one query). Stores nothing. Also returns the blob
+/// text read from the host (NEX-347: the whole compare's budget).
+#[allow(clippy::too_many_arguments)]
 pub async fn read<P: crate::provider::Provider>(
     provider: Option<&P>,
     cache: &crate::cache::Cache,
     id: &ngt_proto::PrId,
     compare: &Compare,
     f: CompareFile,
+    own_a: &OwnChange,
+    own_b: &OwnChange,
     clock: crate::session::Clock,
-) -> Result<(VersionDiff, Option<ColourJob>)> {
-    match f.from_base {
-        Some(false) => {}
-        // GitHub's lists could not tell whether it changed (no patches):
-        // its own changes say why there are no lines.
-        None if f.lines != Lines::NotCounted => {}
-        Some(true) => {
-            return Err(Error::Usage(
-                "only the new base changed this file: the PR's own change to it is the same in both versions"
-                    .into(),
-            ));
-        }
-        None => {
-            return Err(Error::Usage(
-                "base not checked for this path (a submodule, or a file that became a directory): no line diff"
-                    .into(),
-            ));
-        }
-    }
+) -> Result<(VersionDiff, Option<ColourJob>, u64)> {
+    // `version_diff::no_lines` refused the files with no line diff.
     let (Some(ma), Some(mb)) = (&compare.a_base, &compare.b_base) else {
         return Err(Error::Internal(
             "a compare after a new base without its merge bases".into(),
@@ -553,14 +541,12 @@ pub async fn read<P: crate::provider::Provider>(
     let provider = provider.ok_or_else(|| Error::Internal("not connected to the host".into()))?;
     let (a, b) = (compare.a.as_str(), compare.b.as_str());
     let started = clock();
-    let own_a = provider.own_change(id.repo_db_id, ma, a).await?;
-    let own_b = provider.own_change(id.repo_db_id, mb, b).await?;
     // Each version's entry, paired as the compare pairs them (by path or
     // rename).
-    let pairs = crate::xray::compare::own_pairs(&own_a, &own_b);
+    let pairs = crate::xray::compare::own_pairs(own_a, own_b);
     let pair = pairs.iter().find(|p| p.path == f.path);
-    let (a_patch, a_size, fa) = patch_of(&own_a, pair.and_then(|p| p.a), "older")?;
-    let (b_patch, b_size, fb) = patch_of(&own_b, pair.and_then(|p| p.b), "newer")?;
+    let (a_patch, a_size, fa) = patch_of(own_a, pair.and_then(|p| p.a), "older")?;
+    let (b_patch, b_size, fb) = patch_of(own_b, pair.and_then(|p| p.b), "newer")?;
     // The file at each merge base and head, for colour: known absent from
     // GitHub's kind of change; a removed file's blob is its merge base's.
     // `None`: the version does not change the file, so no line comes
@@ -601,16 +587,17 @@ pub async fn read<P: crate::provider::Provider>(
     )
     .await
     {
-        Ok(texts) => (texts, None),
+        Ok(read) => (read, None),
         Err(e) => {
             tracing::warn!(
                 code = e.code().as_str(),
                 "reading a file for syntax colour failed: {}",
                 e.log_text()
             );
-            (Default::default(), Some(e.to_string()))
+            ((Default::default(), 0), Some(e.to_string()))
         }
     };
+    let (texts, bytes) = texts;
     let (a, b) = (a.to_owned(), b.to_owned());
     let (mut diff, job) = tokio::task::spawn_blocking(move || {
         build(
@@ -627,14 +614,15 @@ pub async fn read<P: crate::provider::Provider>(
     .await
     .map_err(|e| Error::stopped("the diff worker", &e))?;
     diff.colour_error = colour_error;
-    Ok((diff, job))
+    Ok((diff, job, bytes))
 }
 
 /// The file's texts at the four commits (`wanted`), for syntax colour:
 /// stored blobs from the cache, the rest from the host in one query. A
 /// side with no blob to read is empty when its version changes the file
 /// (`changes`: the change added or removed it), else not needed; a blob
-/// the host does not give as text is not known.
+/// the host does not give as text is not known. Also returns the blob
+/// text read from the host.
 async fn colour_texts<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
@@ -642,7 +630,7 @@ async fn colour_texts<P: crate::provider::Provider>(
     wanted: &[Option<BlobAt>; 4],
     oids: Vec<String>,
     changes: [bool; 4],
-) -> Result<[Option<String>; 4]> {
+) -> Result<([Option<String>; 4], u64)> {
     let stored = cache.get_blobs(oids).await?;
     let stored_of = |at: &BlobAt| -> Option<Blob> {
         let oid = at.oid.as_ref()?;
@@ -695,7 +683,11 @@ async fn colour_texts<P: crate::provider::Provider>(
             _ => None,
         }
     };
-    Ok(std::array::from_fn(|k| text_of(&wanted[k], changes[k])))
+    let bytes = read.iter().map(crate::xray::compare::fetched_bytes).sum();
+    Ok((
+        std::array::from_fn(|k| text_of(&wanted[k], changes[k])),
+        bytes,
+    ))
 }
 
 #[cfg(test)]
