@@ -550,6 +550,7 @@ mod board_tests {
             cancelled: vec![],
             passed_on_retry: vec![],
             timing: Default::default(),
+            failed_checks: Vec::new(),
         }
     }
 

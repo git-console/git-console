@@ -1579,6 +1579,16 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Landed counts every check, as GitHub does (NEX-333, GitHub #483). A
+  landing's CI came from the Actions push and merge-queue runs only, so
+  a failing Buildkite status (oven-sh/bun) or CodSpeed check
+  (astral-sh/ruff) showed "passing". The landed sync now reads GitHub's
+  rollup of all checks and commit statuses: a failing one makes the
+  landing failing and the row names it (`buildkite/bun: 1 failed`), in
+  Landed, its preview, the red banner, `:ci`, the badge and alerts. `C`
+  shows `OTHER CHECKS` above the runs. A landing whose rollup is not
+  read yet says "not known", never "passing". JSON: `failed_checks` on
+  `landed` and `branch` records.
 - The first world sync of a new cache no longer stops with "mark
   world: FOREIGN KEY constraint failed" (NEX-353). The daily prune ran
   between the lookup of a `[changes] repos` entry and its world mark,

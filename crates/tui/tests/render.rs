@@ -1314,6 +1314,7 @@ mod merged_pr {
             cancelled: vec![],
             passed_on_retry: vec![],
             timing: Default::default(),
+            failed_checks: Vec::new(),
         }
     }
 
@@ -10980,6 +10981,7 @@ mod runs_view {
             synced_at_ms: Some(NOW - 10_000),
             complete: true,
             sync_failed: false,
+            failed_checks: Vec::new(),
         })
     }
 
@@ -11038,6 +11040,35 @@ mod runs_view {
         let mut h = reading(IconSet::Unicode);
         h.app.update(&Update::LandingRuns(data));
         h
+    }
+
+    /// NEX-333 (oven-sh/bun 750f232af): the push workflow passed and a
+    /// Buildkite status failed. The runs say what failed beyond them; a
+    /// commit with no workflow at all says only that.
+    #[test]
+    fn other_failed_checks_show_above_the_runs() {
+        let bun = |runs: Vec<WorkflowRun>| {
+            Arc::new(LandingRuns {
+                failed_checks: vec![ngt_core::landed::FailedCheck {
+                    name: "buildkite/bun".into(),
+                    failed: 1,
+                }],
+                ..(*landing(runs, Ci::Fail)).clone()
+            })
+        };
+        let h = with(bun(vec![run(1, "source-lints", Some("success"), 2 * MIN)]));
+        insta::assert_snapshot!(h.screen(80, 24));
+        insta::assert_snapshot!(h.screen(200, 50));
+        let h = with(bun(vec![]));
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("OTHER CHECKS ✗ buildkite/bun: 1 failed"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("No workflow ran on this commit."),
+            "{screen}"
+        );
     }
 
     fn job(id: u64, name: &str, conclusion: &str) -> JobInfo {
@@ -11935,6 +11966,7 @@ mod landed_view {
             cancelled: vec![],
             passed_on_retry: vec![],
             timing: Default::default(),
+            failed_checks: Vec::new(),
         }
     }
 
@@ -12790,6 +12822,45 @@ mod landed_view {
             .unwrap_or_else(|| panic!("{screen}"));
         assert!(line.contains(" · passed on retry at aaaaaaa"), "{line}");
         assert!(!line.contains("green again"), "{line}");
+    }
+
+    /// NEX-333 (oven-sh/bun 750f232af, astral-sh/ruff b9959a1): the push
+    /// workflows passed, and a Buildkite status and a CodSpeed check
+    /// failed. The landing is failing and names them, in the rows, the
+    /// pane and the red banner.
+    #[test]
+    fn a_landing_names_the_checks_that_failed_beyond_its_runs() {
+        let mut f = feed();
+        let repo = f.rows[0].repo.clone();
+        for r in f.rows.iter_mut().filter(|r| r.repo == repo) {
+            r.ci = Ci::Pass;
+            r.failed = vec![];
+            r.red = vec![];
+        }
+        f.rows[0].ci = Ci::Fail;
+        f.rows[0].failed_checks = vec![
+            ngt_core::landed::FailedCheck {
+                name: "CodSpeed".into(),
+                failed: 1,
+            },
+            ngt_core::landed::FailedCheck {
+                name: "buildkite/bun".into(),
+                failed: 2,
+            },
+        ];
+        for icons in [IconSet::Unicode, IconSet::Ascii] {
+            let mut h = opened(icons);
+            h.app.update(&Update::Landed(Box::new(f.clone())));
+            insta::assert_snapshot!(h.screen(80, 24));
+            insta::assert_snapshot!(h.screen(200, 50));
+        }
+        let mut h = opened(IconSet::Unicode).no_preview();
+        h.app.update(&Update::Landed(Box::new(f)));
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("CodSpeed: 1 failed, buildkite/bun: 2 failed"),
+            "{screen}"
+        );
     }
 
     /// NEX-335: a commit inside a push says that its CI ran on the push's
@@ -15689,6 +15760,7 @@ mod ci_board {
                 vec![]
             },
             timing: Default::default(),
+            failed_checks: Vec::new(),
         }
     }
 
@@ -16840,6 +16912,7 @@ mod search_view {
             cancelled: vec![],
             passed_on_retry: vec![],
             timing: Default::default(),
+            failed_checks: Vec::new(),
         };
         h.app.update(&Update::Landed(Box::new(Feed {
             rows: vec![
@@ -25720,6 +25793,7 @@ mod xray_path_view {
             cancelled: vec![],
             passed_on_retry: vec![],
             timing: Default::default(),
+            failed_checks: Vec::new(),
         }
     }
 

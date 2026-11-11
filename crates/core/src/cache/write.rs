@@ -3651,6 +3651,46 @@ pub(super) fn record_landed(
                 ])
                 .map_err(|e| Error::cache(format!("store the jobs of run {}", j.run_id), e))?;
         }
+        // NEX-333: GitHub's rollup of each landed commit read. Failed
+        // checks hold only for the read they came with (review of #497):
+        // a check can fail later under the same state.
+        // A first read, or a new state, changes what a row shows.
+        let mut state = tx
+            .prepare_cached(
+                "UPDATE landed_commits SET rollup_read_ms = ?3, rollup_state = ?4,
+                   rollup_failed = NULL
+                 WHERE repo_db_id = ?1 AND oid = ?2
+                   AND (rollup_read_ms IS NULL OR rollup_state IS NOT ?4)",
+            )
+            .map_err(|e| Error::cache("prepare rollups", e))?;
+        let mut read_at = tx
+            .prepare_cached(
+                "UPDATE landed_commits SET rollup_read_ms = ?3, rollup_failed = NULL
+                 WHERE repo_db_id = ?1 AND oid = ?2",
+            )
+            .map_err(|e| Error::cache("prepare rollups", e))?;
+        for r in &l.rollups.states {
+            added += state
+                .execute(params![repo, r.oid, started_ms, r.state])
+                .map_err(|e| Error::cache("store a rollup", e))?;
+            read_at
+                .execute(params![repo, r.oid, started_ms])
+                .map_err(|e| Error::cache("store a rollup", e))?;
+        }
+        let mut checks = tx
+            .prepare_cached(
+                "UPDATE landed_commits SET rollup_failed = ?3
+                 WHERE repo_db_id = ?1 AND oid = ?2 AND rollup_state IN ('FAILURE', 'ERROR')
+                   AND rollup_failed IS NOT ?3",
+            )
+            .map_err(|e| Error::cache("prepare failed checks", e))?;
+        for c in &l.rollups.checks {
+            let failed =
+                serde_json::to_string(&c.failed).map_err(|e| Error::Internal(e.to_string()))?;
+            added += checks
+                .execute(params![repo, c.oid, failed])
+                .map_err(|e| Error::cache("store failed checks", e))?;
+        }
     }
     let (push_etag, push_since) = l
         .push

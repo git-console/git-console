@@ -363,6 +363,61 @@ fn cases() -> Vec<Case> {
                 }),
             ),
         },
+        // NEX-333: GitHub's rollup of landed commits: a state failing in
+        // Buildkite, a passing one, an unknown commit; the contexts of a
+        // commit status, of another app's check run, and two pages.
+        Case {
+            fixtures: &["landed_rollups_bun.json"],
+            replay: Replay::Graphql(
+                crate::rollups::states_query(3),
+                json!({
+                    "id": "MDEwOlJlcG9zaXRvcnkzNTc3Mjg5Njk=",
+                    "o0": "750f232afe545b1f63c1e5adbf76fb6b38717279",
+                    "o1": "89452d2ac13773aee8a6d632c4c30074bd1bb4fa",
+                    "o2": "0000000000000000000000000000000000000001",
+                }),
+            ),
+        },
+        Case {
+            fixtures: &["landed_rollup_contexts_bun.json"],
+            replay: Replay::Graphql(
+                crate::rollups::contexts_query(1),
+                json!({
+                    "id": "MDEwOlJlcG9zaXRvcnkzNTc3Mjg5Njk=",
+                    "o0": "750f232afe545b1f63c1e5adbf76fb6b38717279",
+                }),
+            ),
+        },
+        Case {
+            fixtures: &["landed_rollup_contexts_ruff.json"],
+            replay: Replay::Graphql(
+                crate::rollups::contexts_query(1),
+                json!({
+                    "id": "R_kgDOHy0BzQ",
+                    "o0": "b9959a107fb16eedc4a601abd80b066c45e03f0f",
+                }),
+            ),
+        },
+        Case {
+            fixtures: &["landed_rollup_contexts_uv.json"],
+            replay: Replay::Graphql(
+                crate::rollups::contexts_query(1),
+                json!({
+                    "id": "R_kgDOKbIFZQ",
+                    "o0": "b492c3c59a1a2fb403ea25774dd1bcf0c3df1715",
+                }),
+            ),
+        },
+        Case {
+            fixtures: &["landed_rollup_page_uv.json"],
+            replay: Replay::Graphql(
+                crate::rollups::page_query(),
+                json!({
+                    "id": "C_kwDOKbIFZdoAKGI0OTJjM2M1OWExYTJmYjQwM2VhMjU3NzRkZDFiY2YwYzNkZjE3MTU",
+                    "after": "MTAw",
+                }),
+            ),
+        },
         // NEX-334: a stacked PR merged into the layer below whose merge
         // commit landed on main, and a PR merged into main.
         Case {

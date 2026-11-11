@@ -22,6 +22,7 @@ pub mod landed;
 pub mod links;
 pub mod paths;
 pub mod review_since;
+pub mod rollups;
 pub mod search;
 pub mod since;
 pub mod states;
@@ -450,6 +451,22 @@ impl Provider for GitHub {
 
     async fn attempt_jobs(&self, repo_db_id: u64, run_id: u64, attempt: u32) -> Result<u64> {
         landed::attempt_jobs(&self.client, repo_db_id, run_id, attempt).await
+    }
+
+    async fn commit_rollups(
+        &self,
+        repo_node_id: &str,
+        oids: &[String],
+    ) -> Result<Vec<ngt_core::landed::RollupRead>> {
+        rollups::states(&self.client, repo_node_id, oids).await
+    }
+
+    async fn rollup_contexts(
+        &self,
+        repo_node_id: &str,
+        oids: &[String],
+    ) -> Result<ngt_core::landed::CommitContexts> {
+        rollups::contexts(&self.client, repo_node_id, oids).await
     }
 
     async fn workflow_runs(

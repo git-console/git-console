@@ -265,7 +265,9 @@ sit on the merge commit, so the PR head's checks do not hold them.
 Enter there still opens the PR, and `C` on a passing landing still
 opens the PR's checks. On a commit inside a push whose CI is the
 tip's, they open the tip's runs (`<tip> runs`, "the push's tip, with
-<commit>"). A force push that names a PR opens that PR. `o` opens the
+<commit>"). Checks beyond the runs that failed (another CI app, a
+commit status; NEX-333) show above them as `OTHER CHECKS ✗
+buildkite/bun: 1 failed`. A force push that names a PR opens that PR. `o` opens the
 chosen run, or the commit when the runs list does not reach it, and `o`
 in the log the job. Enter on a run that passed reads nothing and says
 why. `r` syncs.

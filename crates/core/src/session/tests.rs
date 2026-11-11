@@ -68,6 +68,14 @@ struct State {
     /// `attempt_jobs` answers (NEX-335), and the (run, attempt) asked.
     attempt_jobs: Mutex<VecDeque<Result<u64>>>,
     jobs_asked: Mutex<Vec<(u64, u32)>>,
+    /// `commit_rollups` answers (NEX-333), and the commits each asked
+    /// for; with none queued, no commit has a check.
+    landed_rollups: Mutex<VecDeque<Result<Vec<crate::landed::RollupRead>>>>,
+    rollups_asked: Mutex<Vec<Vec<String>>>,
+    /// `rollup_contexts` answers (NEX-333), and the commits each asked
+    /// for; with none queued, no context.
+    rollup_contexts: Mutex<VecDeque<Result<crate::landed::CommitContexts>>>,
+    contexts_asked: Mutex<Vec<Vec<String>>>,
     /// Runs `rerun_failed` was sent for, and its answers.
     reruns: Mutex<Vec<u64>>,
     rerun_answers: Mutex<VecDeque<Result<()>>>,
@@ -598,6 +606,34 @@ impl Provider for Fake {
         self.0.jobs_asked.lock().unwrap().push((run_id, attempt));
         let next = self.0.attempt_jobs.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no jobs count answer".into())))
+    }
+
+    async fn commit_rollups(
+        &self,
+        _repo_node_id: &str,
+        oids: &[String],
+    ) -> Result<Vec<crate::landed::RollupRead>> {
+        self.0.rollups_asked.lock().unwrap().push(oids.to_vec());
+        let next = self.0.landed_rollups.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| {
+            Ok(oids
+                .iter()
+                .map(|oid| crate::landed::RollupRead {
+                    oid: oid.clone(),
+                    state: None,
+                })
+                .collect())
+        })
+    }
+
+    async fn rollup_contexts(
+        &self,
+        _repo_node_id: &str,
+        oids: &[String],
+    ) -> Result<crate::landed::CommitContexts> {
+        self.0.contexts_asked.lock().unwrap().push(oids.to_vec());
+        let next = self.0.rollup_contexts.lock().unwrap().pop_front();
+        next.unwrap_or_else(|| Ok(oids.iter().map(|o| (o.clone(), Vec::new())).collect()))
     }
 
     async fn runs_for_head(
@@ -9421,6 +9457,133 @@ mod landed {
         assert_eq!(*state.attempts_asked.lock().unwrap(), [(13, 1)]);
     }
 
+    /// NEX-333 (oven-sh/bun 750f232af): the push workflow passed, and a
+    /// Buildkite status failed. The landed sync reads GitHub's rollup of
+    /// the new landings, and the failed checks of a failure with each
+    /// read. A rollup read that fails keeps what is stored, and the sync
+    /// still ends well.
+    #[tokio::test(start_paused = true)]
+    async fn the_landed_sync_reads_every_check() {
+        use crate::landed::{FailedCheck, RollupContext, RollupRead};
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-every-check").await;
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        first_sync(&state);
+        let failing = || {
+            Ok(vec![
+                RollupRead {
+                    oid: o('b'),
+                    state: Some("FAILURE".into()),
+                },
+                RollupRead {
+                    oid: o('c'),
+                    state: Some("FAILURE".into()),
+                },
+            ])
+        };
+        state.landed_rollups.lock().unwrap().push_back(failing());
+        state.rollup_contexts.lock().unwrap().push_back(Ok(vec![
+            (
+                o('b'),
+                vec![
+                    RollupContext::Run {
+                        id: 129_540_029_319,
+                        name: "Source lints".into(),
+                        conclusion: Some("SUCCESS".into()),
+                        app: Some("GitHub Actions".into()),
+                        workflow: Some("source-lints".into()),
+                        event: Some("push".into()),
+                    },
+                    RollupContext::Status {
+                        context: "buildkite/bun".into(),
+                        state: "FAILURE".into(),
+                    },
+                ],
+            ),
+            (o('c'), vec![]),
+        ]));
+        let quiet = || {
+            state
+                .activity
+                .lock()
+                .unwrap()
+                .push_back(Ok(ActivityPage::NotModified));
+            state
+                .runs
+                .lock()
+                .unwrap()
+                .extend([Ok(RunsPage::NotModified), Ok(RunsPage::NotModified)]);
+        };
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut s = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        s.sync_done().await;
+        let ci = |feed: &crate::landed::Feed, c: char| {
+            feed.rows
+                .iter()
+                .find(|r| r.oid == o(c))
+                .map(|r| (r.ci, r.failed.clone(), r.failed_checks.clone()))
+        };
+        let buildkite = vec![FailedCheck {
+            name: "buildkite/bun".into(),
+            failed: 1,
+        }];
+        let first = landed_after_sync(&mut s).await;
+        assert_eq!(ci(&first, 'b'), Some((Ci::Fail, vec![], buildkite.clone())));
+        assert_eq!(
+            ci(&first, 'c'),
+            Some((Ci::Fail, vec!["w2".to_owned()], vec![])),
+            "its Actions run failed"
+        );
+        let mut asked = state.rollups_asked.lock().unwrap()[0].clone();
+        asked.sort();
+        assert_eq!(asked, [o('b'), o('c')]);
+        // A failure is read again later. The read fails: what is stored
+        // stays.
+        tokio::time::advance(Duration::from_secs(3600)).await;
+        quiet();
+        state
+            .landed_rollups
+            .lock()
+            .unwrap()
+            .push_back(Err(Error::Host {
+                host: "github.com".into(),
+                message: "HTTP 502".into(),
+            }));
+        let failed = landed_after_sync(&mut s).await;
+        assert_eq!(
+            ci(&failed, 'b'),
+            Some((Ci::Fail, vec![], buildkite.clone()))
+        );
+        assert_eq!(failed.failing, 0, "the sync itself ended well");
+        // Read again with the same state: CodSpeed failed since, so the
+        // names are read again with it (review of #497).
+        tokio::time::advance(Duration::from_secs(3600)).await;
+        quiet();
+        state.landed_rollups.lock().unwrap().push_back(failing());
+        state.rollup_contexts.lock().unwrap().push_back(Ok(vec![(
+            o('b'),
+            vec![RollupContext::Run {
+                id: 129_540_029_400,
+                name: "CodSpeed Performance Analysis".into(),
+                conclusion: Some("FAILURE".into()),
+                app: Some("CodSpeed".into()),
+                workflow: None,
+                event: None,
+            }],
+        )]));
+        let again = landed_after_sync(&mut s).await;
+        let codspeed = vec![FailedCheck {
+            name: "CodSpeed".into(),
+            failed: 1,
+        }];
+        assert_eq!(ci(&again, 'b'), Some((Ci::Fail, vec![], codspeed)));
+        assert_eq!(
+            *state.contexts_asked.lock().unwrap(),
+            [vec![o('b'), o('c')], vec![o('b'), o('c')]]
+        );
+        assert_eq!(state.rollups_asked.lock().unwrap().len(), 3, "one per sync");
+    }
+
     /// NEX-335 (astral-sh/uv 6d9249ab6): a newer push cancelled a helper
     /// workflow before any job ran; GitHub's rollup does not count it. The
     /// next landed sync reads its job count once: with none, the landing
@@ -10015,6 +10178,7 @@ mod landed {
                     chain_below: None,
                     sizes: Vec::new(),
                     run_facts: Default::default(),
+                    rollups: Default::default(),
                 },
                 at,
                 at,
@@ -13065,6 +13229,7 @@ mod landing_runs {
                     chain_below: None,
                     sizes: Vec::new(),
                     run_facts: Default::default(),
+                    rollups: Default::default(),
                 },
                 clock(),
                 clock(),

@@ -142,6 +142,14 @@ actionable.
   never from the stored field alone.
 - gh sends usage telemetry for most commands (not `gh auth`). Run gh with
   `GH_TELEMETRY=0`; check with `GH_TELEMETRY=log` (NEX-77).
+- A landing's rollup (NEX-333, bun, ruff, uv, 2026-11-11): 100 aliased
+  `object(oid:) { ... on Commit { statusCheckRollup { state } } }` cost
+  1 point and 0.8 to 2.7 s; the contexts of 5 commits 1 point. A
+  cancelled check run makes the rollup FAILURE; a run cancelled before
+  a job started adds no check. `contexts(first: 100)` on a history page
+  of 100 commits answered HTTP 504 after 11 s. REST `/commits/{sha}/
+  status` says "pending" with 0 statuses when a commit has only check
+  runs. bun's main was FAILURE on 80 of 100 commits (Buildkite).
 - GitHub's `statusCheckRollup.state` depends on the query: alone it
   counts only the newest run of each check (the merge box's answer);
   next to `contexts` it counts every run, and a replaced cancelled run

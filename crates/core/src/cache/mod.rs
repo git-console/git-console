@@ -745,8 +745,9 @@ impl Cache {
         &self,
         repo_db_id: u64,
         from_ms: i64,
+        now_ms: i64,
     ) -> Result<crate::landed::LandedWork> {
-        self.read(move |conn| read::landed_work(conn, repo_db_id, from_ms))
+        self.read(move |conn| read::landed_work(conn, repo_db_id, from_ms, now_ms))
             .await
     }
 

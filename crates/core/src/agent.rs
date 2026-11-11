@@ -41,6 +41,8 @@ pub const UNTRUSTED_LANDED: &[&str] = &[
     "pr_author",
     "passed_on_retry",
     "cancelled",
+    // Check and status names (NEX-333).
+    "failed_checks",
     // A tag's name (NEX-313).
     "unreleased",
 ];
@@ -190,6 +192,7 @@ pub fn row_fields(command: &str) -> &'static [&'static str] {
             "ci_on",
             "failed",
             "cancelled",
+            "failed_checks",
             "release",
             "red",
             "reverts",
@@ -409,6 +412,7 @@ pub fn landed(row: &LandedRow, now_ms: i64, vis: &Visibility) -> Value {
         ci_on: row.ci_on.clone(),
         failed: row.failed.iter().map(|n| clean(n)).collect(),
         cancelled: row.cancelled.iter().map(|n| clean(n)).collect(),
+        failed_checks: failed_checks(&row.failed_checks),
         release: release(&row.release),
         red: row.red.iter().map(red).collect(),
         reverts: revert(&row.reverts),
@@ -436,6 +440,17 @@ pub fn landed(row: &LandedRow, now_ms: i64, vis: &Visibility) -> Value {
         released_after_ms: row.released_after_ms,
         trust: Trust::host_text(vis.of_name(&row.repo)),
     })))
+}
+
+/// Failed checks beyond the runs (NEX-333). Names are host text.
+fn failed_checks(checks: &[crate::landed::FailedCheck]) -> Vec<r::FailedCheck> {
+    checks
+        .iter()
+        .map(|c| r::FailedCheck {
+            name: clean(&c.name),
+            failed: c.failed,
+        })
+        .collect()
 }
 
 /// A revert link (NEX-69): the commit and its PR, `null` for none, or
@@ -472,6 +487,7 @@ pub fn branches(feed: &Feed, now_ms: i64, vis: &Visibility) -> Vec<Value> {
                 landed_at_ms: row.landed_at_ms,
                 ci: ci(row.ci_at(now_ms)),
                 failed: row.failed.iter().map(|n| clean(n)).collect(),
+                failed_checks: failed_checks(&row.failed_checks),
                 unreleased,
                 unknown_reason,
                 trust: Trust::host_text(vis.of_name(&row.repo)),
@@ -1403,6 +1419,11 @@ mod tests {
                 took_ms: Some(600_000),
                 queued_ms: Some(5_000),
             },
+            // Host text, cleaned as the workflow names are.
+            failed_checks: vec![crate::landed::FailedCheck {
+                name: "buildkite/\u{1b}[31mbun".into(),
+                failed: 1,
+            }],
         };
         let vis = Visibility {
             by_name: [("org/app".to_owned(), true)].into(),
@@ -1415,6 +1436,7 @@ mod tests {
                 "headline": "Fix  it", "author": null, "landed_at_ms": 5, "kind": "pr_merge",
                 "actor": "lena", "position": 0, "pr": 42, "ci": "fail",
                 "ci_on": "d".repeat(40), "failed": ["Lint"], "cancelled": [],
+                "failed_checks": [{ "name": "buildkite/ [31mbun", "failed": 1 }],
                 "release": { "tag": "v1.0.0-rc.1", "prerelease": true },
                 "red": [{
                     "workflow": "Lint", "red_since": null, "last_green": "b".repeat(40),
@@ -1490,6 +1512,7 @@ mod tests {
             branches(&feed, 5, &vis)[0],
             json!({ "type": "branch", "repo": "org/app", "tip": "c".repeat(40),
                     "landed_at_ms": 5, "ci": "fail", "failed": ["Lint"],
+                    "failed_checks": [{ "name": "buildkite/ [31mbun", "failed": 1 }],
                     "unreleased": { "since_tag": "v2.62.0 [2J", "prerelease": false,
                                     "released_at_ms": 2, "commits": 14,
                                     "oldest_landed_ms": 3, "read_at_ms": 4,
@@ -3623,6 +3646,7 @@ mod golden {
             cancelled: vec![],
             passed_on_retry: vec![],
             timing: Default::default(),
+            failed_checks: Vec::new(),
         }
     }
 

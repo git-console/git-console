@@ -324,6 +324,7 @@ impl Events {
             chain_below: None,
             sizes: Vec::new(),
             run_facts: Default::default(),
+            rollups: Default::default(),
         };
         self.rt
             .block_on(self.cache.record_landed(landed, now_ms, now_ms))

@@ -344,6 +344,7 @@ mod tests {
             cancelled: vec![],
             passed_on_retry: vec![],
             timing: Default::default(),
+            failed_checks: Vec::new(),
         };
         // Newest first: o/a runs, then failed; o/b passed, then failed.
         let rows = [

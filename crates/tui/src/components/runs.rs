@@ -359,6 +359,13 @@ impl RunsView {
             }
             return out;
         };
+        // NEX-333: what failed beyond these runs, as its row says.
+        if let Some(words) = super::landed::checks_words(&d.failed_checks) {
+            out.push(Line::from(vec![
+                Span::styled(" OTHER CHECKS ", t.faint),
+                Span::styled(format!("{} {words}", t.icons.bad), t.alert),
+            ]));
+        }
         if d.runs.is_empty() {
             return out;
         }
@@ -400,6 +407,9 @@ impl RunsView {
         match (d.ci_at(now_ms), d.ci) {
             (Ci::NoRuns, _) => "   No workflow ran on this commit.",
             (_, Ci::NoRuns) => "   Not known: this commit's CI history may have expired.",
+            // The list holds them all; other checks can still have run
+            // (NEX-333).
+            _ if d.complete => "   No workflow ran on this commit.",
             _ if d.beyond_list() => "   The runs list does not reach this commit · o opens it",
             _ => "   Runs not read yet · r syncs",
         }

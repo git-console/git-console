@@ -124,6 +124,16 @@ Controls:
   stored but the job count of a cancelled run, a number (NEX-335). The
   names of a landing's cancelled workflows reach its row, the preview and
   `landed`'s JSON `cancelled` field: `clean`ed, and tagged untrusted.
+- A landing's rollup (NEX-333): two more GraphQL reads per landed sync,
+  by the repo's node ID and checked oids (`rollups.rs`): GitHub's state
+  word, and for a failing landing the names of its checks (an app's
+  name, an Actions workflow's name, a status's context). The state is
+  stored verbatim and only compared with known words; a word ngt does
+  not know reads "not known". Failed check names are stored as a JSON
+  array in `landed_commits.rollup_failed`, and reach the row, the
+  preview, the red banner, `C`'s runs view and the JSON
+  `failed_checks` field of `landed` and `branch` records: `clean`ed,
+  and tagged untrusted. A check's details URL is not read.
 - PRs that close the same issue (NEX-261): the titles and logins of open
   PRs from any repo and author, also outside the user's queue, reach
   `:next`'s popup and `ngt next --json` (`duplicates`). Both go through

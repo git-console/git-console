@@ -5274,6 +5274,7 @@ mod tests {
             cancelled: vec![],
             passed_on_retry: vec![],
             timing: Default::default(),
+            failed_checks: Vec::new(),
         };
         view.update(&Update::Landed(Box::new(Feed {
             rows: vec![row('a', PrLink::Pr(1)), row('b', PrLink::None)],
@@ -5934,6 +5935,7 @@ mod tests {
             synced_at_ms: Some(1),
             complete: true,
             sync_failed: false,
+            failed_checks: Vec::new(),
         })));
         while app.commands.try_send(Command::Active).is_ok() {}
         press(&mut app, KeyCode::Enter);

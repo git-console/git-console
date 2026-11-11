@@ -308,6 +308,11 @@ pub struct Landed {
     pub failed: Vec<String>,
     /// Cancelled workflow names, when `ci` is `cancelled` (NEX-335).
     pub cancelled: Vec<String>,
+    /// Checks that failed beyond the push and merge-queue workflows, by
+    /// app, workflow or status context (NEX-333): other CI apps, commit
+    /// statuses. GitHub's rollup counts them; `ci` is `fail` with them.
+    /// Empty while not read.
+    pub failed_checks: Vec<FailedCheck>,
     pub release: Release,
     pub red: Vec<Red>,
     /// The commit this one reverts: `null` for none, `"unknown"` for a row
@@ -343,6 +348,15 @@ pub struct Landed {
     pub trust: Trust,
 }
 
+/// Failed checks of one app, workflow or commit status (NEX-333).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct FailedCheck {
+    /// A status's context ("buildkite/bun"), an app's name ("CodSpeed"),
+    /// or an Actions workflow of another event.
+    pub name: String,
+    pub failed: u32,
+}
+
 /// What changed since a red workflow was last green.
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 pub struct Red {
@@ -374,6 +388,8 @@ pub struct Branch {
     pub landed_at_ms: i64,
     pub ci: &'static str,
     pub failed: Vec<String>,
+    /// As on its landed row (NEX-333).
+    pub failed_checks: Vec<FailedCheck>,
     /// What waits to ship (NEX-313): the commits above the newest
     /// release, `"no_releases"`, or `"unknown"`.
     pub unreleased: Unreleased,

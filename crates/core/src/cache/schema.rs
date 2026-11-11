@@ -1768,6 +1768,22 @@ ALTER TABLE workflow_runs ADD COLUMN earlier_read INTEGER
   CHECK (earlier_read IS NULL OR (earlier_read >= 2 AND earlier_read <= attempt));
 ALTER TABLE workflow_runs ADD COLUMN jobs INTEGER CHECK (jobs IS NULL OR jobs >= 0);
 "#,
+    // Step 65 (NEX-333): GitHub's rollup of all checks on a landed
+    // commit: check runs of every app and commit statuses, not only the
+    // push and merge-queue workflows. `rollup_read_ms`: when it was read,
+    // NULL: never. `rollup_state`: verbatim (`SUCCESS`, `FAILURE`, …);
+    // NULL with a read: no checks. `rollup_failed`: the failed checks the
+    // runs do not name, read for that failing state, as a JSON array of
+    // `{name, failed}`; NULL: not read.
+    r#"
+ALTER TABLE landed_commits ADD COLUMN rollup_read_ms INTEGER;
+ALTER TABLE landed_commits ADD COLUMN rollup_state TEXT
+  CHECK (rollup_state IS NULL OR (rollup_state <> '' AND rollup_read_ms IS NOT NULL));
+ALTER TABLE landed_commits ADD COLUMN rollup_failed TEXT
+  CHECK (rollup_failed IS NULL
+         OR (rollup_state IN ('FAILURE', 'ERROR') AND json_valid(rollup_failed)
+             AND json_type(rollup_failed) = 'array'));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

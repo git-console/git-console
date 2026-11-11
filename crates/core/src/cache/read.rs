@@ -4201,6 +4201,7 @@ pub(super) fn landed_work(
     conn: &Connection,
     repo_db_id: u64,
     from_ms: i64,
+    now_ms: i64,
 ) -> Result<crate::landed::LandedWork> {
     use crate::landed::{LANDING_KINDS, LandedWork};
     let repo = to_i64(repo_db_id, "repo ID")?;
@@ -4334,6 +4335,39 @@ pub(super) fn landed_work(
             |r| r.get(0),
         )
         .map_err(|e| Error::cache("read unsettled runs", e))?;
+    // NEX-333: how each stored run in reach stands. A run that changes
+    // changes its commit's rollup.
+    let run_states = tx
+        .prepare(
+            "SELECT run_id, status, conclusion, attempt FROM workflow_runs
+             WHERE repo_db_id = ?1 AND created_at_ms >= ?2",
+        )
+        .and_then(|mut s| {
+            s.query_map(params![repo, from_ms], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    (
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                        r.get::<_, i64>(3)?,
+                    ),
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| Error::cache("read stored runs", e))?
+        .into_iter()
+        .map(|(run, (status, conclusion, attempt))| {
+            Ok((
+                positive(run, "run ID")?,
+                (
+                    status,
+                    conclusion,
+                    u32::try_from(attempt).map_err(|_| corrupt("attempt", &attempt.to_string()))?,
+                ),
+            ))
+        })
+        .collect::<Result<std::collections::HashMap<u64, (String, Option<String>, u32)>>>()?;
     // Merged PRs in reach whose size was not read yet.
     let no_size = tx
         .prepare(
@@ -4406,6 +4440,57 @@ pub(super) fn landed_work(
             ))
         })
         .collect::<Result<Vec<(u64, u32)>>>()?;
+    // NEX-333: landings whose rollup is due. Every sync in the first hour
+    // after the landing, as checks start; then only a rollup that did not
+    // pass, after `RERUN_EVERY` or a quarter of its age at the last read
+    // (`ROLLUP_SETTLE`).
+    let settle = crate::landed::ROLLUP_SETTLE.as_millis() as i64;
+    let rollup_due = tx
+        .prepare(
+            "SELECT c.oid
+             FROM landed_commits c JOIN events e ON e.event_key = c.event_key
+             WHERE c.repo_db_id = ?1 AND e.occurred_at_ms >= ?2
+               AND (c.rollup_read_ms IS NULL
+                    OR e.occurred_at_ms > ?3 - ?4
+                    OR (c.rollup_read_ms
+                          <= ?3 - max(?5, (c.rollup_read_ms - e.occurred_at_ms) / 4)
+                        AND NOT ((c.rollup_state IS NULL OR c.rollup_state = 'SUCCESS')
+                                 AND c.rollup_read_ms >= e.occurred_at_ms + ?4)))
+             ORDER BY e.occurred_at_ms DESC, c.position ASC
+             LIMIT ?6",
+        )
+        .and_then(|mut s| {
+            s.query_map(
+                params![
+                    repo,
+                    from_ms,
+                    now_ms,
+                    settle,
+                    crate::landed::RERUN_EVERY.as_millis() as i64,
+                    crate::landed::ROLLUPS_PER_SYNC as i64
+                ],
+                |r| r.get::<_, String>(0),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| Error::cache("read rollups to check", e))?;
+    // NEX-333: failed rollups whose failed checks are not read.
+    let checks_due = tx
+        .prepare(
+            "SELECT c.oid FROM landed_commits c JOIN events e ON e.event_key = c.event_key
+             WHERE c.repo_db_id = ?1 AND e.occurred_at_ms >= ?2
+               AND c.rollup_state IN ('FAILURE', 'ERROR') AND c.rollup_failed IS NULL
+             ORDER BY e.occurred_at_ms DESC, c.position ASC
+             LIMIT ?3",
+        )
+        .and_then(|mut s| {
+            s.query_map(
+                params![repo, from_ms, crate::landed::CHECKS_PER_SYNC as i64],
+                |r| r.get::<_, String>(0),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .map_err(|e| Error::cache("read failed rollups to name", e))?;
     Ok(LandedWork {
         node_id,
         full_name,
@@ -4424,10 +4509,13 @@ pub(super) fn landed_work(
         tags,
         tags_attempt_ms,
         runs_unsettled,
+        run_states,
         runs_full_ms,
         no_size,
         earlier_due,
         jobs_due,
+        rollup_due,
+        checks_due,
     })
 }
 
@@ -4558,11 +4646,15 @@ fn landed_rows<P: rusqlite::Params>(
                     CASE WHEN c.pr_title IS NOT NULL THEN c.pr_author_kind ELSE p.author_kind END,
                     e.fetched_at_ms,
                     -- NEX-335: the tip of the push a commit came inside.
-                    CASE WHEN c.position > 0 AND e.kind IN ('push', 'pr_merge') THEN
-                      (SELECT t0.oid FROM landed_commits t0
-                       WHERE t0.event_key = c.event_key AND t0.position = 0) END
+                    t0.oid,
+                    -- NEX-333: GitHub's rollup of the commit and of the tip.
+                    c.rollup_read_ms IS NOT NULL, c.rollup_state, c.rollup_failed,
+                    t0.rollup_read_ms IS NOT NULL, t0.rollup_state, t0.rollup_failed
              FROM landed_commits c
              JOIN events e ON e.event_key = c.event_key
+             LEFT JOIN landed_commits t0
+               ON c.position > 0 AND e.kind IN ('push', 'pr_merge')
+                  AND t0.event_key = c.event_key AND t0.position = 0
              JOIN repos r ON r.repo_db_id = c.repo_db_id
              LEFT JOIN landed_sync s ON s.repo_db_id = c.repo_db_id
              LEFT JOIN main_chain mc ON mc.repo_db_id = c.repo_db_id AND mc.oid = c.oid
@@ -4606,7 +4698,11 @@ fn landed_rows<P: rusqlite::Params>(
         (Option<i64>, i64, Option<String>),
         PrPart,
         RevertPart,
+        // The rollup of the commit, and of the tip (NEX-333).
+        (StoredRollup, StoredRollup),
     );
+    // Read, state, failed checks.
+    type StoredRollup = (bool, Option<String>, Option<String>);
     // The PR's title, author and size (NEX-162).
     type PrPart = (
         Option<String>,
@@ -4650,6 +4746,10 @@ fn landed_rows<P: rusqlite::Params>(
                     r.get(25)?,
                 ),
                 (r.get(20)?, r.get(21)?, r.get(22)?, r.get(23)?, r.get(24)?),
+                (
+                    (r.get(28)?, r.get(29)?, r.get(30)?),
+                    (r.get(31)?, r.get(32)?, r.get(33)?),
+                ),
             ))
         })
         .map_err(|e| Error::cache("read landed feed", e))?
@@ -4660,9 +4760,12 @@ fn landed_rows<P: rusqlite::Params>(
     // With the tip of each push a row came inside (NEX-335).
     let commits: Vec<(i64, &str)> = raw
         .iter()
-        .flat_map(|((_, oid, ..), (.., repo_id, _, _, _), (_, _, tip), ..)| {
-            std::iter::once((*repo_id, oid.as_str())).chain(tip.as_deref().map(|t| (*repo_id, t)))
-        })
+        .flat_map(
+            |((_, oid, ..), (.., repo_id, _, _, _), (_, _, tip), _, _, _)| {
+                std::iter::once((*repo_id, oid.as_str()))
+                    .chain(tip.as_deref().map(|t| (*repo_id, t)))
+            },
+        )
         .collect();
     let commits = serde_json::to_string(&commits).map_err(|e| Error::Internal(e.to_string()))?;
     // Each run, and whether ngt saw an earlier attempt of it fail.
@@ -4751,22 +4854,40 @@ fn landed_rows<P: rusqlite::Params>(
         (retention_days, fetched, tip),
         (pr_title, pr_author, additions, deletions, changed_files, author_kind),
         (known, target, t_state, t_number, on_branch),
+        (own_rollup, tip_rollup),
     ) in raw
     {
         // NEX-335: GitHub runs push workflows only on a push's newest
-        // commit (doc 34). A commit inside the push with no run of its own
-        // takes the tip's CI, and says so: its state, time and retries.
+        // commit (doc 34). A commit inside the push with no run and no
+        // check of its own takes the tip's CI, and says so: its state,
+        // time and retries. Other CI apps do the same (NEX-333).
         let key = (repo_id, oid.clone());
         let own = runs_of.get(&key).filter(|r| !r.is_empty());
+        let rollup_of =
+            |(read, state, _): &StoredRollup| crate::landed::Rollup::of(*read, state.as_deref());
         let on_tip = match (own, tip) {
-            (None, Some(t)) => runs_of
-                .get(&(repo_id, t.clone()))
-                .filter(|r| !r.is_empty())
-                .map(|r| (t, r)),
+            (None, Some(t)) if !rollup_of(&own_rollup).has_checks() => {
+                let runs = runs_of.get(&(repo_id, t.clone())).filter(|r| !r.is_empty());
+                (runs.is_some() || rollup_of(&tip_rollup).has_checks()).then_some((t, runs))
+            }
             _ => None,
         };
         let ci_on = on_tip.as_ref().map(|(t, _)| t.clone());
-        let stored = on_tip.map(|(_, r)| r).or(own).cloned().unwrap_or_default();
+        let rollup = if ci_on.is_some() {
+            tip_rollup
+        } else {
+            own_rollup
+        };
+        let stored = match on_tip {
+            Some((_, runs)) => runs,
+            None => own,
+        }
+        .cloned()
+        .unwrap_or_default();
+        let failed_checks: Vec<crate::landed::FailedCheck> = match &rollup.2 {
+            Some(json) => serde_json::from_str(json).map_err(|_| corrupt("failed checks", json))?,
+            None => Vec::new(),
+        };
         let retried: std::collections::HashSet<u64> = stored
             .iter()
             .filter(|(_, failed)| *failed)
@@ -4777,7 +4898,14 @@ fn landed_rows<P: rusqlite::Params>(
         // it holds them all.
         let complete = matches!((push, queue), (Some(p), Some(q)) if at >= p.max(q));
         let refs: Vec<&WorkflowRun> = runs.iter().collect();
-        let ci = ci_of(&refs, complete);
+        let ci = crate::landed::ci_with(
+            ci_of(&refs, complete),
+            crate::landed::newest_runs(&refs)
+                .iter()
+                .any(|r| r.conclusion.as_deref() == Some("cancelled")),
+            rollup_of(&rollup),
+            !failed_checks.is_empty(),
+        );
         // Passed on retry (NEX-162): the newest run passed, and ngt stored
         // an earlier attempt of the same run, on this commit, as failed.
         let passed_on_retry: Vec<String> = crate::landed::newest_runs(&refs)
@@ -4928,6 +5056,7 @@ fn landed_rows<P: rusqlite::Params>(
             cancelled,
             passed_on_retry,
             timing,
+            failed_checks,
             release,
             seq,
             released_after_ms,
@@ -5154,12 +5283,14 @@ pub(super) fn landing_runs(
         Option<i64>,
         Option<bool>,
         String,
+        (bool, Option<String>, Option<String>),
     );
     let head: Option<Head> = tx
         .query_row(
             "SELECT c.repo_db_id, e.occurred_at_ms, s.push_since_ms, s.queue_since_ms,
                     s.last_success_ms, r.ci_retention_days, s.last_error IS NOT NULL,
-                    c.headline
+                    c.headline,
+                    c.rollup_read_ms IS NOT NULL, c.rollup_state, c.rollup_failed
              FROM landed_commits c
              JOIN events e ON e.event_key = c.event_key
              JOIN repos r ON r.repo_db_id = c.repo_db_id
@@ -5176,12 +5307,14 @@ pub(super) fn landing_runs(
                     r.get(5)?,
                     r.get(6)?,
                     r.get(7)?,
+                    (r.get(8)?, r.get(9)?, r.get(10)?),
                 ))
             },
         )
         .optional()
         .map_err(|e| Error::cache("read the landing", e))?;
-    let Some((repo_id, at, push, queue, synced_at_ms, days, failed, headline)) = head else {
+    let Some((repo_id, at, push, queue, synced_at_ms, days, failed, headline, rollup)) = head
+    else {
         return Ok(LandingRuns {
             repo,
             oid,
@@ -5194,6 +5327,7 @@ pub(super) fn landing_runs(
             synced_at_ms: None,
             complete: false,
             sync_failed: false,
+            failed_checks: Vec::new(),
         });
     };
     let mut stmt = tx
@@ -5230,7 +5364,19 @@ pub(super) fn landing_runs(
     // Runs are created after the landing: a list complete from before
     // it holds them all.
     let complete = matches!((push, queue), (Some(p), Some(q)) if at >= p.max(q));
-    let ci = ci_of(&refs, complete);
+    // NEX-333: the same rule as its row's.
+    let failed_checks: Vec<crate::landed::FailedCheck> = match &rollup.2 {
+        Some(json) => serde_json::from_str(json).map_err(|_| corrupt("failed checks", json))?,
+        None => Vec::new(),
+    };
+    let ci = crate::landed::ci_with(
+        ci_of(&refs, complete),
+        newest_runs(&refs)
+            .iter()
+            .any(|r| r.conclusion.as_deref() == Some("cancelled")),
+        crate::landed::Rollup::of(rollup.0, rollup.1.as_deref()),
+        !failed_checks.is_empty(),
+    );
     let mut runs: Vec<WorkflowRun> = newest_runs(&refs).into_iter().cloned().collect();
     // Stable: runs of one outcome stay in `newest_runs`' order, by name.
     runs.sort_by_key(WorkflowRun::outcome);
@@ -5248,6 +5394,7 @@ pub(super) fn landing_runs(
         synced_at_ms,
         complete,
         sync_failed: failed.unwrap_or(false),
+        failed_checks,
     })
 }
 
@@ -5283,16 +5430,17 @@ pub(super) fn landed_feed(
         "LIMIT ?4",
         params![world_json, f.repo, since_ms, limit_i],
     )?;
-    // Landed commits and the failed ones (`FAILED_CI`, NEX-266) by hour,
+    // Landed commits and the failed ones (`failed_ci`, NEX-266) by hour,
     // in one pass: the totals are their sums, and the view's bar is the
     // hours (NEX-262).
     let mut by_hour: Vec<(i64, i64, i64)> = Vec::new();
     {
         use crate::landed::HOUR_MS;
+        let failed_ci = failed_ci();
         let mut stmt = tx
             .prepare(&format!(
                 "SELECT e.occurred_at_ms / {HOUR_MS}, count(*),
-                        count(*) FILTER (WHERE {FAILED_CI})
+                        count(*) FILTER (WHERE {failed_ci})
                  FROM landed_commits c
                  JOIN events e ON e.event_key = c.event_key
                  JOIN repos r ON r.repo_db_id = c.repo_db_id
@@ -5606,31 +5754,51 @@ fn repo_releases(
 }
 
 /// A landed commit `c` (of event `e`) whose CI failed, by the rows' rule
-/// (NEX-266): a workflow's newest run (by creation, run, attempt) failed,
-/// timed out or did not start. Only failed runs are looked at: ranking
-/// every run doubled the 30-day read. A run cancelled before any job ran
-/// is no run; a commit inside a push with no run of its own has its tip's
-/// CI (NEX-335).
-const FAILED_CI: &str = "EXISTS (
-    SELECT 1 FROM workflow_runs w
-    WHERE w.repo_db_id = c.repo_db_id
-      AND w.head_sha = CASE
+/// (NEX-266, `landed::ci_with`): a workflow's newest run (by creation,
+/// run, attempt) failed, timed out or did not start; or GitHub's rollup
+/// failed (NEX-333), unless a cancelled newest run alone explains it.
+/// Only failed and cancelled runs are looked at: ranking every run
+/// doubled the 30-day read. A run cancelled before any job ran is no run;
+/// a commit inside a push with no run and no check of its own has its
+/// tip's CI (NEX-335).
+fn failed_ci() -> String {
+    // The commit whose runs and rollup count.
+    const ON: &str = "CASE
         WHEN c.position > 0 AND e.kind IN ('push', 'pr_merge')
+             AND c.rollup_state IS NULL
              AND NOT EXISTS (
                SELECT 1 FROM workflow_runs o
                WHERE o.repo_db_id = c.repo_db_id AND o.head_sha = c.oid
                  AND (o.conclusion IS NOT 'cancelled' OR o.jobs IS NOT 0))
         THEN (SELECT t0.oid FROM landed_commits t0
               WHERE t0.event_key = c.event_key AND t0.position = 0)
-        ELSE c.oid END
-      AND w.conclusion IN ('failure', 'timed_out', 'startup_failure')
+        ELSE c.oid END";
+    // A newest run of a workflow on it that ended so.
+    let newest = |ended: &str| {
+        format!(
+            "EXISTS (
+    SELECT 1 FROM workflow_runs w
+    WHERE w.repo_db_id = c.repo_db_id AND w.head_sha = {ON}
+      AND {ended} AND w.jobs IS NOT 0
       AND NOT EXISTS (
         SELECT 1 FROM workflow_runs v
         WHERE v.repo_db_id = w.repo_db_id AND v.head_sha = w.head_sha
           AND v.workflow_id = w.workflow_id
           AND (v.conclusion IS NOT 'cancelled' OR v.jobs IS NOT 0)
           AND (v.created_at_ms, v.run_id, v.attempt)
-            > (w.created_at_ms, w.run_id, w.attempt)))";
+            > (w.created_at_ms, w.run_id, w.attempt)))"
+        )
+    };
+    let failed = newest("w.conclusion IN ('failure', 'timed_out', 'startup_failure')");
+    let cancelled = newest("w.conclusion = 'cancelled'");
+    format!(
+        "({failed} OR EXISTS (
+    SELECT 1 FROM landed_commits u
+    WHERE u.repo_db_id = c.repo_db_id AND u.oid = {ON}
+      AND u.rollup_state IN ('FAILURE', 'ERROR')
+      AND (json_array_length(u.rollup_failed) > 0 OR NOT {cancelled})))"
+    )
+}
 
 /// The window by hour (NEX-262), from the feed's counts by hour:
 /// landed commits and whether one failed CI. An hour is read only when

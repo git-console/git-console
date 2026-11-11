@@ -563,11 +563,20 @@ actionable.
   NEX-341): the TUI and `ngt next --json` show the same order. Change
   the order there, never in a front-end. Lane names are TUI text and
   not in a snooze fingerprint, so a rename wakes no snooze.
-- A landed row's CI has one rule in two places (NEX-335): `landed_rows`
-  in Rust and `FAILED_CI` in SQL (the window's "failed CI" count). A
-  commit inside a push with no run of its own takes its tip's runs, and
-  a cancelled run with `jobs = 0` is no run. Change both together;
-  `the_window_counts_reverts_ci_time_and_main_now` compares them.
+- A landed row's CI has one rule in two places (NEX-335, NEX-333):
+  `landed::ci_with` (called by `landed_rows` and `landing_runs`) and
+  `failed_ci()` in SQL (the window's "failed CI" count). A commit
+  inside a push with no run and no check of its own takes its tip's runs
+  and rollup, and a cancelled run with `jobs = 0` is no run. GitHub's
+  rollup decides a pass; a rollup not read is "not known". Change both
+  together; `every_check_counts_in_a_landings_ci` and
+  `the_window_counts_reverts_ci_time_and_main_now` compare them.
+- A test that stores runs for a landing must store its rollup too
+  (`actions_rollups` in `flow_rows`): without one, a passing landing is
+  "not known". The session `Fake` answers "no checks" by default, which
+  keeps the runs' answer. A sync that changes a run reads that commit's
+  rollup again in the same sync (`run_states`): a rollup read once and
+  runs read later disagree for up to `RERUN_EVERY`.
 - After a new base (NEX-346) a version compare has three kinds of file:
   the PR's, the ones that only moved with the base (`=`: both heads hold
   the same file; `CompareFile::only_moved`, derived, never stored) and

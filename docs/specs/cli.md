@@ -553,7 +553,14 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   the CI times are the tip's: GitHub runs push workflows only on a
   push's newest commit; `null` when they are the commit's own.
   `cancelled` names the cancelled workflows when `ci` is `cancelled`. A
-  run cancelled before any job ran is no run, as in GitHub's rollup. A
+  run cancelled before any job ran is no run, as in GitHub's rollup.
+  `ci` counts every check, as GitHub's rollup does (NEX-333): a failing
+  check of another app or a failing commit status makes it `fail`, and
+  `failed_checks` names them as `[{name, failed}]` (a status's context
+  such as `buildkite/bun`, an app such as `CodSpeed`, or an Actions
+  workflow of another event); `[]` while not read. A landing whose
+  rollup is not read yet is `unknown`, never `pass`. A `branch` record
+  has the same `failed_checks`. A
   `red` entry's `green_on_retry` is the first newer commit where the
   workflow passed only on a re-run; `green_again` is the first where it
   passed at once.

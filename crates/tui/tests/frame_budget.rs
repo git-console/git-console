@@ -2061,6 +2061,7 @@ fn open_full_landed(app: &mut ngt_tui::app::App) -> Duration {
             cancelled: vec![],
             passed_on_retry: vec![],
             timing: Default::default(),
+            failed_checks: Vec::new(),
         })
         .collect();
     let mut filter = ngt_core::landed::Filter::default();
@@ -2178,6 +2179,7 @@ fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
             cancelled: vec![],
             passed_on_retry: vec![],
             timing: Default::default(),
+            failed_checks: Vec::new(),
         }],
         total: 1,
         ..Feed::default()
@@ -2224,6 +2226,7 @@ fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
         synced_at_ms: Some(queue::NOW),
         complete: true,
         sync_failed: false,
+        failed_checks: Vec::new(),
     });
     let mut arrivals: Vec<Duration> = (0..20)
         .map(|_| {
@@ -2712,6 +2715,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
         cancelled: vec![],
         passed_on_retry: vec![],
         timing: Default::default(),
+        failed_checks: Vec::new(),
     };
     let board = CiBoard {
         mine: (0..ngt_core::session::LIST_LIMIT as u64)
@@ -4094,6 +4098,7 @@ fn the_feed_previews_repaint_within_budget() {
         synced_at_ms: Some(queue::NOW),
         complete: true,
         sync_failed: false,
+        failed_checks: Vec::new(),
     };
 
     let (mut app, mut term) = queue::app_with_full_list();

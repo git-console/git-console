@@ -575,6 +575,23 @@ pub trait Provider {
         attempt: u32,
     ) -> impl Future<Output = Result<u64>> + Send;
 
+    /// GitHub's rollup state of each commit (NEX-333), by repo node ID.
+    /// A commit the host does not find is left out.
+    fn commit_rollups(
+        &self,
+        repo_node_id: &str,
+        oids: &[String],
+    ) -> impl Future<Output = Result<Vec<crate::landed::RollupRead>>> + Send;
+
+    /// The contexts of each commit's rollup (NEX-333): check runs of every
+    /// app and commit statuses. A commit the host does not find is left
+    /// out; one with no rollup has none.
+    fn rollup_contexts(
+        &self,
+        repo_node_id: &str,
+        oids: &[String],
+    ) -> impl Future<Output = Result<crate::landed::CommitContexts>> + Send;
+
     /// A repo's published releases, newest first, back to `from_ms`; its
     /// tags if it has no published release (NEX-65).
     fn tags(
@@ -1086,6 +1103,22 @@ impl<P: Provider> Provider for Guarded<P> {
         attempt: u32,
     ) -> impl Future<Output = Result<u64>> + Send {
         self.inner.attempt_jobs(repo_db_id, run_id, attempt)
+    }
+
+    fn commit_rollups(
+        &self,
+        repo_node_id: &str,
+        oids: &[String],
+    ) -> impl Future<Output = Result<Vec<crate::landed::RollupRead>>> + Send {
+        self.inner.commit_rollups(repo_node_id, oids)
+    }
+
+    fn rollup_contexts(
+        &self,
+        repo_node_id: &str,
+        oids: &[String],
+    ) -> impl Future<Output = Result<crate::landed::CommitContexts>> + Send {
+        self.inner.rollup_contexts(repo_node_id, oids)
     }
 
     fn runs_for_head(

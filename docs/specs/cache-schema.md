@@ -529,6 +529,13 @@ CREATE TABLE config_repos_not_found (    -- rule 61: [changes] repos GitHub did 
                 CHECK (full_name LIKE '%_/_%'),
   checked_at_ms INTEGER NOT NULL                   -- when the lookup started
 ) STRICT, WITHOUT ROWID;
+ALTER TABLE landed_commits ADD COLUMN rollup_read_ms INTEGER;  -- rule 64: NULL: never read
+ALTER TABLE landed_commits ADD COLUMN rollup_state TEXT         -- rule 64: GitHub's word; NULL
+  CHECK (rollup_state IS NULL                                    --   with a read: no checks
+         OR (rollup_state <> '' AND rollup_read_ms IS NOT NULL));
+ALTER TABLE landed_commits ADD COLUMN rollup_failed TEXT        -- rule 64: [{name, failed}] for
+  CHECK (rollup_failed IS NULL OR (rollup_state IN ('FAILURE', 'ERROR')  -- that failing state;
+         AND json_valid(rollup_failed) AND json_type(rollup_failed) = 'array'));  -- NULL: not read
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -1686,6 +1693,43 @@ only when the stored field of its own direction is 0.
       (`ci_on`); the red line stays on the tip's row. The window's
       "failed CI" count follows the same rule. A merge-queue merge's
       commits keep their own runs (uv 588a741).
+64. Every check counts in a landing's CI (schema step 65, NEX-333;
+    oven-sh/bun, astral-sh/ruff, astral-sh/uv, 2026-11-11). The runs
+    list holds push and merge-queue workflows only; a Buildkite status
+    (bun 750f232af) or a CodSpeed check (ruff b9959a1) is only in
+    GitHub's rollup.
+    - `landed_commits.rollup_state` is `statusCheckRollup { state }`
+      asked alone (the merge box's answer: the newest run of each check),
+      verbatim; NULL with `rollup_read_ms` set: no check and no status.
+      `rollup_read_ms` is the start of the sync that read it.
+    - A landed sync reads the state of 100 commits for 1 point, at most
+      300 a repo: new landings, then landings whose stored runs changed
+      in this sync (so the rollup agrees with the runs read with it),
+      then the due ones, newest first. Due: never read; landed less than
+      `ROLLUP_SETTLE` (1 h) ago, every sync, as checks start; a state
+      that is not `SUCCESS` and not "no checks", or one read in the first
+      hour, again after `RERUN_EVERY` (15 min) or a quarter of its age at
+      the last read, if longer (a red landing 8 days old: every 2 days).
+      After that hour a pass and "no checks" are final.
+    - `rollup_failed` lists the failed checks that the runs do not name,
+      as `[{name, failed}]`: check runs of other apps (by app), Actions
+      runs of other events (by workflow), commit statuses (by context);
+      the newest run of each check; `FAILURE`, `TIMED_OUT`,
+      `STARTUP_FAILURE`, `ACTION_REQUIRED` and `CANCELLED` fail, as in
+      the rollup. Read with every read of a failing state, at most 20
+      commits a repo a sync (5 per point, up to 5 pages of 100 contexts
+      each): a check can fail later under the same state. Every rollup
+      read sets it to NULL first, so names past the cap, or of a commit
+      whose next page failed, are read in the next syncs.
+    - A row's CI (`landed::ci_with`, and `failed_ci` in SQL for the
+      window's count): a failing rollup is a failure, unless a cancelled
+      newest Actions run alone explains it (it stays "cancelled",
+      NEX-335); a pending one is running; a pass needs a read: a rollup
+      not read yet and Actions passed is "not known". A commit inside a
+      push with no run and no check of its own takes its tip's rollup
+      with its runs. `C`'s runs view uses the commit's own.
+    - A failed or partial read stores nothing for the commits it did not
+      answer; they stay as stored and wait for the next sync.
 60. The CI state of a detail's checks (schema step 61).
     - `pr_detail_state.ci_state` is the row's CI state when the detail's
       checks were stored, `''` for none. Kept checks keep theirs (NEX-75).

@@ -3135,6 +3135,140 @@ mod landed {
         }
     }
 
+    /// NEX-333, real answers (2026-11-11): GitHub's rollup state of two
+    /// oven-sh/bun commits, one failing in Buildkite and one passing; an
+    /// unknown commit is left out. The contexts name what failed beyond
+    /// the push workflows: a commit status (bun) and another app's check
+    /// run (astral-sh/ruff, CodSpeed). An astral-sh/uv commit has 139
+    /// contexts in two pages; its only failures are cancelled push jobs,
+    /// which the runs list names, so nothing else failed.
+    #[tokio::test]
+    async fn rollups_come_from_real_answers() {
+        use ngt_core::landed::{FailedCheck, RollupRead, failing_checks};
+        let (server, gh) = setup().await;
+        let fixture = |text: &str| -> Value { serde_json::from_str(text).unwrap() };
+        let states = fixture(include_str!("fixtures/landed_rollups_bun.json"));
+        let bun = fixture(include_str!("fixtures/landed_rollup_contexts_bun.json"));
+        let ruff = fixture(include_str!("fixtures/landed_rollup_contexts_ruff.json"));
+        let uv = fixture(include_str!("fixtures/landed_rollup_contexts_uv.json"));
+        let uv_page = fixture(include_str!("fixtures/landed_rollup_page_uv.json"));
+        let red = "750f232afe545b1f63c1e5adbf76fb6b38717279".to_owned();
+        let green = "89452d2ac13773aee8a6d632c4c30074bd1bb4fa".to_owned();
+        let unknown = "0000000000000000000000000000000000000001".to_owned();
+        let ruff_red = "b9959a107fb16eedc4a601abd80b066c45e03f0f".to_owned();
+        let uv_oid = "b492c3c59a1a2fb403ea25774dd1bcf0c3df1715".to_owned();
+        let mut mocks = Vec::new();
+        // The state query never asks for contexts (`rollups.rs`).
+        let (state, contexts) = ("statusCheckRollup { state }", "contexts(first: 100");
+        for (query, needle, body) in [
+            (state, json!({ "variables": { "o2": unknown } }), states),
+            (contexts, json!({ "variables": { "o0": red } }), bun),
+            (contexts, json!({ "variables": { "o0": ruff_red } }), ruff),
+            (contexts, json!({ "variables": { "o0": uv_oid } }), uv),
+            (
+                contexts,
+                json!({ "variables": { "after": "MTAw" } }),
+                uv_page,
+            ),
+        ] {
+            mocks.push(
+                server
+                    .mock_async(|when, then| {
+                        when.method("POST")
+                            .body_includes(query)
+                            .json_body_includes(needle.to_string());
+                        then.status(200).json_body(body);
+                    })
+                    .await,
+            );
+        }
+        let got = gh
+            .commit_rollups("R_bun", &[red.clone(), green.clone(), unknown])
+            .await
+            .unwrap();
+        assert_eq!(
+            got,
+            [
+                RollupRead {
+                    oid: red.clone(),
+                    state: Some("FAILURE".into()),
+                },
+                RollupRead {
+                    oid: green,
+                    state: Some("SUCCESS".into()),
+                },
+            ]
+        );
+        let failed = |found: Vec<(String, Vec<ngt_core::landed::RollupContext>)>| {
+            found
+                .into_iter()
+                .map(|(oid, c)| (oid, c.len(), failing_checks(&c)))
+                .collect::<Vec<_>>()
+        };
+        let check = |name: &str| FailedCheck {
+            name: name.into(),
+            failed: 1,
+        };
+        assert_eq!(
+            failed(
+                gh.rollup_contexts("R_bun", std::slice::from_ref(&red))
+                    .await
+                    .unwrap()
+            ),
+            [(red, 2, vec![check("buildkite/bun")])]
+        );
+        assert_eq!(
+            failed(
+                gh.rollup_contexts("R_ruff", std::slice::from_ref(&ruff_red))
+                    .await
+                    .unwrap()
+            ),
+            [(ruff_red, 52, vec![check("CodSpeed")])]
+        );
+        assert_eq!(
+            failed(
+                gh.rollup_contexts("R_uv", std::slice::from_ref(&uv_oid))
+                    .await
+                    .unwrap()
+            ),
+            [(uv_oid, 139, vec![])]
+        );
+        for m in mocks {
+            m.assert_async().await;
+        }
+    }
+
+    /// Review of #497: a commit whose next page of contexts fails is left
+    /// out, never stored with part of its list; its names are asked
+    /// again in a later sync.
+    #[tokio::test]
+    async fn a_failed_contexts_page_leaves_its_commit_out() {
+        let (server, gh) = setup().await;
+        let uv: Value =
+            serde_json::from_str(include_str!("fixtures/landed_rollup_contexts_uv.json")).unwrap();
+        let first = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("contexts(first: 100)");
+                then.status(200).json_body(uv);
+            })
+            .await;
+        let page = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("after: $after");
+                then.status(200)
+                    .json_body(json!({ "errors": [{ "message": "Something went wrong" }] }));
+            })
+            .await;
+        let oid = "b492c3c59a1a2fb403ea25774dd1bcf0c3df1715".to_owned();
+        let got = gh
+            .rollup_contexts("R_uv", std::slice::from_ref(&oid))
+            .await
+            .unwrap();
+        assert!(got.is_empty(), "{got:?}");
+        first.assert_async().await;
+        page.assert_async().await;
+    }
+
     /// NEX-334, a real answer (ratatui/ratatui, 2026-11-10): #2872 was
     /// the top of a stack, merged with the layer below as its base, and
     /// its merge commit landed on main. It links as #2871, which merged
@@ -3813,6 +3947,7 @@ mod landed {
                 chain_below: None,
                 sizes: Vec::new(),
                 run_facts: Default::default(),
+                rollups: Default::default(),
             };
             cache.record_landed(landed, at, at).await.unwrap();
         }

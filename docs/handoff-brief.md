@@ -188,7 +188,7 @@ Direction (founder, 2026-09-25): ngt is not a full review tool. Its focus is a s
 - Quick review actions without a diff: approve, request changes, comment, reply, resolve, re-request review, draft/ready, each behind a confirmation (done: NEX-37, ADR 0019). Dogfooding can start here.
 - Changes since my last review (done: NEX-38)
 - Diff view (done: NEX-29); word-level and syntax highlighting (NEX-47). Line comments: dropped (NEX-30); merge: back as one guarded key (NEX-167); approve, comment, reply and resolve from the diff, through the same dialog (NEX-231)
-- Change flow: event store (done: NEX-48), `:activity` (done: NEX-49), `:landed` (done: NEX-50; its release column: done, NEX-65), correlation links PR ↔ merge commit ↔ CI ↔ release (NEX-51; "what broke main" is NEX-68, reverts NEX-69). A release is a published GitHub Release, else a tag; CI on main counts `push` and `merge_group` workflows only.
+- Change flow: event store (done: NEX-48), `:activity` (done: NEX-49), `:landed` (done: NEX-50; its release column: done, NEX-65), correlation links PR ↔ merge commit ↔ CI ↔ release (NEX-51; "what broke main" is NEX-68, reverts NEX-69). A release is a published GitHub Release, else a tag; CI on main is GitHub's rollup of every check and commit status (NEX-333), with the `push` and `merge_group` workflow runs for retries, run links and the red line.
 - `ngt activity|landed --ndjson` with a cursor, and an agent skill (NEX-62)
 - CI: runs, jobs, logs of finished jobs, re-run (NEX-31; GitHub has no live log API)
 - FTS5 search over titles, bodies, comments and commit messages (NEX-32), after the change-flow work

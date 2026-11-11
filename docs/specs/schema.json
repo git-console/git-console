@@ -2593,6 +2593,13 @@
               },
               "type": "array"
             },
+            "failed_checks": {
+              "description": "As on its landed row (NEX-333).",
+              "items": {
+                "$ref": "#/$defs/FailedCheck"
+              },
+              "type": "array"
+            },
             "landed_at_ms": {
               "format": "int64",
               "type": "integer"
@@ -2624,6 +2631,7 @@
             "landed_at_ms",
             "ci",
             "failed",
+            "failed_checks",
             "unreleased",
             "unknown_reason",
             "trust"
@@ -2654,6 +2662,25 @@
             "private"
           ],
           "type": "string"
+        },
+        "FailedCheck": {
+          "description": "Failed checks of one app, workflow or commit status (NEX-333).",
+          "properties": {
+            "failed": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "name": {
+              "description": "A status's context (\"buildkite/bun\"), an app's name (\"CodSpeed\"),\nor an Actions workflow of another event.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "failed"
+          ],
+          "type": "object"
         },
         "Integrity": {
           "enum": [
@@ -2714,6 +2741,13 @@
               "description": "Red workflow names.",
               "items": {
                 "type": "string"
+              },
+              "type": "array"
+            },
+            "failed_checks": {
+              "description": "Checks that failed beyond the push and merge-queue workflows, by\napp, workflow or status context (NEX-333): other CI apps, commit\nstatuses. GitHub's rollup counts them; `ci` is `fail` with them.\nEmpty while not read.",
+              "items": {
+                "$ref": "#/$defs/FailedCheck"
               },
               "type": "array"
             },
@@ -2837,6 +2871,7 @@
             "ci_on",
             "failed",
             "cancelled",
+            "failed_checks",
             "release",
             "red",
             "reverts",

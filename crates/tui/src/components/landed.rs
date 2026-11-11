@@ -558,6 +558,18 @@ fn cancelled_words(r: &LandedRow) -> Option<String> {
     }
 }
 
+/// Checks beyond the push and merge-queue workflows that failed
+/// (NEX-333): other CI apps and commit statuses, by name. Host text.
+pub(super) fn checks_words(checks: &[ngt_core::landed::FailedCheck]) -> Option<String> {
+    (!checks.is_empty()).then(|| {
+        checks
+            .iter()
+            .map(|c| format!("{}: {} failed", clean(&c.name), c.failed))
+            .collect::<Vec<_>>()
+            .join(", ")
+    })
+}
+
 fn short_oid(oid: &str) -> String {
     oid.chars().take(7).collect()
 }
@@ -1229,6 +1241,7 @@ impl LandedView {
             .iter()
             .filter(|n| first.is_none_or(|w| w.name != **n))
             .map(|n| clean(n))
+            .chain(checks_words(&b.tip.failed_checks))
             .collect();
         if !others.is_empty() {
             let also = if first.is_some() { "also " } else { "" };
@@ -1530,9 +1543,13 @@ impl LandedView {
             ));
         }
         // NEX-335: where the CI ran, and why it did not pass.
-        for words in [ci_on_words(row), cancelled_words(row)]
-            .into_iter()
-            .flatten()
+        for words in [
+            ci_on_words(row),
+            cancelled_words(row),
+            checks_words(&row.failed_checks),
+        ]
+        .into_iter()
+        .flatten()
         {
             landed.push(Span::styled(format!(" · {words}"), t.muted));
         }
@@ -1772,10 +1789,14 @@ impl LandedView {
         let (ci, ci_style) = ci_label(row.ci, t);
         let mut second = vec![Span::styled(format!(" {ci}"), ci_style)];
         // NEX-335: where the CI ran, and why it did not pass.
-        let mut ci_facts: Vec<String> = [ci_on_words(row), cancelled_words(row)]
-            .into_iter()
-            .flatten()
-            .collect();
+        let mut ci_facts: Vec<String> = [
+            ci_on_words(row),
+            cancelled_words(row),
+            checks_words(&row.failed_checks),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
         if let Some(took) = row.timing.took_ms {
             let mut text = format!("CI took {}", duration(took));
             // Against the window's usual time (NEX-262).

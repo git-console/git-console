@@ -7,8 +7,10 @@
 //!   from the event's `after` back to its `before`.
 //! - CI comes from the Actions runs list, `push` and `merge_group` only:
 //!   check suites also carry issue and comment workflows (a tip commit on
-//!   cli/cli had 160). A commit without runs has "no runs", which is not
-//!   "no CI": other CI apps are not read.
+//!   cli/cli had 160). Whether a landing passed is GitHub's rollup of all
+//!   checks and statuses (NEX-333): other CI apps such as Buildkite and
+//!   CodSpeed are only there. The runs keep retries, run links and the
+//!   red line; `ci_with` joins the two.
 //! - What is not known reads unknown: a PR list that stopped early, a
 //!   runs list that does not reach back to the landing.
 //! - The first release that holds a commit (NEX-65): published releases,
@@ -299,6 +301,186 @@ pub fn ci_of(runs: &[&WorkflowRun], complete: bool) -> Ci {
     }
 }
 
+/// GitHub's rollup of all checks on a commit, as stored (NEX-333): check
+/// runs of every app and commit statuses. `statusCheckRollup { state }`
+/// asked alone counts the newest run of each check, as the merge box.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rollup {
+    NotRead,
+    /// Read: the commit has no check and no status.
+    NoChecks,
+    Success,
+    /// `PENDING` or `EXPECTED`.
+    Pending,
+    /// `FAILURE` or `ERROR`. A cancelled check run counts as a failure.
+    Failure,
+    /// A state ngt does not know.
+    Other,
+}
+
+impl Rollup {
+    /// From the stored read: `read` is false when never read; `state`
+    /// `None` is a read with no checks.
+    pub fn of(read: bool, state: Option<&str>) -> Self {
+        match (read, state) {
+            (false, _) => Self::NotRead,
+            (true, None) => Self::NoChecks,
+            (true, Some("SUCCESS")) => Self::Success,
+            (true, Some("PENDING" | "EXPECTED")) => Self::Pending,
+            (true, Some("FAILURE" | "ERROR")) => Self::Failure,
+            (true, Some(_)) => Self::Other,
+        }
+    }
+
+    /// The commit has a check or a status of its own.
+    pub fn has_checks(self) -> bool {
+        !matches!(self, Self::NotRead | Self::NoChecks)
+    }
+}
+
+/// One commit's rollup state, as the host gave it (NEX-333). `state`
+/// `None`: the commit has no check and no status.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RollupRead {
+    pub oid: String,
+    pub state: Option<String>,
+}
+
+/// One context of a commit's rollup: a check run or a commit status
+/// (NEX-333), verbatim.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RollupContext {
+    Run {
+        id: u64,
+        name: String,
+        conclusion: Option<String>,
+        /// The app that made it, such as "CodSpeed" or "GitHub Actions".
+        app: Option<String>,
+        /// Its Actions workflow and the event that started it; `None`
+        /// for another app.
+        workflow: Option<String>,
+        event: Option<String>,
+    },
+    Status {
+        context: String,
+        state: String,
+    },
+}
+
+/// The contexts of each commit's rollup, by commit (NEX-333).
+pub type CommitContexts = Vec<(String, Vec<RollupContext>)>;
+
+/// Checks of one app, workflow or status that failed on a landing,
+/// beyond its push and merge-queue workflows (NEX-333).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FailedCheck {
+    /// A status's context ("buildkite/bun"), an app's name ("CodSpeed"),
+    /// or an Actions workflow of another event. Host text.
+    pub name: String,
+    pub failed: u32,
+}
+
+/// The failed checks of one commit, as read (NEX-333).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RollupChecks {
+    pub oid: String,
+    pub failed: Vec<FailedCheck>,
+}
+
+/// The checks that make a rollup fail and that the runs list does not
+/// name (NEX-333): runs of other apps, Actions runs of events other than
+/// `push` and `merge_group`, and commit statuses. The contexts hold every
+/// attempt: only the newest run of each check counts, as in the rollup's
+/// state. A cancelled run fails the rollup, so it counts here too.
+pub fn failing_checks(contexts: &[RollupContext]) -> Vec<FailedCheck> {
+    let mut newest: HashMap<(&str, &str), (u64, bool)> = HashMap::new();
+    let mut statuses: BTreeMap<&str, bool> = BTreeMap::new();
+    for c in contexts {
+        match c {
+            RollupContext::Run {
+                id,
+                name,
+                conclusion,
+                app,
+                workflow,
+                event,
+            } => {
+                if matches!(event.as_deref(), Some("push" | "merge_group")) {
+                    continue;
+                }
+                let group = workflow.as_deref().or(app.as_deref()).unwrap_or(name);
+                let failed = matches!(
+                    conclusion.as_deref(),
+                    Some(
+                        "FAILURE"
+                            | "TIMED_OUT"
+                            | "STARTUP_FAILURE"
+                            | "ACTION_REQUIRED"
+                            | "CANCELLED"
+                    )
+                );
+                let e = newest
+                    .entry((group, name.as_str()))
+                    .or_insert((*id, failed));
+                if *id >= e.0 {
+                    *e = (*id, failed);
+                }
+            }
+            RollupContext::Status { context, state } => {
+                statuses.insert(context, matches!(state.as_str(), "FAILURE" | "ERROR"));
+            }
+        }
+    }
+    let mut groups: BTreeMap<&str, u32> = BTreeMap::new();
+    for ((group, _), (_, failed)) in newest {
+        if failed {
+            *groups.entry(group).or_default() += 1;
+        }
+    }
+    for (context, failed) in statuses {
+        if failed {
+            *groups.entry(context).or_default() += 1;
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(name, failed)| FailedCheck {
+            name: name.to_owned(),
+            failed,
+        })
+        .collect()
+}
+
+/// A landing's CI over all its checks (NEX-333, founder 2026-11-10):
+/// `actions` is `ci_of` over its push and merge-queue runs, which keep
+/// retries, run links and the red line. GitHub's rollup decides whether
+/// it passed. `cancelled`: the newest run of an Actions workflow on it was
+/// cancelled; `others`: a check the runs do not name failed.
+///
+/// A failing rollup is a failure, unless a cancelled Actions run alone
+/// explains it: that stays as the runs say (NEX-335). A pass needs a
+/// rollup read; not read yet, it is unknown. `failed_ci` in the cache is
+/// the same rule in SQL.
+pub fn ci_with(actions: Ci, cancelled: bool, rollup: Rollup, others: bool) -> Ci {
+    match rollup {
+        Rollup::Failure if others || actions == Ci::Fail => Ci::Fail,
+        Rollup::Failure if cancelled => actions,
+        Rollup::Failure => Ci::Fail,
+        _ if actions == Ci::Fail => Ci::Fail,
+        Rollup::Pending => Ci::Running,
+        Rollup::Success => match actions {
+            Ci::Running | Ci::Cancelled => actions,
+            _ => Ci::Pass,
+        },
+        Rollup::NoChecks => actions,
+        Rollup::NotRead => match actions {
+            Ci::Pass => Ci::Unknown,
+            ci => ci,
+        },
+        Rollup::Other => Ci::Unknown,
+    }
+}
+
 /// One commit an event put on the default branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Landing {
@@ -530,6 +712,10 @@ pub struct LandedRow {
     pub passed_on_retry: Vec<String>,
     /// How long its CI took and waited to start (NEX-162).
     pub timing: CiTiming,
+    /// Checks that failed beyond its push and merge-queue workflows, by
+    /// app, workflow or status (NEX-333): other CI apps, commit statuses.
+    /// Empty also while not read; `ci` then says failing without them.
+    pub failed_checks: Vec<FailedCheck>,
 }
 
 /// How long a landed commit's CI took, over the newest run of each
@@ -625,7 +811,8 @@ pub struct LandingRuns {
     pub runs: Vec<WorkflowRun>,
     /// Older runs of the same workflows on this commit, not counted.
     pub replaced: usize,
-    /// The commit's CI as stored. Show `ci_at`.
+    /// The commit's CI over all its checks, as its row says (NEX-333).
+    /// Show `ci_at`.
     pub ci: Ci,
     /// `None`: the cache holds no such landing.
     pub landed_at_ms: Option<i64>,
@@ -640,6 +827,8 @@ pub struct LandingRuns {
     pub complete: bool,
     /// The repo's last landed sync failed: the rows may be old.
     pub sync_failed: bool,
+    /// Checks beyond these runs that failed (NEX-333), as on its row.
+    pub failed_checks: Vec<FailedCheck>,
 }
 
 impl LandingRuns {
@@ -1045,6 +1234,10 @@ pub struct LandedWork {
     /// A stored run in reach failed or has not finished: a re-run of it
     /// may be hidden behind a 304 (NEX-91).
     pub runs_unsettled: bool,
+    /// Stored runs in reach by run ID: status, conclusion, attempt
+    /// (NEX-333). A run read with another state changes its commit's
+    /// rollup.
+    pub run_states: HashMap<u64, (String, Option<String>, u32)>,
     /// When both runs lists were last read to the end.
     pub runs_full_ms: Option<i64>,
     /// PRs of landed commits in reach whose size was not read yet, newest
@@ -1057,6 +1250,20 @@ pub struct LandedWork {
     /// Stored cancelled runs whose job count is not known, as (run,
     /// attempt), newest first, at most `RUN_FACTS_PER_SYNC` (NEX-335).
     pub jobs_due: Vec<(u64, u32)>,
+    /// Landed commits in reach whose rollup is due (NEX-333), newest
+    /// first, at most `ROLLUPS_PER_SYNC`.
+    pub rollup_due: Vec<String>,
+    /// Landed commits in reach whose rollup failed and whose failed
+    /// checks are not read (NEX-333), newest first, at most
+    /// `CHECKS_PER_SYNC`.
+    pub checks_due: Vec<String>,
+}
+
+/// What a landed sync read of GitHub's rollups (NEX-333).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RollupsRead {
+    pub states: Vec<RollupRead>,
+    pub checks: Vec<RollupChecks>,
 }
 
 /// One repo's landed sync, to store in one transaction.
@@ -1084,6 +1291,8 @@ pub struct RepoLanded {
     pub sizes: Vec<PrSize>,
     /// Earlier attempts read in this sync (NEX-335).
     pub run_facts: RunFacts,
+    /// Rollups and failed checks read in this sync (NEX-333).
+    pub rollups: RollupsRead,
 }
 
 /// The commit a later sync reads the history on from, below the commits
@@ -1156,6 +1365,22 @@ pub const SIZES_PER_SYNC: usize = 100;
 /// reads (NEX-335): one REST call each. The rest wait for the next syncs,
 /// newest first.
 pub const RUN_FACTS_PER_SYNC: usize = 20;
+
+/// The most rollup states one repo's sync reads (NEX-333): 1 point and
+/// 0.8 to 2.7 s per 100 commits (bun, ruff, uv, 2026-11-11).
+pub const ROLLUPS_PER_SYNC: usize = 300;
+
+/// The most commits whose failed checks one repo's sync reads (NEX-333):
+/// 1 point and 0.6 to 1.6 s per 5 commits.
+pub const CHECKS_PER_SYNC: usize = 20;
+
+/// A rollup read this long after its landing is final when it passed or
+/// has no checks (NEX-333): before, a check can still start. A rollup
+/// that did not pass is read again after `RERUN_EVERY`, or a quarter of
+/// its age at the last read if longer: a re-run can change it, mostly
+/// soon after the landing (review of #497: 600 red landings cost 6
+/// points every 15 minutes).
+pub const ROLLUP_SETTLE: Duration = Duration::from_secs(3600);
 
 /// Where a repo's releases come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1611,7 +1836,7 @@ pub async fn sync_repo<P: crate::provider::Provider>(
     now_ms: i64,
 ) -> crate::Result<RepoLanded> {
     let from = now_ms - REACH.as_millis() as i64;
-    let work = cache.landed_work(repo_db_id, from).await?;
+    let work = cache.landed_work(repo_db_id, from, now_ms).await?;
     let host = cache.account().host.to_string();
     let on = |branch: &str| {
         let r = format!("refs/heads/{branch}");
@@ -1641,6 +1866,7 @@ pub async fn sync_repo<P: crate::provider::Provider>(
         chain_below: None,
         sizes: Vec::new(),
         run_facts: RunFacts::default(),
+        rollups: RollupsRead::default(),
     };
     // No landing in reach waits below it: rows above it need not stay.
     if work.frontier.is_some() && work.unreached.is_empty() {
@@ -1837,6 +2063,87 @@ pub async fn sync_repo<P: crate::provider::Provider>(
         }
     }
     out.run_facts = run_facts(provider, repo_db_id, &work).await?;
+    out.rollups = rollups(provider, repo_db_id, &work, &out.commits, &out.runs).await?;
+    Ok(out)
+}
+
+/// GitHub's rollup of the landings that are due, and the failed checks of
+/// those that failed (NEX-333): new landings first, then landings whose
+/// runs changed in this sync, so the rollup agrees with the runs read
+/// with it. The runs list holds only push and merge-queue workflows:
+/// other CI apps and commit statuses are only in the rollup. A failed
+/// read keeps what is stored, and its commits wait for the next sync.
+async fn rollups<P: crate::provider::Provider>(
+    provider: &P,
+    repo_db_id: u64,
+    work: &LandedWork,
+    new: &[LandedCommit],
+    runs: &[WorkflowRun],
+) -> crate::Result<RollupsRead> {
+    let mut out = RollupsRead::default();
+    let landed: HashSet<&str> = work.landed_oids.iter().map(String::as_str).collect();
+    let changed = runs
+        .iter()
+        .filter(|r| {
+            work.run_states.get(&r.run_id)
+                != Some(&(r.status.clone(), r.conclusion.clone(), r.attempt))
+        })
+        .map(|r| r.head_sha.as_str())
+        .filter(|oid| landed.contains(oid));
+    let mut seen = HashSet::new();
+    let oids: Vec<String> = new
+        .iter()
+        .map(|c| c.oid.as_str())
+        .chain(changed)
+        .chain(work.rollup_due.iter().map(String::as_str))
+        .filter(|o| seen.insert(*o))
+        .take(ROLLUPS_PER_SYNC)
+        .map(str::to_owned)
+        .collect();
+    if !oids.is_empty() {
+        match provider.commit_rollups(&work.node_id, &oids).await {
+            Ok(states) => out.states = states,
+            Err(e) if e.stops_all() => return Err(e),
+            Err(e) => tracing::warn!(
+                code = e.code().as_str(),
+                "rollups of repo {repo_db_id}: {}",
+                e.log_text()
+            ),
+        }
+    }
+    // Names with every failure read: a check can fail later under the
+    // same state (review of #497). A read drops the stored names; those
+    // past the cap are read in the next syncs (`checks_due`).
+    let mut seen = HashSet::new();
+    let failing: Vec<String> = out
+        .states
+        .iter()
+        .filter(|r| Rollup::of(true, r.state.as_deref()) == Rollup::Failure)
+        .map(|r| r.oid.as_str())
+        .chain(work.checks_due.iter().map(String::as_str))
+        .filter(|o| seen.insert(*o))
+        .take(CHECKS_PER_SYNC)
+        .map(str::to_owned)
+        .collect();
+    if !failing.is_empty() {
+        match provider.rollup_contexts(&work.node_id, &failing).await {
+            Ok(found) => {
+                out.checks = found
+                    .into_iter()
+                    .map(|(oid, contexts)| RollupChecks {
+                        oid,
+                        failed: failing_checks(&contexts),
+                    })
+                    .collect();
+            }
+            Err(e) if e.stops_all() => return Err(e),
+            Err(e) => tracing::warn!(
+                code = e.code().as_str(),
+                "failed checks of repo {repo_db_id}: {}",
+                e.log_text()
+            ),
+        }
+    }
     Ok(out)
 }
 
@@ -2678,6 +2985,115 @@ mod tests {
         again.attempt = 2;
         again.conclusion = s.map(str::to_owned);
         assert_eq!(ci_of(&[&fail, &again], true), Ci::Pass);
+    }
+
+    /// NEX-333: GitHub's rollup decides whether a landing passed; the
+    /// Actions runs keep what they explain. A failing rollup fails it,
+    /// unless a cancelled Actions run alone explains it (NEX-335); a pass
+    /// needs a read; a state ngt does not know is unknown.
+    #[test]
+    fn the_rollup_decides_whether_a_landing_passed() {
+        use Ci::*;
+        use Rollup::*;
+        let cases = [
+            // (actions, cancelled newest, rollup, others failed) => ci
+            ((Pass, false, Failure, true), Fail),
+            ((Pass, false, Failure, false), Fail),
+            ((NoRuns, false, Failure, false), Fail),
+            ((Unknown, false, Failure, true), Fail),
+            ((Cancelled, true, Failure, false), Cancelled),
+            ((Cancelled, true, Failure, true), Fail),
+            ((Running, true, Failure, false), Running),
+            ((Fail, false, Success, false), Fail),
+            ((Running, false, Success, false), Running),
+            ((Pass, false, Success, false), Pass),
+            ((NoRuns, false, Success, false), Pass),
+            ((Unknown, false, Success, false), Pass),
+            ((Pass, false, Pending, false), Running),
+            ((Fail, false, Pending, false), Fail),
+            ((Pass, false, NoChecks, false), Pass),
+            ((NoRuns, false, NoChecks, false), NoRuns),
+            ((Pass, false, NotRead, false), Unknown),
+            ((NoRuns, false, NotRead, false), NoRuns),
+            ((Fail, false, NotRead, false), Fail),
+            ((Pass, false, Other, false), Unknown),
+            ((Fail, false, Other, false), Fail),
+        ];
+        for ((actions, cancelled, rollup, others), ci) in cases {
+            assert_eq!(
+                ci_with(actions, cancelled, rollup, others),
+                ci,
+                "{actions:?} {cancelled} {rollup:?} {others}"
+            );
+        }
+        assert_eq!(Rollup::of(true, Some("ERROR")), Failure);
+        assert_eq!(Rollup::of(true, Some("EXPECTED")), Pending);
+        assert_eq!(Rollup::of(true, Some("SOMETHING_NEW")), Other);
+        assert_eq!(Rollup::of(false, Some("SUCCESS")), NotRead);
+    }
+
+    /// NEX-333: the checks a rollup failed on that the runs list does not
+    /// name. Push and merge-queue runs are left out; the rest go by app,
+    /// workflow or status context. Only the newest run of each check
+    /// counts; a cancelled one fails, as in the rollup.
+    #[test]
+    fn failing_checks_name_what_the_runs_do_not() {
+        let run = |id: u64, name: &str, conclusion: &str, app: &str, wf: Option<(&str, &str)>| {
+            RollupContext::Run {
+                id,
+                name: name.into(),
+                conclusion: Some(conclusion.into()),
+                app: Some(app.into()),
+                workflow: wf.map(|(w, _)| w.into()),
+                event: wf.map(|(_, e)| e.into()),
+            }
+        };
+        let status = |context: &str, state: &str| RollupContext::Status {
+            context: context.into(),
+            state: state.into(),
+        };
+        let contexts = [
+            run(1, "test", "FAILURE", "GitHub Actions", Some(("CI", "push"))),
+            run(
+                2,
+                "queue",
+                "FAILURE",
+                "GitHub Actions",
+                Some(("CI", "merge_group")),
+            ),
+            run(3, "bench", "FAILURE", "CodSpeed", None),
+            run(4, "bench", "SUCCESS", "CodSpeed", None),
+            run(5, "walltime", "CANCELLED", "CodSpeed", None),
+            run(
+                6,
+                "triage",
+                "FAILURE",
+                "GitHub Actions",
+                Some(("Triage", "schedule")),
+            ),
+            run(7, "lint", "TIMED_OUT", "Cirrus CI", None),
+            run(8, "docs", "SKIPPED", "Cirrus CI", None),
+            status("buildkite/bun", "FAILURE"),
+            status("ci/circleci", "ERROR"),
+            status("netlify", "SUCCESS"),
+            status("codecov", "PENDING"),
+        ];
+        let got: Vec<(String, u32)> = failing_checks(&contexts)
+            .into_iter()
+            .map(|c| (c.name, c.failed))
+            .collect();
+        let want = [
+            ("Cirrus CI", 1),
+            ("CodSpeed", 1),
+            ("Triage", 1),
+            ("buildkite/bun", 1),
+            ("ci/circleci", 1),
+        ];
+        assert_eq!(
+            got,
+            want.map(|(n, f)| (n.to_owned(), f)),
+            "the re-run bench passed"
+        );
     }
 
     fn stored(name: &str, at: i64, base: Option<i64>, moving: bool) -> StoredTag {
