@@ -621,6 +621,7 @@ impl Provider for Fake {
                 .map(|oid| crate::landed::RollupRead {
                     oid: oid.clone(),
                     state: None,
+                    found: true,
                 })
                 .collect())
         })
@@ -9507,10 +9508,12 @@ mod landed {
                 RollupRead {
                     oid: o('b'),
                     state: Some("FAILURE".into()),
+                    found: true,
                 },
                 RollupRead {
                     oid: o('c'),
                     state: Some("FAILURE".into()),
+                    found: true,
                 },
             ])
         };

@@ -25,14 +25,17 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes steps 65 to 58, as a cache from an older release holds them:
-/// no rollup on landed commits (step 65), no earlier attempt read (step
+/// Undoes steps 66 to 58, as a cache from an older release holds them:
+/// no failed push workflows or missing rollups (step 66), no rollup on
+/// landed commits (step 65), no earlier attempt read (step
 /// 64; step 63 changes data only), no
 /// config repos not found (step 62), no CI state with a detail (step
 /// 61), no index on head branches (step 60; step 59 changes data only),
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+ALTER TABLE landed_commits DROP COLUMN rollup_missing_ms;
+ALTER TABLE landed_commits DROP COLUMN rollup_failed_push;
 ALTER TABLE landed_commits DROP COLUMN rollup_failed;
 ALTER TABLE landed_commits DROP COLUMN rollup_state;
 ALTER TABLE landed_commits DROP COLUMN rollup_read_ms;
@@ -3264,6 +3267,8 @@ async fn releases_placed_below_the_chain_are_placed_again_after_the_step() {
          INSERT INTO release_tags (repo_db_id, name, commit_oid, at_ms, prerelease, moving, base_seq)
            VALUES (7, 'v1', '{a}', 1, 0, 0, 0), (7, 'v2', '{a}', 2, 0, 0, 5),
                   (7, 'v3', '{a}', 3, 0, 0, NULL), (7, 'nightly', '{a}', 4, 0, 1, NULL);
+         ALTER TABLE landed_commits DROP COLUMN rollup_missing_ms;
+         ALTER TABLE landed_commits DROP COLUMN rollup_failed_push;
          ALTER TABLE landed_commits DROP COLUMN rollup_failed;
          ALTER TABLE landed_commits DROP COLUMN rollup_state;
          ALTER TABLE landed_commits DROP COLUMN rollup_read_ms;
@@ -3327,6 +3332,8 @@ async fn landings_with_no_pr_are_mapped_again_after_the_step() {
            VALUES (7, '{a}', 'activity:1', 0, 'top of a stack (#2872)', 'none', NULL),
                   (7, '{b}', 'activity:2', 0, 'a PR', 'pr', 2871),
                   (7, '{c}', 'activity:3', 0, 'not found', 'unknown', NULL);
+         ALTER TABLE landed_commits DROP COLUMN rollup_missing_ms;
+         ALTER TABLE landed_commits DROP COLUMN rollup_failed_push;
          ALTER TABLE landed_commits DROP COLUMN rollup_failed;
          ALTER TABLE landed_commits DROP COLUMN rollup_state;
          ALTER TABLE landed_commits DROP COLUMN rollup_read_ms;
@@ -3354,6 +3361,64 @@ async fn landings_with_no_pr_are_mapped_again_after_the_step() {
         .query_row("SELECT count(*) FROM landed_commits", [], |r| r.get(0))
         .unwrap();
     assert_eq!(rows, 3, "the rows stay until the next sync maps them");
+}
+
+/// NEX-356: names of a failure stored before step 66 lack the failed
+/// push workflows. The next sync reads them again, once; the names
+/// stored stay until then.
+#[tokio::test]
+async fn failed_checks_are_read_again_after_the_step() {
+    let dir = Dir::new("failed-push-upgrade");
+    let path = Cache::open(&dir.0, &owner(1, "repo"))
+        .unwrap()
+        .path()
+        .to_owned();
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    let o = |c: char| c.to_string().repeat(40);
+    let now: i64 = 1_790_000_000_000;
+    conn.execute_batch(&format!(
+        "ALTER TABLE landed_commits DROP COLUMN rollup_missing_ms;
+         ALTER TABLE landed_commits DROP COLUMN rollup_failed_push;
+         PRAGMA user_version = 65;
+         INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
+           VALUES (7, 'R_7', 'o/r', 0, 1);
+         INSERT INTO events (event_key, repo_db_id, kind, git_ref, after_oid, occurred_at,
+                             occurred_at_ms, fetched_at_ms, seq)
+           VALUES ('activity:1', 7, 'push', 'refs/heads/main', '{a}', 't', {now}, {now}, 1),
+                  ('activity:2', 7, 'push', 'refs/heads/main', '{b}', 't', {now}, {now}, 2);
+         INSERT INTO landed_events (event_key, state)
+           VALUES ('activity:1', 'done'), ('activity:2', 'done');
+         INSERT INTO landed_commits (repo_db_id, oid, event_key, position, headline, pr_state,
+                                     rollup_read_ms, rollup_state, rollup_failed)
+           VALUES (7, '{a}', 'activity:1', 0, 'red', 'none', {now}, 'FAILURE',
+                   '[{{\"name\":\"buildkite/bun\",\"failed\":1}}]'),
+                  (7, '{b}', 'activity:2', 0, 'green', 'none', {now}, 'SUCCESS', NULL);",
+        a = o('a'),
+        b = o('b'),
+    ))
+    .unwrap();
+    drop(conn);
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let w = cache.landed_work(7, now - 1, now + 1).await.unwrap();
+    assert_eq!(w.checks_due, [o('a')]);
+    drop(cache);
+    wait_until_closed(&path);
+    let kept: (Option<String>, Option<String>) = Connection::open(&path)
+        .unwrap()
+        .query_row(
+            "SELECT rollup_failed, rollup_failed_push FROM landed_commits WHERE oid = ?1",
+            [o('a')],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        kept,
+        (
+            Some(r#"[{"name":"buildkite/bun","failed":1}]"#.into()),
+            None
+        )
+    );
 }
 
 /// NEX-175: the chain read below goes under the stored chain's lowest
@@ -9740,6 +9805,7 @@ mod flow_rows {
                 RollupRead {
                     oid: c.oid.clone(),
                     state: state.map(Into::into),
+                    found: true,
                 }
             })
             .collect();
@@ -10001,23 +10067,29 @@ mod flow_rows {
         use crate::landed::RunsRead;
         let (_dir, cache) = setup(
             "landing-list-reach",
-            vec![ev(1, "push", "refs/heads/main", 'a')],
+            vec![
+                ev(1, "push", "refs/heads/main", 'a'),
+                ev(2, "push", "refs/heads/main", 'c'),
+            ],
         )
         .await;
         let runs = vec![run(1, 1, "Tests", 'a', "success", 1)];
         let commits = vec![
             commit(1, 'a', 0, PrLink::None, None),
             commit(1, 'b', 1, PrLink::None, None),
+            commit(2, 'c', 0, PrLink::None, None),
         ];
         cache
-            .record_landed(landed(commits, &[1], runs), T, T)
+            .record_landed(landed(commits, &[1, 2], runs), T, T)
             .await
             .unwrap();
         let read = |c: char| cache.landing_runs("org/repo1".into(), oid(c));
         let part = read('a').await.unwrap();
         assert!(!part.complete);
         assert!(!part.beyond_list(), "it has rows");
-        let none = read('b').await.unwrap();
+        // NEX-356: b came inside a's push and shows a's runs.
+        assert_eq!(read('b').await.unwrap().runs, part.runs);
+        let none = read('c').await.unwrap();
         assert!(!none.complete);
         assert!(none.beyond_list(), "the sync is newer than the landing");
         let whole = RunsRead {
@@ -10030,7 +10102,7 @@ mod flow_rows {
         l.queue = Some(whole);
         cache.record_landed(l, T + 1, T + 1).await.unwrap();
         assert!(read('a').await.unwrap().complete);
-        assert!(!read('b').await.unwrap().beyond_list());
+        assert!(!read('c').await.unwrap().beyond_list());
     }
 
     /// NEX-262: the window's facts beyond its rows. CI time by nearest
@@ -10894,6 +10966,7 @@ mod flow_rows {
         RollupRead {
             oid: oid(c),
             state: state.map(Into::into),
+            found: true,
         }
     }
 
@@ -10960,10 +11033,12 @@ mod flow_rows {
                 RollupChecks {
                     oid: oid('d'),
                     failed: vec![failed_check("buildkite/bun")],
+                    push: Vec::new(),
                 },
                 RollupChecks {
                     oid: oid('b'),
                     failed: vec![failed_check("CodSpeed")],
+                    push: Vec::new(),
                 },
             ],
         };
@@ -11024,6 +11099,302 @@ mod flow_rows {
         assert_eq!(after.failed, 2);
     }
 
+    /// NEX-356 (astral-sh/uv eecb251e, 2026-10-29): a landing older
+    /// than the runs list's reach failed in a push workflow. The rollup's
+    /// contexts name it ("CI"), as the runs would. Where the runs are
+    /// stored they name it, so the rollup's push names stay out.
+    #[tokio::test]
+    async fn a_failure_beyond_the_runs_names_its_push_workflow() {
+        use crate::landed::{Ci, RollupChecks};
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup(
+            "failure-beyond-runs",
+            vec![ev(1, "pr_merge", main, 'e'), ev(2, "pr_merge", main, 'd')],
+        )
+        .await;
+        let ci = |failed| crate::landed::FailedCheck {
+            name: "CI".into(),
+            failed,
+        };
+        let mut l = landed(
+            vec![
+                commit(1, 'e', 0, PrLink::Pr(43), None),
+                commit(2, 'd', 0, PrLink::Pr(42), None),
+            ],
+            &[1, 2],
+            vec![run(10, 1, "CI", 'e', "failure", 1)],
+        );
+        l.rollups.states = vec![rollup('e', Some("FAILURE")), rollup('d', Some("FAILURE"))];
+        l.rollups.checks = vec![
+            RollupChecks {
+                oid: oid('e'),
+                failed: vec![],
+                push: vec![ci(1)],
+            },
+            RollupChecks {
+                oid: oid('d'),
+                failed: vec![failed_check("buildkite/bun")],
+                push: vec![ci(2)],
+            },
+        ];
+        cache.record_landed(l, T, T).await.unwrap();
+        let got = cache
+            .landed_feed(
+                crate::landed::Filter::default(),
+                T - 86_400_000,
+                T,
+                vec![1],
+                true,
+            )
+            .await
+            .unwrap();
+        let by = |c: char| {
+            let r = got.rows.iter().find(|r| r.oid == oid(c)).unwrap();
+            (r.ci, r.failed.clone(), r.failed_checks.clone())
+        };
+        assert_eq!(by('e'), (Ci::Fail, vec!["CI".to_owned()], vec![]));
+        assert_eq!(
+            by('d'),
+            (Ci::Fail, vec![], vec![failed_check("buildkite/bun"), ci(2)])
+        );
+        let runs = cache
+            .landing_runs(got.rows[0].repo.clone(), oid('d'))
+            .await
+            .unwrap();
+        assert_eq!(
+            runs.failed_checks,
+            [failed_check("buildkite/bun"), ci(2)],
+            "the preview says what the row says"
+        );
+        // Names are read with both lists; none is due again.
+        let w = cache
+            .landed_work(1, T - crate::landed::REACH.as_millis() as i64, T + 1)
+            .await
+            .unwrap();
+        assert_eq!(w.checks_due, Vec::<String>::new());
+    }
+
+    /// NEX-356 (oven-sh/bun, astral-sh/ruff): a main that is red only
+    /// through a check the runs list does not hold (Buildkite, CodSpeed)
+    /// is red since the stored rollups say: the first commit that failed
+    /// that check after the last rollup that passed. A commit that failed
+    /// only in another check says nothing of this one. The `:ci` board
+    /// and the red line read it as they read a red workflow.
+    #[tokio::test]
+    async fn a_main_red_in_another_check_says_since_when() {
+        use crate::landed::{ChainUpdate, Ci, RollupChecks};
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup(
+            "red-in-another-check",
+            vec![
+                ev(1, "push", main, 'd'),
+                ev(2, "push", main, 'c'),
+                ev(3, "push", main, 'b'),
+                ev(4, "push", main, 'a'),
+            ],
+        )
+        .await;
+        let commits = vec![
+            commit(1, 'd', 0, PrLink::None, None),
+            commit(2, 'c', 0, PrLink::None, None),
+            commit(3, 'b', 0, PrLink::None, None),
+            commit(4, 'a', 0, PrLink::None, None),
+        ];
+        let runs = ['a', 'b', 'c', 'd']
+            .iter()
+            .enumerate()
+            .map(|(i, c)| run(20 + i as u64, 1, "CI", *c, "success", 1))
+            .collect();
+        let mut l = landed(commits, &[1, 2, 3, 4], runs);
+        l.push = Some(crate::landed::RunsRead {
+            etag: None,
+            since_ms: Some(T - 86_400_000),
+        });
+        l.queue = l.push.clone();
+        l.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('d'), 4), (oid('c'), 3), (oid('b'), 2), (oid('a'), 1)],
+        });
+        l.rollups.states = vec![
+            rollup('a', Some("SUCCESS")),
+            rollup('b', Some("FAILURE")),
+            rollup('c', Some("FAILURE")),
+            rollup('d', Some("FAILURE")),
+        ];
+        let checks = |c: char, name: &str| RollupChecks {
+            oid: oid(c),
+            failed: vec![failed_check(name)],
+            push: vec![],
+        };
+        l.rollups.checks = vec![
+            checks('b', "buildkite/bun"),
+            checks('c', "CodSpeed"),
+            checks('d', "buildkite/bun"),
+        ];
+        cache.record_landed(l, T, T).await.unwrap();
+        let got = cache
+            .landed_feed(
+                crate::landed::Filter::default(),
+                T - 86_400_000,
+                T,
+                vec![1],
+                true,
+            )
+            .await
+            .unwrap();
+        let d = got.rows.iter().find(|r| r.oid == oid('d')).unwrap();
+        assert_eq!(d.ci, Ci::Fail);
+        let red: Vec<_> = d
+            .red
+            .iter()
+            .map(|w| {
+                (
+                    w.name.as_str(),
+                    w.red_since.clone(),
+                    w.last_green.clone(),
+                    w.changes_total,
+                    w.first_red_at_ms,
+                )
+            })
+            .collect();
+        assert_eq!(
+            red,
+            [(
+                "buildkite/bun",
+                Some(oid('b')),
+                Some(oid('a')),
+                1,
+                Some(T - 3 * 60_000)
+            )]
+        );
+        let branch = crate::ci::branch(&got.rows, T).unwrap();
+        assert_eq!(
+            branch.red_since,
+            crate::ci::RedSince::Commit {
+                oid: oid('b'),
+                at_ms: Some(T - 3 * 60_000)
+            }
+        );
+    }
+
+    /// NEX-356 (astral-sh/uv 588a741): the preview of a commit inside a
+    /// push shows its tip's runs and CI, as its row does (NEX-335).
+    #[tokio::test]
+    async fn the_preview_of_a_commit_inside_a_push_shows_the_tips_runs() {
+        use crate::landed::Ci;
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup("inside-push-preview", vec![ev(1, "push", main, 'b')]).await;
+        let mut l = landed(
+            vec![
+                commit(1, 'b', 0, PrLink::None, None),
+                commit(1, '1', 1, PrLink::None, None),
+            ],
+            &[1],
+            vec![run(10, 1, "CI", 'b', "failure", 1)],
+        );
+        l.push = Some(crate::landed::RunsRead {
+            etag: None,
+            since_ms: Some(T - 86_400_000),
+        });
+        l.queue = l.push.clone();
+        cache.record_landed(l, T, T).await.unwrap();
+        let got = cache
+            .landed_feed(
+                crate::landed::Filter::default(),
+                T - 86_400_000,
+                T,
+                vec![1],
+                true,
+            )
+            .await
+            .unwrap();
+        let row = got.rows.iter().find(|r| r.oid == oid('1')).unwrap();
+        assert_eq!((row.ci, row.ci_on.clone()), (Ci::Fail, Some(oid('b'))));
+        let runs = cache
+            .landing_runs(row.repo.clone(), oid('1'))
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                runs.ci,
+                runs.ci_on.clone(),
+                runs.runs.iter().map(|r| r.run_id).collect::<Vec<_>>(),
+                runs.oid.as_str(),
+                runs.headline.as_deref(),
+            ),
+            (
+                Ci::Fail,
+                Some(oid('b')),
+                vec![10],
+                oid('1').as_str(),
+                Some("Merge pull request from 1"),
+            )
+        );
+    }
+
+    /// NEX-356: GitHub has no such commit (`object(oid:)` answers
+    /// `null`). It stays "not known" and is asked again after a quarter
+    /// of its age at that answer, at least `RERUN_EVERY`, not in every
+    /// sync; in its first hour, every sync. A later answer is stored.
+    #[tokio::test]
+    async fn a_commit_github_does_not_find_is_asked_less_often() {
+        use crate::landed::{Ci, RERUN_EVERY, ROLLUP_SETTLE, RollupRead};
+        let main = "refs/heads/main";
+        let (_dir, cache) = setup("rollup-missing", vec![ev(1, "pr_merge", main, 'd')]).await;
+        let mut l = landed(vec![commit(1, 'd', 0, PrLink::Pr(42), None)], &[1], vec![]);
+        l.rollups.states = vec![RollupRead::missing(oid('d'))];
+        cache.record_landed(l, T, T).await.unwrap();
+        let due = |cache: Cache, now: i64| async move {
+            cache
+                .landed_work(1, now - crate::landed::REACH.as_millis() as i64, now)
+                .await
+                .unwrap()
+                .rollup_due
+        };
+        assert_eq!(due(cache.clone(), T + 1).await, [oid('d')], "first hour");
+        let later = T + 2 * ROLLUP_SETTLE.as_millis() as i64;
+        assert_eq!(due(cache.clone(), later).await, [oid('d')]);
+        let mut l = landed(vec![], &[], vec![]);
+        l.rollups.states = vec![RollupRead::missing(oid('d'))];
+        cache.record_landed(l, later, later).await.unwrap();
+        assert_eq!(due(cache.clone(), later + 1).await, Vec::<String>::new());
+        // Here a quarter of its age (2 h after landing): 30 min.
+        let rerun = (RERUN_EVERY.as_millis() as i64).max((later - (T - 60_000)) / 4);
+        assert!(rerun > RERUN_EVERY.as_millis() as i64);
+        assert_eq!(
+            due(cache.clone(), later + rerun - 1).await,
+            Vec::<String>::new()
+        );
+        assert_eq!(due(cache.clone(), later + rerun).await, [oid('d')]);
+        let feed = |cache: Cache, now: i64| async move {
+            let f = cache
+                .landed_feed(
+                    crate::landed::Filter::default(),
+                    T - 86_400_000,
+                    now,
+                    vec![1],
+                    true,
+                )
+                .await
+                .unwrap();
+            f.rows[0].ci
+        };
+        assert_eq!(feed(cache.clone(), later + rerun).await, Ci::Unknown);
+        // GitHub finds it later: the answer is stored and settles.
+        let mut l = landed(vec![], &[], vec![]);
+        l.rollups.states = vec![rollup('d', Some("SUCCESS"))];
+        cache
+            .record_landed(l, later + rerun, later + rerun)
+            .await
+            .unwrap();
+        assert_eq!(feed(cache.clone(), later + rerun).await, Ci::Pass);
+        assert_eq!(
+            due(cache.clone(), later + rerun + 1).await,
+            Vec::<String>::new()
+        );
+    }
+
     /// NEX-333: a rollup is read in every sync in the first hour after its
     /// landing, as checks start; then a pass or "no checks" is final, and
     /// a failure is read again after `RERUN_EVERY`, or a quarter of its
@@ -11077,6 +11448,7 @@ mod flow_rows {
         l.rollups.checks = vec![RollupChecks {
             oid: oid('d'),
             failed: vec![failed_check("CodSpeed")],
+            push: Vec::new(),
         }];
         cache.record_landed(l, later, later).await.unwrap();
         assert_eq!(due(cache.clone(), later + 1).await, (vec![], vec![]));
@@ -11351,6 +11723,7 @@ mod flow_rows {
         rerun.rollups.states = vec![RollupRead {
             oid: oid('d'),
             state: Some("SUCCESS".into()),
+            found: true,
         }];
         cache.record_landed(rerun, T + 1, T + 1).await.unwrap();
         let got = rows(cache.clone()).await;

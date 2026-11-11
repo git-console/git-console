@@ -154,6 +154,9 @@ actionable.
   of 100 commits answered HTTP 504 after 11 s. REST `/commits/{sha}/
   status` says "pending" with 0 statuses when a commit has only check
   runs. bun's main was FAILURE on 80 of 100 commits (Buildkite).
+  An `object(oid:)` alias for a commit the repo does not hold is
+  `null`, with no error (NEX-356): `RollupRead::missing`. A uv commit
+  holds 140 contexts in two pages, almost all of the `push` CI.
 - GitHub's `statusCheckRollup.state` depends on the query: alone it
   counts only the newest run of each check (the merge box's answer);
   next to `contexts` it counts every run, and a replaced cancelled run

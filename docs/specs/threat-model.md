@@ -133,7 +133,11 @@ Controls:
   array in `landed_commits.rollup_failed`, and reach the row, the
   preview, the red banner, `C`'s runs view and the JSON
   `failed_checks` field of `landed` and `branch` records: `clean`ed,
-  and tagged untrusted. A check's details URL is not read.
+  and tagged untrusted. A check's details URL is not read. The failed
+  push and merge-queue workflow names of the same read (NEX-356) are
+  stored in `rollup_failed_push` and reach the same places, and a check
+  name can now name a `red` entry, the red line and the `:ci` board,
+  under the same rules.
 - PRs that close the same issue (NEX-261): the titles and logins of open
   PRs from any repo and author, also outside the user's queue, reach
   `:next`'s popup and `ngt next --json` (`duplicates`). Both go through

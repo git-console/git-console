@@ -344,6 +344,29 @@ impl Rollup {
 pub struct RollupRead {
     pub oid: String,
     pub state: Option<String>,
+    /// `false`: the host answered that it has no such commit (NEX-356);
+    /// `state` is then `None` and says nothing.
+    pub found: bool,
+}
+
+impl RollupRead {
+    /// The host's rollup of a commit it found.
+    pub fn found(oid: String, state: Option<String>) -> Self {
+        Self {
+            oid,
+            state,
+            found: true,
+        }
+    }
+
+    /// The host has no such commit (NEX-356).
+    pub fn missing(oid: String) -> Self {
+        Self {
+            oid,
+            state: None,
+            found: false,
+        }
+    }
 }
 
 /// One context of a commit's rollup: a check run or a commit status
@@ -371,7 +394,8 @@ pub enum RollupContext {
 pub type CommitContexts = Vec<(String, Vec<RollupContext>)>;
 
 /// Checks of one app, workflow or status that failed on a landing,
-/// beyond its push and merge-queue workflows (NEX-333).
+/// beyond its push and merge-queue workflows (NEX-333); or one of those
+/// workflows where no run of the landing is stored (NEX-356).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FailedCheck {
     /// A status's context ("buildkite/bun"), an app's name ("CodSpeed"),
@@ -385,6 +409,20 @@ pub struct FailedCheck {
 pub struct RollupChecks {
     pub oid: String,
     pub failed: Vec<FailedCheck>,
+    /// Its push and merge-queue workflows that failed, by workflow
+    /// (NEX-356). They name a failure where the runs list does not reach.
+    pub push: Vec<FailedCheck>,
+}
+
+impl RollupChecks {
+    /// The failed checks of `oid`, from its rollup's contexts.
+    pub fn of(oid: String, contexts: &[RollupContext]) -> Self {
+        Self {
+            oid,
+            failed: failing_checks(contexts),
+            push: failing_push_checks(contexts),
+        }
+    }
 }
 
 /// The checks that make a rollup fail and that the runs list does not
@@ -393,6 +431,19 @@ pub struct RollupChecks {
 /// attempt: only the newest run of each check counts, as in the rollup's
 /// state. A cancelled run fails the rollup, so it counts here too.
 pub fn failing_checks(contexts: &[RollupContext]) -> Vec<FailedCheck> {
+    failing(contexts, false)
+}
+
+/// The push and merge-queue workflows that make a rollup fail, by
+/// workflow, counted as `failing_checks` counts (NEX-356). The runs list
+/// names them only for the commits it reaches.
+pub fn failing_push_checks(contexts: &[RollupContext]) -> Vec<FailedCheck> {
+    failing(contexts, true)
+}
+
+/// The failing checks of push and merge-queue workflows (`push`), or of
+/// all others.
+fn failing(contexts: &[RollupContext], push: bool) -> Vec<FailedCheck> {
     let mut newest: HashMap<(&str, &str), (u64, bool)> = HashMap::new();
     let mut statuses: BTreeMap<&str, bool> = BTreeMap::new();
     for c in contexts {
@@ -405,7 +456,7 @@ pub fn failing_checks(contexts: &[RollupContext]) -> Vec<FailedCheck> {
                 workflow,
                 event,
             } => {
-                if matches!(event.as_deref(), Some("push" | "merge_group")) {
+                if matches!(event.as_deref(), Some("push" | "merge_group")) != push {
                     continue;
                 }
                 let group = workflow.as_deref().or(app.as_deref()).unwrap_or(name);
@@ -426,6 +477,7 @@ pub fn failing_checks(contexts: &[RollupContext]) -> Vec<FailedCheck> {
                     *e = (*id, failed);
                 }
             }
+            RollupContext::Status { .. } if push => {}
             RollupContext::Status { context, state } => {
                 statuses.insert(context, matches!(state.as_str(), "FAILURE" | "ERROR"));
             }
@@ -479,6 +531,38 @@ pub fn ci_with(actions: Ci, cancelled: bool, rollup: Rollup, others: bool) -> Ci
         },
         Rollup::Other => Ci::Unknown,
     }
+}
+
+/// A commit inside a push or rebase merge takes its tip's CI (NEX-335):
+/// GitHub runs push workflows, and other CI apps, only on a push's tip.
+/// So when it has no run and no check of its own, and the tip has one.
+/// `landed_rows` and `landing_runs` both decide by it; `failed_ci` in
+/// the cache is the same rule in SQL.
+pub fn takes_tip(own_runs: bool, own: Rollup, tip_runs: bool, tip: Rollup) -> bool {
+    !own_runs && !own.has_checks() && (tip_runs || tip.has_checks())
+}
+
+/// The failed checks a landing shows (NEX-333, NEX-356): those the runs
+/// never name, and, when no run of it is stored, its push and
+/// merge-queue workflows that failed. `others` decides the CI
+/// (`ci_with`); the push workflows only name what the runs list did not
+/// reach, as the runs would.
+pub fn shown_checks(
+    others: Vec<FailedCheck>,
+    push: Vec<FailedCheck>,
+    runs_stored: bool,
+) -> Vec<FailedCheck> {
+    if runs_stored {
+        return others;
+    }
+    let mut all = others;
+    for p in push {
+        match all.iter_mut().find(|c| c.name == p.name) {
+            Some(c) => c.failed += p.failed,
+            None => all.push(p),
+        }
+    }
+    all
 }
 
 /// One commit an event put on the default branch.
@@ -834,6 +918,9 @@ pub struct LandingRuns {
     pub sync_failed: bool,
     /// Checks beyond these runs that failed (NEX-333), as on its row.
     pub failed_checks: Vec<FailedCheck>,
+    /// The push's tip whose runs these are (NEX-356), as on its row: a
+    /// commit inside a push with no run or check of its own.
+    pub ci_on: Option<String>,
 }
 
 impl LandingRuns {
@@ -2213,10 +2300,7 @@ async fn rollups<P: crate::provider::Provider>(
             Ok(found) => {
                 out.checks = found
                     .into_iter()
-                    .map(|(oid, contexts)| RollupChecks {
-                        oid,
-                        failed: failing_checks(&contexts),
-                    })
+                    .map(|(oid, contexts)| RollupChecks::of(oid, &contexts))
                     .collect();
             }
             Err(e) if e.stops_all() => return Err(e),

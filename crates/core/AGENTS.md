@@ -571,6 +571,14 @@ actionable.
   rollup decides a pass; a rollup not read is "not known". Change both
   together; `every_check_counts_in_a_landings_ci` and
   `the_window_counts_reverts_ci_time_and_main_now` compare them.
+  The tip rule is `landed::takes_tip`, for rows and `landing_runs`
+  (the preview) alike (NEX-356). A rollup's failed push workflows
+  (`rollup_failed_push`) only name a failure on a row with no stored
+  run (`landed::shown_checks`); they never change its CI, so
+  `failed_ci()` does not read them. A red streak of a check the runs
+  do not hold comes from the stored rollups (`RollupResults` in
+  `read.rs`): a pass is green for every check, a failure is red only
+  for the names it lists.
 - A test that stores runs for a landing must store its rollup too
   (`actions_rollups` in `flow_rows`): without one, a passing landing is
   "not known". The session `Fake` answers "no checks" by default, which

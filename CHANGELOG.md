@@ -1604,6 +1604,19 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Landed names a failure older than the runs list's reach (NEX-356):
+  a failing push workflow, such as `CI: 1 failed`, from GitHub's
+  rollup, where the row named nothing (astral-sh/uv: about 195 rows in
+  30 days). Names stored before are read again once.
+- A main red only through another check (Buildkite, CodSpeed) says
+  since when (NEX-356): the `:ci` board, the badge and landed's red
+  line take a red streak from GitHub's stored rollups, as they do for
+  Actions workflows. It was "red since: not known".
+- The preview of a commit inside a push shows its tip's runs and CI,
+  as its row does (NEX-356). It showed the commit's own: none.
+- A commit GitHub does not find is no longer asked for in every sync
+  (NEX-356). It stays "not known" and is asked again after a quarter
+  of its age, at least 15 minutes.
 - The freshness words no longer contradict each other (NEX-338, GitHub
   #484). Data under a minute old is never STALE: the header said
   "STALE · data from just now". Activity and Landed count STALE from the

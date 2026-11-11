@@ -11309,6 +11309,7 @@ mod runs_view {
             complete: true,
             sync_failed: false,
             failed_checks: Vec::new(),
+            ci_on: None,
         })
     }
 
@@ -13817,6 +13818,51 @@ mod landed_view {
         // The nearest one above.
         h.press(KeyCode::Char('N'));
         assert!(chosen(&h).contains("Hotfix: header"), "{}", chosen(&h));
+    }
+
+    /// NEX-356 (oven-sh/bun): a main red only through a check the runs
+    /// list does not hold says since when by that check, and names it
+    /// once.
+    #[test]
+    fn a_main_red_in_another_check_names_it_once() {
+        use ngt_core::landed::{Change, FailedCheck, RedWorkflow};
+        let mut f = feed();
+        let mut tip = f.rows[1].clone();
+        tip.failed = vec![];
+        tip.failed_checks = vec![FailedCheck {
+            name: "buildkite/bun".into(),
+            failed: 1,
+        }];
+        tip.red = vec![RedWorkflow {
+            name: "buildkite/bun".into(),
+            red_since: None,
+            last_green: Some("9".repeat(40)),
+            runs_from_ms: Some(NOW - 30 * DAY),
+            changes: vec![Change {
+                oid: "b".repeat(40),
+                pr: PrLink::Pr(4812),
+            }],
+            changes_total: 1,
+            green_again: None,
+            green_on_retry: None,
+            still_red: false,
+            first_red_at_ms: Some(NOW - 2 * HOUR),
+        }];
+        f.rows[1] = tip.clone();
+        f.facts.as_mut().unwrap().main.red[0].tip = tip;
+        let mut h = opened(IconSet::Unicode);
+        h.app.update(&Update::Landed(Box::new(f)));
+        let screen = h.screen(160, 35);
+        let line = screen
+            .lines()
+            .find(|l| l.contains("main red in"))
+            .unwrap_or_default();
+        assert!(
+            line.contains("buildkite/bun first failed at")
+                && line.contains("1 change since green at 9999999"),
+            "{line}"
+        );
+        assert_eq!(line.matches("buildkite/bun").count(), 1, "{line}");
     }
 
     /// NEX-262: the red branch line shows only while a branch is red;

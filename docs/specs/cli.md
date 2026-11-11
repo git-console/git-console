@@ -558,7 +558,11 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   check of another app or a failing commit status makes it `fail`, and
   `failed_checks` names them as `[{name, failed}]` (a status's context
   such as `buildkite/bun`, an app such as `CodSpeed`, or an Actions
-  workflow of another event); `[]` while not read. A landing whose
+  workflow of another event); `[]` while not read. A landing with no
+  stored run (older than the runs list's reach) also names its failed
+  push and merge-queue workflows there, such as `CI` (NEX-356). A
+  `red` entry can name such a check: its streak comes from GitHub's
+  stored rollups. A landing whose
   rollup is not read yet is `unknown`, never `pass`. A `branch` record
   has the same `failed_checks`. A
   `red` entry's `green_on_retry` is the first newer commit where the

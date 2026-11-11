@@ -5938,6 +5938,7 @@ mod tests {
             complete: true,
             sync_failed: false,
             failed_checks: Vec::new(),
+            ci_on: None,
         })));
         while app.commands.try_send(Command::Active).is_ok() {}
         press(&mut app, KeyCode::Enter);

@@ -3658,18 +3658,33 @@ pub(super) fn record_landed(
         let mut state = tx
             .prepare_cached(
                 "UPDATE landed_commits SET rollup_read_ms = ?3, rollup_state = ?4,
-                   rollup_failed = NULL
+                   rollup_failed = NULL, rollup_failed_push = NULL, rollup_missing_ms = NULL
                  WHERE repo_db_id = ?1 AND oid = ?2
                    AND (rollup_read_ms IS NULL OR rollup_state IS NOT ?4)",
             )
             .map_err(|e| Error::cache("prepare rollups", e))?;
         let mut read_at = tx
             .prepare_cached(
-                "UPDATE landed_commits SET rollup_read_ms = ?3, rollup_failed = NULL
+                "UPDATE landed_commits SET rollup_read_ms = ?3, rollup_failed = NULL,
+                   rollup_failed_push = NULL
                  WHERE repo_db_id = ?1 AND oid = ?2",
             )
             .map_err(|e| Error::cache("prepare rollups", e))?;
+        // NEX-356: GitHub has no such commit. A rollup read before stays;
+        // with none, the commit is asked less often. It shows nothing new.
+        let mut missing = tx
+            .prepare_cached(
+                "UPDATE landed_commits SET rollup_missing_ms = ?3
+                 WHERE repo_db_id = ?1 AND oid = ?2 AND rollup_read_ms IS NULL",
+            )
+            .map_err(|e| Error::cache("prepare rollups", e))?;
         for r in &l.rollups.states {
+            if !r.found {
+                missing
+                    .execute(params![repo, r.oid, started_ms])
+                    .map_err(|e| Error::cache("store a missing rollup", e))?;
+                continue;
+            }
             added += state
                 .execute(params![repo, r.oid, started_ms, r.state])
                 .map_err(|e| Error::cache("store a rollup", e))?;
@@ -3679,16 +3694,17 @@ pub(super) fn record_landed(
         }
         let mut checks = tx
             .prepare_cached(
-                "UPDATE landed_commits SET rollup_failed = ?3
+                "UPDATE landed_commits SET rollup_failed = ?3, rollup_failed_push = ?4
                  WHERE repo_db_id = ?1 AND oid = ?2 AND rollup_state IN ('FAILURE', 'ERROR')
-                   AND rollup_failed IS NOT ?3",
+                   AND (rollup_failed IS NOT ?3 OR rollup_failed_push IS NOT ?4)",
             )
             .map_err(|e| Error::cache("prepare failed checks", e))?;
         for c in &l.rollups.checks {
-            let failed =
-                serde_json::to_string(&c.failed).map_err(|e| Error::Internal(e.to_string()))?;
+            let json = |checks: &[crate::landed::FailedCheck]| {
+                serde_json::to_string(checks).map_err(|e| Error::Internal(e.to_string()))
+            };
             added += checks
-                .execute(params![repo, c.oid, failed])
+                .execute(params![repo, c.oid, json(&c.failed)?, json(&c.push)?])
                 .map_err(|e| Error::cache("store failed checks", e))?;
         }
     }

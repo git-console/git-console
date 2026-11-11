@@ -1247,13 +1247,21 @@ impl LandedView {
                 ));
             }
         }
+        // NEX-356: a check can be the one red the longest too.
+        let checks: Vec<ngt_core::landed::FailedCheck> = b
+            .tip
+            .failed_checks
+            .iter()
+            .filter(|c| first.is_none_or(|w| w.name != c.name))
+            .cloned()
+            .collect();
         let others: Vec<String> = b
             .tip
             .failed
             .iter()
             .filter(|n| first.is_none_or(|w| w.name != **n))
             .map(|n| clean(n))
-            .chain(checks_words(&b.tip.failed_checks))
+            .chain(checks_words(&checks))
             .collect();
         if !others.is_empty() {
             let also = if first.is_some() { "also " } else { "" };

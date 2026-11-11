@@ -2268,6 +2268,7 @@ fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
         complete: true,
         sync_failed: false,
         failed_checks: Vec::new(),
+        ci_on: None,
     });
     let mut arrivals: Vec<Duration> = (0..20)
         .map(|_| {
@@ -4141,6 +4142,7 @@ fn the_feed_previews_repaint_within_budget() {
         complete: true,
         sync_failed: false,
         failed_checks: Vec::new(),
+        ci_on: None,
     };
 
     let (mut app, mut term) = queue::app_with_full_list();

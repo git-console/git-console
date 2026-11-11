@@ -418,6 +418,28 @@ fn cases() -> Vec<Case> {
                 }),
             ),
         },
+        // NEX-356: a uv commit whose failure is a push workflow job, in
+        // two pages.
+        Case {
+            fixtures: &["landed_rollup_contexts_uv_push.json"],
+            replay: Replay::Graphql(
+                crate::rollups::contexts_query(1),
+                json!({
+                    "id": "R_kgDOKbIFZQ",
+                    "o0": "eecb251e6d665098df4f97824567f218ac347efa",
+                }),
+            ),
+        },
+        Case {
+            fixtures: &["landed_rollup_page_uv_push.json"],
+            replay: Replay::Graphql(
+                crate::rollups::page_query(),
+                json!({
+                    "id": "C_kwDOKbIFZdoAKGVlY2IyNTFlNmQ2NjUwOThkZjRmOTc4MjQ1NjdmMjE4YWMzNDdlZmE",
+                    "after": "MTAw",
+                }),
+            ),
+        },
         // NEX-334: a stacked PR merged into the layer below whose merge
         // commit landed on main, and a PR merged into main.
         Case {

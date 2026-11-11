@@ -536,6 +536,12 @@ ALTER TABLE landed_commits ADD COLUMN rollup_state TEXT         -- rule 64: GitH
 ALTER TABLE landed_commits ADD COLUMN rollup_failed TEXT        -- rule 64: [{name, failed}] for
   CHECK (rollup_failed IS NULL OR (rollup_state IN ('FAILURE', 'ERROR')  -- that failing state;
          AND json_valid(rollup_failed) AND json_type(rollup_failed) = 'array'));  -- NULL: not read
+ALTER TABLE landed_commits ADD COLUMN rollup_failed_push TEXT   -- rule 65: [{name, failed}] of
+  CHECK (rollup_failed_push IS NULL                             --   push and merge-queue
+         OR (rollup_state IN ('FAILURE', 'ERROR')               --   workflows; NULL: not read
+             AND json_valid(rollup_failed_push) AND json_type(rollup_failed_push) = 'array'));
+ALTER TABLE landed_commits ADD COLUMN rollup_missing_ms INTEGER -- rule 65: GitHub has no such
+  CHECK (rollup_missing_ms IS NULL OR rollup_read_ms IS NULL);  --   commit, said at this time
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -1727,9 +1733,41 @@ only when the stored field of its own direction is 0.
       NEX-335); a pending one is running; a pass needs a read: a rollup
       not read yet and Actions passed is "not known". A commit inside a
       push with no run and no check of its own takes its tip's rollup
-      with its runs. `C`'s runs view uses the commit's own.
+      with its runs. `C`'s runs view and the preview show the tip's
+      runs too (NEX-356, rule 65).
     - A failed or partial read stores nothing for the commits it did not
       answer; they stay as stored and wait for the next sync.
+65. Gaps left after counting every check (schema step 66, NEX-356;
+    astral-sh/uv, oven-sh/bun, 2026-11-11).
+    - `rollup_failed_push` lists the failed push and merge-queue
+      workflows of a failing rollup, as `rollup_failed` does the others
+      (by workflow, the newest run of each check), read with it. A row
+      with no stored run (older than the runs list's reach; uv eecb251e)
+      shows them in `failed_checks` after the others, as the runs would
+      name them; a row with runs ignores them. They name a failure and
+      never change a row's CI. A `rollup_failed` stored before the step
+      has no `rollup_failed_push`: the commit's names are read again
+      once (`checks_due`), and the stored names stay until then.
+    - `rollup_missing_ms` is when GitHub last answered `null` for
+      `object(oid:)`: the repo has no such commit (no error comes with
+      it). Only while no rollup is read; a later answer clears it. Such
+      a commit stays "not known" and is due again after `RERUN_EVERY`
+      or a quarter of its age at that answer, if longer, not in every
+      sync; in its first hour, every sync. A run of it read in a sync
+      still asks for it at once.
+    - "Red since" for a check the runs do not hold (Buildkite,
+      CodSpeed): on the tip's own row, each name of `failed_checks`
+      that no red workflow names gets a red streak from the stored
+      rollups on the chain. A `SUCCESS` rollup is green for every check;
+      a failing one with names read is red for the names it lists; any
+      other commit (not read, running, no checks, names not read, or
+      failing only in other checks) is no result. The streak, its
+      changes and "no green run stored since" (from the oldest rollup
+      read) follow the workflow rule (rule 46), so the `:ci` board, the
+      badge and the red line say since when.
+    - The preview of a landing reads its runs by the row's rule: a
+      commit inside a push with no run and no check of its own shows its
+      tip's runs, CI and failed checks, and names the tip (`ci_on`).
 60. The CI state of a detail's checks (schema step 61).
     - `pr_detail_state.ci_state` is the row's CI state when the detail's
       checks were stored, `''` for none. Kept checks keep theirs (NEX-75).

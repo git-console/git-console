@@ -1784,6 +1784,21 @@ ALTER TABLE landed_commits ADD COLUMN rollup_failed TEXT
          OR (rollup_state IN ('FAILURE', 'ERROR') AND json_valid(rollup_failed)
              AND json_type(rollup_failed) = 'array'));
 "#,
+    // Step 66 (NEX-356): `rollup_failed_push`: the push and merge-queue
+    // workflows that failed, read with `rollup_failed`, as a JSON array
+    // of `{name, failed}`; they name a failure the runs list does not
+    // reach. NULL: not read, so a stored `rollup_failed` is read again
+    // once. `rollup_missing_ms`: when GitHub last answered that it has
+    // no such commit, while no rollup of it is read; it is then asked
+    // less often.
+    r#"
+ALTER TABLE landed_commits ADD COLUMN rollup_failed_push TEXT
+  CHECK (rollup_failed_push IS NULL
+         OR (rollup_state IN ('FAILURE', 'ERROR') AND json_valid(rollup_failed_push)
+             AND json_type(rollup_failed_push) = 'array'));
+ALTER TABLE landed_commits ADD COLUMN rollup_missing_ms INTEGER
+  CHECK (rollup_missing_ms IS NULL OR rollup_read_ms IS NULL);
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

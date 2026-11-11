@@ -216,8 +216,8 @@ fn values(repo_node_id: &str, oids: &[String]) -> Result<serde_json::Value> {
     Ok(serde_json::Value::Object(values))
 }
 
-/// The rollup state of each commit. A commit GitHub does not find is left
-/// out. A batch that fails after others were read ends the read with
+/// The rollup state of each commit. A commit GitHub does not find is
+/// marked missing (NEX-356). A batch that fails after others were read ends the read with
 /// what was read; its commits are asked at the next sync.
 pub async fn states(
     client: &Client,
@@ -238,19 +238,24 @@ pub async fn states(
             Err(e) => return Err(e),
         };
         for (i, oid) in chunk.iter().enumerate() {
-            let Some(v) = repo.get(&format!("c{i}")).filter(|v| !v.is_null()) else {
+            // NEX-356: `null` is GitHub's answer for a commit the repo
+            // does not hold (no error with it, oven-sh/bun 2026-11-11).
+            // An answer without the alias says nothing.
+            let Some(v) = repo.get(&format!("c{i}")) else {
                 continue;
             };
+            if v.is_null() {
+                out.push(RollupRead::missing(oid.clone()));
+                continue;
+            }
             let c: StateCommit =
                 serde_json::from_value(v.clone()).map_err(|_| bad(client, "a rollup"))?;
-            // Not a commit: no answer.
+            // Not a commit: no such commit either.
             let Some(rollup) = c.status_check_rollup else {
+                out.push(RollupRead::missing(oid.clone()));
                 continue;
             };
-            out.push(RollupRead {
-                oid: oid.clone(),
-                state: rollup.map(|r| r.state),
-            });
+            out.push(RollupRead::found(oid.clone(), rollup.map(|r| r.state)));
         }
     }
     Ok(out)

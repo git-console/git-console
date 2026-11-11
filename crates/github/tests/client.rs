@@ -3137,7 +3137,7 @@ mod landed {
 
     /// NEX-333, real answers (2026-11-11): GitHub's rollup state of two
     /// oven-sh/bun commits, one failing in Buildkite and one passing; an
-    /// unknown commit is left out. The contexts name what failed beyond
+    /// unknown commit is missing (NEX-356). The contexts name what failed beyond
     /// the push workflows: a commit status (bun) and another app's check
     /// run (astral-sh/ruff, CodSpeed). An astral-sh/uv commit has 139
     /// contexts in two pages; its only failures are cancelled push jobs,
@@ -3152,6 +3152,9 @@ mod landed {
         let ruff = fixture(include_str!("fixtures/landed_rollup_contexts_ruff.json"));
         let uv = fixture(include_str!("fixtures/landed_rollup_contexts_uv.json"));
         let uv_page = fixture(include_str!("fixtures/landed_rollup_page_uv.json"));
+        let uv_push = fixture(include_str!("fixtures/landed_rollup_contexts_uv_push.json"));
+        let uv_push_page = fixture(include_str!("fixtures/landed_rollup_page_uv_push.json"));
+        let uv_push_oid = "eecb251e6d665098df4f97824567f218ac347efa".to_owned();
         let red = "750f232afe545b1f63c1e5adbf76fb6b38717279".to_owned();
         let green = "89452d2ac13773aee8a6d632c4c30074bd1bb4fa".to_owned();
         let unknown = "0000000000000000000000000000000000000001".to_owned();
@@ -3167,8 +3170,18 @@ mod landed {
             (contexts, json!({ "variables": { "o0": uv_oid } }), uv),
             (
                 contexts,
-                json!({ "variables": { "after": "MTAw" } }),
+                json!({ "variables": { "after": "MTAw", "id": "C_kwDOKbIFZdoAKGI0OTJjM2M1OWExYTJmYjQwM2VhMjU3NzRkZDFiY2YwYzNkZjE3MTU" } }),
                 uv_page,
+            ),
+            (
+                contexts,
+                json!({ "variables": { "o0": uv_push_oid } }),
+                uv_push,
+            ),
+            (
+                contexts,
+                json!({ "variables": { "after": "MTAw", "id": "C_kwDOKbIFZdoAKGVlY2IyNTFlNmQ2NjUwOThkZjRmOTc4MjQ1NjdmMjE4YWMzNDdlZmE" } }),
+                uv_push_page,
             ),
         ] {
             mocks.push(
@@ -3183,20 +3196,17 @@ mod landed {
             );
         }
         let got = gh
-            .commit_rollups("R_bun", &[red.clone(), green.clone(), unknown])
+            .commit_rollups("R_bun", &[red.clone(), green.clone(), unknown.clone()])
             .await
             .unwrap();
+        // NEX-356: GitHub's `null` for a commit it does not have is an
+        // answer, kept as such: the cache then asks for it less often.
         assert_eq!(
             got,
             [
-                RollupRead {
-                    oid: red.clone(),
-                    state: Some("FAILURE".into()),
-                },
-                RollupRead {
-                    oid: green,
-                    state: Some("SUCCESS".into()),
-                },
+                RollupRead::found(red.clone(), Some("FAILURE".into())),
+                RollupRead::found(green, Some("SUCCESS".into())),
+                RollupRead::missing(unknown),
             ]
         );
         let failed = |found: Vec<(String, Vec<ngt_core::landed::RollupContext>)>| {
@@ -3231,10 +3241,41 @@ mod landed {
                     .await
                     .unwrap()
             ),
-            [(uv_oid, 139, vec![])]
+            [(uv_oid.clone(), 139, vec![])]
         );
+        // NEX-356: the push workflows that failed, by workflow, name a
+        // failure the runs list does not reach. A cancelled job fails
+        // the rollup, so it counts (two in b492c3c); eecb251 failed in
+        // "test / cargo test on linux".
+        let push = |oid: &String, repo: &str| {
+            let gh = &gh;
+            let oid = oid.clone();
+            let repo = repo.to_owned();
+            async move {
+                gh.rollup_contexts(&repo, std::slice::from_ref(&oid))
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .map(|(oid, c)| ngt_core::landed::RollupChecks::of(oid, &c))
+                    .collect::<Vec<_>>()
+            }
+        };
+        let only_push = |oid: &String, failed: u32| ngt_core::landed::RollupChecks {
+            oid: oid.clone(),
+            failed: vec![],
+            push: vec![FailedCheck {
+                name: "CI".into(),
+                failed,
+            }],
+        };
+        assert_eq!(push(&uv_oid, "R_uv").await, [only_push(&uv_oid, 2)]);
+        assert_eq!(
+            push(&uv_push_oid, "R_uv").await,
+            [only_push(&uv_push_oid, 1)]
+        );
+        // The uv commit was asked twice, every other answer once.
         for m in mocks {
-            m.assert_async().await;
+            assert!(m.calls_async().await >= 1);
         }
     }
 
