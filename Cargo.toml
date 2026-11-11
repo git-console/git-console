@@ -116,9 +116,10 @@ opt-level = 1
 opt-level = 1
 
 # gungraun finds the measured functions by their symbols. The release
-# profile strips them, and bench inherits release.
+# profile strips them, and bench inherits release. No debug info: the
+# speed job's wall-time tests use this profile too, and debug info made
+# their LTO links 2.5 minutes slower (NEX-359).
 [profile.bench]
-debug = true
 strip = false
 
 [profile.release]

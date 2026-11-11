@@ -1,7 +1,7 @@
 # 0014. Speed gates: gungraun, a pseudo-terminal test and vt100
 
 Date: 2026-09-25
-Status: Accepted 2026-09-25 by the founder (NEX-12). Amended 2026-09-30 (NEX-74): the cold start's p95 is a coarse stall gate, see the note at the end. Amended 2026-11-11 (NEX-357): on a PR the gates run only with the `speed` label (`.github/workflows/speed.yml`), and daily on `main`, to cut CI cost (doc 54).
+Status: Accepted 2026-09-25 by the founder (NEX-12). Amended 2026-09-30 (NEX-74): the cold start's p95 is a coarse stall gate, see the note at the end. Amended 2026-11-11 (NEX-357): on a PR the gates run only with the `speed` label (`.github/workflows/speed.yml`), and daily on `main`, to cut CI cost (doc 54). Amended 2026-11-11 (NEX-359): the speed job builds the wall-time tests in the bench profile, see the note at the end.
 
 ## Context
 The brief makes two budgets non-negotiable: cold start from cache under
@@ -23,7 +23,7 @@ zellij, yazi, gitui or Codex gate speed in CI, so there is no template to copy.
 |---|---|---|
 | Keystroke to repaint | gungraun counts the instructions of one key plus one frame under Valgrind. A fixed cap per bench (measured on CI times 1.5) fails the job | `crates/tui/benches/frame.rs` |
 | Same, wall time | Release-only test: median and p99 under 16 ms | `crates/tui/tests/frame_budget.rs` |
-| Cold start | The release binary on a pseudo-terminal in CI's speed job (debug in the check job, NEX-147), 30 runs: median < 100 ms, p95 < 500 ms (a stall gate, NEX-74), from spawn to the first frame that shows the cached list | `crates/ngt/tests/terminal.rs` |
+| Cold start | The optimized binary (bench profile, NEX-359) on a pseudo-terminal in CI's speed job (debug in the check job, NEX-147), 30 runs: median < 100 ms, p95 < 500 ms (a stall gate, NEX-74), from spawn to the first frame that shows the cached list | `crates/ngt/tests/terminal.rs` |
 | Sync markers | The same run checks that every frame sits between the DEC 2026 markers; `render.rs` also checks them on a byte buffer | both |
 | Terminal smoke | The same run checks the screen, a clean `q` exit and the restored screen. The same app runs inside apt's tmux too | `crates/ngt/tests/terminal.rs` |
 | Key to frame | Added 2026-09-28 (NEX-78). The binary on a pseudo-terminal: from `j` to the end of the frame that shows it, 60 keys, p95 under 16 ms in release, in CI's speed job since NEX-147. The debug run in the check job uses 50 ms, a coarse gate | `crates/ngt/tests/terminal.rs` |
@@ -82,8 +82,8 @@ The `speed gates` CI job runs on `ubuntu-24.04`, not `ubuntu-latest`.
 - Moving the job to a new image means measuring and resetting the caps.
 - The gungraun gate runs on Linux only; local runs on macOS use the wall-time
   test.
-- The CI job adds about 2 billed minutes per PR (Valgrind, tmux, a release
-  build).
+- The CI job adds about 2 billed minutes per PR (Valgrind, tmux, an
+  optimized build).
 - The one wall-clock cache test (`opening_and_listing_two_thousand_prs_is_fast`,
   20 ms) is ignored by `cargo test`; the check job runs it alone, after the
   other tests, so no other test shares the CPU (NEX-54).
@@ -112,3 +112,35 @@ one (KDE bug 492663, fixed in 3.24). lld makes those two segments, and
 they lie end to end whenever RELRO ends on a page. #402 hit that, and
 all five counts were 0. Report 51 has the evidence. The caps do not
 change.
+
+## Amended 2026-11-11 (NEX-359): one optimized build
+
+The speed job built the workspace twice with optimizations: in the bench
+profile for the instruction counts, and in the release profile for the
+wall-time tests (`frame_budget.rs`, `terminal.rs`). Now both steps use
+the bench profile: `cargo test --profile bench`. The bench step selects
+`-p ngt-tui -p ngt`, as the wall-time step does, so Cargo gives the
+dependencies the same features and the second step reuses `ngt-core`,
+`ngt-tui` and every dependency. The rust-cache key is `bench-symbols`.
+
+The bench profile no longer has `debug = true`; it is release with
+`strip = false`. gungraun finds each case by its exact symbol in
+`.symtab` (doc 47), not by debug info. With debug info, the first CI
+run of this change was slower, not faster: linking `ngt` and the test
+binaries (thin LTO, one codegen unit) took 6.7 minutes against 4.3 in
+release, and the job billed 13 minutes against a median of 11. Without
+debug info it billed 8 (doc 54).
+
+Without debug info the machine code is all but the same as release: on
+macOS the `__text` of `ngt` is 17,731,256 bytes in bench and 17,731,640
+in release (384 bytes apart; the profile changes the symbol hashes).
+With debug info it was 17,750,716. Three runs of each profile from the
+same commit (macOS, Apple silicon, load average 9 to 18 from other
+work) all passed; over the 46 measures that print a median, bench over
+release has a median ratio of 0.998, and no median differs by more
+than 0.61 ms. Cold start: 13.2, 14.7, 13.7 ms in release; 12.8, 12.7,
+13.4 ms in bench.
+A probe of 20 ms of busy work in `App::handle_key`, built as the job
+builds it, failed 6 `terminal` gates and 49 of the 50 `frame_budget`
+gates.
+The release profile that ships does not change.

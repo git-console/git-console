@@ -1,10 +1,10 @@
 name: Speed
 
 # Speed gates (NEX-12, ADR 0014), apart from CI since NEX-357: they bill
-# 9 to 12 minutes a run, about half of CI. On a PR they run only with
-# the `speed` label (founder, 2026-11-11), and daily on main. Add the
-# label to a PR that changes the render path, the cache, sync timing or
-# the bench. Adding the label starts them; other labels do not.
+# about 8 minutes a run (NEX-359), 20 on a cold cache. On a PR they run
+# only with the `speed` label (founder, 2026-11-11), and daily on main.
+# Add the label to a PR that changes the render path, the cache, sync
+# timing or the bench. Adding the label starts them; other labels do not.
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
@@ -36,19 +36,22 @@ jobs:
       (github.event.action == 'labeled' && github.event.label.name == 'speed') ||
       (github.event.action != 'labeled' && contains(github.event.pull_request.labels.*.name, 'speed'))
     runs-on: ubuntu-24.04
-    # About 8 to 12 min (NEX-267).
+    # About 8 min; 20 on a cold cache (NEX-267, NEX-359).
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: rustup show active-toolchain || rustup toolchain install
-      # The key changes when the job builds other crates: rust-cache keys
-      # only on the lock file and toolchain, and a hit saves nothing, so
-      # new dependencies were built again on every run (NEX-147).
+      # The key changes when the job builds other crates or another
+      # profile: rust-cache keys only on the lock file and toolchain, and
+      # a hit saves nothing, so new dependencies were built again on
+      # every run (NEX-147). The root Cargo.toml, where the profiles
+      # are, is not in the key. `bench-symbols` since NEX-359: one bench
+      # build, without debug info.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: release-terminal
+          key: bench-symbols
       # A stalled mirror hung this step for hours (NEX-267): fail fast,
       # with retries and network timeouts, so a rerun helps.
       - name: Install Valgrind and tmux
@@ -71,9 +74,11 @@ jobs:
         # Valgrind 3.22 can load no symbols for the bench (#410, report
         # 51). A count of 0 means Valgrind measured nothing; the caps
         # would pass it, so fail here.
+        # `-p ngt` too: Cargo then gives the dependencies the features of
+        # the wall-time step, and that step uses this build (NEX-359).
         run: |
           set -o pipefail
-          bin=$(cargo bench --locked -p ngt-tui --bench frame --no-run --message-format=json \
+          bin=$(cargo bench --locked -p ngt-tui -p ngt --bench frame --no-run --message-format=json \
             | jq -r 'select(.reason == "compiler-artifact" and .target.name == "frame") | .executable // empty' \
             | tail -1)
           rw=$(readelf -lW "$bin" | grep -cE '^ +LOAD .* RW ' || true)
@@ -81,7 +86,7 @@ jobs:
             echo "::error::the bench binary has $rw RW segments, not 1 (#410)"
             exit 1
           fi
-          cargo bench --locked -p ngt-tui --bench frame 2>&1 | tee bench.txt
+          cargo bench --locked -p ngt-tui -p ngt --bench frame 2>&1 | tee bench.txt
           if grep -E 'Instructions: +0\|' bench.txt; then
             echo "::error::a benchmark measured 0 instructions"
             exit 1
@@ -114,9 +119,11 @@ jobs:
             bench.txt
             diagnosis/
             target/gungraun/
-      # One release build for both (NEX-147): key to screen in the real
+      # One optimized build for both (NEX-147): key to screen in the real
       # binary is gated at 16 ms. The check job runs `terminal` in debug.
+      # The bench profile, not release: it reuses the build above. It is
+      # release that keeps its symbols (NEX-359, ADR 0014).
       - name: Wall time (16 ms per key and frame, key to screen), cold start, terminal smoke in tmux
-        run: cargo test --locked --release -p ngt-tui -p ngt --test frame_budget --test terminal -- --nocapture
+        run: cargo test --locked --profile bench -p ngt-tui -p ngt --test frame_budget --test terminal -- --nocapture
         env:
           NGT_REQUIRE_TMUX: "1"

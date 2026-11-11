@@ -4,7 +4,7 @@
 //! regressions; this test is the backstop against the 16 ms budget itself.
 //!
 //! Release builds only: unoptimized ratatui is about 13x slower. CI runs it
-//! with `cargo test --release`.
+//! with `cargo test --profile bench`: release with symbols (NEX-359).
 
 // The budget helpers print the times they measure, also when a test passes.
 #![allow(clippy::print_stderr)]

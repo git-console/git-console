@@ -7,8 +7,8 @@
 //! - The same smoke run inside tmux (`NGT_REQUIRE_TMUX=1` makes a missing
 //!   tmux an error; CI sets it); tmux sees that ngt wants the wheel.
 //!
-//! CI's speed job runs these tests in release, the check job in debug
-//! (NEX-147). The cold start of a debug binary is within about 25 % of
+//! CI's speed job runs these tests optimized (the bench profile, NEX-359),
+//! the check job in debug (NEX-147). The cold start of a debug binary is within about 25 % of
 //! release (SQLite is always optimized); key to frame is not.
 //! Tests in one binary run in parallel and would compete for the CPU with
 //! the timing runs, so every test here holds `SERIAL`.

@@ -129,8 +129,9 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   (NEX-174). `NGT_DEBUG_RELEASES_URL` does the same for the update
   check (NEX-191; `release_server` in `crates/ngt/tests/terminal.rs`).
 - Speed gates (ADR 0014): `crates/ngt/tests/terminal.rs` (cold start, smoke,
-  tmux), `crates/tui/tests/frame_budget.rs` (release only:
-  `cargo test --release -p ngt-tui --test frame_budget`) and
+  tmux), `crates/tui/tests/frame_budget.rs` (optimized builds only:
+  `cargo test --profile bench -p ngt-tui --test frame_budget`, as the
+  speed job; `--release` gives the same times, NEX-359) and
   `crates/tui/benches/frame.rs` (Linux with Valgrind only). A change that needs
   more instructions raises the cap in the bench in the same PR and says why.
   `terminal.rs` also times key to frame (16 ms in release, 50 ms in the
@@ -216,7 +217,7 @@ nearest one.
   The speed gates run on a PR only with the `speed` label
   (`speed.yml`, founder 2026-11-11). Add it to a PR that changes the
   render path, the cache, sync timing or the bench; run
-  `cargo test --release -p ngt-tui --test frame_budget` locally anyway.
+  `cargo test --profile bench -p ngt-tui --test frame_budget` locally anyway.
 - `ci.yml` skips changes to docs and markdown only, except `skills/**`
   and `docs/specs/schema.json`: the binary builds the skill in, and a
   test reads the schema (NEX-204). A new file under `docs/` or a new
@@ -518,6 +519,13 @@ accepted issue are closed by default.
   a tmux session then exits at once with "no such file". For a live
   check with scratch `NGT_*_DIR`s, copy the binary to the scratchpad
   right after `cargo build --release` and run the copy.
+- Two cargo commands share a build only when they select the same
+  packages: Cargo unifies dependency features over the selection
+  (NEX-359: `-p ngt-tui` alone gives `tokio` and `serde` fewer
+  features than `-p ngt-tui -p ngt`, so every crate on them builds
+  again). To test what Cargo
+  reuses, run plain cargo (`$HOME/.cargo/bin` first in `PATH`): mbx
+  collected a live scratch target directory during such a test.
 - The app header's top line names a red default branch of any repo in
   my world, also in a view filtered to a public repo (NEX-336 live
   check). Cut line 1 from every `tmux capture-pane`.
