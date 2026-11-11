@@ -12,6 +12,8 @@ mod schema;
 mod write;
 
 #[cfg(test)]
+mod seed;
+#[cfg(test)]
 mod tests;
 
 pub use read::Window;
@@ -1384,6 +1386,13 @@ fn open_connection(path: &Path, owner: &Owner, rebuild: Rebuild) -> Result<Conne
     }
     let dir = path.parent().expect("cache path has a parent");
     paths::ensure_private_dir(dir)?;
+    #[cfg(test)]
+    seed::new_file(path, owner)?;
+    open_file(path, owner, rebuild)
+}
+
+/// `open_connection` after the checks of the path: what production runs.
+fn open_file(path: &Path, owner: &Owner, rebuild: Rebuild) -> Result<Connection> {
     let mut conn = connect(path)?;
     let fit = schema::check_fit(&conn)?;
     let owned = owner_matches(&conn, owner)?;

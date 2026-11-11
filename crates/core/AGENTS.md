@@ -79,7 +79,8 @@ actionable.
   other entry. A set the view holds whole (seen hunks) is merged, not
   saved over another window's. Name a new state file with
   `paths::account_name`, never `host.domain()`. `write_private` flushes
-  to the disk: on macOS that costs about 7 ms per write.
+  to the disk: on macOS that costs about 7 ms per write. A test fills a
+  big file in one plain write, not with a loop of saves (NEX-360).
 - Read-only mode (NEX-82): the binary wraps every provider in
   `provider::Guarded`, which refuses `write` and `rerun_failed`. A new
   write method on `Provider` must be refused there too, and get a test in
@@ -625,3 +626,12 @@ actionable.
   On 30 cli/cli PRs no thread comment was newer than the PR's
   `updatedAt`: a detail read at or after the update holds the latest
   threads. A resolve may not move it, so a row that waits is read again.
+- Core's test build starts each new cache file as a copy of one cache
+  the test process migrated once (`cache/seed.rs`, NEX-360). A
+  migration from empty takes 86 ms (each `ALTER TABLE` parses the whole
+  schema again), and on two threads SQLite's global memory mutex made
+  the suite 2.3 times slower than on one. A file that exists is never
+  seeded: a test of an upgrade or a rebuild writes its file first. A
+  test of the real first open calls `open_file`, as
+  `a_seeded_cache_equals_a_migrated_one` does. A new schema step needs
+  no change here.

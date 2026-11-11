@@ -90,12 +90,20 @@ mod tests {
             add(&path, line).unwrap();
         }
         assert_eq!(load(&path), ["pr show o/r#1", "sync", "pr list"]);
-        for n in 0..MAX_LINES + 5 {
+        // A full file in one write: each `add` flushes to the disk, and
+        // 500 of them took 3 to 4 s (NEX-360). The five adds after it
+        // each go over the cap.
+        let full: String = (1..=MAX_LINES)
+            .map(|n| format!("pr show o/r#{n}\n"))
+            .collect();
+        std::fs::write(&path, full).unwrap();
+        for n in MAX_LINES..MAX_LINES + 5 {
             add(&path, &format!("pr show o/r#{}", n + 1)).unwrap();
         }
         let lines = load(&path);
         assert_eq!(lines.len(), MAX_LINES);
         assert_eq!(lines[0], format!("pr show o/r#{}", MAX_LINES + 5));
+        assert_eq!(lines[MAX_LINES - 1], "pr show o/r#6", "the oldest go");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
