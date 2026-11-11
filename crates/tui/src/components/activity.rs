@@ -574,10 +574,25 @@ impl ActivityView {
         }
     }
 
+    /// The feed reads one repo by name (NEX-340): the summary names it,
+    /// so rows leave it out, and `f` offers no `repo:` or `org:`.
+    fn one_repo(&self) -> bool {
+        self.feed.as_ref().is_some_and(|f| f.filter.repo.is_some())
+    }
+
     /// The `f` picker's values: of the events shown, or in "By PR" of
     /// the groups shown, each counted once (NEX-314): the count is what
     /// the term then keeps in the tab.
     fn facet_data(&self) -> ngt_core::filter::Facets {
+        let facets = self.all_facets();
+        if self.one_repo() {
+            facets.without(&["repo", "org"])
+        } else {
+            facets
+        }
+    }
+
+    fn all_facets(&self) -> ngt_core::filter::Facets {
         let Some(feed) = &self.feed else {
             return ngt_core::filter::Facets::for_rows(std::iter::empty::<&FeedRow>(), 0);
         };
@@ -876,9 +891,14 @@ impl ActivityView {
                 Span::styled(format!("· nothing new since you looked {when} "), t.muted)
             });
         }
-        // What the feed covers (NEX-158): my world, or one repo.
+        // What the feed covers (NEX-158): my world, or one repo. The
+        // look above says the window `--since last` reads (NEX-340).
+        let window = match (&f.filter.since, f.looked_at_ms) {
+            (Since::LastLooked, Some(_)) => String::new(),
+            _ => format!(" · {window}"),
+        };
         spans.push(Span::raw(format!(
-            "· {} · {window} · {}",
+            "· {}{window} · {}",
             scope(self.filter.repo.as_deref(), f.repos),
             count(f.total, "event", "events")
         )));
@@ -984,7 +1004,8 @@ impl ActivityView {
         let mut parts = vec![
             super::feed::when(e.occurred_at_ms, ctx.now_ms, &self.tz),
             clean(&row.repo),
-            clean(&e.git_ref),
+            // As the row says it: `trunk`, `tag v1.4.0` (NEX-340).
+            clean(&ref_name(&e.git_ref)),
         ];
         if let Some(who) = &e.actor_login {
             parts.push(format!("by {}", clean(who)));
@@ -1063,7 +1084,7 @@ impl ActivityView {
     /// the title stops at 72.
     fn group_widths(&self, cols: usize) -> GroupWidths {
         let w = self.group_widest;
-        let repo = if cols >= 60 {
+        let repo = if cols >= 60 && !self.one_repo() {
             w.repo.min(REPO_W).min(cols / 5)
         } else {
             0
@@ -1319,8 +1340,10 @@ impl ActivityView {
 
     /// The widths of an event row's columns for `cols` cells (0: not
     /// shown); the ref takes what is left.
-    fn widths(cols: usize, widest: Widest) -> Widths {
-        let mut repo = if cols >= 60 {
+    /// `one_repo`: the feed reads one repo by name, which the summary
+    /// names: no REPO column, and WHO takes its place (NEX-340).
+    fn widths(cols: usize, widest: Widest, one_repo: bool) -> Widths {
+        let mut repo = if cols >= 60 && !one_repo {
             widest.repo.min(REPO_W).min(cols / 5)
         } else {
             0
@@ -1333,7 +1356,13 @@ impl ActivityView {
         } else {
             0
         };
-        let mut who = if cols >= 100 { 17 } else { 0 };
+        let mut who = if cols >= 100 {
+            17
+        } else if one_repo && cols >= 60 {
+            (widest.who.max("WHO".len()) + 1).min(17)
+        } else {
+            0
+        };
         let shas = if cols >= 160 { 17 } else { 0 };
         let links = if cols >= 120 {
             25
@@ -2446,6 +2475,10 @@ impl Component for ActivityView {
                     "   No events yet. ngt reads them for the repos of your sections and of :next."
                 }
                 Some(why) => why,
+                // The next step from `--since last` (NEX-340).
+                None if feed.filter.since == Since::LastLooked => {
+                    "   Nothing new since you looked · :activity shows the last 7 days"
+                }
                 None if self.available(OLDER) => {
                     "   Nothing happened in this window · m reads older events"
                 }
@@ -2471,7 +2504,7 @@ impl Component for ActivityView {
             return;
         }
         let t = ctx.theme;
-        let w = Self::widths(cols, self.widest);
+        let w = Self::widths(cols, self.widest, self.one_repo());
         let gw = self.group_widths(cols);
         let [heads, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);

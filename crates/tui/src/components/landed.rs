@@ -494,7 +494,8 @@ pub(crate) fn release_label(r: &Release, max: usize, t: &Theme) -> (String, Styl
 fn release_fact(r: &Release, max: usize, t: &Theme) -> (String, Style) {
     match r {
         Release::Tag { .. } => release_label(r, max, t),
-        Release::NotYet => ("unreleased: in no release yet".into(), t.muted),
+        // Under the `Release` label: not "release" twice (NEX-340).
+        Release::NotYet => ("not yet".into(), t.muted),
         Release::NoReleases => ("none: the repo has no releases or tags".into(), t.muted),
         Release::Unknown => (format!("{} not known yet", t.icons.unknown), t.muted),
     }
@@ -708,13 +709,24 @@ impl LandedView {
     }
 
     fn facet_data(&self) -> ngt_core::filter::Facets {
-        ngt_core::filter::Facets::for_rows(
+        let facets = ngt_core::filter::Facets::for_rows(
             self.rows.iter().filter_map(|row| match row {
                 Row::Commit(i) => self.feed.as_ref()?.rows.get(*i),
                 _ => None,
             }),
             self.now_ms.get(),
-        )
+        );
+        if self.one_repo() {
+            facets.without(&["repo", "org"])
+        } else {
+            facets
+        }
+    }
+
+    /// The feed reads one repo by name (NEX-340): the summary names it,
+    /// so rows leave it out, and `f` offers no `repo:` or `org:`.
+    fn one_repo(&self) -> bool {
+        self.feed.as_ref().is_some_and(|f| f.filter.repo.is_some())
     }
 
     /// A step of the `/` filter (NEX-159).
@@ -1891,7 +1903,9 @@ impl LandedView {
     /// The cells of each column at `cols` (NEX-262): one layout for the
     /// column heads and every row. Extra columns go together when they
     /// would leave the title too little room.
-    fn columns(cols: usize, w: Widest, pre: usize) -> Columns {
+    /// `one_repo`: the feed reads one repo by name, which the summary
+    /// names: no REPO column, and AUTHOR takes its place (NEX-340).
+    fn columns(cols: usize, w: Widest, pre: usize, one_repo: bool) -> Columns {
         let ci = if cols >= 80 {
             12
         } else if cols >= 30 {
@@ -1900,7 +1914,7 @@ impl LandedView {
             0
         };
         let time = if cols >= 35 { 7 } else { 0 };
-        let mut repo = if cols >= 60 {
+        let mut repo = if cols >= 60 && !one_repo {
             w.repo.min(REPO_W).min(cols / 5) + 2
         } else {
             0
@@ -1912,7 +1926,13 @@ impl LandedView {
             0
         };
         let mut release = if cols >= WIDE { RELEASE_W + 1 } else { 0 };
-        let mut author = if cols >= WIDE { AUTHOR_W + 1 } else { 0 };
+        let mut author = if cols >= WIDE {
+            AUTHOR_W + 1
+        } else if one_repo && cols >= 60 {
+            w.author.max("AUTHOR".len()).min(AUTHOR_W) + 1
+        } else {
+            0
+        };
         let mut oid = if cols >= OID_FROM { 8 } else { 0 };
         let fixed = LEAD + ci + time + repo + pr + size;
         if cols.saturating_sub(fixed + release + oid + author) < TITLE_MIN {
@@ -2732,12 +2752,20 @@ impl Component for LandedView {
                 feed.unsynced > 0 || feed.synced_at_ms.is_none(),
                 feed.failing > 0 || feed.problem.is_some(),
             );
+            // When the last landing was, and the next step (NEX-340).
+            let mut quiet = "   Nothing landed in this window".to_owned();
+            if let Some(at) = feed.last_landed_ms {
+                quiet.push_str(&format!(" · last landing {}", ago(ctx.now_ms, at)));
+            }
+            if self.available(OLDER) {
+                quiet.push_str(" · m reads older landings");
+            }
             let text = match partial {
                 _ if feed.repos == 0 => {
                     "   Nothing read yet. ngt reads the default branches of the repos of your sections and of :next."
                 }
                 Some(why) => why,
-                None => "   Nothing landed in this window.",
+                None => quiet.as_str(),
             };
             let all = feed.repos + feed.unsynced == 0;
             let text = super::empty_in_scope(text, &self.scope, feed.outside, all)
@@ -2774,7 +2802,7 @@ impl Component for LandedView {
             return;
         }
         let t = ctx.theme;
-        let c = Self::columns(cols, self.widest, width(t.icons.pre));
+        let c = Self::columns(cols, self.widest, width(t.icons.pre), self.one_repo());
         // The column heads above the rows (NEX-262).
         let [head, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);

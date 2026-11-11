@@ -18,7 +18,8 @@ pub struct Tab<'a> {
 /// screen (`on`) underlined with its count in the accent (in brackets
 /// without colour); the others a faint number, a muted name and the
 /// count in its tone. When the tabs do not fit in `cols`, the names of
-/// the others give way. `more` (each part starts with ` · `) follows the
+/// the others give way one at a time, from the right (NEX-340), so the
+/// nearest keep their words. `more` (each part starts with ` · `) follows the
 /// tabs, and a rule fills the rest of the line when it has room.
 pub fn line(
     t: &Theme,
@@ -27,12 +28,21 @@ pub fn line(
     more: Vec<Span<'static>>,
     cols: usize,
 ) -> Line<'static> {
-    let full = tabs
+    let mut used = tabs
         .iter()
         .map(|tab| 2 + width(tab.name) + 1 + width(&tab.count) + 3)
         .sum::<usize>()
         + 2;
-    let short = full > cols;
+    let mut named = vec![true; tabs.len()];
+    for i in (0..tabs.len()).rev() {
+        if used <= cols {
+            break;
+        }
+        if i != on {
+            named[i] = false;
+            used -= width(tabs[i].name) + 1;
+        }
+    }
     let mut spans = vec![Span::raw(" ")];
     for (i, tab) in tabs.iter().enumerate() {
         let (name, n) = (tab.name, &tab.count);
@@ -48,7 +58,7 @@ pub fn line(
             spans.push(Span::raw("  "));
         } else {
             spans.push(Span::styled(format!("{} ", i + 1), t.faint));
-            if !short {
+            if named[i] {
                 spans.push(Span::styled(format!("{name} "), t.muted));
             }
             spans.push(Span::styled(n.clone(), tab.tone));

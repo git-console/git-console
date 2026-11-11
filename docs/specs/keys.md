@@ -137,7 +137,7 @@ each one.
 | Enter, `l` | checks | job log |
 | Enter, `l` | a landing's runs | read the run's jobs and open the failing job's log (NEX-290) |
 | `m` | list, PR | merge, when ready |
-| `m` | activity, landed | read older cached data: more rows in a cut window first, then a longer window, up to 30 days; keep the selection and `/` filter |
+| `m` | activity, landed | read older cached data: more rows in a cut window first, then a longer window (1, 7, 14, 30 days), up to 30 days in landed and 90 days in activity, as long as the cache keeps events (NEX-340; past the history syncs read, the feed says `complete only from …`); keep the selection and `/` filter |
 | `m` | path | older: twice the window of merged PRs, up to 90 days; what the cache lacks is read from GitHub. The rows shown keep their own window in their heading until the answer comes; at 90 days `m` says it is the longest window (NEX-349) |
 | `n` `N` | PR, diff | next, previous open thread |
 | Ctrl-N Ctrl-P | PR, diff | next, previous thread, resolved ones too |

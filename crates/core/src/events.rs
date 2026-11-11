@@ -1304,14 +1304,16 @@ impl Filter {
         })
     }
 
-    /// Read more cached rows first, then extend the window within the
-    /// history that background syncs already fetch. Keep all scopes.
+    /// Read more cached rows first, then extend the window up to what
+    /// the cache keeps (NEX-340: 90 days; syncs read back `HISTORY`, and
+    /// the feed says when the window starts before its history). Keep
+    /// all scopes.
     pub fn older(&self, total: u64) -> Option<Self> {
         let since = match self.since {
             Since::Ago(d) => Some(d),
             Since::LastLooked => None,
         };
-        let (since, limit) = older_window(since, self.limit, total, MAX_FEED_LIMIT)?;
+        let (since, limit) = older_window(since, self.limit, total, MAX_FEED_LIMIT, RETENTION)?;
         Some(Self {
             since: since.map_or(Since::LastLooked, Since::Ago),
             limit,
@@ -1327,14 +1329,16 @@ pub(crate) fn older_window(
     limit: usize,
     total: u64,
     max: usize,
+    reach: Duration,
 ) -> Option<(Option<Duration>, usize)> {
     if total > limit as u64 {
         return (limit < max).then(|| (since, limit.saturating_mul(2).min(max)));
     }
     let since = since?;
-    [1, 7, 14, 30]
+    [1, 7, 14, 30, 90]
         .into_iter()
         .map(|d| Duration::from_secs(d * 24 * 3600))
+        .filter(|d| *d <= reach)
         .find(|d| *d > since)
         .map(|d| (Some(d), limit))
 }
@@ -1818,6 +1822,9 @@ mod feed_tests {
         assert_eq!(older.since, Since::Ago(Duration::from_secs(14 * 86_400)));
         older = older.older(3).unwrap();
         assert_eq!(older.since, Since::Ago(HISTORY));
+        // NEX-340: on to what the cache keeps, then no further.
+        older = older.older(3).unwrap();
+        assert_eq!(older.since, Since::Ago(RETENTION));
         assert!(older.older(3).is_none());
         assert_eq!(
             (&older.repo, &older.actor, &older.kinds),

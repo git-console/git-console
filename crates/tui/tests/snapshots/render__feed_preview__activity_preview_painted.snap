@@ -31,7 +31,7 @@ ccc........................ggggggggggggggg......................................
    19:11  org/web-app      push           main                                                ?│ Actor   BagToad
    18:11  org/web-app      merged (queue) main                                                ?│
 ...........................ggggggggggggggg
- Tue 22 Sep                                                                                    │ CI      ✓ passing · 2m ago
+ Tue 22 Sep                                                                                    │ PR CI   ✓ passing · 2m ago
 .........................................................................................................g
    20:11  org/infra        push           tag v1.4.0                                          ?│ Review  ✓ approved · asked: org/platform
 .........................................................................................................g

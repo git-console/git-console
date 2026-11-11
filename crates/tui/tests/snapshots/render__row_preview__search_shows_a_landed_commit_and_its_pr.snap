@@ -18,7 +18,7 @@ expression: screen
 "     title    Fix token refresh race in session middleware                                                             │                                                                                "
 "  org/api-gateway#4807             Add rate-limit headers to public endpoints                   open   read 2m ago     │ Match   in the commit's first line · Retry the token refresh once (#4790)      "
 "     body     ⋯a new token on each refresh of the public endpoints and a much longer line of text after it⋯            │                                                                                "
-"  org/web-app#9921                 Migrate settings page to the new router                      draft  read 2m ago     │ CI      ✗ failing · 2m ago                                                     "
+"  org/web-app#9921                 Migrate settings page to the new router                      draft  read 2m ago     │ PR CI   ✗ failing · 2m ago                                                     "
 "     comment  lena-s: the token expires before the refresh                                                             │ Review  ◦ review required · asked: org/platform                                "
 "  org/infra-terraform-modules#311  Bump aws provider to 6.14                                    open   read 2m ago     │ Merge   ? not known (not read for this head yet)                               "
 "     commit   9f8e7d6: Rotate the token on refresh                                                                     │ Size    not known (not read for this head yet) · 1 open thread                 "

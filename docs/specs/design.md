@@ -492,6 +492,9 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   draw through one helper (`components/tabs.rs`, NEX-286): the others a
   faint number, a muted name and the count; what the view adds (`· 2 not
   known`) after them; then a rule to the end of the line when it fits.
+  When the tabs do not fit, the other tabs' names give way one at a
+  time from the right (NEX-340): `[1 All 45]  2 Red 14   3 Reverts 0
+  4 2   5 24   6 45`.
   The PR list's tabs do not use it yet. The title column takes the free
   width; status columns are glyphs. The title is the strongest text;
   repo, number, author, age and counts are muted; a bot (`(name)`) or
@@ -548,10 +551,10 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   │
   │ Landed  ✓ passing · CI 12m (median 6m) · waited 2m
   │         passed on retry (Tests)
-  │ Release unreleased
+  │ Release not yet
   │ Reverted by #14462
   │
-  │ CI      ✓ passing · 2m ago
+  │ PR CI   ✓ passing · 2m ago
   │ Review  ✓ approved
   │ Size    +120 −30 · 4 files
   │ Labels  bug · auth
@@ -562,7 +565,8 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   ```
   The top block comes from the row and shows at once: the title in
   bold, a muted ref line, then facts with faint labels. Below it, the
-  row's PR as the list's preview shows it (CI, review, merge for open
+  row's PR as the list's preview shows it (CI, labelled `PR CI` as it is
+  the PR head's checks, not the row's (NEX-340), review, merge for open
   PRs, size, labels, age, the description). The PR is read from the
   cache by repo and number. A PR the cache does not hold is read from
   GitHub once the row stayed selected for 300 ms, when the wait label
@@ -746,6 +750,12 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   on a re-run, never `green again`), Release, `Reverts` and
   `Reverted by` in the notable tone, Failed (failed workflows no red
   streak explains) and Red (each red workflow, as the detail says it).
+  The Release fact says `not yet` for a landing in no release yet
+  (NEX-340: the label already says "release"), `none: the repo has no
+  releases or tags`, or `? not known yet`. An empty window says when
+  the newest stored landing of its repos was and the next step:
+  `Nothing landed in this window · last landing 9d ago · m reads older
+  landings` (no time when the cache holds none).
   Above the column heads, the quick filters as tabs, as the PR
   list's sections: All, Red (`ci:fail`), Reverts (`is:revert|reverted`),
   Direct (`is:direct`), Bots (`is:bot`), Unreleased (`is:unreleased`,
@@ -860,7 +870,16 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   give way first. A PR whose title ngt did not store says `title not
   known`, muted; a row with no PR known has none. Without the column, a
   merge row says its PR's title in REF's cell (its ref is the default
-  branch); the detail still names the ref;
+  branch); the detail still names the ref, as the row says it (`trunk`,
+  `tag v1.4.0`, never `refs/heads/`; NEX-340);
+  with one repo read by name (`--repo`; NEX-340, founder 2026-11-10)
+  the summary names it, so the rows (and By PR's) have no REPO, WHO
+  takes its place from 60 columns (as wide as its widest login, at most
+  16 cells), and `f` offers no `repo:` or `org:`; landed does the same,
+  with AUTHOR in REPO's place below 120 columns;
+  `--since last` says its window once, in the look (`nothing new since
+  you looked 3m ago · repo cli/cli · 0 events`), and an empty feed says
+  `Nothing new since you looked · :activity shows the last 7 days`;
   SIZE says `?` for a size not known, also when the event's PR is not
   known (NEX-280: activity cannot tell "no PR" from "not known");
   SIZE is the whole PR's size at the event (founder report 2026-11-06):

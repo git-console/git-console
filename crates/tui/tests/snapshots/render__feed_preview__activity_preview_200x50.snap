@@ -22,7 +22,7 @@ expression: screen
 " Yesterday                                                                                                             │ Commits 3                                                                      "
 "   19:11  org/web-app      push           main       mkoenig                                                          ?│ Actor   BagToad                                                                "
 "   18:11  org/web-app      merged (queue) main       mkoenig                                                          ?│                                                                                "
-" Tue 22 Sep                                                                                                            │ CI      ✓ passing · 2m ago                                                     "
+" Tue 22 Sep                                                                                                            │ PR CI   ✓ passing · 2m ago                                                     "
 "   20:11  org/infra        push           tag v1.4.0 jdoe                                                             ?│ Review  ✓ approved · asked: org/platform                                       "
 "                                                                                                                       │ Size    not known (not read for this head yet) · 1 open thread                 "
 "                                                                                                                       │ Labels  bug · auth                                                             "

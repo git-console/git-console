@@ -9940,6 +9940,130 @@ mod activity_view {
         assert_eq!(cut_cells(&h.screen(200, 50), "xxxx"), 71);
     }
 
+    /// `:activity --repo cli/cli` with its answer: cli/cli's events.
+    fn one_repo(icons: IconSet, since: &str) -> Harness {
+        let mut h = opened(icons);
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, &format!("activity --repo cli/cli{since}"));
+        h.press(KeyCode::Enter);
+        let mut f = feed();
+        f.filter.repo = Some("cli/cli".into());
+        if !since.is_empty() {
+            f.filter.since = Since::LastLooked;
+        }
+        f.rows.retain(|r| r.repo == "cli/cli");
+        f.repos = 1;
+        f.total = f.rows.len() as u64;
+        h.app.update(&Update::Activity(Box::new(f)));
+        h
+    }
+
+    #[test]
+    fn one_repo_80x24() {
+        insta::assert_snapshot!(one_repo(IconSet::Unicode, "").screen(80, 24));
+    }
+
+    #[test]
+    fn one_repo_200x50() {
+        insta::assert_snapshot!(one_repo(IconSet::Unicode, "").screen(200, 50));
+    }
+
+    #[test]
+    fn one_repo_ascii_80x24() {
+        insta::assert_snapshot!(one_repo(IconSet::Ascii, "").screen(80, 24));
+    }
+
+    /// NEX-340 (founder 2026-11-10): with one repo read by name, the
+    /// summary names it, so rows leave REPO out and WHO takes its place
+    /// from 60 columns; By PR leaves REPO out too, and `f` offers no
+    /// `repo:` or `org:`. Several repos keep REPO, and WHO from 100.
+    #[test]
+    fn one_repo_hides_repo_and_shows_who() {
+        let mut h = one_repo(IconSet::Unicode, "").no_preview();
+        for width in [60, 80] {
+            let screen = h.screen(width, 24);
+            assert!(screen.contains("repo cli/cli"), "{screen}");
+            assert!(!screen.contains("REPO"), "{width}: {screen}");
+            assert!(screen.contains(" WHO"), "{width}: {screen}");
+            let row = screen.lines().find(|l| l.contains("11:51 ")).unwrap();
+            assert!(row.contains("BagToad") && !row.contains("cli/cli"), "{row}");
+        }
+        h.press(KeyCode::Char('2'));
+        assert!(!h.screen(80, 24).contains("REPO"));
+        h.press(KeyCode::Char('f'));
+        let screen = h.screen(80, 30);
+        assert!(screen.contains("ACTOR"), "{screen}");
+        assert!(
+            !screen.contains(" REPO") && !screen.contains(" ORG"),
+            "{screen}"
+        );
+        let mut h = opened(IconSet::Unicode).no_preview();
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("REPO") && !screen.contains(" WHO"),
+            "{screen}"
+        );
+        h.press(KeyCode::Char('f'));
+        let screen = h.screen(80, 40);
+        assert!(
+            screen.contains(" REPO") && screen.contains(" ORG"),
+            "{screen}"
+        );
+    }
+
+    /// `--since last` with nothing new.
+    fn nothing_new(icons: IconSet) -> Harness {
+        let mut h = one_repo(icons, " --since last");
+        let mut f = feed();
+        f.filter.repo = Some("cli/cli".into());
+        f.filter.since = Since::LastLooked;
+        f.rows.clear();
+        (f.total, f.new_count, f.repos, f.failing, f.hidden) = (0, 0, 1, 0, 0);
+        f.problem = None;
+        h.app.update(&Update::Activity(Box::new(f)));
+        h
+    }
+
+    #[test]
+    fn since_last_nothing_new_80x24() {
+        insta::assert_snapshot!(nothing_new(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn since_last_nothing_new_200x50() {
+        insta::assert_snapshot!(nothing_new(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn since_last_nothing_new_ascii_80x24() {
+        insta::assert_snapshot!(nothing_new(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-340: `--since last` says its window once, in the look, and an
+    /// empty feed says the next step.
+    #[test]
+    fn since_last_says_its_window_once() {
+        let mut h = one_repo(IconSet::Unicode, " --since last").no_preview();
+        let screen = h.screen(120, 24);
+        let summary = screen.lines().find(|l| l.contains("Activity ·")).unwrap();
+        assert_eq!(summary.matches("since you").count(), 1, "{summary}");
+        assert!(summary.contains("· repo cli/cli · 2 events"), "{summary}");
+        let mut f = feed();
+        f.filter.repo = Some("cli/cli".into());
+        f.filter.since = Since::LastLooked;
+        f.rows.clear();
+        f.total = 0;
+        f.new_count = 0;
+        f.repos = 1;
+        (f.failing, f.problem) = (0, None);
+        h.app.update(&Update::Activity(Box::new(f)));
+        let screen = h.screen(120, 24);
+        assert!(
+            screen.contains("Nothing new since you looked · :activity shows the last 7 days"),
+            "{screen}"
+        );
+    }
+
     /// NEX-339 (founder 2026-11-10): from 100 columns Events has a TITLE
     /// column after PR; a PR whose title is not stored says so, a row
     /// with no PR has none. Narrower, a merge row says its PR's title in
@@ -12649,6 +12773,109 @@ mod landed_view {
         h.press(KeyCode::Char('p'));
         let screen = h.screen(200, 50);
         assert!(screen.contains("· PR +8 −5 · 2 files"), "{screen}");
+    }
+
+    /// NEX-340: when the tabs do not fit, the names give way one at a
+    /// time from the right; the nearest keep their words.
+    #[test]
+    fn tab_names_give_way_from_the_right() {
+        let h = opened(IconSet::Unicode);
+        let tabs = |w: u16| {
+            let screen = h.screen(w, 24);
+            let line = screen.lines().find(|l| l.contains("1 All")).unwrap();
+            line.to_owned()
+        };
+        let at70 = tabs(70);
+        assert!(at70.contains("5 Bots 1   6 1"), "{at70}");
+        let at60 = tabs(60);
+        assert!(at60.contains("3 Reverts 2   4 2   5 1   6 1"), "{at60}");
+        assert!(tabs(80).contains("6 Unreleased 1"));
+    }
+
+    /// NEX-340: an empty window says when the last landing was, and that
+    /// `m` reads older landings.
+    #[test]
+    fn an_empty_window_says_when_the_last_landing_was() {
+        let mut h = opened(IconSet::Unicode);
+        let mut f = feed();
+        f.rows.clear();
+        (f.total, f.failed, f.failing, f.problem) = (0, 0, 0, None);
+        f.last_landed_ms = Some(NOW - 9 * DAY);
+        h.app.update(&Update::Landed(Box::new(f.clone())));
+        let screen = h.screen(100, 24);
+        assert!(
+            screen.contains(
+                "Nothing landed in this window · last landing 9d ago · m reads older landings"
+            ),
+            "{screen}"
+        );
+        // None stored: no time, and no guess.
+        f.last_landed_ms = None;
+        h.app.update(&Update::Landed(Box::new(f)));
+        let screen = h.screen(100, 24);
+        assert!(
+            screen.contains("Nothing landed in this window · m reads older landings"),
+            "{screen}"
+        );
+    }
+
+    /// The empty window of `an_empty_window_says_when_the_last_landing_was`.
+    fn empty_window(icons: IconSet) -> Harness {
+        let mut h = opened(icons);
+        let mut f = feed();
+        f.rows.clear();
+        if let Some(w) = f.facts.as_mut() {
+            w.hours = Default::default();
+            w.reverted = 0;
+            w.took = Default::default();
+        }
+        (f.total, f.failed, f.failing, f.problem) = (0, 0, 0, None);
+        f.last_landed_ms = Some(NOW - 9 * DAY);
+        h.app.update(&Update::Landed(Box::new(f)));
+        h
+    }
+
+    #[test]
+    fn landed_empty_window_80x24() {
+        insta::assert_snapshot!(empty_window(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn landed_empty_window_200x50() {
+        insta::assert_snapshot!(empty_window(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn landed_empty_window_ascii_80x24() {
+        insta::assert_snapshot!(empty_window(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-340: with one repo read by name, REPO gives its place to
+    /// AUTHOR below 120 columns, and `f` offers no `repo:` or `org:`.
+    #[test]
+    fn one_repo_hides_repo_and_shows_the_author() {
+        let mut h = releases_opened(IconSet::Unicode);
+        let screen = h.screen(80, 24);
+        assert!(
+            !screen.contains("REPO") && screen.contains("AUTHOR"),
+            "{screen}"
+        );
+        let row = screen.lines().find(|l| l.contains("#14440")).unwrap();
+        assert!(row.contains("lena-s") && !row.contains("cli/cli"), "{row}");
+        h.press(KeyCode::Char('f'));
+        let screen = h.screen(80, 40);
+        assert!(
+            !screen.contains(" REPO") && !screen.contains(" ORG"),
+            "{screen}"
+        );
+        let mut h = opened(IconSet::Unicode);
+        let screen = h.screen(80, 24);
+        assert!(
+            screen.contains("REPO") && !screen.contains("AUTHOR"),
+            "{screen}"
+        );
+        h.press(KeyCode::Char('f'));
+        assert!(h.screen(80, 40).contains(" REPO"));
     }
 
     #[test]
@@ -28253,7 +28480,7 @@ mod one_look {
 
         let h = in_theme(t, || activity_view::opened(IconSet::Unicode).no_preview());
         let buf = draw(&h, 120, 30);
-        let detail = row_of(&buf, "Today 11:51 · cli/cli · refs/heads/trunk");
+        let detail = row_of(&buf, "Today 11:51 · cli/cli · trunk · by BagToad");
         for cell in rule_after(&buf, detail - 1, 100) {
             assert_eq!(cell.fg, rule, "activity's detail rule");
         }
@@ -29016,8 +29243,10 @@ mod feed_preview {
             " cli/cli#14437 · sam-k · merged by lena-s · Today 11:51",
             " Landed  ✓ passing · CI 12m (median 6m) · waited 2m",
             "         passed on retry (Tests)",
-            " Release unreleased",
+            " Release not yet",
             " Reverted by #14462",
+            // The PR's head checks, apart from the landing's (NEX-340).
+            " PR CI   ✓ passing",
             " Review  ✓ approved",
             " Labels  bug · auth",
             "── DESCRIPTION",
@@ -29069,7 +29298,7 @@ mod feed_preview {
             h.press(KeyCode::Down);
         }
         for want in [
-            " Release unreleased: in no release yet",
+            " Release not yet",
             " Release none: the repo has no releases or tags",
             " Release ? not known yet",
             " Release v2.101.0",
@@ -29114,10 +29343,7 @@ mod feed_preview {
         ] {
             assert!(p.contains(text), "{text}\n{p}");
         }
-        assert!(
-            !screen.contains("refs/heads/trunk · by BagToad"),
-            "{screen}"
-        );
+        assert!(!screen.contains("cli/cli · trunk · by BagToad"), "{screen}");
         insta::assert_snapshot!(screen);
     }
 
@@ -29173,7 +29399,7 @@ mod feed_preview {
             let screen = h.screen(w, rows);
             assert!(!screen.contains("Event   push"), "{w}x{rows}\n{screen}");
             assert!(
-                screen.contains("Today 11:51 · cli/cli · refs/heads/trunk"),
+                screen.contains("Today 11:51 · cli/cli · trunk · by BagToad"),
                 "{screen}"
             );
             assert!(asked(&mut h).is_empty(), "no read without the pane");
@@ -29240,17 +29466,14 @@ mod feed_preview {
         let screen = h.screen(200, 50);
         assert!(!screen.contains("Event   push"), "{screen}");
         assert!(
-            screen.contains("Today 11:51 · cli/cli · refs/heads/trunk"),
+            screen.contains("Today 11:51 · cli/cli · trunk · by BagToad"),
             "{screen}"
         );
         h.press(KeyCode::Char('p'));
         assert!(commands_of(&mut h).contains(&Command::HidePreview(false)));
         let screen = h.screen(200, 50);
         assert!(screen.contains("Event   push"), "{screen}");
-        assert!(
-            !screen.contains("refs/heads/trunk · by BagToad"),
-            "{screen}"
-        );
+        assert!(!screen.contains("cli/cli · trunk · by BagToad"), "{screen}");
         h.press(KeyCode::Char('p'));
         h.press(KeyCode::Char('-'));
         h.press(KeyCode::Esc);

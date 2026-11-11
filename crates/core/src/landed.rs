@@ -645,8 +645,13 @@ impl Filter {
 
     /// More stored commits, then a wider window within `REACH`.
     pub fn older(&self, total: u64) -> Option<Self> {
-        let (since, limit) =
-            crate::events::older_window(Some(self.since), self.limit, total, MAX_FEED_LIMIT)?;
+        let (since, limit) = crate::events::older_window(
+            Some(self.since),
+            self.limit,
+            total,
+            MAX_FEED_LIMIT,
+            REACH,
+        )?;
         Some(Self {
             since: since?,
             limit,
@@ -1166,6 +1171,10 @@ pub struct Feed {
     /// Repos of my world the TUI's scope hides (NEX-321): 0 without a
     /// scope, for a repo asked by name, and in the CLI. Set by the session.
     pub outside: u64,
+    /// When the window holds no landing: the newest landing stored for
+    /// its repos, before the window (NEX-340). `None`: the window holds
+    /// some, or the cache holds none.
+    pub last_landed_ms: Option<i64>,
 }
 
 /// Runs-list pages read per event kind in one sync.

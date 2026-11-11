@@ -5589,9 +5589,25 @@ pub(super) fn landed_feed(
     } else {
         None
     };
+    // An empty window says when the last landing was (NEX-340).
+    let last_landed_ms: Option<i64> = if total == 0 {
+        tx.query_row(
+            "SELECT max(e.occurred_at_ms) FROM landed_commits c
+             JOIN events e ON e.event_key = c.event_key
+             JOIN repos r ON r.repo_db_id = c.repo_db_id
+             WHERE c.repo_db_id IN (SELECT value FROM json_each(?1))
+               AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)",
+            params![world_json, f.repo],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::cache("read the last landing", e))?
+    } else {
+        None
+    };
     let n = |v: i64| v.max(0) as u64;
     Ok(Feed {
         outside: 0,
+        last_landed_ms,
         filter: f.clone(),
         rows,
         total: n(total),

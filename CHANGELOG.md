@@ -7,6 +7,8 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Activity's `m` reads up to 90 days, as long as the cache keeps
+  events (NEX-340); it stopped at 30 days with no word.
 - Activity finds and shows PR titles (NEX-339). `/` matches the PR's
   stored title, and the `f` picker shows each PR's title beside its
   number and finds it by a word of the title. The Events tab has a
@@ -971,6 +973,14 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- Activity and landed polish (NEX-340). With one repo read by name
+  (`--repo`), rows leave REPO out and WHO (landed: AUTHOR) takes its
+  place; `f` offers no `repo:` or `org:`. Activity's detail names the
+  ref as the row does (`trunk`, not `refs/heads/trunk`). `--since last`
+  says its window once, and an empty feed says the next step. Landed's
+  tab names give way one at a time from the right; the preview labels
+  the PR head's checks `PR CI` and says `Release not yet`; an empty
+  window says when the last landing was and that `m` reads older ones.
 - In `:next`, YOUR MOVE puts failed CI and changes requested before a
   PR that is only blocked again (NEX-355, founder 2026-11-11). Inside
   each part, and in the other lanes, the oldest comes first (NEX-341).

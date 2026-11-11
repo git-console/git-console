@@ -7714,6 +7714,40 @@ mod search_more {
         );
     }
 
+    /// NEX-340: an empty landed window says when the newest stored
+    /// landing of its repos was; a window with landings, or a repo with
+    /// none stored, says nothing.
+    #[tokio::test]
+    async fn an_empty_landed_window_knows_the_last_landing() {
+        let dir = Dir::new("landed-last");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let day = 24 * 3_600_000;
+        let now = 40 * day;
+        landed(
+            &cache,
+            &[
+                (1, now - 9 * day, "Older", PrLink::None),
+                (2, now - 5 * day, "Newest", PrLink::None),
+            ],
+            now,
+        )
+        .await;
+        let feed = |since: i64, repo: Option<&str>| {
+            let filter = crate::landed::Filter {
+                repo: repo.map(str::to_owned),
+                ..Default::default()
+            };
+            cache.landed_feed(filter, since, now, vec![1], false)
+        };
+        let empty = feed(now - day, None).await.unwrap();
+        assert!(empty.rows.is_empty());
+        assert_eq!(empty.last_landed_ms, Some(now - 5 * day));
+        let some = feed(now - 7 * day, None).await.unwrap();
+        assert_eq!((some.total, some.last_landed_ms), (1, None));
+        let other = feed(now - day, Some("org/other")).await.unwrap();
+        assert_eq!(other.last_landed_ms, None, "no landing of that repo");
+    }
+
     /// NEX-159: qualifiers test stored columns, alone or with terms. A
     /// landed commit has no PR state, so `is:open` and `-is:open` both
     /// leave it out; a commit with no PR is known not to be `#1`.

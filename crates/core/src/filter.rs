@@ -1236,6 +1236,13 @@ impl Facets {
         self.1.get(field)?.get(value).map(String::as_str)
     }
 
+    /// Without `names`: a field with one value for every row says
+    /// nothing (NEX-340: `repo:` and `org:` in a feed of one repo).
+    pub fn without(mut self, names: &[&str]) -> Self {
+        self.0.retain(|(field, _)| !names.contains(field));
+        self
+    }
+
     pub fn fields(&self) -> impl Iterator<Item = (&'static str, &[(String, usize)])> {
         self.0
             .iter()

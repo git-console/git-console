@@ -539,7 +539,7 @@ impl Preview {
         let mut out = Parts::default();
         out.extend(head(row, ctx, cols));
         let read = self.stored(&key);
-        self.pr_part(&mut out, row, read, &key, ctx, cols);
+        self.pr_part(&mut out, row, read, &key, ctx, cols, "CI");
         self.draw(frame, area, &out.finish());
     }
 
@@ -591,7 +591,7 @@ impl Preview {
         let mut out = Parts::default();
         out.extend(self.top_lines(top, read, cols, ctx));
         out.push(Line::raw(""));
-        self.pr_part(&mut out, row, read, &key, ctx, cols);
+        self.pr_part(&mut out, row, read, &key, ctx, cols, "CI");
         self.draw(frame, area, &out.finish());
     }
 
@@ -616,7 +616,9 @@ impl Preview {
             match (key, read) {
                 (_, Some(Read::Stored(v))) => {
                     let v = v.as_ref();
-                    self.pr_part(&mut out, &v.summary, read, key, ctx, cols);
+                    // The row is an event or a landing: the PR's own
+                    // CI is its head's, not the row's (NEX-340).
+                    self.pr_part(&mut out, &v.summary, read, key, ctx, cols, "PR CI");
                 }
                 (Key::Commit { .. }, _) => out.extend(self.commit_part(key, read, ctx, cols)),
                 (_, Some(Read::Failed(why))) => out.extend(padded(
@@ -744,8 +746,10 @@ impl Preview {
         out
     }
 
-    /// The PR's own part, as the list's preview shows it: CI, review,
-    /// merge (open PRs), size, labels, how old, then the description.
+    /// The PR's own part, as the list's preview shows it: CI (under
+    /// `ci_label`), review, merge (open PRs), size, labels, how old,
+    /// then the description.
+    #[allow(clippy::too_many_arguments)]
     fn pr_part(
         &self,
         out: &mut Parts,
@@ -754,6 +758,7 @@ impl Preview {
         key: &Key,
         ctx: &Ctx<'_>,
         cols: usize,
+        ci_label: &str,
     ) {
         let t = ctx.theme;
         let now = ctx.now_ms;
@@ -766,7 +771,7 @@ impl Preview {
         // Sorted once for the counts and the names (review of #433).
         let sorted = checks_now.map(|d| (d, checks::newest_sorted(d).0));
         let sorted = sorted.as_ref().map(|(d, c)| (*d, c.as_slice()));
-        out.extend(fact("CI", self.ci(row, sorted, ctx), cols, t));
+        out.extend(fact(ci_label, self.ci(row, sorted, ctx), cols, t));
         if let Some((_, checks)) = sorted {
             out.extend(failing(checks, cols, t));
         }
