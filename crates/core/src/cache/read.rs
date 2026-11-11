@@ -2013,6 +2013,15 @@ pub(super) fn unsynced_world(conn: &Connection, since_ms: i64) -> Result<u64> {
     Ok(n.max(0) as u64)
 }
 
+/// The start of the newest event read that succeeded, of any repo
+/// (NEX-353). `None`: no repo's events were read yet.
+pub(super) fn last_event_success(conn: &Connection) -> Result<Option<i64>> {
+    conn.query_row("SELECT max(last_success_ms) FROM event_sync", [], |r| {
+        r.get(0)
+    })
+    .map_err(|e| Error::cache("read the last event sync", e))
+}
+
 /// A cached repo's ID by `owner/repo` (any case), fetched last if two
 /// repos carried the name.
 pub(super) fn repo_id(conn: &Connection, full_name: &str) -> Result<Option<u64>> {

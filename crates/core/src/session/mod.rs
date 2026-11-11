@@ -2359,6 +2359,9 @@ struct Session<P> {
     events_last_ms: Option<i64>,
     /// Why the last event sync stopped or left repos out (NEX-52).
     events_problem: Option<String>,
+    /// When the last world sync stopped. Its `events_problem` holds until
+    /// a repo's events are read after this (NEX-353).
+    events_stopped_ms: Option<i64>,
     /// Another process held the world sync at the last tick (NEX-144).
     events_elsewhere: bool,
     /// When this process's last event-sync claim ends: the next world sync
@@ -3550,7 +3553,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 feed.last_looked = last;
                 feed.looked_at_ms = looked_at_ms;
                 feed.look_lost = look_lost;
-                feed.problem = self.events_problem.clone();
+                feed.problem = self.events_problem(&cache).await;
                 feed.history.reading = reading;
                 feed
             }
@@ -3616,7 +3619,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         match cache.landed_feed(filter, since, now, world, true).await {
             Ok(mut feed) => {
                 feed.outside = outside;
-                feed.problem = self.events_problem.clone();
+                feed.problem = self.events_problem(&cache).await;
                 feed.history.reading = since >= now - ms(crate::events::HISTORY);
                 self.send(Update::Landed(Box::new(feed))).await
             }
@@ -3959,6 +3962,24 @@ impl<P: Provider + Send + Sync> Session<P> {
         self.events_next_ms = Some(at);
     }
 
+    /// `events_problem` for a feed read now. A stopped world sync no longer
+    /// holds once a repo's events were read after it (NEX-353): by the next
+    /// world sync while it runs, or by another process.
+    async fn events_problem(&self, cache: &Cache) -> Option<String> {
+        let problem = self.events_problem.clone()?;
+        let Some(stopped) = self.events_stopped_ms else {
+            return Some(problem);
+        };
+        match cache.last_event_success().await {
+            Ok(Some(read)) if read > stopped => None,
+            Ok(_) => Some(problem),
+            Err(e) => {
+                tracing::warn!("cannot read the event sync state: {}", e.log_text());
+                Some(problem)
+            }
+        }
+    }
+
     /// Store a world sync's outcome. An open feed reads again after every
     /// one (NEX-144): a quiet 304 moves its sync age, and a failure or a
     /// recovery changes its failing repos, with no new rows.
@@ -3978,6 +3999,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                     history_left = w.history_left,
                     "events synced"
                 );
+                self.events_stopped_ms = None;
                 self.events_problem = (!w.unknown_config.is_empty()).then(|| {
                     let names: Vec<&str> =
                         w.unknown_config.iter().map(|(n, _)| n.as_str()).collect();
@@ -3995,6 +4017,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                     e.log_text()
                 );
                 self.events_problem = Some(format!("the last event sync stopped: {e}"));
+                self.events_stopped_ms = Some((self.clock)());
                 if let Error::RateLimited {
                     retry_after_secs, ..
                 } = &e
@@ -5754,6 +5777,7 @@ impl<P: Provider + Send + Sync> Session<P> {
     {
         let Some(provider) = self.provider.clone() else {
             self.events_problem = Some("cannot resync: not connected to the host".into());
+            self.events_stopped_ms = None;
             return None;
         };
         let (cache, _) = self.shown.clone()?;
@@ -5772,6 +5796,7 @@ impl<P: Provider + Send + Sync> Session<P> {
 
     /// A resync ended: the feeds say so when a repo failed.
     fn resynced(&mut self, result: Result<Vec<(String, std::result::Result<(), String>)>>) {
+        self.events_stopped_ms = None;
         self.events_problem = match result {
             Err(e) => {
                 tracing::warn!(
@@ -6267,6 +6292,7 @@ pub async fn run<P, C, F>(
         events_next_ms: None,
         events_last_ms: None,
         events_problem: None,
+        events_stopped_ms: None,
         events_elsewhere: false,
         events_until: None,
         events_hold_ms: None,

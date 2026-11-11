@@ -1579,6 +1579,13 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- The first world sync of a new cache no longer stops with "mark
+  world: FOREIGN KEY constraint failed" (NEX-353). The daily prune ran
+  between the lookup of a `[changes] repos` entry and its world mark,
+  and took the new repo row. Now the lookup stores the repo already in
+  my world. A stopped world sync also leaves the feeds as soon as a
+  repo's events are read after it, by the next sync or by another
+  process, not only when a whole sync of this process ends.
 - Activity keeps "new since you looked" per repo (NEX-336). Leaving a
   feed moved one mark for the whole account, so a feed with `--repo`,
   `--actor`, `--type` or under a scope cleared the new events of every

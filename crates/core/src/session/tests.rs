@@ -7827,6 +7827,44 @@ mod events {
         assert!(problem.contains("stopped"), "{problem}");
     }
 
+    /// NEX-353: a stopped world sync stays on the feed only until a
+    /// repo's events are read after it. The next world sync stores repo
+    /// by repo for minutes on a first run, or another process reads them:
+    /// the feed then shows fresh rows, and "the last event sync stopped"
+    /// is no longer true.
+    #[tokio::test(start_paused = true)]
+    async fn a_later_good_read_ends_a_stopped_event_sync() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("events-stopped-ended").await;
+        state.activity.lock().unwrap().push_back(Err(Error::Auth {
+            message: "the token was revoked".into(),
+            remediation: "Run `gh auth login`.".into(),
+        }));
+        let feed = feed_after_tell(&mut run).await;
+        assert!(feed.problem.is_some_and(|p| p.contains("stopped")));
+        // Another process reads repo 7's events after the stop.
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let other = Cache::open(&dir.0, &owner()).unwrap();
+        other
+            .record_repo_events(
+                crate::events::RepoEvents {
+                    repo_db_id: 7,
+                    events: vec![ev(1)],
+                    etag: Some("E".into()),
+                    complete_since_ms: None,
+                    not_modified: false,
+                    older_cursor: None,
+                },
+                clock(),
+                clock(),
+            )
+            .await
+            .unwrap();
+        let feed = read_feed(&mut run).await;
+        assert_eq!(feed.total, 1, "the other process's row");
+        assert_eq!(feed.problem, None);
+    }
+
     /// NEX-92: a resync that cannot run says why in the feeds, and open
     /// views are told to read again.
     #[tokio::test(start_paused = true)]

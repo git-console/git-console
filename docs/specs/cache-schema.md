@@ -824,7 +824,12 @@ only when the stored field of its own direction is 0.
     only of the section repos and the `[changes] repos`. A repo that is in
     the world only through its `world` row does not renew it, so it leaves
     14 days after its last PR left my sections (NEX-106). The prune keeps
-    repos that still have events or a `world` row. The activity feed's
+    repos that still have events or a `world` row. A `[changes] repos`
+    entry that a lookup finds is stored with its `world` row in one
+    transaction (NEX-353): the daily prune can run between two writes,
+    and a repo row alone goes. A world sync that stops says so on the
+    feeds until a repo's events are read after it (its `last_success_ms`
+    is later), by this or another process (NEX-353). The activity feed's
     rows, total, new count and heatmap cover the repos in my world now
     (NEX-272, founder 2026-11-01): a repo that left it keeps its stored
     events for the retention, but they do not show, since its sync state

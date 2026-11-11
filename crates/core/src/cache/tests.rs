@@ -5479,6 +5479,29 @@ mod events {
         assert_eq!(keys(&cache).await, ["activity:5"]);
     }
 
+    /// NEX-353: on a first run the daily prune ran between the world
+    /// sync's lookup of a `[changes]` repo and its world mark. The repo
+    /// row had no PR, event or world row yet, so it went, and the mark
+    /// failed: "mark world: FOREIGN KEY constraint failed". The lookup
+    /// stores the repo already in my world.
+    #[tokio::test]
+    async fn a_config_repo_stays_through_a_first_prune() {
+        let dir = Dir::new("events-config-prune");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let repo = RepoRecord {
+            db_id: 3,
+            node_id: "R_3".into(),
+            full_name: "cli/cli".into(),
+            is_private: false,
+        };
+        cache.record_config_repo(repo, NOW - 20, NOW).await.unwrap();
+        let pruned = cache.prune_if_due(NOW, vec!["s".into()]).await.unwrap();
+        assert!(pruned.is_some(), "the first prune of a new cache runs");
+        assert_eq!(cache.repo_id("cli/cli".into()).await.unwrap(), Some(3));
+        cache.mark_world(vec![3], NOW).await.unwrap();
+        assert_eq!(cache.world_repos(NOW).await.unwrap(), [3]);
+    }
+
     /// NEX-49: the feed hides branch events unless asked, says how many it
     /// hides, filters by kind, repo and person in any case, keeps the time
     /// window, and orders newest first.

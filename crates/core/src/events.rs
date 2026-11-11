@@ -508,7 +508,9 @@ async fn world<P: crate::provider::Provider>(
                 match provider.repo(name).await {
                     Ok(repo) => {
                         let id = repo.db_id;
-                        cache.record_repo(repo, started).await?;
+                        // With its world mark: a prune between the two
+                        // would take the repo (NEX-353).
+                        cache.record_config_repo(repo, started, now).await?;
                         id
                     }
                     Err(e) if e.stops_all() => return Err(e),

@@ -514,6 +514,11 @@ impl Cache {
             .await
     }
 
+    /// The start of the newest event read that succeeded (NEX-353).
+    pub async fn last_event_success(&self) -> Result<Option<i64>> {
+        self.read(|conn| read::last_event_success(conn)).await
+    }
+
     /// The repos with a PR in a section (NEX-106).
     pub async fn section_repos(&self) -> Result<Vec<u64>> {
         self.read(|conn| read::section_repos(conn)).await
@@ -630,6 +635,18 @@ impl Cache {
 
     pub async fn record_repo(&self, repo: RepoRecord, started_ms: i64) -> Result<()> {
         self.call(move |conn| write::record_repo(conn, &repo, started_ms))
+            .await
+    }
+
+    /// Store a `[changes] repos` entry a lookup found, already in my
+    /// world (NEX-353): the prune keeps it.
+    pub async fn record_config_repo(
+        &self,
+        repo: RepoRecord,
+        started_ms: i64,
+        now_ms: i64,
+    ) -> Result<()> {
+        self.call(move |conn| write::record_config_repo(conn, &repo, started_ms, now_ms))
             .await
     }
 

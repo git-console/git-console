@@ -2981,15 +2981,21 @@ pub(super) fn mark_world(conn: &mut Connection, repos: &[u64], now_ms: i64) -> R
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| Error::cache("begin write", e))?;
     for id in repos {
-        tx.execute(
-            "INSERT INTO world (repo_db_id, last_in_world_ms) VALUES (?1, ?2)
-             ON CONFLICT (repo_db_id) DO UPDATE SET
-               last_in_world_ms = max(world.last_in_world_ms, excluded.last_in_world_ms)",
-            params![to_i64(*id, "repo ID")?, now_ms],
-        )
-        .map_err(|e| Error::cache("mark world", e))?;
+        mark_in_world(&tx, *id, now_ms)?;
     }
     tx.commit().map_err(|e| Error::cache("commit world", e))
+}
+
+/// One repo of my world, inside the caller's transaction.
+fn mark_in_world(tx: &Connection, repo_db_id: u64, now_ms: i64) -> Result<()> {
+    tx.execute(
+        "INSERT INTO world (repo_db_id, last_in_world_ms) VALUES (?1, ?2)
+         ON CONFLICT (repo_db_id) DO UPDATE SET
+           last_in_world_ms = max(world.last_in_world_ms, excluded.last_in_world_ms)",
+        params![to_i64(repo_db_id, "repo ID")?, now_ms],
+    )
+    .map_err(|e| Error::cache("mark world", e))?;
+    Ok(())
 }
 
 /// A failed event sync: the stored events and their state stay. A
@@ -3069,7 +3075,7 @@ pub(super) fn record_config_lookups(
         .map_err(|e| Error::cache("commit the config repos not found", e))
 }
 
-/// Store a repo seen outside a PR (a repo listed in the config).
+/// Store a repo seen outside a PR.
 pub(super) fn record_repo(conn: &Connection, repo: &RepoRecord, started_ms: i64) -> Result<()> {
     let tx = conn
         .unchecked_transaction()
@@ -3077,6 +3083,24 @@ pub(super) fn record_repo(conn: &Connection, repo: &RepoRecord, started_ms: i64)
     upsert_repo(&tx, repo, started_ms)?;
     tx.commit().map_err(|e| Error::cache("commit repo", e))?;
     Ok(())
+}
+
+/// Store a `[changes] repos` entry that a lookup found, and mark it in my
+/// world, in one transaction (NEX-353). A repo row with no PR, event or
+/// world row goes at the next prune: on a first run the daily prune ran
+/// between the two writes, and the world mark then failed.
+pub(super) fn record_config_repo(
+    conn: &mut Connection,
+    repo: &RepoRecord,
+    started_ms: i64,
+    now_ms: i64,
+) -> Result<()> {
+    let tx = conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| Error::cache("begin write", e))?;
+    upsert_repo(&tx, repo, started_ms)?;
+    mark_in_world(&tx, repo.db_id, now_ms)?;
+    tx.commit().map_err(|e| Error::cache("commit repo", e))
 }
 
 /// A repo and its name, inside the caller's transaction.
