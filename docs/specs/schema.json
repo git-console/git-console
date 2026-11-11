@@ -3814,6 +3814,31 @@
         },
         "NextPr": {
           "properties": {
+            "approvals": {
+              "description": "Reviewers whose latest opinion is an approval, and of them those\nby people and by bots, as in `pr list`. The TUI marks `approved`\nwith no person's approval. `null`: not known.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "approvals_by_bots": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "approvals_by_people": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "areas": {
               "$ref": "#/$defs/OrUnknown3",
               "description": "Where the PR changes, from its file list for the head (NEX-173)."
@@ -3834,6 +3859,43 @@
                 "boolean",
                 "null"
               ]
+            },
+            "changes_requested": {
+              "description": "Reviewers whose latest opinion is a change request, as in `pr\nlist`. `null`: not known.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "changes_requested_by_bots": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "changes_requested_by_people": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "checked_at_ms": {
+              "description": "When its CI and review were read (NEX-345); `null`: never.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "ci": {
+              "$ref": "#/$defs/OrUnknown",
+              "description": "The head's CI as the TUI row shows it, as in `pr list` (NEX-345):\n`success`, `failure`, `pending`, `error`, `expected`, `none` (no\nchecks). `unknown`: not read, or no checks on a head older than\nthe repo keeps CI history."
             },
             "draft": {
               "type": "boolean"
@@ -3912,6 +3974,10 @@
             "repo": {
               "type": "string"
             },
+            "review": {
+              "$ref": "#/$defs/OrUnknown",
+              "description": "GitHub's review decision, as in `pr list` (NEX-345): `approved`,\n`changes_requested` or `review_required`; `unknown` also when\nGitHub gives none."
+            },
             "size": {
               "$ref": "#/$defs/OrUnknown2",
               "description": "Lines added and removed, and files changed, for the head (NEX-160)."
@@ -3933,6 +3999,21 @@
             "updated_at_ms": {
               "format": "int64",
               "type": "integer"
+            },
+            "url": {
+              "description": "The PR's page on the host (NEX-345). `null`: its repo name does\nnot pass ngt's URL check.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "waits_since_ms": {
+              "description": "Since when the row waits on me, the TUI's `waits` (NEX-345): when\nmy review was asked; in `returned_to_you`, when the oldest reply\nthat waits on me was written. `null`: neither, or not known (a\nre-review, my own PR, or the request's time was not read).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [
@@ -3948,6 +4029,17 @@
             "stale",
             "reasons",
             "gates",
+            "url",
+            "ci",
+            "review",
+            "approvals",
+            "approvals_by_people",
+            "approvals_by_bots",
+            "changes_requested",
+            "changes_requested_by_people",
+            "changes_requested_by_bots",
+            "checked_at_ms",
+            "waits_since_ms",
             "updated_at_ms",
             "read_at_ms",
             "facts_read_at_ms",

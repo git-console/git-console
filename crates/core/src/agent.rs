@@ -847,6 +847,7 @@ pub const UNTRUSTED_NEXT: &[&str] = &[
     "waiting_error",
     "areas",
     "duplicates",
+    "url",
 ];
 
 /// The `meta` record of `next`: each built-in search's freshness, and
@@ -924,6 +925,7 @@ pub fn next_row(
 ) -> Value {
     use crate::next::Reason;
     let pr = &row.pr;
+    let details = pr.details.as_ref();
     value(NextRecord::Pr(Box::new(r::NextPr {
         id: pr.id.to_string(),
         repo: clean(&pr.pr_ref.full_name),
@@ -979,6 +981,29 @@ pub fn next_row(
                 }
             })
             .collect(),
+        url: crate::web::url(
+            &crate::web::Page::Pr {
+                repo: pr.pr_ref.full_name.clone(),
+                number: pr.pr_ref.number,
+                files: false,
+            },
+            &pr.pr_ref.host,
+        ),
+        ci: ci_code(details, now_ms),
+        review: review_code(details),
+        approvals: details.and_then(|d| d.opinions).map(|o| o.approved),
+        approvals_by_people: details.and_then(|d| d.opinions?.approved_by_people()),
+        approvals_by_bots: details.and_then(|d| d.opinions?.bots).map(|b| b.approved),
+        changes_requested: details
+            .and_then(|d| d.opinions)
+            .map(|o| o.changes_requested),
+        changes_requested_by_people: details
+            .and_then(|d| d.opinions?.changes_requested_by_people()),
+        changes_requested_by_bots: details
+            .and_then(|d| d.opinions?.bots)
+            .map(|b| b.changes_requested),
+        checked_at_ms: details.map(|d| d.fetched_at_ms),
+        waits_since_ms: row.waits_since_ms(),
         updated_at_ms: pr.updated_at_ms,
         read_at_ms: pr.fetched_at_ms,
         facts_read_at_ms: row.facts_at_ms,
@@ -3940,6 +3965,27 @@ mod golden {
         .into();
         out.push(next_meta("me@github.com", &queue, 10, &vis, &snoozes));
         out.push(next_row(&queue.rows[0], 10, &vis, &snoozes));
+        // NEX-345: what the TUI row shows: CI, review, how long it waits.
+        let mut asked = queue.rows[0].clone();
+        asked.reasons = vec![Reason::ReviewRequested];
+        asked.gates = vec![];
+        if let Some(d) = asked.pr.details.as_mut() {
+            d.links = None;
+            d.asked_at_ms = Some(1);
+            d.ci_known = true;
+            d.ci_state = Some(ngt_proto::CiState::Failure);
+            d.review_known = true;
+            d.review_decision = Some(ngt_proto::ReviewDecision::Approved);
+            d.opinions = Some(crate::review::Opinions {
+                approved: 2,
+                changes_requested: 0,
+                bots: Some(crate::review::Bots {
+                    approved: 2,
+                    changes_requested: 0,
+                }),
+            });
+        }
+        out.push(next_row(&asked, 10, &vis, &snoozes));
         out.push(next_end(queue.rows.len(), false));
 
         let view = PrView {

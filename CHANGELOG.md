@@ -7,6 +7,11 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt next --json` gives each row what its TUI row shows (NEX-345):
+  `ci`, `review` and the approval counts as in `ngt pr list`,
+  `checked_at_ms`, `waits_since_ms` (the TUI's `waits`) and `url`. The
+  MCP tool `next` gives the same fields. Before, an agent had to call
+  `pr status` for each PR to know its CI and review.
 - Each version in the x-ray tree says what changed since the version
   before it (NEX-346): `+17 −8 since v2`, `rebase only`, `3 files
   changed since v8, new base`, or `not compared with v2`. It comes

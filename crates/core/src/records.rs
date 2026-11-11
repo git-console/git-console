@@ -811,6 +811,36 @@ pub struct NextPr {
     /// What else the host says, for a PR that waits on my review (groups
     /// 1 and 2), warnings first; `[]` for my own PRs (NEX-261).
     pub gates: Vec<Gate>,
+    /// The PR's page on the host (NEX-345). `null`: its repo name does
+    /// not pass ngt's URL check.
+    pub url: Option<String>,
+    /// The head's CI as the TUI row shows it, as in `pr list` (NEX-345):
+    /// `success`, `failure`, `pending`, `error`, `expected`, `none` (no
+    /// checks). `unknown`: not read, or no checks on a head older than
+    /// the repo keeps CI history.
+    pub ci: OrUnknown<&'static str>,
+    /// GitHub's review decision, as in `pr list` (NEX-345): `approved`,
+    /// `changes_requested` or `review_required`; `unknown` also when
+    /// GitHub gives none.
+    pub review: OrUnknown<&'static str>,
+    /// Reviewers whose latest opinion is an approval, and of them those
+    /// by people and by bots, as in `pr list`. The TUI marks `approved`
+    /// with no person's approval. `null`: not known.
+    pub approvals: Option<u64>,
+    pub approvals_by_people: Option<u64>,
+    pub approvals_by_bots: Option<u64>,
+    /// Reviewers whose latest opinion is a change request, as in `pr
+    /// list`. `null`: not known.
+    pub changes_requested: Option<u64>,
+    pub changes_requested_by_people: Option<u64>,
+    pub changes_requested_by_bots: Option<u64>,
+    /// When its CI and review were read (NEX-345); `null`: never.
+    pub checked_at_ms: Option<i64>,
+    /// Since when the row waits on me, the TUI's `waits` (NEX-345): when
+    /// my review was asked; in `returned_to_you`, when the oldest reply
+    /// that waits on me was written. `null`: neither, or not known (a
+    /// re-review, my own PR, or the request's time was not read).
+    pub waits_since_ms: Option<i64>,
     pub updated_at_ms: i64,
     pub read_at_ms: i64,
     /// When the PR's detail behind a merge reason (`blocked`,

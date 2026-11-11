@@ -11,10 +11,18 @@ expression: v
   },
   "items": [
     {
+      "approvals": 0,
+      "approvals_by_bots": null,
+      "approvals_by_people": null,
       "areas": "unknown",
       "author": "author-1",
       "author_kind": "user",
       "changed_since_looked": null,
+      "changes_requested": 0,
+      "changes_requested_by_bots": null,
+      "changes_requested_by_people": null,
+      "checked_at_ms": "[time]",
+      "ci": "failure",
       "draft": false,
       "duplicates": "unknown",
       "facts_read_at_ms": null,
@@ -34,6 +42,7 @@ expression: v
         }
       ],
       "repo": "example-org/service-01",
+      "review": "approved",
       "size": "unknown",
       "snoozed": false,
       "stale": false,
@@ -43,13 +52,23 @@ expression: v
         "integrity": "untrusted"
       },
       "type": "pr",
-      "updated_at_ms": "[time]"
+      "updated_at_ms": "[time]",
+      "url": "https://github.com/example-org/service-01/pull/10001",
+      "waits_since_ms": null
     },
     {
+      "approvals": null,
+      "approvals_by_bots": null,
+      "approvals_by_people": null,
       "areas": "unknown",
       "author": "author-0",
       "author_kind": "bot",
       "changed_since_looked": null,
+      "changes_requested": null,
+      "changes_requested_by_bots": null,
+      "changes_requested_by_people": null,
+      "checked_at_ms": null,
+      "ci": "unknown",
       "draft": true,
       "duplicates": "unknown",
       "facts_read_at_ms": null,
@@ -69,6 +88,7 @@ expression: v
         }
       ],
       "repo": "example-org/service-00",
+      "review": "unknown",
       "size": "unknown",
       "snoozed": false,
       "stale": false,
@@ -78,7 +98,9 @@ expression: v
         "integrity": "untrusted"
       },
       "type": "pr",
-      "updated_at_ms": "[time]"
+      "updated_at_ms": "[time]",
+      "url": "https://github.com/example-org/service-00/pull/10000",
+      "waits_since_ms": null
     }
   ],
   "meta": {
@@ -136,7 +158,8 @@ expression: v
       "blockers",
       "waiting_error",
       "areas",
-      "duplicates"
+      "duplicates",
+      "url"
     ]
   }
 }

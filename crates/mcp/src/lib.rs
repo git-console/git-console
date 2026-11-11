@@ -83,7 +83,8 @@ const ACTIVITY_LIMIT: (u64, u64) = (50, 100);
 /// `search`: PRs per call (the CLI: at most 200).
 const SEARCH_LIMIT: (u64, u64) = (20, 50);
 /// `next`: PRs per call (NEX-230). A row takes about 1 KB, and a PR
-/// with many areas 1.5 to 2 KB (areas are not capped), so 50 rows can
+/// with many areas 2 to 2.5 KB (areas are not capped; NEX-345 added
+/// about 350 bytes of CI, review and URL to each row), so 50 rows can
 /// still exceed [`RESULT_MAX_BYTES`]: then the size refusal asks for a
 /// smaller `limit`.
 const NEXT_LIMIT: (u64, u64) = (30, 50);
@@ -237,7 +238,7 @@ const TOOLS: &[ToolDef] = &[
     ToolDef {
         name: "next",
         title: "What waits on me",
-        description: "The pull requests that wait on the user, each with its reason codes, others' PRs first.",
+        description: "The pull requests that wait on the user, in the TUI's lanes and order, each with its reason codes, CI, review and URL.",
         command: &["next"],
         params: &[
             param(

@@ -1080,6 +1080,9 @@ mod agent {
         for row in v["items"].as_array_mut().unwrap() {
             row["updated_at_ms"] = "[time]".into();
             row["read_at_ms"] = "[time]".into();
+            if !row["checked_at_ms"].is_null() {
+                row["checked_at_ms"] = "[time]".into();
+            }
         }
         insta::assert_json_snapshot!(v);
         for args in [

@@ -10,7 +10,7 @@ expression: now
         "readOnlyHint": true,
         "title": "What waits on me"
       },
-      "description": "The pull requests that wait on the user, each with its reason codes, others' PRs first.",
+      "description": "The pull requests that wait on the user, in the TUI's lanes and order, each with its reason codes, CI, review and URL.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
