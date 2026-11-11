@@ -568,3 +568,12 @@ actionable.
   commit inside a push with no run of its own takes its tip's runs, and
   a cancelled run with `jobs = 0` is no run. Change both together;
   `the_window_counts_reverts_ci_time_and_main_now` compares them.
+- After a new base (NEX-346) a version compare has three kinds of file:
+  the PR's, the ones that only moved with the base (`=`: both heads hold
+  the same file; `CompareFile::only_moved`, derived, never stored) and
+  the base's (`from_base` 1). `pr_files` leaves out the other two. A
+  file whose own patches differ only in context is the base's only when
+  `same_after_rebase` (three-way merge of the four blobs, as Gerrit's
+  trivial rebase) gives the newer head's file exactly; `git range-diff`
+  calls such a pair `!` (cli/cli#14356 v17..v18, README). Equal +/-
+  lines alone never prove it: the author can move an insertion.

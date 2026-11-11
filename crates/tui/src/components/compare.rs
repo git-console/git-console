@@ -72,7 +72,7 @@ const KEYS: &[Entry] = &[
             Key::plain(KeyCode::Left),
         ],
         hint: "l/h",
-        label: "unfold/fold the base's files",
+        label: "show/hide folded files",
         priority: 2,
         group: Group::Navigate,
         short: "fold",
@@ -141,15 +141,24 @@ const BROWSE: usize = 5;
 const PAGE: usize = 7;
 const PATH: usize = 8;
 
+/// A folded group of files, after the PR's own (NEX-346).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fold {
+    /// The same at both heads: they only moved with the new base (`=`).
+    Moved,
+    /// Only the new base changed them.
+    Base,
+}
+
 /// One row of the view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Row {
     /// A file the PR changed, by place in the compare's files.
     File(usize),
-    /// The folded files only the new base changed.
-    Base,
-    /// One of them, unfolded.
-    BaseFile(usize),
+    /// A folded group.
+    Fold(Fold),
+    /// One file of a group, unfolded.
+    In(Fold, usize),
 }
 
 /// One side of the compare: a version's head and its name.
@@ -192,6 +201,7 @@ pub struct CompareView {
     error: Option<String>,
     count_error: Option<String>,
     base_open: bool,
+    moved_open: bool,
     rows: Vec<Row>,
     sel: usize,
     top: Cell<usize>,
@@ -230,6 +240,7 @@ impl CompareView {
             error: None,
             count_error: None,
             base_open: false,
+            moved_open: false,
             rows: Vec::new(),
             sel: 0,
             top: Cell::new(0),
@@ -321,12 +332,19 @@ impl CompareView {
         let before = self.rows.get(self.sel).copied();
         let mut rows = Vec::new();
         if let Some(c) = &self.compare {
+            // The author's own changes first; then what only moved with
+            // the new base, then what only the base changed (NEX-346).
             rows.extend(c.pr_files().map(Row::File));
-            let base: Vec<usize> = c.base_files().collect();
-            if !base.is_empty() {
-                rows.push(Row::Base);
-                if self.base_open {
-                    rows.extend(base.into_iter().map(Row::BaseFile));
+            let groups: [(Fold, Vec<usize>, bool); 2] = [
+                (Fold::Moved, c.moved_files().collect(), self.moved_open),
+                (Fold::Base, c.base_files().collect(), self.base_open),
+            ];
+            for (fold, files, open) in groups {
+                if !files.is_empty() {
+                    rows.push(Row::Fold(fold));
+                    if open {
+                        rows.extend(files.into_iter().map(|i| Row::In(fold, i)));
+                    }
                 }
             }
         }
@@ -342,16 +360,38 @@ impl CompareView {
     fn path_here(&self) -> Option<String> {
         let c = self.compare.as_ref()?;
         match self.rows.get(self.sel)? {
-            Row::File(i) | Row::BaseFile(i) => Some(c.files.get(*i)?.path.clone()),
-            Row::Base => None,
+            Row::File(i) | Row::In(_, i) => Some(c.files.get(*i)?.path.clone()),
+            Row::Fold(_) => None,
         }
     }
 
-    fn fold_base(&mut self, open: bool) {
-        self.base_open = open;
+    /// The group `l` and `h` act on: the one under the cursor, else the
+    /// first.
+    fn fold_here(&self) -> Option<Fold> {
+        match self.rows.get(self.sel) {
+            Some(Row::Fold(f) | Row::In(f, _)) => Some(*f),
+            _ => self.rows.iter().find_map(|r| match r {
+                Row::Fold(f) => Some(*f),
+                _ => None,
+            }),
+        }
+    }
+
+    fn fold(&mut self, fold: Fold, open: bool) {
+        match fold {
+            Fold::Moved => self.moved_open = open,
+            Fold::Base => self.base_open = open,
+        }
         self.lay_out();
-        if !open && let Some(i) = self.rows.iter().position(|r| *r == Row::Base) {
+        if !open && let Some(i) = self.rows.iter().position(|r| *r == Row::Fold(fold)) {
             self.sel = i;
+        }
+    }
+
+    fn is_open(&self, fold: Fold) -> bool {
+        match fold {
+            Fold::Moved => self.moved_open,
+            Fold::Base => self.base_open,
         }
     }
 
@@ -433,6 +473,10 @@ impl CompareView {
     /// What the compare holds, in one line.
     fn summary(&self, c: &Compare, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
+        // Nothing of the author's changed (NEX-346): the answer first.
+        if c.rebase_only() {
+            return Line::styled(" rebase only: no change of the PR's own", t.notable);
+        }
         let files = c.pr_files().count() as u64;
         let mut parts: Vec<Span<'static>> = vec![Span::styled(
             format!(" {}", plural(files, "file", "files")),
@@ -586,6 +630,14 @@ impl CompareView {
                 format!("+{additions} {}{deletions}", t.icons.minus),
                 t.muted,
             ),
+            // The newer version does not change the file (NEX-346).
+            Lines::Own(o) if o.now == Size::default() => Span::styled(
+                format!(
+                    "the PR no longer changes it {}",
+                    super::diff::was(o.was, t.icons.minus)
+                ),
+                t.muted,
+            ),
             // After a new base (NEX-247): the PR's own change now, then
             // at the older version.
             Lines::Own(o) => Span::styled(
@@ -623,33 +675,57 @@ impl CompareView {
             return Line::default();
         };
         match row {
-            Row::Base => {
-                let n = c.base_files().count() as u64;
-                // A directory the base alone changed folds unread.
-                let dirs = c.base_files().any(|i| c.files[i].dir);
-                let what = if dirs {
-                    plural(n, "path", "paths")
+            Row::Fold(fold) => {
+                let open = self.is_open(fold);
+                let (mark, key) = if open {
+                    (t.icons.unfolded, "h hide")
                 } else {
-                    plural(n, "file", "files")
+                    (t.icons.folded, "l show")
                 };
-                let (mark, key) = if self.base_open {
-                    (t.icons.unfolded, "h folds")
-                } else {
-                    (t.icons.folded, "l unfolds")
+                let text = match fold {
+                    Fold::Moved => {
+                        let n = c.moved_files().count() as u64;
+                        // The legend of the `=` its files show.
+                        let legend = if open {
+                            " · = same file at both heads"
+                        } else {
+                            ""
+                        };
+                        format!(
+                            " {mark} {} only moved with the new base{legend} · {key}",
+                            plural(n, "file", "files")
+                        )
+                    }
+                    Fold::Base => {
+                        let n = c.base_files().count() as u64;
+                        // A directory the base alone changed folds unread.
+                        let dirs = c.base_files().any(|i| c.files[i].dir);
+                        let what = if dirs {
+                            plural(n, "path", "paths")
+                        } else {
+                            plural(n, "file", "files")
+                        };
+                        format!(" {mark} {what} changed only by the new base · {key}")
+                    }
                 };
-                let text = format!(" {mark} {what} changed only by the new base · {key}");
                 Line::styled(fit(&text, cols, t.icons.ellipsis), t.muted)
             }
-            Row::File(i) | Row::BaseFile(i) => {
+            Row::File(i) | Row::In(_, i) => {
                 let f = &c.files[i];
-                let base = matches!(row, Row::BaseFile(_));
+                let base = matches!(row, Row::In(Fold::Base, _));
+                let folded = matches!(row, Row::In(..));
                 let lines = if base {
                     Span::raw("")
                 } else {
-                    self.lines_span(c, i, ctx)
+                    let l = self.lines_span(c, i, ctx);
+                    if folded {
+                        Span::styled(l.content, t.muted)
+                    } else {
+                        l
+                    }
                 };
                 let tail = self.threads_tail(&f.path, ctx);
-                let pad = if base { "   " } else { " " };
+                let pad = if folded { "   " } else { " " };
                 let letter = f.status.letter();
                 let mut path = clean(&f.path);
                 if let Some(old) = &f.previous_path {
@@ -665,7 +741,7 @@ impl CompareView {
                 let fixed = pad.len() + 2 + if lines_w > 0 { lines_w + 2 } else { 0 };
                 let room = cols.saturating_sub(fixed + if tail_w > 0 { tail_w + 2 } else { 0 });
                 let path = fit_middle(&path, room.max(8), t.icons.ellipsis);
-                let style = if base { t.muted } else { Style::default() };
+                let style = if folded { t.muted } else { Style::default() };
                 let mut lead = vec![
                     Span::styled(format!("{pad}{letter} "), t.muted),
                     Span::styled(path, style),
@@ -804,7 +880,7 @@ impl Component for CompareView {
     fn available(&self, index: usize) -> bool {
         match index {
             MOVE | ENDS | ENTER => !self.rows.is_empty(),
-            FOLD => self.rows.contains(&Row::Base),
+            FOLD => self.fold_here().is_some(),
             PATH => self.path_here().is_some(),
             _ => true,
         }
@@ -846,12 +922,15 @@ impl Component for CompareView {
             (PAGE, KeyCode::PageUp) => self.sel = self.sel.saturating_sub(self.page.get()),
             (PAGE, _) => self.sel = (self.sel + self.page.get()).min(last),
             (ENTER, _) => match self.rows.get(self.sel) {
-                Some(Row::Base) => self.fold_base(!self.base_open),
-                Some(&Row::File(i) | &Row::BaseFile(i)) => return self.open_lines(i),
+                Some(&Row::Fold(f)) => self.fold(f, !self.is_open(f)),
+                Some(&Row::File(i) | &Row::In(_, i)) => return self.open_lines(i),
                 None => {}
             },
-            (FOLD, KeyCode::Char('l') | KeyCode::Right) => self.fold_base(true),
-            (FOLD, _) => self.fold_base(false),
+            (FOLD, code) => {
+                if let Some(f) = self.fold_here() {
+                    self.fold(f, matches!(code, KeyCode::Char('l') | KeyCode::Right));
+                }
+            }
             (READ, _) => {
                 self.reading = true;
                 self.error = None;

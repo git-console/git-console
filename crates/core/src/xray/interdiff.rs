@@ -158,11 +158,15 @@ impl Interdiff {
 }
 
 /// A hunk row: how many patch lines both changes keep above it. It always
-/// counts them, so it never reads as a patch's own `@@` line (review of
-/// #294).
+/// says something, so it never reads as a patch's own `@@` line (review of
+/// #294). A first place at the start of both patches says so, never "0
+/// lines kept" (NEX-346).
 fn hunk_row(kept: usize) -> String {
-    let lines = if kept == 1 { "line" } else { "lines" };
-    format!("@@ {kept} {lines} kept in both changes @@")
+    match kept {
+        0 => "@@ from the start of both changes @@".to_owned(),
+        1 => "@@ 1 line kept in both changes @@".to_owned(),
+        n => format!("@@ {n} lines kept in both changes @@"),
+    }
 }
 
 /// Patch lines of `lines[from..to]` that are lines (not a hunk's start).
@@ -859,7 +863,10 @@ mod tests {
         // Changed at the first patch line: the row still counts (review
         // of #294: never a bare `@@` like a patch's own).
         let d = of("", "a\n", "", "b\n");
-        assert!(d.text().starts_with("@@ 0 lines kept in both changes @@\n"));
+        assert!(
+            d.text()
+                .starts_with("@@ from the start of both changes @@\n")
+        );
     }
 
     /// A base that changed a line next to the PR's: the context line is

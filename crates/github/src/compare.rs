@@ -245,15 +245,22 @@ pub async fn compare_versions(
                 ma: Some(ma),
                 mb: Some(mb),
             };
-            let (walked, walk_complete) = walk_bases(client, &repo.id, root).await?;
+            let (walked, walk_complete, bases) = walk_bases(client, &repo.id, root).await?;
             // Each version's own change, against its own merge base.
             let (Some(base_a), Some(base_b)) = (&a_base, &b_base) else {
                 return Err(bad(client, "merge base"));
             };
             let own_a = memo.read(client, ask.repo_db_id, base_a, a).await?;
             let own_b = memo.read(client, ask.repo_db_id, base_b, b).await?;
-            let (files, complete, own_complete) =
+            let (mut files, complete, own_complete) =
                 ngt_core::xray::compare::own_files(walked, walk_complete, &own_a, &own_b);
+            let commits = [base_a.as_str(), a, base_b.as_str(), b];
+            let read = Rebases {
+                full_name: &ask.full_name,
+                bases: &bases,
+                commits,
+            };
+            fold_rebases(client, &read, &mut files, &own_a, &own_b).await?;
             (files, complete, Some(own_complete))
         }
         How::Rewritten | How::BaseNotKnown => {
@@ -578,8 +585,9 @@ async fn walk_bases(
     client: &Client,
     repo_id: &str,
     root: Quad,
-) -> Result<(Vec<CompareFile>, bool)> {
+) -> Result<(Vec<CompareFile>, bool, BaseBlobs)> {
     let mut files: Vec<CompareFile> = Vec::new();
+    let mut bases = BaseBlobs::new();
     let (mut pr, mut base) = (0usize, 0usize);
     let mut frontier = vec![root];
     let mut queries = 0;
@@ -680,6 +688,14 @@ async fn walk_bases(
                     files.push(listed(path, None, y, false, from_base));
                 } else {
                     let dir = x.or(y).is_some_and(|e| e.kind == "tree");
+                    let blob = |e: Option<&Entry>| {
+                        e.filter(|e| e.kind == "blob")
+                            .map(|e| e.oid.to_ascii_lowercase())
+                            .filter(|o| is_oid(o))
+                    };
+                    if !dir && from_base == Some(false) {
+                        bases.insert(path.clone(), (blob(mx), blob(my)));
+                    }
                     files.push(listed(path, x, y, dir, from_base));
                 }
             }
@@ -696,7 +712,98 @@ async fn walk_bases(
         *n += 1;
         *n <= MAX_FILES
     });
-    Ok((files, complete && pr <= MAX_FILES && base <= MAX_FILES))
+    Ok((
+        files,
+        complete && pr <= MAX_FILES && base <= MAX_FILES,
+        bases,
+    ))
+}
+
+/// Each PR file's blob at the older and at the newer merge base, by
+/// path, from the walk of four trees (NEX-346). `None`: no blob there.
+type BaseBlobs = HashMap<String, (Option<String>, Option<String>)>;
+
+/// What `fold_rebases` reads the blobs with.
+struct Rebases<'x> {
+    /// The repo as `owner/name`.
+    full_name: &'x str,
+    bases: &'x BaseBlobs,
+    /// The older merge base, the older head, the newer merge base and the
+    /// newer head.
+    commits: [&'x str; 4],
+}
+
+/// After a new base (NEX-346): each PR file whose two own changes differ
+/// only in their context is the base's when the older version's own
+/// change, merged onto the new base, gives the newer head's file exactly
+/// (`xray::compare::same_after_rebase`, Gerrit's trivial rebase). The
+/// four blobs of the first `MAX_REBASE_CHECKS` such files are read in one
+/// query (or a few); a blob that is not whole UTF-8 text decides
+/// nothing, and the file stays the PR's.
+async fn fold_rebases(
+    client: &Client,
+    read: &Rebases<'_>,
+    files: &mut [CompareFile],
+    own_a: &ngt_core::xray::compare::OwnChange,
+    own_b: &ngt_core::xray::compare::OwnChange,
+) -> Result<()> {
+    use ngt_core::diff::Blob;
+    use ngt_core::xray::compare::{
+        MAX_REBASE_CHECKS, REBASE_DEADLINE, rebase_candidates, same_after_rebase,
+    };
+    use ngt_core::xray::version_diff::{BlobAt, Fetched};
+    let todo: Vec<(usize, [String; 4])> = rebase_candidates(files, own_a, own_b)
+        .into_iter()
+        .filter_map(|i| {
+            let f = &files[i];
+            let (Some(ma), Some(mb)) = read.bases.get(&f.path)?.clone() else {
+                return None;
+            };
+            Some((i, [ma, f.a_blob.clone()?, mb, f.b_blob.clone()?]))
+        })
+        .take(MAX_REBASE_CHECKS)
+        .collect();
+    if todo.is_empty() {
+        return Ok(());
+    }
+    let at: Vec<BlobAt> = todo
+        .iter()
+        .flat_map(|(i, oids)| {
+            oids.iter().zip(read.commits).map(|(oid, commit)| BlobAt {
+                oid: Some(oid.clone()),
+                commit: commit.to_owned(),
+                path: files[*i].path.clone(),
+            })
+        })
+        .collect();
+    let got = crate::blobs::blobs_at(client, read.full_name, &at).await?;
+    if got.len() != at.len() {
+        return Err(bad(client, "blobs"));
+    }
+    let texts: Vec<(usize, Vec<String>)> = todo
+        .iter()
+        .zip(got.chunks(4))
+        .filter_map(|((i, _), four)| {
+            let text = |f: &Fetched| match f {
+                Fetched::Blob(Blob::Text(t)) => Some(t.clone()),
+                _ => None,
+            };
+            Some((*i, four.iter().map(text).collect::<Option<Vec<_>>>()?))
+        })
+        .collect();
+    let rebased = tokio::task::spawn_blocking(move || {
+        texts
+            .into_iter()
+            .filter(|(_, t)| same_after_rebase(&t[0], &t[2], &t[1], &t[3], REBASE_DEADLINE))
+            .map(|(i, _)| i)
+            .collect::<Vec<usize>>()
+    })
+    .await
+    .map_err(|e| Error::Internal(format!("merging blobs stopped: {e}")))?;
+    for i in rebased {
+        files[i].into_base();
+    }
+    Ok(())
 }
 
 /// A path that differs between the heads (`x` at the older, `y` at the

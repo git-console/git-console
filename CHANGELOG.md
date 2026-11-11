@@ -966,6 +966,20 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- "Versions compared" after a rebase answers "did the author change
+  anything?" first (NEX-346). The PR's own changes come first. Files the
+  same at both heads (part of the PR went into the new base, `=`) fold
+  into one row, `156 files only moved with the new base · l show`. A
+  file whose two own changes differ only in context the new base
+  changed folds with the base's files when the older change, merged
+  onto the new base, gives the newer file exactly (Gerrit's trivial
+  rebase; ngt reads the four blobs of up to 8 such files). The header
+  says `rebase only: no change of the PR's own` when no file is the
+  PR's. A file the newer version no longer changes says `the PR no
+  longer changes it (was +4 −0)`. A patch of patches that differs from
+  its first line starts with `@@ from the start of both changes @@`,
+  not `@@ 0 lines kept in both changes @@`. The fold rows say `l show`
+  and `h hide`.
 - The x-ray opens where you review (NEX-348). The cursor starts on the
   version you last reviewed, else on the newest, and the versions after
   it show. A version a force push replaced is one folded row, `v1

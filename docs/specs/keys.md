@@ -37,7 +37,7 @@ same change as a key.
   passed, `d` and `C` on a row with no known PR, `p` on a branch in
   `:ci`, `o` on a heading or a file in the path view, `c` on a row of
   the x-ray that is not a version, `T` on a row of the x-ray with no
-  file, and on the folded row of the base's files in "Versions
+  file, and on a folded row of files in "Versions
   compared" (NEX-349). A key that cannot
   act
   anywhere in the view drops out. The palette and `?` leave out both
@@ -203,7 +203,10 @@ and `esc` or `q` to close (NEX-233).
 
 In "Versions compared", Enter on a file opens its line diff between the
 two versions (NEX-233); after a rebase, the PR's own change at each
-version as a patch of patches (NEX-247). That diff takes the diff's
+version as a patch of patches (NEX-247). There `l` shows and `h` hides
+the folded files under the cursor, else the first fold: the files that
+only moved with the new base, and the files only the new base changed
+(NEX-346). That diff takes the diff's
 keys, but offers no writes (`v`, `c`, `a`) and no Viewed marks (`u`);
 `r` reads it again and `o` opens GitHub's compare of the two versions.
 A patch of patches has no lines around its hunks to show (`e`, `E` are

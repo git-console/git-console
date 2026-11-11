@@ -1392,7 +1392,8 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   out: after a plain push, GitHub's compare of the two heads with its
   patches and counts; after a rewritten history or a new base, the PR's
   own change at each head as a patch of patches per file (NEX-247), and
-  a file only the new base changed is left out. The compare is stored;
+  a file only the new base changed is left out, as is one that only
+  moved with it (the same at both heads, or a rebase only, NEX-346). The compare is stored;
   the patches are not. The header then says: `org/api-gateway#4812 ·
   since your review (e1e28e4..3f7d57f, 2 commits) · 3 files · +9 −4 · i
   whole PR`, where the start is in the accent; `since you looked 2h

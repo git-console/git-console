@@ -242,6 +242,11 @@ Controls:
   merge bases by the same expression with a checked merge-base oid; the
   path stays in a variable. A patch line starts with its patch's mark,
   which ngt writes; the rest is the host's line, cleaned when drawn.
+  To find a rebase only (NEX-346) the compare reads, for at most 8
+  files, the blobs at the four commits by checked oids (the path stays
+  in a variable) and merges them in memory, on the blocking pool with a
+  1 s limit. The text is compared, never run, shown or stored; only the
+  answer is stored, as the file's place among the base's files.
 - The PR list's preview (NEX-254) shows host text of the selected PR
   beside the list: its title, author, labels, check names, reviewers'
   logins and its description. It reads the cache only, and draws each

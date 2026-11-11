@@ -1,0 +1,2848 @@
+{
+ "source": "cli/cli",
+ "a": "fb27f6df842f12d5eb3441cc27d834313642bf92",
+ "b": "d5fb2b8a50d82e0a0155d69b55b302624dfbf255",
+ "ma": "400c0844954c8f42507b1d967c5bdcb1ee958a77",
+ "mb": "dcef13b4bbc039de2a24129d070f88526e8e4241",
+ "own_a": {
+  "merge_base": "400c0844954c8f42507b1d967c5bdcb1ee958a77",
+  "files": [
+   {
+    "filename": ".github/skills/writing-acceptance-tests/SKILL.md",
+    "status": "added",
+    "sha": "80e2d614fde1ecb9620a079f7293d0ac1d298c5f",
+    "additions": 131,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 0052057692b2cc4978983b4c5bee987a3c52a05509121d280a6ba3744dbe79da"
+   },
+   {
+    "filename": ".github/workflows/acceptance.yml",
+    "status": "added",
+    "sha": "097f68c53b877fd4d7138bba39b70b17f96c0363",
+    "additions": 66,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 3a9cbad6b8432ab077c268719b445829332a5904fc8334bb7f02ce042a947359"
+   },
+   {
+    "filename": "AGENTS.md",
+    "status": "modified",
+    "sha": "0121472e0a26b1a2f7bf7e80d58d9e73bf5278ac",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -79,6 +79,10 @@ Test architecture for commands should generally follow this pattern:\n - One table test for the command constructor (`NewCmdFoo`) to verify flag parsing and `Opts` curation.\n - One table test for the run function (`fooRun`) to verify business logic, output, and mocked HTTP/Git interactions.\n \n+New or materially changed commands should add or update acceptance coverage when\n+the behavior requires live GitHub resources. Use the\n+[`writing-acceptance-tests` skill](.github/skills/writing-acceptance-tests/SKILL.md).\n+\n ### HTTP Mocking\n \n Use `httpmock.Registry` with `defer reg.Verify(t)` to ensure all stubs are called:"
+   },
+   {
+    "filename": "acceptance/README.md",
+    "status": "modified",
+    "sha": "5cc14706a8d9ab02be8bea1e39d69ba3fc04ad53",
+    "additions": 153,
+    "deletions": 4,
+    "patch": "@@ -1 +1 @@\n+sha256 0d5b5037e1858ae9e345bcaf750d379d7d98b7b6682c109faaff905d8d65075a"
+   },
+   {
+    "filename": "acceptance/acceptance_test.go",
+    "status": "modified",
+    "sha": "c5e094308faef88f80e6e9ae44f78eef221d2763",
+    "additions": 348,
+    "deletions": 159,
+    "patch": "@@ -1 +1 @@\n+sha256 48077e5985f7b8197446d43bc965aa3ab35ba474a7f249886a3adf39ed661b6e"
+   },
+   {
+    "filename": "acceptance/fixture_repository_test.go",
+    "status": "added",
+    "sha": "91589981e1ad296e9a9497d4e2e9ff1eddea9382",
+    "additions": 286,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 824c2f03bcb845d69ede78075a978ecfd85e7d11127be73e26b8a52b3d83fb2e"
+   },
+   {
+    "filename": "acceptance/testdata/api/basic-graphql.txtar",
+    "status": "modified",
+    "sha": "ae430f04156421e8c0f4bad32df8adb0e88d7c1d",
+    "additions": 6,
+    "deletions": 2,
+    "patch": "@@ -1 +1 @@\n+sha256 ae30d94b88439c572e65cb2700e90bd11a9b98f6a842cf28044f38c090d5d98c"
+   },
+   {
+    "filename": "acceptance/testdata/api/basic-rest.txtar",
+    "status": "modified",
+    "sha": "c3a678c456c818fcfa8798ab874cdc20944836ab",
+    "additions": 6,
+    "deletions": 2,
+    "patch": "@@ -1 +1 @@\n+sha256 f8135044aebbfc5298ee047fe6dd66570789458670fa75069e1b3b08cdae9826"
+   },
+   {
+    "filename": "acceptance/testdata/auth/auth-login-logout.txtar",
+    "status": "modified",
+    "sha": "bb12ea1a0a3af305600fba97798ac4bd57578d9a",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 e2114b655ef7490f1f07effae65c3d03c6335db8f4d6a287bf2d2e7e1b5a7883"
+   },
+   {
+    "filename": "acceptance/testdata/auth/auth-setup-git.txtar",
+    "status": "modified",
+    "sha": "690a78ce8201f05995f5c0fb9d8b0a2f0585ee6d",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 444600175ff609ae3e7baab81fd6df549ddf6146e0889658992524e2b424ab72"
+   },
+   {
+    "filename": "acceptance/testdata/auth/auth-status.txtar",
+    "status": "modified",
+    "sha": "80af9ef4e0ed89b0bbca83b5fcddbf54f4995ee0",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 4de70b006928ecb625a81ff6640992f5c8a541c5a05d32c62ea69efa9accd735"
+   },
+   {
+    "filename": "acceptance/testdata/auth/auth-token.txtar",
+    "status": "modified",
+    "sha": "d3237ddd21ebf7aa876b8ee3d9fc1c11733f80b8",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 bb9b395f111be6aa349ebe36fad9ef71c7bf23428c130f0830c6f2a1b2c80081"
+   },
+   {
+    "filename": "acceptance/testdata/discussion/discussion-comment.txtar",
+    "status": "modified",
+    "sha": "e8c78cfcdec01afee6df0ac30932246b61cd8ed7",
+    "additions": 5,
+    "deletions": 10,
+    "patch": "@@ -1 +1 @@\n+sha256 d2f2010c261298cbf34a19f1e4b6526e0a5b4ca153a6e705db6f5f132cc3e908"
+   },
+   {
+    "filename": "acceptance/testdata/discussion/discussion-create.txtar",
+    "status": "modified",
+    "sha": "1e5fcd39c43845b8a148b07be4077a8d1af03173",
+    "additions": 7,
+    "deletions": 9,
+    "patch": "@@ -1 +1 @@\n+sha256 773593e0955377f4ed2640c97ac5aa97d45e89e05b357ddf1d4e0eb9dd49ecf7"
+   },
+   {
+    "filename": "acceptance/testdata/discussion/discussion-edit.txtar",
+    "status": "modified",
+    "sha": "eb4f6d331f525179baef132a0b22c78731bb322f",
+    "additions": 5,
+    "deletions": 10,
+    "patch": "@@ -1 +1 @@\n+sha256 81d59a82a423aaa50b047c26b17af4a356ec2cac17018fd0d845f318fcd5ce0d"
+   },
+   {
+    "filename": "acceptance/testdata/discussion/discussion-list.txtar",
+    "status": "modified",
+    "sha": "dab4194cad7fb2f204449f6c930a284505e850b1",
+    "additions": 7,
+    "deletions": 9,
+    "patch": "@@ -1 +1 @@\n+sha256 69b3ec3340c9e291123ff4196714283eeddadecdcb56bd84f168bf65a715d328"
+   },
+   {
+    "filename": "acceptance/testdata/discussion/discussion-view.txtar",
+    "status": "modified",
+    "sha": "c0cae5473563dc840de75a4d49a6f1bfd8e845cb",
+    "additions": 7,
+    "deletions": 9,
+    "patch": "@@ -1 +1 @@\n+sha256 7cc4e7b2c0301df3d56efe67eadbc3a90ef8005ce000ccf763614069ddd85df0"
+   },
+   {
+    "filename": "acceptance/testdata/extension/extension-env.txtar",
+    "status": "modified",
+    "sha": "f0b759ddead5ede92f8235dd14957e8e87c61b82",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 376e3cf7fe9c3c9cb12fb90f7c5af0d6ade48fbdff5950a82ea6ac993c512828"
+   },
+   {
+    "filename": "acceptance/testdata/extension/extension.txtar",
+    "status": "modified",
+    "sha": "2f8b8bff311e280b8ebed3b6fac0ece3ea49e993",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 d8a2fd38c2251eb109e9599c99f4c8afd1a4e19b77a9dfb0da397d6d37554f4f"
+   },
+   {
+    "filename": "acceptance/testdata/gist/gist-create-view-delete.txtar",
+    "status": "modified",
+    "sha": "23c0ba4cc006ebaf68ea73b1fedc0c3140ba8012",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 521947bcbe3258bdc439747fe42eaea165521646ddd8ded7b2f42537e33348ce"
+   },
+   {
+    "filename": "acceptance/testdata/gist/gist-edit-rename-list.txtar",
+    "status": "modified",
+    "sha": "a552214bf0f794daefdaad5083968eafbceca4eb",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 521947bcbe3258bdc439747fe42eaea165521646ddd8ded7b2f42537e33348ce"
+   },
+   {
+    "filename": "acceptance/testdata/gpg-key/gpg-key.txtar",
+    "status": "modified",
+    "sha": "f767ec1797f2b1e03a0d050ecc745f651f472e81",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 0d30f54d1fbfdab82c8b96cc0075c5203855e6597df236b19255eba3efc2b7d3"
+   },
+   {
+    "filename": "acceptance/testdata/issue/issue-comment-edit-last-with-comments.txtar",
+    "status": "modified",
+    "sha": "914e231bc876c2efda0c23b6d571615d3e732c8a",
+    "additions": 7,
+    "deletions": 9,
+    "patch": "@@ -1 +1 @@\n+sha256 60fc23b5f38c45346a5e27177c916d19a7ea051bb7ae0e360f6159abfb77fe9f"
+   },
+   {
+    "filename": "acceptance/testdata/issue/issue-comment-edit-last-without-comments-creates.txtar",
+    "status": "modified",
+    "sha": "8d273a00ced7d40a2fdc2bbb5cb0442404395021",
+    "additions": 7,
+    "deletions": 9,
+    "patch": "@@ -1 +1 @@\n+sha256 60fc23b5f38c45346a5e27177c916d19a7ea051bb7ae0e360f6159abfb77fe9f"
+   },
+   {
+    "filename": "acceptance/testdata/issue/issue-comment-edit-last-without-comments-errors.txtar",
+    "status": "modified",
+    "sha": "e4c257b011fa909048ca60d5bdb29074fe6549da",
+    "additions": 7,
+    "deletions": 9,
+    "patch": "@@ -1 +1 @@\n+sha256 60fc23b5f38c45346a5e27177c916d19a7ea051bb7ae0e360f6159abfb77fe9f"
+   },
+   {
+    "filename": "acceptance/testdata/issue/issue-comment-new.txtar",
+    "status": "modified",
+    "sha": "2605e0d6ea0c60ddc389aff6065f4467f688e058",
+    "additions": 7,
+    "deletions": 9,
+    "patch": "@@ -1 +1 @@\n+sha256 60fc23b5f38c45346a5e27177c916d19a7ea051bb7ae0e360f6159abfb77fe9f"
+   },
+   {
+    "filename": "acceptance/testdata/issue/issue-create-basic.txtar",
+    "status": "modified",
+    "sha": "e2cb71f55702def0e2e0a4ac6a005642205be86e",
+    "additions": 8,
+    "deletions": 9,
+    "patch": "@@ -1 +1 @@\n+sha256 c2c48908906c85d260596bbb26be515544fc1b478b907c5825dcbe42b81eab42"
+   },
+   {
+    "filename": "acceptance/testdata/issue/issue-create-edit-with-project.txtar",
+    "status": "modified",
+    "sha": "94055e94a535ecc4b1b560ad527bda6f210293c5",
+    "additions": 10,
+    "deletions": 13,
+    "patch": "@@ -1 +1 @@\n+sha256 eaf252b801ed48f522dc7af89dfde606a761d650adcac86c53bed8081f04ada7"
+   },
+   {
+    "filename": "acceptance/testdata/issue/issue-create-with-metadata.txtar",
+    "status": "modified",
+    "sha": "c9f9f36d5d576484d62c50501331e6a5c3afde20",
+    "additions": 8,
+    "deletions": 9,
+    "patch": "@@ -1 +1 @@\n+sha256 a06cb8e6223569c6f3a9bdb6cf8e24d8c44829ae0c7dd437b3802d449d57f482"
+   },
+   {
+    "filename": "acceptance/testdata/issue/issue-develop-worktree-cross-repo.txtar",
+    "status": "modified",
+    "sha": "fc5a2e752569840bc1d875b14f3094b7e494422d",
+    "additions": 8,
+    "deletions": 4,
+    "patch": "@@ -1 +1 @@\n+sha256 6296158cee028298b7705557a8c79658653d3d862874719ce3bd46469771f047"
+   },
+   {
+    "filename": "acceptance/testdata/issue/issue-develop-worktree.txtar",
+    "status": "modified",
+    "sha": "d92bde5e0381db300580f051d61b792fad5413e6",
+    "additions": 13,
+    "deletions": 13,
+    "patch": "@@ -1 +1 @@\n+sha256 d9e3c0544243b98eff666aa997c21b8f1ad7f8700f277692333651eb6f1b8b16"
+   },
+   {
+    "filename": "acceptance/testdata/issue/issue-list.txtar",
+    "status": "modified",
+    "sha": "f3f0017b3cadab11b9ee9f4245289cdf250cb0b0",
+    "additions": 10,
+    "deletions": 11,
+    "patch": "@@ -1 +1 @@\n+sha256 19a5a8a4961fcf540a63d29d1b1d9ba352cc05555ceb01496ec8fc58d9587eca"
+   },
+   {
+    "filename": "acceptance/testdata/issue/issue-view.txtar",
+    "status": "modified",
+    "sha": "e2cb71f55702def0e2e0a4ac6a005642205be86e",
+    "additions": 8,
+    "deletions": 9,
+    "patch": "@@ -1 +1 @@\n+sha256 c2c48908906c85d260596bbb26be515544fc1b478b907c5825dcbe42b81eab42"
+   },
+   {
+    "filename": "acceptance/testdata/issues-2.0/issue-create-and-edit-issue-type.txtar",
+    "status": "modified",
+    "sha": "d3088ab9c9ead550a4636b74132b8b57546a8220",
+    "additions": 7,
+    "deletions": 9,
+    "patch": "@@ -1 +1 @@\n+sha256 dfc4bbe352f9919f3941dbc1a6a6369cc76301271039b5e64b6c5cf21c53cd52"
+   },
+   {
+    "filename": "acceptance/testdata/issues-2.0/issue-create-and-edit-parent.txtar",
+    "status": "modified",
+    "sha": "b1d5efcba3800cf89ef74e913a1ca2137f6fbdf2",
+    "additions": 8,
+    "deletions": 10,
+    "patch": "@@ -1 +1 @@\n+sha256 ffd5ce0add5148dfca81ea734acfece1ca638a949a78d1ec02b45b450d906ed5"
+   },
+   {
+    "filename": "acceptance/testdata/issues-2.0/issue-create-and-edit-relationships.txtar",
+    "status": "modified",
+    "sha": "85bfe2daaa900ab86f2fd1ee72b5169386a3ad64",
+    "additions": 15,
+    "deletions": 17,
+    "patch": "@@ -1 +1 @@\n+sha256 e50c1d8fd0f78f092b42f9ef7a282be1c310e2a031166b29b977b8356dc34567"
+   },
+   {
+    "filename": "acceptance/testdata/issues-2.0/issue-edit-sub-issues.txtar",
+    "status": "modified",
+    "sha": "2022839518dc1d41dc6a485a0cc77c86ad7ccae0",
+    "additions": 9,
+    "deletions": 11,
+    "patch": "@@ -1 +1 @@\n+sha256 4b3adedd53bd892a4cc4e0fb08bd69ab0efc94128d87ed632923a37df46a3af7"
+   },
+   {
+    "filename": "acceptance/testdata/issues-2.0/issue-list-filter-by-type.txtar",
+    "status": "modified",
+    "sha": "2f13dba34917ef1a3c9fb5d6d0b008de3449f287",
+    "additions": 11,
+    "deletions": 13,
+    "patch": "@@ -1 +1 @@\n+sha256 1dae84f6ddfa4793453def97aab8a2931f44dace15bfed115fefb7d6648024f7"
+   },
+   {
+    "filename": "acceptance/testdata/issues-2.0/issue-view-issues-2.0-fields.txtar",
+    "status": "modified",
+    "sha": "28f9adf1195d07f52c6bdf487788aa318285174f",
+    "additions": 11,
+    "deletions": 13,
+    "patch": "@@ -1 +1 @@\n+sha256 388fa055b301770b4321b0955c18bdd66ab5a76efd7b96fdc32f92efbca98921"
+   },
+   {
+    "filename": "acceptance/testdata/label/label.txtar",
+    "status": "modified",
+    "sha": "2a5b8e2b5b4a5a2b0698347875487fa1e1ea060e",
+    "additions": 10,
+    "deletions": 11,
+    "patch": "@@ -1 +1 @@\n+sha256 4c5cdb3dea0a2c5c4044fb6a4e3f3024a23c0473b527582499e37cfee6c23462"
+   },
+   {
+    "filename": "acceptance/testdata/org/org-list.txtar",
+    "status": "modified",
+    "sha": "4503387ffbfa0019ab9b8ccca31623fd9b5ed768",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 43d0ca8c0f1cce76b50a0236f86d6a1a1e3d0fc99e17d6c76fb992cc7ce6d7af"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-checkout-by-number.txtar",
+    "status": "modified",
+    "sha": "842716aa306bef0fc2443dcbd838309bd40fab7a",
+    "additions": 17,
+    "deletions": 12,
+    "patch": "@@ -1 +1 @@\n+sha256 b5730307b4c599fe488f8405c320ea5e8e0a78e7aeb9791a70c0a48a5066041f"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-checkout-with-url-from-fork.txtar",
+    "status": "modified",
+    "sha": "6601ea8360188df9795efa9ec89d75e0976d76b4",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 360e3471b156328d4481872b6f3f29a537f9e14dd04a7d597730dd0e51d97bbe"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-checkout-worktree-detach.txtar",
+    "status": "modified",
+    "sha": "e4bf22d11ce64606b05f1f62a8d5d4a0b4ac3e16",
+    "additions": 9,
+    "deletions": 9,
+    "patch": "@@ -1 +1 @@\n+sha256 ec244b592b87bf21b3d75374c80fe2e1703a3fa02c3a9aebae5e3edcc504938a"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-checkout-worktree-from-fork.txtar",
+    "status": "modified",
+    "sha": "7bda9fd2110d8faa870ff7e0b085d2946bb58cb8",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 dcdfe50ffbb2ca298d71e97ef15b8dd4f2b78edd2e57fa30114ffef07a265568"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-checkout-worktree.txtar",
+    "status": "modified",
+    "sha": "2a79382be92ba72f06b86061880619a3c766ff43",
+    "additions": 22,
+    "deletions": 21,
+    "patch": "@@ -1 +1 @@\n+sha256 7c4d97401d701fb26be331dc494a7adcf75986a8dde19b329cf5ec6c2cef8cb2"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-checkout.txtar",
+    "status": "modified",
+    "sha": "f335a1fd86b02cbc4c523ea609aff9f8947a5865",
+    "additions": 14,
+    "deletions": 12,
+    "patch": "@@ -1 +1 @@\n+sha256 e2baad507a00ee84e6aa5031eaef45e04b9fe249ede0474f73c934b7146e1f3d"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-comment-edit-last-with-comments.txtar",
+    "status": "modified",
+    "sha": "6e2ec703e12331cfd5f7ee6bae0c40c54faed92a",
+    "additions": 8,
+    "deletions": 9,
+    "patch": "@@ -1 +1 @@\n+sha256 3f603725d87601a332d87019bd7cbec597e6164e6ed426ee1ff26937816d42ca"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-comment-edit-last-without-comments-creates.txtar",
+    "status": "modified",
+    "sha": "789b536ff4c683e47d4292a7259672b53d5b0968",
+    "additions": 8,
+    "deletions": 9,
+    "patch": "@@ -1 +1 @@\n+sha256 3f603725d87601a332d87019bd7cbec597e6164e6ed426ee1ff26937816d42ca"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-comment-edit-last-without-comments-errors.txtar",
+    "status": "modified",
+    "sha": "c10f00cad8e6f83242eb524da970312eb66c7d99",
+    "additions": 8,
+    "deletions": 9,
+    "patch": "@@ -1 +1 @@\n+sha256 3f603725d87601a332d87019bd7cbec597e6164e6ed426ee1ff26937816d42ca"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-comment-new.txtar",
+    "status": "modified",
+    "sha": "906438502e0099890dd222c1632837cea7751510",
+    "additions": 8,
+    "deletions": 8,
+    "patch": "@@ -1 +1 @@\n+sha256 6266a9cc98ec5242f8803bd2db8e9923f6912f012e5e1e4ef52d654f2396feaa"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-basic.txtar",
+    "status": "modified",
+    "sha": "57cecd9c011bceb3330cf1cf4da1a52db9a493ad",
+    "additions": 11,
+    "deletions": 10,
+    "patch": "@@ -1 +1 @@\n+sha256 5f55945a45a3eab139ee183f2ecdf651fb6845cd271b8f33d5c7e8e7ae1cd2ab"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-edit-with-project.txtar",
+    "status": "modified",
+    "sha": "733b0d7faab9a3c29a316f29108767d063f12893",
+    "additions": 12,
+    "deletions": 13,
+    "patch": "@@ -1 +1 @@\n+sha256 a229b68ef0e030ee75b0f4242c82ccd5866e2fee7a4458a64ccfa1af2ebcfe37"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-from-issue-develop-base.txtar",
+    "status": "modified",
+    "sha": "bbd3fc42febced8c7bcc3fcd724ea560a7c4adeb",
+    "additions": 14,
+    "deletions": 12,
+    "patch": "@@ -1 +1 @@\n+sha256 17f528f2ccfaaaf45c9e0c9a6df09d8a87992f860b2e6c4e58adf18de1442778"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-from-manual-merge-base.txtar",
+    "status": "modified",
+    "sha": "d0c62e5835d42c867166f95b8ff3c0bcb6add9b0",
+    "additions": 13,
+    "deletions": 12,
+    "patch": "@@ -1 +1 @@\n+sha256 8275b9b81c6f0757f616c0d688dfc6e8765d93a20e92c339c6248d1d68deb56e"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-guesses-remote-from-sha-with-branch-name-slash.txtar",
+    "status": "modified",
+    "sha": "dca2d903bf432ea924aeeed5cc79184ccc1f2bcb",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 9dc272d0afdeec9e9efe8742473adbd74fbd5df62c11421dd0b359ecd73f83fa"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-guesses-remote-from-sha.txtar",
+    "status": "modified",
+    "sha": "eff2d668bbdd92e34213adaa4d5c9a5544c0b9fe",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 9dc272d0afdeec9e9efe8742473adbd74fbd5df62c11421dd0b359ecd73f83fa"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-no-local-repo.txtar",
+    "status": "modified",
+    "sha": "4fd4e234af51e29b12a1321028709653fafbfe02",
+    "additions": 11,
+    "deletions": 9,
+    "patch": "@@ -1 +1 @@\n+sha256 e88d047fa9bcc2f8131a2b7f27ba85d1b29d320f7bfdc63f013adbefbd7ce061"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-push-default-upstream-no-merge-ref-fork.txtar",
+    "status": "modified",
+    "sha": "2e039afc7f91b3a0a49c338b9d053caa822d2bc4",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 6d52daa99cff89592fbbdc4bec860635a70dd52bf3e558f5a714a04e3692a93d"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-push-default-upstream-no-merge-ref.txtar",
+    "status": "modified",
+    "sha": "d1a60b83d5a639a90fe9febedfd014b162000fb8",
+    "additions": 3,
+    "deletions": 5,
+    "patch": "@@ -1 +1 @@\n+sha256 690809a53e097f7c5daaca7d4a5914f5eb72478bcd87155b9bd6067690dc8667"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-remote-ref-with-branch-name-slash.txtar",
+    "status": "modified",
+    "sha": "c982fbee1d84ebd2887ef1ff2c2db13273a08534",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 75894853871ada71fc06c7c28895e3048422ee2c0ccfd4d842ea8eb98b6e9f50"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-respects-branch-pushremote.txtar",
+    "status": "modified",
+    "sha": "668b0713b01baa58be1e2fb22ddff4d73a06e8b2",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 75894853871ada71fc06c7c28895e3048422ee2c0ccfd4d842ea8eb98b6e9f50"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-respects-push-destination.txtar",
+    "status": "modified",
+    "sha": "57f789f3ffa9fd7fb6aabd40362e665c0a01c373",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 75894853871ada71fc06c7c28895e3048422ee2c0ccfd4d842ea8eb98b6e9f50"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-respects-remote-pushdefault.txtar",
+    "status": "modified",
+    "sha": "0b216eeba295ba7e148a7f6fb5d9e1f15627d95f",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 75894853871ada71fc06c7c28895e3048422ee2c0ccfd4d842ea8eb98b6e9f50"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-respects-simple-pushdefault.txtar",
+    "status": "modified",
+    "sha": "ea6776bf8d79620cbd84653f8c95579873b350a4",
+    "additions": 11,
+    "deletions": 10,
+    "patch": "@@ -1 +1 @@\n+sha256 648574caac96ce16f84671502e0240fd1d35b282e62c81b78fd56f00881cc14f"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-respects-user-colon-branch-syntax.txtar",
+    "status": "modified",
+    "sha": "b227f14fe88f3f0f1dc4a5931e925b3abf011c2a",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 75894853871ada71fc06c7c28895e3048422ee2c0ccfd4d842ea8eb98b6e9f50"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-with-metadata.txtar",
+    "status": "modified",
+    "sha": "27075aba64898c7fabc40a1fd929e4bc27910c60",
+    "additions": 10,
+    "deletions": 9,
+    "patch": "@@ -1 +1 @@\n+sha256 e858ec723914ddbd97547990de70782c85d5000a7fc792bc600a7477a91a0445"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-without-upstream-config.txtar",
+    "status": "modified",
+    "sha": "f07b5388b32d2a88113f5be4a1c324fa193f435e",
+    "additions": 9,
+    "deletions": 10,
+    "patch": "@@ -1 +1 @@\n+sha256 e477b1b11c107d61eac576bbc3b10a67ef96e327bef1c6f4457418ce898ea405"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-list.txtar",
+    "status": "modified",
+    "sha": "d5fcd05f3ad400611e13050ffca626d91417c1ad",
+    "additions": 13,
+    "deletions": 12,
+    "patch": "@@ -1 +1 @@\n+sha256 281b80f1308fd998da9d7d04329939ce89fe489446b19facfeb00a428cc745da"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-merge-merge-strategy.txtar",
+    "status": "modified",
+    "sha": "426a8fdd176bed100ff3c7e1de4974d1f7ccf0b3",
+    "additions": 50,
+    "deletions": 17,
+    "patch": "@@ -1 +1 @@\n+sha256 2455233abe2d1f6c183db20d9d62dc0448de2ed535f5e978ceed0cf2077a5ab2"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-merge-rebase-strategy.txtar",
+    "status": "removed",
+    "sha": "f26338c4adecf5d3fef70a29b49000f691ed105f",
+    "additions": 0,
+    "deletions": 45,
+    "patch": "@@ -1 +1 @@\n+sha256 e4748e32b8f9e2323e9efa18c8b58198f8009fde8e60863a74680453d14f09ea"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-status-respects-cross-org.txtar",
+    "status": "modified",
+    "sha": "31e48b29fb05fdfd7db00e9a38e7fcfa0f8fc43d",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 75894853871ada71fc06c7c28895e3048422ee2c0ccfd4d842ea8eb98b6e9f50"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-view-outside-repo.txtar",
+    "status": "modified",
+    "sha": "1f787f6961a762c55444424131f411fd712aa845",
+    "additions": 11,
+    "deletions": 10,
+    "patch": "@@ -1 +1 @@\n+sha256 46a7333cd2f46e36f68ff33fe2e29bda30e85f4ac595c53bf6cab46c34b8e816"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-view-same-org-fork.txtar",
+    "status": "modified",
+    "sha": "dd16a45e3d2544311bc9bb610f5a3b9cb1589c9d",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 72820e02557ff8d962be0f141871379025afb6d383557aca3ca3ad27b790c3c2"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-view-status-respects-branch-pushremote.txtar",
+    "status": "modified",
+    "sha": "49cc062608f2fad7de67d5a3e1a98e43da27c4cf",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 72820e02557ff8d962be0f141871379025afb6d383557aca3ca3ad27b790c3c2"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-view-status-respects-push-destination.txtar",
+    "status": "modified",
+    "sha": "572de89b340f2bc068036290652513498fd72042",
+    "additions": 11,
+    "deletions": 11,
+    "patch": "@@ -1 +1 @@\n+sha256 fa94d28e71721e95ad0e7e6e0127858700bc1dc22eace6a72e5da361b02a8baf"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-view-status-respects-remote-pushdefault.txtar",
+    "status": "modified",
+    "sha": "d8f0ca636a27f3c034c506bae30d7f81261eb5fe",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 72820e02557ff8d962be0f141871379025afb6d383557aca3ca3ad27b790c3c2"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-view-status-respects-simple-pushdefault.txtar",
+    "status": "modified",
+    "sha": "251b11e9ba4df21a84dae961bd65f637945e6c60",
+    "additions": 11,
+    "deletions": 11,
+    "patch": "@@ -1 +1 @@\n+sha256 af7e4062fa303f7a74007fc84d49219c354827680f68ae3a9e0957e76bcb4f38"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-view.txtar",
+    "status": "modified",
+    "sha": "88e37979cfdef14c0adcac0c07aa21f418d0da9b",
+    "additions": 11,
+    "deletions": 10,
+    "patch": "@@ -1 +1 @@\n+sha256 2db7ac733331a6894f0711d79068e9cffa116d56695271e9d1828a588ef37e6c"
+   },
+   {
+    "filename": "acceptance/testdata/project/project-create-delete.txtar",
+    "status": "modified",
+    "sha": "1d5b5b36afd82137a173f84709af702bce66a486",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 20fc3e6dfd2b86d991ba7d9ff4ce5e94e25ba7f3c052a63f1567af5bbd3bb66c"
+   },
+   {
+    "filename": "acceptance/testdata/release/release-create.txtar",
+    "status": "modified",
+    "sha": "27a6e2a649b6e5b8d72c624c828032d5692a69f5",
+    "additions": 7,
+    "deletions": 8,
+    "patch": "@@ -1 +1 @@\n+sha256 33878ffad9403103e6bdb205a02939814bf9242126391287348b7125fbede8c8"
+   },
+   {
+    "filename": "acceptance/testdata/release/release-delete.txtar",
+    "status": "modified",
+    "sha": "d48fb4ffb4dcea8a1304c67582d434d145f574d9",
+    "additions": 12,
+    "deletions": 12,
+    "patch": "@@ -1 +1 @@\n+sha256 20abbb9da24956ee03a371abfae193d19db9553188e18093963983d399365ab4"
+   },
+   {
+    "filename": "acceptance/testdata/release/release-list.txtar",
+    "status": "modified",
+    "sha": "e4957438f29adc56c9f215e2d8d6eed9f7ee64f2",
+    "additions": 10,
+    "deletions": 11,
+    "patch": "@@ -1 +1 @@\n+sha256 7e4d15ae5c8b9adbb495edc02d62d18eed4730724fbc8a6b631d351c3fc94d1c"
+   },
+   {
+    "filename": "acceptance/testdata/release/release-upload-download.txtar",
+    "status": "modified",
+    "sha": "450fd0de146977ee8566fb4e1b1b2f2c3d160b57",
+    "additions": 14,
+    "deletions": 12,
+    "patch": "@@ -1 +1 @@\n+sha256 dedafc58442272ce5323c11507bd6da9ac7c0193397d9825746c097fb035b7ed"
+   },
+   {
+    "filename": "acceptance/testdata/release/release-view.txtar",
+    "status": "modified",
+    "sha": "a3ff187e7504c759e94f80e6d0effefda7d5a716",
+    "additions": 9,
+    "deletions": 10,
+    "patch": "@@ -1 +1 @@\n+sha256 53e4f589ada7eec490dd3d8205e2076056805447f8fc3427918a486bcc1ba39d"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-archive-unarchive.txtar",
+    "status": "modified",
+    "sha": "2f190d87019a9af1d47401f4c1d4b8c3668a5b4d",
+    "additions": 8,
+    "deletions": 9,
+    "patch": "@@ -1 +1 @@\n+sha256 c335f1a304afd5674ab23a8950ea06bf8e913eba49f51b61ffb7f5bceb5db3ce"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-autolink.txtar",
+    "status": "modified",
+    "sha": "f3962ae60d92881a9ab8600e1f54706ed99883c1",
+    "additions": 11,
+    "deletions": 15,
+    "patch": "@@ -1 +1 @@\n+sha256 92e50553b2d63d6bfa5586de2cab6a0a377a06d93ea0682368ede3b48682b0ba"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-clone.txtar",
+    "status": "modified",
+    "sha": "b5b773eeacca8ce15613c9383cf202ea0d879bc3",
+    "additions": 5,
+    "deletions": 6,
+    "patch": "@@ -1 +1 @@\n+sha256 357e055e9d50928763103075d62001826ea1ee6099fb6c389c5baaf37c58b56d"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-create-bare.txtar",
+    "status": "modified",
+    "sha": "f9ea03b92eaf2e515bd8da28e3733f50ac6c411a",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 75e08d172bf4bc7104b1347ad18ac9b4df7cd337af9d098892649fd2ef1ce82f"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-create-view.txtar",
+    "status": "modified",
+    "sha": "8085528dffa16a954cf6dbdaa12913fa0659df07",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 20b5baffde98619717775896b28c8828b2f447b952d137c17e0b97838c7edd7f"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-delete.txtar",
+    "status": "modified",
+    "sha": "9df4b14c321809a5a39746f69ffebc65110a002f",
+    "additions": 5,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 4ad6e82189a3d1b5639a61cd544fe9118317510a93e9010df31e86112193d77e"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-deploy-key.txtar",
+    "status": "modified",
+    "sha": "5737b5270ae011c17f7d8b2d01f936c80e28734d",
+    "additions": 10,
+    "deletions": 11,
+    "patch": "@@ -1 +1 @@\n+sha256 95f8c46098f369460d6417ec5cc615f3488436784d392eb6a9197c47d3f90db3"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-edit.txtar",
+    "status": "modified",
+    "sha": "c559ebe85a9d2a143deb6bfb5d7583823d5a0d3e",
+    "additions": 6,
+    "deletions": 7,
+    "patch": "@@ -1 +1 @@\n+sha256 58fb7e6c80ebb963b49506610d66b4c2f6145c4ca397503e13fbcc04d462e890"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-fork-sync.txtar",
+    "status": "modified",
+    "sha": "a5ff6de76838c6bb6c0db6a555746feb8eec4f15",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 f5b3a07c8904eb1348356ebe13b374f2a9bda52bd3181ee4a47fe5ff24e989d3"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-list-rename.txtar",
+    "status": "modified",
+    "sha": "6797e7136cb07766aec5c41fca2581b4c7d9254c",
+    "additions": 6,
+    "deletions": 3,
+    "patch": "@@ -1 +1 @@\n+sha256 636b11f072d568eb41c61379a33b377bf30973398a7cfb2504a5b308695557a4"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-read-dir.txtar",
+    "status": "modified",
+    "sha": "1f6a7930020ea6abb12f841674f2c100de4b932a",
+    "additions": 29,
+    "deletions": 24,
+    "patch": "@@ -1 +1 @@\n+sha256 a1bb9ba6dc06e1af27ccf735b975cb2af431b53f27b6e1b990f98268d63a5590"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-read-file.txtar",
+    "status": "modified",
+    "sha": "e30c47915061af6e818eea67d05fa7522111d599",
+    "additions": 32,
+    "deletions": 28,
+    "patch": "@@ -1 +1 @@\n+sha256 89f24eac9fdc3b7c32cd948c1c955dbfa692060103514c5c4bb72b150a775e6a"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-rename-transfer-ownership.txtar",
+    "status": "modified",
+    "sha": "3761d832f02d8e0f188900ce069d1958748d7aef",
+    "additions": 4,
+    "deletions": 5,
+    "patch": "@@ -1 +1 @@\n+sha256 84d41e4ae28168a8065c01272650ef9c8b97d73f211a6d5f66f7f693a9ebc6f4"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-set-default.txtar",
+    "status": "modified",
+    "sha": "8b9dd56d09534ccecb57a50e6b56ab53105a8c2e",
+    "additions": 7,
+    "deletions": 7,
+    "patch": "@@ -1 +1 @@\n+sha256 1769af8d4e5c39cfbb9dba09df19d4dfb6f5260bbe98fc11830aa9ef7bb18ee9"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-sync-worktree.txtar",
+    "status": "modified",
+    "sha": "d69541b27974a652ae4b796a9226159da16e3fc5",
+    "additions": 7,
+    "deletions": 7,
+    "patch": "@@ -1 +1 @@\n+sha256 f26e19cee0a32d9d85a052f00725dd94371ddf17137cde58c11fad79f38f6444"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-sync.txtar",
+    "status": "modified",
+    "sha": "020d8c430e0c3e5a8f61d68f821a5df8a734cc43",
+    "additions": 5,
+    "deletions": 5,
+    "patch": "@@ -1 +1 @@\n+sha256 1cee2f0abaa5fadd33f34c38b7f7e1456e8eca17abb29dc5b6489d3832c6fdc5"
+   },
+   {
+    "filename": "acceptance/testdata/ruleset/ruleset.txtar",
+    "status": "modified",
+    "sha": "2eb0acd76a2b827c81472d2d30150de02d12fd7b",
+    "additions": 6,
+    "deletions": 5,
+    "patch": "@@ -1 +1 @@\n+sha256 1910e114939c5c069504a75d264a935078cd09b608ba4470e9ea5e60ea7d0f6d"
+   },
+   {
+    "filename": "acceptance/testdata/search/search-issues.txtar",
+    "status": "modified",
+    "sha": "2d1228020d2294c408b00c2ee41788f15280510f",
+    "additions": 10,
+    "deletions": 10,
+    "patch": "@@ -1 +1 @@\n+sha256 53ad968bc61bff6f42da77e79fbac64f30d91ca089912a45b7c7e23ce0e83bd6"
+   },
+   {
+    "filename": "acceptance/testdata/secret/secret-org-with-selected-visibility.txtar",
+    "status": "modified",
+    "sha": "6211b657c089e3869e03857c610a24cabbc7e849",
+    "additions": 4,
+    "deletions": 6,
+    "patch": "@@ -1 +1 @@\n+sha256 816987529719c51d439bc4bf0c2fb117a5cdbd647a8fdb67169dd9665bcf4be3"
+   },
+   {
+    "filename": "acceptance/testdata/secret/secret-org.txtar",
+    "status": "modified",
+    "sha": "137eda877e17bdc4990f26dd6de2a05ae28ec86c",
+    "additions": 13,
+    "deletions": 27,
+    "patch": "@@ -1 +1 @@\n+sha256 59e2506c9943bd9529b2ffcac7fc5f718ecc7ab3486d7899779d060f93ec17d9"
+   },
+   {
+    "filename": "acceptance/testdata/secret/secret-repo-env.txtar",
+    "status": "modified",
+    "sha": "c845090de2f89820741d97d6e4f35ec37159769a",
+    "additions": 21,
+    "deletions": 31,
+    "patch": "@@ -1 +1 @@\n+sha256 8d0bc2037f911ec917e8ff8bd2090cd808dc4030bb9f3168d6e245124eae5430"
+   },
+   {
+    "filename": "acceptance/testdata/secret/secret-repo.txtar",
+    "status": "modified",
+    "sha": "16d2095047a63613d7db3cd0bd63406a55ab3ca2",
+    "additions": 16,
+    "deletions": 28,
+    "patch": "@@ -1 +1 @@\n+sha256 a8c6a37e6b08508c0e78ac97fc643e39d1f33a9fbf178792360ed8a2776a1a2e"
+   },
+   {
+    "filename": "acceptance/testdata/secret/secret-require-remote-disambiguation.txtar",
+    "status": "modified",
+    "sha": "080f1d7d7e5ca351d43973bdc5fa051b44d96568",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 360e3471b156328d4481872b6f3f29a537f9e14dd04a7d597730dd0e51d97bbe"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-install-force.txtar",
+    "status": "modified",
+    "sha": "1d9b19f906bd446e053e37cae5573fead5c5e259",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 770d1fd25343ab31500f82dbd567e4914117d4d849d17f6c55057524dbda7eb3"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-install-from-local.txtar",
+    "status": "modified",
+    "sha": "e4032858452e4dbe79c6fab9e95b81306ef284d4",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 32fff5ad044edf94b2eac148b89580302b6124730325e0b7fc2245ef31cd750c"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-install-invalid-agent.txtar",
+    "status": "modified",
+    "sha": "c67b6cda539fe0560b27ea53a748250ba7216cce",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 384728eaad46747080714816f3f7a2821b018820eef3da5926b71c7293eec93d"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-install-invalid-repo.txtar",
+    "status": "modified",
+    "sha": "0b642802c4a86b8c0df610bae82ae91451af5c39",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 d1a6dcf5c7e16065c80579ccc199f052a935fa88c4f4f861a2de9cb0c28ee762"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-install-namespaced.txtar",
+    "status": "modified",
+    "sha": "558626670ffbef728451acfdf6ddbaffdb99e607",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 6d729acf0805c1702206fb667a7f057c00790821504ae49a07eccfaa9bf59650"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-install-nested-files.txtar",
+    "status": "modified",
+    "sha": "18708cbaf8c0c4b674f930277b22754fb44770c4",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 13058461f065491ec840e66b0784f3c8728ab43aca4c642fb8cbdf0e4c7368aa"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-install-nonexistent-skill.txtar",
+    "status": "modified",
+    "sha": "bf8ccc581eb69b8838e640d6656303626f9d947a",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 fd9d60f5be15709066b7ea5945a9efb3998a2d806fca78d0fce17248b7ad50c2"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-install-pin.txtar",
+    "status": "modified",
+    "sha": "d3a8b7155eed488c51184b24a6e11a0a4b65fe1b",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 e85c51e099643a79ac78e6f10ada6c72c0ed31763d1e84eaad5600ed78c5de9f"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-install-scope.txtar",
+    "status": "modified",
+    "sha": "0b124137107c966ee94b6dda47b15a948b71203e",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 13653217ea975be2bcbcbfb0fc7da8683260280efdb7fb18d668c9496610fef8"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-install.txtar",
+    "status": "modified",
+    "sha": "16c2dca2aada454e42124fdc5dd07a81775733a0",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 dc18414abafa4efcf007ac25ad10f12771a62fea118f80aeb6bd76ba0058f9b3"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-preview-noninteractive.txtar",
+    "status": "modified",
+    "sha": "28da7364975553fbcd7d8bad3398272c9c6ab1df",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 9b8fa5edc4337157493d2e017d5541aa1feab2007482acd513e75236c18156c1"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-preview.txtar",
+    "status": "modified",
+    "sha": "a25d17fc384295e9163c0536c0e516d6a3090209",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 3f5a6c00dbcb6f936676fd43cbc486a000b550852569f1585c607d35d63be732"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-publish-dir-remote.txtar",
+    "status": "modified",
+    "sha": "233bc39154ec8e35f17b10bc5d82ce6c7e3bb553",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 ed7c592dd33d5033a5a45bde7a9a11c812ed29ca39d5dd7c972a843eaa1edd7c"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-publish-dry-run.txtar",
+    "status": "modified",
+    "sha": "050fb65bd15207eba413c1ea795dc098f6ebd577",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 664b1bac75734baee625eb3d44d2efa5d083db67c39546c7c88f35fc34162745"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-publish-lifecycle.txtar",
+    "status": "modified",
+    "sha": "7d772420a3e87ce9ca61e8b3efa9a92fd1976c69",
+    "additions": 8,
+    "deletions": 7,
+    "patch": "@@ -1 +1 @@\n+sha256 5ae522c1af404f82aa42721013d1ecdf6a906893a648edc8642075d37cc812b1"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-search-noresults.txtar",
+    "status": "removed",
+    "sha": "c51d7b56811a1d43f8f0392153cfc6afd6929691",
+    "additions": 0,
+    "deletions": 4,
+    "patch": "@@ -1 +1 @@\n+sha256 91b10119bf9ad96a87f99d075a51e1329035f77f85862819e11c983dcbd9a6a1"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-search-page.txtar",
+    "status": "removed",
+    "sha": "48409c2354dcf4df73c31f1bf62f3202a9b420b1",
+    "additions": 0,
+    "deletions": 3,
+    "patch": "@@ -1 +1 @@\n+sha256 ddc5e3b7c2a13e9f26fbd7c0f42226ab204dfb20a8eb1ec7aac06e82915411fd"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-search.txtar",
+    "status": "modified",
+    "sha": "640b9433f953c8d60eb2c1e9620f37c3f34c966e",
+    "additions": 11,
+    "deletions": 5,
+    "patch": "@@ -1 +1 @@\n+sha256 e4a3317228d115c69b15b280e344b7aed905cd49eaef7df8d3897a9d8038bb74"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-update-inplace.txtar",
+    "status": "modified",
+    "sha": "ef473f3f17b100e8f19b1c81ffd6d9b36827a97b",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 c157855467c65c419fb003533e6161c7191d7ca9a60318b5f95b2f6c77ebc74e"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-update-noinstalled.txtar",
+    "status": "modified",
+    "sha": "f98406c4430812eeab922097a15549a473320619",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 42aa588b668f225c7c94874cc0201776a881310cb52ae62a388da3b9b909230d"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-update.txtar",
+    "status": "modified",
+    "sha": "03607b8a09a87d6e0ec74195054e3db9fa06042b",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 fc91fde71dcd8c69cb759c98fb2212e85202ef8d870453e1a1256b1a33ad24ff"
+   },
+   {
+    "filename": "acceptance/testdata/ssh-key/ssh-key.txtar",
+    "status": "modified",
+    "sha": "22044b43e0c2b9d8c82e8270b5c935910251df2b",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 0e15cde86d6b619fa470bb92bf3a37e61ff5a3ad9e8c75ce70da6ddaa747f658"
+   },
+   {
+    "filename": "acceptance/testdata/telemetry/accessibility-dimensions-disabled.txtar",
+    "status": "modified",
+    "sha": "4fcdcf4626af11fea46ae6de8576ddec0033c568",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 2351edbbea784498691a895839521acadb769cc6c9d85c5bf1aaf3dcd0218b4a"
+   },
+   {
+    "filename": "acceptance/testdata/telemetry/accessibility-dimensions.txtar",
+    "status": "modified",
+    "sha": "26741902edefde23af401ff5ed499a90cbf96629",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 37adc86207d9a83299f0e107ad4b428ccd87d30a7759db2273e9ce3f03a82bd6"
+   },
+   {
+    "filename": "acceptance/testdata/telemetry/agent-dimensions.txtar",
+    "status": "modified",
+    "sha": "7e56b5da53e9a656b8b1856913b0a48e87162213",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 72663fe8aa37b0efd69c589f2a4440c68602ad4980fe3ea78bab0fb52730b556"
+   },
+   {
+    "filename": "acceptance/testdata/telemetry/command-invocation.txtar",
+    "status": "modified",
+    "sha": "77ebb235449bf35555dc0d3df987f3058191a7b9",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 24080210ad2a2ed15b12c6f22394038982e485dc3c89b9d78b7a8eb371a1f4a2"
+   },
+   {
+    "filename": "acceptance/testdata/telemetry/no-telemetry-for-alias.txtar",
+    "status": "modified",
+    "sha": "ab716b14d77b213f527da368097f89eaee470e60",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 8bf72b4391c980d053d68c2e8520be14784395ce700538e203dee071a456b784"
+   },
+   {
+    "filename": "acceptance/testdata/telemetry/no-telemetry-for-completion.txtar",
+    "status": "modified",
+    "sha": "5cae921a090436a1657151f3fd46375ad46899d5",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 4bc30b7bab9ad46dce4e94bbaf6bd03c04651eaff435e8ed6802bf055eacd0da"
+   },
+   {
+    "filename": "acceptance/testdata/telemetry/no-telemetry-for-extension.txtar",
+    "status": "modified",
+    "sha": "a21c661da137c17d944c00738c2b3257647919eb",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 b4c9211eb4c6f2ee0f6b17abdafd486eb53f15cde99ab4c2b7792a8dd2a9f5b5"
+   },
+   {
+    "filename": "acceptance/testdata/telemetry/no-telemetry-for-ghes-user.txtar",
+    "status": "modified",
+    "sha": "da8595ab0f70e72a18708f9045541ea9b1eca268",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 c36e08f35a1c8008ae05fd309918c10b41e0e7006d07b5caf667ee3cc44b1a12"
+   },
+   {
+    "filename": "acceptance/testdata/telemetry/no-telemetry-for-send-telemetry.txtar",
+    "status": "modified",
+    "sha": "309f190e8279914287c1abbcb804dfefdad26eb1",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 437cfa8ab51d777a6ccea26951b678a03794bf2224eb4714396e6f97514ae3d3"
+   },
+   {
+    "filename": "acceptance/testdata/telemetry/telemetry-failure-does-not-break-command.txtar",
+    "status": "modified",
+    "sha": "8ba4a67aec4c71a31857e7ebcf299e1cf5d6e886",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 ffaad2ece31978b2e0ad8146c2f8484f2da509018b1005cb4dbe002120ec1d3b"
+   },
+   {
+    "filename": "acceptance/testdata/telemetry/telemetry-for-official-extension-stub.txtar",
+    "status": "modified",
+    "sha": "07ae59787e18ede1d00d76c5e758e3c5f3e3057a",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 e67e274b98d1eb5db337a92568f2e9f0ae3f15ccc88dfb2d3b5aa620f1fb4bfa"
+   },
+   {
+    "filename": "acceptance/testdata/variable/variable-org.txtar",
+    "status": "modified",
+    "sha": "1e50201b11e78b45024f489aa0ab5ea3b50b1235",
+    "additions": 4,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 fd1ed2943f839d5f39227e88d4e698265b46e5bd54503e2f9c062264a5b5a88e"
+   },
+   {
+    "filename": "acceptance/testdata/variable/variable-repo-env.txtar",
+    "status": "modified",
+    "sha": "de35ce20b332e8e8181150660bbb2d2601415bdf",
+    "additions": 7,
+    "deletions": 10,
+    "patch": "@@ -1 +1 @@\n+sha256 d6b2ad5c80460b4914efc9caf4e3ba956d49e66ea41c3fb9ed0e1edb1d53b9cc"
+   },
+   {
+    "filename": "acceptance/testdata/variable/variable-repo.txtar",
+    "status": "modified",
+    "sha": "ae8539b9e6c2a57bf9773011f18276670791ea30",
+    "additions": 6,
+    "deletions": 9,
+    "patch": "@@ -1 +1 @@\n+sha256 dfeaac35afa13219a662fa32d4e6992e53cf2804adaeb7a24b892d7e0aba9d4b"
+   },
+   {
+    "filename": "acceptance/testdata/workflow/cache-list-delete.txtar",
+    "status": "modified",
+    "sha": "ac8b6315138f522fe840ef0b16d2a39b03f7435f",
+    "additions": 7,
+    "deletions": 12,
+    "patch": "@@ -1 +1 @@\n+sha256 09c34c7074a8924bd2613f42920c1138364b2fd88c2d7df273850eb4d670308f"
+   },
+   {
+    "filename": "acceptance/testdata/workflow/cache-list-empty.txtar",
+    "status": "modified",
+    "sha": "bb4f4af2481a2ca65b2144be63b9c7d24ff59007",
+    "additions": 4,
+    "deletions": 6,
+    "patch": "@@ -1 +1 @@\n+sha256 f92f2996416a9bfe9e5948ea35c2b0969fddb84862e793a7d3b698b7bf00a76a"
+   },
+   {
+    "filename": "acceptance/testdata/workflow/run-cancel.txtar",
+    "status": "modified",
+    "sha": "727f79a16f0e5febf7f5afe77cdbfc75f3aa3967",
+    "additions": 14,
+    "deletions": 25,
+    "patch": "@@ -1 +1 @@\n+sha256 bc10848729a73776ad321383e2d84a9da06400a44e825ee7f803df89f9f20ea3"
+   },
+   {
+    "filename": "acceptance/testdata/workflow/run-delete.txtar",
+    "status": "modified",
+    "sha": "a3ace00f714c6d78958f095185e55922c90512c4",
+    "additions": 7,
+    "deletions": 12,
+    "patch": "@@ -1 +1 @@\n+sha256 308bc0346ec9286a28cdfb7ca456556705337adc299259701dd4a285a8d2eea2"
+   },
+   {
+    "filename": "acceptance/testdata/workflow/run-download.txtar",
+    "status": "modified",
+    "sha": "476ea11ad4528b6dcf3cd2301c2f489c738f919c",
+    "additions": 5,
+    "deletions": 11,
+    "patch": "@@ -1 +1 @@\n+sha256 e77a38783bb47b8cdff4396a343e297e0318bd716e42c00d14dc01a84389ff90"
+   },
+   {
+    "filename": "acceptance/testdata/workflow/run-rerun.txtar",
+    "status": "modified",
+    "sha": "f5bb7b3b8f81d393ff14d4c4090d740beafd8619",
+    "additions": 7,
+    "deletions": 12,
+    "patch": "@@ -1 +1 @@\n+sha256 3872bd3e59d2cb0b878024b197e34ac1f9de0e1b83337780936f97e247826fb4"
+   },
+   {
+    "filename": "acceptance/testdata/workflow/run-view-log-escape-sequences.txtar",
+    "status": "modified",
+    "sha": "c91f076e106b461d8e01c8617511d9ec84d35e09",
+    "additions": 7,
+    "deletions": 12,
+    "patch": "@@ -1 +1 @@\n+sha256 9f3180908e916ae8342267cb16c575eda65cad9e9d7315d1e03d36d6ddd49f3e"
+   },
+   {
+    "filename": "acceptance/testdata/workflow/run-view.txtar",
+    "status": "modified",
+    "sha": "a2737726615b0aad5c5368ee8573f1d161f82cf1",
+    "additions": 7,
+    "deletions": 12,
+    "patch": "@@ -1 +1 @@\n+sha256 5857820cd1e7815c00ca3eab65fbfe33f97330c0e00f0b598938d20558ea8c08"
+   },
+   {
+    "filename": "acceptance/testdata/workflow/workflow-enable-disable.txtar",
+    "status": "modified",
+    "sha": "c9c8dc54fed073df49c10c1e6435a15057800dc1",
+    "additions": 5,
+    "deletions": 6,
+    "patch": "@@ -1 +1 @@\n+sha256 dfe048651a74ea2c31632b9cbe6bdeb9613f46c097eb65a5e38a2281ee9edba1"
+   },
+   {
+    "filename": "acceptance/testdata/workflow/workflow-list.txtar",
+    "status": "modified",
+    "sha": "fbe3cd1178261dab4dabae230eac8c70e3e721df",
+    "additions": 5,
+    "deletions": 6,
+    "patch": "@@ -1 +1 @@\n+sha256 dfe048651a74ea2c31632b9cbe6bdeb9613f46c097eb65a5e38a2281ee9edba1"
+   },
+   {
+    "filename": "acceptance/testdata/workflow/workflow-run.txtar",
+    "status": "modified",
+    "sha": "3632c9c039b507c1efeaeebc19a0fb1539e45d71",
+    "additions": 8,
+    "deletions": 9,
+    "patch": "@@ -1 +1 @@\n+sha256 3f8881c0eae11350c53a58f418aa496747cd3a008927145ca578532b655fc58f"
+   },
+   {
+    "filename": "acceptance/testdata/workflow/workflow-view.txtar",
+    "status": "modified",
+    "sha": "2200abb347dc65835ed6071afd47fb71599926d5",
+    "additions": 5,
+    "deletions": 6,
+    "patch": "@@ -1 +1 @@\n+sha256 dfe048651a74ea2c31632b9cbe6bdeb9613f46c097eb65a5e38a2281ee9edba1"
+   },
+   {
+    "filename": "acceptance/user_capability_test.go",
+    "status": "added",
+    "sha": "79785668a502a4f9cd921c27f5f267d2d3207847",
+    "additions": 259,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 5061340f8a6f1030c2ad7168895261222ddaa9862433a2ec894d2fcc1ff408d9"
+   },
+   {
+    "filename": "go.mod",
+    "status": "modified",
+    "sha": "dfdfe88a52be0fc0cefd7d25a3119ed716176f2b",
+    "additions": 1,
+    "deletions": 1,
+    "patch": "@@ -1 +1 @@\n+sha256 42ce637f6cff1ab6940594bc9e2921c2faa96d556ff54a4429d4caec495afd89"
+   },
+   {
+    "filename": "go.sum",
+    "status": "modified",
+    "sha": "5d2f0dc5fce58ef0b75ee0f1cb86e3faa9549cd2",
+    "additions": 2,
+    "deletions": 2,
+    "patch": "@@ -1 +1 @@\n+sha256 1650f54d77f61bba2bbea5df5bfda4ee0227f9d8ab6703139623d534b6bb2293"
+   },
+   {
+    "filename": "script/api-host-gateway/test.sh",
+    "status": "modified",
+    "sha": "03c7539f14d5a589d7f00f6bba1e46ac8cbbf775",
+    "additions": 21,
+    "deletions": 20,
+    "patch": "@@ -1 +1 @@\n+sha256 f8adb52bb54d6e68ef2bd48aef0856ecc37e3e0725591f03a1ee79e082962b1a"
+   },
+   {
+    "filename": "script/run-acceptance",
+    "status": "added",
+    "sha": "de997ab3846cf41bef726843b459c564f903ad69",
+    "additions": 93,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 403414373827d354d1342ef6b65454ee953e66223016decbe0ced033e5e04c49"
+   }
+  ]
+ },
+ "own_b": {
+  "merge_base": "dcef13b4bbc039de2a24129d070f88526e8e4241",
+  "files": [
+   {
+    "filename": ".github/skills/writing-acceptance-tests/SKILL.md",
+    "status": "modified",
+    "sha": "80e2d614fde1ecb9620a079f7293d0ac1d298c5f",
+    "additions": 16,
+    "deletions": 2,
+    "patch": "@@ -1 +1 @@\n+sha256 b738353fdfec9adc496169dae6907a37b4a4f6861ff885aeb17cf9bdc087e1d6"
+   },
+   {
+    "filename": ".github/workflows/acceptance.yml",
+    "status": "added",
+    "sha": "097f68c53b877fd4d7138bba39b70b17f96c0363",
+    "additions": 66,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 3a9cbad6b8432ab077c268719b445829332a5904fc8334bb7f02ce042a947359"
+   },
+   {
+    "filename": "acceptance/README.md",
+    "status": "modified",
+    "sha": "5cc14706a8d9ab02be8bea1e39d69ba3fc04ad53",
+    "additions": 61,
+    "deletions": 3,
+    "patch": "@@ -1 +1 @@\n+sha256 132739520858e3a8e5641e612b297d74f619b6de031960bf6d65f9274cb84738"
+   },
+   {
+    "filename": "acceptance/acceptance_test.go",
+    "status": "modified",
+    "sha": "c5e094308faef88f80e6e9ae44f78eef221d2763",
+    "additions": 31,
+    "deletions": 5,
+    "patch": "@@ -1 +1 @@\n+sha256 4b0ac6b328b1fd2ff074aa5251eaa920b287aefc402ed9d48c44fafc030219b3"
+   },
+   {
+    "filename": "acceptance/testdata/api/basic-graphql.txtar",
+    "status": "modified",
+    "sha": "ae430f04156421e8c0f4bad32df8adb0e88d7c1d",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/api/basic-rest.txtar",
+    "status": "modified",
+    "sha": "c3a678c456c818fcfa8798ab874cdc20944836ab",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/auth/auth-login-logout.txtar",
+    "status": "modified",
+    "sha": "bb12ea1a0a3af305600fba97798ac4bd57578d9a",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/auth/auth-setup-git.txtar",
+    "status": "modified",
+    "sha": "690a78ce8201f05995f5c0fb9d8b0a2f0585ee6d",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/auth/auth-status.txtar",
+    "status": "modified",
+    "sha": "80af9ef4e0ed89b0bbca83b5fcddbf54f4995ee0",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/auth/auth-token.txtar",
+    "status": "modified",
+    "sha": "d3237ddd21ebf7aa876b8ee3d9fc1c11733f80b8",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/discussion/discussion-comment.txtar",
+    "status": "modified",
+    "sha": "e8c78cfcdec01afee6df0ac30932246b61cd8ed7",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 063639dfec94dc9a4306fd56891396f65f2571d92ec3f7c2e95cd58dbc935eed"
+   },
+   {
+    "filename": "acceptance/testdata/discussion/discussion-create.txtar",
+    "status": "modified",
+    "sha": "1e5fcd39c43845b8a148b07be4077a8d1af03173",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 74103ff41f5a5c2fe80604c601959c18376562cdfd61ca69dcd15746da6112a4"
+   },
+   {
+    "filename": "acceptance/testdata/discussion/discussion-edit.txtar",
+    "status": "modified",
+    "sha": "eb4f6d331f525179baef132a0b22c78731bb322f",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 063639dfec94dc9a4306fd56891396f65f2571d92ec3f7c2e95cd58dbc935eed"
+   },
+   {
+    "filename": "acceptance/testdata/discussion/discussion-list.txtar",
+    "status": "modified",
+    "sha": "dab4194cad7fb2f204449f6c930a284505e850b1",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 74103ff41f5a5c2fe80604c601959c18376562cdfd61ca69dcd15746da6112a4"
+   },
+   {
+    "filename": "acceptance/testdata/discussion/discussion-view.txtar",
+    "status": "modified",
+    "sha": "c0cae5473563dc840de75a4d49a6f1bfd8e845cb",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 74103ff41f5a5c2fe80604c601959c18376562cdfd61ca69dcd15746da6112a4"
+   },
+   {
+    "filename": "acceptance/testdata/extension/extension-env.txtar",
+    "status": "modified",
+    "sha": "f0b759ddead5ede92f8235dd14957e8e87c61b82",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 ff8de7da16d60e6c60bcea01b83de7efeed25eb662a5fcf165697777d298aad9"
+   },
+   {
+    "filename": "acceptance/testdata/extension/extension.txtar",
+    "status": "modified",
+    "sha": "2f8b8bff311e280b8ebed3b6fac0ece3ea49e993",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 273a2b4fe65f134747e3e46f23ed1eafa78bc222e91e54ebf51e8dac0aefb0af"
+   },
+   {
+    "filename": "acceptance/testdata/gist/gist-create-view-delete.txtar",
+    "status": "modified",
+    "sha": "23c0ba4cc006ebaf68ea73b1fedc0c3140ba8012",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 c945f7d9e9968e7764a273cf77b82d3614c8c058f22585f37d5cf1add2ad83ea"
+   },
+   {
+    "filename": "acceptance/testdata/gist/gist-edit-rename-list.txtar",
+    "status": "modified",
+    "sha": "a552214bf0f794daefdaad5083968eafbceca4eb",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 c945f7d9e9968e7764a273cf77b82d3614c8c058f22585f37d5cf1add2ad83ea"
+   },
+   {
+    "filename": "acceptance/testdata/gpg-key/gpg-key.txtar",
+    "status": "modified",
+    "sha": "f767ec1797f2b1e03a0d050ecc745f651f472e81",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 c31db5204d578be182ed16285616b214f61fc2a8ac81d152047b959bd3e3295f"
+   },
+   {
+    "filename": "acceptance/testdata/issue/issue-comment-edit-last-with-comments.txtar",
+    "status": "modified",
+    "sha": "914e231bc876c2efda0c23b6d571615d3e732c8a",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 39e4205a69dadf3fa4fb05e86226021e1c57ecd34458d87fc5cd2466b9926af4"
+   },
+   {
+    "filename": "acceptance/testdata/issue/issue-comment-edit-last-without-comments-creates.txtar",
+    "status": "modified",
+    "sha": "8d273a00ced7d40a2fdc2bbb5cb0442404395021",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 39e4205a69dadf3fa4fb05e86226021e1c57ecd34458d87fc5cd2466b9926af4"
+   },
+   {
+    "filename": "acceptance/testdata/issue/issue-comment-edit-last-without-comments-errors.txtar",
+    "status": "modified",
+    "sha": "e4c257b011fa909048ca60d5bdb29074fe6549da",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 39e4205a69dadf3fa4fb05e86226021e1c57ecd34458d87fc5cd2466b9926af4"
+   },
+   {
+    "filename": "acceptance/testdata/issue/issue-comment-new.txtar",
+    "status": "modified",
+    "sha": "2605e0d6ea0c60ddc389aff6065f4467f688e058",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 39e4205a69dadf3fa4fb05e86226021e1c57ecd34458d87fc5cd2466b9926af4"
+   },
+   {
+    "filename": "acceptance/testdata/issue/issue-create-basic.txtar",
+    "status": "modified",
+    "sha": "e2cb71f55702def0e2e0a4ac6a005642205be86e",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 063639dfec94dc9a4306fd56891396f65f2571d92ec3f7c2e95cd58dbc935eed"
+   },
+   {
+    "filename": "acceptance/testdata/issue/issue-create-edit-with-project.txtar",
+    "status": "modified",
+    "sha": "94055e94a535ecc4b1b560ad527bda6f210293c5",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 063639dfec94dc9a4306fd56891396f65f2571d92ec3f7c2e95cd58dbc935eed"
+   },
+   {
+    "filename": "acceptance/testdata/issue/issue-create-with-metadata.txtar",
+    "status": "modified",
+    "sha": "c9f9f36d5d576484d62c50501331e6a5c3afde20",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 2a1e3c4a5e244585d74e1fc5aec972f296c180a9be100ff6682153bdaa80e3ee"
+   },
+   {
+    "filename": "acceptance/testdata/issue/issue-develop-worktree-cross-repo.txtar",
+    "status": "modified",
+    "sha": "fc5a2e752569840bc1d875b14f3094b7e494422d",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/issue/issue-develop-worktree.txtar",
+    "status": "modified",
+    "sha": "d92bde5e0381db300580f051d61b792fad5413e6",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a6dd6dfa0a8a488079c687d01058086111aca2369f6c6b4974170da5af1b4df5"
+   },
+   {
+    "filename": "acceptance/testdata/issue/issue-list.txtar",
+    "status": "modified",
+    "sha": "f3f0017b3cadab11b9ee9f4245289cdf250cb0b0",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 063639dfec94dc9a4306fd56891396f65f2571d92ec3f7c2e95cd58dbc935eed"
+   },
+   {
+    "filename": "acceptance/testdata/issue/issue-view.txtar",
+    "status": "modified",
+    "sha": "e2cb71f55702def0e2e0a4ac6a005642205be86e",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 063639dfec94dc9a4306fd56891396f65f2571d92ec3f7c2e95cd58dbc935eed"
+   },
+   {
+    "filename": "acceptance/testdata/issues-2.0/issue-create-and-edit-issue-type.txtar",
+    "status": "modified",
+    "sha": "d3088ab9c9ead550a4636b74132b8b57546a8220",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 063639dfec94dc9a4306fd56891396f65f2571d92ec3f7c2e95cd58dbc935eed"
+   },
+   {
+    "filename": "acceptance/testdata/issues-2.0/issue-create-and-edit-parent.txtar",
+    "status": "modified",
+    "sha": "b1d5efcba3800cf89ef74e913a1ca2137f6fbdf2",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 063639dfec94dc9a4306fd56891396f65f2571d92ec3f7c2e95cd58dbc935eed"
+   },
+   {
+    "filename": "acceptance/testdata/issues-2.0/issue-create-and-edit-relationships.txtar",
+    "status": "modified",
+    "sha": "85bfe2daaa900ab86f2fd1ee72b5169386a3ad64",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 063639dfec94dc9a4306fd56891396f65f2571d92ec3f7c2e95cd58dbc935eed"
+   },
+   {
+    "filename": "acceptance/testdata/issues-2.0/issue-edit-sub-issues.txtar",
+    "status": "modified",
+    "sha": "2022839518dc1d41dc6a485a0cc77c86ad7ccae0",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 063639dfec94dc9a4306fd56891396f65f2571d92ec3f7c2e95cd58dbc935eed"
+   },
+   {
+    "filename": "acceptance/testdata/issues-2.0/issue-list-filter-by-type.txtar",
+    "status": "modified",
+    "sha": "2f13dba34917ef1a3c9fb5d6d0b008de3449f287",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 063639dfec94dc9a4306fd56891396f65f2571d92ec3f7c2e95cd58dbc935eed"
+   },
+   {
+    "filename": "acceptance/testdata/issues-2.0/issue-view-issues-2.0-fields.txtar",
+    "status": "modified",
+    "sha": "28f9adf1195d07f52c6bdf487788aa318285174f",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 063639dfec94dc9a4306fd56891396f65f2571d92ec3f7c2e95cd58dbc935eed"
+   },
+   {
+    "filename": "acceptance/testdata/label/label.txtar",
+    "status": "modified",
+    "sha": "2a5b8e2b5b4a5a2b0698347875487fa1e1ea060e",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 5a41a04106b8eaaffd0faccbc7ebb9a13762bd4cddd6e0f3e93c3cec270181c8"
+   },
+   {
+    "filename": "acceptance/testdata/org/org-list.txtar",
+    "status": "modified",
+    "sha": "4503387ffbfa0019ab9b8ccca31623fd9b5ed768",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 c945f7d9e9968e7764a273cf77b82d3614c8c058f22585f37d5cf1add2ad83ea"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-checkout-by-number.txtar",
+    "status": "modified",
+    "sha": "842716aa306bef0fc2443dcbd838309bd40fab7a",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 c8fdd3d7ee4eca950c0e129ba30ba6c674f5e858bf2ce394de2c4630da30eed1"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-checkout-with-url-from-fork.txtar",
+    "status": "modified",
+    "sha": "6601ea8360188df9795efa9ec89d75e0976d76b4",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-checkout-worktree-detach.txtar",
+    "status": "modified",
+    "sha": "e4bf22d11ce64606b05f1f62a8d5d4a0b4ac3e16",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 22a0f48811f971130147b1f0a2861a671b38fdbb8d6dba599fd063d3f11573b1"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-checkout-worktree-from-fork.txtar",
+    "status": "modified",
+    "sha": "7bda9fd2110d8faa870ff7e0b085d2946bb58cb8",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-checkout-worktree.txtar",
+    "status": "modified",
+    "sha": "2a79382be92ba72f06b86061880619a3c766ff43",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 446310b2cce8f175f9607387686738bb2a1b633a673bca11774e8bb5a2d140c4"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-checkout.txtar",
+    "status": "modified",
+    "sha": "f335a1fd86b02cbc4c523ea609aff9f8947a5865",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 64525bf45c2ffa16d0e10dfeb940dc3ab6c1062111407d8262cdda558f20890a"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-comment-edit-last-with-comments.txtar",
+    "status": "modified",
+    "sha": "6e2ec703e12331cfd5f7ee6bae0c40c54faed92a",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 39e4205a69dadf3fa4fb05e86226021e1c57ecd34458d87fc5cd2466b9926af4"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-comment-edit-last-without-comments-creates.txtar",
+    "status": "modified",
+    "sha": "789b536ff4c683e47d4292a7259672b53d5b0968",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 39e4205a69dadf3fa4fb05e86226021e1c57ecd34458d87fc5cd2466b9926af4"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-comment-edit-last-without-comments-errors.txtar",
+    "status": "modified",
+    "sha": "c10f00cad8e6f83242eb524da970312eb66c7d99",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 39e4205a69dadf3fa4fb05e86226021e1c57ecd34458d87fc5cd2466b9926af4"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-comment-new.txtar",
+    "status": "modified",
+    "sha": "906438502e0099890dd222c1632837cea7751510",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 39e4205a69dadf3fa4fb05e86226021e1c57ecd34458d87fc5cd2466b9926af4"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-basic.txtar",
+    "status": "modified",
+    "sha": "57cecd9c011bceb3330cf1cf4da1a52db9a493ad",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 64525bf45c2ffa16d0e10dfeb940dc3ab6c1062111407d8262cdda558f20890a"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-edit-with-project.txtar",
+    "status": "modified",
+    "sha": "733b0d7faab9a3c29a316f29108767d063f12893",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 64525bf45c2ffa16d0e10dfeb940dc3ab6c1062111407d8262cdda558f20890a"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-from-issue-develop-base.txtar",
+    "status": "modified",
+    "sha": "bbd3fc42febced8c7bcc3fcd724ea560a7c4adeb",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 c8fdd3d7ee4eca950c0e129ba30ba6c674f5e858bf2ce394de2c4630da30eed1"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-from-manual-merge-base.txtar",
+    "status": "modified",
+    "sha": "d0c62e5835d42c867166f95b8ff3c0bcb6add9b0",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 c8fdd3d7ee4eca950c0e129ba30ba6c674f5e858bf2ce394de2c4630da30eed1"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-guesses-remote-from-sha-with-branch-name-slash.txtar",
+    "status": "modified",
+    "sha": "dca2d903bf432ea924aeeed5cc79184ccc1f2bcb",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 4137ec00981baa3ee6b5113ffcd15b4134ece6d2c56b9a5d8ad21b2236c0e06b"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-guesses-remote-from-sha.txtar",
+    "status": "modified",
+    "sha": "eff2d668bbdd92e34213adaa4d5c9a5544c0b9fe",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 4137ec00981baa3ee6b5113ffcd15b4134ece6d2c56b9a5d8ad21b2236c0e06b"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-no-local-repo.txtar",
+    "status": "modified",
+    "sha": "4fd4e234af51e29b12a1321028709653fafbfe02",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 64525bf45c2ffa16d0e10dfeb940dc3ab6c1062111407d8262cdda558f20890a"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-push-default-upstream-no-merge-ref-fork.txtar",
+    "status": "modified",
+    "sha": "2e039afc7f91b3a0a49c338b9d053caa822d2bc4",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 29075ae99fdc9b842efdac4f00f7d00b5d5e12da4fde2c7611339a2d95f87dac"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-push-default-upstream-no-merge-ref.txtar",
+    "status": "modified",
+    "sha": "d1a60b83d5a639a90fe9febedfd014b162000fb8",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 4137ec00981baa3ee6b5113ffcd15b4134ece6d2c56b9a5d8ad21b2236c0e06b"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-remote-ref-with-branch-name-slash.txtar",
+    "status": "modified",
+    "sha": "c982fbee1d84ebd2887ef1ff2c2db13273a08534",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 4137ec00981baa3ee6b5113ffcd15b4134ece6d2c56b9a5d8ad21b2236c0e06b"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-respects-branch-pushremote.txtar",
+    "status": "modified",
+    "sha": "668b0713b01baa58be1e2fb22ddff4d73a06e8b2",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 4137ec00981baa3ee6b5113ffcd15b4134ece6d2c56b9a5d8ad21b2236c0e06b"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-respects-push-destination.txtar",
+    "status": "modified",
+    "sha": "57f789f3ffa9fd7fb6aabd40362e665c0a01c373",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 4137ec00981baa3ee6b5113ffcd15b4134ece6d2c56b9a5d8ad21b2236c0e06b"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-respects-remote-pushdefault.txtar",
+    "status": "modified",
+    "sha": "0b216eeba295ba7e148a7f6fb5d9e1f15627d95f",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 4137ec00981baa3ee6b5113ffcd15b4134ece6d2c56b9a5d8ad21b2236c0e06b"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-respects-simple-pushdefault.txtar",
+    "status": "modified",
+    "sha": "ea6776bf8d79620cbd84653f8c95579873b350a4",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 39e4205a69dadf3fa4fb05e86226021e1c57ecd34458d87fc5cd2466b9926af4"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-respects-user-colon-branch-syntax.txtar",
+    "status": "modified",
+    "sha": "b227f14fe88f3f0f1dc4a5931e925b3abf011c2a",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 4137ec00981baa3ee6b5113ffcd15b4134ece6d2c56b9a5d8ad21b2236c0e06b"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-with-metadata.txtar",
+    "status": "modified",
+    "sha": "27075aba64898c7fabc40a1fd929e4bc27910c60",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 777435cf6bd688bbbbd4f11c5b331c7c232551ca5ffe836b9d89947ff31ff902"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-create-without-upstream-config.txtar",
+    "status": "modified",
+    "sha": "f07b5388b32d2a88113f5be4a1c324fa193f435e",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 48956061fa80786360e2b7da0ca518eb3f7a72ca0ff8c19a2c60b51daf680991"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-list.txtar",
+    "status": "modified",
+    "sha": "d5fcd05f3ad400611e13050ffca626d91417c1ad",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 64525bf45c2ffa16d0e10dfeb940dc3ab6c1062111407d8262cdda558f20890a"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-merge-merge-strategy.txtar",
+    "status": "modified",
+    "sha": "426a8fdd176bed100ff3c7e1de4974d1f7ccf0b3",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 64525bf45c2ffa16d0e10dfeb940dc3ab6c1062111407d8262cdda558f20890a"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-status-respects-cross-org.txtar",
+    "status": "modified",
+    "sha": "31e48b29fb05fdfd7db00e9a38e7fcfa0f8fc43d",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 4137ec00981baa3ee6b5113ffcd15b4134ece6d2c56b9a5d8ad21b2236c0e06b"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-view-outside-repo.txtar",
+    "status": "modified",
+    "sha": "1f787f6961a762c55444424131f411fd712aa845",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 64525bf45c2ffa16d0e10dfeb940dc3ab6c1062111407d8262cdda558f20890a"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-view-same-org-fork.txtar",
+    "status": "modified",
+    "sha": "dd16a45e3d2544311bc9bb610f5a3b9cb1589c9d",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-view-status-respects-branch-pushremote.txtar",
+    "status": "modified",
+    "sha": "49cc062608f2fad7de67d5a3e1a98e43da27c4cf",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-view-status-respects-push-destination.txtar",
+    "status": "modified",
+    "sha": "572de89b340f2bc068036290652513498fd72042",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 39e4205a69dadf3fa4fb05e86226021e1c57ecd34458d87fc5cd2466b9926af4"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-view-status-respects-remote-pushdefault.txtar",
+    "status": "modified",
+    "sha": "d8f0ca636a27f3c034c506bae30d7f81261eb5fe",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-view-status-respects-simple-pushdefault.txtar",
+    "status": "modified",
+    "sha": "251b11e9ba4df21a84dae961bd65f637945e6c60",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 39e4205a69dadf3fa4fb05e86226021e1c57ecd34458d87fc5cd2466b9926af4"
+   },
+   {
+    "filename": "acceptance/testdata/pr/pr-view.txtar",
+    "status": "modified",
+    "sha": "88e37979cfdef14c0adcac0c07aa21f418d0da9b",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 64525bf45c2ffa16d0e10dfeb940dc3ab6c1062111407d8262cdda558f20890a"
+   },
+   {
+    "filename": "acceptance/testdata/project/project-create-delete.txtar",
+    "status": "modified",
+    "sha": "1d5b5b36afd82137a173f84709af702bce66a486",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/release/release-create.txtar",
+    "status": "modified",
+    "sha": "27a6e2a649b6e5b8d72c624c828032d5692a69f5",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 063639dfec94dc9a4306fd56891396f65f2571d92ec3f7c2e95cd58dbc935eed"
+   },
+   {
+    "filename": "acceptance/testdata/release/release-delete.txtar",
+    "status": "modified",
+    "sha": "d48fb4ffb4dcea8a1304c67582d434d145f574d9",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 063639dfec94dc9a4306fd56891396f65f2571d92ec3f7c2e95cd58dbc935eed"
+   },
+   {
+    "filename": "acceptance/testdata/release/release-list.txtar",
+    "status": "modified",
+    "sha": "e4957438f29adc56c9f215e2d8d6eed9f7ee64f2",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 063639dfec94dc9a4306fd56891396f65f2571d92ec3f7c2e95cd58dbc935eed"
+   },
+   {
+    "filename": "acceptance/testdata/release/release-upload-download.txtar",
+    "status": "modified",
+    "sha": "450fd0de146977ee8566fb4e1b1b2f2c3d160b57",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 063639dfec94dc9a4306fd56891396f65f2571d92ec3f7c2e95cd58dbc935eed"
+   },
+   {
+    "filename": "acceptance/testdata/release/release-view.txtar",
+    "status": "modified",
+    "sha": "a3ff187e7504c759e94f80e6d0effefda7d5a716",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 063639dfec94dc9a4306fd56891396f65f2571d92ec3f7c2e95cd58dbc935eed"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-archive-unarchive.txtar",
+    "status": "modified",
+    "sha": "2f190d87019a9af1d47401f4c1d4b8c3668a5b4d",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 74103ff41f5a5c2fe80604c601959c18376562cdfd61ca69dcd15746da6112a4"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-autolink.txtar",
+    "status": "modified",
+    "sha": "f3962ae60d92881a9ab8600e1f54706ed99883c1",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 0b7a0473b6ac44ec37e19696edb1b0ff1b3aa5854b7e52a222af4e80ffb3d3ca"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-clone.txtar",
+    "status": "modified",
+    "sha": "b5b773eeacca8ce15613c9383cf202ea0d879bc3",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 063639dfec94dc9a4306fd56891396f65f2571d92ec3f7c2e95cd58dbc935eed"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-create-bare.txtar",
+    "status": "modified",
+    "sha": "f9ea03b92eaf2e515bd8da28e3733f50ac6c411a",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 7273f2e828871f9ffa946aab088b585ac6bc38122657de486ffbf10f1b237d14"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-create-view.txtar",
+    "status": "modified",
+    "sha": "8085528dffa16a954cf6dbdaa12913fa0659df07",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-delete.txtar",
+    "status": "modified",
+    "sha": "9df4b14c321809a5a39746f69ffebc65110a002f",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-deploy-key.txtar",
+    "status": "modified",
+    "sha": "5737b5270ae011c17f7d8b2d01f936c80e28734d",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 cda9da31993415d95bae756ada6b008d2c3dedcfbe1f9db597bf9e2e0495ede9"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-edit.txtar",
+    "status": "modified",
+    "sha": "c559ebe85a9d2a143deb6bfb5d7583823d5a0d3e",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 74103ff41f5a5c2fe80604c601959c18376562cdfd61ca69dcd15746da6112a4"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-fork-sync.txtar",
+    "status": "modified",
+    "sha": "a5ff6de76838c6bb6c0db6a555746feb8eec4f15",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-list-rename.txtar",
+    "status": "modified",
+    "sha": "6797e7136cb07766aec5c41fca2581b4c7d9254c",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-read-dir.txtar",
+    "status": "modified",
+    "sha": "1f6a7930020ea6abb12f841674f2c100de4b932a",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 eadd95ba92184c61bf0117a8fecc67dcd4d860503104d7686c1f68ca70cea948"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-read-file.txtar",
+    "status": "modified",
+    "sha": "e30c47915061af6e818eea67d05fa7522111d599",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a048772ca1f88fa9587e97a2fb8ff6f30a340ccc6f6cb2286cd67c0c60e72bdb"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-rename-transfer-ownership.txtar",
+    "status": "modified",
+    "sha": "3761d832f02d8e0f188900ce069d1958748d7aef",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 063639dfec94dc9a4306fd56891396f65f2571d92ec3f7c2e95cd58dbc935eed"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-set-default.txtar",
+    "status": "modified",
+    "sha": "8b9dd56d09534ccecb57a50e6b56ab53105a8c2e",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 cda9da31993415d95bae756ada6b008d2c3dedcfbe1f9db597bf9e2e0495ede9"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-sync-worktree.txtar",
+    "status": "modified",
+    "sha": "d69541b27974a652ae4b796a9226159da16e3fc5",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 64525bf45c2ffa16d0e10dfeb940dc3ab6c1062111407d8262cdda558f20890a"
+   },
+   {
+    "filename": "acceptance/testdata/repo/repo-sync.txtar",
+    "status": "modified",
+    "sha": "020d8c430e0c3e5a8f61d68f821a5df8a734cc43",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 64525bf45c2ffa16d0e10dfeb940dc3ab6c1062111407d8262cdda558f20890a"
+   },
+   {
+    "filename": "acceptance/testdata/ruleset/ruleset.txtar",
+    "status": "modified",
+    "sha": "2eb0acd76a2b827c81472d2d30150de02d12fd7b",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 39e4205a69dadf3fa4fb05e86226021e1c57ecd34458d87fc5cd2466b9926af4"
+   },
+   {
+    "filename": "acceptance/testdata/search/search-issues.txtar",
+    "status": "modified",
+    "sha": "2d1228020d2294c408b00c2ee41788f15280510f",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 063639dfec94dc9a4306fd56891396f65f2571d92ec3f7c2e95cd58dbc935eed"
+   },
+   {
+    "filename": "acceptance/testdata/secret/secret-org-with-selected-visibility.txtar",
+    "status": "modified",
+    "sha": "6211b657c089e3869e03857c610a24cabbc7e849",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 e8031d0f41ee159ac7df899e648b9086346a8234a167ce91fd903bb6cef0e19b"
+   },
+   {
+    "filename": "acceptance/testdata/secret/secret-org.txtar",
+    "status": "modified",
+    "sha": "137eda877e17bdc4990f26dd6de2a05ae28ec86c",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 99d3cb3223eb2a509b4f768e7433778d278f711a3c12e367bb823b798262bb78"
+   },
+   {
+    "filename": "acceptance/testdata/secret/secret-repo-env.txtar",
+    "status": "modified",
+    "sha": "c845090de2f89820741d97d6e4f35ec37159769a",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 e4f61e8b8a1b3b66ed0ca7a7aec3fa7e28a0316657610845a04ba5b43951cfe4"
+   },
+   {
+    "filename": "acceptance/testdata/secret/secret-repo.txtar",
+    "status": "modified",
+    "sha": "16d2095047a63613d7db3cd0bd63406a55ab3ca2",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 e8031d0f41ee159ac7df899e648b9086346a8234a167ce91fd903bb6cef0e19b"
+   },
+   {
+    "filename": "acceptance/testdata/secret/secret-require-remote-disambiguation.txtar",
+    "status": "modified",
+    "sha": "080f1d7d7e5ca351d43973bdc5fa051b44d96568",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-install-force.txtar",
+    "status": "modified",
+    "sha": "1d9b19f906bd446e053e37cae5573fead5c5e259",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-install-from-local.txtar",
+    "status": "modified",
+    "sha": "e4032858452e4dbe79c6fab9e95b81306ef284d4",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-install-invalid-agent.txtar",
+    "status": "modified",
+    "sha": "c67b6cda539fe0560b27ea53a748250ba7216cce",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-install-invalid-repo.txtar",
+    "status": "modified",
+    "sha": "0b642802c4a86b8c0df610bae82ae91451af5c39",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-install-namespaced.txtar",
+    "status": "modified",
+    "sha": "558626670ffbef728451acfdf6ddbaffdb99e607",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-install-nested-files.txtar",
+    "status": "modified",
+    "sha": "18708cbaf8c0c4b674f930277b22754fb44770c4",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-install-nonexistent-skill.txtar",
+    "status": "modified",
+    "sha": "bf8ccc581eb69b8838e640d6656303626f9d947a",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-install-pin.txtar",
+    "status": "modified",
+    "sha": "d3a8b7155eed488c51184b24a6e11a0a4b65fe1b",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-install-scope.txtar",
+    "status": "modified",
+    "sha": "0b124137107c966ee94b6dda47b15a948b71203e",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-install.txtar",
+    "status": "modified",
+    "sha": "16c2dca2aada454e42124fdc5dd07a81775733a0",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-preview-noninteractive.txtar",
+    "status": "modified",
+    "sha": "28da7364975553fbcd7d8bad3398272c9c6ab1df",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-preview.txtar",
+    "status": "modified",
+    "sha": "a25d17fc384295e9163c0536c0e516d6a3090209",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-publish-dir-remote.txtar",
+    "status": "modified",
+    "sha": "233bc39154ec8e35f17b10bc5d82ce6c7e3bb553",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-publish-dry-run.txtar",
+    "status": "modified",
+    "sha": "050fb65bd15207eba413c1ea795dc098f6ebd577",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-publish-lifecycle.txtar",
+    "status": "modified",
+    "sha": "7d772420a3e87ce9ca61e8b3efa9a92fd1976c69",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 5c109e600a8779748d5a82a1b5107c31787d91591c31be7a68c4852b10878281"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-search.txtar",
+    "status": "modified",
+    "sha": "640b9433f953c8d60eb2c1e9620f37c3f34c966e",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-update-inplace.txtar",
+    "status": "modified",
+    "sha": "ef473f3f17b100e8f19b1c81ffd6d9b36827a97b",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-update-noinstalled.txtar",
+    "status": "modified",
+    "sha": "f98406c4430812eeab922097a15549a473320619",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/skills/skills-update.txtar",
+    "status": "modified",
+    "sha": "03607b8a09a87d6e0ec74195054e3db9fa06042b",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/ssh-key/ssh-key.txtar",
+    "status": "modified",
+    "sha": "22044b43e0c2b9d8c82e8270b5c935910251df2b",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 098f8139eef8f5a050b36c29227514a2cbcc8d6cae96c4883e85f57347f75b0a"
+   },
+   {
+    "filename": "acceptance/testdata/telemetry/accessibility-dimensions-disabled.txtar",
+    "status": "modified",
+    "sha": "4fcdcf4626af11fea46ae6de8576ddec0033c568",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/telemetry/accessibility-dimensions.txtar",
+    "status": "modified",
+    "sha": "26741902edefde23af401ff5ed499a90cbf96629",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/telemetry/agent-dimensions.txtar",
+    "status": "modified",
+    "sha": "7e56b5da53e9a656b8b1856913b0a48e87162213",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/telemetry/command-invocation.txtar",
+    "status": "modified",
+    "sha": "77ebb235449bf35555dc0d3df987f3058191a7b9",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/telemetry/no-telemetry-for-alias.txtar",
+    "status": "modified",
+    "sha": "ab716b14d77b213f527da368097f89eaee470e60",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/telemetry/no-telemetry-for-completion.txtar",
+    "status": "modified",
+    "sha": "5cae921a090436a1657151f3fd46375ad46899d5",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/telemetry/no-telemetry-for-extension.txtar",
+    "status": "modified",
+    "sha": "a21c661da137c17d944c00738c2b3257647919eb",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 2fd88003bc983815bc154883caaf8f4d1d94648b7f1e923b2fc2147a40e406f3"
+   },
+   {
+    "filename": "acceptance/testdata/telemetry/no-telemetry-for-ghes-user.txtar",
+    "status": "modified",
+    "sha": "da8595ab0f70e72a18708f9045541ea9b1eca268",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/telemetry/no-telemetry-for-send-telemetry.txtar",
+    "status": "modified",
+    "sha": "309f190e8279914287c1abbcb804dfefdad26eb1",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/telemetry/telemetry-failure-does-not-break-command.txtar",
+    "status": "modified",
+    "sha": "8ba4a67aec4c71a31857e7ebcf299e1cf5d6e886",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/telemetry/telemetry-for-official-extension-stub.txtar",
+    "status": "modified",
+    "sha": "07ae59787e18ede1d00d76c5e758e3c5f3e3057a",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/variable/variable-org.txtar",
+    "status": "modified",
+    "sha": "1e50201b11e78b45024f489aa0ab5ea3b50b1235",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 a8e74a9bff7b51b7cdcb9914a637f1c48c5c23aa199764a4eb6a567e07bbe9c6"
+   },
+   {
+    "filename": "acceptance/testdata/variable/variable-repo-env.txtar",
+    "status": "modified",
+    "sha": "de35ce20b332e8e8181150660bbb2d2601415bdf",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 e4f61e8b8a1b3b66ed0ca7a7aec3fa7e28a0316657610845a04ba5b43951cfe4"
+   },
+   {
+    "filename": "acceptance/testdata/variable/variable-repo.txtar",
+    "status": "modified",
+    "sha": "ae8539b9e6c2a57bf9773011f18276670791ea30",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 f9a19792db00bfc8af23223407d6a4f97ae65eb4fbc5ac62c6d2c81d64e5ee50"
+   },
+   {
+    "filename": "acceptance/testdata/workflow/cache-list-delete.txtar",
+    "status": "modified",
+    "sha": "ac8b6315138f522fe840ef0b16d2a39b03f7435f",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 64525bf45c2ffa16d0e10dfeb940dc3ab6c1062111407d8262cdda558f20890a"
+   },
+   {
+    "filename": "acceptance/testdata/workflow/cache-list-empty.txtar",
+    "status": "modified",
+    "sha": "bb4f4af2481a2ca65b2144be63b9c7d24ff59007",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 7273f2e828871f9ffa946aab088b585ac6bc38122657de486ffbf10f1b237d14"
+   },
+   {
+    "filename": "acceptance/testdata/workflow/run-cancel.txtar",
+    "status": "modified",
+    "sha": "727f79a16f0e5febf7f5afe77cdbfc75f3aa3967",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 64525bf45c2ffa16d0e10dfeb940dc3ab6c1062111407d8262cdda558f20890a"
+   },
+   {
+    "filename": "acceptance/testdata/workflow/run-delete.txtar",
+    "status": "modified",
+    "sha": "a3ace00f714c6d78958f095185e55922c90512c4",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 64525bf45c2ffa16d0e10dfeb940dc3ab6c1062111407d8262cdda558f20890a"
+   },
+   {
+    "filename": "acceptance/testdata/workflow/run-download.txtar",
+    "status": "modified",
+    "sha": "476ea11ad4528b6dcf3cd2301c2f489c738f919c",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 b33ceb8e8d8d560bb96467f2e5e827549eb295d540dddf798a1c9e9ef7e5f4cf"
+   },
+   {
+    "filename": "acceptance/testdata/workflow/run-rerun.txtar",
+    "status": "modified",
+    "sha": "f5bb7b3b8f81d393ff14d4c4090d740beafd8619",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 64525bf45c2ffa16d0e10dfeb940dc3ab6c1062111407d8262cdda558f20890a"
+   },
+   {
+    "filename": "acceptance/testdata/workflow/run-view-log-escape-sequences.txtar",
+    "status": "modified",
+    "sha": "c91f076e106b461d8e01c8617511d9ec84d35e09",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 106421db28e32244693f89c31fbf2615a5aa2fb74a9653b83772520f3088000f"
+   },
+   {
+    "filename": "acceptance/testdata/workflow/run-view.txtar",
+    "status": "modified",
+    "sha": "a2737726615b0aad5c5368ee8573f1d161f82cf1",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 64525bf45c2ffa16d0e10dfeb940dc3ab6c1062111407d8262cdda558f20890a"
+   },
+   {
+    "filename": "acceptance/testdata/workflow/workflow-enable-disable.txtar",
+    "status": "modified",
+    "sha": "c9c8dc54fed073df49c10c1e6435a15057800dc1",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 64525bf45c2ffa16d0e10dfeb940dc3ab6c1062111407d8262cdda558f20890a"
+   },
+   {
+    "filename": "acceptance/testdata/workflow/workflow-list.txtar",
+    "status": "modified",
+    "sha": "fbe3cd1178261dab4dabae230eac8c70e3e721df",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 64525bf45c2ffa16d0e10dfeb940dc3ab6c1062111407d8262cdda558f20890a"
+   },
+   {
+    "filename": "acceptance/testdata/workflow/workflow-run.txtar",
+    "status": "modified",
+    "sha": "3632c9c039b507c1efeaeebc19a0fb1539e45d71",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 64525bf45c2ffa16d0e10dfeb940dc3ab6c1062111407d8262cdda558f20890a"
+   },
+   {
+    "filename": "acceptance/testdata/workflow/workflow-view.txtar",
+    "status": "modified",
+    "sha": "2200abb347dc65835ed6071afd47fb71599926d5",
+    "additions": 1,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 64525bf45c2ffa16d0e10dfeb940dc3ab6c1062111407d8262cdda558f20890a"
+   },
+   {
+    "filename": "acceptance/user_capability_test.go",
+    "status": "modified",
+    "sha": "79785668a502a4f9cd921c27f5f267d2d3207847",
+    "additions": 103,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 ee834f070b0d59ee2f541054de1a447def6635ac3f5572ddc09d6eab228187a2"
+   },
+   {
+    "filename": "go.mod",
+    "status": "modified",
+    "sha": "dfdfe88a52be0fc0cefd7d25a3119ed716176f2b",
+    "additions": 1,
+    "deletions": 1,
+    "patch": "@@ -1 +1 @@\n+sha256 42ce637f6cff1ab6940594bc9e2921c2faa96d556ff54a4429d4caec495afd89"
+   },
+   {
+    "filename": "go.sum",
+    "status": "modified",
+    "sha": "5d2f0dc5fce58ef0b75ee0f1cb86e3faa9549cd2",
+    "additions": 2,
+    "deletions": 2,
+    "patch": "@@ -1 +1 @@\n+sha256 1650f54d77f61bba2bbea5df5bfda4ee0227f9d8ab6703139623d534b6bb2293"
+   },
+   {
+    "filename": "script/run-acceptance",
+    "status": "added",
+    "sha": "de997ab3846cf41bef726843b459c564f903ad69",
+    "additions": 93,
+    "deletions": 0,
+    "patch": "@@ -1 +1 @@\n+sha256 403414373827d354d1342ef6b65454ee953e66223016decbe0ced033e5e04c49"
+   }
+  ]
+ },
+ "walked": [
+  {
+   "path": ".github/CONTRIBUTING.md",
+   "a": "4cc5df46a4123c6c714bb5d5df8c35f1982996c1",
+   "b": "9efc2e8ec5d433d66d086ceffc78fb1d11c9f1d6",
+   "ma": "4cc5df46a4123c6c714bb5d5df8c35f1982996c1",
+   "mb": "9efc2e8ec5d433d66d086ceffc78fb1d11c9f1d6"
+  },
+  {
+   "path": ".github/skills/code-review/SKILL.md",
+   "a": "af523ae55eee50554bf6454251bf0ce82ecca903",
+   "b": "746e318a9a1cda8b916f19af0955a633bc529aa0",
+   "ma": "af523ae55eee50554bf6454251bf0ce82ecca903",
+   "mb": "746e318a9a1cda8b916f19af0955a633bc529aa0"
+  },
+  {
+   "path": ".github/skills/tech-debt-burndown/SKILL.md",
+   "a": "d32795fe46f2b1c3177f5862aafa26eefbeff3dc",
+   "b": "d52999d5f933a3cd5f4b005cefbb4085f113a859",
+   "ma": "d32795fe46f2b1c3177f5862aafa26eefbeff3dc",
+   "mb": "d52999d5f933a3cd5f4b005cefbb4085f113a859"
+  },
+  {
+   "path": ".github/skills/vhs-demo/SKILL.md",
+   "a": null,
+   "b": "14e4b47678f836af68d0aa5831977a16b93d963a",
+   "ma": null,
+   "mb": "14e4b47678f836af68d0aa5831977a16b93d963a"
+  },
+  {
+   "path": ".github/skills/vhs-demo/scripts/inspect.ps1",
+   "a": null,
+   "b": "33eb4266803649ea241fa353bad047b7b5b51a27",
+   "ma": null,
+   "mb": "33eb4266803649ea241fa353bad047b7b5b51a27"
+  },
+  {
+   "path": ".github/skills/vhs-demo/scripts/inspect.sh",
+   "a": null,
+   "b": "6bb52be4639e2b4df3184a860be193d8db25569e",
+   "ma": null,
+   "mb": "6bb52be4639e2b4df3184a860be193d8db25569e"
+  },
+  {
+   "path": ".github/skills/vhs-demo/scripts/preflight.ps1",
+   "a": null,
+   "b": "519209caa864d564f2d070b3ac5f2e491249bd9f",
+   "ma": null,
+   "mb": "519209caa864d564f2d070b3ac5f2e491249bd9f"
+  },
+  {
+   "path": ".github/skills/vhs-demo/scripts/preflight.sh",
+   "a": null,
+   "b": "2b3b87bd93851bde0dc5187ada28eed9c06fdb90",
+   "ma": null,
+   "mb": "2b3b87bd93851bde0dc5187ada28eed9c06fdb90"
+  },
+  {
+   "path": ".github/workflows/bump-go.yml",
+   "a": "9da690b3014d605d42d86d10aa855d39e1fd47d8",
+   "b": "c0f65d6fbee9c5715313acbe9b5b1530c5a9ff87",
+   "ma": "9da690b3014d605d42d86d10aa855d39e1fd47d8",
+   "mb": "c0f65d6fbee9c5715313acbe9b5b1530c5a9ff87"
+  },
+  {
+   "path": ".github/workflows/deployment.yml",
+   "a": "cc731222760c3a301fadeb87c31d8f8ee121dff0",
+   "b": "4fa0bfcdf89947aac947ce48c00e3f96d7249341",
+   "ma": "cc731222760c3a301fadeb87c31d8f8ee121dff0",
+   "mb": "4fa0bfcdf89947aac947ce48c00e3f96d7249341"
+  },
+  {
+   "path": ".github/workflows/scripts/bump-go.sh",
+   "a": "16dd346e815fcc9e0074b38ed8637491d5341660",
+   "b": "c0132734940bb4eb74d65a38afba143b1453b10d",
+   "ma": "16dd346e815fcc9e0074b38ed8637491d5341660",
+   "mb": "c0132734940bb4eb74d65a38afba143b1453b10d"
+  },
+  {
+   "path": "AGENTS.md",
+   "a": "0121472e0a26b1a2f7bf7e80d58d9e73bf5278ac",
+   "b": "28a87020b8d203a82e005afbe83c93e2301160a0",
+   "ma": "ae04c795a30010ad5fcef39a6c2c791c6c6a4d38",
+   "mb": "28a87020b8d203a82e005afbe83c93e2301160a0"
+  },
+  {
+   "path": "CLAUDE.md",
+   "a": null,
+   "b": "43c994c2d3617f947bcb5adf1933e21dabe46bb5",
+   "ma": null,
+   "mb": "43c994c2d3617f947bcb5adf1933e21dabe46bb5"
+  },
+  {
+   "path": "api/queries_repo.go",
+   "a": "41e6780b97d9be2f53e046e5e7d8729f13ca0bf9",
+   "b": "659c06f60181f1b5cc30ece6384dca0d379a9eec",
+   "ma": "41e6780b97d9be2f53e046e5e7d8729f13ca0bf9",
+   "mb": "659c06f60181f1b5cc30ece6384dca0d379a9eec"
+  },
+  {
+   "path": "api/queries_repo_test.go",
+   "a": "59b68ce16bd1542e724fac71979763574f798857",
+   "b": "dca9321d7be7bb72b6fedaa9e8bdee4ed7878567",
+   "ma": "59b68ce16bd1542e724fac71979763574f798857",
+   "mb": "dca9321d7be7bb72b6fedaa9e8bdee4ed7878567"
+  },
+  {
+   "path": "docs/README.md",
+   "a": "35faf36a69f2d8ec8b8ed1b30798438123c0bbda",
+   "b": "8f254b22b8e04712d6306064547502f8d1ef9d56",
+   "ma": "35faf36a69f2d8ec8b8ed1b30798438123c0bbda",
+   "mb": "8f254b22b8e04712d6306064547502f8d1ef9d56"
+  },
+  {
+   "path": "docs/api-and-hosts.md",
+   "a": null,
+   "b": "16f968e9d63e822e17a32b049cc5b317772a4d43",
+   "ma": null,
+   "mb": "16f968e9d63e822e17a32b049cc5b317772a4d43"
+  },
+  {
+   "path": "docs/command-development.md",
+   "a": null,
+   "b": "12480a2c959095a8bf5319c1bb1fb813d371e564",
+   "ma": null,
+   "mb": "12480a2c959095a8bf5319c1bb1fb813d371e564"
+  },
+  {
+   "path": "docs/primer/foundations/README.md",
+   "a": "e743bac022adcb95af93766ff713b60c86328bb9",
+   "b": "b62a2373679b8e25b7bb0b28e432ed70b9faf216",
+   "ma": "e743bac022adcb95af93766ff713b60c86328bb9",
+   "mb": "b62a2373679b8e25b7bb0b28e432ed70b9faf216"
+  },
+  {
+   "path": "docs/release-process-deep-dive.md",
+   "a": "70fbd83aadc16971a4326a704c628bd149b1df4c",
+   "b": "7d7c0753a53f9a62611def1928183ea9fa524460",
+   "ma": "70fbd83aadc16971a4326a704c628bd149b1df4c",
+   "mb": "7d7c0753a53f9a62611def1928183ea9fa524460"
+  },
+  {
+   "path": "docs/testing.md",
+   "a": null,
+   "b": "6006b70ed845f71fe932a117ea38a58791a03983",
+   "ma": null,
+   "mb": "6006b70ed845f71fe932a117ea38a58791a03983"
+  },
+  {
+   "path": "git/client.go",
+   "a": "fe16415651b30f13da4f0e84df01111a10e33a1c",
+   "b": "c08ac65e4d1b5fea698885f1f09557bf8d2d3bcd",
+   "ma": "fe16415651b30f13da4f0e84df01111a10e33a1c",
+   "mb": "c08ac65e4d1b5fea698885f1f09557bf8d2d3bcd"
+  },
+  {
+   "path": "internal/config/config.go",
+   "a": "6467fe77d73eb0c2b5653182cd56dc936f03bd6b",
+   "b": "6f36c7208cf0456eec04f6d7a73c459cbebf2211",
+   "ma": "6467fe77d73eb0c2b5653182cd56dc936f03bd6b",
+   "mb": "6f36c7208cf0456eec04f6d7a73c459cbebf2211"
+  },
+  {
+   "path": "internal/config/config_test.go",
+   "a": "57cca23740ffd390b39f42554bc84a6f35adfefd",
+   "b": "b870ae905dc6906a3d5ae80b5130e66910d240d3",
+   "ma": "57cca23740ffd390b39f42554bc84a6f35adfefd",
+   "mb": "b870ae905dc6906a3d5ae80b5130e66910d240d3"
+  },
+  {
+   "path": "internal/config/test.go",
+   "a": "6f096e9436d000334b98a64bdfb7af334823e9be",
+   "b": "a2e10c5ee6927e3470a4f55761d2cdbaa642b3d9",
+   "ma": "6f096e9436d000334b98a64bdfb7af334823e9be",
+   "mb": "a2e10c5ee6927e3470a4f55761d2cdbaa642b3d9"
+  },
+  {
+   "path": "internal/gh/gh.go",
+   "a": "f8ca185c0b26c13b15ed2164eeb620f3e0be9b6e",
+   "b": "38c08939a7af5bab7df07a5a526d2391083ce50d",
+   "ma": "f8ca185c0b26c13b15ed2164eeb620f3e0be9b6e",
+   "mb": "38c08939a7af5bab7df07a5a526d2391083ce50d"
+  },
+  {
+   "path": "internal/gh/mock/config.go",
+   "a": "31e35cb1899e670246bc327890843ba11d8ae8ba",
+   "b": "c0699e6516a1e73a16b5d32a0d6e6929fca7fd39",
+   "ma": "31e35cb1899e670246bc327890843ba11d8ae8ba",
+   "mb": "c0699e6516a1e73a16b5d32a0d6e6929fca7fd39"
+  },
+  {
+   "path": "pkg/cmd/auth/login/login.go",
+   "a": "24d30c562440d64c1eeafca85f71e08e5e69aa3c",
+   "b": "427d32d3a5b410305d8024c4a775aced2fbd2388",
+   "ma": "24d30c562440d64c1eeafca85f71e08e5e69aa3c",
+   "mb": "427d32d3a5b410305d8024c4a775aced2fbd2388"
+  },
+  {
+   "path": "pkg/cmd/auth/login/login_test.go",
+   "a": "f03792bc2202a3532b97853fbec117845638e837",
+   "b": "d66d34b7c77067c653b626bb9d261eadafd6f347",
+   "ma": "f03792bc2202a3532b97853fbec117845638e837",
+   "mb": "d66d34b7c77067c653b626bb9d261eadafd6f347"
+  },
+  {
+   "path": "pkg/cmd/auth/refresh/refresh.go",
+   "a": "8ef5e7ac57be36c3bdf0d0afcc22cb0a6b3786be",
+   "b": "0fc53a2288fc4349d66a537cc42aac45f194ec9a",
+   "ma": "8ef5e7ac57be36c3bdf0d0afcc22cb0a6b3786be",
+   "mb": "0fc53a2288fc4349d66a537cc42aac45f194ec9a"
+  },
+  {
+   "path": "pkg/cmd/auth/refresh/refresh_test.go",
+   "a": "9353de39e747870472c9f87199c0d4aa3deb2b31",
+   "b": "868c44a0713b8f23d782cabc5ea505dc2c8e05c8",
+   "ma": "9353de39e747870472c9f87199c0d4aa3deb2b31",
+   "mb": "868c44a0713b8f23d782cabc5ea505dc2c8e05c8"
+  },
+  {
+   "path": "pkg/cmd/auth/shared/git_credential.go",
+   "a": "e3136de43b049649ad5c4a2f363aff77c0ba9899",
+   "b": "d61d7090a7d39727a578e8c1e811d4aa5ea34111",
+   "ma": "e3136de43b049649ad5c4a2f363aff77c0ba9899",
+   "mb": "d61d7090a7d39727a578e8c1e811d4aa5ea34111"
+  },
+  {
+   "path": "pkg/cmd/auth/shared/login_flow.go",
+   "a": "a43f919b05049d840ce67aaf58293082c1d2acd3",
+   "b": "a02707791bafadad933b548aabc2ece0382e3c65",
+   "ma": "a43f919b05049d840ce67aaf58293082c1d2acd3",
+   "mb": "a02707791bafadad933b548aabc2ece0382e3c65"
+  },
+  {
+   "path": "pkg/cmd/auth/shared/login_flow_test.go",
+   "a": "31cf2c107e4a22f247aee522d3b8ef9ff547ccb2",
+   "b": "f16bb0711883cc5ddbfe1ae52ed27f552d54e575",
+   "ma": "31cf2c107e4a22f247aee522d3b8ef9ff547ccb2",
+   "mb": "f16bb0711883cc5ddbfe1ae52ed27f552d54e575"
+  },
+  {
+   "path": "pkg/cmd/config/list/list_test.go",
+   "a": "3a04647fdac181ec94657002b126390b9d22f8e2",
+   "b": "8bca4739aea443097320404c745056c4f47171f5",
+   "ma": "3a04647fdac181ec94657002b126390b9d22f8e2",
+   "mb": "8bca4739aea443097320404c745056c4f47171f5"
+  },
+  {
+   "path": "pkg/cmd/config/set/set.go",
+   "a": "e592d1efc1eee8557f343aace8aed335edb40a9a",
+   "b": "da15dfd04cf61fb3de9851158930861c8009a447",
+   "ma": "e592d1efc1eee8557f343aace8aed335edb40a9a",
+   "mb": "da15dfd04cf61fb3de9851158930861c8009a447"
+  },
+  {
+   "path": "pkg/cmd/config/set/set_test.go",
+   "a": "a03207cf7938a8e350bd85d2aac19605e0f670ca",
+   "b": "17ecda318f741d9816c4733546807d1ae69b86e2",
+   "ma": "a03207cf7938a8e350bd85d2aac19605e0f670ca",
+   "mb": "17ecda318f741d9816c4733546807d1ae69b86e2"
+  },
+  {
+   "path": "pkg/cmd/repo/clone/clone.go",
+   "a": "b29b25038b6c637ffa6740d6d35fd338e64e23d4",
+   "b": "8e00791b0a1573c3cba103d35461d9e011f00c79",
+   "ma": "b29b25038b6c637ffa6740d6d35fd338e64e23d4",
+   "mb": "8e00791b0a1573c3cba103d35461d9e011f00c79"
+  },
+  {
+   "path": "pkg/cmd/repo/clone/clone_test.go",
+   "a": "ea074242b7c24aff2fbcd7b8faf9940b0c93822d",
+   "b": "7e9a39da73afb7546f9bcebe82c7b242be547ec4",
+   "ma": "ea074242b7c24aff2fbcd7b8faf9940b0c93822d",
+   "mb": "7e9a39da73afb7546f9bcebe82c7b242be547ec4"
+  },
+  {
+   "path": "pkg/cmd/repo/create/create.go",
+   "a": "be0be2dddc2620783f2a351eef4f110556f3ae95",
+   "b": "f10d6a6ff8d29c50d91b5853ce21f4e857fc79a1",
+   "ma": "be0be2dddc2620783f2a351eef4f110556f3ae95",
+   "mb": "f10d6a6ff8d29c50d91b5853ce21f4e857fc79a1"
+  },
+  {
+   "path": "pkg/cmd/repo/fork/fork.go",
+   "a": "e1e6a335183ff2160df3a782deddf4e3b1e231ab",
+   "b": "2b17ecef6574ac635ff9146faa871af9e90500fc",
+   "ma": "e1e6a335183ff2160df3a782deddf4e3b1e231ab",
+   "mb": "2b17ecef6574ac635ff9146faa871af9e90500fc"
+  },
+  {
+   "path": "script/distributions",
+   "a": "d18d15aaf5a5b23eab7054b786bbb65dd888ce35",
+   "b": "11fae18b5db2469c829249b2fba1d2ae21d4bef7",
+   "ma": "d18d15aaf5a5b23eab7054b786bbb65dd888ce35",
+   "mb": "11fae18b5db2469c829249b2fba1d2ae21d4bef7"
+  },
+  {
+   "path": "script/rpmmacros",
+   "a": "8a691d41a55b40465205d08c77e19e2de986c7ee",
+   "b": "cf8aa193adaf4b88968fb1f41190c32e99ad48ff",
+   "ma": "8a691d41a55b40465205d08c77e19e2de986c7ee",
+   "mb": "cf8aa193adaf4b88968fb1f41190c32e99ad48ff"
+  }
+ ]
+}

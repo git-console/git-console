@@ -32,6 +32,12 @@
 //!   changes to it differ, also when both heads hold the same file there
 //!   (part of the PR went into the new base); its counts are GitHub's
 //!   (`own_files`). A cut list leaves the compare incomplete: no total.
+//!   NEX-346 (founder, 2026-11-10): the author's own changes come first.
+//!   A file both heads hold the same only moved with the new base
+//!   (`only_moved`) and folds; a file whose two own patches differ only
+//!   in context is the base's when the older own change merged onto the
+//!   new base gives the newer head's file (`same_after_rebase`). With no
+//!   file of the PR's left, the compare is a rebase only.
 //! - `BaseNotKnown`: a head is in the base (a merged PR), so its merge
 //!   base says nothing. The files come from the two trees; nothing is
 //!   folded and nothing counted.
@@ -207,6 +213,24 @@ pub struct CompareFile {
     pub from_base: Option<bool>,
 }
 
+impl CompareFile {
+    /// After a new base (NEX-346): both heads hold the same file, but the
+    /// PR's own change to it differs, because part of the PR went into the
+    /// new base. The author did not change it: it only moved with the
+    /// new base (`=`).
+    pub fn only_moved(&self) -> bool {
+        self.from_base == Some(false) && self.status == FileStatus::Unchanged && !self.dir
+    }
+
+    /// A file `same_after_rebase` found to be a rebase only (NEX-346):
+    /// the base's, as a file the PR changed the same way in both
+    /// versions. The base's files carry no counts.
+    pub fn into_base(&mut self) {
+        self.from_base = Some(true);
+        self.lines = Lines::NotCounted;
+    }
+}
+
 /// Two versions compared, as one read got them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Compare {
@@ -234,9 +258,27 @@ pub struct Compare {
 
 impl Compare {
     /// The files the PR changed, by place in `files`: all but the
-    /// base's own.
+    /// base's own and those that only moved with the new base (NEX-346).
     pub fn pr_files(&self) -> impl Iterator<Item = usize> + '_ {
-        (0..self.files.len()).filter(|&i| self.files[i].from_base != Some(true))
+        (0..self.files.len())
+            .filter(|&i| self.files[i].from_base != Some(true) && !self.files[i].only_moved())
+    }
+
+    /// The files that only moved with the new base (NEX-346): the same
+    /// at both heads (`=`).
+    pub fn moved_files(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.files.len()).filter(|&i| self.files[i].only_moved())
+    }
+
+    /// After a new base (NEX-346): every path is listed, both own changes
+    /// were listed whole, and no file is the PR's. The author changed
+    /// nothing; the new version is a rebase only. `false` when that is
+    /// not known.
+    pub fn rebase_only(&self) -> bool {
+        self.how == How::NewBase
+            && self.complete
+            && self.own_complete == Some(true)
+            && self.pr_files().next().is_none()
     }
 
     /// The files only the new base changed.
@@ -585,6 +627,166 @@ pub fn own_files(
     )
 }
 
+/// Files checked at most in one compare for a rebase only (NEX-346):
+/// four blobs each. A file past it stays the PR's.
+pub const MAX_REBASE_CHECKS: usize = 8;
+
+/// A merge of three blobs that takes longer is not decided: the file
+/// stays the PR's.
+pub const REBASE_DEADLINE: Duration = Duration::from_secs(1);
+
+/// The lines a patch adds and removes, in order, without its context and
+/// its `@@` lines.
+fn changed_lines(patch: &str) -> Vec<&str> {
+    patch
+        .split('\n')
+        .filter(|l| l.starts_with('+') || l.starts_with('-') || l.starts_with('\\'))
+        .collect()
+}
+
+/// After a new base (NEX-346): the PR's files whose two own changes add
+/// and remove the same lines in the same order, and differ only in their
+/// context (the new base changed a line near the PR's). Only a file both
+/// versions modify at one path, with a blob at each head and a patch
+/// from GitHub on each side. These files may be a rebase only:
+/// `same_after_rebase` decides with their blobs.
+pub fn rebase_candidates(files: &[CompareFile], a: &OwnChange, b: &OwnChange) -> Vec<usize> {
+    let plain = |f: &OwnFile| f.status == FileStatus::Modified && f.previous_path.is_none();
+    (0..files.len())
+        .filter(|&i| {
+            let f = &files[i];
+            if f.from_base != Some(false)
+                || f.dir
+                || f.status != FileStatus::Modified
+                || f.previous_path.is_some()
+                || f.a_blob.is_none()
+                || f.b_blob.is_none()
+            {
+                return false;
+            }
+            let (Some(x), Some(y)) = (a.file(&f.path), b.file(&f.path)) else {
+                return false;
+            };
+            match (&x.patch, &y.patch) {
+                (Some(p), Some(q)) => {
+                    plain(x)
+                        && plain(y)
+                        && x.lines == y.lines
+                        && changed_lines(p) == changed_lines(q)
+                }
+                _ => false,
+            }
+        })
+        .collect()
+}
+
+/// A text's lines, each with its newline.
+fn lines(t: &str) -> Vec<&str> {
+    t.split_inclusive('\n').collect()
+}
+
+/// One place where a diff changes the old text: lines `start..end` of
+/// it become `new`.
+#[derive(Debug, PartialEq, Eq)]
+struct Edit<'x> {
+    start: usize,
+    end: usize,
+    new: Vec<&'x str>,
+}
+
+/// The edits from `old` to `new`, each a run of changed lines. `None`
+/// past `deadline`.
+fn edits<'x>(old: &[&'x str], new: &[&'x str], deadline: Instant) -> Option<Vec<Edit<'x>>> {
+    use similar::{Algorithm, DiffOp, capture_diff_slices_deadline};
+    let ops = capture_diff_slices_deadline(Algorithm::Myers, old, new, Some(deadline));
+    if Instant::now() >= deadline {
+        return None;
+    }
+    let mut out: Vec<Edit<'x>> = Vec::new();
+    let mut new_end = 0;
+    for op in ops {
+        if let DiffOp::Equal { .. } = op {
+            continue;
+        }
+        let (o, n) = (op.old_range(), op.new_range());
+        match out.last_mut() {
+            // A delete and an insert at one place are one edit.
+            Some(last) if last.end == o.start && new_end == n.start => {
+                last.end = o.end;
+                last.new.extend_from_slice(&new[n.clone()]);
+            }
+            _ => out.push(Edit {
+                start: o.start,
+                end: o.end,
+                new: new[n.clone()].to_vec(),
+            }),
+        }
+        new_end = n.end;
+    }
+    Some(out)
+}
+
+/// After a new base (NEX-346): whether the newer head's file is exactly
+/// the older version's own change applied to the new base, as Gerrit
+/// decides a trivial rebase (it cherry-picks the old patch set onto the
+/// new parent and compares the trees). `base_a` and `head_a` are the
+/// file at the older version's merge base and head, `base_b` and
+/// `head_b` at the newer one's. A three-way merge from `base_a` takes
+/// the base's edits (`base_a → base_b`) and the PR's (`base_a →
+/// head_a`). Two edits that overlap or touch must be the same edit, else
+/// it is a conflict. A conflict, a merge that does not give `head_b`, or
+/// a diff past `deadline` is `false`: the file stays the PR's. So a real
+/// change is never called a rebase only.
+pub fn same_after_rebase(
+    base_a: &str,
+    base_b: &str,
+    head_a: &str,
+    head_b: &str,
+    deadline: Duration,
+) -> bool {
+    let (o, x, y) = (lines(base_a), lines(base_b), lines(head_a));
+    let until = Instant::now() + deadline;
+    let (Some(base), Some(pr)) = (edits(&o, &x, until), edits(&o, &y, until)) else {
+        return false;
+    };
+    let mut merged: Vec<&str> = Vec::with_capacity(y.len() + x.len());
+    let (mut i, mut j, mut at) = (0, 0, 0);
+    loop {
+        let next = match (base.get(i), pr.get(j)) {
+            (None, None) => break,
+            (Some(e), None) => {
+                i += 1;
+                e
+            }
+            (None, Some(e)) => {
+                j += 1;
+                e
+            }
+            (Some(e), Some(f)) if e.start <= f.end && f.start <= e.end => {
+                if e != f {
+                    return false;
+                }
+                i += 1;
+                j += 1;
+                e
+            }
+            (Some(e), Some(f)) if e.start < f.start => {
+                i += 1;
+                e
+            }
+            (Some(_), Some(f)) => {
+                j += 1;
+                f
+            }
+        };
+        merged.extend_from_slice(&o[at..next.start]);
+        merged.extend_from_slice(&next.new);
+        at = next.end;
+    }
+    merged.extend_from_slice(&o[at..]);
+    merged.concat() == head_b
+}
+
 /// Lines added and removed from `old` to `new`, as git counts them: a
 /// line is its text with its newline, so a missing last newline counts
 /// as a change. `None` when the diff takes longer than `deadline`: a cut
@@ -622,6 +824,8 @@ pub struct Ask {
     pub pr_node_id: String,
     /// The repo's numeric ID (REST paths by ID survive renames).
     pub repo_db_id: u64,
+    /// The repo as `owner/name`: blobs are read by it (NEX-346).
+    pub full_name: String,
     pub a: String,
     pub b: String,
 }
@@ -688,6 +892,7 @@ pub async fn read<P: crate::provider::Provider>(
     let ask = Ask {
         pr_node_id: pr.node_id,
         repo_db_id: id.repo_db_id,
+        full_name: pr.summary.pr_ref.full_name,
         a: a.to_owned(),
         b: b.to_owned(),
     };
@@ -888,6 +1093,245 @@ pub fn threads_by_path(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pair of versions of cli/cli#14356, cut from GitHub's answers
+    /// (2026-11-11): each version's own change (REST compare of its merge
+    /// base and its head, page 1) and the paths where the heads differ,
+    /// with the blob of each of the four commits (from git). In the v8..v9
+    /// fixture the patches of files both heads hold the same are stand-ins
+    /// (a hash of the patch without its numbers), so equal patches stay
+    /// equal; the file stays small.
+    struct Pair {
+        walked: Vec<CompareFile>,
+        a: OwnChange,
+        b: OwnChange,
+        blobs: Option<serde_json::Value>,
+    }
+
+    fn pair(name: &str) -> Pair {
+        let path = format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+        let v: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let s = |x: &serde_json::Value| x.as_str().map(str::to_owned);
+        let own = |o: &serde_json::Value| OwnChange {
+            complete: o["files"].as_array().unwrap().len() < MAX_FILES,
+            files: o["files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|f| OwnFile {
+                    path: s(&f["filename"]).unwrap(),
+                    previous_path: s(&f["previous_filename"]),
+                    status: FileStatus::parse(f["status"].as_str().unwrap()),
+                    blob: s(&f["sha"]),
+                    lines: Lines::Counted {
+                        additions: f["additions"].as_u64().unwrap(),
+                        deletions: f["deletions"].as_u64().unwrap(),
+                    },
+                    patch: s(&f["patch"]),
+                })
+                .collect(),
+        };
+        let same = |h: &serde_json::Value, m: &serde_json::Value| h == m;
+        let walked = v["walked"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| CompareFile {
+                path: s(&w["path"]).unwrap(),
+                previous_path: None,
+                status: match (w["a"].is_null(), w["b"].is_null()) {
+                    (true, _) => FileStatus::Added,
+                    (_, true) => FileStatus::Removed,
+                    _ => FileStatus::Modified,
+                },
+                dir: false,
+                a_blob: s(&w["a"]),
+                b_blob: s(&w["b"]),
+                lines: Lines::NotCounted,
+                from_base: Some(same(&w["a"], &w["ma"]) && same(&w["b"], &w["mb"])),
+            })
+            .collect();
+        Pair {
+            walked,
+            a: own(&v["own_a"]),
+            b: own(&v["own_b"]),
+            blobs: v.get("blobs").cloned(),
+        }
+    }
+
+    fn joined(p: &Pair) -> Compare {
+        let (files, complete, own_complete) = own_files(p.walked.clone(), true, &p.a, &p.b);
+        Compare {
+            files,
+            complete,
+            own_complete: Some(own_complete),
+            ..compare(How::NewBase, Vec::new())
+        }
+    }
+
+    /// cli/cli#14356 v8..v9 (NEX-346): 157 files differ in the PR's own
+    /// change, but the heads hold the same file at 156 of them: part of
+    /// the PR went into the new base. Only AGENTS.md is the author's: v9
+    /// no longer changes it (the base rewrote the file).
+    #[test]
+    fn files_the_same_at_both_heads_only_moved_with_the_base() {
+        let p = pair("compare_cli_14356_v8_v9.json");
+        let c = joined(&p);
+        assert_eq!(c.moved_files().count(), 156);
+        assert!(
+            c.moved_files()
+                .all(|i| c.files[i].status == FileStatus::Unchanged)
+        );
+        let pr: Vec<&str> = c.pr_files().map(|i| c.files[i].path.as_str()).collect();
+        assert_eq!(pr, ["AGENTS.md"]);
+        let agents = &c.files[c.pr_files().next().unwrap()];
+        let size = |additions, deletions| Size {
+            additions,
+            deletions,
+        };
+        assert_eq!(
+            agents.lines,
+            Lines::Own(Own {
+                now: size(0, 0),
+                was: size(4, 0)
+            })
+        );
+        assert_eq!(c.base_files().count(), 42);
+        // The totals hold the author's files only.
+        let t = c.totals().unwrap();
+        assert_eq!((t.additions, t.deletions, t.was), (0, 0, Some(size(4, 0))));
+        assert!(!c.rebase_only());
+        // v9 does not change AGENTS.md: no three-way merge to try.
+        assert!(rebase_candidates(&c.files, &p.a, &p.b).is_empty());
+    }
+
+    /// cli/cli#14356 v17..v18 (NEX-346): a pure rebase. GitHub's two
+    /// patches of acceptance/README.md add and remove the same lines, but
+    /// one context line differs: the new base changed it. `git range-diff`
+    /// marks the pair `!`. The three-way merge of the four blobs gives
+    /// v18's file exactly, so it is the base's, and the compare is a
+    /// rebase only.
+    #[test]
+    fn a_context_line_the_base_changed_is_a_rebase_only() {
+        let p = pair("compare_cli_14356_v17_v18.json");
+        let mut c = joined(&p);
+        let pr: Vec<&str> = c.pr_files().map(|i| c.files[i].path.as_str()).collect();
+        assert_eq!(pr, ["acceptance/README.md"], "the patches differ");
+        let found = rebase_candidates(&c.files, &p.a, &p.b);
+        assert_eq!(found.len(), 1);
+        assert_eq!(c.files[found[0]].path, "acceptance/README.md");
+        let blobs = p.blobs.unwrap();
+        let blob = |k: &str| blobs[k].as_str().unwrap().to_owned();
+        let (ma, a, mb, b) = (blob("ma"), blob("a"), blob("mb"), blob("b"));
+        let long = Duration::from_secs(5);
+        assert!(same_after_rebase(&ma, &mb, &a, &b, long));
+        c.files[found[0]].into_base();
+        assert!(c.rebase_only());
+        assert_eq!(c.pr_files().count(), 0);
+
+        // Changes of the author's own never pass, on the same text.
+        // One added line changed:
+        let edited = b.replacen("Users with write access", "Users with admin access", 1);
+        assert_ne!(edited, b);
+        assert!(!same_after_rebase(&ma, &mb, &a, &edited, long));
+        // The PR's new paragraph moved to the end of the file: the same
+        // lines added, at another place.
+        let para = b
+            .split("\n\n")
+            .find(|p| p.starts_with("Users with write access"))
+            .unwrap()
+            .to_owned();
+        let moved = format!("{}{para}\n\n", b.replacen(&format!("{para}\n\n"), "", 1));
+        assert_ne!(moved, b);
+        assert!(!same_after_rebase(&ma, &mb, &a, &moved, long));
+        // The author also took the base's line back out.
+        assert!(!same_after_rebase(&ma, &mb, &a, &a, long));
+        // A merge past its deadline decides nothing.
+        assert!(!same_after_rebase(&ma, &mb, &a, &b, Duration::ZERO));
+    }
+
+    /// The three-way merge on small texts (NEX-346): edits apart merge;
+    /// edits that overlap or touch must be the same edit.
+    #[test]
+    fn a_merge_of_three_blobs_takes_both_sides_or_none() {
+        let long = Duration::from_secs(5);
+        let o = "1\n2\n3\n4\n5\n6\n";
+        // The base changes 1, the PR changes 5: apart.
+        let base = "one\n2\n3\n4\n5\n6\n";
+        let pr = "1\n2\n3\n4\nfive\n6\n";
+        assert!(same_after_rebase(
+            o,
+            base,
+            pr,
+            "one\n2\n3\n4\nfive\n6\n",
+            long
+        ));
+        assert!(!same_after_rebase(
+            o,
+            base,
+            pr,
+            "1\n2\n3\n4\nfive\n6\n",
+            long
+        ));
+        // Next to each other: a conflict, never a guess.
+        let base = "1\n2\nthree\n4\n5\n6\n";
+        let pr = "1\n2\n3\nfour\n5\n6\n";
+        assert!(!same_after_rebase(
+            o,
+            base,
+            pr,
+            "1\n2\nthree\nfour\n5\n6\n",
+            long
+        ));
+        // Both made the same edit: taken once, as git takes it.
+        let both = "1\n2\n3\nfour\n5\n6\n";
+        assert!(same_after_rebase(o, both, both, both, long));
+        // Two inserts at one place: their order is not known.
+        let base = "1\n2\nb\n3\n4\n5\n6\n";
+        let pr = "1\n2\np\n3\n4\n5\n6\n";
+        assert!(!same_after_rebase(
+            o,
+            base,
+            pr,
+            "1\n2\nb\np\n3\n4\n5\n6\n",
+            long
+        ));
+        // A missing last newline counts.
+        assert!(!same_after_rebase(o, o, o, "1\n2\n3\n4\n5\n6", long));
+    }
+
+    /// Only a plain modification with the same added and removed lines on
+    /// both sides is a candidate (NEX-346).
+    #[test]
+    fn candidates_add_and_remove_the_same_lines() {
+        let walked = |path: &str| CompareFile {
+            path: path.into(),
+            previous_path: None,
+            status: FileStatus::Modified,
+            dir: false,
+            a_blob: Some("1".repeat(40)),
+            b_blob: Some("2".repeat(40)),
+            lines: Lines::NotCounted,
+            from_base: Some(false),
+        };
+        let a = OwnChange {
+            files: vec![
+                own("ctx.rs", "@@ -1,2 +1,3 @@ fn x\n a\n+b\n c", 1, 0),
+                own("real.rs", "@@ -1,2 +1,3 @@\n a\n+b\n c", 1, 0),
+            ],
+            complete: true,
+        };
+        let b = OwnChange {
+            files: vec![
+                own("ctx.rs", "@@ -9,2 +9,3 @@ fn y\n A\n+b\n c", 1, 0),
+                own("real.rs", "@@ -1,2 +1,3 @@\n a\n+B\n c", 1, 0),
+            ],
+            complete: true,
+        };
+        let files = vec![walked("ctx.rs"), walked("real.rs")];
+        assert_eq!(rebase_candidates(&files, &a, &b), [0]);
+    }
 
     #[test]
     fn lines_count_as_git_counts_them() {

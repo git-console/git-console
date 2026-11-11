@@ -6235,6 +6235,7 @@ mod xray {
         ngt_core::xray::compare::Ask {
             pr_node_id: PR_NODE.into(),
             repo_db_id: 600_886_023,
+            full_name: "ratatui/ratatui".into(),
             a: a.into(),
             b: b.into(),
         }
@@ -7221,7 +7222,7 @@ mod xray {
         assert_eq!(git.len(), 14);
         assert_eq!(
             d.rows.diff.files[0].patch.as_deref(),
-            Some(format!("@@ 0 lines kept in both changes @@\n{}", git.join("\n")).as_str())
+            Some(format!("@@ from the start of both changes @@\n{}", git.join("\n")).as_str())
         );
         assert!(job.unwrap().run().painted.is_some(), "Go takes colour");
         assert_eq!(
@@ -7646,6 +7647,145 @@ mod xray {
             .collect();
         assert_eq!(got, [("base.rs", Some(true)), ("doc", None), ("sub", None)]);
         mock.assert_async().await;
+    }
+
+    /// cli/cli#14356 v17..v18, a pure rebase (NEX-346): GitHub's two
+    /// patches of acceptance/README.md differ only in one context line
+    /// the new base changed. The four blobs are read in one query, and
+    /// the older own change merged onto the new base gives v18's file: it
+    /// folds with the base's files. A newer file with one more change of
+    /// the author's stays the PR's. The own changes and blobs are GitHub's
+    /// and git's (the core fixture); the trees are made up around them,
+    /// in GitHub's shape.
+    #[tokio::test]
+    async fn a_context_line_the_base_changed_folds_after_a_check_of_the_blobs() {
+        use ngt_core::xray::compare::{How, Lines};
+        let pair: Value = serde_json::from_str(
+            &std::fs::read_to_string(format!(
+                "{}/../core/tests/fixtures/compare_cli_14356_v17_v18.json",
+                env!("CARGO_MANIFEST_DIR")
+            ))
+            .unwrap(),
+        )
+        .unwrap();
+        let readme = "acceptance/README.md";
+        let walked = pair["walked"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|w| w["path"] == readme)
+            .unwrap()
+            .clone();
+        let edited = pair["blobs"]["b"].as_str().unwrap().replacen(
+            "Users with write access",
+            "Users with admin access",
+            1,
+        );
+        for (b_text, rebased) in [
+            (pair["blobs"]["b"].as_str().unwrap(), true),
+            (&edited, false),
+        ] {
+            let (server, gh) = setup().await;
+            let t = |c: char| c.to_string().repeat(40);
+            let e = |name: &str, kind: &str, oid: &Value| json!({ "name": name, "type": kind, "oid": oid });
+            let mut start = fixture("compare_start_ratatui_v3_group.json");
+            start["data"]["node"]["repository"]["a"]["tree"]["oid"] = json!(t('a'));
+            start["data"]["node"]["repository"]["b"]["tree"]["oid"] = json!(t('b'));
+            server
+                .mock_async(|when, then| {
+                    when.method("POST").body_includes("object(oid: $a)");
+                    then.status(200).json_body(start);
+                })
+                .await;
+            for (base, tree) in [(MB_OLD, 'c'), (MB_NEW, 'd')] {
+                let mut answer = fixture("compare_page2_ratatui_v3.json");
+                answer["merge_base_commit"]["sha"] = json!(base);
+                answer["merge_base_commit"]["commit"]["tree"]["sha"] = json!(t(tree));
+                let to = if base == MB_OLD { V3 } else { GROUP };
+                server
+                    .mock_async(|when, then| {
+                        when.method("GET").path(compare_path(BASE, to));
+                        then.status(200).json_body(answer);
+                    })
+                    .await;
+            }
+            // a, b: the heads; c, d: their merge bases; 5, 6, 7, 8: the
+            // `acceptance` directory in each.
+            let dir = |oid: char| json!({ "entries": [ e("acceptance", "tree", &json!(t(oid))) ] });
+            let file = |k: &str| json!({ "entries": [ e("README.md", "blob", &walked[k]) ] });
+            let trees = json!({ "data": { "node": {
+                "t0": dir('5'), "t1": dir('6'), "t2": dir('7'), "t3": dir('8'),
+            } } });
+            let inner = json!({ "data": { "node": {
+                "t0": file("a"), "t1": file("b"), "t2": file("ma"), "t3": file("mb"),
+            } } });
+            for (first, answer) in [(t('a'), trees), (t('5'), inner)] {
+                server
+                    .mock_async(|when, then| {
+                        when.method("POST")
+                            .body_includes("entries")
+                            .json_body_includes(
+                                json!({ "variables": { "t0": first } }).to_string(),
+                            );
+                        then.status(200).json_body(answer);
+                    })
+                    .await;
+            }
+            for (base, head, key) in [(MB_OLD, V3, "own_a"), (MB_NEW, GROUP, "own_b")] {
+                let mut own = fixture("compare_own_ratatui_v3.json");
+                let files: Vec<Value> = pair[key]["files"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|f| f["filename"] == readme)
+                    .cloned()
+                    .collect();
+                own["files"] = json!(files);
+                server
+                    .mock_async(|when, then| {
+                        when.method("GET")
+                            .path(compare_path(base, head))
+                            .query_param_missing("page");
+                        then.status(200).json_body(own);
+                    })
+                    .await;
+            }
+            // The four blobs, in the order asked: each merge base before
+            // its head.
+            let blob = |text: &str| json!({ "byteSize": text.len(), "isBinary": false, "isTruncated": false, "text": text });
+            let blobs = json!({ "data": { "repository": {
+                "b0": blob(pair["blobs"]["ma"].as_str().unwrap()),
+                "b1": blob(pair["blobs"]["a"].as_str().unwrap()),
+                "b2": blob(pair["blobs"]["mb"].as_str().unwrap()),
+                "b3": blob(b_text),
+            } } });
+            let read = server
+                .mock_async(|when, then| {
+                    when.method("POST")
+                        .body_includes("expression")
+                        .json_body_includes(
+                            json!({ "variables": { "owner": "ratatui", "name": "ratatui", "e0": walked["ma"] } })
+                                .to_string(),
+                        );
+                    then.status(200).json_body(blobs);
+                })
+                .await;
+            let c = gh.compare_versions(&ask(V3, GROUP), 9).await.unwrap();
+            assert_eq!(c.how, How::NewBase);
+            assert_eq!(c.files.len(), 1);
+            let f = &c.files[0];
+            assert_eq!(f.path, readme);
+            read.assert_async().await;
+            if rebased {
+                assert_eq!(f.from_base, Some(true), "a rebase only");
+                assert_eq!(f.lines, Lines::NotCounted);
+                assert!(c.rebase_only());
+            } else {
+                assert_eq!(f.from_base, Some(false), "the author's own change");
+                assert!(matches!(f.lines, Lines::Own(_)));
+                assert!(!c.rebase_only());
+            }
+        }
     }
 
     /// GitHub's compare gives a binary 0 added, 0 removed and no patch

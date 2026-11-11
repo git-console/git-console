@@ -24084,13 +24084,13 @@ mod xray_view {
                 ),
                 "{screen}"
             );
-            assert!(screen.contains("3 files changed only by the new base · l unfolds"));
+            assert!(screen.contains("3 files changed only by the new base · l show"));
             assert!(!screen.contains("Cargo.lock"), "{screen}");
             assert!(row_of(&screen, "vendor/zlib").contains("base not checked"));
             h.press(KeyCode::Char('l'));
             let screen = h.screen(120, 24);
             assert!(!row_of(&screen, "Cargo.lock").contains('+'), "{screen}");
-            assert!(screen.contains("h folds"), "{screen}");
+            assert!(screen.contains("h hide"), "{screen}");
             h.press(KeyCode::Char('G'));
             h.press(KeyCode::Char('h'));
             assert!(!h.screen(120, 24).contains("Cargo.lock"));
@@ -24486,8 +24486,78 @@ mod xray_view {
             );
         }
 
+        /// NEX-346: a new base and no change of the author's (cli/cli#14356
+        /// v17..v18 in shape): the files the same at both heads and the
+        /// base's own fold; the header gives the answer.
+        fn rebase_only() -> Compare {
+            use ngt_core::xray::compare::{Own, Size};
+            let mut c = new_base();
+            let size = |additions, deletions| Size {
+                additions,
+                deletions,
+            };
+            let moved = |path: &str, now: Size, was: Size| {
+                let mut f = file(path, "unchanged", Lines::Own(Own { now, was }), Some(false));
+                f.a_blob = f.b_blob.clone();
+                f
+            };
+            c.files = vec![
+                file("README.md", "modified", Lines::NotCounted, Some(true)),
+                moved("script/run-acceptance", size(93, 0), size(95, 1)),
+                file("src/client.rs", "modified", Lines::NotCounted, Some(true)),
+                moved("src/upstreamed.rs", size(0, 0), size(365, 0)),
+            ];
+            c
+        }
+
+        fn rebase_only_shown(icons: IconSet) -> Harness {
+            let mut h = shown(icons, rebase_only(), false);
+            // The cursor starts on the first fold.
+            h.press(KeyCode::Char('l'));
+            h
+        }
+
+        #[test]
+        fn a_rebase_only_says_so_first() {
+            let screen = shown(IconSet::Unicode, rebase_only(), false).screen(120, 24);
+            assert!(
+                screen.contains("rebase only: no change of the PR's own"),
+                "{screen}"
+            );
+            assert!(!screen.contains("own change to"), "{screen}");
+            let screen = rebase_only_shown(IconSet::Unicode).screen(120, 24);
+            assert!(
+                row_of(&screen, "src/upstreamed.rs")
+                    .contains("= src/upstreamed.rs  the PR no longer changes it (was +365 −0)"),
+                "{screen}"
+            );
+            // A file of the author's: no longer a rebase only.
+            let mut c = rebase_only();
+            c.files[0].from_base = Some(false);
+            let screen = shown(IconSet::Unicode, c, false).screen(120, 24);
+            assert!(!screen.contains("rebase only"), "{screen}");
+        }
+
+        #[test]
+        fn rebase_only_80x24() {
+            insta::assert_snapshot!(rebase_only_shown(IconSet::Unicode).screen(80, 24));
+        }
+
+        #[test]
+        fn rebase_only_200x50() {
+            insta::assert_snapshot!(rebase_only_shown(IconSet::Unicode).screen(200, 50));
+        }
+
+        #[test]
+        fn rebase_only_ascii_80x24() {
+            insta::assert_snapshot!(rebase_only_shown(IconSet::Ascii).screen(80, 24));
+        }
+
         /// Review of #294: a file whose heads are the same but whose own
-        /// change differs is the PR's ('='), with both sizes; a list
+        /// change differs shows both sizes; NEX-346: it only moved with the
+        /// new base, so it folds after the PR's files, and the fold says
+        /// what `=` means; a file the newer version no longer changes
+        /// says so; a list
         /// GitHub cut gives no total and says which files it may leave
         /// out; a note-only patch of patches drops the marks' legend.
         #[test]
@@ -24512,14 +24582,47 @@ mod xray_view {
             same_head.a_blob = same_head.b_blob.clone();
             c.files.push(same_head);
             c.files.sort_by(|x, y| x.path.cmp(&y.path));
-            let screen = shown(IconSet::Unicode, c.clone(), false).screen(120, 24);
+            let mut h = shown(IconSet::Unicode, c.clone(), false);
+            let screen = h.screen(120, 24);
+            assert!(!screen.contains("src/upstreamed.rs"), "folded: {screen}");
+            assert!(
+                screen.contains("▸ 1 file only moved with the new base · l show"),
+                "{screen}"
+            );
+            assert!(
+                screen.contains("the PR's own change to 1 of 2 files"),
+                "{screen}"
+            );
+            h.press(KeyCode::Char('l'));
+            let screen = h.screen(120, 24);
             assert!(
                 row_of(&screen, "src/upstreamed.rs")
                     .contains("= src/upstreamed.rs  +1 −0 (was +9 −2)"),
                 "{screen}"
             );
             assert!(
-                screen.contains("the PR's own change to 2 of 3 files"),
+                screen.contains(
+                    "▾ 1 file only moved with the new base · = same file at both heads · h hide"
+                ),
+                "{screen}"
+            );
+            assert!(
+                screen.contains("▸ 3 files changed only by the new base · l show"),
+                "the base's stay folded: {screen}"
+            );
+            // The newer version does not change the file any more.
+            let mut gone = c.clone();
+            gone.files[2].lines = Lines::Own(Own {
+                now: Size::default(),
+                was: Size {
+                    additions: 4,
+                    deletions: 0,
+                },
+            });
+            let screen = shown(IconSet::Unicode, gone, false).screen(120, 24);
+            assert!(
+                row_of(&screen, "src/session.rs")
+                    .contains("M src/session.rs  the PR no longer changes it (was +4 −0)"),
                 "{screen}"
             );
             // GitHub's lists could not tell (no patches): counts, and that.
