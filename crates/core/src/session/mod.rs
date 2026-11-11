@@ -1986,8 +1986,9 @@ enum Done<P> {
     Previewed(Previewing, Cache, Result<PreviewRead>),
     /// A preview's PR read from the host, and the cache it wrote to.
     PreviewFetched(PrNumber, PathBuf, Result<Box<PrView>>),
-    /// `:next`'s sync, and the cache of the account it wrote.
-    NextSynced(PathBuf, Result<()>),
+    /// `:next`'s sync, the cache of the account it wrote, and whether it
+    /// read details (an asked sync, not the alert round).
+    NextSynced(PathBuf, bool, Result<()>),
     /// A re-run prepared, and the cache of the account it read for.
     RerunPrepared(PrId, PathBuf, Result<crate::rerun::RerunPlan>),
     /// A re-run sent: what happened, and whether reading the PR again worked.
@@ -2357,6 +2358,10 @@ struct Session<P> {
     /// wanted after the alert sync that runs (NEX-134).
     next_full_ms: Option<i64>,
     next_full_wanted: bool,
+    /// Until when a rate limit holds `:next`'s sync, as the last asked
+    /// sync learned (NEX-350). `r` and a stale view ask the host for
+    /// nothing meanwhile; the sync runs when it ends.
+    next_held_ms: Option<i64>,
     /// When my world's events are due; `None` until connected.
     events_next_ms: Option<i64>,
     /// Start of this process's last world sync, for a catch-up on return.
@@ -2721,6 +2726,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             self.events_last_ms = None;
             self.events_ended_ms = None;
             self.events_hold_ms = None;
+            self.next_held_ms = None;
             self.events_manual = false;
             self.events_manual_ms = None;
             // A round of the old account's sections.
@@ -4320,7 +4326,9 @@ impl<P: Provider + Send + Sync> Session<P> {
         // A search that failed, or a read of waiting workflows that
         // failed, is in the cache, also when another ngt synced: its
         // rows may be old, or "passing" may hide a waiting workflow.
-        let stored = stored_next_problems(&inputs.syncs);
+        // This session's own rate limit says it once (NEX-350): a stored
+        // search's limit names an older wait.
+        let stored = stored_next_problems(&inputs.syncs, self.next_held_ms.is_some());
         // The alert sync keeps the searches young but reads no details:
         // `:next` is stale too when its last full sync is old (NEX-134).
         // Use the earliest section poll: jitter can bring its update
@@ -4436,14 +4444,23 @@ impl<P: Provider + Send + Sync> Session<P> {
         let configured: Vec<String> = self.sections.iter().map(|s| s.key.clone()).collect();
         Some(Box::pin(async move {
             let result = crate::next::sync(&*provider, &cache, &configured, clock, details).await;
-            Done::NextSynced(cache.path().to_owned(), result)
+            Done::NextSynced(cache.path().to_owned(), details, result)
         }))
     }
 
     /// `:next`'s sync ended: say why it stopped, and send the queue again.
-    async fn next_synced(&mut self, cache: PathBuf, result: Result<()>) -> bool {
+    /// A rate limit holds the next asked sync until it ends (NEX-350).
+    async fn next_synced(&mut self, cache: PathBuf, details: bool, result: Result<()>) -> bool {
         if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
             return true;
+        }
+        if details {
+            self.next_held_ms = match &result {
+                Err(Error::RateLimited {
+                    retry_after_secs, ..
+                }) => Some((self.clock)().saturating_add(wait_ms(*retry_after_secs))),
+                _ => None,
+            };
         }
         self.next_problem = match result {
             Ok(()) => None,
@@ -4483,12 +4500,17 @@ impl<P: Provider + Send + Sync> Session<P> {
         (self.clock)() - self.last_active_ms < ms(crate::alert::STOP)
     }
 
-    /// When `:next`'s searches sync on their own for alerts (NEX-132).
+    /// When `:next`'s searches sync on their own for alerts (NEX-132),
+    /// or a sync asked during a rate limit runs (NEX-350).
     fn next_wake_ms(&self) -> Option<i64> {
-        if self.provider.is_none() || self.blocked || !self.alerting() {
+        if self.provider.is_none() || self.blocked {
             return None;
         }
-        self.next_auto_ms
+        let auto = self.next_auto_ms.filter(|_| self.alerting());
+        match (auto, self.next_held_ms) {
+            (Some(a), Some(h)) => Some(a.min(h)),
+            (a, h) => a.or(h),
+        }
     }
 
     /// After this process's own world sync: a default branch that went
@@ -6355,6 +6377,7 @@ pub async fn run<P, C, F>(
         alert_seen: crate::alert::Seen::default(),
         red_mains: Vec::new(),
         next_full_ms: None,
+        next_held_ms: None,
         next_full_wanted: false,
         events_next_ms: None,
         events_last_ms: None,
@@ -6987,14 +7010,19 @@ pub async fn run<P, C, F>(
                     }
                     let sync = matches!(cmd, Command::Next { sync: true } | Command::SyncBoard);
                     let stale = s.send_next(next_pending.is_some(), false).await;
-                    if (sync || stale) && next_pending.is_none() {
-                        next_pending = s.start_next_sync(true);
-                        // Syncing, or why it cannot.
-                        s.send_next(next_pending.is_some(), false).await;
-                    } else if sync || stale {
-                        // The alert sync reads no details: one with them
-                        // follows it (NEX-134).
-                        s.next_full_wanted = true;
+                    // A rate limit holds it: it runs when the limit ends,
+                    // and the view says why (NEX-350).
+                    let held = s.next_held_ms.is_some_and(|h| h > (s.clock)());
+                    if (sync || stale) && !held {
+                        if next_pending.is_none() {
+                            next_pending = s.start_next_sync(true);
+                            // Syncing, or why it cannot.
+                            s.send_next(next_pending.is_some(), false).await;
+                        } else {
+                            // The alert sync reads no details: one with
+                            // them follows it (NEX-134).
+                            s.next_full_wanted = true;
+                        }
                     }
                     true
                 }
@@ -7382,9 +7410,9 @@ pub async fn run<P, C, F>(
             done = async { next_pending.as_mut().expect("guarded").await }, if next_pending.is_some() => {
                 next_pending = None;
                 match done {
-                    Done::NextSynced(cache, result) => {
+                    Done::NextSynced(cache, details, result) => {
                         let ok = result.is_ok();
-                        let alive = s.next_synced(cache, result).await;
+                        let alive = s.next_synced(cache, details, result).await;
                         // `:next` can bring a new repo into my world.
                         if ok && events_pending.is_none() {
                             s.events_followup(false).await;
@@ -7746,7 +7774,13 @@ pub async fn run<P, C, F>(
                             && s.send_red_mains().await;
                     }
                 }
-                if next_wake.is_some_and(|w| w <= now) {
+                if s.next_held_ms.is_some_and(|h| h <= now) && next_wake.is_some() {
+                    // A sync asked during a rate limit, now that it ended
+                    // (NEX-350). A limit stored since stops it again.
+                    s.next_held_ms = None;
+                    next_pending = s.start_next_sync(true);
+                    s.send_next(next_pending.is_some(), false).await;
+                } else if next_wake.is_some_and(|w| w <= now) {
                     // A rate-limit hold or this process's backoff waits
                     // the round, as it waits the sections (NEX-134).
                     let held = match s.shared().await {
@@ -7862,8 +7896,11 @@ struct StoredProblems {
     waiting: Vec<String>,
 }
 
+/// `rate_limit_said`: the session's own problem is a rate limit, so a
+/// stored one is left out.
 fn stored_next_problems(
     syncs: &[(crate::next::Source, Option<crate::cache::SyncStatus>)],
+    rate_limit_said: bool,
 ) -> StoredProblems {
     let mut out = StoredProblems {
         searches: Vec::new(),
@@ -7871,6 +7908,7 @@ fn stored_next_problems(
     };
     for status in syncs.iter().filter_map(|(_, s)| s.as_ref()) {
         if let Some(e) = &status.last_error
+            && !(rate_limit_said && e.code == ErrorCode::RateLimited.as_str())
             && !out.searches.contains(&e.message)
         {
             out.searches.push(e.message.clone());

@@ -3843,6 +3843,8 @@ mod mcp {
             "path_facts"
         } else if query.contains("latestReviews(first: 20)") {
             "path_merged"
+        } else if query.contains("ISSUE_ADVANCED") {
+            "search"
         } else if query.contains("changedFilesIfAvailable") {
             "commits"
         } else if vars.get("number").is_some() {
@@ -3954,6 +3956,38 @@ mod mcp {
             v[k] = x.clone();
         }
         v
+    }
+
+    /// NEX-350: a rate limit an earlier run met is stored, and it holds
+    /// `next --sync` and `pr list --sync`: each stops with the rate-limit
+    /// error (exit 5) before it asks the host for a search.
+    #[test]
+    fn a_stored_rate_limit_stops_next_and_list_syncs() {
+        let sb = Sandbox::new("next-sync-held");
+        let gh = FakeGitHub::start();
+        let env = gh.env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let searches = || gh.requests().iter().filter(|k| **k == "search").count();
+        gh.fail_next(
+            "search",
+            429,
+            Some(("retry-after", "600")),
+            serde_json::json!({ "message": "You have exceeded a secondary rate limit." }),
+        );
+        let out = sb.run(&["next", "--sync"], &env);
+        assert_eq!(out.status.code(), Some(5), "{out:?}");
+        assert_eq!(json_error(&out)["error"]["code"], "rate_limited");
+        assert_eq!(searches(), 1);
+        for args in [&["next", "--sync"][..], &["pr", "list", "--sync"]] {
+            let out = sb.run(args, &env);
+            assert_eq!(out.status.code(), Some(5), "{args:?}: {out:?}");
+            assert_eq!(
+                json_error(&out)["error"]["code"],
+                "rate_limited",
+                "{args:?}"
+            );
+            assert_eq!(searches(), 1, "{args:?}: a search during the hold");
+        }
     }
 
     /// NEX-33: `xray pr --sync` reads the PR and its commits; a read that

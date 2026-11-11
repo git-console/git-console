@@ -577,21 +577,22 @@ pub async fn sync_world_with<P: crate::provider::Provider>(
     progress: &(dyn Fn() + Sync),
     focus: &(dyn Fn() -> Option<String> + Sync),
 ) -> crate::Result<WorldSync> {
-    if let Some(e) = held(cache, clock).await? {
+    if let Some(e) = rate_limit_held(cache, clock).await? {
         return Err(e);
     }
     let result = world(provider, cache, extra, clock, progress, focus).await;
     if let Err(e) = &result {
-        hold(cache, e, clock).await;
+        hold_rate_limit(cache, e, clock).await;
     }
     result
 }
 
-/// The stored rate limit that holds the world sync now, as the error a
+/// The stored rate limit that holds the account now, as the error a
 /// request would meet (NEX-183): the world sync's own, or a section's.
-/// A wait further ahead than the client's longest is from before a
-/// backward clock step (NEX-91).
-async fn held(
+/// It stops the world sync, `:next`'s sync and a one-section sync before
+/// they ask the host (NEX-350). A wait further ahead than the client's
+/// longest is from before a backward clock step (NEX-91).
+pub async fn rate_limit_held(
     cache: &crate::cache::Cache,
     clock: crate::session::Clock,
 ) -> crate::Result<Option<crate::Error>> {
@@ -607,9 +608,14 @@ async fn held(
         }))
 }
 
-/// Store a rate limit the world sync met, for every process and every
-/// section: it binds the account (NEX-52, NEX-183).
-async fn hold(cache: &crate::cache::Cache, e: &crate::Error, clock: crate::session::Clock) {
+/// Store a rate limit the world sync or `:next`'s details met, for every
+/// process and every section: it binds the account (NEX-52, NEX-183,
+/// NEX-350).
+pub(crate) async fn hold_rate_limit(
+    cache: &crate::cache::Cache,
+    e: &crate::Error,
+    clock: crate::session::Clock,
+) {
     if let crate::Error::RateLimited {
         retry_after_secs, ..
     } = e
@@ -1203,7 +1209,7 @@ pub async fn resync<P: crate::provider::Provider>(
         };
     // A resync reads what a world sync reads: the same stored limit holds
     // it (NEX-183).
-    if let Some(e) = held(cache, clock).await? {
+    if let Some(e) = rate_limit_held(cache, clock).await? {
         return Err(e);
     }
     let mut out = Vec::new();
@@ -1222,7 +1228,7 @@ pub async fn resync<P: crate::provider::Provider>(
             );
         }
         if let Err(e) = &result {
-            hold(cache, e, clock).await;
+            hold_rate_limit(cache, e, clock).await;
         }
         out.push((name, result));
         if stop {

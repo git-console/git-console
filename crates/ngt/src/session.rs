@@ -189,6 +189,13 @@ pub async fn source(
             }
             ngt_cli::Fetch::List(args) => {
                 let (_, section) = ngt_core::agent::list_section(args, &sections)?;
+                // A stored rate limit binds the account: ask the host for
+                // nothing until it ends (NEX-350).
+                if let Some(e) =
+                    ngt_core::events::rate_limit_held(&c.cache, ngt_core::time::now_ms).await?
+                {
+                    return Err(e);
+                }
                 let configured: Vec<String> = sections.iter().map(|s| s.key.clone()).collect();
                 ngt_core::session::sync_section(
                     &c.provider,

@@ -1627,6 +1627,12 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `:next` no longer sends its searches again while a stored rate limit
+  holds (NEX-350). `r`, a stale view and the alert round ask the host
+  for nothing, also when another ngt stored the limit. The view says
+  why and syncs when the limit ends. `ngt next --sync` and `ngt pr list
+  --sync` exit 5 before they ask the host. A rate limit that `:next`'s
+  details meet is now stored for every process too.
 - A push to a stacked branch links its own PR in Activity (NEX-319).
   GitHub gives a commit on the default branch only the PR that brought
   it there, so pushes to a stack's upper branches showed no PR (7 of 8

@@ -14632,6 +14632,118 @@ async fn a_rate_limit_stops_the_next_details_at_once() {
     );
 }
 
+/// NEX-350: a rate limit that `:next`'s details pass meets binds the
+/// account: it is stored, and the next `:next` sync, also another
+/// process's, asks the host for nothing while it holds.
+#[tokio::test(start_paused = true)]
+async fn a_rate_limit_in_the_next_details_holds_the_next_sync() {
+    fresh_clock();
+    let dir = Dir::new("next-details-held");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    // Review requested and mine: none; reviewed: one PR to read.
+    for prs in [vec![], vec![], vec![pr(1)]] {
+        state.answers.lock().unwrap().push_back(found(prs));
+    }
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .push_back(Err(Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 600,
+        }));
+    let result = crate::next::sync(&Fake(state.clone()), &cache, &[], clock, true).await;
+    assert_eq!(result.unwrap_err().code(), ErrorCode::RateLimited);
+    assert!(
+        cache
+            .world_hold()
+            .await
+            .unwrap()
+            .is_some_and(|t| t > clock()),
+        "the limit is stored"
+    );
+    let other = Cache::open(&dir.0, &owner()).unwrap();
+    let asked = state.queries.lock().unwrap().len();
+    let result = crate::next::sync(&Fake(state.clone()), &other, &[], clock, true).await;
+    assert_eq!(result.unwrap_err().code(), ErrorCode::RateLimited);
+    assert_eq!(state.queries.lock().unwrap().len(), asked, "no search");
+    assert_eq!(state.by_number_calls.lock().unwrap().len(), 1, "no detail");
+}
+
+/// NEX-350: a stored rate limit holds `:next`'s sync, whether this
+/// process or another one stored it. `r` and a stale view ask the host
+/// for nothing and say why; the sync runs when the hold ends, unasked.
+#[tokio::test(start_paused = true)]
+async fn a_stored_rate_limit_holds_the_next_sync_until_it_ends() {
+    fresh_clock();
+    for (name, elsewhere) in [("next-held-here", false), ("next-held-elsewhere", true)] {
+        let (mut run, state, dir) = open_session(name).await;
+        let reviewed = |state: &State| {
+            state
+                .queries
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|q| q.contains("reviewed-by:@me"))
+                .count()
+        };
+        let until = clock() + 600_000;
+        if elsewhere {
+            let other = Cache::open(&dir.0, &owner()).unwrap();
+            other.hold_events(until).await.unwrap();
+        } else {
+            // This process meets the limit on its first search.
+            state
+                .answers
+                .lock()
+                .unwrap()
+                .push_back(Err(Error::RateLimited {
+                    host: "github.com".into(),
+                    retry_after_secs: 600,
+                }));
+            next_after_sync(&mut run).await;
+        }
+        let asked = state.queries.lock().unwrap().len();
+        let limited = |u: &Update| matches!(u, Update::Next { problem: Some(p), syncing: false, .. } if p.contains("rate limited"));
+        // `r`, and a stale view that asks again.
+        for sync in [true, false] {
+            run.send(Command::Next { sync }).await;
+            run.until(limited).await;
+        }
+        tokio::time::sleep(Duration::from_secs(300)).await;
+        run.drain();
+        assert_eq!(
+            state.queries.lock().unwrap().len(),
+            asked,
+            "{name}: nothing asked during the hold"
+        );
+        assert!(state.by_number_calls.lock().unwrap().is_empty(), "{name}");
+        assert_eq!(reviewed(&state), 0, "{name}");
+        // The sync runs when the hold ends, with no new `r`.
+        let end = tokio::time::Instant::now() + Duration::from_secs(600);
+        while reviewed(&state) == 0 {
+            assert!(
+                tokio::time::Instant::now() < end,
+                "{name}: no sync after the hold"
+            );
+            tokio::time::sleep(SEC).await;
+        }
+        assert!(clock() >= until, "{name}: not before the hold ends");
+        run.until(|u| {
+            matches!(
+                u,
+                Update::Next {
+                    problem: None,
+                    syncing: false,
+                    ..
+                }
+            )
+        })
+        .await;
+    }
+}
+
 /// NEX-126: a failed read of waiting workflows is in the cache, also
 /// when another ngt synced. `:next` says so: its "passing" may hide a
 /// workflow that waits for approval.

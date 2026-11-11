@@ -635,3 +635,8 @@ actionable.
   test of the real first open calls `open_file`, as
   `a_seeded_cache_equals_a_migrated_one` does. A new schema step needs
   no change here.
+- A sync that asks the host outside a section's schedule (`:next`,
+  the world sync, `pr list --sync`) checks `events::rate_limit_held`
+  first and stores a limit it meets with `events::hold_rate_limit`
+  (NEX-350). `sync_section` stores a search's limit but checks none:
+  the session's schedule and `agent::sync_all_with` check before it.

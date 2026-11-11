@@ -70,7 +70,27 @@ impl Source {
 /// and so does a rate limit or a refused token during the details: every
 /// next request would fail too (NEX-126). Another failed detail is logged;
 /// its PR keeps its stored facts, which then show their age.
+/// A stored rate limit, this process's or another's, stops the sync
+/// before it asks the host; a rate limit it meets is stored for every
+/// process, also one a detail met (NEX-350).
 pub async fn sync<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    configured: &[String],
+    clock: crate::session::Clock,
+    details: bool,
+) -> crate::Result<()> {
+    if let Some(e) = crate::events::rate_limit_held(cache, clock).await? {
+        return Err(e);
+    }
+    let result = searches_and_details(provider, cache, configured, clock, details).await;
+    if let Err(e) = &result {
+        crate::events::hold_rate_limit(cache, e, clock).await;
+    }
+    result
+}
+
+async fn searches_and_details<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
     configured: &[String],
