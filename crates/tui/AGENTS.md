@@ -59,6 +59,10 @@ actionable.
   view that leaves waits in `App::tops` (by `view_key`, at most 8), so
   it opens again with its place (NEX-278). A view back on the stack
   goes through `App::revive`; an account switch clears all three.
+  `revive` calls `Component::revived` before `reopen`: a view that
+  holds marks from its first open (the feed's `pinned`, the PR view's
+  visit) drops them there, since its leave saved new ones (NEX-354).
+  Back and `A` on the open view do not leave, so they keep the marks.
   Every removal from the stack goes through `App::take_above` (from
   `pop_to` or `swap_left`), which sends
   each leaving view's `Component::on_leave` (the activity feed saves the

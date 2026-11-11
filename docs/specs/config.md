@@ -363,6 +363,8 @@ moves the mark only for the repos it showed, up to the newest event
 stored when it was read, and never past an event it hid (`--actor`,
 `--type`, `/`).
 A filter or a scope does not clear new events in other repos.
+A feed that comes back after you left it reads the saved marks again
+(NEX-354).
 
 Background syncs fetch 30 days of event history. A new cache can need
 several syncs: each repo reads at most ten newest pages, then 20 older

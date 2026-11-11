@@ -1192,9 +1192,10 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
     view, quit), not when it opens: the marks stay while the user
     reads, also when a newer detail comes, and the next visit marks
     only what was not drawn. A view that drew no detail keeps no visit.
-    A view keeps the first visit the session sends it: Back to it, and a
-    view brought back with `-` or `]`, keep the marks of their first
-    visit. Each answer counts the saves the session took before it; a
+    A view keeps the first visit the session sends it, also after Back
+    to it. A view brought back with `-` or `]` after it left is a new
+    visit, as a new open is (NEX-354): it takes the visit its leave
+    kept, so what it marked before counts as seen. Each answer counts the saves the session took before it; a
     view opened after a save takes no answer that counts fewer (Esc and
     Enter again before the first answer came). A visit never moves the
     mark back: another window that showed older data later keeps the

@@ -1579,6 +1579,12 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A feed that comes back after you left it reads the saved "since you
+  looked" marks again (NEX-354). It kept the marks of its first open:
+  events you saw showed as new again, and a repo marked later showed
+  nothing new. The same holds for the PR view brought back with `-` or
+  `]`: it marks from the visit its leave kept. `A` on the open feed and
+  Back keep the marks, as before.
 - Landed counts every check, as GitHub does (NEX-333, GitHub #483). A
   landing's CI came from the Actions push and merge-queue runs only, so
   a failing Buildkite status (oven-sh/bun) or CodSpeed check

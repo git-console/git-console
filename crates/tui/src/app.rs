@@ -2130,6 +2130,7 @@ impl App {
     /// data may be old: it asks for it again, and shows what it had, with
     /// its age, until the answer comes.
     fn revive(&mut self, mut view: Box<dyn Component>) {
+        view.revived(self.left_sent());
         if let Some(cmd) = view.reopen() {
             self.send(cmd);
         }

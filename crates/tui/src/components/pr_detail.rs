@@ -410,7 +410,8 @@ pub struct PrDetailView {
     files_error: Option<String>,
     /// The user's last visit before this one (NEX-315): `None` until the
     /// session says, `Some(None)` for a first visit. What came after it
-    /// is marked new; the mark stays for the whole visit.
+    /// is marked new; the mark stays for the whole visit. A view that
+    /// comes back after a leave waits for the visit again (NEX-354).
     opened: Option<Option<Opened>>,
     /// What is new since `opened`, counted when the detail or the visit
     /// comes, not per frame.
@@ -2878,6 +2879,17 @@ impl Component for PrDetailView {
     /// after it stayed again (NEX-315).
     fn came_back(&mut self) {
         self.dwell.replace(None);
+    }
+
+    /// Back after a leave (`]`, `-`) is a new visit, as a new open is:
+    /// the leave saved this one (`saves`), so the visit to mark from is
+    /// the session's next answer, not one from before that save
+    /// (NEX-354).
+    fn revived(&mut self, left: u64) {
+        self.opened = None;
+        self.left_before = left;
+        self.count_news();
+        self.threads_generation = self.threads_generation.wrapping_add(1);
     }
 
     /// How fresh the checks and reviews are (NEX-157): "updating" while

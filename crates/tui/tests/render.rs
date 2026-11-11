@@ -2325,6 +2325,45 @@ mod since_you_looked {
         assert!(answer(&mut h, 2), "the third view's own answer");
     }
 
+    /// NEX-354: a view that comes back after the user left it (Esc and
+    /// `]`) takes the visit its leave saved, as a new open does: what it
+    /// marked new before is seen now. An answer from before the save is
+    /// not its own.
+    #[test]
+    fn a_view_that_comes_back_takes_the_visit_it_saved() {
+        let mut h = visited(IconSet::Unicode, Some(visit()));
+        h.dwelt(80, 24);
+        h.press(KeyCode::Esc);
+        assert!(left(&mut h).is_some(), "the leave saved the visit");
+        h.press(KeyCode::Char(']'));
+        let asked = commands_of(&mut h);
+        assert!(
+            asked.contains(&Command::Open(queue()[0].id.clone())),
+            "{asked:?}"
+        );
+        let answer = |h: &mut Harness, opened, left| {
+            h.app.update(&Update::PrOpened {
+                id: queue()[0].id.clone(),
+                opened: Some(opened),
+                left,
+            });
+            h.screen(150, 90)
+        };
+        let screen = answer(&mut h, visit(), 0);
+        assert!(!screen.contains(" · new"), "from before the save: {screen}");
+        let saved = Opened {
+            at_ms: NOW - MIN,
+            data_ms: NOW,
+            head: Some("abc".into()),
+        };
+        let screen = answer(&mut h, saved, 1);
+        assert!(
+            screen.contains("Looked  nothing new since you looked 1m ago"),
+            "{screen}"
+        );
+        assert!(!screen.contains(" · new"), "{screen}");
+    }
+
     /// Back starts the 300 ms again: the time under another view was not
     /// on screen.
     #[test]
@@ -10928,6 +10967,85 @@ mod activity_view {
             _ => None,
         });
         assert_eq!(pinned, Some(Some(feed().last_looked)));
+    }
+
+    /// The reads of the feed in `asked`, by their marks.
+    fn feed_reads(asked: &[Command]) -> Vec<Option<Option<ngt_core::events::Looks>>> {
+        asked
+            .iter()
+            .filter_map(|c| match c {
+                Command::Activity { pinned, .. } => Some(pinned.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// NEX-354: a feed that comes back after the user left it (another
+    /// top-level view and `A`, Esc and `]`, `-`) reads the saved marks
+    /// again: leaving moved them. Its place stays; `A` on the open feed
+    /// keeps its marks.
+    #[test]
+    fn a_feed_that_comes_back_reads_the_saved_marks() {
+        let mut h = opened(IconSet::Unicode);
+        h.press(KeyCode::Down);
+        let place = h.screen(200, 50);
+        h.press(KeyCode::Char('L'));
+        let asked = commands_of(&mut h);
+        assert!(
+            asked.iter().any(|c| matches!(c, Command::Looked { .. })),
+            "leaving is looking: {asked:?}"
+        );
+        h.press(KeyCode::Char('A'));
+        assert_eq!(feed_reads(&commands_of(&mut h)), [None], "saved marks");
+        assert_eq!(h.screen(200, 50), place, "its place stays");
+        // The saved marks moved when the user left.
+        let saved = ngt_core::events::Looks {
+            cache_id: "c1".into(),
+            base: None,
+            repos: [(
+                1,
+                ngt_core::events::Mark {
+                    at_ms: NOW - MIN,
+                    cursor: 9,
+                },
+            )]
+            .into(),
+        };
+        h.app.update(&Update::Activity(Box::new(Feed {
+            last_looked: Some(saved.clone()),
+            looked_at_ms: Some(NOW - MIN),
+            new_count: 0,
+            ..feed()
+        })));
+        h.app.update(&Update::EventsChanged);
+        assert_eq!(
+            feed_reads(&commands_of(&mut h)),
+            [Some(Some(saved.clone()))],
+            "a refresh keeps the marks it came back with"
+        );
+        h.press(KeyCode::Char('A'));
+        assert_eq!(
+            feed_reads(&commands_of(&mut h)),
+            [Some(Some(saved.clone()))],
+            "`A` on the open feed keeps its marks"
+        );
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.depth(), 1);
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char(']'));
+        assert_eq!(feed_reads(&commands_of(&mut h)), [None], "`]`");
+        h.app.update(&Update::Activity(Box::new(feed())));
+        h.press(KeyCode::Char('L'));
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('-'));
+        let head = h
+            .screen(200, 50)
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .to_owned();
+        assert!(head.contains("· activity"), "{head}");
+        assert_eq!(feed_reads(&commands_of(&mut h)), [None], "`-`");
     }
 }
 

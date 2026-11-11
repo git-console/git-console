@@ -479,6 +479,13 @@ pub trait Component {
     /// may never come (the diff's colours, NEX-149).
     fn came_back(&mut self) {}
 
+    /// The view is back on the stack after it left it (`]`, `-`, or a
+    /// top-level view opened again), just before `reopen`. Leaving saved
+    /// what the user saw: marks of what is new since then must come from
+    /// the saved state again, not from the first open (NEX-354). `left`:
+    /// the `LeftPr` commands the app sent so far (`App::left_sent`).
+    fn revived(&mut self, _left: u64) {}
+
     /// The app's memory of the diff's files pane, per PR (NEX-246): the
     /// app gives it to each view it opens. Only the diff keeps it.
     fn share_file_picks(&mut self, _picks: &diff::FilePicks) {}

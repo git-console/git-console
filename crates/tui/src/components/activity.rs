@@ -223,7 +223,8 @@ pub struct ActivityView {
     /// The user's time zone: days and clock times are local.
     tz: TimeZone,
     /// The looks this view opened with: refreshes keep its window and
-    /// marks (NEX-60). `None` until the first answer.
+    /// marks (NEX-60). `None` until the first answer, and again when the
+    /// view comes back after the user left it (NEX-354).
     pinned: Option<Option<ngt_core::events::Looks>>,
     /// The `/` filter over the events read (NEX-159), and how many pass.
     query: Option<FilterLine<FeedRow>>,
@@ -2026,6 +2027,13 @@ impl Component for ActivityView {
 
     fn reopen(&self) -> Option<Command> {
         Some(self.refresh())
+    }
+
+    /// Leaving moved the marks (`on_leave`): a feed that comes back reads
+    /// the saved ones, so what it marks new is true (NEX-354). Its place
+    /// and filter stay.
+    fn revived(&mut self, _left: u64) {
+        self.pinned = None;
     }
 
     fn view_key(&self) -> Option<String> {
