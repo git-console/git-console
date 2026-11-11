@@ -20,11 +20,16 @@ pub fn now_ms() -> i64 {
 // Text for times and ages. Ages are truncated, never rounded up: "23h" must
 // not read as "1d" (gh-dash #766).
 
+/// Under this age `age` says `now` and `ago` "just now". Data this
+/// young is never called STALE: the two words together contradict each
+/// other (NEX-338).
+pub const NOW_MS: i64 = 60_000;
+
 /// Age of `then` at `now` (both Unix ms), at most 4 cells: `now`, `12m`,
 /// `5h`, `3d`, `2w`, `4mo`, `1y`. A time in the future reads `now`.
 pub fn age(now_ms: i64, then_ms: i64) -> String {
     let secs = (now_ms - then_ms).max(0) / 1_000;
-    let (min, hour, day) = (60, 3_600, 86_400);
+    let (min, hour, day) = (NOW_MS / 1_000, 3_600, 86_400);
     match secs {
         s if s < min => "now".into(),
         s if s < hour => format!("{}m", s / min),

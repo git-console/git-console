@@ -2049,7 +2049,7 @@ impl Component for ActivityView {
             connecting: false,
             failed,
             stale_after_ms: feeds_stale_after_ms(),
-            ended_ms: None,
+            ended_ms: f.and_then(|f| f.sync_ended_ms),
             // A repo of my world that never synced (NEX-144).
             // Short: it must fit the header's usual room after
             // "updating · " (NEX-231).

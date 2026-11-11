@@ -2357,6 +2357,9 @@ struct Session<P> {
     events_next_ms: Option<i64>,
     /// Start of this process's last world sync, for a catch-up on return.
     events_last_ms: Option<i64>,
+    /// End of this process's last world sync that ended well: the feeds'
+    /// STALE counts from it (NEX-338).
+    events_ended_ms: Option<i64>,
     /// Why the last event sync stopped or left repos out (NEX-52).
     events_problem: Option<String>,
     /// When the last world sync stopped. Its `events_problem` holds until
@@ -2709,6 +2712,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             // an `r` the old account's feed asked for (NEX-172).
             self.events_until = None;
             self.events_last_ms = None;
+            self.events_ended_ms = None;
             self.events_hold_ms = None;
             self.events_manual = false;
             self.events_manual_ms = None;
@@ -3554,6 +3558,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                 feed.looked_at_ms = looked_at_ms;
                 feed.look_lost = look_lost;
                 feed.problem = self.events_problem(&cache).await;
+                feed.sync_ended_ms = self.events_ended_ms;
                 feed.history.reading = reading;
                 feed
             }
@@ -3620,6 +3625,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             Ok(mut feed) => {
                 feed.outside = outside;
                 feed.problem = self.events_problem(&cache).await;
+                feed.sync_ended_ms = self.events_ended_ms;
                 feed.history.reading = since >= now - ms(crate::events::HISTORY);
                 self.send(Update::Landed(Box::new(feed))).await
             }
@@ -3993,6 +3999,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             Ok(w) => {
                 tracing::info!(
                     repos = w.repos,
+                    ms = self.events_last_ms.map(|t| (self.clock)() - t),
                     new = w.new_events,
                     landed = w.landed,
                     failed = w.failed.len(),
@@ -4000,6 +4007,7 @@ impl<P: Provider + Send + Sync> Session<P> {
                     "events synced"
                 );
                 self.events_stopped_ms = None;
+                self.events_ended_ms = Some((self.clock)());
                 self.events_problem = (!w.unknown_config.is_empty()).then(|| {
                     let names: Vec<&str> =
                         w.unknown_config.iter().map(|(n, _)| n.as_str()).collect();
@@ -6291,6 +6299,7 @@ pub async fn run<P, C, F>(
         next_full_wanted: false,
         events_next_ms: None,
         events_last_ms: None,
+        events_ended_ms: None,
         events_problem: None,
         events_stopped_ms: None,
         events_elsewhere: false,

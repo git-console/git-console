@@ -593,3 +593,10 @@ actionable.
   the lowest mark comes first and few rows reach it. A `looked/` file
   from before NEX-336 is one line, not JSON: never read it with
   `paths::read_to_change`, which moves a non-JSON file aside.
+- To see where a world sync spends its time (NEX-338), run with
+  `NGT_LOG=info,ngt_core=debug,ngt_github=debug`: `repo read`, `landed
+  read` (per step), `push PRs read` and `world sync steps` name repos by
+  ID only, and `events synced` has the whole sync's `ms`. The first hour
+  of a new cache is catch-up (older pages, PRs of pushes, rollups,
+  check names), with syncs of 4 to 10 min: measure a quiet sync only
+  after it, or on a copy of a warmed cache.

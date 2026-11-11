@@ -1158,6 +1158,11 @@ pub struct Feed {
     /// Why the last sync of my world stopped or left repos out, if it did
     /// (NEX-52). Filled in by the session, not the cache.
     pub problem: Option<String>,
+    /// When this process's last world sync ended well (NEX-338). STALE
+    /// counts from it: a healthy sync of many repos takes longer than the
+    /// poll, so the stalest repo's read is older than two polls when it
+    /// ends. Filled in by the session, not the cache.
+    pub sync_ended_ms: Option<i64>,
     /// Repos of my world the TUI's scope hides (NEX-321): 0 without a
     /// scope, for a repo asked by name, and in the CLI. Set by the session.
     pub outside: u64,
@@ -1835,8 +1840,68 @@ pub async fn sync_repo<P: crate::provider::Provider>(
     repo_db_id: u64,
     now_ms: i64,
 ) -> crate::Result<RepoLanded> {
+    let mut steps = Steps::default();
+    let result = sync_repo_steps(provider, cache, repo_db_id, now_ms, &mut steps).await;
+    tracing::debug!(
+        repo = repo_db_id,
+        ms = steps.total(),
+        steps = %steps,
+        "landed read"
+    );
+    result
+}
+
+/// How long each step of one repo's landed read took, for the debug log
+/// (NEX-338): a quiet world sync took 45 s, and the log did not say why.
+#[derive(Debug, Default)]
+pub(crate) struct Steps {
+    done: Vec<(&'static str, u64)>,
+    at: Option<std::time::Instant>,
+}
+
+impl Steps {
+    /// End the step that ran since the last mark, named `name`.
+    pub(crate) fn mark(&mut self, name: &'static str) {
+        let now = std::time::Instant::now();
+        let since = self.at.unwrap_or(now);
+        self.done
+            .push((name, now.duration_since(since).as_millis() as u64));
+        self.at = Some(now);
+    }
+
+    /// Start timing.
+    pub(crate) fn start(&mut self) {
+        self.at = Some(std::time::Instant::now());
+    }
+
+    pub(crate) fn total(&self) -> u64 {
+        self.done.iter().map(|(_, ms)| ms).sum()
+    }
+}
+
+impl std::fmt::Display for Steps {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (i, (name, ms)) in self.done.iter().filter(|(_, ms)| *ms > 0).enumerate() {
+            if i > 0 {
+                f.write_str(" ")?;
+            }
+            write!(f, "{name}={ms}")?;
+        }
+        Ok(())
+    }
+}
+
+async fn sync_repo_steps<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    repo_db_id: u64,
+    now_ms: i64,
+    steps: &mut Steps,
+) -> crate::Result<RepoLanded> {
+    steps.start();
     let from = now_ms - REACH.as_millis() as i64;
     let work = cache.landed_work(repo_db_id, from, now_ms).await?;
+    steps.mark("work");
     let host = cache.account().host.to_string();
     let on = |branch: &str| {
         let r = format!("refs/heads/{branch}");
@@ -1891,6 +1956,7 @@ pub async fn sync_repo<P: crate::provider::Provider>(
                 break (m, chain);
             }
         };
+        steps.mark("walk");
         let by: HashMap<&str, &MainCommit> = chain.iter().map(|c| (c.oid.as_str(), c)).collect();
         let cut: HashSet<&str> = m.cut.iter().map(String::as_str).collect();
         let landed: Vec<&Landing> = m
@@ -1910,6 +1976,7 @@ pub async fn sync_repo<P: crate::provider::Provider>(
             let merged = provider.merged_prs(&work.node_id, &r.branch, since).await?;
             pr_links(provider, &work.node_id, &r.branch, &merged, &landed).await?
         };
+        steps.mark("links");
         for l in landed {
             out.commits.push(landed_commit(l, by[l.oid.as_str()], &prs));
         }
@@ -1947,6 +2014,7 @@ pub async fn sync_repo<P: crate::provider::Provider>(
         }
         out.commits.extend(b.commits.iter().cloned());
         deep = Some(b);
+        steps.mark("below");
     }
     if let Some(branch) = out.branch.clone()
         && (work.active || !out.commits.is_empty())
@@ -1969,6 +2037,7 @@ pub async fn sync_repo<P: crate::provider::Provider>(
             }
         }
         out.runs_full = out.push.is_some() && out.queue.is_some();
+        steps.mark("runs");
         let due = !out.commits.is_empty()
             || work
                 .tags_attempt_ms
@@ -2003,6 +2072,7 @@ pub async fn sync_repo<P: crate::provider::Provider>(
                     }
                     out.chain = Some(chain);
                     out.releases = Some(read);
+                    steps.mark("releases");
                 }
                 Err(e) if e.stops_all() => return Err(e),
                 Err(e) => {
@@ -2050,6 +2120,7 @@ pub async fn sync_repo<P: crate::provider::Provider>(
         .filter(|n| seen.insert(*n))
         .take(SIZES_PER_SYNC)
         .collect();
+    steps.mark("rest");
     if !numbers.is_empty() {
         match provider.merged_pr_sizes(&work.node_id, &numbers).await {
             Ok(sizes) => out.sizes = sizes,
@@ -2062,8 +2133,11 @@ pub async fn sync_repo<P: crate::provider::Provider>(
             ),
         }
     }
+    steps.mark("sizes");
     out.run_facts = run_facts(provider, repo_db_id, &work).await?;
+    steps.mark("facts");
     out.rollups = rollups(provider, repo_db_id, &work, &out.commits, &out.runs).await?;
+    steps.mark("rollups");
     Ok(out)
 }
 

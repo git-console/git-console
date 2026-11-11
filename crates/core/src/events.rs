@@ -551,8 +551,10 @@ async fn world<P: crate::provider::Provider>(
         }
     };
     let mut read = Vec::new();
+    let began = std::time::Instant::now();
     for repo in repos {
         let state = cache.event_state(repo).await?;
+        let repo_began = std::time::Instant::now();
         tell(&mut untold);
         let started = clock();
         let first = state.last_success_ms.is_none();
@@ -592,6 +594,7 @@ async fn world<P: crate::provider::Provider>(
         match got {
             Ok(r) => {
                 let quiet = r.not_modified;
+                let read_ms = repo_began.elapsed().as_millis() as u64;
                 let added = cache.record_repo_events(r, started, clock()).await?;
                 out.new_events += added + early_added.load(std::sync::atomic::Ordering::Relaxed);
                 // A first sync changes the feeds' counts, rows or not. The
@@ -601,6 +604,13 @@ async fn world<P: crate::provider::Provider>(
                 let landed = landed_of(provider, cache, repo, clock, &mut out).await?;
                 untold |= landed > 0;
                 tell(&mut untold);
+                tracing::debug!(
+                    repo,
+                    quiet,
+                    events_ms = read_ms,
+                    ms = repo_began.elapsed().as_millis() as u64,
+                    "repo read"
+                );
                 read.push(repo);
             }
             Err(e) => {
@@ -616,6 +626,8 @@ async fn world<P: crate::provider::Provider>(
     // of each repo whose reads changed a row. A host that is down ends
     // the pass, not the sync (second review of #430): the next repo's
     // reads would fail too, after the client's tries.
+    let new_ms = began.elapsed().as_millis() as u64;
+    let began = std::time::Instant::now();
     for &repo in &read {
         let pass = push_prs_of(provider, cache, repo, clock).await?;
         untold |= pass.changed > 0;
@@ -624,6 +636,8 @@ async fn world<P: crate::provider::Provider>(
             break;
         }
     }
+    let push_ms = began.elapsed().as_millis() as u64;
+    let began = std::time::Instant::now();
     // Older events, once every repo has its new ones (NEX-162).
     for repo in read {
         let state = cache.event_state(repo).await?;
@@ -651,6 +665,8 @@ async fn world<P: crate::provider::Provider>(
         untold = true;
         tell(&mut untold);
     }
+    let older_ms = began.elapsed().as_millis() as u64;
+    let began = std::time::Instant::now();
     // How long each repo keeps CI history (NEX-75): once a day per repo,
     // a few repos per run. A failure leaves it for a later run.
     let due = cache
@@ -667,6 +683,13 @@ async fn world<P: crate::provider::Provider>(
             ),
         }
     }
+    tracing::debug!(
+        new_ms,
+        push_ms,
+        older_ms,
+        retention_ms = began.elapsed().as_millis() as u64,
+        "world sync steps"
+    );
     Ok(out)
 }
 
@@ -737,6 +760,7 @@ async fn push_prs_of<P: crate::provider::Provider>(
             host_down: false,
         });
     }
+    let (asked, began) = (pushes.len(), std::time::Instant::now());
     let got = match provider.push_prs(&node_id, &pushes).await {
         Ok(got) => got,
         // A rate limit or a refused token is no fault of the pushes: they
@@ -752,6 +776,13 @@ async fn push_prs_of<P: crate::provider::Provider>(
             ..PushPrs::default()
         },
     };
+    tracing::debug!(
+        repo,
+        asked,
+        read = got.reads.len(),
+        ms = began.elapsed().as_millis() as u64,
+        "push PRs read"
+    );
     let host_down = got.error.as_ref().is_some_and(crate::Error::is_transient);
     let stop = match got.error {
         Some(e) if e.stops_all() => Some(e),
@@ -1454,6 +1485,11 @@ pub struct Feed {
     /// Why the last sync of my world's events stopped or left repos out,
     /// if it did (NEX-52). Filled in by the session, not the cache.
     pub problem: Option<String>,
+    /// When this process's last world sync ended well (NEX-338). STALE
+    /// counts from it: a healthy sync of many repos takes longer than the
+    /// poll, so the stalest repo's read is older than two polls when it
+    /// ends. Filled in by the session, not the cache.
+    pub sync_ended_ms: Option<i64>,
     /// Events per hour over the last `HEAT_DAYS`, for the heatmap
     /// (NEX-263).
     pub heat: Heat,

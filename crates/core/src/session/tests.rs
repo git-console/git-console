@@ -7247,6 +7247,39 @@ mod events {
         );
     }
 
+    /// NEX-338: a quiet world sync of 12 repos took 30 s and more, so
+    /// the stalest repo's read was older than the feeds' STALE limit when
+    /// the sync ended. The feed carries when the last good world sync
+    /// ended; STALE counts from there. A stopped sync leaves it as it was.
+    #[tokio::test(start_paused = true)]
+    async fn the_feed_says_when_the_last_world_sync_ended() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_session("events-ended").await;
+        *state.activity_delay.lock().unwrap() = Duration::from_secs(40);
+        state.activity.lock().unwrap().extend([
+            Ok(ActivityPage::Page {
+                events: vec![ev(2), ev(1)],
+                next: None,
+                etag: Some("E".into()),
+            }),
+            Err(Error::Auth {
+                message: "the token was revoked".into(),
+                remediation: "Run `gh auth login`.".into(),
+            }),
+        ]);
+        let good = feed_after_sync(&mut run).await;
+        let (read, ended) = (good.synced_at_ms.unwrap(), good.sync_ended_ms.unwrap());
+        assert!(ended - read >= 40_000, "the end, not the read: {good:?}");
+        assert!(ended <= clock());
+        let stopped = feed_after_tell(&mut run).await;
+        assert!(stopped.problem.is_some_and(|p| p.contains("stopped")));
+        assert_eq!(
+            stopped.sync_ended_ms,
+            Some(ended),
+            "a stopped sync keeps it"
+        );
+    }
+
     /// NEX-157: a world sync says it runs, so the feeds say "updating"
     /// meanwhile; it says so no longer once it ended.
     #[tokio::test(start_paused = true)]

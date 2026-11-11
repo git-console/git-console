@@ -68,6 +68,10 @@ actionable.
   `event=merge_group`), not check suites. Issue and comment workflows add
   dozens of suites to a commit (160 on one cli/cli commit), and a
   100-commit query with suites fails with HTTP 502.
+- A 304 is free in rate limit, not in time (NEX-338): GitHub builds the
+  whole runs page before it compares the ETag. 100 runs took 2.1 to
+  2.9 s, 1 run 0.6 s (bun, uv, 2026-11-11). `exclude_pull_requests=true`
+  saves about 21%. The events page's 304 takes about 0.35 s.
 - GraphQL `history` cursors hold a space (`<oid> 1`). Send them only as
   query variables.
 - A write GitHub refuses as it is is `Error::HostRefused` (`host_refused`,

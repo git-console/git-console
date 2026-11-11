@@ -264,7 +264,9 @@ pub struct Fresh<'a> {
     /// Older than this, with no read running, the data is STALE.
     pub stale_after_ms: i64,
     /// When the last good read ended, if it is known: its age counts
-    /// from there, so a long healthy read is never STALE (NEX-103).
+    /// from there, so a long healthy read is never STALE (NEX-103). The
+    /// later of it and `at_ms` counts: another process's read can be
+    /// newer than this process's last end (NEX-338).
     pub ended_ms: Option<i64>,
     /// Why there is no age, when the view knows more than "not read yet":
     /// a feed with repos that never synced.
@@ -276,13 +278,18 @@ pub struct Fresh<'a> {
 
 impl Fresh<'_> {
     /// The data is past due and no read runs: it may be out of date.
+    /// Data whose age reads "just now" is never STALE (NEX-338): the
+    /// words would contradict each other, and ages repaint by the minute.
     pub fn stale(&self, now_ms: i64) -> bool {
         !self.reading
             && !self.connecting
             && self
                 .ended_ms
-                .or(self.at_ms)
+                .max(self.at_ms)
                 .is_some_and(|at| now_ms.saturating_sub(at) > self.stale_after_ms)
+            && self
+                .at_ms
+                .is_none_or(|at| now_ms.saturating_sub(at) >= ngt_core::time::NOW_MS)
     }
 
     /// `synced 3m ago`; `updating · data from 3m ago` (dim) while a read
@@ -368,7 +375,11 @@ pub fn fit_line(line: Line<'static>, room: usize, ellipsis: &str) -> Line<'stati
 }
 
 /// A feed (activity, landed) is stale after two missed world syncs: they
-/// run every 15 seconds while the user is here (`events::interval`).
+/// run every 15 seconds while the user is here (`events::interval`), and
+/// the next starts at once when one takes longer. It counts from the end
+/// of the last world sync (NEX-338): with 12 repos a healthy sync took
+/// 30 s and more, so the stalest repo's read was older than the limit
+/// when it ended.
 pub fn feeds_stale_after_ms() -> i64 {
     let every = ngt_core::events::interval(ngt_core::session::schedule::Presence::Here)
         .unwrap_or(ngt_core::session::schedule::FOCUSED);

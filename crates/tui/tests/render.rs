@@ -9568,6 +9568,7 @@ mod activity_view {
             cache_id: "c1".into(),
             look_lost: false,
             problem: None,
+            sync_ended_ms: None,
             heat: Default::default(),
         };
         // NEX-162: a landing with its PR and commits, a force push on a
@@ -15006,13 +15007,17 @@ fn rows_the_last_sync_did_not_see_are_dim_and_say_so() {
 }
 
 /// NEX-91 (G8): the PR view turns STALE by its own interval: data older
-/// than two missed polls, or a failed fetch.
+/// than two missed polls, or a failed fetch. Data under a minute old is
+/// never STALE (NEX-338): it said "STALE · just now".
 #[test]
 fn the_pr_view_says_when_its_data_is_stale() {
     let fresh = opened_with(with_detail(30_000)).screen(80, 24);
     assert!(!fresh.contains("STALE"), "{fresh}");
-    let missed = opened_with(with_detail(31_000)).screen(80, 24);
-    assert!(missed.contains("STALE"), "{missed}");
+    let young = opened_with(with_detail(59_000)).screen(80, 24);
+    assert!(!young.contains("STALE"), "{young}");
+    assert!(young.contains("synced just now"), "{young}");
+    let missed = opened_with(with_detail(MIN)).screen(80, 24);
+    assert!(missed.contains("STALE · 1m ago"), "{missed}");
     let old = opened_with(with_detail(45 * MIN)).screen(80, 24);
     assert!(
         old.lines()
@@ -21858,6 +21863,60 @@ mod status_row {
         // Another PR's read is not this one's.
         h.app.update(&reading(Some(queue()[1].id.clone()), false));
         assert!(header(&h).contains(" synced 1m ago"), "{}", header(&h));
+    }
+
+    /// NEX-338: a feed is never "STALE · data from just now", and a long
+    /// healthy world sync does not make it STALE. With 12 repos a quiet
+    /// sync took 30 s and more, so the stalest repo's read was older than
+    /// two polls when the sync ended. STALE counts from the end of the
+    /// last world sync; the age shown stays the stalest read.
+    #[test]
+    fn a_feed_is_stale_only_after_missed_world_syncs() {
+        let header = |view: &str, synced_ago: i64, ended_ago: Option<i64>| {
+            let (mut h, update) = match view {
+                "activity" => {
+                    let mut f = activity_view::feed();
+                    f.failing = 0;
+                    f.synced_at_ms = Some(NOW - synced_ago);
+                    f.sync_ended_ms = ended_ago.map(|a| NOW - a);
+                    (
+                        activity_view::opened(IconSet::Unicode),
+                        Update::Activity(Box::new(f)),
+                    )
+                }
+                _ => {
+                    let mut f = landed_view::feed();
+                    (f.failing, f.releases_failing) = (0, 0);
+                    f.synced_at_ms = Some(NOW - synced_ago);
+                    f.sync_ended_ms = ended_ago.map(|a| NOW - a);
+                    (
+                        landed_view::opened(IconSet::Unicode),
+                        Update::Landed(Box::new(f)),
+                    )
+                }
+            };
+            h.app.update(&update);
+            h.screen(200, 24)
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        for view in ["activity", "landed"] {
+            // Past two polls, but the age says "just now".
+            let young = header(view, 45_000, None);
+            assert!(young.contains(" synced just now"), "{view}: {young}");
+            assert!(!young.contains("STALE"), "{view}: {young}");
+            // A long sync ended 10 s ago; its first repo was read 3 min ago.
+            let healthy = header(view, 3 * MIN, Some(10_000));
+            assert!(healthy.contains(" synced 3m ago"), "{view}: {healthy}");
+            // No world sync for two polls since the last one ended.
+            let missed = header(view, 3 * MIN, Some(31_000));
+            assert!(
+                missed.contains(" STALE · data from 3m ago"),
+                "{view}: {missed}"
+            );
+        }
     }
 
     /// A feed with a repo that never synced has no age: it says why.

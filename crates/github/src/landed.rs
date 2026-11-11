@@ -165,7 +165,10 @@ const SEARCH_PAGES: usize = 10;
 /// Commits asked in one `commit_prs` query: `associatedPullRequests` is
 /// the slow field (about 4 s for 50 commits on next.js).
 pub const COMMITS_PER_QUERY: usize = 25;
-/// Runs per page.
+/// Runs per page. GitHub builds the whole page before it compares the
+/// ETag: a 304 of 100 runs took 2.4 to 2.9 s, of 1 run 0.6 s (bun, uv,
+/// 2026-11-11). `exclude_pull_requests=true` makes it about 0.6 s
+/// faster (median of 8, 21%); ngt does not read the runs' PRs (NEX-338).
 const RUNS_PER_PAGE: usize = 100;
 
 #[derive(Debug, Deserialize)]
@@ -1059,7 +1062,7 @@ pub async fn runs(
         return Err(Error::Internal("bad workflow runs request".into()));
     }
     let mut path = format!(
-        "/repositories/{repo_db_id}/actions/runs?event={event}&per_page={RUNS_PER_PAGE}&page={page}&created=%3E%3D{from_day}"
+        "/repositories/{repo_db_id}/actions/runs?event={event}&per_page={RUNS_PER_PAGE}&page={page}&created=%3E%3D{from_day}&exclude_pull_requests=true"
     );
     if event == "push" {
         path.push_str("&branch=");

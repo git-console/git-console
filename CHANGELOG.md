@@ -1584,6 +1584,17 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- The freshness words no longer contradict each other (NEX-338, GitHub
+  #484). Data under a minute old is never STALE: the header said
+  "STALE · data from just now". Activity and Landed count STALE from the
+  end of the last world sync, as the PR list counts from the end of its
+  sync: a healthy sync of many repos takes longer than the 15-second
+  poll, and Landed said STALE for minutes while the sync ran well.
+- A quiet world sync is faster (NEX-338): the Actions runs list asks
+  GitHub to leave out each run's PRs, which ngt does not use. A
+  conditional read of 100 runs took 2.1 to 2.9 s even when GitHub
+  answered "not modified"; this saves about 0.55 s per repo with
+  Actions. The debug log names each repo's reads and their times.
 - A feed that comes back after you left it reads the saved "since you
   looked" marks again (NEX-354). It kept the marks of its first open:
   events you saw showed as new again, and a repo marked later showed

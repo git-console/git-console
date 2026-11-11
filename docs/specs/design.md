@@ -353,6 +353,14 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
      says how old its data is, also at 40 columns (NEX-224). With no
      sync time yet it says `updating · not synced yet`, never "no data":
      a first sync shows the rows of its first pages before it ends.
+     STALE (NEX-338) means: no read of this view's data runs, and it
+     is past due. Past due counts from the end of the last good read
+     when the view knows it (the PR list, Activity and Landed), else
+     from the data's age. It is two missed polls: 30 s for the feeds
+     and the PR view, 60 s for the PR list. Data under a
+     minute old is never STALE, in any view: its age says `just now`,
+     and ages repaint by the minute. The age shown is always the
+     data's: a feed's stalest repo read, a section's sync start.
   3. The scope (NEX-321), after `ngt`: whole, or cut at the end when
      more than 8 cells are free, or not at all.
   4. The account where it shows. After an account switch on a narrow

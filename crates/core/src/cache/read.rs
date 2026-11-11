@@ -2304,6 +2304,7 @@ pub(super) fn event_feed(
         cache_id,
         look_lost: false,
         problem: None,
+        sync_ended_ms: None,
         heat,
     })
 }
@@ -5608,6 +5609,7 @@ pub(super) fn landed_feed(
         unreached: n(unreached),
         gone: n(gone),
         problem: None,
+        sync_ended_ms: None,
     })
 }
 
