@@ -128,7 +128,7 @@ each one.
 | `e` | PR | reply to the chosen thread |
 | `e` | diff | 20 more lines around a hunk: the first gap below the sticky rows, in the current hunk first (NEX-295) |
 | `E` | diff | whole file, or hunks only |
-| `f` | list, activity, landed, `:next`, `:ci` | filter by a value of the rows shown; Enter adds or removes its term in `/`. In activity's By PR a value counts the PRs that have an event with it: the PRs its term keeps (NEX-314) |
+| `f` | list, activity, landed, `:next`, `:ci` | filter by a value of the rows shown; Enter adds or removes its term in `/`. In activity's By PR a value counts the PRs that have an event with it: the PRs its term keeps (NEX-314). In activity a PR shows its stored title beside its number, and typed text finds it by its title too (NEX-339) |
 | `f` | diff | deprecated: as Tab, then `/`; Esc in its input goes back to the diff. It leaves a note and goes in the next release (NEX-298) |
 | `h` `l` `0` | diff, log | scroll sideways |
 | `l` `h` | x-ray | unfold, fold. A replaced version starts folded (NEX-348) |
@@ -187,7 +187,7 @@ each one.
 | `i` | `:next` | since you looked: the files changed from the head of the diff you last opened to the head now (NEX-261) |
 | `i` | activity | what changed: on a push or force push to the head branch of a PR ngt knows (not a landing on main), the versions compare from the head before the push to the head after it; in By PR, from the head before the PR's first push to its branch in the window (the head that push made, when it made the branch) to the head after its last; in a feed read with `--actor`, or with a `--type` that leaves out pushes or force pushes, the range names no push count. On another row it says why; `o` still opens the change on GitHub. Its cell stays blank while another row shown has such a push (NEX-314) |
 | `i` | diff | since your review: only what changed from the commit of your latest review to the diff's head; with no review, from the head you last opened the diff at. `i` again or Esc: the whole PR. It leaves commit steps (`C`): one scope at a time. Offered only with a review or an earlier look; pressed without, it says why (NEX-299) |
-| `/` | list, activity, landed, `:next`, `:ci` | filter; on an applied filter, `/` edits it and Esc puts it back, a second Esc clears it (NEX-271) |
+| `/` | list, activity, landed, `:next`, `:ci` | filter; on an applied filter, `/` edits it and Esc puts it back, a second Esc clears it (NEX-271). In activity a plain word also finds the PR's stored title (NEX-339) |
 | `/` | diff | filter to the hunks with a match in code, hunk sections, paths or thread text, with the list's smart case and keys; Esc clears it, and the line on top stays (NEX-296). In the files pane, `/` filters file names (NEX-298) |
 | `/` | search | change the search |
 | Tab, `1`-`9` | list, `:next` | section, tab |

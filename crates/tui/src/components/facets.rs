@@ -32,6 +32,8 @@ pub struct Picker {
     memory: Shared,
 }
 
+/// The picker's rows for what is typed: a value matches by its word or
+/// by its note, so a PR is found by its title (NEX-339).
 fn rows<'a>(facets: &'a Facets, query: &str) -> Vec<(&'static str, &'a str, usize)> {
     let query = query.to_lowercase();
     facets
@@ -42,7 +44,11 @@ fn rows<'a>(facets: &'a Facets, query: &str) -> Vec<(&'static str, &'a str, usiz
                 .map(move |(value, n)| (field, value.as_str(), *n))
         })
         .filter(|(field, value, _)| {
-            query.is_empty() || format!("{field}:{value}").to_lowercase().contains(&query)
+            query.is_empty()
+                || format!("{field}:{value}").to_lowercase().contains(&query)
+                || facets
+                    .note(field, value)
+                    .is_some_and(|note| note.to_lowercase().contains(&query))
         })
         .collect()
 }
@@ -157,14 +163,16 @@ impl Picker {
             } else {
                 " "
             };
-            lines.push((
-                Line::from(vec![
-                    Span::styled(format!("  {mark} "), theme.good),
-                    Span::raw(clean(value)),
-                    Span::styled(format!("  {count}"), theme.muted),
-                ]),
-                Some(i),
-            ));
+            let mut spans = vec![
+                Span::styled(format!("  {mark} "), theme.good),
+                Span::raw(clean(value)),
+                Span::styled(format!("  {count}"), theme.muted),
+            ];
+            // A PR's title after its count (NEX-339); the popup cuts it.
+            if let Some(note) = facets.note(field, value) {
+                spans.push(Span::styled(format!("  {}", clean(note)), theme.muted));
+            }
+            lines.push((Line::from(spans), Some(i)));
         }
         filter.render(
             frame,

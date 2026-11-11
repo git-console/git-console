@@ -1741,7 +1741,8 @@ fn facet_budget(app: &mut ngt_tui::app::App, term: &mut queue::Sink) {
 fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
-    let built = open_full_activity(&mut app, |_| None);
+    // NEX-339: most rows with a PR and its title, each PR its own.
+    let built = open_full_activity(&mut app, |i| (i % 3 != 2).then_some(i as u64 + 1));
     let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
     check.draw(|f| app.render(f)).unwrap();
     assert!(check.backend().to_string().contains("org/repo-0"));
@@ -1789,6 +1790,39 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
             "org:org -kind:push|merge @user1 is:new ref:feature-1",
         ),
     );
+    app.handle_key(KeyEvent::from(KeyCode::Esc));
+    // NEX-339: plain words read every row's PR title.
+    within_budget(
+        "activity title filter key to frame",
+        typed_filter(&mut app, &mut term, "race module 49"),
+    );
+    app.handle_key(KeyEvent::from(KeyCode::Esc));
+    // The TITLE column shows, and the picker finds a PR by its title.
+    let mut wide = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 40)).unwrap();
+    wide.draw(|f| app.render(f)).unwrap();
+    let screen = wide.backend().to_string();
+    assert!(screen.contains("TITLE"), "{screen}");
+    let found = typed_facet(&mut app, &mut term, "module 4999");
+    wide.draw(|f| app.render(f)).unwrap();
+    let screen = wide.backend().to_string();
+    assert!(
+        screen.contains("4999  1  Fix the race in module 4999"),
+        "{screen}"
+    );
+    within_budget("activity facet typing key to frame", found);
+}
+
+/// Type `text` into the open `f` picker, a frame after each key.
+fn typed_facet(app: &mut ngt_tui::app::App, term: &mut queue::Sink, text: &str) -> Vec<Duration> {
+    app.handle_key(KeyEvent::from(KeyCode::Char('f')));
+    text.chars()
+        .map(|c| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+            draw_synced(term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect()
 }
 
 /// NEX-314: activity's "By PR" tab at the feed's limit (5,000 events:
@@ -1899,7 +1933,14 @@ fn full_activity_feed(pr: impl Fn(usize) -> Option<u64>) -> ngt_core::events::Fe
             commits: None,
             pr_size: None,
             pr_size_later: false,
-            pr_title: None,
+            // A title for each PR, of varied length (NEX-339).
+            pr_title: pr(i).map(|n| {
+                format!(
+                    "Fix the {} in module {n}{}",
+                    ["race", "lock", "cache"][i % 3],
+                    " and more".repeat(i % 7)
+                )
+            }),
             pr_branch: false,
             on_default: false,
             pr_merged: false,

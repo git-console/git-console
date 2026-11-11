@@ -38,7 +38,7 @@ ccccc...........................................................................
  Today                                                                          │
 ›◉ 11:51  cli/cli          push           trunk                                ?│
 ccc
- ◉ 11:50  cli/cli          merged         trunk        #14437         +120   −30│
+ ◉ 11:50  cli/cli          merged         Fix the loc⋯ #14437         +120   −30│
 .cc........................ggggggggggggggg..........................gggggg.rrrrr
  ◉ 10:11  org/api-gateway  force-push     fix-race     #4812                   ?│
 .cc........................mmmmmmmmmmmmmmm

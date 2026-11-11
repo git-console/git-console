@@ -86,6 +86,12 @@ pub trait Fields {
     fn text(&self, field: &str, n: &Needle) -> Option<bool>;
     /// Stored text values the facet picker can offer.
     fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>);
+    /// Host text the facet picker shows beside the row's one value of
+    /// `field`, and matches what is typed against: a PR's title beside
+    /// its number (NEX-339). `None`: no note.
+    fn facet_note(&self, _field: &str) -> Option<&str> {
+        None
+    }
     /// A state field has `value` (one of its values), as of `now_ms`.
     fn value(&self, field: &str, value: &str, now_ms: i64) -> Option<bool>;
 }
@@ -751,6 +757,13 @@ impl Fields for crate::events::FeedRow {
         }
     }
 
+    fn facet_note(&self, field: &str) -> Option<&str> {
+        match field {
+            "pr" => self.pr.and(self.pr_title.as_deref()),
+            _ => None,
+        }
+    }
+
     fn plain(&self, n: &Needle) -> bool {
         let e = &self.event;
         n.has(&self.repo)
@@ -758,6 +771,8 @@ impl Fields for crate::events::FeedRow {
             || e.actor_login.as_deref().is_some_and(|a| n.has(a))
             || event_kind(&e.kind).is_some_and(|k| n.has(k))
             || self.pr.is_some_and(|p| n.has(&format!("#{p}")))
+            // People think in titles (NEX-339).
+            || self.pr_title.as_deref().is_some_and(|t| n.has(t))
     }
 
     fn text(&self, field: &str, n: &Needle) -> Option<bool> {
@@ -819,6 +834,14 @@ impl Fields for InGroup<'_> {
         // counts each row (here each group) once per value.
         for r in self.events() {
             r.facet_texts(field, out);
+        }
+    }
+
+    fn facet_note(&self, field: &str) -> Option<&str> {
+        // The title the tab shows: a merge's before a push's.
+        match field {
+            "pr" => self.group.pr().and(self.group.title.as_deref()),
+            _ => None,
         }
     }
 
@@ -1150,7 +1173,12 @@ impl Fields for BoardItem<'_> {
 /// One field's values among the rows shown, each with how many of them
 /// the word it writes would keep (NEX-159): the most first, then by name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Facets(Vec<(&'static str, Vec<(String, usize)>)>);
+pub struct Facets(Vec<(&'static str, Vec<(String, usize)>)>, Notes);
+
+/// Each field's notes by value (NEX-339): the distinct notes of the
+/// rows with that value, joined. A PR number can name a PR in each of
+/// several repos, so one value can have several titles.
+type Notes = std::collections::HashMap<&'static str, std::collections::HashMap<String, String>>;
 
 impl Facets {
     /// The PR list keeps its established fields and order.
@@ -1161,6 +1189,7 @@ impl Facets {
                 .into_iter()
                 .map(|field| (field, text_facets(&rows, field)))
                 .collect(),
+            Notes::new(),
         )
     }
 
@@ -1192,7 +1221,19 @@ impl Facets {
                     (field.name, counts)
                 })
                 .collect(),
+            R::FIELDS
+                .iter()
+                .filter(|field| field.kind == Kind::Text)
+                .map(|field| (field.name, text_notes(&rows, field.name)))
+                .filter(|(_, notes)| !notes.is_empty())
+                .collect(),
         )
+    }
+
+    /// The note beside `field:value` (NEX-339): a PR's title, or the
+    /// titles of the PRs that share its number, joined by ` · `.
+    pub fn note(&self, field: &str, value: &str) -> Option<&str> {
+        self.1.get(field)?.get(value).map(String::as_str)
     }
 
     pub fn fields(&self) -> impl Iterator<Item = (&'static str, &[(String, usize)])> {
@@ -1205,6 +1246,31 @@ impl Facets {
     fn field(&self, name: &str) -> &[(String, usize)] {
         self.fields().find(|(field, _)| *field == name).unwrap().1
     }
+}
+
+/// The distinct notes of the rows with each value of `field`, joined,
+/// for rows with one value of it.
+fn text_notes<R: Fields>(rows: &[&R], field: &str) -> std::collections::HashMap<String, String> {
+    let mut notes: std::collections::HashMap<String, Vec<&str>> = Default::default();
+    let mut texts = Vec::new();
+    for r in rows {
+        let Some(note) = r.facet_note(field).filter(|n| !n.is_empty()) else {
+            continue;
+        };
+        r.facet_texts(field, &mut texts);
+        // A group gives its value once per event.
+        if let Some(value) = texts.first().filter(|v| texts.iter().all(|t| t == *v)) {
+            let seen = notes.entry(value.to_string()).or_default();
+            if !seen.contains(&note) {
+                seen.push(note);
+            }
+        }
+        texts.clear();
+    }
+    notes
+        .into_iter()
+        .map(|(value, seen)| (value, seen.join(" · ")))
+        .collect()
 }
 
 /// Count each row once, including when several labels match one word.
@@ -2298,6 +2364,32 @@ mod tests {
         assert_counts(&commits);
     }
 
+    /// NEX-339: the `f` picker shows each PR's title beside its number,
+    /// for events and for "By PR" groups; values with no title have none.
+    #[test]
+    fn feed_facets_note_each_pr_title() {
+        let mut rows = vec![
+            event(1, "org/api", "push", "refs/heads/fix", Some("lena")),
+            event(2, "org/api", "pr_merge", "refs/heads/main", Some("lena")),
+            event(3, "org/api", "push", "refs/heads/wip", Some("lena")),
+        ];
+        rows[0].pr = Some(12);
+        rows[1].pr = Some(12);
+        rows[1].pr_title = Some("Fix the race".into());
+        rows[2].pr = Some(34);
+        let facets = Facets::for_rows(&rows, NOW);
+        assert_eq!(facets.note("pr", "12"), Some("Fix the race"));
+        assert_eq!(facets.note("pr", "34"), None, "no title stored");
+        assert_eq!(facets.note("actor", "lena"), None);
+        let groups = crate::events::by_pr::group(&rows, 0..rows.len());
+        let views: Vec<_> = groups
+            .iter()
+            .map(|group| InGroup { group, rows: &rows })
+            .collect();
+        let facets = Facets::for_rows(&views, NOW);
+        assert_eq!(facets.note("pr", "12"), Some("Fix the race"));
+    }
+
     /// NEX-159: the activity feed's own fields. An event whose PR is not
     /// known is in neither `pr:12` nor `-pr:12`.
     #[test]
@@ -2323,8 +2415,13 @@ mod tests {
         ];
         rows[0].pr = Some(12);
         rows[1].pr = Some(34);
+        rows[1].pr_title = Some("Surface the Race".into());
         rows[3].new = true;
         let ids = |line: &str| query(&rows, line, |r: &FeedRow| r.seq as u64);
+        // NEX-339: a plain term finds the PR's title, with smart case.
+        assert_eq!(ids("race"), [2], "the PR title");
+        assert_eq!(ids("Race"), [2]);
+        assert_eq!(ids("RACE"), Vec::<u64>::new(), "smart case");
         assert_eq!(ids("@lena"), [1, 4]);
         assert_eq!(ids("actor:lena"), [1, 4]);
         assert_eq!(ids("-actor:lena"), [2, 3, 5], "a deleted user is not lena");

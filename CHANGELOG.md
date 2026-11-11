@@ -7,6 +7,11 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Activity finds and shows PR titles (NEX-339). `/` matches the PR's
+  stored title, and the `f` picker shows each PR's title beside its
+  number and finds it by a word of the title. The Events tab has a
+  TITLE column from 100 columns; narrower, a merge row says its PR's
+  title where the ref was.
 - The path view's `m` reads a longer window of merged PRs (NEX-349):
   twice the window, up to 90 days, as `m` reads older data in activity
   and landed. `T` in "Versions compared" opens the path view of the

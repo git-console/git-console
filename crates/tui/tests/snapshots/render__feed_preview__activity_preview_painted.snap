@@ -21,7 +21,7 @@ ccccc...........................................................................
  Today                                                                                         │ cli/cli#14437 · trunk · Today 11:50
  ◉ 11:51  cli/cli          push           trunk                                               ?│
 .cc
-›◉ 11:50  cli/cli          merged         trunk                       #14437         +120   −30│ Event   merged · trunk
+›◉ 11:50  cli/cli          merged         Fix the lock in refresh     #14437         +120   −30│ Event   merged · trunk
 ccc........................ggggggggggggggg.........................................gggggg.rrrrr..........gggggg
  ◉ 10:11  org/api-gateway  force-push     fix-race                    #4812                   ?│ Before  8888888
 .cc........................mmmmmmmmmmmmmmm

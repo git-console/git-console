@@ -369,7 +369,7 @@ does not know is in neither a term nor its negation.
 
 | View | Fields |
 |---|---|
-| activity | `actor:` (`@`), `repo:`, `org:`, `kind:push\|force-push\|merge\|queue-merge\|new-branch\|deleted-branch`, `ref:` (the branch or tag), `pr:` (its PR, whole; not known: no side), `is:new` |
+| activity | `actor:` (`@`), `repo:`, `org:`, `kind:push\|force-push\|merge\|queue-merge\|new-branch\|deleted-branch`, `ref:` (the branch or tag), `pr:` (its PR, whole; not known: no side), `is:new`. A plain term also matches the PR's stored title (NEX-339) |
 | landed | `author:` (`@`, the PR's author when known), `author-kind:bot\|user` (as GitHub types the PR's author; not known on neither side, NEX-262), `actor:` (who landed it), `repo:`, `org:`, `kind:merge\|queue-merge\|push\|force-push`, `pr:`, `ci:pass\|fail\|running\|cancelled\|none\|unknown` (as shown), `is:released\|reverted\|revert\|direct\|bot\|unreleased` (`unreleased`: in no release yet, in a repo that has releases; NEX-313) |
 | `:next` | the list's fields, `is:new` (GitHub says I have not read its activity; "read" from GitHub is "nothing new known"), `reason:review-requested\|re-review\|changes\|ci-failed\|blocked\|queue\|ready` |
 | `:ci` | `author:` (`@`), `repo:`, `org:`, `kind:pr\|branch\|queue`, `ci:fail\|running\|waiting\|pass\|retried` |

@@ -1347,16 +1347,57 @@ impl ActivityView {
         } else {
             0
         };
-        let fixed = time + kind + who + shas + links + size + if repo > 0 { repo + 2 } else { 0 };
-        let mut git_ref = cols.saturating_sub(fixed);
-        // A ref is short: its column needs no more than its widest value
-        // (NEX-283), so the values after it stay near.
-        share_over(
-            cols,
-            TITLE_CAP.min(widest.git_ref.max("REF".len()) + 1),
-            &mut git_ref,
-            &mut [(&mut who, widest.who + 1), (&mut repo, widest.repo)],
-        );
+        let mut links = links;
+        let fixed = |repo: usize, who: usize, links: usize| {
+            time + kind + who + shas + links + size + if repo > 0 { repo + 2 } else { 0 }
+        };
+        let mut rest = cols.saturating_sub(fixed(repo, who, links));
+        let mut title = 0;
+        if cols >= TITLE_FROM && widest.titles > 0 {
+            // The title before the PR column's commit count and the
+            // repo's end (down to `REPO_CUT` cells).
+            let need = REF_MIN + TITLE_MIN;
+            // WHO's blank cells go to the title.
+            who = who.min(widest.who + 1);
+            if cols.saturating_sub(fixed(repo, who, links)) < need && links > 9 {
+                links = 9;
+            }
+            let short = need.saturating_sub(cols.saturating_sub(fixed(repo, who, links)));
+            if short > 0 && repo > 0 {
+                repo -= short.min(repo.saturating_sub(REPO_CUT));
+            }
+            rest = cols.saturating_sub(fixed(repo, who, links));
+            if rest >= need {
+                // The ref takes its widest value, up to half the room.
+                let most = rest - TITLE_MIN.max(rest / 2);
+                let git_ref = (widest.git_ref.max("REF".len()) + 1).clamp(REF_MIN.min(most), most);
+                title = rest - git_ref;
+            }
+        }
+        let mut git_ref = rest - title;
+        if title > 0 {
+            // The title stops at `TITLE_CAP`; the ref, who and the repo
+            // take the cells it leaves, up to their widest values.
+            share_over(
+                cols,
+                TITLE_CAP,
+                &mut title,
+                &mut [
+                    (&mut git_ref, widest.git_ref.max("REF".len()) + 1),
+                    (&mut who, widest.who + 1),
+                    (&mut repo, widest.repo),
+                ],
+            );
+        } else {
+            // A ref is short: its column needs no more than its widest
+            // value (NEX-283), so the values after it stay near.
+            share_over(
+                cols,
+                TITLE_CAP.min(widest.git_ref.max("REF".len()) + 1),
+                &mut git_ref,
+                &mut [(&mut who, widest.who + 1), (&mut repo, widest.repo)],
+            );
+        }
         Widths {
             time,
             repo,
@@ -1365,6 +1406,7 @@ impl ActivityView {
             who,
             shas,
             links,
+            title,
             size,
         }
     }
@@ -1386,6 +1428,7 @@ impl ActivityView {
             ("WHO", w.who),
             ("COMMITS", w.shas),
             ("PR", w.links),
+            ("TITLE", w.title),
         ] {
             if width > 0 {
                 text.push_str(&format!("{} ", fit(head, width - 1, ell)));
@@ -1435,6 +1478,7 @@ impl ActivityView {
         let (repo_w, time_w, kind_w, who_w, shas_w, links_w, size_w, ref_w) = (
             w.repo, w.time, w.kind, w.who, w.shas, w.links, w.size, w.git_ref,
         );
+        let title = title_of(r).map(clean);
         let mut spans = Vec::new();
         if time_w > 0 {
             // The cursor in the first cell, as in the list; the new mark
@@ -1464,10 +1508,21 @@ impl ActivityView {
             ));
         }
         if ref_w > 0 {
-            spans.push(Span::raw(format!(
-                "{} ",
-                fit(&git_ref, ref_w - 1, t.icons.ellipsis)
-            )));
+            // A merge's ref is the default branch: with no TITLE column,
+            // its cell says what landed (NEX-339).
+            match title
+                .as_deref()
+                .filter(|_| w.title == 0 && is_merge(&e.kind))
+            {
+                Some(title) => spans.push(Span::styled(
+                    format!("{} ", fit(title, ref_w - 1, t.icons.ellipsis)),
+                    t.body,
+                )),
+                None => spans.push(Span::raw(format!(
+                    "{} ",
+                    fit(&git_ref, ref_w - 1, t.icons.ellipsis)
+                ))),
+            }
         }
         if who_w > 0 {
             spans.push(Span::raw(format!(
@@ -1492,6 +1547,18 @@ impl ActivityView {
                 fit(&text, links_w - 1, t.icons.ellipsis)
             )));
         }
+        if w.title > 0 {
+            // A PR whose title is not stored says so; no PR, no title.
+            let (text, style) = match (&title, r.pr) {
+                (Some(title), _) => (title.as_str(), t.body),
+                (None, Some(_)) => ("title not known", t.muted),
+                (None, None) => ("", t.body),
+            };
+            spans.push(Span::styled(
+                format!("{} ", fit(text, w.title - 1, t.icons.ellipsis)),
+                style,
+            ));
+        }
         // The PR's size under the SIZE head; `?` also when the PR is not
         // known, as Enter says (NEX-280): `None` is not "no PR".
         if size_w > 0 {
@@ -1510,6 +1577,8 @@ struct Widest {
     repo: usize,
     git_ref: usize,
     who: usize,
+    /// Some row has a PR title: 0 or 1, as no title is ever measured.
+    titles: usize,
 }
 
 impl Widest {
@@ -1519,9 +1588,33 @@ impl Widest {
             w.repo = w.repo.max(r.repo.chars().count());
             w.git_ref = w.git_ref.max(width(&clean(&ref_name(&r.event.git_ref))));
             w.who = w.who.max(width(&who_of(&r.event)));
+            if title_of(r).is_some() {
+                w.titles = 1;
+            }
         }
         w
     }
+}
+
+/// From this width the Events tab has a TITLE column (NEX-339, founder
+/// 2026-11-10), when the ref keeps `REF_MIN` and the title `TITLE_MIN`.
+const TITLE_FROM: usize = 100;
+
+/// The fewest cells the ref keeps beside a TITLE column.
+const REF_MIN: usize = 8;
+
+/// The fewest cells the repo keeps when it gives way to a TITLE column.
+const REPO_CUT: usize = 12;
+
+/// The PR's title as an event row shows it: only with its PR known.
+fn title_of(r: &FeedRow) -> Option<&str> {
+    r.pr.and(r.pr_title.as_deref()).filter(|t| !t.is_empty())
+}
+
+/// A merge row: its ref is the default branch, so the row can say the
+/// PR's title in the ref's cell when no TITLE column shows (NEX-339).
+fn is_merge(kind: &str) -> bool {
+    matches!(kind, "pr_merge" | "merge_queue_merge")
 }
 
 /// An event's kind as its row says it, in its tone.
@@ -1714,6 +1807,8 @@ struct Widths {
     who: usize,
     shas: usize,
     links: usize,
+    /// The PR's title (NEX-339); 0: merge rows say it in the ref's cell.
+    title: usize,
     size: usize,
 }
 

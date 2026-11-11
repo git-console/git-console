@@ -9580,6 +9580,9 @@ mod activity_view {
         });
         f.rows[2].pr = Some(4812);
         f.rows[3].pr = Some(4790);
+        // Titles as stored (NEX-339); #4790's is not stored.
+        f.rows[1].pr_title = Some("Fix the lock in refresh".into());
+        f.rows[2].pr_title = Some("Fix the race in the gateway".into());
         // Both on their PR's own branch (NEX-314).
         f.rows[2].pr_branch = true;
         f.rows[3].pr_branch = true;
@@ -9902,6 +9905,10 @@ mod activity_view {
         let mut f = feed();
         f.rows[0].event.actor_login = Some(who.into());
         f.rows[0].repo = "kubernetes-sigs/cluster-api-ops".into();
+        // Without titles: a TITLE column comes first (NEX-339).
+        for r in &mut f.rows {
+            r.pr_title = None;
+        }
         h.app.update(&Update::Activity(Box::new(f.clone())));
         let row = |screen: &str| {
             let row = screen.lines().find(|l| l.contains("11:51 "));
@@ -9924,9 +9931,86 @@ mod activity_view {
         assert!(col(&screen, "TIME", "WHO") - col(&screen, "TIME", "REF") > 11);
 
         let mut f = feed();
+        for r in &mut f.rows {
+            r.pr_title = None;
+        }
         f.rows[0].event.git_ref = format!("refs/heads/{}", "x".repeat(100));
         h.app.update(&Update::Activity(Box::new(f)));
         assert_eq!(cut_cells(&h.screen(200, 50), "xxxx"), 71);
+    }
+
+    /// NEX-339 (founder 2026-11-10): from 100 columns Events has a TITLE
+    /// column after PR; a PR whose title is not stored says so, a row
+    /// with no PR has none. Narrower, a merge row says its PR's title in
+    /// the ref's cell (its ref is the default branch); other rows keep
+    /// their ref.
+    #[test]
+    fn events_show_the_pr_title() {
+        let mut h = opened(IconSet::Unicode).no_preview();
+        let row = |screen: &str, at: &str| -> String {
+            let row = screen.lines().find(|l| l.contains(at));
+            row.unwrap_or_else(|| panic!("no {at} in {screen}"))
+                .to_owned()
+        };
+        let screen = h.screen(100, 24);
+        assert!(screen.contains(" TITLE "), "{screen}");
+        assert!(col(&screen, "TIME", "TITLE") > col(&screen, "TIME", "PR"));
+        let merged = row(&screen, "11:50 ");
+        assert!(merged.contains("trunk"), "{merged}");
+        assert!(merged.contains("Fix the lock"), "{merged}");
+        assert!(row(&screen, "10:11 ").contains("Fix the race"), "{screen}");
+        assert!(
+            row(&screen, "01:30 ").contains("title not known"),
+            "{screen}"
+        );
+        assert!(!row(&screen, "11:51 ").contains("not known"), "{screen}");
+        for width in [99, 80] {
+            let screen = h.screen(width, 24);
+            assert!(!screen.contains("TITLE"), "{width}: {screen}");
+            let merged = row(&screen, "11:50 ");
+            assert!(merged.contains("Fix the lo"), "{width}: {merged}");
+            assert!(!merged.contains("trunk"), "{width}: {merged}");
+            let force = row(&screen, "10:11 ");
+            assert!(force.contains("fix-race"), "{width}: {force}");
+            assert!(!force.contains("Fix the race"), "{width}: {force}");
+        }
+        // A merge whose title is not stored keeps its ref.
+        let mut f = feed();
+        f.rows[1].pr_title = None;
+        h.app.update(&Update::Activity(Box::new(f)));
+        assert!(row(&h.screen(80, 24), "11:50 ").contains("trunk"));
+        // No title in the feed: no TITLE column, the ref keeps the room.
+        let mut f = feed();
+        f.rows[2].pr_title = None;
+        f.rows[1].pr_title = None;
+        h.app.update(&Update::Activity(Box::new(f)));
+        assert!(!h.screen(200, 50).contains("TITLE"));
+    }
+
+    /// NEX-339: `/` finds an event by its PR's title, and `f` lists each
+    /// PR with its title and finds it by a word of the title.
+    #[test]
+    fn slash_and_f_find_the_pr_title() {
+        let mut h = opened(IconSet::Unicode).no_preview();
+        h.press(KeyCode::Char('/'));
+        h.app.handle_paste("lock in");
+        h.press(KeyCode::Enter);
+        let screen = h.screen(100, 24);
+        assert!(screen.contains("#14437"), "{screen}");
+        assert!(!screen.contains("#4812"), "{screen}");
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Char('f'));
+        h.app.handle_paste("race in");
+        let screen = h.screen(100, 30);
+        assert!(
+            screen.contains("4812  1  Fix the race in the gateway"),
+            "{screen}"
+        );
+        assert!(!screen.contains("14437  1"), "{screen}");
+        h.press(KeyCode::Enter);
+        let screen = h.screen(100, 30);
+        assert!(screen.contains("pr:4812"), "{screen}");
+        assert!(!screen.contains("#14437"), "{screen}");
     }
 
     /// NEX-185: my world is the repos of my sections. New section rows
@@ -22524,6 +22608,25 @@ mod feed_filters {
                 h.press(KeyCode::Char('f'));
                 insta::assert_snapshot!(format!("{name}_facets_{suffix}"), h.screen(width, height));
             }
+        }
+    }
+
+    /// NEX-339: activity's picker shows each PR's title beside it, and a
+    /// word of a title finds its PR.
+    #[test]
+    fn activity_facet_picker_finds_a_pr_by_title() {
+        for (icons, width, height, suffix) in [
+            (IconSet::Unicode, 80, 24, "80x24"),
+            (IconSet::Unicode, 200, 50, "200x50"),
+            (IconSet::Ascii, 80, 24, "ascii_80x24"),
+        ] {
+            let mut h = super::activity_view::opened(icons);
+            h.press(KeyCode::Char('f'));
+            h.app.handle_paste("fix");
+            insta::assert_snapshot!(
+                format!("activity_facets_by_title_{suffix}"),
+                h.screen(width, height)
+            );
         }
     }
 

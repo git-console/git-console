@@ -844,7 +844,15 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
 - Activity, search and overlap (NEX-259, part 2) take the list's look
   too: the `›` cursor in the accent on the chosen row (activity's new
   mark comes after it); activity's faint column heads (TIME, REPO,
-  KIND, REF, WHO, COMMITS, PR, SIZE) and faint day heads, as landed;
+  KIND, REF, WHO, COMMITS, PR, TITLE, SIZE) and faint day heads, as landed;
+  TITLE (NEX-339, founder 2026-11-10) is the PR's stored title, from
+  100 columns when some row has one, and when the ref keeps 8 cells and
+  the title 16: the PR column's commit count, WHO's blank cells (WHO is
+  as wide as its widest login) and the repo's end (down to 12 cells)
+  give way first. A PR whose title ngt did not store says `title not
+  known`, muted; a row with no PR known has none. Without the column, a
+  merge row says its PR's title in REF's cell (its ref is the default
+  branch); the detail still names the ref;
   SIZE says `?` for a size not known, also when the event's PR is not
   known (NEX-280: activity cannot tell "no PR" from "not known");
   SIZE is the whole PR's size at the event (founder report 2026-11-06):
@@ -953,7 +961,9 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
     16 cells from 160 columns, and the title gives way.
   - Landed: the author, the release, then the repo.
   - Activity: REF is as wide as its widest ref, at most 72 cells. WHO,
-    then the repo take the cells it leaves.
+    then the repo take the cells it leaves. With a TITLE column
+    (NEX-339) the title takes the cells, up to 72; REF, WHO, then the
+    repo take what it leaves.
   - `:next`: the PR, then WHO. WHY IT IS HERE keeps its rule.
   - CI board: the repo, past a fifth of the width. Search: only the cap.
   - X-ray: the author. The thread counts stay at the right end, as they
