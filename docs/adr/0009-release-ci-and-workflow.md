@@ -1,7 +1,7 @@
 # 0009. Release tooling, CI baseline and change workflow
 
 Date: 2026-09-24
-Status: Accepted. Scheduled checks changed by 0011 (daily advisories). CI jobs and budget changed by NEX-54 (see "CI minutes"). Amended 2026-09-27 (NEX-57): the distributed crate is `crates/ngt` (ADR 0011); releases run on version tags; Pro was declined (NEX-17). Amended 2026-10-20 (NEX-193): the weekly GraphQL schema check.
+Status: Accepted. Scheduled checks changed by 0011 (daily advisories). CI jobs and budget changed by NEX-54 and NEX-357 (see "CI minutes"). Amended 2026-09-27 (NEX-57): the distributed crate is `crates/ngt` (ADR 0011); releases run on version tags; Pro was declined (NEX-17). Amended 2026-10-20 (NEX-193): the weekly GraphQL schema check.
 
 ## Context
 We need release builds for five targets, a CI baseline that protects the
@@ -54,6 +54,19 @@ tests and gates grew since NEX-54. Windows adds
 about 8 a week (2x rate); the fixture contract about 4 (a build
 without a cache). macOS stays off CI: its minutes cost 10x, and
 local builds run on macOS.
+
+Amended 2026-11-11 (NEX-357): CI used more minutes than its budget. A CI run then billed about 21 minutes (check 9, speed gates 12).
+Of the first 1,000 runs, CI ran 220 times on PRs and 100 times on
+pushes to `main`; each push to `main` is a squash merge of a PR whose
+checks passed, so CI and Audit no longer run on it. CI runs daily on
+`main` instead (a merge of two PRs that pass apart can still fail),
+and Audit daily (it covers direct pushes to `main`). Security's jobs
+are skipped while the repo is private and cost nothing. Each push to a
+PR runs CI again, and a cancelled run still bills its started minutes:
+push when the PR is ready.
+The speed gates moved to `speed.yml`: on a PR they run only with the
+`speed` label (founder, 2026-11-11), and daily on `main`. Research and
+the other options: doc 54.
 
 Toolchain: exact `1.98.1` in `rust-toolchain.toml`; `rust-version = "1.98"`.
 

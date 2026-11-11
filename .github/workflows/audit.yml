@@ -1,11 +1,14 @@
 name: Audit
 
 # Secrets and workflow checks, also for changes to docs only. One job:
-# GitHub bills each job by the started minute (NEX-54).
+# GitHub bills each job by the started minute (NEX-54). No run on a push
+# to main: the PR ran it (NEX-357). The daily run covers direct pushes
+# to main (typo-sized doc fixes).
 on:
   pull_request:
-  push:
-    branches: [main]
+  schedule:
+    - cron: "47 4 * * *" # daily, on main
+  workflow_dispatch:
 
 permissions:
   contents: read

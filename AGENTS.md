@@ -208,6 +208,15 @@ nearest one.
   Add steps to an existing job; add a job only with a reason.
   Every CI job has `timeout-minutes`: a stalled apt mirror once held the
   speed gates 6 h (NEX-267). A new job or a network step gets one too.
+  A CI run bills about 21 minutes, and the project spent its monthly
+  cap in 11 days (NEX-357). CI and Audit no longer run on pushes to
+  `main`; they run daily there. Push a PR only when it is ready: each
+  push runs CI again, and a cancelled run still bills its minutes.
+  Merge `origin/main` into a PR only when it conflicts.
+  The speed gates run on a PR only with the `speed` label
+  (`speed.yml`, founder 2026-11-11). Add it to a PR that changes the
+  render path, the cache, sync timing or the bench; run
+  `cargo test --release -p ngt-tui --test frame_budget` locally anyway.
 - `ci.yml` skips changes to docs and markdown only, except `skills/**`
   and `docs/specs/schema.json`: the binary builds the skill in, and a
   test reads the schema (NEX-204). A new file under `docs/` or a new

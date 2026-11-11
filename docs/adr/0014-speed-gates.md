@@ -1,7 +1,7 @@
 # 0014. Speed gates: gungraun, a pseudo-terminal test and vt100
 
 Date: 2026-09-25
-Status: Accepted 2026-09-25 by the founder (NEX-12). Amended 2026-09-30 (NEX-74): the cold start's p95 is a coarse stall gate, see the note at the end.
+Status: Accepted 2026-09-25 by the founder (NEX-12). Amended 2026-09-30 (NEX-74): the cold start's p95 is a coarse stall gate, see the note at the end. Amended 2026-11-11 (NEX-357): on a PR the gates run only with the `speed` label (`.github/workflows/speed.yml`), and daily on `main`, to cut CI cost (doc 54).
 
 ## Context
 The brief makes two budgets non-negotiable: cold start from cache under
