@@ -107,6 +107,82 @@ pub fn size(size: Option<Size>, later: bool, t: &Theme) -> Vec<Span<'static>> {
     }
 }
 
+/// What an empty feed knows of its repos (NEX-337).
+pub(crate) struct Unread<'a> {
+    /// The repo the feed asks for by name, if one, and why it is not read.
+    pub repo: Option<&'a str>,
+    pub asked: ngt_core::events::RepoAsked,
+    /// Repos the feed covers that were tried, and those that wait for
+    /// their first read.
+    pub repos: u64,
+    pub unsynced: u64,
+    /// The scope hides this many repos (NEX-321).
+    pub outside: u64,
+    /// The feed's first line when it covers no repo (`No events yet.`),
+    /// and what the first reads bring after each repo's newest events.
+    pub nothing: &'static str,
+    pub then: &'static str,
+}
+
+/// An empty feed's lines while repos are not read (NEX-337): a repo
+/// asked for that ngt does not read, and how to add it; repos that wait
+/// for their first read, and what ngt reads first. `None`: every repo
+/// was tried; the view says why the window is empty.
+pub(crate) fn unread_lines(u: &Unread<'_>, scope: &ngt_core::scope::Active) -> Option<Vec<String>> {
+    use ngt_core::events::RepoAsked;
+    use ngt_core::text::clean;
+    let lines = match (u.repo, u.asked) {
+        (Some(r), RepoAsked::NotRead) => vec![
+            format!("   ngt does not read {}.", clean(r)),
+            "   To read it, add it to [changes] repos in the config.".to_owned(),
+        ],
+        (Some(r), RepoAsked::Queued) => vec![format!(
+            "   {} is in [changes] repos: the next sync reads it.",
+            clean(r)
+        )],
+        (Some(r), RepoAsked::NotFound) => vec![
+            format!(
+                "   GitHub did not find {}, or this account cannot see it.",
+                clean(r)
+            ),
+            "   Check its name in [changes] repos in the config.".to_owned(),
+        ],
+        _ if u.repos + u.unsynced == 0 => vec![
+            format!("   {}", u.nothing),
+            "   ngt reads the repos of your sections, of :next and of [changes] repos.".to_owned(),
+        ],
+        _ if u.repos == 0 => vec![
+            format!(
+                "   Nothing read yet: {} {}.",
+                plural(u.unsynced, "repo", "repos"),
+                if u.unsynced == 1 { "waits" } else { "wait" }
+            ),
+            format!(
+                "   ngt reads the newest events of each repo first, {}.",
+                u.then
+            ),
+        ],
+        _ if u.unsynced > 0 => vec![format!(
+            "   Nothing stored for this window yet: {} of {} repos {} to be read.",
+            u.unsynced,
+            u.repos + u.unsynced,
+            if u.unsynced == 1 { "waits" } else { "wait" }
+        )],
+        _ => return None,
+    };
+    let all = u.repos + u.unsynced == 0;
+    Some(
+        match super::empty_in_scope(&lines[0], scope, u.outside, all) {
+            Some(line) => vec![line],
+            None => lines,
+        },
+    )
+}
+
+fn plural(n: u64, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -9480,6 +9480,7 @@ mod activity_view {
     pub(super) fn feed() -> Feed {
         let mut f = Feed {
             outside: 0,
+            asked: ngt_core::events::RepoAsked::Read,
             filter: Default::default(),
             rows: vec![
                 row(
@@ -33220,5 +33221,236 @@ mod scope {
         let mut h = next_view::with_queue(IconSet::Unicode);
         h.app.update(&Update::Scope(Active::On(Arc::new(work()))));
         insta::assert_snapshot!(h.screen(80, 24));
+    }
+}
+
+/// NEX-337: an empty feed says what ngt reads and what waits. A repo
+/// asked for by name that ngt does not read says so and how to add it,
+/// with no history line, no heatmap and no hour bar of `⋅`.
+mod unread_feeds {
+    use super::*;
+    use ngt_core::events::RepoAsked;
+
+    /// The activity feed, of `repo` or of every repo, with no row read;
+    /// the heatmap's hours all not read.
+    fn activity(
+        icons: IconSet,
+        repo: Option<&str>,
+        edit: impl FnOnce(&mut ngt_core::events::Feed),
+    ) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        h.app
+            .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
+        match repo {
+            Some(r) => {
+                h.press(KeyCode::Char(':'));
+                type_text(&mut h, &format!("activity --repo {r}"));
+                h.press(KeyCode::Enter);
+            }
+            None => h.press(KeyCode::Char('A')),
+        }
+        let last = NOW / HOUR;
+        let mut f = ngt_core::events::Feed {
+            filter: ngt_core::events::Filter {
+                repo: repo.map(Into::into),
+                ..Default::default()
+            },
+            since_ms: Some(NOW - 7 * 24 * HOUR),
+            history: ngt_core::events::History {
+                repos: 0,
+                done: 0,
+                behind: None,
+                reading: true,
+            },
+            heat: ngt_core::events::Heat {
+                first_ms: (last - 28 * 24 + 1) * HOUR,
+                hours: vec![None; 28 * 24],
+            },
+            cache_id: "c1".into(),
+            ..Default::default()
+        };
+        edit(&mut f);
+        h.app.update(&Update::Activity(Box::new(f)));
+        h
+    }
+
+    /// The landed feed of `repo`, with no row read and no hour read.
+    fn landed(
+        icons: IconSet,
+        repo: &str,
+        edit: impl FnOnce(&mut ngt_core::landed::Feed),
+    ) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        h.app
+            .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, &format!("landed --repo {repo}"));
+        h.press(KeyCode::Enter);
+        let first = NOW / HOUR - 23;
+        let mut f = ngt_core::landed::Feed {
+            filter: ngt_core::landed::Filter {
+                repo: Some(repo.into()),
+                ..Default::default()
+            },
+            since_ms: NOW - 24 * HOUR,
+            history: ngt_core::events::History {
+                repos: 0,
+                done: 0,
+                behind: None,
+                reading: true,
+            },
+            facts: Some(ngt_core::landed::WindowFacts {
+                hours: ngt_core::landed::Hours {
+                    first_ms: first * HOUR,
+                    hours: vec![ngt_core::landed::Hour::default(); 24],
+                },
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        edit(&mut f);
+        h.app.update(&Update::Landed(Box::new(f)));
+        h
+    }
+
+    fn not_read(f: &mut ngt_core::events::Feed) {
+        f.asked = RepoAsked::NotRead;
+    }
+
+    #[test]
+    fn a_repo_ngt_does_not_read_80x24() {
+        insta::assert_snapshot!(
+            activity(IconSet::Unicode, Some("astral-sh/uv"), not_read).screen(80, 24)
+        );
+    }
+
+    #[test]
+    fn a_repo_ngt_does_not_read_200x50() {
+        insta::assert_snapshot!(
+            activity(IconSet::Unicode, Some("astral-sh/uv"), not_read).screen(200, 50)
+        );
+    }
+
+    #[test]
+    fn a_repo_ngt_does_not_read_ascii_200x50() {
+        insta::assert_snapshot!(
+            activity(IconSet::Ascii, Some("astral-sh/uv"), not_read).screen(200, 50)
+        );
+    }
+
+    /// The session hears which feed is on screen, and its repo, once per
+    /// change: the world sync reads that repo first.
+    #[test]
+    fn the_session_hears_which_feed_is_on_screen() {
+        use ngt_core::events::OnScreen;
+        let told = |h: &mut Harness| -> Vec<Option<OnScreen>> {
+            h.app.ask_prefetch();
+            commands_of(h)
+                .into_iter()
+                .filter_map(|c| match c {
+                    Command::FeedOnScreen(s) => Some(s),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        assert_eq!(told(&mut h), [None], "the list");
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "landed --repo cli/cli");
+        h.press(KeyCode::Enter);
+        let cli = OnScreen {
+            repo: Some("cli/cli".into()),
+        };
+        assert_eq!(told(&mut h), [Some(cli)]);
+        assert_eq!(told(&mut h), [], "no change, nothing sent");
+        h.press(KeyCode::Char('A'));
+        assert_eq!(told(&mut h), [Some(OnScreen { repo: None })]);
+        h.press(KeyCode::Esc);
+        assert_eq!(told(&mut h), [None], "back on the list");
+    }
+
+    /// The texts never claim a read that is not running: no "reading
+    /// history: 0 of 0 repos", and no heatmap of hours never read.
+    #[test]
+    fn a_repo_not_read_has_no_history_line_and_no_heatmap() {
+        let screen = activity(IconSet::Unicode, Some("astral-sh/uv"), not_read).screen(200, 50);
+        assert!(
+            screen.contains("ngt does not read astral-sh/uv."),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("To read it, add it to [changes] repos in the config."),
+            "{screen}"
+        );
+        assert!(!screen.contains("reading history"), "{screen}");
+        assert!(!screen.contains("Activity by hour"), "{screen}");
+        assert!(!screen.contains('⋅'), "{screen}");
+        let screen = landed(IconSet::Unicode, "denoland/deno", |f| {
+            f.asked = RepoAsked::NotRead
+        })
+        .screen(200, 50);
+        assert!(
+            screen.contains("ngt does not read denoland/deno."),
+            "{screen}"
+        );
+        assert!(!screen.contains("reading history"), "{screen}");
+        assert!(!screen.contains("history not complete"), "{screen}");
+        assert!(!screen.contains('⋅'), "{screen}");
+    }
+
+    /// A config repo the world sync did not look up yet waits for it; one
+    /// GitHub did not find says so.
+    #[test]
+    fn a_config_repo_waits_or_is_not_found() {
+        let h = landed(IconSet::Unicode, "astral-sh/uv", |f| {
+            f.asked = RepoAsked::Queued
+        });
+        insta::assert_snapshot!(h.screen(80, 24));
+        let screen = activity(IconSet::Unicode, Some("org/gone"), |f| {
+            f.asked = RepoAsked::NotFound;
+        })
+        .screen(80, 24);
+        assert!(
+            screen.contains("GitHub did not find org/gone, or this account cannot see it."),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("Check its name in [changes] repos in the config."),
+            "{screen}"
+        );
+    }
+
+    /// Repos of my world not read yet: how many wait, and what ngt reads
+    /// first. Some read: how many of the feed's repos wait.
+    #[test]
+    fn repos_that_wait_say_so() {
+        let h = activity(IconSet::Unicode, None, |f| f.unsynced = 3);
+        insta::assert_snapshot!(h.screen(80, 24));
+        let screen = activity(IconSet::Unicode, None, |f| {
+            f.repos = 7;
+            f.unsynced = 2;
+        })
+        .screen(80, 24);
+        assert!(
+            screen.contains("Nothing stored for this window yet: 2 of 9 repos wait to be read."),
+            "{screen}"
+        );
+        let screen = landed(IconSet::Unicode, "found/9", |f| f.unsynced = 1).screen(80, 24);
+        assert!(
+            screen.contains("Nothing read yet: 1 repo waits."),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("ngt reads the newest events of each repo first, then what landed."),
+            "{screen}"
+        );
+        // No repo at all: where ngt takes its repos from.
+        let screen = activity(IconSet::Unicode, None, |_| {}).screen(80, 24);
+        assert!(screen.contains("No events yet."), "{screen}");
+        assert!(
+            screen
+                .contains("ngt reads the repos of your sections, of :next and of [changes] repos."),
+            "{screen}"
+        );
     }
 }

@@ -508,6 +508,13 @@ impl Cache {
             .await
     }
 
+    /// Of the config's repos, those whose events were never read
+    /// (NEX-337).
+    pub async fn unsynced_names(&self, names: Vec<String>) -> Result<u64> {
+        self.read(move |conn| read::unsynced_names(conn, &names))
+            .await
+    }
+
     /// Repos of my world that never had an event sync (NEX-162).
     pub async fn unsynced_world(&self, since_ms: i64) -> Result<u64> {
         self.read(move |conn| read::unsynced_world(conn, since_ms))

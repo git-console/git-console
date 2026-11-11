@@ -103,6 +103,13 @@ struct State {
     /// Answers for `repo_activity`, and what each call asked for.
     activity: Mutex<VecDeque<Result<crate::events::ActivityPage>>>,
     activity_calls: Mutex<Vec<ActivityCall>>,
+    /// Answers for one repo's `repo_activity` (NEX-337), taken before
+    /// `activity`: the world sync reads the repos' pages interleaved.
+    activity_of:
+        Mutex<std::collections::HashMap<u64, VecDeque<Result<crate::events::ActivityPage>>>>,
+    /// The world sync's reads in order (NEX-337): `events <repo>` with
+    /// the cursor after it, `landed <repo node>`.
+    world_log: Mutex<Vec<String>>,
     /// Answers for `pr_diff`, and how many calls came.
     diffs: Mutex<VecDeque<Result<crate::diff::PrDiff>>>,
     diff_calls: AtomicU32,
@@ -311,6 +318,8 @@ thread_local! {
     static STATE_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
     /// What alerts in the next `Run`; nothing by default (NEX-132).
     static ALERTS: std::cell::RefCell<Vec<crate::alert::Kind>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// `[changes] repos` of the next `Run`; none by default (NEX-337).
+    static REPOS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Runs `:doctor` in the next `Run`; none by default (NEX-153).
     static DOCTOR: std::cell::RefCell<Option<crate::doctor::Runner>> = const { std::cell::RefCell::new(None) };
 }
@@ -382,6 +391,10 @@ impl Provider for Fake {
         after: Option<String>,
         etag: Option<String>,
     ) -> Result<crate::events::ActivityPage> {
+        self.0.world_log.lock().unwrap().push(match &after {
+            Some(a) => format!("events {repo_db_id} {a}"),
+            None => format!("events {repo_db_id}"),
+        });
         self.0
             .activity_calls
             .lock()
@@ -391,11 +404,30 @@ impl Provider for Fake {
         if !delay.is_zero() {
             tokio::time::sleep(delay).await;
         }
-        let next = self.0.activity.lock().unwrap().pop_front();
+        let own = self
+            .0
+            .activity_of
+            .lock()
+            .unwrap()
+            .get_mut(&repo_db_id)
+            .and_then(VecDeque::pop_front);
+        let next = own.or_else(|| self.0.activity.lock().unwrap().pop_front());
         next.unwrap_or_else(|| Err(Error::Internal("no activity answer".into())))
     }
 
     async fn repo(&self, full_name: &str) -> Result<crate::cache::RepoRecord> {
+        // `found/<id>` is a repo GitHub knows (NEX-337).
+        if let Some(id) = full_name
+            .strip_prefix("found/")
+            .and_then(|id| id.parse::<u64>().ok())
+        {
+            return Ok(RepoRecord {
+                db_id: id,
+                node_id: format!("R_{id}"),
+                full_name: full_name.into(),
+                is_private: false,
+            });
+        }
         // A repo under `down/` cannot be looked up: the network failed.
         if full_name.starts_with("down/") {
             return Err(Error::Network {
@@ -718,9 +750,14 @@ impl Provider for Fake {
 
     async fn main_history(
         &self,
-        _repo_node_id: &str,
+        repo_node_id: &str,
         after: Option<String>,
     ) -> Result<crate::landed::MainHistory> {
+        self.0
+            .world_log
+            .lock()
+            .unwrap()
+            .push(format!("landed {repo_node_id}"));
         self.0.history_calls.lock().unwrap().push(after);
         let delay = *self.0.history_delay.lock().unwrap();
         if !delay.is_zero() {
@@ -1293,7 +1330,7 @@ impl Run {
         let setup = Setup {
             sections: sections(),
             state_dir,
-            repos: Vec::new(),
+            repos: REPOS.with(|r| r.borrow().clone()),
             alerts: ALERTS.with(|a| a.borrow().clone()),
             doctor: DOCTOR.with(|d| d.borrow().clone()),
             config_file,
@@ -8098,6 +8135,254 @@ mod events {
         ids
     }
 
+    /// One page of `repo`'s activity with a push to main, event `id`,
+    /// `age` ago: a landing to map.
+    fn page_of(repo: u64, id: u64, age: Duration, next: Option<&str>) -> Result<ActivityPage> {
+        Ok(ActivityPage::Page {
+            events: vec![EventRecord {
+                repo_db_id: repo,
+                occurred_at_ms: clock() - ms_of(age),
+                ..ev(id)
+            }],
+            next: next.map(Into::into),
+            etag: Some(format!("E{repo}")),
+        })
+    }
+
+    fn answer(state: &State, repo: u64, pages: Vec<Result<ActivityPage>>) {
+        state
+            .activity_of
+            .lock()
+            .unwrap()
+            .entry(repo)
+            .or_default()
+            .extend(pages);
+    }
+
+    /// NEX-337: the newest page of every repo goes first, then the rest
+    /// of each repo's new pages and its landings. A repo never read goes
+    /// before the repos read before; repo 8's second page waits for the
+    /// newest pages of 9 and 7.
+    #[tokio::test(start_paused = true)]
+    async fn every_repos_newest_page_goes_first_and_a_new_repo_before_the_others() {
+        fresh_clock();
+        let dir = Dir::new("events-newest-first");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], MIN).await;
+        let state = Arc::new(State::default());
+        answer(&state, 7, vec![page_of(7, 71, MIN, None)]);
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        seed(&cache, vec![pr(1), pr_in(8, 2), pr_in(9, 3)], MIN).await;
+        answer(&state, 7, vec![Ok(ActivityPage::NotModified)]);
+        answer(
+            &state,
+            8,
+            vec![
+                page_of(8, 81, MIN, Some("c2")),
+                page_of(8, 82, 2 * MIN, None),
+            ],
+        );
+        answer(&state, 9, vec![page_of(9, 91, MIN, None)]);
+        state.world_log.lock().unwrap().clear();
+        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert_eq!(w.new_events, 3, "{w:?}");
+        assert_eq!(
+            *state.world_log.lock().unwrap(),
+            [
+                "events 8",
+                "events 9",
+                "events 7",
+                "events 8 c2",
+                "landed R_8",
+                "landed R_9",
+                "landed R_7"
+            ]
+        );
+        // Each repo's events are whole: the paused walk read on.
+        let all = crate::events::Filter {
+            limit: crate::events::FEED_LIMIT,
+            repo: None,
+            actor: None,
+            kinds: vec![],
+            since: crate::events::Since::Ago(crate::events::RETENTION),
+        };
+        let window = crate::cache::Window {
+            since_ms: Some(clock() - ms_of(crate::events::RETENTION)),
+            after: None,
+            marks: Default::default(),
+            now_ms: clock(),
+        };
+        let feed = cache.event_feed(all, window, vec![7, 8, 9]).await.unwrap();
+        assert_eq!((feed.total, feed.unsynced, feed.failing), (4, 0, 0));
+    }
+
+    /// NEX-337: the repo the feed on screen asks for goes first, with all
+    /// its reads, also when the feed opens while the sync runs: here after
+    /// repo 7's newest page.
+    #[tokio::test(start_paused = true)]
+    async fn the_repo_the_feed_asks_for_goes_first_with_its_landings() {
+        fresh_clock();
+        let dir = Dir::new("events-focus-first");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1), pr_in(8, 2), pr_in(9, 3)], MIN).await;
+        let state = Arc::new(State::default());
+        for repo in [7, 8, 9] {
+            answer(
+                &state,
+                repo,
+                vec![
+                    page_of(repo, repo * 10 + 1, MIN, Some("c2")),
+                    page_of(repo, repo * 10 + 2, 2 * MIN, None),
+                ],
+            );
+        }
+        let calls = state.clone();
+        let focus = move || {
+            (!calls.activity_calls.lock().unwrap().is_empty()).then(|| "org/repo9".to_owned())
+        };
+        crate::events::sync_world_with(&Fake(state.clone()), &cache, &[], clock, &|| {}, &focus)
+            .await
+            .unwrap();
+        assert_eq!(
+            *state.world_log.lock().unwrap(),
+            [
+                "events 7",
+                "events 9",
+                "events 9 c2",
+                "landed R_9",
+                "events 8",
+                "events 7 c2",
+                "landed R_7",
+                "events 8 c2",
+                "landed R_8"
+            ]
+        );
+    }
+
+    /// NEX-337: the TUI tells the session which feed is on screen; the
+    /// world sync reads its repo first.
+    #[tokio::test(start_paused = true)]
+    async fn the_feed_on_screen_puts_its_repo_first() {
+        fresh_clock();
+        let (mut run, state, _dir) = open_two("events-feed-on-screen").await;
+        answer(&state, 7, vec![page_of(7, 71, MIN, None)]);
+        answer(&state, 8, vec![page_of(8, 81, MIN, None)]);
+        run.send(Command::FeedOnScreen(Some(crate::events::OnScreen {
+            repo: Some("org/repo8".into()),
+        })))
+        .await;
+        run.send(Command::Active).await;
+        run.world_synced().await;
+        let repos: Vec<u64> = state
+            .activity_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|c| c.0)
+            .collect();
+        assert_eq!(repos, [8, 7]);
+    }
+
+    /// NEX-337: a repo just added to `[changes] repos` is in my world only
+    /// after the world sync looks it up. A feed on screen brings that
+    /// sync forward, as for a repo of my world never read (NEX-185).
+    #[tokio::test(start_paused = true)]
+    async fn a_new_config_repo_brings_the_world_sync_forward() {
+        fresh_clock();
+        let dir = Dir::new("events-new-config-repo");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], 10 * MIN).await;
+        let state = Arc::new(State::default());
+        // Repo 7 was read before: only the config repo is new.
+        answer(&state, 7, vec![page_of(7, 71, MIN, None)]);
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        answer(&state, 7, vec![Ok(ActivityPage::NotModified)]);
+        answer(&state, 9, vec![page_of(9, 91, MIN, None)]);
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        REPOS.with(|r| *r.borrow_mut() = vec!["found/9".into()]);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+        REPOS.with(|r| r.borrow_mut().clear());
+        run.sync_done().await;
+        let opened = clock();
+        let feed = read_feed(&mut run).await;
+        assert_eq!(feed.total, 1, "repo 7's event");
+        run.world_synced().await;
+        assert!(
+            clock() - opened < ms_of(Duration::from_secs(5)),
+            "the sync came {} ms after the feed opened",
+            clock() - opened
+        );
+        let feed = read_feed(&mut run).await;
+        assert_eq!(feed.total, 2, "repo 9's event too");
+    }
+
+    /// NEX-337: a feed of one repo that covers none says why: ngt does
+    /// not read it, it waits in `[changes] repos` for the world sync, or
+    /// GitHub did not find it. A repo the feed covers says nothing.
+    #[tokio::test(start_paused = true)]
+    async fn a_feed_of_a_repo_not_read_says_why() {
+        fresh_clock();
+        let dir = Dir::new("events-asked");
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], 10 * MIN).await;
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        REPOS.with(|r| *r.borrow_mut() = vec!["found/9".into(), "Org/Gone".into()]);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+        REPOS.with(|r| r.borrow_mut().clear());
+        run.sync_done().await;
+        let asked = async |run: &mut Run, repo: &str| {
+            let landed = crate::landed::Filter {
+                repo: Some(repo.into()),
+                ..Default::default()
+            };
+            run.send(Command::Landed(landed)).await;
+            let Update::Landed(l) = run.until(|u| matches!(u, Update::Landed(_))).await else {
+                unreachable!()
+            };
+            let filter = crate::events::Filter {
+                repo: Some(repo.into()),
+                ..all()
+            };
+            run.send(Command::Activity {
+                filter,
+                pinned: Some(None),
+            })
+            .await;
+            let Update::Activity(a) = run.until(|u| matches!(u, Update::Activity(_))).await else {
+                unreachable!()
+            };
+            assert_eq!(a.asked, l.asked, "{repo}: both feeds say the same");
+            a.asked
+        };
+        use crate::events::RepoAsked;
+        assert_eq!(
+            asked(&mut run, "org/app").await,
+            RepoAsked::Read,
+            "in a section"
+        );
+        assert_eq!(asked(&mut run, "astral-sh/uv").await, RepoAsked::NotRead);
+        assert_eq!(asked(&mut run, "Found/9").await, RepoAsked::Queued);
+        assert_eq!(asked(&mut run, "org/gone").await, RepoAsked::Queued);
+        // The world sync looks the config repos up: repo 9 is read, and
+        // GitHub does not find org/gone.
+        answer(&state, 7, vec![page_of(7, 71, MIN, None)]);
+        answer(&state, 9, vec![page_of(9, 91, MIN, None)]);
+        run.send(Command::Active).await;
+        run.world_synced().await;
+        assert_eq!(asked(&mut run, "found/9").await, RepoAsked::Read);
+        assert_eq!(asked(&mut run, "org/gone").await, RepoAsked::NotFound);
+        assert_eq!(asked(&mut run, "astral-sh/uv").await, RepoAsked::NotRead);
+    }
+
     /// NEX-106: a repo stays in my world for 14 days after its last PR
     /// leaves my sections, then leaves. Its own syncs do not renew the
     /// stay; a PR back in a section and a config repo do.
@@ -8236,12 +8521,13 @@ mod events {
                 next: None,
                 etag: Some("E".into()),
             }),
-            Ok(ActivityPage::NotModified),
+            // Repo 8, never read, goes first (NEX-337).
             Ok(ActivityPage::Page {
                 events: vec![branch_event(8, 81, MIN.as_millis() as i64)],
                 next: None,
                 etag: Some("E8".into()),
             }),
+            Ok(ActivityPage::NotModified),
         ]);
         run.send(Command::Active).await;
         run.world_synced().await;
@@ -8267,7 +8553,7 @@ mod events {
             .iter()
             .map(|c| c.0)
             .collect();
-        assert_eq!(repos, [7, 7, 8]);
+        assert_eq!(repos, [7, 8, 7]);
         assert!(
             clock() - joined < ms_of(MIN),
             "read {} ms after it joined",
@@ -8374,7 +8660,7 @@ mod events {
     /// cap, the first with a push to a branch (`activity:71`, `:81`), then
     /// its last, older page.
     fn two_repos_with_pushes(state: &State) {
-        let mut queue = state.activity.lock().unwrap();
+        let mut queues = state.activity_of.lock().unwrap();
         for repo in [7, 8] {
             let mut pages = half_days(repo, 1, 11);
             if let Some(Ok(ActivityPage::Page { events, .. })) = pages.first_mut() {
@@ -8390,16 +8676,14 @@ mod events {
                     },
                 );
             }
+            let queue = queues.entry(repo).or_default();
             queue.extend(pages);
-        }
-        let last = || {
-            Ok(ActivityPage::Page {
+            queue.push_back(Ok(ActivityPage::Page {
                 events: Vec::new(),
                 next: None,
                 etag: None,
-            })
-        };
-        queue.extend([last(), last()]);
+            }));
+        }
     }
 
     fn told(seen: &[Update]) -> usize {
@@ -8537,17 +8821,15 @@ mod events {
         seed(&cache, vec![pr(1), pr_in(8, 2)], MIN).await;
         let state = Arc::new(State::default());
         {
-            let mut queue = state.activity.lock().unwrap();
-            queue.extend(half_days(7, 1, 11));
-            queue.extend(half_days(8, 1, 11));
-            queue.push_back(Err(Error::Host {
-                host: "github.com".into(),
-                message: "HTTP 502".into(),
-            }));
-            queue.push_back(Err(Error::Host {
-                host: "github.com".into(),
-                message: "HTTP 502".into(),
-            }));
+            let mut queues = state.activity_of.lock().unwrap();
+            for repo in [7, 8] {
+                let queue = queues.entry(repo).or_default();
+                queue.extend(half_days(repo, 1, 11));
+                queue.push_back(Err(Error::Host {
+                    host: "github.com".into(),
+                    message: "HTTP 502".into(),
+                }));
+            }
         }
         let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
             .await

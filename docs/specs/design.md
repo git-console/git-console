@@ -1536,6 +1536,36 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   blank. The counts come from core, in the feed's transaction, over the
   last 28 days whatever window the feed shows; an hour is read as
   landed's are.
+  No hour read at all (a repo not read yet, or one ngt does not read):
+  no heatmap (NEX-337); a grid of `⋅` says nothing. Landed's hour bar
+  follows the same rule.
+- Feeds whose repos are not read (NEX-337). An empty Activity or Landed
+  says what waits and what ngt reads first, in two muted lines at most,
+  each within 80 columns:
+  ```
+     Nothing read yet: 3 repos wait.
+     ngt reads the newest events of each repo first, then their history.
+
+     Nothing stored for this window yet: 2 of 9 repos wait to be read.
+
+     No events yet.
+     ngt reads the repos of your sections, of :next and of [changes] repos.
+  ```
+  Landed says `then what landed` in place of `then their history`. A
+  `--repo` that the feed covers no repo of says why, and the header
+  says `not read` in place of `not all synced`, with no history line
+  (never `reading history: 0 of 0 repos`):
+  ```
+     ngt does not read astral-sh/uv.
+     To read it, add it to [changes] repos in the config.
+
+     astral-sh/uv is in [changes] repos: the next sync reads it.
+
+     GitHub did not find org/gone, or this account cannot see it.
+     Check its name in [changes] repos in the config.
+  ```
+  The summary counts the repos that wait: `Activity · 3 repos`, not
+  `0 repos`. A scope that hides repos keeps its own line (NEX-321).
 - The checks view's bars (NEX-263, part 3, founder 2026-11-01): from 110
   columns, after a run's duration, a bar of whole cells (`█`, ascii `#`)
   in the check's tone, against the longest time or median shown, then

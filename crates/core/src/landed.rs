@@ -1258,6 +1258,9 @@ pub struct Feed {
     /// Repos of my world the TUI's scope hides (NEX-321): 0 without a
     /// scope, for a repo asked by name, and in the CLI. Set by the session.
     pub outside: u64,
+    /// Why the repo asked for by name is not read, if it is not
+    /// (NEX-337). Set by the session.
+    pub asked: crate::events::RepoAsked,
     /// When the window holds no landing: the newest landing stored for
     /// its repos, before the window (NEX-340). `None`: the window holds
     /// some, or the cache holds none.

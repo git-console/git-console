@@ -1018,7 +1018,7 @@ impl LandedView {
             Span::raw(format!(
                 "{window} · {} in {}",
                 count(f.total, "commit", "commits"),
-                super::activity::scope(self.filter.repo.as_deref(), f.repos)
+                super::activity::scope(self.filter.repo.as_deref(), f.repos + f.unsynced)
                     .trim_start_matches("repo "),
             )),
         ];
@@ -1101,11 +1101,14 @@ impl LandedView {
                 t.alert,
             ));
         }
-        if f.complete_since_ms.is_none_or(|from| from > f.since_ms) {
+        // No repo covered: nothing is read (NEX-337), the body says why.
+        if f.repos + f.unsynced > 0 && f.complete_since_ms.is_none_or(|from| from > f.since_ms) {
             notes.push(Span::styled(
                 match f.complete_since_ms {
                     // Older events are still being read (NEX-162).
-                    _ if f.history.reading => super::activity::reading(&f.history, ctx.now_ms),
+                    _ if f.history.reading && f.history.repos > 0 => {
+                        super::activity::reading(&f.history, ctx.now_ms)
+                    }
                     Some(from) => format!("complete only from {}", ago(ctx.now_ms, from)),
                     None => "history not complete yet".into(),
                 },
@@ -2145,6 +2148,10 @@ fn hour_lines(f: &Feed, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
     let Some(w) = &f.facts else {
         return Vec::new();
     };
+    // No hour read (NEX-337): a bar of `⋅` only says nothing.
+    if !w.hours.hours.iter().any(|h| h.read) {
+        return Vec::new();
+    }
     let n = w.hours.hours.len();
     let room = cols.saturating_sub(HOURS_LABEL + " now".len() + 1);
     let Some(by) = [1, 2, 3, 6, 12, 24]
@@ -2337,11 +2344,20 @@ impl Component for LandedView {
             failed,
             stale_after_ms: feeds_stale_after_ms(),
             ended_ms: f.and_then(|f| f.sync_ended_ms),
-            // A repo of my world that never synced (NEX-144).
+            // A repo of my world that never synced (NEX-144); a repo
+            // asked for that ngt does not read (NEX-337).
             // Short: it must fit the header's usual room after
             // "updating · " (NEX-231).
-            no_age: f.map(|_| "not all synced"),
-            no_age_short: None,
+            no_age: f.map(|f| {
+                if f.filter.repo.is_some() && f.repos + f.unsynced == 0 {
+                    "not read"
+                } else {
+                    "not all synced"
+                }
+            }),
+            no_age_short: f
+                .filter(|f| f.filter.repo.is_some() && f.repos + f.unsynced == 0)
+                .map(|_| "not read"),
         }
         .line(ctx)
     }
@@ -2524,6 +2540,12 @@ impl Component for LandedView {
 
     fn on_events_changed(&self) -> Option<Command> {
         Some(Command::Landed(self.filter.clone()))
+    }
+
+    fn feed_on_screen(&self) -> Option<ngt_core::events::OnScreen> {
+        Some(ngt_core::events::OnScreen {
+            repo: self.filter.repo.clone(),
+        })
     }
 
     fn on_scope_changed(&self) -> Option<Command> {
@@ -2756,6 +2778,24 @@ impl Component for LandedView {
             frame.render_widget(Paragraph::new(lines), foot_area);
         }
         if feed.rows.is_empty() {
+            // Repos not read yet, or a repo ngt does not read (NEX-337).
+            let unread = super::feed::Unread {
+                repo: feed.filter.repo.as_deref(),
+                asked: feed.asked,
+                repos: feed.repos,
+                unsynced: feed.unsynced,
+                outside: feed.outside,
+                nothing: "Nothing read yet.",
+                then: "then what landed",
+            };
+            if let Some(lines) = super::feed::unread_lines(&unread, &self.scope) {
+                let lines: Vec<Line> = lines
+                    .into_iter()
+                    .map(|l| Line::styled(l, ctx.theme.muted))
+                    .collect();
+                frame.render_widget(Paragraph::new(lines), body);
+                return;
+            }
             let partial = partial_empty(
                 feed.unsynced > 0 || feed.synced_at_ms.is_none(),
                 feed.failing > 0 || feed.problem.is_some(),
@@ -2768,13 +2808,7 @@ impl Component for LandedView {
             if self.available(OLDER) {
                 quiet.push_str(" · m reads older landings");
             }
-            let text = match partial {
-                _ if feed.repos == 0 => {
-                    "   Nothing read yet. ngt reads the default branches of the repos of your sections and of :next."
-                }
-                Some(why) => why,
-                None => quiet.as_str(),
-            };
+            let text = partial.unwrap_or(quiet.as_str());
             let all = feed.repos + feed.unsynced == 0;
             let text = super::empty_in_scope(text, &self.scope, feed.outside, all)
                 .unwrap_or_else(|| text.to_owned());

@@ -856,6 +856,10 @@ pub enum Command {
     },
     /// Read my world's events now (`r` in the activity or landed view).
     SyncEvents,
+    /// The feed now on screen (Activity or Landed, and the repo it asks
+    /// for), or `None` when no feed is (NEX-337). The world sync reads
+    /// that repo first.
+    FeedOnScreen(Option<crate::events::OnScreen>),
     /// Read what landed in my world (NEX-50).
     Landed(crate::landed::Filter),
     /// Read the board of failing and running PRs of the section on screen
@@ -2383,6 +2387,9 @@ struct Session<P> {
     /// Told after each repo a world sync stored, so open feeds show it
     /// before the run ends (NEX-162).
     events_progress: Arc<tokio::sync::Notify>,
+    /// The feed on screen, if any (NEX-337): the world sync reads the
+    /// repo it asks for first.
+    feed_screen: Arc<std::sync::Mutex<Option<crate::events::OnScreen>>>,
     /// The reads the front-end was last told about (NEX-157).
     reading: Reading,
     /// Why `:next`'s last sync stopped (NEX-64).
@@ -3560,6 +3567,10 @@ impl<P: Provider + Send + Sync> Session<P> {
                 feed.problem = self.events_problem(&cache).await;
                 feed.sync_ended_ms = self.events_ended_ms;
                 feed.history.reading = reading;
+                let covered = feed.repos + feed.unsynced;
+                feed.asked = self
+                    .repo_asked(&cache, feed.filter.repo.as_deref(), covered)
+                    .await;
                 feed
             }
             Err(e) => {
@@ -3627,6 +3638,10 @@ impl<P: Provider + Send + Sync> Session<P> {
                 feed.problem = self.events_problem(&cache).await;
                 feed.sync_ended_ms = self.events_ended_ms;
                 feed.history.reading = since >= now - ms(crate::events::HISTORY);
+                let covered = feed.repos + feed.unsynced;
+                feed.asked = self
+                    .repo_asked(&cache, feed.filter.repo.as_deref(), covered)
+                    .await;
                 self.send(Update::Landed(Box::new(feed))).await
             }
             Err(e) => {
@@ -3887,16 +3902,26 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
         let (extra, clock) = (self.world_repos.clone(), self.clock);
         let progress = self.events_progress.clone();
+        let screen = self.feed_screen.clone();
         Some(Box::pin(async move {
             let told = || progress.notify_one();
+            let focus = || {
+                screen
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .as_ref()
+                    .and_then(|s| s.repo.clone())
+            };
             let result =
-                crate::events::sync_world_with(&*provider, &cache, &extra, clock, &told).await;
+                crate::events::sync_world_with(&*provider, &cache, &extra, clock, &told, &focus)
+                    .await;
             Done::Events(cache.path().to_owned(), result)
         }))
     }
 
-    /// A feed is on screen while repos of my world were never tried (a
-    /// first run): bring the world sync forward, not after
+    /// A feed is on screen while repos of my world or of `[changes]
+    /// repos` were never tried (a first run, a repo just added to the
+    /// config, NEX-337): bring the world sync forward, not after
     /// `EVENTS_AFTER_CONNECT` or the section's whole first sync (NEX-185).
     /// Once per connect, and only while no world sync runs: feed reads
     /// follow every sync and every section update, so anything more could
@@ -3914,11 +3939,15 @@ impl<P: Provider + Send + Sync> Session<P> {
         let Some((cache, _)) = self.shown.clone() else {
             return;
         };
-        match cache.unsynced_world(now - ms(crate::events::STAY)).await {
+        let unsynced = match cache.unsynced_world(now - ms(crate::events::STAY)).await {
+            Ok(0) => cache.unsynced_names(self.world_repos.clone()).await,
+            n => n,
+        };
+        match unsynced {
             Ok(0) => {}
             Ok(_) => {
                 self.events_kicked = true;
-                self.events_followup(false).await;
+                self.events_at(&cache, now).await;
             }
             Err(e) => tracing::warn!("cannot count the unsynced repos: {}", e.log_text()),
         }
@@ -3946,6 +3975,11 @@ impl<P: Provider + Send + Sync> Session<P> {
         } else {
             return;
         };
+        self.events_at(&cache, at).await;
+    }
+
+    /// Bring the next world sync forward to `at`.
+    async fn events_at(&mut self, cache: &Cache, at: i64) {
         // A rate limit, or a sync due sooner, stays.
         if self.events_hold_ms.is_some_and(|h| h > at)
             || self.events_next_ms.is_some_and(|n| n <= at)
@@ -3966,6 +4000,39 @@ impl<P: Provider + Send + Sync> Session<P> {
             }
         }
         self.events_next_ms = Some(at);
+    }
+
+    /// Why a feed that asks for `repo` by name and covers `covered` repos
+    /// does not read it (NEX-337): it is in `[changes] repos` and waits
+    /// for the world sync, GitHub did not find it, or ngt does not read
+    /// it. A cache that cannot say claims nothing.
+    async fn repo_asked(
+        &self,
+        cache: &Cache,
+        repo: Option<&str>,
+        covered: u64,
+    ) -> crate::events::RepoAsked {
+        use crate::events::RepoAsked;
+        let Some(name) = repo.filter(|_| covered == 0) else {
+            return RepoAsked::Read;
+        };
+        if !self
+            .world_repos
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case(name))
+        {
+            return RepoAsked::NotRead;
+        }
+        match cache.config_not_found().await {
+            Ok(gone) if gone.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)) => {
+                RepoAsked::NotFound
+            }
+            Ok(_) => RepoAsked::Queued,
+            Err(e) => {
+                tracing::warn!("cannot read the config repos not found: {}", e.log_text());
+                RepoAsked::Read
+            }
+        }
     }
 
     /// `events_problem` for a feed read now. A stopped world sync no longer
@@ -6309,6 +6376,7 @@ pub async fn run<P, C, F>(
         events_manual_ms: None,
         events_manual: false,
         events_progress: Arc::new(tokio::sync::Notify::new()),
+        feed_screen: Arc::default(),
         reading: Reading::default(),
         next_problem: None,
         snooze_problem: None,
@@ -6847,6 +6915,12 @@ pub async fn run<P, C, F>(
                         path_for = Some(ask);
                     }
                     sent
+                }
+                Some(Command::FeedOnScreen(screen)) => {
+                    *s.feed_screen
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = screen;
+                    true
                 }
                 Some(Command::SyncEvents) => {
                     s.want_events_sync();

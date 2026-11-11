@@ -983,6 +983,13 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- A new repo in Activity and Landed shows within seconds (NEX-337, GitHub
+  #485). The world sync reads the newest events page of every repo
+  first, then the rest of each repo's pages and its landings. A repo
+  never read goes first, and the repo of the feed on screen goes before
+  all. Before, a repo just added to `[changes] repos` waited about 70 s
+  behind the landings of every other repo. A feed on screen also starts
+  the first sync at once for such a repo.
 - Activity and landed polish (NEX-340). With one repo read by name
   (`--repo`), rows leave REPO out and WHO (landed: AUTHOR) takes its
   place; `f` offers no `repo:` or `org:`. Activity's detail names the
@@ -1604,6 +1611,11 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- An empty Activity or Landed says how many repos wait to be read and
+  what ngt reads first; it named only sections and `:next` as sources
+  (NEX-337). A `--repo` that ngt does not read says so and how to add
+  it to `[changes] repos`, and shows no `reading history: 0 of 0 repos`
+  and no heatmap or hour bar of hours never read.
 - Landed names a failure older than the runs list's reach (NEX-356):
   a failing push workflow, such as `CI: 1 failed`, from GitHub's
   rollup, where the row named nothing (astral-sh/uv: about 195 rows in

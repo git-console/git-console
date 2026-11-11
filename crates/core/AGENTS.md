@@ -608,6 +608,14 @@ actionable.
   of a new cache is catch-up (older pages, PRs of pushes, rollups,
   check names), with syncs of 4 to 10 min: measure a quiet sync only
   after it, or on a copy of a warmed cache.
+- The world sync's order (NEX-337): every repo's newest events page
+  first (`events::NewWalk` pauses after one page and reads on later,
+  the same pages as one walk), then each repo's other new pages and
+  landings; never-read repos first, and the repo of the feed on screen
+  (`Command::FeedOnScreen`) before all, asked again before each step.
+  A test of several repos queues each repo's pages in the fake's
+  `activity_of`, not the shared `activity` queue: the pages interleave.
+  `world_log` lists the world sync's reads in order.
 - `:next`'s RETURNED TO YOU (NEX-343) reads stored threads through
   `review::waits_on_me`, the PR view's rule; never add a second rule.
   A row's snooze fingerprint is `NextRow::fingerprint` (the PR's, plus

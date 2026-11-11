@@ -489,6 +489,9 @@ pub struct App {
     commands: mpsc::Sender<Command>,
     /// The row the last preview read was for.
     preview_read: Option<crate::components::preview::Key>,
+    /// The feed on screen the session was last told of (NEX-337);
+    /// outer `None`: not told yet.
+    feed_told: Option<Option<ngt_core::events::OnScreen>>,
     /// The new row whose preview the session has not answered yet (#412):
     /// the answer ends what the key did, so it draws as input does.
     awaited: Option<crate::components::preview::Key>,
@@ -677,7 +680,9 @@ impl Sent {
             | Command::Context { .. }
             // Enter on a run (NEX-290): the view waits for its jobs.
             | Command::RunJobs { .. }
-            | Command::Next { sync: true } => Self::Kept,
+            | Command::Next { sync: true }
+            // Sent only when it changes (NEX-337).
+            | Command::FeedOnScreen(_) => Self::Kept,
             // A versions diff (NEX-233) is its view's read: the view asks
             // again through `reopen` when it is lost.
             Command::VersionDiff { .. } => Self::Read,
@@ -732,6 +737,7 @@ impl App {
             previous_account: None,
             commands,
             preview_read: None,
+            feed_told: None,
             awaited: None,
             answered: false,
             now_ms: 0,
@@ -1022,6 +1028,11 @@ impl App {
     /// main loop asks after each frame, so a burst of keys sends one
     /// command, not one per key.
     pub fn ask_prefetch(&mut self) {
+        let feed = self.top().feed_on_screen();
+        if self.feed_told.as_ref() != Some(&feed) {
+            self.feed_told = Some(feed.clone());
+            self.send(Command::FeedOnScreen(feed));
+        }
         if let Some(cmd) = self.top_mut().wants_prefetch() {
             self.send(cmd);
         }

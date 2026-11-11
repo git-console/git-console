@@ -899,7 +899,7 @@ impl ActivityView {
         };
         spans.push(Span::raw(format!(
             "· {}{window} · {}",
-            scope(self.filter.repo.as_deref(), f.repos),
+            scope(self.filter.repo.as_deref(), f.repos + f.unsynced),
             count(f.total, "event", "events")
         )));
         if let Some(hidden) = super::outside_scope(&self.scope, f.outside, "repo", "repos") {
@@ -949,7 +949,8 @@ impl ActivityView {
         let short = f
             .since_ms
             .is_some_and(|since| f.complete_since_ms.is_none_or(|from| from > since));
-        if short && f.history.reading {
+        // No repo covered: nothing is read (NEX-337), the body says why.
+        if short && f.history.reading && f.history.repos > 0 {
             notes.push(Span::styled(reading(&f.history, ctx.now_ms), t.warn));
         } else if let Some(from) = f.complete_since_ms.filter(|_| short) {
             notes.push(Span::styled(
@@ -2079,11 +2080,20 @@ impl Component for ActivityView {
             failed,
             stale_after_ms: feeds_stale_after_ms(),
             ended_ms: f.and_then(|f| f.sync_ended_ms),
-            // A repo of my world that never synced (NEX-144).
+            // A repo of my world that never synced (NEX-144); a repo
+            // asked for that ngt does not read (NEX-337).
             // Short: it must fit the header's usual room after
             // "updating · " (NEX-231).
-            no_age: f.map(|_| "not all synced"),
-            no_age_short: None,
+            no_age: f.map(|f| {
+                if f.filter.repo.is_some() && f.repos + f.unsynced == 0 {
+                    "not read"
+                } else {
+                    "not all synced"
+                }
+            }),
+            no_age_short: f
+                .filter(|f| f.filter.repo.is_some() && f.repos + f.unsynced == 0)
+                .map(|_| "not read"),
         }
         .line(ctx)
     }
@@ -2188,6 +2198,12 @@ impl Component for ActivityView {
 
     fn on_events_changed(&self) -> Option<Command> {
         Some(self.refresh())
+    }
+
+    fn feed_on_screen(&self) -> Option<ngt_core::events::OnScreen> {
+        Some(ngt_core::events::OnScreen {
+            repo: self.filter.repo.clone(),
+        })
     }
 
     /// My world is the repos of my sections: a section's new rows can
@@ -2433,7 +2449,7 @@ impl Component for ActivityView {
         }
         // The heatmap above the events on a tall screen (NEX-263).
         let body = match (&self.heat, &self.feed) {
-            (Some(heat), Some(feed)) if heat_room && heat.hours > 0 => {
+            (Some(heat), Some(feed)) if heat_room && heat.read > 0 => {
                 let [top, rest] =
                     Layout::vertical([Constraint::Length(HEAT_ROWS), Constraint::Fill(1)])
                         .areas(body);
@@ -2466,14 +2482,29 @@ impl Component for ActivityView {
             return;
         };
         if feed.rows.is_empty() {
+            // Repos not read yet, or a repo ngt does not read (NEX-337).
+            let unread = super::feed::Unread {
+                repo: feed.filter.repo.as_deref(),
+                asked: feed.asked,
+                repos: feed.repos,
+                unsynced: feed.unsynced,
+                outside: feed.outside,
+                nothing: "No events yet.",
+                then: "then their history",
+            };
+            if let Some(lines) = super::feed::unread_lines(&unread, &self.scope) {
+                let lines: Vec<Line> = lines
+                    .into_iter()
+                    .map(|l| Line::styled(l, ctx.theme.muted))
+                    .collect();
+                frame.render_widget(Paragraph::new(lines), body);
+                return;
+            }
             let partial = partial_empty(
                 feed.unsynced > 0 || feed.synced_at_ms.is_none(),
                 feed.failing > 0 || feed.problem.is_some(),
             );
             let text = match partial {
-                _ if feed.repos == 0 => {
-                    "   No events yet. ngt reads them for the repos of your sections and of :next."
-                }
                 Some(why) => why,
                 // The next step from `--since last` (NEX-340).
                 None if feed.filter.since == Since::LastLooked => {

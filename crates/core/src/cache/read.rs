@@ -2018,6 +2018,27 @@ pub(super) fn unsynced_world(conn: &Connection, since_ms: i64) -> Result<u64> {
     Ok(n.max(0) as u64)
 }
 
+/// Of these names (`owner/name`, the config's repos), those whose events
+/// were never read (NEX-337): not looked up yet, or looked up and not
+/// synced.
+pub(super) fn unsynced_names(conn: &Connection, names: &[String]) -> Result<u64> {
+    let mut n = 0;
+    for name in names {
+        let synced = match repo_id(conn, name)? {
+            None => false,
+            Some(id) => conn
+                .query_row(
+                    "SELECT EXISTS (SELECT 1 FROM event_sync WHERE repo_db_id = ?1)",
+                    [to_i64(id, "repo ID")?],
+                    |r| r.get::<_, bool>(0),
+                )
+                .map_err(|e| Error::cache("read a repo's event sync", e))?,
+        };
+        n += u64::from(!synced);
+    }
+    Ok(n)
+}
+
 /// The start of the newest event read that succeeded, of any repo
 /// (NEX-353). `None`: no repo's events were read yet.
 pub(super) fn last_event_success(conn: &Connection) -> Result<Option<i64>> {
@@ -2290,6 +2311,7 @@ pub(super) fn event_feed(
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     Ok(Feed {
         outside: 0,
+        asked: crate::events::RepoAsked::Read,
         filter: f.clone(),
         rows: out,
         total,
@@ -5793,6 +5815,7 @@ pub(super) fn landed_feed(
     let n = |v: i64| v.max(0) as u64;
     Ok(Feed {
         outside: 0,
+        asked: crate::events::RepoAsked::Read,
         last_landed_ms,
         filter: f.clone(),
         rows,

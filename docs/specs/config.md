@@ -343,14 +343,35 @@ sync remains on a 30-second focused schedule. Open PR detail refreshes every
 15 seconds while focused. A host delay, a long sync or a rate limit can make
 an update take longer.
 
-One world sync reads every repo of my world one after another: its events
-(a conditional read, about 0.35 s) and, for a repo with Actions, its runs
-lists (about 2 to 3 s, also when GitHub answers "not modified"). With a
-dozen repos a quiet sync takes 20 to 45 s; the next one starts as soon as
-it ends. Activity and Landed show "updating" while it runs, and STALE only
-when no world sync started within two polls (30 s) of the last one's end
-(NEX-338). Run with `NGT_LOG=ngt_core=debug` to log each repo's reads and
-their times.
+One world sync reads every repo of my world, one request at a time
+(NEX-169). Its events are a conditional read (about 0.35 s); a repo with
+Actions also reads its runs lists (about 2 to 3 s, also when GitHub
+answers "not modified"). With a dozen repos a quiet sync takes 20 to
+45 s; the next one starts as soon as it ends. Activity and Landed show
+"updating" while it runs, and STALE only when no world sync started
+within two polls (30 s) of the last one's end (NEX-338). Run with
+`NGT_LOG=ngt_core=debug` to log each repo's reads and their times.
+
+The order of one world sync (NEX-337):
+
+1. The newest events page of every repo. A repo never read goes first,
+   then the others by repo ID.
+2. For each repo in the same order: the rest of its new pages (at most
+   ten in all), then what landed on its default branch and its runs.
+3. The PRs of pushes, then older events (the history), then each repo's
+   CI retention.
+
+The repo that the feed on screen asks for (`--repo`) goes before all
+others, with its new pages and its landings, also when you open the feed
+while the sync runs. So a repo you just added shows its first events
+within seconds, not after the landings of every other repo. A feed on
+screen also starts the first sync at once when a repo of
+`[changes] repos` was never read; otherwise the first sync starts 20 s
+after ngt connects.
+
+A `--repo` that is not in my world shows no rows: the feed says that ngt
+does not read it and that you can add it to `[changes] repos`. A repo
+that GitHub did not find, or that this account cannot see, says so.
 
 The newest events show as soon as their page is stored; the rest of a
 sync can continue. The sync timestamp and ETag move only after the whole

@@ -538,6 +538,13 @@ pub trait Component {
         None
     }
 
+    /// The feed this view is, if it is one (NEX-337): Activity or
+    /// Landed, and the repo it asks for. The session reads that repo
+    /// first.
+    fn feed_on_screen(&self) -> Option<ngt_core::events::OnScreen> {
+        None
+    }
+
     /// What to ask the session when new events arrive, if this view shows
     /// them (the activity feed).
     fn on_events_changed(&self) -> Option<ngt_core::session::Command> {

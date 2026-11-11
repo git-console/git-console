@@ -212,104 +212,176 @@ pub async fn read_new<F, Fut>(
     repo_db_id: u64,
     state: &EventState,
     now_ms: i64,
-    mut page: F,
+    page: F,
 ) -> crate::Result<RepoEvents>
 where
     F: FnMut(Option<String>, Option<String>) -> Fut,
     Fut: std::future::Future<Output = crate::Result<ActivityPage>>,
 {
-    let oldest_kept = now_ms - RETENTION.as_millis() as i64;
-    // Only a good sync's events say where the known part starts. A first
-    // sync stores its first page before the walk ends (NEX-169); after a
-    // failed or stopped walk that page is no known part: reading only down
-    // to it would mark the whole retention complete and leave a gap.
-    let overlap_from = state
-        .last_success_ms
-        .and(state.newest_at_ms)
-        .map(|t| t - OVERLAP.as_millis() as i64);
-    // Only a store with events can say "unchanged".
-    let etag = state.newest_key.as_ref().and(state.etag.clone());
-    let mut events: Vec<EventRecord> = Vec::new();
-    let mut first_etag = None;
-    let mut cursor = None;
-    for n in 0..MAX_PAGES {
-        let answer = page(cursor.take(), if n == 0 { etag.clone() } else { None }).await?;
-        let (batch, next, tag) = match answer {
-            ActivityPage::NotModified if n == 0 => {
-                return Ok(RepoEvents {
-                    repo_db_id,
-                    events: Vec::new(),
-                    etag: state.etag.clone(),
-                    complete_since_ms: None,
-                    not_modified: true,
-                    older_cursor: None,
-                });
-            }
-            ActivityPage::NotModified => {
-                return Err(crate::Error::Internal(
-                    "a later activity page answered 304".into(),
-                ));
-            }
-            ActivityPage::Page { events, next, etag } => (events, next, etag),
-        };
-        if n == 0 {
-            first_etag = tag;
-        }
-        let mut reached_known = false;
-        let mut reached_old = false;
-        for e in batch {
-            if e.occurred_at_ms < oldest_kept {
-                reached_old = true;
-                break;
-            }
-            // Past the stored history, with a margin: GitHub may index an
-            // event later than its time (NEX-60). Known keys are ignored
-            // when stored.
-            if overlap_from.is_some_and(|from| e.occurred_at_ms < from) {
-                reached_known = true;
-                break;
-            }
-            events.push(e);
-        }
-        let done = reached_known || reached_old || next.is_none();
-        if done {
-            // Complete back to the retention limit or the start of the
-            // repo's history; at the known part, unchanged: it goes on
-            // where it stands when this is stored, which an older-events
-            // read may have moved since `state` was read (#417).
-            let complete_since_ms = match (reached_known, state.complete_since_ms) {
-                (true, Some(_)) => None,
-                _ => Some(oldest_kept),
-            };
-            return Ok(RepoEvents {
-                repo_db_id,
-                events,
-                etag: first_etag,
-                complete_since_ms,
-                not_modified: false,
-                // The known part goes on where it stood.
-                older_cursor: (!reached_known).then_some(None),
-            });
-        }
-        cursor = next;
+    let mut walk = NewWalk::new(repo_db_id, state, now_ms);
+    match walk.read(MAX_PAGES, page).await? {
+        Some(read) => Ok(read),
+        None => Err(crate::Error::Internal(
+            "the new-events walk ended before its cap".into(),
+        )),
     }
-    // The page cap came first: complete only from the oldest event read.
-    // A later sync reads on from the next page (NEX-162); after a gap in
-    // a known history, that page is the gap's newest end.
-    let since = events.last().map(|e| e.occurred_at_ms);
-    Ok(RepoEvents {
-        repo_db_id,
-        events,
-        etag: first_etag,
-        complete_since_ms: since,
-        not_modified: false,
-        // No cursor once the history reaches `HISTORY`: nothing older is read.
-        older_cursor: Some(
-            since
-                .filter(|s| *s > now_ms - HISTORY.as_millis() as i64)
-                .and(cursor),
-        ),
-    })
+}
+
+/// One repo's read of new events (`read_new`), which can pause between
+/// pages (NEX-337): the world sync reads the newest page of every repo
+/// first, and the rest of each walk after. It reads the same pages as one
+/// walk would.
+#[derive(Debug)]
+pub struct NewWalk {
+    repo_db_id: u64,
+    /// The stored state's ETag and history start.
+    etag: Option<String>,
+    stored_etag: Option<String>,
+    stored_complete_ms: Option<i64>,
+    oldest_kept: i64,
+    overlap_from: Option<i64>,
+    now_ms: i64,
+    events: Vec<EventRecord>,
+    first_etag: Option<String>,
+    cursor: Option<String>,
+    pages: usize,
+}
+
+impl NewWalk {
+    pub fn new(repo_db_id: u64, state: &EventState, now_ms: i64) -> Self {
+        Self {
+            repo_db_id,
+            // Only a store with events can say "unchanged".
+            etag: state.newest_key.as_ref().and(state.etag.clone()),
+            stored_etag: state.etag.clone(),
+            stored_complete_ms: state.complete_since_ms,
+            oldest_kept: now_ms - RETENTION.as_millis() as i64,
+            // Only a good sync's events say where the known part starts. A
+            // first sync stores its first page before the walk ends
+            // (NEX-169); after a failed or stopped walk that page is no
+            // known part: reading only down to it would mark the whole
+            // retention complete and leave a gap.
+            overlap_from: state
+                .last_success_ms
+                .and(state.newest_at_ms)
+                .map(|t| t - OVERLAP.as_millis() as i64),
+            now_ms,
+            events: Vec::new(),
+            first_etag: None,
+            cursor: None,
+            pages: 0,
+        }
+    }
+
+    /// Pages read so far.
+    pub fn pages(&self) -> usize {
+        self.pages
+    }
+
+    /// Read pages until the walk ends, or until it has read `until`
+    /// pages in all. `Some`: the walk ended (at the latest at
+    /// `MAX_PAGES`); `None`: it waits for the next call.
+    pub async fn read<F, Fut>(
+        &mut self,
+        until: usize,
+        mut page: F,
+    ) -> crate::Result<Option<RepoEvents>>
+    where
+        F: FnMut(Option<String>, Option<String>) -> Fut,
+        Fut: std::future::Future<Output = crate::Result<ActivityPage>>,
+    {
+        while self.pages < until.min(MAX_PAGES) {
+            let n = self.pages;
+            let answer = page(
+                self.cursor.take(),
+                if n == 0 { self.etag.clone() } else { None },
+            )
+            .await?;
+            self.pages += 1;
+            let (batch, next, tag) = match answer {
+                ActivityPage::NotModified if n == 0 => {
+                    return Ok(Some(RepoEvents {
+                        repo_db_id: self.repo_db_id,
+                        events: Vec::new(),
+                        etag: self.stored_etag.clone(),
+                        complete_since_ms: None,
+                        not_modified: true,
+                        older_cursor: None,
+                    }));
+                }
+                ActivityPage::NotModified => {
+                    return Err(crate::Error::Internal(
+                        "a later activity page answered 304".into(),
+                    ));
+                }
+                ActivityPage::Page { events, next, etag } => (events, next, etag),
+            };
+            if n == 0 {
+                self.first_etag = tag;
+            }
+            let mut reached_known = false;
+            let mut reached_old = false;
+            for e in batch {
+                if e.occurred_at_ms < self.oldest_kept {
+                    reached_old = true;
+                    break;
+                }
+                // Past the stored history, with a margin: GitHub may index
+                // an event later than its time (NEX-60). Known keys are
+                // ignored when stored.
+                if self
+                    .overlap_from
+                    .is_some_and(|from| e.occurred_at_ms < from)
+                {
+                    reached_known = true;
+                    break;
+                }
+                self.events.push(e);
+            }
+            if reached_known || reached_old || next.is_none() {
+                // Complete back to the retention limit or the start of the
+                // repo's history; at the known part, unchanged: it goes on
+                // where it stands when this is stored, which an
+                // older-events read may have moved since `state` was read
+                // (#417).
+                let complete_since_ms = match (reached_known, self.stored_complete_ms) {
+                    (true, Some(_)) => None,
+                    _ => Some(self.oldest_kept),
+                };
+                return Ok(Some(RepoEvents {
+                    repo_db_id: self.repo_db_id,
+                    events: std::mem::take(&mut self.events),
+                    etag: self.first_etag.take(),
+                    complete_since_ms,
+                    not_modified: false,
+                    // The known part goes on where it stood.
+                    older_cursor: (!reached_known).then_some(None),
+                }));
+            }
+            self.cursor = next;
+        }
+        if self.pages < MAX_PAGES {
+            return Ok(None);
+        }
+        // The page cap came first: complete only from the oldest event
+        // read. A later sync reads on from the next page (NEX-162); after
+        // a gap in a known history, that page is the gap's newest end.
+        let since = self.events.last().map(|e| e.occurred_at_ms);
+        Ok(Some(RepoEvents {
+            repo_db_id: self.repo_db_id,
+            events: std::mem::take(&mut self.events),
+            etag: self.first_etag.take(),
+            complete_since_ms: since,
+            not_modified: false,
+            // No cursor once the history reaches `HISTORY`: nothing older
+            // is read.
+            older_cursor: Some(
+                since
+                    .filter(|s| *s > self.now_ms - HISTORY.as_millis() as i64)
+                    .and(self.cursor.take()),
+            ),
+        }))
+    }
 }
 
 /// Whether a repo's stored history ends after `HISTORY` (NEX-162). A repo
@@ -396,6 +468,30 @@ pub fn interval(presence: crate::session::schedule::Presence) -> Option<Duration
     }
 }
 
+/// A feed on screen (NEX-337): Activity or Landed, and the repo it asks
+/// for (`owner/name`), if one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OnScreen {
+    pub repo: Option<String>,
+}
+
+/// Why a feed that asks for one repo by name covers no repo (NEX-337).
+/// Set by the session.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RepoAsked {
+    /// The feed covers the repo, or asks for none.
+    #[default]
+    Read,
+    /// In `[changes] repos`, not read yet: the next world sync looks it
+    /// up and reads it.
+    Queued,
+    /// In `[changes] repos`, and GitHub did not find it, or this account
+    /// cannot see it.
+    NotFound,
+    /// Not in my world: ngt does not read it.
+    NotRead,
+}
+
 /// What one sync of my world did.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct WorldSync {
@@ -424,25 +520,28 @@ pub async fn sync_world<P: crate::provider::Provider>(
     extra: &[String],
     clock: crate::session::Clock,
 ) -> crate::Result<WorldSync> {
-    sync_world_with(provider, cache, extra, clock, &|| {}).await
+    sync_world_with(provider, cache, extra, clock, &|| {}, &|| None).await
 }
 
 /// `sync_world`, and `progress` is called after each repo that stored
 /// something, so open feeds can show it before the run ends (NEX-162).
 /// A stored rate limit, the world sync's own or a section's, stops it
 /// before any request; a rate limit it meets is stored for every process
-/// and every section (NEX-183).
+/// and every section (NEX-183). `focus` names the repo (`owner/name`)
+/// the feed on screen asks for, if any: its reads go first (NEX-337). It
+/// is asked again before each step.
 pub async fn sync_world_with<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,
     extra: &[String],
     clock: crate::session::Clock,
     progress: &(dyn Fn() + Sync),
+    focus: &(dyn Fn() -> Option<String> + Sync),
 ) -> crate::Result<WorldSync> {
     if let Some(e) = held(cache, clock).await? {
         return Err(e);
     }
-    let result = world(provider, cache, extra, clock, progress).await;
+    let result = world(provider, cache, extra, clock, progress, focus).await;
     if let Err(e) = &result {
         hold(cache, e, clock).await;
     }
@@ -489,6 +588,7 @@ async fn world<P: crate::provider::Provider>(
     extra: &[String],
     clock: crate::session::Clock,
     progress: &(dyn Fn() + Sync),
+    focus: &(dyn Fn() -> Option<String> + Sync),
 ) -> crate::Result<WorldSync> {
     let now = clock();
     let mut repos = cache.world_repos(now - STAY.as_millis() as i64).await?;
@@ -550,75 +650,114 @@ async fn world<P: crate::provider::Provider>(
             progress();
         }
     };
+    // The order (NEX-337): the newest page of every repo first, cheap
+    // with ETags; then the rest of each repo's new pages and its landings.
+    // A repo the feed on screen asks for goes first, with all its reads;
+    // then the repos never read, then by ID. A new repo shows within
+    // seconds, not after the landings of every repo before it.
+    let mut newest: std::collections::VecDeque<u64> = {
+        let mut order = Vec::with_capacity(repos.len());
+        for &repo in &repos {
+            let read_before = cache.event_state(repo).await?.last_success_ms.is_some();
+            order.push((read_before, repo));
+        }
+        order.sort_unstable();
+        order.into_iter().map(|(_, repo)| repo).collect()
+    };
+    let mut asked = FocusId::default();
+    let mut rest: Vec<Rest> = Vec::new();
     let mut read = Vec::new();
     let began = std::time::Instant::now();
-    for repo in repos {
-        let state = cache.event_state(repo).await?;
-        let repo_began = std::time::Instant::now();
-        tell(&mut untold);
-        let started = clock();
-        let first = state.last_success_ms.is_none();
-        // Show the newest page as it arrives, also on later syncs. Keep
-        // the watermark and ETag until the whole walk succeeds.
-        let early = std::sync::atomic::AtomicBool::new(true);
-        let early_added = std::sync::atomic::AtomicUsize::new(0);
-        let got = read_new(repo, &state, started, |after, etag| {
-            use std::sync::atomic::Ordering::Relaxed;
-            let store = early.swap(false, Relaxed);
-            let fetch = provider.repo_activity(repo, after, etag);
-            let early_added = &early_added;
-            async move {
-                let page = fetch.await?;
-                if let (true, ActivityPage::Page { events, .. }) = (store, &page) {
-                    let kept = started - RETENTION.as_millis() as i64;
-                    let events: Vec<EventRecord> = events
-                        .iter()
-                        .filter(|e| e.occurred_at_ms >= kept)
-                        .cloned()
-                        .collect();
-                    match cache.record_events_early(repo, events, started).await {
-                        Ok(n) => {
-                            early_added.store(n, Relaxed);
-                            if n > 0 {
-                                progress();
-                            }
-                        }
-                        // The whole read is stored after the walk.
-                        Err(e) => tracing::warn!("cannot store the first page: {}", e.log_text()),
+    loop {
+        let first_of = asked.id(cache, focus()).await?;
+        let task = match (
+            first_of.and_then(|f| newest.iter().position(|r| *r == f)),
+            first_of.and_then(|f| rest.iter().position(|r| r.repo == f)),
+        ) {
+            (Some(i), _) => newest.remove(i).map(Task::Newest),
+            (None, Some(i)) => Some(Task::Rest(Box::new(rest.remove(i)))),
+            (None, None) => match newest.pop_front() {
+                Some(repo) => Some(Task::Newest(repo)),
+                None => (!rest.is_empty()).then(|| Task::Rest(Box::new(rest.remove(0)))),
+            },
+        };
+        let Some(task) = task else { break };
+        match task {
+            Task::Newest(repo) => {
+                let state = cache.event_state(repo).await?;
+                tell(&mut untold);
+                let repo_began = std::time::Instant::now();
+                let mut t = Rest {
+                    repo,
+                    started: clock(),
+                    walk: None,
+                    // A first sync changes the feeds' counts, rows or not.
+                    first: state.last_success_ms.is_none(),
+                    early_added: 0,
+                    events_ms: 0,
+                };
+                let mut walk = NewWalk::new(repo, &state, t.started);
+                let got = walk_pages(provider, cache, &mut walk, 1, &mut t, progress).await;
+                t.events_ms = repo_began.elapsed().as_millis() as u64;
+                match got {
+                    Ok(Some(r)) => {
+                        store_new(cache, r, &t, clock, &mut out, &mut untold).await?;
+                        tell(&mut untold);
+                    }
+                    Ok(None) => t.walk = Some(walk),
+                    Err(e) => {
+                        out.new_events += t.early_added;
+                        events_failed(cache, repo, t.started, e, &mut out).await?;
+                        untold = true;
+                        continue;
                     }
                 }
-                Ok(page)
+                rest.push(t);
             }
-        })
-        .await;
-        match got {
-            Ok(r) => {
-                let quiet = r.not_modified;
-                let read_ms = repo_began.elapsed().as_millis() as u64;
-                let added = cache.record_repo_events(r, started, clock()).await?;
-                out.new_events += added + early_added.load(std::sync::atomic::Ordering::Relaxed);
-                // A first sync changes the feeds' counts, rows or not. The
-                // feeds show the events before the repo's landings.
-                untold |= !quiet || added > 0 || first;
-                tell(&mut untold);
-                let landed = landed_of(provider, cache, repo, clock, &mut out).await?;
+            Task::Rest(mut t) => {
+                let repo_began = std::time::Instant::now();
+                if let Some(mut walk) = t.walk.take() {
+                    let got = walk_pages(provider, cache, &mut walk, MAX_PAGES, &mut t, progress)
+                        .await
+                        .and_then(|r| {
+                            r.ok_or_else(|| {
+                                crate::Error::Internal("the new-events walk did not end".into())
+                            })
+                        });
+                    match got {
+                        Ok(r) => {
+                            store_new(cache, r, &t, clock, &mut out, &mut untold).await?;
+                            tell(&mut untold);
+                        }
+                        Err(e) => {
+                            out.new_events += t.early_added;
+                            events_failed(cache, t.repo, t.started, e, &mut out).await?;
+                            untold = true;
+                            continue;
+                        }
+                    }
+                }
+                let events_ms = t.events_ms + repo_began.elapsed().as_millis() as u64;
+                // The feeds show the events before the repo's landings.
+                let landed = landed_of(provider, cache, t.repo, clock, &mut out).await?;
                 untold |= landed > 0;
                 tell(&mut untold);
                 tracing::debug!(
-                    repo,
-                    quiet,
-                    events_ms = read_ms,
-                    ms = repo_began.elapsed().as_millis() as u64,
+                    repo = t.repo,
+                    events_ms,
+                    ms = t.events_ms + repo_began.elapsed().as_millis() as u64,
                     "repo read"
                 );
-                read.push(repo);
-            }
-            Err(e) => {
-                out.new_events += early_added.load(std::sync::atomic::Ordering::Relaxed);
-                events_failed(cache, repo, started, e, &mut out).await?;
-                untold = true;
+                read.push(t.repo);
             }
         }
+    }
+    // The feed's repo first in the passes below too.
+    if let Some(f) = asked.id(cache, focus()).await?
+        && let Some(i) = read.iter().position(|r| *r == f)
+    {
+        let repo = read.remove(i);
+        read.insert(0, repo);
     }
     // The PRs of pushes, once every repo has its new events and landings
     // (review of #430): a slow read must not hold up the next repo's new
@@ -691,6 +830,113 @@ async fn world<P: crate::provider::Provider>(
         "world sync steps"
     );
     Ok(out)
+}
+
+/// One step of the world sync (NEX-337).
+enum Task {
+    /// A repo's newest events page.
+    Newest(u64),
+    /// The rest of its new pages, then its landings.
+    Rest(Box<Rest>),
+}
+
+/// A repo whose newest page was read: what is left of its read.
+struct Rest {
+    repo: u64,
+    /// When its walk started: the read's time for the store.
+    started: i64,
+    /// The walk, if it did not end on its first page.
+    walk: Option<NewWalk>,
+    /// The repo was never read before.
+    first: bool,
+    /// Events its first page stored early.
+    early_added: usize,
+    events_ms: u64,
+}
+
+/// The repo the feed on screen asks for, by name, found once per name.
+#[derive(Default)]
+struct FocusId(Option<(String, Option<u64>)>);
+
+impl FocusId {
+    async fn id(
+        &mut self,
+        cache: &crate::cache::Cache,
+        name: Option<String>,
+    ) -> crate::Result<Option<u64>> {
+        let Some(name) = name else {
+            return Ok(None);
+        };
+        if self.0.as_ref().is_none_or(|(n, _)| *n != name) {
+            let id = cache.repo_id(name.clone()).await?;
+            self.0 = Some((name, id));
+        }
+        Ok(self.0.as_ref().and_then(|(_, id)| *id))
+    }
+}
+
+/// Go on with a repo's new-events walk up to `until` pages in all. The
+/// newest page is stored and shown as it arrives, also on later syncs;
+/// the watermark and ETag wait until the whole walk succeeds.
+async fn walk_pages<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    walk: &mut NewWalk,
+    until: usize,
+    t: &mut Rest,
+    progress: &(dyn Fn() + Sync),
+) -> crate::Result<Option<RepoEvents>> {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
+    let (repo, started) = (t.repo, t.started);
+    let early = AtomicBool::new(walk.pages() == 0);
+    let early_added = AtomicUsize::new(0);
+    let got = walk
+        .read(until, |after, etag| {
+            let store = early.swap(false, Relaxed);
+            let fetch = provider.repo_activity(repo, after, etag);
+            let early_added = &early_added;
+            async move {
+                let page = fetch.await?;
+                if let (true, ActivityPage::Page { events, .. }) = (store, &page) {
+                    let kept = started - RETENTION.as_millis() as i64;
+                    let events: Vec<EventRecord> = events
+                        .iter()
+                        .filter(|e| e.occurred_at_ms >= kept)
+                        .cloned()
+                        .collect();
+                    match cache.record_events_early(repo, events, started).await {
+                        Ok(n) => {
+                            early_added.store(n, Relaxed);
+                            if n > 0 {
+                                progress();
+                            }
+                        }
+                        // The whole read is stored after the walk.
+                        Err(e) => tracing::warn!("cannot store the first page: {}", e.log_text()),
+                    }
+                }
+                Ok(page)
+            }
+        })
+        .await;
+    t.early_added += early_added.load(Relaxed);
+    got
+}
+
+/// Store a repo's whole new-events read.
+async fn store_new(
+    cache: &crate::cache::Cache,
+    r: RepoEvents,
+    t: &Rest,
+    clock: crate::session::Clock,
+    out: &mut WorldSync,
+    untold: &mut bool,
+) -> crate::Result<()> {
+    let quiet = r.not_modified;
+    let added = cache.record_repo_events(r, t.started, clock()).await?;
+    out.new_events += added + t.early_added;
+    *untold |= !quiet || added > 0 || t.first;
+    Ok(())
 }
 
 /// Map what landed on a repo's default branch (NEX-50), from the events
@@ -1130,6 +1376,47 @@ mod tests {
         assert_eq!(got.older_cursor, Some(None));
     }
 
+    /// NEX-337: a walk paused after its first page reads on from the
+    /// next page, and ends as one walk would: the same events, ETag,
+    /// history start and cursor, at the cap too.
+    #[test]
+    fn a_paused_walk_reads_as_one_walk() {
+        let pages = || -> Vec<ActivityPage> {
+            (0..MAX_PAGES)
+                .map(|p| {
+                    let id = 10_000 - p as u64;
+                    page(&[(id, (p as i64 + 1) * 1000)], Some(&format!("c{}", p + 1)))
+                })
+                .collect()
+        };
+        for state in [
+            EventState::default(),
+            EventState {
+                newest_key: Some("activity:1".into()),
+                ..EventState::default()
+            },
+        ] {
+            let one = Feed::new(pages());
+            let whole = block_on(read_new(1, &state, NOW, |a, e| one.page(a, e))).unwrap();
+            let feed = Feed::new(pages());
+            let mut walk = NewWalk::new(1, &state, NOW);
+            let first = block_on(walk.read(1, |a, e| feed.page(a, e))).unwrap();
+            assert_eq!(first, None, "it waits after one page");
+            assert_eq!(walk.pages(), 1);
+            let rest = block_on(walk.read(MAX_PAGES, |a, e| feed.page(a, e)))
+                .unwrap()
+                .expect("it ends at the cap");
+            assert_eq!(rest, whole);
+            assert_eq!(
+                *feed.asked.borrow(),
+                *one.asked.borrow(),
+                "the same pages asked"
+            );
+            assert_eq!(rest.etag.as_deref(), Some("E"));
+            assert_eq!(rest.events.len(), MAX_PAGES);
+        }
+    }
+
     const DAY: i64 = 24 * 3600 * 1000;
 
     /// Pages of one event each, `step` apart, from `first` on; the cursor
@@ -1500,6 +1787,9 @@ pub struct Feed {
     /// Repos of my world the TUI's scope hides (NEX-321): 0 without a
     /// scope, for a repo asked by name, and in the CLI. Set by the session.
     pub outside: u64,
+    /// Why the repo asked for by name is not read, if it is not
+    /// (NEX-337). Set by the session.
+    pub asked: RepoAsked,
 }
 
 impl Feed {
