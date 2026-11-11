@@ -126,7 +126,8 @@ expression: v
       "merge_not_read": 0,
       "prs": 0,
       "review_not_known": 0,
-      "state_not_known": 0
+      "state_not_known": 0,
+      "threads_not_read": 0
     },
     "untrusted_fields": [
       "repo",

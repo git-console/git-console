@@ -890,13 +890,14 @@ pub fn next_meta(
             merge_not_read: q.unknown.merge_not_read,
             state_not_known: q.unknown.state_not_known,
             review_not_known: q.unknown.review_not_known,
+            threads_not_read: q.unknown.threads_not_read,
             prs: q.unknown.prs,
         },
         old_facts: q.old_facts(now_ms),
         snoozed: q
             .rows
             .iter()
-            .filter(|r| crate::next::snooze::holds(snoozes, &r.pr))
+            .filter(|r| crate::next::snooze::holds_row(snoozes, r))
             .count(),
         untrusted_fields: UNTRUSTED_NEXT,
         trust,
@@ -904,7 +905,8 @@ pub fn next_meta(
 }
 
 /// One PR that waits on me: its reasons in order, the first decides its
-/// `group` (1 review requested … 5 ready to merge).
+/// `group` (1 review requested … 5 ready to merge, 6 threads that wait
+/// on me).
 pub fn next_row(
     row: &crate::next::NextRow,
     now_ms: i64,
@@ -937,6 +939,12 @@ pub fn next_row(
                     position: q.position,
                     state: clean(&q.state),
                 },
+                Reason::Replies(w) => r::Reason::Replies {
+                    code: reason.code(),
+                    threads: w.threads,
+                    bots: w.bots,
+                    since_ms: w.since_ms,
+                },
                 _ => r::Reason::Code {
                     code: reason.code(),
                 },
@@ -967,7 +975,7 @@ pub fn next_row(
         facts_read_at_ms: row.facts_at_ms,
         old_facts: row.old_facts(now_ms).is_some(),
         not_seen_since_ms: row.not_seen_since_ms,
-        snoozed: crate::next::snooze::holds(snoozes, pr),
+        snoozed: crate::next::snooze::holds_row(snoozes, row),
         read_by_viewer: pr.details.as_ref().and_then(|d| d.read_by_viewer),
         mergeable: mergeable_record(crate::merge::mergeable(pr, None)),
         size: size_record(pr.details.as_ref()),
@@ -3864,16 +3872,24 @@ mod golden {
                         state: "QUEUED".into(),
                         eta_secs: Some(60),
                     }),
+                    // NEX-343.
+                    Reason::Replies(crate::next::Replies {
+                        threads: 3,
+                        bots: 1,
+                        since_ms: 4,
+                    }),
                 ],
                 facts_at_ms: Some(5),
                 not_seen_since_ms: Some(4),
                 looked: None,
                 stale: false,
+                reply_mark: None,
             }],
             unknown: Unknown {
                 merge_not_read: 1,
                 state_not_known: 2,
                 review_not_known: 3,
+                threads_not_read: 0,
                 prs: 4,
             },
             sources: vec![

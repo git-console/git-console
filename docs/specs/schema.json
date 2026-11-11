@@ -3811,7 +3811,7 @@
               "description": "Each issue the PR closes that other open PRs close too (NEX-261),\nin GitHub's order; `[]`: none. `unknown`: not read since the PR's\nlast update."
             },
             "facts_read_at_ms": {
-              "description": "When the PR's detail behind a merge reason (`blocked`,\n`in_merge_queue`, `ready_to_merge`) was read; `null` without such a\nreason (NEX-126).",
+              "description": "When the PR's detail behind a merge reason (`blocked`,\n`in_merge_queue`, `ready_to_merge`) or `threads_wait_on_me`\n(NEX-343) was read; `null` without such a reason (NEX-126).",
               "format": "int64",
               "type": [
                 "integer",
@@ -3826,7 +3826,7 @@
               "type": "array"
             },
             "group": {
-              "description": "1 review requested … 5 ready to merge; the first reason decides.",
+              "description": "1 review requested … 5 ready to merge, 6 threads that wait on me\n(NEX-343); the first reason decides.",
               "format": "uint8",
               "maximum": 255,
               "minimum": 0,
@@ -3836,7 +3836,7 @@
               "type": "string"
             },
             "lane": {
-              "description": "The TUI's lane (NEX-341): `waiting_on_me`, `your_move`, `working`\n(a draft only being a draft blocks), `merging` (in the merge\nqueue), `ready_to_merge`. The rows come in lane order.",
+              "description": "The TUI's lane (NEX-341): `waiting_on_me`, `your_move`,\n`returned_to_you` (review threads wait on my reply, and no reason\nof the lanes before holds, NEX-343), `working` (a draft only being\na draft blocks), `merging` (in the merge queue), `ready_to_merge`.\nThe rows come in lane order.",
               "type": "string"
             },
             "mergeable": {
@@ -4017,12 +4017,19 @@
               "format": "uint",
               "minimum": 0,
               "type": "integer"
+            },
+            "threads_not_read": {
+              "description": "My PRs and PRs I reviewed whose review threads were not read\nsince their last update, or not all held: a reply may wait on me\n(NEX-343).",
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "required": [
             "merge_not_read",
             "state_not_known",
             "review_not_known",
+            "threads_not_read",
             "prs"
           ],
           "type": "object"
@@ -4137,6 +4144,38 @@
                 "code",
                 "position",
                 "state"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "`threads_wait_on_me` (NEX-343): review threads that wait on my\nreply. Open, read whole, and another account wrote the last sent\ncomment; on another's PR, only threads I wrote in.",
+              "properties": {
+                "bots": {
+                  "description": "Of them, how many end with a bot's comment (by GitHub's\naccount type).",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "code": {
+                  "type": "string"
+                },
+                "since_ms": {
+                  "description": "When the oldest of their last comments was written.",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "threads": {
+                  "description": "How many threads wait on me.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "code",
+                "threads",
+                "bots",
+                "since_ms"
               ],
               "type": "object"
             },

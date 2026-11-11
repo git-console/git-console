@@ -231,11 +231,31 @@ enum Tone {
     New,
 }
 
+/// Threads that wait on my reply, in words (NEX-343): `2 threads wait
+/// on you, 1 from a bot`.
+fn replies_words(w: ngt_core::next::Replies) -> String {
+    use crate::components::status::count;
+    let mut out = format!(
+        "{} wait{} on you",
+        count(w.threads, "thread", "threads"),
+        if w.threads == 1 { "s" } else { "" }
+    );
+    match w.bots {
+        0 => {}
+        n if n == w.threads && n == 1 => out.push_str(", from a bot"),
+        n if n == w.threads => out.push_str(", from bots"),
+        1 => out.push_str(", 1 from a bot"),
+        n => out.push_str(&format!(", {n} from bots")),
+    }
+    out
+}
+
 /// A lane's name, as its head says it (NEX-341, founder 2026-11-10).
 fn lane_name(lane: Lane) -> &'static str {
     match lane {
         Lane::WaitingOnMe => "WAITING ON ME",
         Lane::YourMove => "YOUR MOVE",
+        Lane::Returned => "RETURNED TO YOU",
         Lane::Working => "WORKING",
         Lane::Merging => "MERGING",
         Lane::ReadyToMerge => "READY TO MERGE",
@@ -249,6 +269,7 @@ fn lane_style(row: &NextRow, t: &crate::theme::Theme) -> Style {
         Lane::WaitingOnMe => t.body,
         Lane::YourMove if row.group() == 3 => t.alert,
         Lane::YourMove => t.notable,
+        Lane::Returned => t.body,
         Lane::Working | Lane::Merging => t.muted,
         Lane::ReadyToMerge => t.good,
     }
@@ -438,7 +459,8 @@ fn short_ref(row: &NextRow, w: usize, ell: &str) -> String {
 /// how old the merge facts behind its reason are, and whether that is a
 /// warning (founder, 2026-10-01; NEX-126).
 fn age_of(row: &NextRow, now_ms: i64) -> (String, bool) {
-    if let Some(at) = row.asked_at_ms() {
+    // How long my review or my reply waits (NEX-343).
+    if let Some(at) = row.waits_since_ms() {
         return (format!("waits {}", crate::format::age(now_ms, at)), false);
     }
     match row.old_facts(now_ms) {
@@ -1004,12 +1026,19 @@ impl NextView {
                 t.muted,
             ));
         }
+        // NEX-343: how long the oldest reply waits on me.
+        if let Some(w) = row.replies() {
+            queue.push(Span::styled(
+                format!(" · oldest reply {}", crate::format::ago(now, w.since_ms)),
+                t.muted,
+            ));
+        }
         lines.extend(fact("Lane", queue, cols, t));
         if self.snoozed {
             lines.extend(fact(
                 "Snoozed",
                 vec![Span::styled(
-                    "until its head, CI or review changes · z wakes it",
+                    "until its head, CI or review changes, or a new reply waits · z wakes it",
                     t.muted,
                 )],
                 cols,
@@ -1031,14 +1060,28 @@ impl NextView {
                 t,
             ));
         }
-        // Merge facts older than a refresh (NEX-126).
+        // Merge facts older than a refresh (NEX-126), or threads
+        // (NEX-343).
         if let Some(at) = row.old_facts(now) {
+            // Only threads behind it: no merge reason, and replies.
+            let merge = row.replies().is_none()
+                || row.reasons.iter().any(|r| {
+                    matches!(
+                        r,
+                        Reason::Blocked(_) | Reason::InMergeQueue(_) | Reason::ReadyToMerge
+                    )
+                });
             lines.extend(fact(
                 "Facts",
                 vec![Span::styled(
                     format!(
-                        "read {}: the merge state may have changed",
-                        crate::format::ago(now, at)
+                        "read {}: {} may have changed",
+                        crate::format::ago(now, at),
+                        if merge {
+                            "the merge state"
+                        } else {
+                            "its threads"
+                        }
                     ),
                     t.warn,
                 )],
@@ -1107,6 +1150,7 @@ impl NextView {
                 ),
                 Reason::InMergeQueue(q) => format!("in merge queue #{}", q.position),
                 Reason::ReadyToMerge => "ready to merge".to_owned(),
+                Reason::Replies(w) => replies_words(*w),
             })
             .collect::<Vec<_>>()
             .join(" · ")
@@ -1370,7 +1414,8 @@ impl NextView {
     }
 
     /// A lane's head: its name faint, its count (NEX-261), and for
-    /// WAITING ON ME how long the oldest known request waits.
+    /// WAITING ON ME how long the oldest known request waits; for
+    /// RETURNED TO YOU the oldest reply (NEX-343).
     fn lane_line(
         lane: Lane,
         n: usize,
@@ -1387,7 +1432,7 @@ impl NextView {
             Span::styled(format!("  {}", lane_name(lane)), t.faint),
             Span::styled(format!("  {n}"), count),
         ];
-        if let Some(at) = oldest.filter(|_| lane == Lane::WaitingOnMe) {
+        if let Some(at) = oldest.filter(|_| matches!(lane, Lane::WaitingOnMe | Lane::Returned)) {
             spans.push(Span::styled(
                 format!(" · oldest waits {}", crate::format::age(now_ms, at)),
                 t.muted,
@@ -1504,6 +1549,7 @@ impl NextView {
                 (u.merge_not_read, "merge"),
                 (u.state_not_known, "CI or review"),
                 (u.review_not_known, "your review"),
+                (u.threads_not_read, "threads"),
             ]
             .into_iter()
             .filter(|(n, _)| *n > 0)
@@ -1513,7 +1559,9 @@ impl NextView {
                 format!(" · {} not known ({})", u.prs, what.join(", ")),
                 t.warn,
             ));
-            if u.merge_not_read > 0 && self.rate_held(ctx.now_ms).is_none() {
+            if (u.merge_not_read > 0 || u.threads_not_read > 0)
+                && self.rate_held(ctx.now_ms).is_none()
+            {
                 spans.extend([
                     Span::styled(" · ", t.muted),
                     Span::styled("r", t.key),
@@ -1901,7 +1949,7 @@ impl Component for NextView {
                 return self.chosen().map_or(Action::Consumed, |r| {
                     Action::Send(Command::Snooze {
                         id: r.pr.id.clone(),
-                        fingerprint: (!self.snoozed).then(|| ngt_core::next::fingerprint(&r.pr)),
+                        fingerprint: (!self.snoozed).then(|| r.fingerprint()),
                     })
                 });
             }
@@ -2165,17 +2213,19 @@ impl Component for NextView {
         let shown = places.iter().skip(top).take(height);
         // The lane's head speaks for its folded rows too.
         let all = self.tab_rows();
-        let oldest = rows
-            .iter()
-            .copied()
-            .chain(self.folded.iter().filter_map(|&i| all.get(i)))
-            .filter_map(NextRow::asked_at_ms)
-            .min();
+        let oldest = |lane: Lane| {
+            rows.iter()
+                .copied()
+                .chain(self.folded.iter().filter_map(|&i| all.get(i)))
+                .filter(|r| r.lane() == lane)
+                .filter_map(NextRow::waits_since_ms)
+                .min()
+        };
         let lines: Vec<Line> = shown
             .clone()
             .enumerate()
             .map(|(y, p)| match *p {
-                Place::Lane(lane, n) => Self::lane_line(lane, n, oldest, ctx.now_ms, t),
+                Place::Lane(lane, n) => Self::lane_line(lane, n, oldest(lane), ctx.now_ms, t),
                 Place::Stale(n, folded) => Self::stale_line(n, folded, cols, t),
                 Place::Group(k, g) => {
                     let chosen = here == Place::Group(k, g);

@@ -7,6 +7,16 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `:next` has a RETURNED TO YOU lane (NEX-343): my PR with review
+  threads that wait on my reply, or another's PR where someone
+  answered in a thread I wrote in. A thread waits on me when it is
+  open and another account, also a bot, wrote last. The row says how
+  many threads wait (`3 threads wait on you, 1 from a bot`) and how
+  long the oldest reply waits. A full sync also reads the PRs I
+  reviewed that changed, at most 20, 1 point each. `ngt next --json`
+  adds the lane `returned_to_you`, the reason `threads_wait_on_me` and
+  `unknown.threads_not_read`. A snoozed PR wakes when a new reply
+  waits.
 - Activity's `m` reads up to 90 days, as long as the cache keeps
   events (NEX-340); it stopped at 30 days with no word.
 - Activity finds and shows PR titles (NEX-339). `/` matches the PR's

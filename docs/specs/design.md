@@ -1105,6 +1105,7 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   by what they ask of you, in this order (names NEX-341, founder
   2026-11-10): WAITING ON ME (a review asked of me, or asked again),
   YOUR MOVE (changes requested, CI failed, or a blocker you can fix),
+  RETURNED TO YOU (review threads wait on your reply, NEX-343),
   WORKING (a draft that nothing else blocks: founder, 2026-11-01),
   MERGING (in the merge queue), READY TO MERGE. A lane's head is faint
   capitals with its count (the accent for WAITING ON ME); a lane with
@@ -1131,12 +1132,28 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   review says how long it has waited instead, from when it was asked
   (`waits 17h`, founder 2026-11-01), and WAITING ON ME's head says
   `· oldest waits 17h`; a re-review, or a request time not known, keeps
-  the PR's age (cache rule 51). AGE reads `12m`, as the list's
+  the PR's age (cache rule 51). A row in RETURNED TO YOU says how long
+  the oldest reply waits (`waits 2d`), its lane is sorted by that, the
+  oldest first, and its head says `· oldest waits 2d` (NEX-343). AGE reads `12m`, as the list's
   (founder 2026-11-02), and the tabs `[1 Waiting on me 6]  2 Snoozed 1`,
   as landed's. Each row starts with
   the cursor, then CI and review glyphs, as in the list. The reason's
-  tone follows its lane: failing in alert, a blocker notable, working
-  and merging muted, ready good.
+  tone follows its lane: failing in alert, a blocker notable, returned
+  in the body tone, working and merging muted, ready good.
+  RETURNED TO YOU (NEX-343, founder 2026-11-10, Graphite's "Returned to
+  you"): review threads that wait on my reply, from stored threads only
+  (`review::waits_on_me`, the PR view's rule): open, held whole, and
+  another account wrote the last sent comment; my pending comments do
+  not count. On my PR every thread counts; on another's PR (the
+  reviewed-by-me search), only a thread I wrote in. A thread GitHub cut
+  is not known, never "no". A bot's thread counts too (Copilot,
+  CodeRabbit), by the host's account type. The lane takes a row only
+  when no reason of the lanes before it holds; it comes before WORKING,
+  MERGING and READY TO MERGE. In another lane the threads show as a
+  second reason. WHY says `1 thread waits on you` or `3 threads wait on
+  you, 1 from a bot`; the preview's Lane line adds `· oldest reply 2d
+  ago`. Conversation comments and review bodies stay out: GitHub has no
+  "answered" state for them, so a rule would guess.
   A row that waits on my review says its gates in place of "review
   requested" (NEX-261, part 2, founder 2026-11-02), warnings first and
   in the warn tone, ` · ` faint between parts: `2 workflows wait for
@@ -1154,9 +1171,11 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   share first: 119 of 200) it grows the same way into the title's
   cells over 40 (NEX-342). The tabs line counts the PRs ngt could not
   tell, each once, in warn, with what it could not tell in brackets
-  (`1 not known (merge, CI or review)`, also `your review`), then `·
-  r syncs` when a merge state was not read: CI or a review GitHub did
-  not give stays unknown after a sync. While a stored rate limit holds
+  (`1 not known (merge, CI or review)`, also `your review`, and
+  `threads` when a PR's threads were not read since its last update,
+  NEX-343), then `· r syncs` when a merge state or threads were not
+  read: CI or a review GitHub did not give stays unknown after a
+  sync. While a stored rate limit holds
   the searches, `r` is not offered, and an empty queue says `Rate
   limited: wait 1m.`
   A row whose issue other open PRs also close has a line under it per

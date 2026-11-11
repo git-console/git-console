@@ -17422,6 +17422,7 @@ mod next_view {
             not_seen_since_ms: None,
             looked: None,
             stale: false,
+            reply_mark: None,
         }
     }
 
@@ -17479,6 +17480,7 @@ mod next_view {
                     merge_not_read: 1,
                     state_not_known: 1,
                     review_not_known: 0,
+                    threads_not_read: 0,
                     prs: 1,
                 },
                 sources: Source::ALL
@@ -18127,6 +18129,96 @@ mod next_view {
     #[test]
     fn next_ascii_80x24() {
         insta::assert_snapshot!(with_queue(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-343: RETURNED TO YOU after YOUR MOVE, as core orders it: my
+    /// PR with three threads that wait on me (one a bot's), the oldest
+    /// first, then another's PR where one reply waits on me. The header
+    /// counts a PR whose threads were not read.
+    fn returned_shown() -> Shown {
+        use ngt_core::next::Replies;
+        let mut s = shown();
+        let returned = |number: u64, title: &str, author: &str, replies: Replies| {
+            let mut r = row(
+                pr(
+                    "org/api-gateway",
+                    number,
+                    title,
+                    Some(author),
+                    HOUR,
+                    Some((Some(CiState::Success), Some(ReviewDecision::ReviewRequired))),
+                ),
+                vec![Reason::Replies(replies)],
+            );
+            r.facts_at_ms = Some(NOW - MIN);
+            r.reply_mark = Some(number);
+            r
+        };
+        let mine = Replies {
+            threads: 3,
+            bots: 1,
+            since_ms: NOW - 2 * DAY,
+        };
+        let theirs = Replies {
+            threads: 1,
+            bots: 0,
+            since_ms: NOW - 5 * HOUR,
+        };
+        s.queue.rows.insert(
+            4,
+            returned(4830, "Retry webhook delivery with backoff", "me", mine),
+        );
+        s.queue.rows.insert(
+            5,
+            returned(4791, "Cache the JWKS keys per issuer", "jdoe", theirs),
+        );
+        s.queue.unknown.threads_not_read = 1;
+        s.queue.unknown.prs = 2;
+        s
+    }
+
+    fn with_returned(icons: IconSet) -> Harness {
+        let mut h = opened(icons);
+        answered(&mut h, returned_shown(), false, None);
+        h
+    }
+
+    #[test]
+    fn next_returned_80x24() {
+        insta::assert_snapshot!(with_returned(IconSet::Unicode).screen(80, 24));
+    }
+
+    /// The cursor on my returned PR: the preview says how long the oldest
+    /// reply waits.
+    #[test]
+    fn next_returned_200x50() {
+        let mut h = with_returned(IconSet::Unicode);
+        for _ in 0..4 {
+            h.press(KeyCode::Char('j'));
+        }
+        insta::assert_snapshot!(h.screen(200, 50));
+    }
+
+    /// Old thread facts say so in the preview (NEX-343).
+    #[test]
+    fn next_returned_old_threads_say_so() {
+        let mut shown = returned_shown();
+        shown.queue.rows[4].facts_at_ms = Some(NOW - 2 * HOUR);
+        let mut h = opened(IconSet::Unicode);
+        answered(&mut h, shown, false, None);
+        for _ in 0..4 {
+            h.press(KeyCode::Char('j'));
+        }
+        let screen = h.screen(200, 50);
+        assert!(
+            screen.contains("Facts   read 2h ago: its threads may have changed"),
+            "{screen}"
+        );
+    }
+
+    #[test]
+    fn next_returned_ascii_80x24() {
+        insta::assert_snapshot!(with_returned(IconSet::Ascii).screen(80, 24));
     }
 
     /// NEX-341 (founder 2026-11-10): two requests with no activity for
@@ -29909,7 +30001,9 @@ mod row_preview {
         h.press(KeyCode::Tab);
         let p = pane(&h.screen(200, 50));
         assert!(
-            p.contains(" Snoozed until its head, CI or review changes · z wakes it"),
+            p.contains(
+                " Snoozed until its head, CI or review changes, or a new reply waits · z wakes it"
+            ),
             "{p}"
         );
     }

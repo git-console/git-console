@@ -1336,11 +1336,16 @@ pub(super) fn next_inputs(
         }
     }
     // Only the detail: the PR view's read also parses the body and reads
-    // the files and their overlap, which `:next` drops.
+    // the files and their overlap, which `:next` drops. For my PRs and
+    // others' PRs I reviewed (their threads, NEX-343).
     let mut pk_of = tx
         .prepare_cached("SELECT pk FROM pull_requests WHERE repo_db_id = ?1 AND number = ?2")
         .map_err(|e| Error::cache("prepare a PR's key", e))?;
-    for pr in &inputs.mine {
+    // Others' PRs I reviewed too: their threads (NEX-343).
+    for pr in inputs.mine.iter().chain(&inputs.reviewed) {
+        if inputs.details.contains_key(&pr.id) {
+            continue;
+        }
         let pk: Option<i64> = pk_of
             .query_row(
                 params![

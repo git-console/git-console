@@ -14271,6 +14271,53 @@ async fn a_waiting_failure_stops_the_next_sources() {
     }
 }
 
+/// NEX-343: a full `:next` sync reads the details of others' PRs I
+/// reviewed that it has no threads for, for replies that wait on me. A
+/// failed read is logged and the next one goes; a rate limit stops the
+/// sync. The searches alone (the alert round) read no detail.
+#[tokio::test(start_paused = true)]
+async fn the_next_sync_reads_reviewed_prs_for_their_threads() {
+    fresh_clock();
+    for (name, details, first, calls) in [
+        ("next-reviewed-searches", false, None, 0),
+        (
+            "next-reviewed-failed",
+            true,
+            Some(Error::Internal("no".into())),
+            2,
+        ),
+        (
+            "next-reviewed-limit",
+            true,
+            Some(Error::RateLimited {
+                host: "github.com".into(),
+                retry_after_secs: 60,
+            }),
+            1,
+        ),
+    ] {
+        let dir = Dir::new(name);
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let state = Arc::new(State::default());
+        // Review requested and mine: none; reviewed: two PRs.
+        for prs in [vec![], vec![], vec![pr(1), pr(2)]] {
+            state.answers.lock().unwrap().push_back(found(prs));
+        }
+        let limited = matches!(first, Some(Error::RateLimited { .. }));
+        state.by_number.lock().unwrap().extend(first.map(Err));
+        let result = crate::next::sync(&Fake(state.clone()), &cache, &[], clock, details).await;
+        let read: Vec<u64> = state
+            .by_number_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, n)| *n)
+            .collect();
+        assert_eq!(read.len(), calls, "{name}: {read:?}");
+        assert_eq!(result.is_err(), limited, "{name}");
+    }
+}
+
 /// NEX-126: a rate limit on the first detail stops `:next`'s sync: no
 /// more detail requests, and the view says why.
 #[tokio::test(start_paused = true)]

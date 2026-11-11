@@ -3126,6 +3126,7 @@ fn open_full_next(
             not_seen_since_ms: Some(0),
             looked: None,
             stale: false,
+            reply_mark: None,
         })
         .collect();
     std::sync::Arc::new(Shown {

@@ -7991,6 +7991,41 @@ mod next {
         cache.record_pr_detail(200, d).await.unwrap();
     }
 
+    /// NEX-343: the queue reads the stored threads of others' PRs I
+    /// reviewed, as the cache's login: a reply after mine waits on me. A
+    /// PR with no stored detail is "threads not read"; the next sync reads
+    /// it, and the one that waits again (a resolve may not move its update),
+    /// but not a PR read since its last update with nothing that waits.
+    #[tokio::test]
+    async fn a_reply_on_my_thread_in_a_reviewed_pr_returns_it() {
+        let dir = Dir::new("next-replies");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let waits = reviewed_row(21, 10, Some(&"a".repeat(40)));
+        let quiet = reviewed_row(22, 10, Some(&"a".repeat(40)));
+        let never = reviewed_row(23, 10, Some(&"a".repeat(40)));
+        let reviewed = vec![waits.clone(), quiet.clone(), never];
+        store(&cache, Source::Reviewed, reviewed).await;
+        let mut th = thread("T_21", false, &[5, 6]);
+        th.comments[0].author_login = Some("user1".into());
+        for (p, th) in [(waits, th), (quiet, thread("T_22", false, &[7]))] {
+            let mut d = detail(vec![], vec![th]);
+            d.pr = p;
+            cache.record_pr_detail(200, d).await.unwrap();
+        }
+        let inputs = cache.next_inputs(100).await.unwrap();
+        assert_eq!(inputs.me.as_deref(), Some("user1"));
+        let mut reads: Vec<u64> = crate::next::replies_to_read(&inputs, "user1")
+            .iter()
+            .map(|p| p.id.number)
+            .collect();
+        reads.sort_unstable();
+        assert_eq!(reads, [21, 23]);
+        let q = derive(inputs, NOW);
+        assert_eq!(codes(&q), [(21, vec!["threads_wait_on_me"])]);
+        assert_eq!(q.rows[0].facts_at_ms, Some(200));
+        assert_eq!(q.unknown.threads_not_read, 1, "#23");
+    }
+
     fn codes(q: &crate::next::NextQueue) -> Vec<(u64, Vec<&'static str>)> {
         q.rows
             .iter()

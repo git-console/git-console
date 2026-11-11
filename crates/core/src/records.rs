@@ -702,6 +702,10 @@ pub struct NextUnknown {
     pub merge_not_read: usize,
     pub state_not_known: usize,
     pub review_not_known: usize,
+    /// My PRs and PRs I reviewed whose review threads were not read
+    /// since their last update, or not all held: a reply may wait on me
+    /// (NEX-343).
+    pub threads_not_read: usize,
     /// The PRs in any of the counts above, each once (NEX-342).
     pub prs: usize,
 }
@@ -718,6 +722,19 @@ pub enum Reason {
         code: &'static str,
         position: u32,
         state: String,
+    },
+    /// `threads_wait_on_me` (NEX-343): review threads that wait on my
+    /// reply. Open, read whole, and another account wrote the last sent
+    /// comment; on another's PR, only threads I wrote in.
+    Replies {
+        code: &'static str,
+        /// How many threads wait on me.
+        threads: u64,
+        /// Of them, how many end with a bot's comment (by GitHub's
+        /// account type).
+        bots: u64,
+        /// When the oldest of their last comments was written.
+        since_ms: i64,
     },
     Code {
         code: &'static str,
@@ -755,11 +772,14 @@ pub struct NextPr {
     /// As in `pr show` (NEX-237).
     pub author_kind: &'static str,
     pub draft: bool,
-    /// 1 review requested … 5 ready to merge; the first reason decides.
+    /// 1 review requested … 5 ready to merge, 6 threads that wait on me
+    /// (NEX-343); the first reason decides.
     pub group: u8,
-    /// The TUI's lane (NEX-341): `waiting_on_me`, `your_move`, `working`
-    /// (a draft only being a draft blocks), `merging` (in the merge
-    /// queue), `ready_to_merge`. The rows come in lane order.
+    /// The TUI's lane (NEX-341): `waiting_on_me`, `your_move`,
+    /// `returned_to_you` (review threads wait on my reply, and no reason
+    /// of the lanes before holds, NEX-343), `working` (a draft only being
+    /// a draft blocks), `merging` (in the merge queue), `ready_to_merge`.
+    /// The rows come in lane order.
     pub lane: &'static str,
     /// Waits on my review and had no activity (the PR's last update) for
     /// 14 days or more: it comes after the other rows of its lane, and
@@ -772,8 +792,8 @@ pub struct NextPr {
     pub updated_at_ms: i64,
     pub read_at_ms: i64,
     /// When the PR's detail behind a merge reason (`blocked`,
-    /// `in_merge_queue`, `ready_to_merge`) was read; `null` without such a
-    /// reason (NEX-126).
+    /// `in_merge_queue`, `ready_to_merge`) or `threads_wait_on_me`
+    /// (NEX-343) was read; `null` without such a reason (NEX-126).
     pub facts_read_at_ms: Option<i64>,
     /// Those facts are more than 5 minutes old: a refresh failed, or the
     /// PR is past the 30 details a sync reads. Merge state, queue, checks

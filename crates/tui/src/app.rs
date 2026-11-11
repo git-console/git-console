@@ -4986,6 +4986,7 @@ mod tests {
                                     not_seen_since_ms: None,
                                     looked: None,
                                     stale: false,
+                                    reply_mark: None,
                                 }],
                                 unknown: ngt_core::next::Unknown::default(),
                                 sources: vec![],

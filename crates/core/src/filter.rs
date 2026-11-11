@@ -1023,6 +1023,7 @@ const NEXT_FIELDS: &[Field] = &[
             "blocked",
             "queue",
             "ready",
+            "replies",
         ],
     ),
 ];
@@ -1064,6 +1065,7 @@ impl Fields for crate::next::NextRow {
                     Reason::Blocked(_) => "blocked",
                     Reason::InMergeQueue(_) => "queue",
                     Reason::ReadyToMerge => "ready",
+                    Reason::Replies(_) => "replies",
                 }
             })),
             _ => self.pr.value(field, value, now_ms),
@@ -2589,6 +2591,7 @@ mod tests {
                 not_seen_since_ms: None,
                 looked: None,
                 stale: false,
+                reply_mark: None,
             }
         };
         let rows = vec![

@@ -600,3 +600,12 @@ actionable.
   of a new cache is catch-up (older pages, PRs of pushes, rollups,
   check names), with syncs of 4 to 10 min: measure a quiet sync only
   after it, or on a copy of a warmed cache.
+- `:next`'s RETURNED TO YOU (NEX-343) reads stored threads through
+  `review::waits_on_me`, the PR view's rule; never add a second rule.
+  A row's snooze fingerprint is `NextRow::fingerprint` (the PR's, plus
+  `|replies=<newest waiting comment ID>` when its threads are whole);
+  compare with `snooze::holds_row`, never `holds` on a `:next` row. A
+  snooze without the part compares the PR alone, so old snoozes hold.
+  On 30 cli/cli PRs no thread comment was newer than the PR's
+  `updatedAt`: a detail read at or after the update holds the latest
+  threads. A resolve may not move it, so a row that waits is read again.

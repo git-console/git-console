@@ -1714,6 +1714,169 @@ mod opinion_tests {
         assert_ne!(fingerprint(&approved.summary), fingerprint(&asked.summary));
     }
 
+    const CLI_14475: &str = include_str!("../tests/fixtures/pr_detail_cli_14475_opinions.json");
+
+    /// cli/cli#14475 stored, with `edits`, as of the test's name.
+    async fn cli_14475(name: &str, edits: &[&dyn Fn(&mut serde_json::Value)]) -> PrView {
+        stored_from(name, CLI_14475, ("cli/cli", 14475), edits).await
+    }
+
+    /// The `:next` queue of `view` for `me`: as my PR, or as another's PR
+    /// I reviewed (NEX-343).
+    fn next_for(view: &PrView, me: &str, mine: bool) -> ngt_core::next::NextQueue {
+        let pr = view.summary.clone();
+        let (mine, reviewed) = if mine {
+            (vec![pr], vec![])
+        } else {
+            (vec![], vec![pr])
+        };
+        let inputs = ngt_core::next::Inputs {
+            mine,
+            reviewed,
+            details: [(view.summary.id.clone(), view.detail.clone().unwrap())].into(),
+            me: Some(me.into()),
+            ..Default::default()
+        };
+        ngt_core::next::derive(inputs, NOW)
+    }
+
+    fn replies(q: &ngt_core::next::NextQueue) -> Option<ngt_core::next::Replies> {
+        q.rows.first().and_then(ngt_core::next::NextRow::replies)
+    }
+
+    /// A comment by `login` (a `User`) at the end of thread `i`.
+    fn reply(i: usize, login: &'static str, db_id: u64) -> impl Fn(&mut serde_json::Value) {
+        move |pr| {
+            let th = &mut pr["reviewThreads"]["nodes"][i]["comments"];
+            let mut c = th["nodes"][0].clone();
+            c["databaseId"] = db_id.into();
+            c["author"] = serde_json::json!({ "login": login, "__typename": "User" });
+            c["createdAt"] = "2026-09-24T09:00:00Z".into();
+            th["nodes"].as_array_mut().unwrap().push(c);
+            th["totalCount"] = (th["totalCount"].as_u64().unwrap() + 1).into();
+        }
+    }
+
+    /// NEX-343: cli/cli#14475 as sent. On BagToad's PR, williammartin
+    /// wrote last in two open threads: they wait on BagToad, the author.
+    /// In the two others BagToad answered; resolved threads wait on no
+    /// one. GitHub's merge state is UNKNOWN, so no merge reason: the row
+    /// is RETURNED TO YOU, aged from the older reply.
+    #[tokio::test]
+    async fn threads_that_wait_on_the_author_return_the_pr() {
+        use ngt_core::next::{Lane, Replies};
+        let view = cli_14475("replies-author", &[&as_sent]).await;
+        let q = next_for(&view, "BagToad", true);
+        assert_eq!(codes(&q), ["threads_wait_on_me"]);
+        assert_eq!(q.rows[0].lane(), Lane::Returned);
+        // 2026-09-23T08:11:01Z: williammartin's thread with no answer.
+        let since_ms = 1_790_151_061_000;
+        assert_eq!(
+            replies(&q),
+            Some(Replies {
+                threads: 2,
+                bots: 0,
+                since_ms
+            })
+        );
+        assert_eq!(q.rows[0].waits_since_ms(), Some(since_ms));
+        let read = view.detail.as_ref().unwrap().fetched_at_ms;
+        assert_eq!(q.rows[0].facts_at_ms, Some(read), "the threads' read");
+        assert_eq!(q.unknown.threads_not_read, 0, "read at its last update");
+        assert_eq!(q.rows[0].reply_mark, Some(4_085_617_265));
+
+        // A reviewer of it: the threads williammartin wrote in, where
+        // BagToad wrote last, wait on him.
+        let q = next_for(&view, "williammartin", false);
+        assert_eq!(codes(&q), ["threads_wait_on_me"]);
+        // 2026-09-23T16:30:31Z: BagToad's older answer.
+        let since_ms = 1_790_181_031_000;
+        assert_eq!(
+            replies(&q),
+            Some(Replies {
+                threads: 2,
+                bots: 0,
+                since_ms
+            })
+        );
+        // Someone who wrote in no thread: nothing waits on them.
+        let q = next_for(&view, "zerocodefast", false);
+        assert!(q.rows.is_empty(), "{:?}", codes(&q));
+        assert_eq!(q.unknown.threads_not_read, 0);
+    }
+
+    /// NEX-343: my answer takes a thread off; a thread GitHub cut (more
+    /// comments than it sent) may wait on me: not known, never "no".
+    #[tokio::test]
+    async fn my_answer_ends_a_wait_and_a_cut_thread_is_not_known() {
+        let answered = cli_14475("replies-answered", &[&reply(8, "BagToad", 4_090_000_000)]).await;
+        let q = next_for(&answered, "BagToad", true);
+        assert_eq!(replies(&q).map(|r| r.threads), Some(1));
+        assert_eq!(q.unknown.threads_not_read, 0);
+
+        let cut = |pr: &mut serde_json::Value| {
+            pr["reviewThreads"]["nodes"][8]["comments"]["totalCount"] = 60.into();
+        };
+        let q = next_for(&cli_14475("replies-cut", &[&cut]).await, "BagToad", true);
+        assert_eq!(replies(&q).map(|r| r.threads), Some(1), "the whole one");
+        assert_eq!(q.unknown.threads_not_read, 1);
+        assert_eq!(q.rows[0].reply_mark, None, "no snooze part");
+    }
+
+    /// NEX-343: cli/cli#14781 as sent, a draft by williammartin with two
+    /// open Copilot threads. They wait on him, counted as a bot's; they
+    /// put the draft in RETURNED TO YOU, before WORKING.
+    #[tokio::test]
+    async fn copilot_threads_count_as_bots_and_outrank_a_draft() {
+        use ngt_core::next::{Lane, Reason, Replies};
+        let text = include_str!("../tests/fixtures/pr_detail_cli_14781.json");
+        let view = stored_from("replies-bots", text, ("cli/cli", 14781), &[&as_sent]).await;
+        let q = next_for(&view, "williammartin", true);
+        assert_eq!(codes(&q), ["blocked", "threads_wait_on_me"]);
+        assert!(matches!(&q.rows[0].reasons[0], Reason::Blocked(b) if b.len() == 1));
+        assert_eq!(q.rows[0].lane(), Lane::Returned);
+        assert_eq!(
+            replies(&q),
+            Some(Replies {
+                threads: 2,
+                bots: 2,
+                // 2026-10-21T10:12:04Z.
+                since_ms: 1_792_577_524_000
+            })
+        );
+    }
+
+    /// NEX-343: a snoozed row wakes when a newer comment waits on me, not
+    /// when I answer. A snooze taken before NEX-343 has no replies part:
+    /// it is compared as before and does not wake.
+    #[tokio::test]
+    async fn a_new_reply_wakes_a_snooze() {
+        use ngt_core::next::{fingerprint, snooze};
+        let row = |v: &PrView| next_for(v, "BagToad", true).rows[0].clone();
+        let before = row(&cli_14475("snooze-replies-before", &[&as_sent]).await);
+        let at = before.fingerprint();
+        assert!(at.ends_with("|replies=4085617265"), "{at}");
+        let snoozes: snooze::Snoozes = [(before.pr.id.to_string(), at)].into();
+        assert!(snooze::holds_row(&snoozes, &before));
+        assert!(snooze::holds(&snoozes, &before.pr), "the PR alone");
+
+        let answered = row(&cli_14475(
+            "snooze-replies-mine",
+            &[&reply(8, "BagToad", 4_090_000_000)],
+        )
+        .await);
+        assert!(snooze::holds_row(&snoozes, &answered), "my answer");
+        let new = row(&cli_14475(
+            "snooze-replies-new",
+            &[&reply(6, "williammartin", 4_090_000_001)],
+        )
+        .await);
+        assert!(!snooze::holds_row(&snoozes, &new), "a new reply");
+
+        let old: snooze::Snoozes = [(before.pr.id.to_string(), fingerprint(&before.pr))].into();
+        assert!(snooze::holds_row(&old, &new), "a snooze from before");
+    }
+
     /// NEX-180: hol-guard#3537 as sent: GitHub's `null` decision under a
     /// ruleset that asks for an approval. ngt cannot see whether a review
     /// holds the merge, so auto-merge may not say "when the checks pass".

@@ -261,8 +261,15 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
         let mut lines: Vec<String> = q.rows[..shown]
             .iter()
             .map(|r| {
-                let mut reasons: Vec<String> =
-                    r.reasons.iter().map(|x| x.code().to_owned()).collect();
+                // Threads that wait on me (NEX-343) say how many.
+                let mut reasons: Vec<String> = r
+                    .reasons
+                    .iter()
+                    .map(|x| match x {
+                        ngt_core::next::Reason::Replies(w) => format!("{} {}", x.code(), w.threads),
+                        _ => x.code().to_owned(),
+                    })
+                    .collect();
                 // What else the host says (NEX-261), with its count.
                 reasons.extend(r.gates.iter().map(|g| {
                     use ngt_core::next::Gate;
@@ -300,7 +307,7 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
                         Some(at) => format!("  (facts {})", ngt_core::time::ago(src.now_ms, at)),
                         None => String::new(),
                     },
-                    if snooze::holds(&snoozes, &r.pr) {
+                    if snooze::holds_row(&snoozes, r) {
                         "  (snoozed)"
                     } else {
                         ""
@@ -341,9 +348,10 @@ pub async fn next(limit: Option<usize>, out: OutputMode, src: &Source) -> Result
         {
             notes.push("waiting workflows not read: CI may be wrong".into());
         }
-        // A sync helps only a search that never ran or a merge state not
-        // read or old; CI or reviews GitHub did not give stay unknown.
-        if never > 0 || u.merge_not_read > 0 || old > 0 || failed > 0 {
+        // A sync helps only a search that never ran, a merge state or
+        // threads not read (NEX-343), or old facts; CI or reviews GitHub
+        // did not give stay unknown.
+        if never > 0 || u.merge_not_read > 0 || u.threads_not_read > 0 || old > 0 || failed > 0 {
             notes.push("run with --sync".into());
         }
         if shown < q.rows.len() {

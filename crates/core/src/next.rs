@@ -5,10 +5,11 @@
 //! built-in searches feed it; a reason that ngt cannot know stays out,
 //! and the queue counts what it could not tell. Order, others first:
 //! review requested; re-review; mine with changes requested or failing
-//! CI; mine blocked by something I can act on; mine ready to merge or in
-//! the merge queue. A PR of mine that waits only on others (reviews to
-//! come, checks that run) is not in the queue. The rows show in lanes
-//! (`Lane`); within a lane, the order of `derive` (NEX-341).
+//! CI; mine blocked by something I can act on; review threads that wait
+//! on my reply (NEX-343); mine ready to merge or in the merge queue. A PR
+//! of mine that waits only on others (reviews to come, checks that run)
+//! is not in the queue. The rows show in lanes (`Lane`); within a lane,
+//! the order of `derive` (NEX-341).
 
 use crate::cache::{PrDetailView, PrDetailsView, PrSummary, SyncStatus};
 use crate::merge::{Blocker, QueueEntry, Verdict};
@@ -21,6 +22,11 @@ pub const STALE_MS: i64 = 5 * 60 * 1000;
 
 /// Most details a `:next` sync reads: my open PRs, 1 point each.
 pub const DETAILS: usize = 30;
+
+/// Most details of others' PRs I reviewed that a `:next` sync reads for
+/// their threads (NEX-343), 1 point each: only PRs that changed since
+/// their last read, or with a thread that waits on me.
+pub const REVIEWED_DETAILS: usize = 20;
 
 /// A PR that waits on my review and had no activity for this long is
 /// stale (NEX-341, founder 2026-11-10): it goes to its lane's end.
@@ -95,8 +101,62 @@ pub async fn sync<P: crate::provider::Provider>(
             ),
         }
     }
-    tracing::info!(mine = inputs.mine.len(), "next synced");
+    // Others' PRs I reviewed: their threads, for replies that wait on
+    // me (NEX-343).
+    let reviewed = replies_to_read(&inputs, cache.login());
+    for pr in reviewed.iter().take(REVIEWED_DETAILS) {
+        let read = crate::agent::read_pr(
+            provider,
+            cache,
+            &pr.pr_ref.full_name,
+            pr.pr_ref.number,
+            clock,
+        );
+        match read.await {
+            Ok(_) => {}
+            Err(e) if e.stops_all() => return Err(e),
+            Err(e) => tracing::warn!(
+                code = e.code().as_str(),
+                "next: a reviewed PR's detail failed: {}",
+                e.log_text()
+            ),
+        }
+    }
+    tracing::info!(
+        mine = inputs.mine.len(),
+        reviewed = reviewed.len(),
+        "next synced"
+    );
     Ok(())
+}
+
+/// Others' PRs I reviewed whose threads a sync reads (NEX-343): no
+/// detail stored, a detail older than the PR's last update, or stored
+/// threads that wait on me (a resolve does not always move the update,
+/// so those are read again). In the search's order.
+pub fn replies_to_read<'a>(inputs: &'a Inputs, me: &str) -> Vec<&'a PrSummary> {
+    let mine: std::collections::HashSet<_> = inputs.mine.iter().map(|p| &p.id).collect();
+    inputs
+        .reviewed
+        .iter()
+        .filter(|p| !mine.contains(&p.id))
+        .filter(|p| match inputs.details.get(&p.id) {
+            None => true,
+            Some(d) => {
+                !read_since_update(d, p)
+                    || thread_facts(d, me, p.author_login.as_deref())
+                        .waiting
+                        .is_some()
+            }
+        })
+        .collect()
+}
+
+/// The detail was read at or after the PR's last update the cache holds:
+/// its threads are the host's latest. A new comment or reply moves the
+/// update (NEX-343: on 30 cli/cli PRs, none was newer).
+fn read_since_update(d: &PrDetailView, pr: &PrSummary) -> bool {
+    d.pr_updated_at_ms.is_some_and(|u| u >= pr.updated_at_ms)
 }
 
 /// The keys of the built-in searches: the prune must keep their rows, as
@@ -117,6 +177,75 @@ pub enum Reason {
     Blocked(Vec<Blocker>),
     InMergeQueue(QueueEntry),
     ReadyToMerge,
+    /// Review threads wait on my reply (NEX-343): on my PR, or on
+    /// another's PR in a thread I wrote in.
+    Replies(Replies),
+}
+
+/// Review threads that wait on my reply (NEX-343), by
+/// `review::waits_on_me`: open, held whole, and another account wrote
+/// the last sent comment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Replies {
+    /// At least 1.
+    pub threads: u64,
+    /// Of them, the threads whose last comment is a bot's: by the host's
+    /// account type (NEX-237), never by a login.
+    pub bots: u64,
+    /// When the oldest of those last comments was written (host time):
+    /// how long the oldest waits on me.
+    pub since_ms: i64,
+}
+
+/// What a PR's stored threads say about me (NEX-343).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ThreadFacts {
+    /// `None`: no known thread waits on me.
+    pub waiting: Option<Replies>,
+    /// The newest comment that waits on me, by GitHub's database ID
+    /// (IDs only grow); 0 when none.
+    pub newest: u64,
+    /// Every thread is held: none cut, every page read. Else a thread
+    /// not held may wait on me too.
+    pub whole: bool,
+}
+
+/// The threads of `d` that wait on `me`, a PR by `author`. On my PR every
+/// thread counts; on another's, a thread I wrote in.
+pub fn thread_facts(d: &PrDetailView, me: &str, author: Option<&str>) -> ThreadFacts {
+    let mut f = ThreadFacts {
+        whole: d.threads_total <= d.threads.len() as u64,
+        ..ThreadFacts::default()
+    };
+    let (mut threads, mut bots, mut since) = (0, 0, None::<i64>);
+    for th in &d.threads {
+        match crate::review::waits_on_me(th, Some(me), author) {
+            Some(true) => {}
+            Some(false) => continue,
+            None => {
+                f.whole = false;
+                continue;
+            }
+        }
+        let Some(last) = th
+            .comments
+            .iter()
+            .rev()
+            .find(|c| c.state.as_deref() != Some("PENDING"))
+        else {
+            continue;
+        };
+        threads += 1;
+        bots += u64::from(last.author_kind == ngt_proto::AuthorKind::Bot);
+        since = Some(since.map_or(last.created_at_ms, |s| s.min(last.created_at_ms)));
+        f.newest = f.newest.max(last.db_id);
+    }
+    f.waiting = since.map(|since_ms| Replies {
+        threads,
+        bots,
+        since_ms,
+    });
+    f
 }
 
 impl Reason {
@@ -130,6 +259,7 @@ impl Reason {
             Reason::Blocked(_) => "blocked",
             Reason::InMergeQueue(_) => "in_merge_queue",
             Reason::ReadyToMerge => "ready_to_merge",
+            Reason::Replies(_) => "threads_wait_on_me",
         }
     }
 
@@ -141,6 +271,7 @@ impl Reason {
             Reason::ChangesRequestedOnMine | Reason::CiFailedOnMine => 3,
             Reason::Blocked(_) => 4,
             Reason::InMergeQueue(_) | Reason::ReadyToMerge => 5,
+            Reason::Replies(_) => 6,
         }
     }
 }
@@ -155,6 +286,9 @@ pub enum Lane {
     WaitingOnMe,
     /// My PR: changes requested, CI failed, or a blocker I can fix.
     YourMove,
+    /// Review threads wait on my reply, and no reason above holds
+    /// (NEX-343, Graphite's "Returned to you").
+    Returned,
     /// Nothing to ask of anyone now: a draft that only being a draft
     /// blocks (founder, 2026-11-01).
     Working,
@@ -164,18 +298,27 @@ pub enum Lane {
 }
 
 impl Lane {
-    pub const ALL: [Lane; 5] = [
+    pub const ALL: [Lane; 6] = [
         Lane::WaitingOnMe,
         Lane::YourMove,
+        Lane::Returned,
         Lane::Working,
         Lane::Merging,
         Lane::ReadyToMerge,
     ];
 
-    /// The lane of a row with these reasons.
+    /// The lane of a row with these reasons. Threads that wait on me
+    /// come before working, merging and ready to merge: someone waits on
+    /// my answer (NEX-343).
     pub fn of(reasons: &[Reason]) -> Self {
-        let group = reasons.iter().map(Reason::group).min().unwrap_or(u8::MAX);
-        match group {
+        let replies = reasons.iter().any(|r| matches!(r, Reason::Replies(_)));
+        let group = reasons
+            .iter()
+            .filter(|r| !matches!(r, Reason::Replies(_)))
+            .map(Reason::group)
+            .min()
+            .unwrap_or(u8::MAX);
+        let lane = match group {
             1 | 2 => Self::WaitingOnMe,
             // Group 4 is a blocker alone: no change asked, no red CI.
             4 if reasons.iter().all(|r| match r {
@@ -188,6 +331,11 @@ impl Lane {
             3 | 4 => Self::YourMove,
             _ if reasons.contains(&Reason::ReadyToMerge) => Self::ReadyToMerge,
             _ => Self::Merging,
+        };
+        if replies && lane > Self::Returned {
+            Self::Returned
+        } else {
+            lane
         }
     }
 
@@ -196,6 +344,7 @@ impl Lane {
         match self {
             Self::WaitingOnMe => "waiting_on_me",
             Self::YourMove => "your_move",
+            Self::Returned => "returned_to_you",
             Self::Working => "working",
             Self::Merging => "merging",
             Self::ReadyToMerge => "ready_to_merge",
@@ -305,6 +454,10 @@ pub struct NextRow {
     /// `STALE_REQUEST_MS` before the queue's time (NEX-341): it sorts
     /// after the other rows of its lane, and the TUI folds it.
     pub stale: bool,
+    /// The newest comment that waits on my reply (`ThreadFacts::newest`,
+    /// 0 for none), for the snooze (NEX-343). `None`: the threads are
+    /// not held whole, or not read.
+    pub reply_mark: Option<u64>,
 }
 
 impl NextRow {
@@ -349,6 +502,35 @@ impl NextRow {
         self.pr.details.as_ref()?.asked_at_ms
     }
 
+    /// How long the row waits on me (NEX-343): when my review was asked;
+    /// in RETURNED TO YOU, when the oldest reply that waits was written.
+    pub fn waits_since_ms(&self) -> Option<i64> {
+        if self.lane() == Lane::Returned {
+            return self.replies().map(|r| r.since_ms);
+        }
+        self.asked_at_ms()
+    }
+
+    /// The threads that wait on my reply, if a reason says so.
+    pub fn replies(&self) -> Option<Replies> {
+        self.reasons.iter().find_map(|r| match r {
+            Reason::Replies(r) => Some(*r),
+            _ => None,
+        })
+    }
+
+    /// The row's state as snooze sees it: the PR's `fingerprint`, and
+    /// when its threads are known the newest comment that waits on me
+    /// (`|replies=<id>`, NEX-343). A snooze wakes when a newer comment
+    /// waits (`snooze::holds_row`).
+    pub fn fingerprint(&self) -> String {
+        let base = fingerprint(&self.pr);
+        match self.reply_mark {
+            Some(n) => format!("{base}|{REPLIES}{n}"),
+            None => base,
+        }
+    }
+
     /// The read time of its merge facts, when they are older than
     /// `STALE_MS` (NEX-126): a refresh failed, or the PR is past the
     /// `DETAILS` cap. Merge state, queue, checks and threads can have
@@ -376,6 +558,10 @@ pub struct Unknown {
     pub state_not_known: usize,
     /// PRs I reviewed whose latest review of mine is not known.
     pub review_not_known: usize,
+    /// My PRs and PRs I reviewed whose review threads were not read
+    /// since their last update, or not all held (NEX-343): a reply may
+    /// wait on me.
+    pub threads_not_read: usize,
     /// The PRs in any of the counts above, each once (NEX-342): one PR
     /// can have its merge state not read and its CI not known.
     pub prs: usize,
@@ -416,8 +602,11 @@ pub struct Inputs {
     pub mine: Vec<PrSummary>,
     pub reviewed: Vec<PrSummary>,
     pub syncs: Vec<(Source, Option<SyncStatus>)>,
-    /// By PR ID, only for my PRs.
+    /// By PR ID, for my PRs and others' PRs I reviewed (NEX-343).
     pub details: std::collections::HashMap<ngt_proto::PrId, PrDetailView>,
+    /// The account's login, who "me" is in threads (NEX-343). `None`:
+    /// not given (tests); no thread is then read.
+    pub me: Option<String>,
 }
 
 /// Whether the author can act on a blocker. Reviews to come, checks that
@@ -484,11 +673,27 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
                 looked: None,
                 gates: Vec::new(),
                 stale: false,
+                reply_mark: None,
             });
             rows.len() - 1
         }
     };
     let mine: std::collections::HashSet<_> = inputs.mine.iter().map(|p| p.id.clone()).collect();
+    let me = inputs.me.as_deref();
+    // NEX-343: each PR's newest comment that waits on me, for the snooze.
+    let mut marks: HashMap<ngt_proto::PrId, Option<u64>> = HashMap::new();
+    // The threads of `pr`, a PR by `author`: what waits on me, and
+    // whether that is not known whole. `None`: no login given.
+    let mut threads = |pr: &PrSummary, author: Option<&str>| {
+        let me = me?;
+        let Some(d) = inputs.details.get(&pr.id) else {
+            return Some((None, true));
+        };
+        let f = thread_facts(d, me, author);
+        marks.insert(pr.id.clone(), f.whole.then_some(f.newest));
+        let waiting = f.waiting.map(|r| (r, d.fetched_at_ms));
+        Some((waiting, !f.whole || !read_since_update(d, pr)))
+    };
     for pr in inputs
         .review_requested
         .iter()
@@ -498,6 +703,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
         mark_unseen(&mut rows[i], &inputs.syncs, Source::ReviewRequested, pr);
     }
     for pr in inputs.reviewed.iter().filter(|p| !mine.contains(&p.id)) {
+        let mut not_known = false;
         match pr
             .details
             .as_ref()
@@ -515,9 +721,19 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
             }
             _ => {
                 unknown.review_not_known += 1;
-                unknown.prs += 1;
+                not_known = true;
             }
         }
+        if let Some((waiting, threads_unknown)) = threads(pr, pr.author_login.as_deref()) {
+            if let Some((replies, read_at)) = waiting {
+                let i = add(pr, Reason::Replies(replies), &mut rows);
+                rows[i].facts_at_ms = Some(read_at);
+                mark_unseen(&mut rows[i], &inputs.syncs, Source::Reviewed, pr);
+            }
+            unknown.threads_not_read += usize::from(threads_unknown);
+            not_known |= threads_unknown;
+        }
+        unknown.prs += usize::from(not_known);
     }
     for pr in &inputs.mine {
         let Some(d) = pr.details.as_ref() else {
@@ -580,7 +796,18 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
             Verdict::Unknown | Verdict::NotRead => merge_not_read = true,
         }
         unknown.merge_not_read += usize::from(merge_not_read);
-        unknown.prs += usize::from(not_known || merge_not_read);
+        // My PR: every thread is mine to answer (NEX-343).
+        let mut replies_at = None;
+        let mut threads_unknown = false;
+        if let Some((waiting, unknown_threads)) = threads(pr, me) {
+            if let Some((replies, read_at)) = waiting {
+                own.push(Reason::Replies(replies));
+                replies_at = Some(read_at);
+            }
+            threads_unknown = unknown_threads;
+        }
+        unknown.threads_not_read += usize::from(threads_unknown);
+        unknown.prs += usize::from(not_known || merge_not_read || threads_unknown);
         // A merge reason rests on the stored detail of this head: say
         // how old it is (NEX-126).
         let facts_at_ms = own
@@ -596,7 +823,9 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
                     .filter(|x| x.head_sha.is_some() && x.head_sha == d.head_sha)
                     .map(|x| x.fetched_at_ms)
             })
-            .flatten();
+            .flatten()
+            // The threads' read time, when they give a reason (NEX-343).
+            .or(replies_at);
         for reason in own {
             let i = add(pr, reason, &mut rows);
             if facts_at_ms.is_some() {
@@ -606,6 +835,7 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
         }
     }
     for row in &mut rows {
+        row.reply_mark = marks.get(&row.pr.id).copied().flatten();
         row.reasons.sort_by_key(Reason::group);
         if row.group() <= 2 {
             row.gates = Gate::of(&row.pr);
@@ -627,10 +857,11 @@ pub fn derive(inputs: Inputs, now_ms: i64) -> NextQueue {
 /// founder 2026-11-11). Then as the AGE column reads, the oldest first:
 /// a known ask time first, by when my review was asked; then the rows
 /// without one (a re-review, an ask time not known), by their last
-/// update. Ties by the PR's ID. Never a guessed ask time.
+/// update. Ties by the PR's ID. Never a guessed ask time. In RETURNED TO
+/// YOU, by when the oldest reply that waits was written (NEX-343).
 fn order(rows: &mut [NextRow]) {
     rows.sort_by_cached_key(|r| {
-        let asked = r.asked_at_ms();
+        let asked = r.waits_since_ms();
         let lane = r.lane();
         (
             lane,
@@ -726,6 +957,10 @@ pub fn fingerprint(pr: &PrSummary) -> String {
     )
 }
 
+/// The prefix of a fingerprint's replies part (NEX-343). No other part
+/// holds `=`.
+const REPLIES: &str = "replies=";
+
 /// Snoozed PRs, one file per account in the state directory: the cache
 /// can be rebuilt, the snoozes cannot. PR ID to the fingerprint it was
 /// snoozed at.
@@ -816,14 +1051,50 @@ pub mod snooze {
     /// kinds of every row stored before NEX-237 become known at its next
     /// read.
     pub fn holds(snoozes: &Snoozes, pr: &crate::cache::PrSummary) -> bool {
-        let Some(at) = snoozes.get(&pr.id.to_string()) else {
+        snoozes
+            .get(&pr.id.to_string())
+            .is_some_and(|at| holds_at(split_mark(at).0, pr))
+    }
+
+    /// `holds` for a `:next` row, with its replies (NEX-343): a snooze
+    /// also wakes when a comment newer than the newest it was snoozed at
+    /// waits on me. A reply of mine or a resolve wakes nothing. A snooze
+    /// taken without the part (before NEX-343, or with the threads not
+    /// known), or a row whose threads are not known now, compares the
+    /// PR alone, as `holds`.
+    pub fn holds_row(snoozes: &Snoozes, row: &super::NextRow) -> bool {
+        let Some(at) = snoozes.get(&row.pr.id.to_string()) else {
             return false;
         };
+        let (base, then) = split_mark(at);
+        holds_at(base, &row.pr)
+            && match (then, row.reply_mark) {
+                (Some(then), Some(now)) => now <= then,
+                _ => true,
+            }
+    }
+
+    /// A stored fingerprint without its replies part, and that part.
+    fn split_mark(at: &str) -> (&str, Option<u64>) {
+        match at.rsplit_once('|') {
+            Some((base, part)) => match part
+                .strip_prefix(super::REPLIES)
+                .and_then(|n| n.parse().ok())
+            {
+                Some(n) => (base, Some(n)),
+                None => (at, None),
+            },
+            None => (at, None),
+        }
+    }
+
+    /// Whether the snooze `at` (without its replies part) holds `pr`.
+    fn holds_at(at: &str, pr: &crate::cache::PrSummary) -> bool {
         let mut now = super::fingerprint(pr);
         if !people_counted(at) {
             now = without_people(&now);
         }
-        if *at == now {
+        if at == now {
             return true;
         }
         let checking = pr.details.as_ref().is_some_and(|d| {
@@ -882,7 +1153,7 @@ pub fn split(mut queue: NextQueue, snoozes: &snooze::Snoozes) -> (Shown, Vec<Str
         let id = row.pr.id.to_string();
         seen.insert(id.clone());
         match snoozes.get(&id) {
-            Some(_) if snooze::holds(snoozes, &row.pr) => {
+            Some(_) if snooze::holds_row(snoozes, row) => {
                 snoozed.push(row.clone());
                 false
             }
@@ -1091,6 +1362,7 @@ mod tests {
                     not_seen_since_ms: None,
                     looked: None,
                     stale: false,
+                    reply_mark: None,
                 })
                 .collect(),
             unknown: Unknown::default(),
@@ -1247,6 +1519,7 @@ mod tests {
                 not_seen_since_ms: None,
                 looked: None,
                 stale: false,
+                reply_mark: None,
             }
         };
         let queue = Reason::InMergeQueue(QueueEntry {
@@ -1304,6 +1577,7 @@ mod tests {
                 not_seen_since_ms: None,
                 looked: None,
                 stale: false,
+                reply_mark: None,
             }
         };
         let mut rows = vec![
@@ -1341,6 +1615,7 @@ mod tests {
                 merge_not_read: 1,
                 state_not_known: 2,
                 review_not_known: 1,
+                threads_not_read: 0,
                 prs: 3,
             }
         );
