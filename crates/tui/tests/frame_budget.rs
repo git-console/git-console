@@ -3764,6 +3764,7 @@ fn tree_app(with_versions: bool) -> (ngt_tui::app::App, queue::Sink, ngt_core::s
         v
     });
     let stored = std::sync::Arc::new(Stored {
+        steps: Default::default(),
         commits: Some(list),
         files,
         versions,

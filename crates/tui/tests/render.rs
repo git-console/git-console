@@ -23372,6 +23372,7 @@ mod xray_view {
             patch: None,
         };
         Stored {
+            steps: Default::default(),
             commits: Some(CommitList {
                 head_oid: oid('c'),
                 commits: vec![
@@ -24039,6 +24040,96 @@ mod xray_view {
             h.press(KeyCode::Char(k));
         }
         h
+    }
+
+    /// NEX-346: each numbered version after the first says what changed
+    /// since the one before, from a stored compare only, never a guess.
+    /// A compare that comes while the tree lives shows at once.
+    #[test]
+    fn a_version_says_its_size_since_the_one_before() {
+        use ngt_core::xray::compare::{Compare, How, Step};
+        let id = with_detail(MIN).summary.id;
+        let v2 = |screen: &str| {
+            screen
+                .lines()
+                .find(|l| l.contains("v2 aaaaaaa"))
+                .unwrap_or_else(|| panic!("no v2 in\n{screen}"))
+                .to_owned()
+        };
+        let shown = |step: Option<Step>| {
+            let mut s = versioned();
+            if let Some(step) = step {
+                s.steps.insert((oid('9'), oid('a')), step);
+            }
+            let mut h = tree(IconSet::Unicode);
+            h.app.update(&Update::Xray {
+                id: id.clone(),
+                stored: std::sync::Arc::new(s),
+                reading: false,
+                files_of: None,
+            });
+            h.screen(200, 30)
+        };
+        let screen = shown(None);
+        assert!(
+            v2(&screen).contains("my review · not compared with v1 · no commit CI"),
+            "{screen}"
+        );
+        let v1 = screen.lines().find(|l| l.contains("v1 9999999")).unwrap();
+        assert!(!v1.contains("since") && !v1.contains("compared"), "{v1}");
+        for (step, text) in [
+            (Step::RebaseOnly, "my review · rebase only · no commit CI"),
+            (
+                Step::Size {
+                    additions: 17,
+                    deletions: 8,
+                    files: 3,
+                    not_counted: 1,
+                },
+                "+17 −8 since v1, 1 file not counted",
+            ),
+            (
+                Step::Size {
+                    additions: 0,
+                    deletions: 0,
+                    files: 0,
+                    not_counted: 0,
+                },
+                "no file changed since v1",
+            ),
+            (
+                Step::NewBase { files: 1 },
+                "1 file changed since v1, new base",
+            ),
+            (Step::NotKnown, "size since v1 not known"),
+        ] {
+            let screen = shown(Some(step));
+            assert!(v2(&screen).contains(text), "{text}: {screen}");
+        }
+        let mut h = versioned_tree(IconSet::Unicode);
+        h.app.update(&Update::Compare {
+            id,
+            a: oid('9'),
+            b: oid('a'),
+            compare: Some(std::sync::Arc::new(Compare {
+                a: oid('9'),
+                b: oid('a'),
+                base_oid: oid('0'),
+                a_base: Some(oid('0')),
+                b_base: Some(oid('0')),
+                how: How::Rewritten,
+                files: Vec::new(),
+                complete: true,
+                own_complete: None,
+                fetched_at_ms: NOW,
+            })),
+            reading: false,
+            counting: false,
+            slow: Vec::new(),
+            budget_reached: false,
+        });
+        let screen = h.screen(200, 30);
+        assert!(v2(&screen).contains("no file changed since v1"), "{screen}");
     }
 
     #[test]

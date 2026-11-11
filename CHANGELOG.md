@@ -7,6 +7,10 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Each version in the x-ray tree says what changed since the version
+  before it (NEX-346): `+17 −8 since v2`, `rebase only`, `3 files
+  changed since v8, new base`, or `not compared with v2`. It comes
+  only from stored compares, never a guess.
 - `ngt activity` and `ngt landed` with `--repo` say in `meta` whether
   ngt reads the repo (NEX-362): `repo_status` is `read`, `queued`,
   `not_found` or `not_read`, by the same rule as the TUI's feeds, and

@@ -414,6 +414,17 @@ fn zeros(oid: &str) -> bool {
 }
 
 impl Versions {
+    /// The version a numbered version `v` is compared with in the tree
+    /// (NEX-346): the numbered version before it, when both have a head.
+    pub fn previous(&self, v: usize) -> Option<usize> {
+        let this = self.versions.get(v)?;
+        this.number?;
+        this.head.as_ref()?;
+        (0..v)
+            .rev()
+            .find(|&p| self.versions[p].number.is_some() && self.versions[p].head.is_some())
+    }
+
     /// Build the versions of `list` (NEX-233). `branch`: the stored
     /// pushes of the PR's branch, when it is in the base repo and the
     /// event store holds its history; `mine`: my latest review.

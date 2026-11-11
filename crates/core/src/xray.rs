@@ -210,6 +210,10 @@ pub struct Stored {
     /// The PR's versions, built from the stored list (NEX-233). `None`:
     /// no list, or one stored before ngt read versions.
     pub versions: Option<Versions>,
+    /// What each version changed since the one before it, from their
+    /// stored compares, by the two heads (NEX-346). A pair not here is
+    /// not compared.
+    pub steps: BTreeMap<(String, String), compare::Step>,
 }
 
 /// Why a thread's commit is not known.

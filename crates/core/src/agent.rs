@@ -4374,6 +4374,7 @@ mod golden {
                 facts: None,
             };
             let stored = Stored {
+                steps: Default::default(),
                 commits: Some(CommitList {
                     head_oid: "b".repeat(40),
                     commits: vec![commit('a', None), commit('b', Some(2))],
@@ -4472,6 +4473,7 @@ mod golden {
                 let versions = crate::xray::Versions::derive(&list, &facts, None, &mine);
                 list.versions = Some(facts);
                 let with_versions = Stored {
+                    steps: Default::default(),
                     commits: Some(list),
                     files: Default::default(),
                     versions: Some(versions),

@@ -4920,6 +4920,7 @@ mod tests {
                     view.update(&Update::Xray {
                         id: pr.id,
                         stored: std::sync::Arc::new(ngt_core::xray::Stored {
+                            steps: Default::default(),
                             commits: Some(ngt_core::xray::CommitList {
                                 head_oid: "a".repeat(40),
                                 commits: vec![commit],

@@ -14070,6 +14070,63 @@ mod xray {
         l
     }
 
+    /// NEX-346: the tree's read gives each version's step from the one
+    /// before it, from the stored compare of their two heads only.
+    #[tokio::test]
+    async fn a_read_gives_each_versions_step_from_stored_compares() {
+        use crate::xray::compare::{Compare, CompareFile, How, Lines, Step};
+        let (_dir, cache) = seeded("xray-steps").await;
+        let read = with_facts(list(&['a', 'b'], 2, 1_000), 1);
+        assert!(cache.record_pr_commits(id(1, 1), read).await.unwrap());
+        let stored = cache.xray(id(1, 1)).await.unwrap();
+        let v = stored.versions.unwrap();
+        assert_eq!(v.previous(1), Some(0));
+        assert_eq!(v.previous(2), None, "a group has no number");
+        let (h1, h2) = (
+            v.versions[0].head.clone().unwrap(),
+            v.versions[1].head.clone().unwrap(),
+        );
+        assert!(stored.steps.is_empty(), "not compared");
+        // A new base where only the base changed a file: a rebase only.
+        let c = Compare {
+            a: h1.clone(),
+            b: h2.clone(),
+            base_oid: oid('f'),
+            a_base: Some(oid('0')),
+            b_base: Some(oid('8')),
+            how: How::NewBase,
+            files: vec![CompareFile {
+                path: "a.rs".into(),
+                previous_path: None,
+                status: crate::diff::FileStatus::Modified,
+                dir: false,
+                a_blob: Some(oid('1')),
+                b_blob: Some(oid('2')),
+                lines: Lines::NotCounted,
+                from_base: Some(true),
+            }],
+            complete: true,
+            fetched_at_ms: 2_000,
+            own_complete: Some(true),
+        };
+        assert!(
+            cache
+                .record_version_compare(id(1, 1), c.clone())
+                .await
+                .unwrap()
+        );
+        // A compare of other heads is not a step.
+        let mut other = c;
+        other.a = oid('c');
+        other.fetched_at_ms = 3_000;
+        assert!(cache.record_version_compare(id(1, 1), other).await.unwrap());
+        let stored = cache.xray(id(1, 1)).await.unwrap();
+        assert_eq!(
+            stored.steps.into_iter().collect::<Vec<_>>(),
+            [((h1, h2), Step::RebaseOnly)]
+        );
+    }
+
     /// The versions part of a read goes with its list, reads back the
     /// same, and builds the versions; a newer read without it leaves
     /// none behind.

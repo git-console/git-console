@@ -25,6 +25,7 @@ use crossterm::event::KeyCode;
 use ngt_core::cache::{PrSummary, ThreadRecord};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
+use ngt_core::xray::compare::Step;
 use ngt_core::xray::versions::{CiState, Commits, How, ReviewState, Version};
 use ngt_core::xray::{Kind, Stored, Tree, Unknown};
 use ratatui::Frame;
@@ -237,6 +238,9 @@ pub struct XrayView {
     message: Option<Message>,
     /// The commit rows' widest values (NEX-288).
     widths: Widths,
+    /// Compares that came while this view lived, by their two heads
+    /// (NEX-346): newer than the read that built `stored`.
+    compared: BTreeMap<(String, String), Step>,
 }
 
 /// Versions whose `c` choice the view keeps: more than PRs have.
@@ -347,6 +351,7 @@ impl XrayView {
             picks: Memories::new(PICKS_KEPT),
             message: None,
             widths: Widths::default(),
+            compared: BTreeMap::new(),
         };
         if let Some(d) = detail {
             v.take_detail(d);
@@ -1286,6 +1291,58 @@ impl XrayView {
         }
     }
 
+    /// What version `v` changed since the numbered version before it, and
+    /// that version's number (NEX-346): from a stored compare only.
+    fn step(&self, v: usize) -> Option<(Step, u32)> {
+        let stored = self.stored.as_ref()?;
+        let vs = stored.versions.as_ref()?;
+        let p = vs.previous(v)?;
+        let key = (vs.versions[p].head.clone()?, vs.versions[v].head.clone()?);
+        let step = self
+            .compared
+            .get(&key)
+            .or_else(|| stored.steps.get(&key))
+            .copied()
+            .unwrap_or(Step::NotCompared);
+        Some((step, vs.versions[p].number?))
+    }
+
+    /// `+17 −8 since v2`, `rebase only`, or why the size is not known.
+    fn step_span(&self, v: usize, ctx: &Ctx<'_>) -> Option<Span<'static>> {
+        let t = ctx.theme;
+        let (step, p) = self.step(v)?;
+        Some(match step {
+            Step::NotCompared => Span::styled(format!("not compared with v{p}"), t.muted),
+            Step::RebaseOnly => Span::styled("rebase only".to_owned(), t.notable),
+            Step::NotKnown => Span::styled(format!("size since v{p} not known"), t.muted),
+            Step::NewBase { files } => Span::styled(
+                format!(
+                    "{} changed since v{p}, new base",
+                    plural(files as u64, "file", "files")
+                ),
+                t.muted,
+            ),
+            Step::Size { files: 0, .. } => {
+                Span::styled(format!("no file changed since v{p}"), t.muted)
+            }
+            Step::Size {
+                additions,
+                deletions,
+                not_counted,
+                ..
+            } => {
+                let mut text = format!("+{additions} {}{deletions} since v{p}", t.icons.minus);
+                if not_counted > 0 {
+                    text.push_str(&format!(
+                        ", {} not counted",
+                        plural(not_counted as u64, "file", "files")
+                    ));
+                }
+                Span::styled(text, t.muted)
+            }
+        })
+    }
+
     fn version_line(&self, v: usize, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
         let versions = self.versions();
@@ -1349,6 +1406,9 @@ impl XrayView {
             }
             _ => {}
         }
+        // Its size since the version before, from a stored compare
+        // (NEX-346); after my review and "new", before CI.
+        parts.extend(self.step_span(v, ctx));
         parts.push(Self::ci_span(ver, ctx));
         if let Some(r) = self.reviews_text(ver) {
             parts.push(Span::styled(r, t.muted));
@@ -1845,6 +1905,16 @@ impl Component for XrayView {
                 }
                 self.stored = Some(Arc::clone(stored));
                 self.build();
+            }
+            // A compare read or counted while this view lives (NEX-346).
+            Update::Compare {
+                id,
+                a,
+                b,
+                compare: Some(c),
+                ..
+            } if *id == self.pr.id => {
+                self.compared.insert((a.clone(), b.clone()), Step::of(c));
             }
             Update::XrayFailed { id, oid, message } if *id == self.pr.id => match oid {
                 Some(oid) => {

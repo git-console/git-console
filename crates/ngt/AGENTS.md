@@ -135,3 +135,8 @@ actionable.
   bytes after NEX-233 (ADR 0028; record types in an output schema
   count too): a new argument must trim text
   elsewhere. A tool's `title` may change, its hints may not.
+- A live check moves between public views with `:` only: `q` or `Esc`
+  can return to the private PR list. To see a compare's result in the
+  x-ray tree, run `:xray pr OWNER/NAME#N` again; the new tree reads the
+  stored compares (NEX-346). A tmux pane started with `env … ngt` is
+  ngt itself: `tmux kill-server` on its own socket (`-L`) stops it.

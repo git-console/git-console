@@ -6363,10 +6363,26 @@ pub(super) fn xray(conn: &Connection, host: &Host, id: &PrId) -> Result<crate::x
         None => None,
     };
     tx.commit().map_err(|e| Error::cache("end read", e))?;
+    // Each version's step from the one before it (NEX-346): stored
+    // compares only. A compare of two commits never changes, so each is
+    // read whole in its own transaction.
+    let mut steps = std::collections::BTreeMap::new();
+    if let Some(vs) = &versions {
+        for v in 0..vs.versions.len() {
+            let Some(p) = vs.previous(v) else { continue };
+            let (Some(a), Some(b)) = (&vs.versions[p].head, &vs.versions[v].head) else {
+                continue;
+            };
+            if let Some(c) = version_compare(conn, host, id, a, b)? {
+                steps.insert((a.clone(), b.clone()), crate::xray::compare::Step::of(&c));
+            }
+        }
+    }
     Ok(Stored {
         commits: Some(list),
         files,
         versions,
+        steps,
     })
 }
 

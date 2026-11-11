@@ -352,6 +352,54 @@ impl Compare {
     }
 }
 
+/// What one version changed since the version before it, from their
+/// stored compare (NEX-346): the versions tree shows it on the newer
+/// version. Never a guess: a pair not compared is `NotCompared`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// No compare of the two heads is stored.
+    NotCompared,
+    /// One merge base: the lines that changed between the two heads, and
+    /// the files; `not_counted` files have no count.
+    Size {
+        additions: u64,
+        deletions: u64,
+        files: usize,
+        not_counted: usize,
+    },
+    /// A new base, and `files` of the PR's own changed (the base's lines
+    /// are never counted).
+    NewBase { files: usize },
+    /// A new base and no change of the PR's own.
+    RebaseOnly,
+    /// The compare cannot say: lines still to count, a list GitHub cut,
+    /// or a head in the base.
+    NotKnown,
+}
+
+impl Step {
+    /// The step a stored compare gives.
+    pub fn of(c: &Compare) -> Self {
+        match c.how {
+            How::BaseNotKnown => Self::NotKnown,
+            How::NewBase if c.rebase_only() => Self::RebaseOnly,
+            How::NewBase if c.complete && c.own_complete == Some(true) => Self::NewBase {
+                files: c.pr_files().count(),
+            },
+            How::NewBase => Self::NotKnown,
+            How::Pushed | How::Rewritten => match c.totals() {
+                Some(t) if c.complete => Self::Size {
+                    additions: t.additions,
+                    deletions: t.deletions,
+                    files: c.pr_files().count(),
+                    not_counted: t.not_counted,
+                },
+                _ => Self::NotKnown,
+            },
+        }
+    }
+}
+
 /// What the PR's files add up to.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Totals {
@@ -1204,6 +1252,8 @@ mod tests {
         assert!(!c.rebase_only());
         // v9 does not change AGENTS.md: no three-way merge to try.
         assert!(rebase_candidates(&c.files, &p.a, &p.b).is_empty());
+        // The tree's tag for v9 (NEX-346).
+        assert_eq!(Step::of(&c), Step::NewBase { files: 1 });
     }
 
     /// cli/cli#14356 v17..v18 (NEX-346): a pure rebase. GitHub's two
@@ -1226,8 +1276,14 @@ mod tests {
         let (ma, a, mb, b) = (blob("ma"), blob("a"), blob("mb"), blob("b"));
         let long = Duration::from_secs(5);
         assert!(same_after_rebase(&ma, &mb, &a, &b, long));
+        assert_eq!(Step::of(&c), Step::NewBase { files: 1 });
         c.files[found[0]].into_base();
         assert!(c.rebase_only());
+        assert_eq!(Step::of(&c), Step::RebaseOnly);
+        // A list GitHub cut: not known, never "rebase only".
+        let mut cut = c.clone();
+        cut.own_complete = Some(false);
+        assert_eq!(Step::of(&cut), Step::NotKnown);
         assert_eq!(c.pr_files().count(), 0);
 
         // Changes of the author's own never pass, on the same text.
