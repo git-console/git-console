@@ -1692,12 +1692,14 @@ fn code_hidden_words(n: u64) -> String {
     format!("{n} hidden {what} left out of its code")
 }
 
-/// With `--repo` (NEX-224): whether the repo is in my world (`meta`'s
-/// `repo_in_world`), and, when the feed covers none of my world's repos
+/// With `--repo` (NEX-224): whether the repo is in my world, whether ngt
+/// reads it and why not (`meta`'s `repo_in_world`, `repo_status`,
+/// `repo_hint`), and, when the feed covers none of my world's repos
 /// (`covered`), the one line that says why. The feed's own gaps say
-/// nothing true then. A repo of `[changes] repos` (any case) is in my
-/// world before its first sync, and also when GitHub did not find it
-/// (`not_found`, stored with the time of the lookup; NEX-312).
+/// nothing true then. The rule is the TUI's (`RepoAsked::of`, NEX-362):
+/// a repo of `[changes] repos` (any case) is in my world before its
+/// first sync, and also when GitHub did not find it (`not_found`, stored
+/// with the time of the lookup; NEX-312).
 fn repo_scope(
     repo: Option<&str>,
     covered: u64,
@@ -1706,51 +1708,45 @@ fn repo_scope(
     config: &std::path::Path,
     now_ms: i64,
 ) -> (agent::RepoScope, Option<String>) {
+    use events::RepoAsked;
     let Some(repo) = repo else {
         return (agent::RepoScope::default(), None);
     };
-    let scope = |in_world: bool, not_found_at_ms: Option<i64>| agent::RepoScope {
-        in_world: Some(in_world),
-        not_found_at_ms,
-    };
-    if covered > 0 {
-        return (scope(true, None), None);
-    }
-    let same = |n: &str| n.eq_ignore_ascii_case(repo);
-    let listed = config_repos.iter().any(|n| same(n));
-    // Only a name the config still lists: the row of a removed one says
-    // nothing of the repo now.
-    let gone_at = not_found
-        .iter()
-        .find(|(n, _)| listed && same(n))
-        .map(|&(_, at)| at);
+    let status = RepoAsked::of(Some(repo), covered, config_repos, not_found);
     let path = config.display();
-    let (in_world, note) = if let Some(at) = gone_at {
-        (
-            true,
-            format!(
-                "{repo} is in [changes] repos, but GitHub did not find it {} (a wrong name, or a \
+    let mut gone_at = None;
+    let note = match status {
+        RepoAsked::Read => None,
+        RepoAsked::NotFound => {
+            let at = not_found
+                .iter()
+                .find(|(n, _)| n.eq_ignore_ascii_case(repo))
+                .map(|&(_, at)| at);
+            gone_at = at;
+            Some(format!(
+                "{repo} is in [changes] repos, but GitHub did not find it{} (a wrong name, or a \
                  repo this token cannot see): check the name in {path}, then run again with \
                  --sync",
-                ngt_core::time::ago(now_ms, at)
-            ),
-        )
-    } else if listed {
-        (
-            true,
-            format!("{repo} is in [changes] repos but has not synced yet: run again with --sync"),
-        )
-    } else {
-        (
-            false,
-            format!(
-                "{repo} is not in your repos: ngt reads the repos of the PRs in your sections \
-                 and in `ngt next`'s searches, and the repos in [changes] repos. To add it, put \
-                 it in [changes] repos in {path}, then run again with --sync"
-            ),
-        )
+                at.map(|at| format!(" {}", ngt_core::time::ago(now_ms, at)))
+                    .unwrap_or_default()
+            ))
+        }
+        RepoAsked::Queued => Some(format!(
+            "{repo} is in [changes] repos but has not synced yet: run again with --sync"
+        )),
+        RepoAsked::NotRead => Some(format!(
+            "{repo} is not in your repos: ngt reads the repos of the PRs in your sections \
+             and in `ngt next`'s searches, and the repos in [changes] repos. To add it, put \
+             it in [changes] repos in {path}, then run again with --sync"
+        )),
     };
-    (scope(in_world, gone_at), Some(note))
+    let scope = agent::RepoScope {
+        in_world: Some(status != RepoAsked::NotRead),
+        not_found_at_ms: gone_at,
+        status: Some(status),
+        hint: note.clone(),
+    };
+    (scope, note)
 }
 
 /// What makes a feed less than whole, in the words of the TUI's feeds
@@ -2246,20 +2242,32 @@ mod tests {
                 )
             )
         );
+        let (scope, note) = repo_scope(Some("cli/cli"), 0, &listed, &gone, config, NOW);
         assert_eq!(
-            repo_scope(Some("cli/cli"), 0, &listed, &gone, config, NOW).0,
+            scope,
             agent::RepoScope {
                 in_world: Some(true),
                 not_found_at_ms: Some(NOW - 2 * HOUR),
+                status: Some(events::RepoAsked::NotFound),
+                hint: note,
             }
         );
         // A stored name the config no longer lists says nothing of it.
+        let (scope, note) = repo_scope(Some("cli/cli"), 0, &[], &gone, config, NOW);
         assert_eq!(
-            repo_scope(Some("cli/cli"), 0, &[], &gone, config, NOW).0,
+            scope,
             agent::RepoScope {
                 in_world: Some(false),
                 not_found_at_ms: None,
+                status: Some(events::RepoAsked::NotRead),
+                hint: note,
             }
+        );
+        // The JSON hint is the human line (NEX-362).
+        assert!(
+            scope
+                .hint
+                .is_some_and(|h| h.contains("put it in [changes] repos"))
         );
         // Covered: the feed's own gaps, as before.
         assert_eq!(

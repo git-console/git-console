@@ -7,6 +7,13 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt activity` and `ngt landed` with `--repo` say in `meta` whether
+  ngt reads the repo (NEX-362): `repo_status` is `read`, `queued`,
+  `not_found` or `not_read`, by the same rule as the TUI's feeds, and
+  `repo_hint` says what to do, such as how to add the repo to
+  `[changes] repos`. The MCP tools `activity` and `landed` give the
+  same fields. Before, an agent had to read 0 rows together with
+  `repo_in_world` and `repo_not_found_at_ms`.
 - `:next` has a RETURNED TO YOU lane (NEX-343): my PR with review
   threads that wait on my reply, or another's PR where someone
   answered in a thread I wrote in. A thread waits on me when it is

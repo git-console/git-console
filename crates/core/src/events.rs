@@ -493,6 +493,44 @@ pub enum RepoAsked {
     NotRead,
 }
 
+impl RepoAsked {
+    /// Why a feed that asks for `repo` by name is not read, if it is not
+    /// (NEX-337): the one rule of the TUI, the CLI and `ngt mcp`
+    /// (NEX-362). `covered`: the repos of my world the feed covers;
+    /// `config`: `[changes] repos`; `not_found`: the config repos GitHub
+    /// did not find (`Cache::config_not_found`). Names compare in any
+    /// case. A stored name the config no longer lists says nothing of
+    /// the repo.
+    pub fn of(
+        repo: Option<&str>,
+        covered: u64,
+        config: &[String],
+        not_found: &[(String, i64)],
+    ) -> Self {
+        let Some(name) = repo.filter(|_| covered == 0) else {
+            return Self::Read;
+        };
+        let same = |n: &str| n.eq_ignore_ascii_case(name);
+        if !config.iter().any(|n| same(n)) {
+            Self::NotRead
+        } else if not_found.iter().any(|(n, _)| same(n)) {
+            Self::NotFound
+        } else {
+            Self::Queued
+        }
+    }
+
+    /// Its word in the CLI's `meta.repo_status` (NEX-362).
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Read => "read",
+            Self::Queued => "queued",
+            Self::NotFound => "not_found",
+            Self::NotRead => "not_read",
+        }
+    }
+}
+
 /// What one sync of my world did.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct WorldSync {

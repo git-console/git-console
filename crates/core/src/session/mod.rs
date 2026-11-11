@@ -4013,26 +4013,18 @@ impl<P: Provider + Send + Sync> Session<P> {
         covered: u64,
     ) -> crate::events::RepoAsked {
         use crate::events::RepoAsked;
-        let Some(name) = repo.filter(|_| covered == 0) else {
+        // Only a repo the feed does not cover needs the stored lookups.
+        if repo.is_none() || covered > 0 {
             return RepoAsked::Read;
-        };
-        if !self
-            .world_repos
-            .iter()
-            .any(|r| r.eq_ignore_ascii_case(name))
-        {
-            return RepoAsked::NotRead;
         }
-        match cache.config_not_found().await {
-            Ok(gone) if gone.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)) => {
-                RepoAsked::NotFound
-            }
-            Ok(_) => RepoAsked::Queued,
+        let gone = match cache.config_not_found().await {
+            Ok(gone) => gone,
             Err(e) => {
                 tracing::warn!("cannot read the config repos not found: {}", e.log_text());
-                RepoAsked::Read
+                Vec::new()
             }
-        }
+        };
+        RepoAsked::of(repo, covered, &self.world_repos, &gone)
     }
 
     /// `events_problem` for a feed read now. A stopped world sync no longer

@@ -224,13 +224,18 @@ pub fn check_fields(command: &str, fields: &[String]) -> Result<()> {
     }
 }
 
-/// What a feed's `meta` says of its `--repo` (NEX-224, NEX-312).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// What a feed's `meta` says of its `--repo` (NEX-224, NEX-312,
+/// NEX-362).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RepoScope {
     /// Whether the repo is in my world; `None` without `--repo`.
     pub in_world: Option<bool>,
     /// When GitHub did not find the `[changes] repos` entry.
     pub not_found_at_ms: Option<i64>,
+    /// Whether ngt reads the repo, and why not; `None` without `--repo`.
+    pub status: Option<crate::events::RepoAsked>,
+    /// When ngt does not read it: what to do, in one sentence.
+    pub hint: Option<String>,
 }
 
 fn opt(v: Option<&str>) -> Option<String> {
@@ -263,6 +268,8 @@ pub fn activity_meta(
         complete_since_ms: page.complete_since_ms,
         repo_in_world: repo.in_world,
         repo_not_found_at_ms: repo.not_found_at_ms,
+        repo_status: repo.status.map(crate::events::RepoAsked::code),
+        repo_hint: repo.hint,
         untrusted_fields: UNTRUSTED_ACTIVITY,
         trust,
     }))
@@ -339,6 +346,8 @@ pub fn landed_meta(
         ci_took_p90_ms: feed.facts.as_ref().and_then(|w| w.took.p90_ms),
         repo_in_world: repo.in_world,
         repo_not_found_at_ms: repo.not_found_at_ms,
+        repo_status: repo.status.map(crate::events::RepoAsked::code),
+        repo_hint: repo.hint,
         untrusted_fields: UNTRUSTED_LANDED,
         trust,
     }))
@@ -3689,6 +3698,8 @@ mod golden {
             RepoScope {
                 in_world: Some(true),
                 not_found_at_ms: Some(6),
+                status: Some(crate::events::RepoAsked::NotFound),
+                hint: Some("check the name".into()),
             },
             10,
             &vis,

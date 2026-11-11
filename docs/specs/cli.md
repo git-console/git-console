@@ -483,7 +483,14 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   (NEX-312) is when GitHub did not find R, a `[changes] repos` entry,
   in the last world sync that looked it up (a wrong name, or a repo this
   token cannot see): ngt reads no data for R then either. It is `null`
-  otherwise, also before the first lookup. To add R, put it in
+  otherwise, also before the first lookup. `meta.repo_status` (NEX-362)
+  says whether ngt reads R, by the TUI's rule: `read` (the feed covers
+  R; the other `meta` fields say how fresh), `queued` (in `[changes]
+  repos`, not read yet), `not_found` (in `[changes] repos`, and GitHub
+  did not find it), or `not_read` (not in my world). Only `read` means
+  that 0 rows say "nothing happened". `meta.repo_hint` is then `null`;
+  otherwise it is the human line: what to do. Both are `null` without
+  `--repo`. The exit status stays 0. To add R, put it in
   `[changes] repos` in the config file, then run with `--sync`. A value
   that is not `owner/name` is `usage` (2), also in the TUI's bar and for
   `sync --full --repo`.

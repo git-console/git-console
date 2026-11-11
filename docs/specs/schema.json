@@ -51,6 +51,13 @@
               "format": "int64",
               "type": "integer"
             },
+            "repo_hint": {
+              "description": "With a `repo_status` other than `read`: what to do, in one\nsentence, such as how to add the repo to `[changes] repos`.\n`null` otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "repo_in_world": {
               "description": "With `--repo`: whether that repo is in my world: a repo of my\nsections, of `[changes] repos` (also before its first sync), or one\nthat was there lately. `false`: ngt reads no data for it, so 0 rows\nsay nothing about the repo. `null` without `--repo`.",
               "type": [
@@ -63,6 +70,13 @@
               "format": "int64",
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "repo_status": {
+              "description": "With `--repo` (NEX-362): `read` (the feed covers the repo; the\nother fields say how fresh), `queued` (in `[changes] repos`, not\nread yet: a sync reads it), `not_found` (in `[changes] repos`, and\nGitHub did not find it, or this token cannot see it) or\n`not_read` (not in my world: ngt does not read it). Only `read`\nmeans 0 rows say \"nothing happened\". `null` without `--repo`.",
+              "type": [
+                "string",
                 "null"
               ]
             },
@@ -115,6 +129,8 @@
             "complete_since_ms",
             "repo_in_world",
             "repo_not_found_at_ms",
+            "repo_status",
+            "repo_hint",
             "untrusted_fields",
             "trust"
           ],
@@ -2977,6 +2993,13 @@
               "minimum": 0,
               "type": "integer"
             },
+            "repo_hint": {
+              "description": "With a `repo_status` other than `read`: what to do, in one\nsentence, such as how to add the repo to `[changes] repos`.\n`null` otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "repo_in_world": {
               "description": "With `--repo`: whether that repo is in my world: a repo of my\nsections, of `[changes] repos` (also before its first sync), or one\nthat was there lately. `false`: ngt reads no data for it, so 0 rows\nsay nothing about the repo. `null` without `--repo`.",
               "type": [
@@ -2989,6 +3012,13 @@
               "format": "int64",
               "type": [
                 "integer",
+                "null"
+              ]
+            },
+            "repo_status": {
+              "description": "With `--repo` (NEX-362): `read` (the feed covers the repo; the\nother fields say how fresh), `queued` (in `[changes] repos`, not\nread yet: a sync reads it), `not_found` (in `[changes] repos`, and\nGitHub did not find it, or this token cannot see it) or\n`not_read` (not in my world: ngt does not read it). Only `read`\nmeans 0 rows say \"nothing happened\". `null` without `--repo`.",
+              "type": [
+                "string",
                 "null"
               ]
             },
@@ -3051,6 +3081,8 @@
             "ci_took_p90_ms",
             "repo_in_world",
             "repo_not_found_at_ms",
+            "repo_status",
+            "repo_hint",
             "untrusted_fields",
             "trust"
           ],

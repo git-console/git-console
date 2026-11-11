@@ -1275,6 +1275,60 @@ mod agent {
         }
     }
 
+    /// NEX-362: `activity` and `landed` for a repo ngt does not read say
+    /// so in `meta` (`repo_status`), with what to do (`repo_hint`): 0
+    /// rows never read as "nothing happened". Golden, as the TUI says it
+    /// (NEX-337): not read, waiting for its first sync, not found.
+    #[test]
+    fn a_repo_ngt_does_not_read_is_golden() {
+        let sb = Sandbox::new("agent-repo-status");
+        let store = events(&sb);
+        let at = ngt_core::time::now_ms() - HOUR;
+        store.not_found(&["Acme/gone"], "Acme/gone", at);
+        std::fs::write(
+            sb.root.join("config/config.toml"),
+            "[changes]\nrepos = [\"Acme/gone\", \"Acme/never-synced\"]\n",
+        )
+        .unwrap();
+        let root = json_text(sb.root.to_str().unwrap());
+        for cmd in ["activity", "landed"] {
+            let meta = |repo: &str| {
+                let out = sb.run(&[cmd, "--json", "--repo", repo], &[]);
+                assert_eq!(out.status.code(), Some(0), "{cmd} --repo {repo}");
+                let text = String::from_utf8(out.stdout).unwrap();
+                let mut v: serde_json::Value =
+                    serde_json::from_str(&json_slashes(&text.replace(&root, "[root]"))).unwrap();
+                assert_eq!(v["items"], serde_json::json!([]), "{cmd} --repo {repo}");
+                for key in [
+                    "read_at_ms",
+                    "synced_at_ms",
+                    "complete_since_ms",
+                    "since_ms",
+                ] {
+                    if !v["meta"][key].is_null() {
+                        v["meta"][key] = "[time]".into();
+                    }
+                }
+                if !v["meta"]["repo_not_found_at_ms"].is_null() {
+                    assert_eq!(v["meta"]["repo_not_found_at_ms"], at);
+                    v["meta"]["repo_not_found_at_ms"] = "[time]".into();
+                }
+                v["meta"]["repo_hint"] = v["meta"]["repo_hint"]
+                    .as_str()
+                    .map(|h| h.replace("1h ago", "[ago]"))
+                    .into();
+                v["meta"].clone()
+            };
+            let all = serde_json::json!({
+                "not_read": meta("astral-sh/uv"),
+                "queued": meta("acme/never-synced"),
+                "not_found": meta("acme/gone"),
+                "read": meta("ORG/app"),
+            });
+            insta::assert_json_snapshot!(format!("{cmd}_repo_status"), all);
+        }
+    }
+
     /// NEX-224: `--repo` narrows my world. `meta.repo_in_world` says
     /// whether the repo is in it (`null` without `--repo`), so 0 rows of a
     /// repo outside it never read as "nothing happened". A value that is
@@ -3572,6 +3626,34 @@ mod mcp {
         let text = String::from_utf8(help.stdout).unwrap();
         assert!(text.contains(ngt_core::skill::MCP_SETUP[0].1), "{text}");
         assert!(text.contains("--allow-writes"), "{text}");
+    }
+
+    /// NEX-362: the `activity` and `landed` tools say, as the CLI does,
+    /// when ngt does not read the repo asked for, and what to do: never
+    /// an empty list alone.
+    #[test]
+    fn a_repo_ngt_does_not_read_says_so_over_mcp() {
+        let sb = Sandbox::new("mcp-repo-status");
+        let store = fixture::Events::new(&sb.root.join("cache"), &sb.root.join("state"));
+        store.store(&[(1, 3_600_000)], ngt_core::time::now_ms());
+        let mut c = Client::start(&sb, &[], &[]);
+        c.initialize();
+        for tool in ["activity", "landed"] {
+            let r = c.call(tool, serde_json::json!({ "repo": "astral-sh/uv" }));
+            assert_eq!(r["isError"], false, "{r}");
+            let v = &r["structuredContent"];
+            assert_eq!(v["items"], serde_json::json!([]), "{tool}: {v}");
+            assert_eq!(v["meta"]["repo_status"], "not_read", "{tool}: {v}");
+            let hint = v["meta"]["repo_hint"].as_str().unwrap_or_default();
+            assert!(hint.contains("[changes] repos"), "{tool}: {v}");
+            let r = c.call(tool, serde_json::json!({}));
+            assert_eq!(
+                r["structuredContent"]["meta"]["repo_status"],
+                serde_json::Value::Null
+            );
+        }
+        let (status, _, _) = c.finish();
+        assert_eq!(status, Some(0));
     }
 
     /// A gone cursor is an error result that names the tool's argument,

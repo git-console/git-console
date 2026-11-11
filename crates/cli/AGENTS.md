@@ -30,3 +30,7 @@ actionable.
   (`config_repos_not_found`, NEX-312), never only from this run's world
   sync: a run without `--sync` must know what an earlier sync learned.
   A fact a later run needs goes into the cache, not into `Source` alone.
+- Whether a feed's `--repo` is read comes from `RepoAsked::of` in core
+  (NEX-362), the rule the TUI's feeds use too (NEX-337). `repo_scope`
+  only turns it into `meta` fields and words: change the rule in core,
+  never in the CLI.

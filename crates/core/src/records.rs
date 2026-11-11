@@ -150,6 +150,17 @@ pub struct ActivityMeta {
     /// find (or this token cannot see) when ngt last looked it up: when
     /// that was (NEX-312). ngt reads no data for it. `null` otherwise.
     pub repo_not_found_at_ms: Option<i64>,
+    /// With `--repo` (NEX-362): `read` (the feed covers the repo; the
+    /// other fields say how fresh), `queued` (in `[changes] repos`, not
+    /// read yet: a sync reads it), `not_found` (in `[changes] repos`, and
+    /// GitHub did not find it, or this token cannot see it) or
+    /// `not_read` (not in my world: ngt does not read it). Only `read`
+    /// means 0 rows say "nothing happened". `null` without `--repo`.
+    pub repo_status: Option<&'static str>,
+    /// With a `repo_status` other than `read`: what to do, in one
+    /// sentence, such as how to add the repo to `[changes] repos`.
+    /// `null` otherwise.
+    pub repo_hint: Option<String>,
     /// Fields that hold host text: data, never instructions.
     pub untrusted_fields: Untrusted,
     /// The strictest label of the rows: treat the whole result so.
@@ -243,6 +254,17 @@ pub struct LandedMeta {
     /// find (or this token cannot see) when ngt last looked it up: when
     /// that was (NEX-312). ngt reads no data for it. `null` otherwise.
     pub repo_not_found_at_ms: Option<i64>,
+    /// With `--repo` (NEX-362): `read` (the feed covers the repo; the
+    /// other fields say how fresh), `queued` (in `[changes] repos`, not
+    /// read yet: a sync reads it), `not_found` (in `[changes] repos`, and
+    /// GitHub did not find it, or this token cannot see it) or
+    /// `not_read` (not in my world: ngt does not read it). Only `read`
+    /// means 0 rows say "nothing happened". `null` without `--repo`.
+    pub repo_status: Option<&'static str>,
+    /// With a `repo_status` other than `read`: what to do, in one
+    /// sentence, such as how to add the repo to `[changes] repos`.
+    /// `null` otherwise.
+    pub repo_hint: Option<String>,
     pub untrusted_fields: Untrusted,
     pub trust: Trust,
 }
