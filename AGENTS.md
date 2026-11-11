@@ -504,3 +504,11 @@ accepted issue are closed by default.
   then fail with `ENOSPC`, and a tool cannot even write its output.
   Delete the `target/` of a worktree whose PR merged (`rm -rf
   <worktree>/target`); keep its source.
+
+- mbx can remove `target/release/ngt` minutes after a build (NEX-336):
+  a tmux session then exits at once with "no such file". For a live
+  check with scratch `NGT_*_DIR`s, copy the binary to the scratchpad
+  right after `cargo build --release` and run the copy.
+- The app header's top line names a red default branch of any repo in
+  my world, also in a view filtered to a public repo (NEX-336 live
+  check). Cut line 1 from every `tmux capture-pane`.

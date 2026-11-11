@@ -844,13 +844,16 @@ pub enum Command {
     /// `Looked` when the user leaves it (NEX-158).
     Activity {
         filter: crate::events::Filter,
-        /// The look the view opened with; `None`: load my last look.
-        pinned: Option<Option<crate::events::Look>>,
+        /// The looks the view opened with; `None`: load my last looks.
+        pinned: Option<Option<crate::events::Looks>>,
     },
-    /// The user left the activity feed: save "now" as my last look, with
-    /// the insertion cursor of the feed they saw last. A cursor of another
-    /// cache (rebuilt, or another account) is not saved.
-    Looked { cursor: i64, cache_id: String },
+    /// The user left the activity feed: move each repo's mark to its
+    /// cursor (`Feed::looked`), at "now" (NEX-336). Cursors of another
+    /// cache (rebuilt, or another account) are not saved.
+    Looked {
+        marks: Vec<(u64, i64)>,
+        cache_id: String,
+    },
     /// Read my world's events now (`r` in the activity or landed view).
     SyncEvents,
     /// Read what landed in my world (NEX-50).
@@ -3438,12 +3441,13 @@ impl<P: Provider + Send + Sync> Session<P> {
         ))
     }
 
-    /// Read the feed. `pinned`: the look a view opened with, so a refresh
-    /// keeps the same window and marks (NEX-60); `None` loads my last look.
+    /// Read the feed. `pinned`: the looks a view opened with, so a
+    /// refresh keeps the same window and marks (NEX-60); `None` loads my
+    /// last looks.
     async fn activity_feed(
         &self,
         filter: crate::events::Filter,
-        pinned: Option<Option<crate::events::Look>>,
+        pinned: Option<Option<crate::events::Looks>>,
     ) -> bool {
         use crate::cache::Window;
         use crate::events::{DEFAULT_SINCE, Since, looked};
@@ -3477,26 +3481,6 @@ impl<P: Provider + Send + Sync> Session<P> {
         };
         let look_lost = loaded.as_ref().is_some_and(|l| l.cache_id != cache_id);
         let last = loaded.filter(|_| !look_lost);
-        let window = match (filter.since, &last) {
-            (Since::Ago(d), _) => Window {
-                since_ms: Some(now - ms(d)),
-                after: None,
-                mark_after: last.as_ref().map(|l| l.cursor),
-                now_ms: now,
-            },
-            (Since::LastLooked, Some(l)) => Window {
-                since_ms: None,
-                after: Some(l.cursor),
-                mark_after: Some(l.cursor),
-                now_ms: now,
-            },
-            (Since::LastLooked, None) => Window {
-                since_ms: Some(now - ms(DEFAULT_SINCE)),
-                after: None,
-                mark_after: None,
-                now_ms: now,
-            },
-        };
         let (world, outside) = match self.scoped_world(&cache, now, filter.repo.is_some()).await {
             Ok(w) => w,
             Err(e) => {
@@ -3505,6 +3489,57 @@ impl<P: Provider + Send + Sync> Session<P> {
                     .await;
             }
         };
+        // The marks of the repos the feed covers (NEX-336): my world, or
+        // the one repo asked for.
+        let covered = match &filter.repo {
+            None => Ok(world.clone()),
+            Some(name) => cache
+                .repo_id(name.clone())
+                .await
+                .map(|id| id.filter(|id| world.contains(id)).into_iter().collect()),
+        };
+        let covered: Vec<u64> = match covered {
+            Ok(c) => c,
+            Err(e) => {
+                return self
+                    .send(failed(logged("cannot read the activity feed", &e)))
+                    .await;
+            }
+        };
+        let marks: Vec<(u64, crate::events::Mark)> = last
+            .as_ref()
+            .map(|l| {
+                covered
+                    .iter()
+                    .filter_map(|&id| l.mark(id).map(|m| (id, m)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let oldest = marks.iter().map(|(_, m)| *m).min_by_key(|m| m.cursor);
+        let marks_at = marks.iter().map(|(id, m)| (*id, m.cursor)).collect();
+        let window = match (filter.since, oldest) {
+            (Since::Ago(d), _) => Window {
+                since_ms: Some(now - ms(d)),
+                after: None,
+                marks: marks_at,
+                now_ms: now,
+            },
+            // Since the oldest mark: a repo looked at later shows its
+            // events up to its own mark too, not marked new.
+            (Since::LastLooked, Some(m)) => Window {
+                since_ms: None,
+                after: Some(m.cursor),
+                marks: marks_at,
+                now_ms: now,
+            },
+            (Since::LastLooked, None) => Window {
+                since_ms: Some(now - ms(DEFAULT_SINCE)),
+                after: None,
+                marks: marks_at,
+                now_ms: now,
+            },
+        };
+        let looked_at_ms = marks.iter().map(|(_, m)| m.at_ms).min();
         // Syncs read older events only back to `HISTORY` (NEX-162).
         let reading = window
             .since_ms
@@ -3513,6 +3548,7 @@ impl<P: Provider + Send + Sync> Session<P> {
             Ok(mut feed) => {
                 feed.outside = outside;
                 feed.last_looked = last;
+                feed.looked_at_ms = looked_at_ms;
                 feed.look_lost = look_lost;
                 feed.problem = self.events_problem.clone();
                 feed.history.reading = reading;
@@ -3527,10 +3563,11 @@ impl<P: Provider + Send + Sync> Session<P> {
         self.send(Update::Activity(Box::new(feed))).await
     }
 
-    /// The user left the feed (NEX-158): "now" is my last look, up to
-    /// `cursor`. Only for the cache on screen: a cursor means something
-    /// only in the cache that gave it (NEX-66).
-    async fn looked(&self, cursor: i64, cache_id: String) {
+    /// The user left the feed (NEX-158): "now" is my last look at each
+    /// repo of `marks`, up to its cursor (NEX-336). Only for the cache on
+    /// screen: a cursor means something only in the cache that gave it
+    /// (NEX-66).
+    async fn looked(&self, marks: Vec<(u64, i64)>, cache_id: String) {
         let (Some((cache, _)), Some(file)) = (self.shown.clone(), self.looked_file()) else {
             return;
         };
@@ -3545,13 +3582,11 @@ impl<P: Provider + Send + Sync> Session<P> {
                 return;
             }
         }
-        let seen = crate::events::Look {
-            at_ms: (self.clock)(),
-            cursor,
-            cache_id,
-        };
-        let saved =
-            tokio::task::spawn_blocking(move || crate::events::looked::save(&file, &seen)).await;
+        let at_ms = (self.clock)();
+        let saved = tokio::task::spawn_blocking(move || {
+            crate::events::looked::save(&file, &cache_id, at_ms, &marks)
+        })
+        .await;
         if let Ok(Err(e)) = saved {
             tracing::warn!("cannot save when I last looked: {}", e.log_text());
         }
@@ -6757,8 +6792,8 @@ pub async fn run<P, C, F>(
                     }
                     s.activity_feed(filter, pinned).await
                 }
-                Some(Command::Looked { cursor, cache_id }) => {
-                    s.looked(cursor, cache_id).await;
+                Some(Command::Looked { marks, cache_id }) => {
+                    s.looked(marks, cache_id).await;
                     true
                 }
                 Some(Command::Landed(filter)) => {

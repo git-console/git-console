@@ -62,7 +62,10 @@ actionable.
   Every removal from the stack goes through `App::take_above` (from
   `pop_to` or `swap_left`), which sends
   each leaving view's `Component::on_leave` (the activity feed saves the
-  look there, not when it reads).
+  look there, not when it reads). Activity's marks are per repo
+  (NEX-336): `on_leave` sends `Feed::looked` with its `/` filter, so a
+  mark never passes a new event `/` hid. Esc and `q` clear `/` first; a
+  test that leaves with `/` on quits with Ctrl-C.
 - The `:` bar parses with `ngt_core::grammar` and completes from the same
   clap tree (`ngt_core::complete`), so a new subcommand or flag appears in
   completion and help by itself. Run it in `App::run_command`; the CLI gets

@@ -2032,15 +2032,16 @@ pub(super) fn repo_id(conn: &Connection, full_name: &str) -> Result<Option<u64>>
 }
 
 /// Which part of the store a feed reads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Window {
     /// From this host time on.
     pub since_ms: Option<i64>,
     /// Only rows stored after this insertion cursor ("since I last
     /// looked").
     pub after: Option<i64>,
-    /// Rows stored after this cursor are marked new.
-    pub mark_after: Option<i64>,
+    /// Each repo's mark (NEX-336): its rows stored after the cursor are
+    /// new. A repo with none has no new rows.
+    pub marks: std::collections::BTreeMap<u64, i64>,
     /// The time of the read: the heatmap's four weeks end here (NEX-263).
     pub now_ms: i64,
 }
@@ -2076,16 +2077,43 @@ pub(super) fn feed_rows_sql() -> String {
     )
 }
 
+/// A row stored after its repo's mark: ?8 maps repo IDs to marks, as a
+/// JSON object (NEX-336). The test against the lowest mark comes first:
+/// it is cheap, and few rows pass it.
+const AFTER_MARK: &str = "e.seq > (SELECT min(value) FROM json_each(?8))
+    AND e.seq > json_extract(?8, '$.\"' || e.repo_db_id || '\"')";
+
 /// Every row in the window, the feed's total and its rows stored after
-/// ?8, in one pass (NEX-219). The cheap test of `seq` comes first: the
-/// kinds test is most of the time of a 90-day count.
+/// their repo's mark, in one pass (NEX-219). The cheap test of `seq`
+/// comes first: the kinds test is most of the time of a 90-day count.
 pub(super) fn feed_counts_sql() -> String {
     format!(
         "SELECT count(*),
                 count(*) FILTER (WHERE {FEED_WANTED}),
-                count(*) FILTER (WHERE e.seq > ?8 AND {FEED_WANTED})
+                count(*) FILTER (WHERE {AFTER_MARK} AND {FEED_WANTED})
          FROM events e JOIN repos r ON r.repo_db_id = e.repo_db_id
          WHERE {FEED_FILTER}"
+    )
+}
+
+/// Per repo, the first row stored after its mark (?8) that `--actor`
+/// (?3) or `--type` (?5) hid, in the feed's window, repo and world
+/// (NEX-336): leaving the feed must not move the mark past it. A row
+/// with no actor is hidden by `--actor` too. The kinds hidden by default
+/// (?6) never stop a mark: no feed without `--type` shows them.
+pub(super) fn feed_hid_sql() -> String {
+    format!(
+        "SELECT e.repo_db_id, min(e.seq)
+         FROM events e JOIN repos r ON r.repo_db_id = e.repo_db_id
+         WHERE e.occurred_at_ms >= coalesce(?1, -9223372036854775808)
+           AND (?7 IS NULL OR e.seq > ?7)
+           AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)
+           AND e.repo_db_id IN (SELECT value FROM json_each(?9))
+           AND {AFTER_MARK}
+           AND e.kind NOT IN (SELECT value FROM json_each(?6))
+           AND NOT coalesce(
+             (?3 IS NULL OR e.actor_login = ?3 COLLATE NOCASE) AND {FEED_WANTED}, 0)
+         GROUP BY e.repo_db_id"
     )
 }
 
@@ -2154,10 +2182,11 @@ pub(super) fn event_feed(
     for row in rows {
         let ((key, repo, kind, git_ref, before, after), (login, actor, at, at_ms, name, seq)) =
             row.map_err(|e| Error::cache("read feed row", e))?;
+        let repo = positive(repo, "repo ID")?;
         out.push(FeedRow {
             event: EventRecord {
                 key,
-                repo_db_id: positive(repo, "repo ID")?,
+                repo_db_id: repo,
                 kind,
                 git_ref,
                 before_oid: before,
@@ -2169,7 +2198,7 @@ pub(super) fn event_feed(
             },
             repo: name,
             seq,
-            new: w.mark_after.is_some_and(|m| seq > m),
+            new: w.marks.get(&repo).is_some_and(|m| seq > *m),
             pr: None,
             commits: None,
             pr_size: None,
@@ -2185,20 +2214,13 @@ pub(super) fn event_feed(
     event_sizes(&tx, &mut out)?;
     event_titles_and_merges(&tx, &mut out)?;
     event_default_branch(&tx, &mut out)?;
+    let marks = (!w.marks.is_empty()).then(|| json(&w.marks)).transpose()?;
     let (all, total, new_count): (i64, i64, i64) = tx
         .query_row(
             &feed_counts_sql(),
             // The same numbers as the rows; the counts leave out ?4.
             params![
-                w.since_ms,
-                f.repo,
-                f.actor,
-                limit_i,
-                kinds,
-                hidden,
-                w.after,
-                w.mark_after,
-                world_json
+                w.since_ms, f.repo, f.actor, limit_i, kinds, hidden, w.after, marks, world_json
             ],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
@@ -2211,10 +2233,30 @@ pub(super) fn event_feed(
         0
     };
     let total = total.max(0) as u64;
-    let new_count = if w.mark_after.is_some() {
-        new_count.max(0) as u64
-    } else {
-        0
+    let new_count = new_count.max(0) as u64;
+    // Only a feed narrowed by `--actor` or `--type` hides rows that can
+    // stop a mark.
+    let hid = match &marks {
+        Some(marks) if f.actor.is_some() || !f.kinds.is_empty() => {
+            let mut stmt = tx
+                .prepare(&feed_hid_sql())
+                .map_err(|e| Error::cache("prepare hidden events", e))?;
+            let rows = stmt
+                .query_map(
+                    params![
+                        w.since_ms, f.repo, f.actor, limit_i, kinds, hidden, w.after, marks,
+                        world_json
+                    ],
+                    |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+                )
+                .map_err(|e| Error::cache("read hidden events", e))?;
+            rows.map(|r| {
+                let (repo, seq) = r.map_err(|e| Error::cache("read hidden event", e))?;
+                Ok((positive(repo, "repo ID")?, seq))
+            })
+            .collect::<Result<_>>()?
+        }
+        _ => std::collections::BTreeMap::new(),
     };
     // The last sequence number given out, and which cache gave it (NEX-66).
     let (cursor, cache_id): (i64, String) = tx
@@ -2246,7 +2288,9 @@ pub(super) fn event_feed(
         history,
         since_ms: w.since_ms,
         last_looked: None,
+        looked_at_ms: None,
         new_count,
+        hid,
         cursor,
         cache_id,
         look_lost: false,

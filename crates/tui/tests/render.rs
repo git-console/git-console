@@ -9509,12 +9509,21 @@ mod activity_view {
             complete_since_ms: Some(NOW - 90 * 24 * HOUR),
             history: Default::default(),
             since_ms: Some(NOW - 7 * 24 * HOUR),
-            last_looked: Some(ngt_core::events::Look {
-                at_ms: NOW - 3 * HOUR,
-                cursor: 6,
+            last_looked: Some(ngt_core::events::Looks {
                 cache_id: "c1".into(),
+                base: None,
+                repos: [(
+                    1,
+                    ngt_core::events::Mark {
+                        at_ms: NOW - 3 * HOUR,
+                        cursor: 6,
+                    },
+                )]
+                .into(),
             }),
+            looked_at_ms: Some(NOW - 3 * HOUR),
             new_count: 4,
+            hid: Default::default(),
             cursor: 9,
             cache_id: "c1".into(),
             look_lost: false,
@@ -10682,6 +10691,7 @@ mod activity_view {
         let mut h = opened(IconSet::Unicode);
         let mut f = feed();
         f.last_looked = None;
+        f.looked_at_ms = None;
         f.look_lost = true;
         h.app.update(&Update::Activity(Box::new(f)));
         let screen = h.screen(200, 50);
@@ -10736,8 +10746,8 @@ mod activity_view {
     }
 
     /// NEX-158: `A` on the feed reads it again: one view, the same marks.
-    /// Reading is not looking; leaving the feed is, with the cursor of
-    /// the feed the user saw.
+    /// Reading is not looking; leaving the feed is, up to the newest
+    /// event the feed showed (NEX-336).
     #[test]
     fn a_twice_keeps_one_view_and_its_marks() {
         let mut h = opened(IconSet::Unicode);
@@ -10794,7 +10804,7 @@ mod activity_view {
         h.press(KeyCode::Esc);
         assert!(
             commands_of(&mut h).contains(&Command::Looked {
-                cursor: feed().cursor,
+                marks: vec![(1, 9)],
                 cache_id: feed().cache_id,
             }),
             "leaving is looking"
@@ -10807,6 +10817,31 @@ mod activity_view {
             commands_of(&mut h)
                 .iter()
                 .any(|c| matches!(c, Command::Looked { .. }))
+        );
+    }
+
+    /// NEX-336: leaving a feed that `/` narrowed (Ctrl-C quits with the
+    /// filter on) moves the mark only up to the first new event that `/`
+    /// hid: events 7 and 3 are new and not in cli/cli.
+    #[test]
+    fn leaving_a_filtered_feed_keeps_what_the_filter_hid() {
+        let mut h = opened(IconSet::Unicode);
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "cli/cli");
+        h.press(KeyCode::Enter);
+        let _ = commands_of(&mut h);
+        h.app.handle_key(crossterm::event::KeyEvent::new(
+            KeyCode::Char('c'),
+            crossterm::event::KeyModifiers::CONTROL,
+        ));
+        assert!(h.app.should_quit());
+        let asked = commands_of(&mut h);
+        assert!(
+            asked.contains(&Command::Looked {
+                marks: vec![(1, 2)],
+                cache_id: feed().cache_id,
+            }),
+            "{asked:?}"
         );
     }
 

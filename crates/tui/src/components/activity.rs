@@ -222,9 +222,9 @@ pub struct ActivityView {
     reading: bool,
     /// The user's time zone: days and clock times are local.
     tz: TimeZone,
-    /// The look this view opened with: refreshes keep its window and
+    /// The looks this view opened with: refreshes keep its window and
     /// marks (NEX-60). `None` until the first answer.
-    pinned: Option<Option<ngt_core::events::Look>>,
+    pinned: Option<Option<ngt_core::events::Looks>>,
     /// The `/` filter over the events read (NEX-159), and how many pass.
     query: Option<FilterLine<FeedRow>>,
     facets: facets::Picker,
@@ -860,8 +860,8 @@ impl ActivityView {
         let window = window(&f.filter.since, "since you last looked");
         let mut spans = vec![Span::styled(" Activity ", t.title)];
         // First, so a narrow terminal cuts the counts, not this.
-        if let Some(look) = &f.last_looked {
-            let when = ago(ctx.now_ms, look.at_ms);
+        if let Some(at_ms) = f.looked_at_ms {
+            let when = ago(ctx.now_ms, at_ms);
             // No "new" mark beside 0 (NEX-278).
             spans.push(if f.new_count > 0 {
                 Span::styled(
@@ -2032,10 +2032,15 @@ impl Component for ActivityView {
         Some(view_key(&self.opened))
     }
 
-    /// Leaving the feed is looking at it, up to what it showed last.
+    /// Leaving the feed is looking at it, up to what it showed last: in
+    /// each repo it showed, never past an event it hid (NEX-336), also by
+    /// `/`.
     fn on_leave(&self) -> Option<Command> {
-        self.feed.as_ref().map(|f| Command::Looked {
-            cursor: f.cursor,
+        let f = self.feed.as_ref()?;
+        let query = self.query.as_ref().map(FilterLine::applied);
+        let marks = f.looked(|r| query.is_none_or(|q| q.matches(r, 0)));
+        Some(Command::Looked {
+            marks,
             cache_id: f.cache_id.clone(),
         })
     }

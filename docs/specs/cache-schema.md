@@ -75,7 +75,7 @@ state directory, one per account.
 | `snoozes/` | Per PR: a snooze or a wake sets or drops only its PR. A wake that `:next` found drops a snooze only while it holds the fingerprint it woke from; one taken again since stays. |
 | `prefs/` | Per choice: a change sets one choice (one section's order, one switch). Choices another window set stay. |
 | `history/` | Per line: an added line goes to the end of the file as it is now. |
-| `looked/` | One value: a look with a lower cursor of the same cache does not replace a later one. A look in another cache (a rebuild) replaces it. |
+| `looked/` | Per repo (NEX-336): a save moves only the marks of its repos, and a mark with a lower cursor of the same cache does not replace a later one. A look in another cache (a rebuild) replaces every mark. A file that cannot be read stops the save; a broken one reads as no marks and is replaced. |
 | `config.toml` | Per key: `:theme` writes only the `[ui]` keys it changed (ADR 0031), under `<file>.lock` beside the file a symlink resolves to, so a link and its target share one lock. A read-only file or folder is refused before the lock. |
 
   `last_account`, `update-check.json` and `last-run.json` hold one value
@@ -835,11 +835,16 @@ only when the stored field of its own direction is 0.
     event time: an event the host lists late is still new. Each event gets
     `seq` from the `meta` counter `event_seq`, which only grows (schema
     step 9, NEX-66); never use `rowid` as a cursor, as SQLite can reuse it
-    after a delete. The look is the time, the highest `seq` seen and the
-    cache's random `cache_id` (`meta`), saved in the state directory only
-    after a successful read. A look from another cache ID (a rebuilt
-    cache) reads as never looked, and the view says so. A refresh keeps the
-    look the view opened with.
+    after a delete. The look is kept per repo (NEX-336): the cache's
+    random `cache_id` (`meta`), and for each repo ID a mark, the highest
+    `seq` seen there and when. It is saved in the state directory
+    (`looked/`, JSON) when the user leaves a feed that a successful read
+    showed. A repo with no mark has no new events. A file from before
+    NEX-336 held one look for every repo (`<at_ms> <cursor>
+    <cache_id>`): it stays as `base`, the mark of each repo with none of
+    its own, so no mark is lost or made up. A look from another cache ID
+    (a rebuilt cache) reads as never looked, and the view says so. A
+    refresh keeps the looks the view opened with.
 
 19. What landed (schema step 8, NEX-50). Each landing event on the default
     branch (push, merge, merge-queue merge, force push; last 30 days) is

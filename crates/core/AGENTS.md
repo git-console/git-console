@@ -577,3 +577,10 @@ actionable.
   trivial rebase) gives the newer head's file exactly; `git range-diff`
   calls such a pair `!` (cli/cli#14356 v17..v18, README). Equal +/-
   lines alone never prove it: the author can move an insertion.
+- Activity's "since you looked" has one mark per repo (NEX-336,
+  `events::Looks`). The feed's new count passes the marks as one JSON
+  object (`AFTER_MARK`): a per-row `json_extract` with every repo marked
+  at 0 cost 25 ms over 90 days (108,000 events), so the test against
+  the lowest mark comes first and few rows reach it. A `looked/` file
+  from before NEX-336 is one line, not JSON: never read it with
+  `paths::read_to_change`, which moves a non-JSON file aside.

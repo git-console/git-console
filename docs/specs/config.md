@@ -358,6 +358,11 @@ commits. Otherwise it extends the window to the next step: one, seven,
 cap, use `:activity --repo OWNER/NAME --since 30d` or the same flags
 with `:landed` to narrow the read. `f` and `/` filter the loaded rows
 only; `--repo`, `--actor` and `--type` filter Activity before its row cap.
+"New since you looked" has one mark per repo (NEX-336). Leaving Activity
+moves the mark only for the repos it showed, up to the newest event
+stored when it was read, and never past an event it hid (`--actor`,
+`--type`, `/`).
+A filter or a scope does not clear new events in other repos.
 
 Background syncs fetch 30 days of event history. A new cache can need
 several syncs: each repo reads at most ten newest pages, then 20 older

@@ -1357,14 +1357,36 @@ pub struct FeedRow {
 
 pub mod by_pr;
 
-/// One look at the feed: when, and the store's insertion cursor then.
-/// Events stored later are new. The cursor means something only in the
-/// cache that gave it (NEX-66).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Look {
+/// One repo's mark (NEX-336): I looked at its events stored up to
+/// `cursor` (the store's insertion order), at `at_ms`. Its events
+/// stored later are new.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Mark {
     pub at_ms: i64,
     pub cursor: i64,
+}
+
+/// "Since I last looked" (NEX-60, NEX-336): one mark per repo, by repo
+/// ID. The cursors mean something only in the cache that gave them
+/// (NEX-66).
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Looks {
     pub cache_id: String,
+    /// A file from before NEX-336 held one look for every repo. It stays
+    /// the mark of each repo with no mark of its own, so no mark is lost
+    /// or made up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<Mark>,
+    #[serde(default)]
+    pub repos: std::collections::BTreeMap<u64, Mark>,
+}
+
+impl Looks {
+    /// The repo's mark; `None`: I never looked at it, and nothing in it
+    /// is new.
+    pub fn mark(&self, repo: u64) -> Option<Mark> {
+        self.repos.get(&repo).or(self.base.as_ref()).copied()
+    }
 }
 
 /// How far back each repo's stored events reach, for a feed's window
@@ -1409,10 +1431,17 @@ pub struct Feed {
     /// The window's start by host time; `None` when the window is "since
     /// I last looked" (by insertion).
     pub since_ms: Option<i64>,
-    /// My look before this one.
-    pub last_looked: Option<Look>,
-    /// Rows stored after that look.
+    /// My looks before this one: a view keeps them for its refreshes.
+    pub last_looked: Option<Looks>,
+    /// The oldest mark among the repos the feed covers (NEX-336), for
+    /// "since you looked": `None` when none of them has one.
+    pub looked_at_ms: Option<i64>,
+    /// Rows stored after their repo's mark.
     pub new_count: u64,
+    /// Per repo, the first event stored after its mark that `--actor` or
+    /// `--type` hid (NEX-336): leaving the feed moves the mark only up to
+    /// the event before it.
+    pub hid: std::collections::BTreeMap<u64, i64>,
     /// The store's insertion cursor at this read, and the cache it belongs
     /// to (NEX-66).
     pub cursor: i64,
@@ -1429,6 +1458,37 @@ pub struct Feed {
     /// Repos of my world the TUI's scope hides (NEX-321): 0 without a
     /// scope, for a repo asked by name, and in the CLI. Set by the session.
     pub outside: u64,
+}
+
+impl Feed {
+    /// The marks that leaving this feed moves (NEX-336): each repo it
+    /// showed, up to the store's cursor at the read. Its events outside
+    /// the window or past the row cap count as seen, as before NEX-336.
+    /// Never past an event of that repo, stored after its mark, that the
+    /// feed hid: by `--actor` or `--type` (`hid`), or by the view's own
+    /// filter (`shown` is false for its row). A mark never moves back
+    /// (`looked::save`).
+    pub fn looked(&self, shown: impl Fn(&FeedRow) -> bool) -> Vec<(u64, i64)> {
+        let mut seen = std::collections::BTreeSet::new();
+        let mut hid = self.hid.clone();
+        for r in &self.rows {
+            let repo = r.event.repo_db_id;
+            if shown(r) {
+                seen.insert(repo);
+            } else if r.new {
+                let seq = hid.entry(repo).or_insert(r.seq);
+                *seq = (*seq).min(r.seq);
+            }
+        }
+        seen.into_iter()
+            .map(|repo| {
+                let upto = hid
+                    .get(&repo)
+                    .map_or(self.cursor, |h| self.cursor.min(h - 1));
+                (repo, upto)
+            })
+            .collect()
+    }
 }
 
 /// Days the activity heatmap covers (NEX-263, round 3 mockup 4).
@@ -1478,11 +1538,14 @@ pub const FEED_LIMIT: usize = 2_000;
 pub const MAX_FEED_LIMIT: usize = 5_000;
 
 /// "Since I last looked", per account, in the state directory: local
-/// state, not host data, so it survives a rebuilt cache.
+/// state, not host data, so it survives a rebuilt cache. One mark per
+/// repo (NEX-336), as JSON.
 pub mod looked {
     use std::path::{Path, PathBuf};
 
     use ngt_proto::AccountId;
+
+    use super::{Looks, Mark};
 
     pub fn file(state_dir: &Path, account: &AccountId) -> PathBuf {
         state_dir
@@ -1490,21 +1553,12 @@ pub mod looked {
             .join(crate::paths::account_name(account))
     }
 
-    /// `None`: never looked, or the file is unreadable (logged). A file
-    /// from before NEX-66 (no cache ID) counts as never looked.
-    pub fn load(path: &Path) -> Option<super::Look> {
+    /// `None`: never looked, or the file is unreadable or broken
+    /// (logged). A file from before NEX-66 (no cache ID) counts as never
+    /// looked.
+    pub fn load(path: &Path) -> Option<Looks> {
         match std::fs::read_to_string(path) {
-            Ok(text) => {
-                let mut parts = text.split_whitespace();
-                let at_ms = parts.next()?.parse().ok()?;
-                let cursor = parts.next()?.parse().ok()?;
-                let cache_id = parts.next()?.to_owned();
-                Some(super::Look {
-                    at_ms,
-                    cursor,
-                    cache_id,
-                })
-            }
+            Ok(text) => parse(path, &text),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(e) => {
                 tracing::warn!("cannot read {}: {e}", path.display());
@@ -1513,18 +1567,79 @@ pub mod looked {
         }
     }
 
-    /// Save `look`, under the file's lock (`paths::locked`). A look
-    /// another ngt saved with the same cache and a later cursor stays:
-    /// the user saw those events in that window. Blocks on disk I/O.
-    pub fn save(path: &Path, look: &super::Look) -> crate::Result<()> {
+    /// The JSON file, or the one line from before NEX-336
+    /// (`<at_ms> <cursor> <cache_id>`): that look was for every repo, so
+    /// it becomes the mark of each repo (`Looks::base`).
+    fn parse(path: &Path, text: &str) -> Option<Looks> {
+        if let Ok(looks) = serde_json::from_str(text) {
+            return Some(looks);
+        }
+        let parts: Vec<&str> = text.split_whitespace().collect();
+        let old = match parts[..] {
+            [at_ms, cursor, cache_id] => {
+                at_ms
+                    .parse()
+                    .ok()
+                    .zip(cursor.parse().ok())
+                    .map(|(at_ms, cursor)| Looks {
+                        cache_id: cache_id.to_owned(),
+                        base: Some(Mark { at_ms, cursor }),
+                        repos: Default::default(),
+                    })
+            }
+            // Before NEX-66: no cache ID.
+            [_, _] => return None,
+            _ => None,
+        };
+        if old.is_none() {
+            tracing::warn!("cannot read {}: not a look", path.display());
+        }
+        old
+    }
+
+    /// Move each repo's mark to its cursor in `marks`, at `at_ms`, under
+    /// the file's lock (`paths::locked`). A mark never moves back in one
+    /// cache: another ngt may have saved a later one, and the user saw
+    /// those events in that window. A look in another cache (a rebuild)
+    /// replaces every mark. The other repos' marks stay. A file that
+    /// cannot be read is an error, and nothing is written over it; a
+    /// broken one is replaced, as `load` read it as no marks. Blocks on
+    /// disk I/O.
+    pub fn save(
+        path: &Path,
+        cache_id: &str,
+        at_ms: i64,
+        marks: &[(u64, i64)],
+    ) -> crate::Result<()> {
         crate::paths::locked(path, || {
-            if load(path).is_some_and(|l| l.cache_id == look.cache_id && l.cursor > look.cursor) {
+            let stored = match std::fs::read_to_string(path) {
+                Ok(text) => parse(path, &text),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => {
+                    return Err(crate::Error::io(
+                        format!("cannot read {}", path.display()),
+                        e,
+                    ));
+                }
+            };
+            let mut looks = stored
+                .filter(|l| l.cache_id == cache_id)
+                .unwrap_or_else(|| Looks {
+                    cache_id: cache_id.to_owned(),
+                    ..Looks::default()
+                });
+            let mut moved = false;
+            for &(repo, cursor) in marks {
+                if looks.mark(repo).is_none_or(|m| m.cursor < cursor) {
+                    looks.repos.insert(repo, Mark { at_ms, cursor });
+                    moved = true;
+                }
+            }
+            if !moved {
                 return Ok(());
             }
-            crate::paths::write_private(
-                path,
-                &format!("{} {} {}\n", look.at_ms, look.cursor, look.cache_id),
-            )
+            let text = serde_json::to_string(&looks).expect("numbers and text serialize");
+            crate::paths::write_private(path, &text)
         })
     }
 }
@@ -1533,25 +1648,124 @@ pub mod looked {
 mod feed_tests {
     use super::*;
 
-    /// Two windows save "since I last looked": the later cursor of one
-    /// cache stays, and a look in a rebuilt cache replaces it.
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("ngt-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d.join("looked").join("github.com-1")
+    }
+
+    fn mark(at_ms: i64, cursor: i64) -> Mark {
+        Mark { at_ms, cursor }
+    }
+
+    /// Two windows save "since I last looked": per repo, the later cursor
+    /// of one cache stays, and a look in a rebuilt cache replaces every
+    /// mark. A save moves only its own repos (NEX-336).
     #[test]
-    fn a_look_never_moves_back_in_one_cache() {
-        let d = std::env::temp_dir().join(format!("ngt-looked-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        let path = d.join("looked").join("github.com-1");
-        let look = |at_ms, cursor, cache_id: &str| Look {
-            at_ms,
-            cursor,
-            cache_id: cache_id.to_owned(),
+    fn a_mark_never_moves_back_in_one_cache() {
+        let path = scratch("looked");
+        looked::save(&path, "a", 1, &[(7, 100), (8, 50)]).unwrap();
+        looked::save(&path, "a", 2, &[(7, 90)]).unwrap();
+        let l = looked::load(&path).unwrap();
+        assert_eq!(
+            (l.mark(7), l.mark(8)),
+            (Some(mark(1, 100)), Some(mark(1, 50)))
+        );
+        looked::save(&path, "a", 3, &[(8, 60)]).unwrap();
+        let l = looked::load(&path).unwrap();
+        assert_eq!(
+            (l.mark(7), l.mark(8)),
+            (Some(mark(1, 100)), Some(mark(3, 60)))
+        );
+        assert_eq!(l.mark(9), None, "never looked at");
+        looked::save(&path, "b", 4, &[(8, 5)]).unwrap();
+        let l = looked::load(&path).unwrap();
+        assert_eq!(l.cache_id, "b");
+        assert_eq!((l.mark(7), l.mark(8)), (None, Some(mark(4, 5))));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
+    }
+
+    /// NEX-336: the one look of a file from before is the mark of every
+    /// repo, until a repo gets its own. No mark is lost or made up. A file
+    /// from before NEX-66 and a broken one read as never looked.
+    #[test]
+    fn an_old_look_becomes_every_repos_mark() {
+        let path = scratch("looked-old");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "1000 40 a\n").unwrap();
+        let l = looked::load(&path).unwrap();
+        assert_eq!((l.cache_id.as_str(), l.base), ("a", Some(mark(1000, 40))));
+        assert_eq!(
+            (l.mark(7), l.mark(8)),
+            (Some(mark(1000, 40)), Some(mark(1000, 40)))
+        );
+        // Below the old look: no move, and the file stays as it was.
+        looked::save(&path, "a", 2000, &[(7, 30)]).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "1000 40 a\n");
+        looked::save(&path, "a", 2000, &[(7, 45)]).unwrap();
+        let l = looked::load(&path).unwrap();
+        assert_eq!(l.mark(7), Some(mark(2000, 45)));
+        assert_eq!(l.mark(8), Some(mark(1000, 40)), "kept from the old look");
+        for text in ["1000 40\n", "{\"cache_id\": 3}", "a b c\n", ""] {
+            std::fs::write(&path, text).unwrap();
+            assert_eq!(looked::load(&path), None, "{text:?}");
+        }
+        // A save over a broken file starts from no marks.
+        looked::save(&path, "a", 3000, &[(8, 2)]).unwrap();
+        let l = looked::load(&path).unwrap();
+        assert_eq!((l.mark(7), l.mark(8)), (None, Some(mark(3000, 2))));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
+    }
+
+    /// NEX-336: leaving moves each repo the feed showed up to the store's
+    /// cursor at the read, never past a new event of that repo that the
+    /// feed hid: by `--actor` or `--type` (`hid`), or by the view's filter.
+    #[test]
+    fn leaving_moves_only_past_what_was_shown() {
+        let row = |repo: u64, seq: i64, new: bool| FeedRow {
+            event: EventRecord {
+                key: format!("activity:{seq}"),
+                repo_db_id: repo,
+                kind: "push".into(),
+                git_ref: "refs/heads/main".into(),
+                before_oid: None,
+                after_oid: None,
+                actor_login: None,
+                actor_db_id: None,
+                occurred_at: String::new(),
+                occurred_at_ms: 0,
+            },
+            repo: String::new(),
+            seq,
+            new,
+            pr: None,
+            commits: None,
+            pr_size: None,
+            pr_size_later: false,
+            pr_title: None,
+            pr_branch: false,
+            on_default: false,
+            pr_merged: false,
         };
-        looked::save(&path, &look(1, 100, "a")).unwrap();
-        looked::save(&path, &look(2, 90, "a")).unwrap();
-        assert_eq!(looked::load(&path), Some(look(1, 100, "a")));
-        looked::save(&path, &look(3, 120, "a")).unwrap();
-        looked::save(&path, &look(4, 5, "b")).unwrap();
-        assert_eq!(looked::load(&path), Some(look(4, 5, "b")));
-        let _ = std::fs::remove_dir_all(&d);
+        let mut f = Feed {
+            rows: vec![
+                row(7, 9, true),
+                row(8, 6, true),
+                row(7, 5, true),
+                row(9, 4, false),
+            ],
+            cursor: 12,
+            ..Feed::default()
+        };
+        assert_eq!(f.looked(|_| true), [(7, 12), (8, 12), (9, 12)]);
+        // The view's filter hid event 5 of repo 7, new, and event 4 of
+        // repo 9, not new: only repo 7 stops below it, and repo 9 was not
+        // shown.
+        let shown = |r: &FeedRow| r.seq != 5 && r.seq != 4;
+        assert_eq!(f.looked(shown), [(7, 4), (8, 12)]);
+        // `--actor` hid event 3 of repo 8.
+        f.hid.insert(8, 3);
+        assert_eq!(f.looked(|_| true), [(7, 12), (8, 2), (9, 12)]);
     }
 
     #[test]

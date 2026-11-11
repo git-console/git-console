@@ -1575,6 +1575,14 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Activity keeps "new since you looked" per repo (NEX-336). Leaving a
+  feed moved one mark for the whole account, so a feed with `--repo`,
+  `--actor`, `--type` or under a scope cleared the new events of every
+  other repo. Now leaving moves the mark only for the repos the feed
+  showed, and never past an event it hid by `--actor`, `--type` or
+  `/`. `--since last` reads from the oldest mark of the repos it
+  covers. The old mark stays as the mark of each repo until that repo
+  gets its own.
 - Landed says the true CI in three common cases (NEX-335). A re-run
   that passed after a failed attempt said plain "passing": ngt now reads
   the earlier attempt once and says "passed on retry", and a red line

@@ -4559,14 +4559,14 @@ mod events {
         let window = Window {
             since_ms: Some(NOW - 1_000),
             after: None,
-            mark_after: Some(0),
+            marks: [(1, 0), (2, 0)].into(),
             now_ms: NOW,
         };
         let keys = |f: &crate::events::Feed| -> Vec<String> {
             f.rows.iter().map(|r| r.event.key.clone()).collect()
         };
         let mine = cache
-            .event_feed(Filter::default(), window, vec![1])
+            .event_feed(Filter::default(), window.clone(), vec![1])
             .await
             .unwrap();
         assert_eq!(keys(&mine), ["activity:1"]);
@@ -4630,11 +4630,11 @@ mod events {
             // The feed shows one hour; the heat is four weeks anyway.
             since_ms: Some(NOW - HOUR_MS),
             after: None,
-            mark_after: None,
+            marks: Default::default(),
             now_ms: NOW,
         };
         let feed = cache
-            .event_feed(Filter::default(), window, vec![1])
+            .event_feed(Filter::default(), window.clone(), vec![1])
             .await
             .unwrap();
         let heat = &feed.heat;
@@ -4685,17 +4685,17 @@ mod events {
         let window = Window {
             since_ms: Some(NOW - count as i64),
             after: None,
-            mark_after: Some(0),
+            marks: [(1, 0), (2, 0)].into(),
             now_ms: 0,
         };
         let first = cache
-            .event_feed(Filter::default(), window, vec![1])
+            .event_feed(Filter::default(), window.clone(), vec![1])
             .await
             .unwrap();
         assert_eq!(first.rows.len(), FEED_LIMIT);
         let next = first.filter.older(first.total).unwrap();
         let more = cache
-            .event_feed(next.clone(), window, vec![1])
+            .event_feed(next.clone(), window.clone(), vec![1])
             .await
             .unwrap();
         assert_eq!(more.rows.len(), next.limit);
@@ -5525,7 +5525,7 @@ mod events {
             let window = crate::cache::Window {
                 since_ms: Some(since),
                 after: None,
-                mark_after: None,
+                marks: Default::default(),
                 now_ms: 0,
             };
             async move { cache.event_feed(f, window, vec![1, 2]).await.unwrap() }
@@ -5598,7 +5598,7 @@ mod events {
         let window = crate::cache::Window {
             since_ms: Some(NOW - 1_000),
             after: None,
-            mark_after: None,
+            marks: Default::default(),
             now_ms: 0,
         };
         let three = cache.event_feed(all, window, vec![1, 2, 3]).await.unwrap();
@@ -5656,7 +5656,7 @@ mod events {
         let window = crate::cache::Window {
             since_ms: Some(NOW - 1_000),
             after: None,
-            mark_after: None,
+            marks: Default::default(),
             now_ms: 0,
         };
         let all = Filter {
@@ -8865,7 +8865,7 @@ async fn an_old_busy_cache_reads_fast() {
     let window = |since: i64| read::Window {
         since_ms: Some(NOW - since),
         after: None,
-        mark_after: None,
+        marks: Default::default(),
         // The heat's four weeks are read with each feed (NEX-263).
         now_ms: NOW,
     };
@@ -11170,7 +11170,7 @@ mod flow_rows {
         let window = read::Window {
             since_ms: Some(T - 86_400_000),
             after: None,
-            mark_after: None,
+            marks: Default::default(),
             now_ms: 0,
         };
         let feed = cache
@@ -11356,7 +11356,7 @@ mod flow_rows {
         let window = read::Window {
             since_ms: Some(T - 86_400_000),
             after: None,
-            mark_after: None,
+            marks: Default::default(),
             now_ms: 0,
         };
         let feed = cache
@@ -11550,7 +11550,7 @@ mod flow_rows {
             let window = read::Window {
                 since_ms: Some(T - 86_400_000),
                 after: None,
-                mark_after: None,
+                marks: Default::default(),
                 now_ms: 0,
             };
             let feed = cache
@@ -12042,7 +12042,7 @@ mod flow_rows {
         let window = read::Window {
             since_ms: Some(T - 86_400_000),
             after: None,
-            mark_after: None,
+            marks: Default::default(),
             now_ms: 0,
         };
         let feed = cache
@@ -12113,7 +12113,7 @@ mod flow_rows {
         let window = read::Window {
             since_ms: Some(T - 86_400_000),
             after: None,
-            mark_after: None,
+            marks: Default::default(),
             now_ms: 0,
         };
         let feed = cache
@@ -12187,7 +12187,7 @@ mod flow_rows {
         let window = read::Window {
             since_ms: Some(T - 86_400_000),
             after: None,
-            mark_after: None,
+            marks: Default::default(),
             now_ms: 0,
         };
         let feed = cache

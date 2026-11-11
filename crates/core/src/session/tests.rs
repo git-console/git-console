@@ -5544,7 +5544,7 @@ mod diffs {
     #[tokio::test(start_paused = true)]
     async fn the_diff_shown_is_kept_as_looked() {
         fresh_clock();
-        let state_dir = Dir::new("looked-state");
+        let state_dir = Dir::new("looked-diff-state");
         STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
         let (mut run, state, dir) = open_session("looked-diff").await;
         let cache = Cache::open(&dir.0, &owner()).unwrap();
@@ -8463,7 +8463,7 @@ mod events {
                     crate::cache::Window {
                         since_ms: Some(since),
                         after: None,
-                        mark_after: None,
+                        marks: Default::default(),
                         now_ms: 0,
                     },
                     vec![7, 8],
@@ -8538,14 +8538,18 @@ mod activity {
     }
 
     async fn store_in(cache: &Cache, repo: u64, id: u64, ago: Duration) {
+        store_by(cache, repo, id, ago, "lena", "push").await;
+    }
+
+    async fn store_by(cache: &Cache, repo: u64, id: u64, ago: Duration, actor: &str, kind: &str) {
         let e = EventRecord {
             key: format!("activity:{id}"),
             repo_db_id: repo,
-            kind: "push".into(),
+            kind: kind.into(),
             git_ref: "refs/heads/main".into(),
             before_oid: None,
             after_oid: None,
-            actor_login: Some("lena".into()),
+            actor_login: Some(actor.into()),
             actor_db_id: Some(3),
             occurred_at: "2026-09-26T10:00:00Z".into(),
             occurred_at_ms: clock() - ms_of(ago),
@@ -8585,7 +8589,7 @@ mod activity {
             pinned,
         };
         let left = |f: &crate::events::Feed| Command::Looked {
-            cursor: f.cursor,
+            marks: f.looked(|_| true),
             cache_id: f.cache_id.clone(),
         };
 
@@ -8611,8 +8615,11 @@ mod activity {
         let second = feed(&second).unwrap().clone();
         let first_look = second.last_looked.clone().expect("leaving saved a look");
         assert_eq!(
-            (first_look.cursor, first_look.cache_id.as_str()),
-            (first.cursor, first.cache_id.as_str())
+            (
+                first_look.mark(7).map(|m| m.cursor),
+                first_look.cache_id.as_str()
+            ),
+            (Some(first.cursor), first.cache_id.as_str())
         );
         let keys: Vec<(&str, bool)> = second
             .rows
@@ -8638,7 +8645,7 @@ mod activity {
         run.send(left(&second)).await;
         // A look from another cache means nothing here: not saved.
         run.send(Command::Looked {
-            cursor: second.cursor + 100,
+            marks: vec![(7, second_look_cursor + 100)],
             cache_id: "another cache".into(),
         })
         .await;
@@ -8653,7 +8660,11 @@ mod activity {
         let u = run.until(|u| feed(u).is_some()).await;
         let restarted = feed(&u).unwrap();
         assert_eq!(
-            restarted.last_looked.as_ref().map(|l| l.cursor),
+            restarted
+                .last_looked
+                .as_ref()
+                .and_then(|l| l.mark(7))
+                .map(|m| m.cursor),
             Some(second_look_cursor),
             "kept across a restart"
         );
@@ -8681,7 +8692,7 @@ mod activity {
         let u = run.until(|u| feed(u).is_some()).await;
         let f = feed(&u).unwrap();
         run.send(Command::Looked {
-            cursor: f.cursor,
+            marks: f.looked(|_| true),
             cache_id: f.cache_id.clone(),
         })
         .await;
@@ -8744,7 +8755,7 @@ mod activity {
         let u = run.until(|u| feed(u).is_some()).await;
         let f = feed(&u).unwrap();
         run.send(Command::Looked {
-            cursor: f.cursor,
+            marks: f.looked(|_| true),
             cache_id: f.cache_id.clone(),
         })
         .await;
@@ -8764,6 +8775,178 @@ mod activity {
             .map(|r| (r.event.key.as_str(), r.new))
             .collect();
         assert_eq!(rows, [("activity:3", true), ("activity:1", false)]);
+    }
+
+    /// The keys of the feed's rows marked new.
+    fn news(f: &Feed) -> Vec<&str> {
+        f.rows
+            .iter()
+            .filter(|r| r.new)
+            .map(|r| r.event.key.as_str())
+            .collect()
+    }
+
+    /// A second repo in my world: acme/web, repo 8.
+    async fn web(cache: &Cache) {
+        let web = RepoRecord {
+            db_id: 8,
+            node_id: "R_8".into(),
+            full_name: "acme/web".into(),
+            is_private: false,
+        };
+        cache.record_repo(web, clock()).await.unwrap();
+        cache.mark_world(vec![8], clock()).await.unwrap();
+    }
+
+    /// Read the feed, then leave it as the view does with every row shown.
+    async fn read_and_leave(run: &mut Run, filter: Filter) -> Feed {
+        run.send(Command::Activity {
+            filter,
+            pinned: None,
+        })
+        .await;
+        let u = run.until(|u| feed(u).is_some()).await;
+        let f = feed(&u).unwrap().clone();
+        run.send(Command::Looked {
+            marks: f.looked(|_| true),
+            cache_id: f.cache_id.clone(),
+        })
+        .await;
+        f
+    }
+
+    /// NEX-336: one mark per repo. Leaving a feed narrowed by `--repo`,
+    /// `--actor` or `--type` moves the marks of the repos it showed, up
+    /// to the newest event it showed, and never past an event it hid.
+    /// The other repos keep their new events; the whole feed clears what
+    /// it showed.
+    #[tokio::test(start_paused = true)]
+    async fn a_narrowed_feed_keeps_the_marks_it_did_not_show() {
+        fresh_clock();
+        let state_dir = Dir::new("looked-narrow-state");
+        STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+        let (mut run, _state, dir) = open_session("looked-narrow").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        web(&cache).await;
+        let all = || filter(Since::Ago(crate::events::DEFAULT_SINCE));
+        store(&cache, 1, MIN).await;
+        store_in(&cache, 8, 2, MIN).await;
+        read_and_leave(&mut run, all()).await;
+
+        store_by(&cache, 7, 3, MIN, "bob", "push").await;
+        store_in(&cache, 8, 4, MIN).await;
+        store_in(&cache, 7, 5, MIN).await;
+        let app = Filter {
+            repo: Some("org/app".into()),
+            ..all()
+        };
+        assert_eq!(
+            news(&read_and_leave(&mut run, app).await),
+            ["activity:5", "activity:3"]
+        );
+        run.send(Command::Activity {
+            filter: all(),
+            pinned: None,
+        })
+        .await;
+        let u = run.until(|u| feed(u).is_some()).await;
+        assert_eq!(
+            news(feed(&u).unwrap()),
+            ["activity:4"],
+            "acme/web keeps its mark"
+        );
+
+        // Bob's push in org/app comes before Lena's: a feed of Lena's
+        // events moves org/app's mark only up to Bob's.
+        store_by(&cache, 7, 6, MIN, "bob", "push").await;
+        store_in(&cache, 7, 7, MIN).await;
+        store_by(&cache, 8, 8, MIN, "bob", "pr_merge").await;
+        let lena = Filter {
+            actor: Some("lena".into()),
+            ..all()
+        };
+        assert_eq!(
+            news(&read_and_leave(&mut run, lena).await),
+            ["activity:7", "activity:4"]
+        );
+        let merges = Filter {
+            kinds: vec!["pr_merge".into()],
+            ..all()
+        };
+        assert_eq!(
+            news(&read_and_leave(&mut run, merges).await),
+            ["activity:8"]
+        );
+        let f = read_and_leave(&mut run, all()).await;
+        assert_eq!(
+            news(&f),
+            ["activity:7", "activity:6"],
+            "Bob's push was never shown, and Lena's after it stays new"
+        );
+        assert_eq!(f.new_count, 2);
+
+        run.send(Command::Activity {
+            filter: all(),
+            pinned: None,
+        })
+        .await;
+        let u = run.until(|u| feed(u).is_some()).await;
+        let f = feed(&u).unwrap();
+        assert_eq!(
+            (news(f), f.new_count),
+            (vec![], 0),
+            "the whole feed was shown"
+        );
+    }
+
+    /// NEX-336: a feed under a scope moves only the marks of the repos it
+    /// showed. `--since last` reads from the oldest mark of the repos it
+    /// covers, and marks only each repo's own new events.
+    #[tokio::test(start_paused = true)]
+    async fn a_scoped_feed_keeps_the_marks_of_the_repos_it_hides() {
+        use crate::scope::Saved;
+        fresh_clock();
+        let state_dir = Dir::new("looked-scope-state");
+        STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+        let (mut run, _state, dir) = open_session("looked-scope").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        web(&cache).await;
+        let all = || filter(Since::Ago(crate::events::DEFAULT_SINCE));
+        store(&cache, 1, MIN).await;
+        store_in(&cache, 8, 2, MIN).await;
+        read_and_leave(&mut run, all()).await;
+
+        store_in(&cache, 8, 3, MIN).await;
+        store(&cache, 4, MIN).await;
+        // Read late, from before the window: org/app's feed did not show
+        // it, but it was stored before the look, so it is not new.
+        store(&cache, 5, 8 * 24 * 60 * MIN).await;
+        run.send(Command::Scope(Some(Saved::Typed("org".into()))))
+            .await;
+        assert_eq!(news(&read_and_leave(&mut run, all()).await), ["activity:4"]);
+        run.send(Command::Scope(None)).await;
+        run.send(Command::Activity {
+            filter: filter(Since::LastLooked),
+            pinned: None,
+        })
+        .await;
+        let u = run.until(|u| feed(u).is_some()).await;
+        let f = feed(&u).unwrap();
+        let rows: Vec<(&str, bool)> = f
+            .rows
+            .iter()
+            .map(|r| (r.event.key.as_str(), r.new))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("activity:4", false),
+                ("activity:3", true),
+                ("activity:5", false)
+            ],
+            "acme/web's push stays new; org/app's was shown under the scope"
+        );
+        assert_eq!(f.new_count, 1);
     }
 
     /// NEX-321: the feed reads my world under the TUI's scope and counts
