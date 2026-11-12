@@ -604,11 +604,20 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   the selected preview after a frame. It keeps the old content and
   scroll until the answer comes. Frames alone do not read again, and
   feed updates do not repeat a missing PR's host fetch.
+  The CI board and search also request one cache read after new rows
+  arrive, even when the selected commit or PR number did not change.
+  A late answer to an old search does not refresh the preview.
+  A failed preview refresh keeps its last successful content and scroll.
+  It shows `Refresh failed`, the error, and the stored preview's age;
+  an unknown age stays unknown. A successful read clears the warning.
+  With no successful content to keep, it shows the read error alone.
   The commit block shows failed checks outside workflow runs by name,
   even when no workflow ran. A failed sync and the runs' age show for
   empty lists too; an unknown age says `runs age not known`. Older runs
   say `+2 older runs not shown`. The view's key hints give the available
   actions; the shared preview does not promise that `C` opens runs.
+  When a commit uses CI from the push's tip, `CI from push tip eeeeeee`
+  names that tip before the CI facts. The selected commit stays the same.
 - The preview in `:next`, search, overlap and the CI board (founder,
   2026-11-05, part 2). Their rows hold their PR, read from the cache:
   the pane shows the top block, then the PR as the list's pane shows

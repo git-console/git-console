@@ -1679,6 +1679,7 @@ impl Component for CiBoardView {
         }
         match event {
             Update::CiBoard(board) => {
+                self.pane.refresh();
                 let before = self.chosen().and_then(|r| self.key_of(r));
                 self.note_changes(board);
                 self.widths = Self::measure(board);

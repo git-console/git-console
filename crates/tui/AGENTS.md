@@ -9,6 +9,10 @@ actionable.
 - Activity and Landed call `Preview::refresh` when a feed arrives. It
   queues one cache read after a frame and keeps content, scroll and the
   host-fetch guard. Do not use `came_back` for a background refresh.
+- CI-board and accepted search updates call `Pane::refresh` too: keys
+  by commit or PR number have no row fetch stamp. A failed preview read
+  keeps successful content with a keyed error and its stored age. Show
+  `LandingRuns::ci_on` before CI facts; those facts can be the push tip's.
 - The main red badge says `was red` in each stale form. If none fits,
   it hides whole; never show stale facts as `main red`.
 - Styles come from roles in `Theme` (`docs/specs/design.md`, ADR 0030):

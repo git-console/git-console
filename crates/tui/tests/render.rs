@@ -30174,6 +30174,217 @@ mod feed_preview {
         }
     }
 
+    #[test]
+    fn ci_board_updates_refresh_branch_previews_once() {
+        for with_pr in [false, true] {
+            let mut board = super::ci_board::board();
+            board.mine.clear();
+            board.queue.clear();
+            board.retried.clear();
+            board.red.truncate(1);
+            if !with_pr {
+                board.red[0].tip.pr = ngt_core::landed::PrLink::None;
+            }
+            let mut h = super::ci_board::asked(IconSet::Unicode);
+            h.app
+                .update(&Update::CiBoard(std::sync::Arc::new(board.clone())));
+            h.screen(200, 50);
+            let request = asked(&mut h).pop().unwrap();
+            assert_eq!(matches!(request, Command::PreviewNumber(_)), with_pr);
+            for _ in 0..2 {
+                // Two answers before the next frame need only one cache read.
+                for _ in 0..2 {
+                    h.app
+                        .update(&Update::CiBoard(std::sync::Arc::new(board.clone())));
+                }
+                h.screen(200, 50);
+                assert_eq!(asked(&mut h).as_slice(), std::slice::from_ref(&request));
+                h.screen(200, 50);
+                assert!(asked(&mut h).is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn search_updates_refresh_commit_previews_and_ignore_old_queries() {
+        for with_pr in [false, true] {
+            let mut found = super::search_view::found();
+            found.hits.clear();
+            found.commits.truncate(1);
+            if !with_pr {
+                found.commits[0].pr = None;
+            }
+            let mut h = super::search_view::shown(IconSet::Unicode);
+            super::search_view::answered(&mut h, 1, found.clone());
+            h.press(KeyCode::Esc);
+            h.screen(200, 50);
+            let request = asked(&mut h).pop().unwrap();
+            assert_eq!(matches!(request, Command::PreviewNumber(_)), with_pr);
+            super::search_view::answered(&mut h, 0, found.clone());
+            h.screen(200, 50);
+            assert!(asked(&mut h).is_empty(), "ignore an old query's answer");
+            for _ in 0..2 {
+                super::search_view::answered(&mut h, 1, found.clone());
+                h.screen(200, 50);
+                assert_eq!(asked(&mut h).as_slice(), std::slice::from_ref(&request));
+                h.screen(200, 50);
+                assert!(asked(&mut h).is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn a_refresh_failure_keeps_the_numbered_pr_and_clears_on_success() {
+        for icons in [IconSet::Unicode, IconSet::Ascii] {
+            let mut h = landed(200, 50, icons);
+            let mut v = merged();
+            v.summary.fetched_at_ms = NOW - 5 * MIN;
+            v.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse("Stored description"));
+            answer(&mut h, number("cli/cli", 14437), Some(v));
+            for from_host in [false, true] {
+                h.app.update(&Update::PreviewNumberFailed {
+                    pr: number("cli/cli", 14437),
+                    message: "audit failure\u{1b}[2J".into(),
+                    from_host,
+                });
+                let screen = h.screen(200, 50);
+                assert!(screen.contains("Stored description"), "{screen}");
+                assert!(
+                    screen.contains("Refresh failed · showing preview data from 5m ago."),
+                    "{screen}"
+                );
+                let source = if from_host { "PR from GitHub" } else { "cache" };
+                assert!(
+                    screen.contains(&format!("cannot read the {source}: audit failure [2J")),
+                    "{screen}"
+                );
+                assert!(!screen.contains('\u{1b}'));
+                if !from_host {
+                    match icons {
+                        IconSet::Unicode => {
+                            insta::assert_snapshot!("preview_refresh_failed_200x50", screen)
+                        }
+                        IconSet::Ascii => {
+                            insta::assert_snapshot!("preview_refresh_failed_ascii_200x50", screen)
+                        }
+                        _ => unreachable!(),
+                    }
+                }
+            }
+            answer(&mut h, number("cli/cli", 14437), Some(merged()));
+            let screen = h.screen(200, 50);
+            assert!(!screen.contains("Refresh failed"));
+            assert!(!screen.contains("audit failure"));
+        }
+    }
+
+    #[test]
+    fn a_refresh_failure_preserves_scroll_through_recovery() {
+        let mut h = landed(200, 34, IconSet::Unicode);
+        answer(&mut h, number("cli/cli", 14437), Some(long()));
+        h.screen(200, 34);
+        for _ in 0..30 {
+            h.press(KeyCode::Char('J'));
+        }
+        let before = pane(&h.screen(200, 34));
+        assert!(before.contains("line 20"), "{before}");
+        h.app.update(&Update::PreviewNumberFailed {
+            pr: number("cli/cli", 14437),
+            message: "audit failure".into(),
+            from_host: false,
+        });
+        let failed = pane(&h.screen(200, 34));
+        assert!(failed.contains("line 20"), "{failed}");
+        answer(&mut h, number("cli/cli", 14437), Some(long()));
+        assert_eq!(pane(&h.screen(200, 34)), before);
+    }
+
+    #[test]
+    fn a_refresh_failure_keeps_commit_runs_and_never_follows_another_row() {
+        let mut h = activity_view::opened(IconSet::Unicode);
+        h.screen(200, 50);
+        asked(&mut h);
+        let mut data = (*super::runs_view::red()).clone();
+        data.repo = "cli/cli".into();
+        data.oid = "a".repeat(40);
+        data.synced_at_ms = None;
+        h.app
+            .update(&Update::LandingRuns(std::sync::Arc::new(data.clone())));
+        h.app.update(&Update::LandingRunsFailed {
+            repo: data.repo.clone(),
+            oid: data.oid.clone(),
+            message: "audit failure".into(),
+        });
+        let screen = h.screen(200, 50);
+        for text in [
+            "Tests · failing",
+            "Refresh failed · preview data age not known.",
+            "cannot read the runs: audit failure",
+        ] {
+            assert!(screen.contains(text), "{text}: {screen}");
+        }
+        h.press(KeyCode::Char('j'));
+        let screen = h.screen(200, 50);
+        assert!(!screen.contains("audit failure"));
+        assert!(!screen.contains("Tests · failing"));
+        h.press(KeyCode::Char('k'));
+        h.screen(200, 50);
+        asked(&mut h);
+        h.app
+            .update(&Update::LandingRuns(std::sync::Arc::new(data)));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("Tests · failing"));
+        assert!(!screen.contains("Refresh failed"));
+    }
+
+    #[test]
+    fn inherited_ci_names_the_push_tip_without_changing_the_selected_commit() {
+        for icons in [IconSet::Unicode, IconSet::Ascii] {
+            let mut h = activity_view::opened(icons);
+            h.screen(200, 50);
+            asked(&mut h);
+            let mut data = (*super::runs_view::red()).clone();
+            data.repo = "cli/cli".into();
+            data.oid = "a".repeat(40);
+            data.ci_on = Some("e".repeat(40));
+            for run in &mut data.runs {
+                run.head_sha = "e".repeat(40);
+            }
+            h.app
+                .update(&Update::LandingRuns(std::sync::Arc::new(data.clone())));
+            let screen = h.screen(200, 50);
+            for text in [
+                "After   aaaaaaa",
+                "CI from push tip eeeeeee",
+                "Tests · failing",
+            ] {
+                assert!(screen.contains(text), "{text}: {screen}");
+            }
+            match icons {
+                IconSet::Unicode => insta::assert_snapshot!("preview_inherited_ci_200x50", screen),
+                IconSet::Ascii => {
+                    insta::assert_snapshot!("preview_inherited_ci_ascii_200x50", screen)
+                }
+                _ => unreachable!(),
+            }
+            // The tip may have only external checks, with no workflows.
+            data.runs.clear();
+            data.failed_checks = vec![ngt_core::landed::FailedCheck {
+                name: "Buildkite".into(),
+                failed: 1,
+            }];
+            h.app
+                .update(&Update::LandingRuns(std::sync::Arc::new(data.clone())));
+            let screen = h.screen(200, 50);
+            assert!(screen.contains("CI from push tip eeeeeee"));
+            assert!(screen.contains("Buildkite: 1 failed"));
+            data.ci_on = None;
+            h.app
+                .update(&Update::LandingRuns(std::sync::Arc::new(data)));
+            assert!(!h.screen(200, 50).contains("CI from push tip"));
+        }
+    }
+
     /// Feed updates refresh a selected PR or commit even if its key,
     /// fetch time and the clock have not changed. Frames alone do not.
     #[test]
@@ -30465,6 +30676,29 @@ mod row_preview {
 
     fn long() -> String {
         (1..=60).map(|n| format!("line {n}\n\n")).collect()
+    }
+
+    #[test]
+    fn a_refresh_failure_keeps_a_pr_read_by_id() {
+        let mut h = super::next_view::with_queue(IconSet::Unicode);
+        h.screen(200, 50);
+        let id = id_of("next", &asked(&mut h));
+        answer(&mut h, id.clone(), BODY);
+        h.app.update(&Update::PreviewFailed {
+            id: id.clone(),
+            message: "audit failure".into(),
+        });
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("The refresh held the lock"), "{screen}");
+        assert!(screen.contains("Refresh failed"), "{screen}");
+        assert!(
+            screen.contains("cannot read the cache: audit failure"),
+            "{screen}"
+        );
+        answer(&mut h, id, "Fresh description");
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("Fresh description"));
+        assert!(!screen.contains("Refresh failed"));
     }
 
     #[test]

@@ -285,6 +285,8 @@ impl Parts {
 pub struct Preview {
     /// The last answer, and what it is for.
     read: Option<(Key, Read)>,
+    /// A failed refresh of that answer. Keep its successful data and age.
+    error: Option<(Key, String)>,
     /// What the pane last asked for, with its row's fetch time: a newer
     /// row reads again.
     sent: Option<(Key, i64)>,
@@ -391,6 +393,25 @@ impl Preview {
             }
             _ => return,
         };
+        if matches!(self.stored(&key), Some(Read::Stored(_) | Read::Runs(_))) {
+            let failure = match &read {
+                Read::Failed(why) => {
+                    let what = if matches!(key, Key::Commit { .. }) {
+                        "runs"
+                    } else {
+                        "cache"
+                    };
+                    Some(format!("cannot read the {what}: {why}"))
+                }
+                Read::HostFailed(why) => Some(format!("cannot read the PR from GitHub: {why}")),
+                _ => None,
+            };
+            if let Some(why) = failure {
+                self.error = Some((key, why));
+                return;
+            }
+        }
+        self.error = None;
         self.read = Some((key, read));
         self.body.replace(None);
     }
@@ -411,6 +432,7 @@ impl Preview {
     /// Forget every answer: another account's rows are on screen.
     pub fn clear(&mut self) {
         self.read = None;
+        self.error = None;
         self.sent = None;
         self.fetched = None;
         self.body.replace(None);
@@ -510,6 +532,33 @@ impl Preview {
         self.read.as_ref().filter(|(k, _)| k == key).map(|(_, r)| r)
     }
 
+    /// Keep the read's age visible when a refresh fails. The error is
+    /// host text; clean it at the same boundary as the other pane text.
+    fn refresh_warning(&self, key: &Key, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
+        let Some((_, why)) = self.error.as_ref().filter(|(k, _)| k == key) else {
+            return Vec::new();
+        };
+        let at = match self.stored(key) {
+            Some(Read::Stored(v)) => Some(v.summary.fetched_at_ms),
+            Some(Read::Runs(r)) => r.synced_at_ms,
+            _ => None,
+        };
+        let note = match at {
+            Some(at) => format!(
+                "Refresh failed · showing preview data from {}.",
+                ago(ctx.now_ms, at)
+            ),
+            None => "Refresh failed · preview data age not known.".to_owned(),
+        };
+        let t = ctx.theme;
+        let mut lines = padded(&Line::styled(note, t.warn), cols);
+        lines.extend(padded(
+            &Line::styled(format!("{} {}", t.icons.bad, clean(why)), t.alert),
+            cols,
+        ));
+        lines
+    }
+
     /// Draw the rows of `parts` on screen from the pane's scroll on: a
     /// frame copies only those.
     fn draw(&self, frame: &mut Frame, area: Rect, parts: &[Rows]) {
@@ -547,6 +596,7 @@ impl Preview {
         let cols = usize::from(area.width);
         let mut out = Parts::default();
         out.extend(head(row, ctx, cols));
+        out.extend(self.refresh_warning(&key, ctx, cols));
         let read = self.stored(&key);
         self.pr_part(&mut out, row, read, &key, ctx, cols, "CI");
         self.draw(frame, area, &out.finish());
@@ -603,6 +653,7 @@ impl Preview {
         top.title.get_or_insert_with(|| row.title.clone());
         let mut out = Parts::default();
         out.extend(self.top_lines(top, read, cols, ctx));
+        out.extend(self.refresh_warning(&key, ctx, cols));
         out.push(Line::raw(""));
         self.pr_part(&mut out, row, read, &key, ctx, cols, "CI");
         self.draw(frame, area, &out.finish());
@@ -625,6 +676,7 @@ impl Preview {
         out.extend(self.top_lines(top, read, cols, ctx));
         if let Some(key) = key {
             self.drawn(key, ctx.now_ms);
+            out.extend(self.refresh_warning(key, ctx, cols));
             out.push(Line::raw(""));
             match (key, read) {
                 (_, Some(Read::Stored(v))) => {
@@ -715,6 +767,15 @@ impl Preview {
                 return out;
             }
         };
+        if let Some(tip) = &runs.ci_on {
+            let short: String = tip.chars().take(7).collect();
+            out.extend(fact(
+                "CI from",
+                vec![Span::styled(format!("push tip {}", clean(&short)), t.muted)],
+                cols,
+                t,
+            ));
+        }
         if runs.sync_failed {
             out.extend(padded(
                 &Line::styled("Last sync failed · stored runs may be old.", t.warn),
@@ -1075,6 +1136,12 @@ impl Pane {
     /// Every update: the preview takes only the answers it asked for.
     pub fn update(&mut self, event: &AppEvent) {
         self.preview.update(event);
+    }
+
+    /// New rows may have new stored detail for the same selection.
+    /// Read it once after a frame, as Activity and Landed do.
+    pub fn refresh(&mut self) {
+        self.preview.refresh();
     }
 
     /// On top again, or a read was lost (NEX-145): read again.

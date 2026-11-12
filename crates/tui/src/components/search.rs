@@ -932,6 +932,7 @@ impl Component for SearchView {
         match event {
             // Only the newest query's answer shows; an older one is late.
             Update::Searched { seq, found } if *seq == self.sent.get() => {
+                self.pane.refresh();
                 let before = self.chosen().map(|i| Self::key_of(&i));
                 self.widths = Widths::of(found);
                 self.found = Some(Arc::clone(found));

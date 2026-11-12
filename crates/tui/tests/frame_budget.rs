@@ -4382,7 +4382,8 @@ fn long_pr(summary: ngt_core::cache::PrSummary) -> ngt_core::cache::PrView {
 /// Key to frame through `keys`, with the preview's read asked after each
 /// frame and `answer` (for the selected row's index) sent at once. The
 /// answer is built before the clock starts: the session builds it, not
-/// the frame.
+/// the frame. Each read then fails a refresh: time the retained content
+/// and its warning too.
 fn preview_times(
     app: &mut ngt_tui::app::App,
     term: &mut queue::Sink,
@@ -4397,11 +4398,34 @@ fn preview_times(
                 selected += 1;
                 answer(selected)
             });
+            let failure = update.as_ref().map(|u| {
+                use ngt_core::session::Update;
+                match u {
+                    Update::Preview { id, .. } => Update::PreviewFailed {
+                        id: id.clone(),
+                        message: "refresh failed".into(),
+                    },
+                    Update::PreviewNumber { pr, .. } => Update::PreviewNumberFailed {
+                        pr: pr.clone(),
+                        message: "refresh failed".into(),
+                        from_host: false,
+                    },
+                    Update::LandingRuns(r) => Update::LandingRunsFailed {
+                        repo: r.repo.clone(),
+                        oid: r.oid.clone(),
+                        message: "refresh failed".into(),
+                    },
+                    _ => unreachable!("a preview answer"),
+                }
+            });
             let start = Instant::now();
             app.handle_key(KeyEvent::from(key));
             if let Some(update) = update {
                 app.ask_prefetch();
                 app.update(&update);
+            }
+            if let Some(failure) = failure {
+                app.update(&failure);
             }
             draw_synced(term, |f| app.render_linked(f)).unwrap();
             start.elapsed()
@@ -4429,7 +4453,7 @@ fn the_feed_previews_repaint_within_budget() {
                 workflow_id: k + 1,
                 name: format!("workflow {k}"),
                 event: "push".into(),
-                head_sha: oid.clone(),
+                head_sha: "e".repeat(40),
                 status: "completed".into(),
                 conclusion: Some(if k % 4 == 0 { "failure" } else { "success" }.into()),
                 attempt: 1,
@@ -4449,7 +4473,7 @@ fn the_feed_previews_repaint_within_budget() {
         complete: true,
         sync_failed: false,
         failed_checks: Vec::new(),
-        ci_on: None,
+        ci_on: Some("e".repeat(40)),
     };
 
     let (mut app, mut term) = queue::app_with_full_list();
@@ -4474,6 +4498,10 @@ fn the_feed_previews_repaint_within_budget() {
     assert!(
         screen.contains("line 1: ") || screen.contains("Runs    "),
         "the pane holds an answer: {screen}"
+    );
+    assert!(
+        screen.contains("Refresh failed"),
+        "the retained preview has a warning: {screen}"
     );
     within_budget("landed preview key to frame", times);
 

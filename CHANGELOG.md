@@ -1670,6 +1670,10 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- CI-board branch and commit-search previews refresh after new rows
+  arrive. Failed preview refreshes keep the last successful content,
+  with its age and an error. Commit previews name the push tip when
+  their CI facts come from that tip.
 - Activity and Landed refresh the selected preview from the cache after
   feed updates. Commit previews show failed external checks, sync
   failures and data age even with no workflow runs. Older-run counts
