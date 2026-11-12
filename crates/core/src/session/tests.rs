@@ -1194,9 +1194,8 @@ fn err(e: Error) -> Make {
 }
 
 /// The log lines a session writes on the test's thread (NEX-212): each
-/// event's message and fields as text. Set with
-/// `tracing::subscriber::set_default`; the session task runs on the
-/// same thread in a `#[tokio::test]`.
+/// event's message and fields as text. Set with `Logs::install`; the
+/// session task runs on the same thread in a `#[tokio::test]`.
 #[derive(Clone)]
 struct Logs {
     lines: Arc<Mutex<Vec<String>>>,
@@ -1209,6 +1208,20 @@ impl Logs {
             lines: Arc::default(),
             count: watch::channel(0).0,
         }
+    }
+
+    /// Captures this thread's log lines until the guard drops.
+    ///
+    /// tracing keeps one interest per log line for all threads. While
+    /// only one subscriber is registered, it asks only the default of
+    /// the thread that meets a line first: on another test's thread that
+    /// is no subscriber, and the line stays off for this capture too
+    /// (NEX-364). A second subscriber that lives for the whole run makes
+    /// tracing ask every live subscriber, this capture too.
+    fn install(&self) -> tracing::subscriber::DefaultGuard {
+        static QUIET: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+        QUIET.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()));
+        tracing::subscriber::set_default(self.clone())
     }
 
     fn lines(&self) -> Vec<String> {
@@ -1238,6 +1251,21 @@ impl Logs {
             }
         }
     }
+}
+
+/// NEX-364: tracing keeps one interest per log line for all threads.
+/// Another test's thread can meet a line first, with no capture there;
+/// the capture must still get the line on its own thread.
+#[test]
+fn logs_get_a_line_another_thread_met_first() {
+    fn warn() {
+        tracing::warn!("a line two threads write");
+    }
+    let logs = Logs::new();
+    let _logging = logs.install();
+    std::thread::spawn(warn).join().unwrap();
+    warn();
+    assert_eq!(logs.lines(), ["a line two threads write "]);
 }
 
 struct LineText(String);
@@ -5160,7 +5188,7 @@ mod since_review {
     async fn cache_failures_reach_the_log() {
         fresh_clock();
         let logs = Logs::new();
-        let _logging = tracing::subscriber::set_default(logs.clone());
+        let _logging = logs.install();
         let (mut run, state, dir) = open_session("cache-failures-logged").await;
         let cache = Cache::open(&dir.0, &owner()).unwrap();
         state.details.lock().unwrap().push_back(Ok(detail_at(HEAD)));

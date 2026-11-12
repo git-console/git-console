@@ -650,3 +650,13 @@ actionable.
   first and stores a limit it meets with `events::hold_rate_limit`
   (NEX-350). `sync_section` stores a search's limit but checks none:
   the session's schedule and `agent::sync_all_with` check before it.
+
+- Capture log lines in a test with `Logs::install` (session tests) or
+  `search::tests::captured` (GitHub client), never with a bare
+  `tracing::subscriber::set_default` or `with_default` (NEX-364).
+  tracing keeps one interest per log line for all threads. While only
+  one subscriber is registered, the thread that meets a line first
+  decides it, and another test's thread has no subscriber: the line is
+  then off for the capture too. Both helpers keep a second, quiet
+  subscriber registered for the whole run. The capture sees only its
+  own thread: a line written in `spawn_blocking` does not reach it.

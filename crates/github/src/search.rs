@@ -666,10 +666,34 @@ pub(crate) mod tests {
         fn exit(&self, _: &span::Id) {}
     }
 
+    /// The log lines `run` writes on this thread.
+    ///
+    /// tracing keeps one interest per log line for all threads. While
+    /// only one subscriber is registered, it asks only the default of
+    /// the thread that meets a line first: on another test's thread that
+    /// is no subscriber, and the line stays off for this capture too
+    /// (NEX-364). A second subscriber that lives for the whole run makes
+    /// tracing ask every live subscriber, this capture too.
     pub(crate) fn captured(run: impl FnOnce()) -> String {
+        static QUIET: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+        QUIET.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()));
         let capture = Capture::default();
         tracing::subscriber::with_default(capture.clone(), run);
         capture.0.lock().unwrap().clone()
+    }
+
+    /// NEX-364: another test's thread can meet a log line first, with no
+    /// capture there; the capture must still get the line.
+    #[test]
+    fn captured_gets_a_line_another_thread_met_first() {
+        fn warn() {
+            tracing::warn!("a line two threads write");
+        }
+        let log = captured(|| {
+            std::thread::spawn(warn).join().unwrap();
+            warn();
+        });
+        assert!(log.contains("a line two threads write"), "{log}");
     }
 
     /// Unknown enum values remain unknown without putting host text in logs.
