@@ -107,7 +107,7 @@ pub struct FeedFlags {
 
     /// Only the records after this cursor: the `next` of an `end`
     /// record. Resumes without gaps (activity: events; pr threads:
-    /// threads; xray pr: commits).
+    /// threads; xray pr: commits; xray compare: files).
     #[arg(long, global = true, hide = true, value_name = "CURSOR")]
     pub after: Option<String>,
 
@@ -123,7 +123,8 @@ pub struct FeedFlags {
 
     /// At most N rows. activity: 1 to 2000 rows per page (default 500);
     /// next, pr list: the first N, 1 to 2000; search: at most 200 PRs;
-    /// xray pr: 1 to 250 commits per page.
+    /// xray pr: 1 to 250 commits per page; xray compare: 1 to 300 files
+    /// per page.
     #[arg(long, global = true, hide = true, value_name = "N")]
     pub limit: Option<usize>,
 
@@ -144,7 +145,7 @@ fn feed_flags_of(words: &[&str]) -> &'static [&'static str] {
         ["pr", "list"] => &["fields", "limit", "ndjson", "sync"],
         ["pr", "show" | "status"] | ["xray", "path"] | ["agent-context"] => &["ndjson", "sync"],
         ["pr", "threads"] => &["after", "ndjson", "sync"],
-        ["xray", "pr"] => &["after", "limit", "ndjson", "sync"],
+        ["xray", "pr" | "compare"] => &["after", "limit", "ndjson", "sync"],
         // `pr overlap` and the review writes.
         ["pr", _] | ["ci", _] | ["watch", _] | ["sync"] => &["ndjson"],
         _ => &[],
@@ -223,6 +224,14 @@ pub enum Fetch {
     Detail(ngt_core::grammar::PrTarget),
     /// One PR's detail and its commits (`xray pr`, NEX-33).
     Xray(ngt_core::grammar::PrTarget),
+    /// One PR's detail and commits, then the compare of two of its
+    /// versions when it is not stored, and its line counts (`xray
+    /// compare`, NEX-345). `a` and `b` as the command line names them.
+    XrayCompare {
+        target: ngt_core::grammar::PrTarget,
+        a: String,
+        b: String,
+    },
     /// A path's facts and the merged PRs of its repo (`xray path`,
     /// NEX-234).
     XrayPath(ngt_core::xray::path::Ask),
@@ -378,6 +387,24 @@ where
                 .into(),
         ));
     }
+    // NEX-345: files a page, at most GitHub's 300.
+    let compare = match command {
+        Command::Xray(ngt_core::grammar::XrayCommand::Compare(args)) => Some(args),
+        _ => None,
+    };
+    if compare.is_some() && cli.feed.fields.is_some() {
+        return Err(Error::Usage(
+            "`xray compare` takes --all, --after, --limit, --sync, --json and --ndjson; \
+             --fields works only with `activity`, `landed` and `search`"
+                .into(),
+        ));
+    }
+    let most = ngt_core::agent::COMPARE_PAGE_MAX;
+    if compare.is_some() && cli.feed.limit.is_some_and(|n| !(1..=most).contains(&n)) {
+        return Err(Error::Usage(format!(
+            "`xray compare --limit` takes 1 to {most} files"
+        )));
+    }
     if xray && cli.feed.fields.is_some() {
         return Err(Error::Usage(
             "`xray pr` takes --after, --limit, --sync, --json and --ndjson; --fields works only \
@@ -517,6 +544,7 @@ where
         && !next
         && !overlap
         && !xray
+        && compare.is_none()
         && !xray_path
         && !show
         && !list
@@ -526,7 +554,8 @@ where
         return Err(Error::Usage(
             "--ndjson, --after, --fields, --limit and --sync work only with the commands that \
              print records: `activity`, `landed`, `search`, `next`, `pr status`, `pr show`, \
-             `pr list`, `pr threads`, `pr overlap`, `xray pr`, `xray path`, `agent-context`, `ci rerun`, \
+             `pr list`, `pr threads`, `pr overlap`, `xray pr`, `xray compare`, `xray path`, \
+             `agent-context`, `ci rerun`, \
              `ci failures`, `sync` and the review writes"
                 .into(),
         ));
@@ -686,6 +715,38 @@ where
                 .await
                 .map(Printed::from)
         }
+        Command::Xray(ngt_core::grammar::XrayCommand::Compare(args)) => {
+            let target = ngt_core::grammar::PrTarget::parse(&args.pr)?;
+            // A bad version or cursor reads nothing first.
+            ngt_core::xray::pair::Named::parse(&args.a)?;
+            ngt_core::xray::pair::Named::parse(&args.b)?;
+            let after = cli
+                .feed
+                .after
+                .as_deref()
+                .map(ngt_core::agent::CompareCursor::parse)
+                .transpose()?;
+            let src = source(if cli.feed.sync {
+                Fetch::XrayCompare {
+                    target: target.clone(),
+                    a: args.a.clone(),
+                    b: args.b.clone(),
+                }
+            } else {
+                Fetch::Nothing
+            })
+            .await?;
+            feeds::xray_compare(
+                &target,
+                args,
+                (after.as_ref(), cli.feed.limit),
+                cli.feed.sync,
+                out,
+                &src,
+            )
+            .await
+            .map(Printed::from)
+        }
         Command::Xray(ngt_core::grammar::XrayCommand::Path(args)) => {
             let ask =
                 ngt_core::xray::path::Ask::new(&args.repo, &args.path, args.since.as_deref())?;
@@ -833,6 +894,10 @@ mod tests {
         (&["pr", "reopen", "o/r#1"], &["ndjson"]),
         (
             &["xray", "pr", "o/r#1"],
+            &["after", "limit", "ndjson", "sync"],
+        ),
+        (
+            &["xray", "compare", "o/r#1", "v1", "v2"],
             &["after", "limit", "ndjson", "sync"],
         ),
         (&["xray", "path", "o/r", "src"], &["ndjson", "sync"]),

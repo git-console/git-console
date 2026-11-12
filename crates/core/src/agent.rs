@@ -2859,6 +2859,345 @@ pub fn xray_records(
     Ok(out.into_iter().map(value).collect())
 }
 
+// `ngt xray compare` (NEX-345): two versions of a PR compared.
+
+/// Fields of an `xray compare` record that hold host text.
+pub const UNTRUSTED_XRAY_COMPARE: &[&str] = &["path", "previous_path"];
+
+/// Files one page of `xray compare` lists at most.
+pub const COMPARE_PAGE_MAX: usize = crate::xray::compare::MAX_FILES;
+
+/// Where the next page of `xray compare` starts: after `position` files
+/// of the compare of `a` and `b` read at `compared_at_ms`, listed with
+/// or without `--all`. A compare read again since is gone: its files may
+/// be others.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompareCursor {
+    pub position: usize,
+    pub a: String,
+    pub b: String,
+    pub compared_at_ms: i64,
+    pub all: bool,
+}
+
+impl CompareCursor {
+    pub fn encode(&self) -> String {
+        format!(
+            "c1.{}.{}.{}.{}.{}",
+            self.position,
+            self.a,
+            self.b,
+            self.compared_at_ms,
+            u8::from(self.all)
+        )
+    }
+
+    /// A cursor that is not one `xray compare` gave is a usage error.
+    pub fn parse(text: &str) -> Result<Self> {
+        let parsed = text.strip_prefix("c1.").and_then(|rest| {
+            let mut parts = rest.split('.');
+            let position: usize = parts.next()?.parse().ok().filter(|&p| p >= 1)?;
+            let a = parts.next().filter(|h| crate::xray::compare::is_oid(h))?;
+            let b = parts.next().filter(|h| crate::xray::compare::is_oid(h))?;
+            let compared_at_ms = parts.next()?.parse().ok()?;
+            let all = match parts.next()? {
+                "0" => false,
+                "1" => true,
+                _ => return None,
+            };
+            parts.next().is_none().then(|| Self {
+                position,
+                a: a.to_owned(),
+                b: b.to_owned(),
+                compared_at_ms,
+                all,
+            })
+        });
+        parsed.ok_or_else(|| {
+            Error::Usage(format!(
+                "`{}` is not a cursor `xray compare` gave; pass the `next` of its `end` record",
+                clean(text)
+            ))
+        })
+    }
+
+    /// The first file after the cursor in the compare of `a` and `b`.
+    fn start_in(&self, c: &crate::xray::compare::Compare, all: bool) -> Result<usize> {
+        if self.a != c.a || self.b != c.b {
+            return Err(Error::Usage(
+                "that cursor is for the compare of other versions".into(),
+            ));
+        }
+        if self.all != all {
+            return Err(Error::Usage("pass --all on every page, or on none".into()));
+        }
+        if self.compared_at_ms != c.fetched_at_ms {
+            return Err(Error::CursorGone(
+                "the compare was read again since that page".into(),
+            ));
+        }
+        Ok(self.position)
+    }
+}
+
+/// What `xray compare` reads from the cache: the PR, its stored x-ray
+/// and the two versions, the older first.
+pub struct ComparePick {
+    pub pr: crate::cache::PrView,
+    pub stored: crate::xray::Stored,
+    pub a: crate::xray::pair::Picked,
+    pub b: crate::xray::pair::Picked,
+}
+
+/// The PR and the two versions `a` and `b` name (`vN` or an oid), from
+/// the cache. `synced`: the versions were read from GitHub in this run.
+pub async fn pick_compare(
+    cache: &crate::cache::Cache,
+    target: &crate::grammar::PrTarget,
+    a: &str,
+    b: &str,
+    synced: bool,
+) -> Result<ComparePick> {
+    use crate::xray::pair::{Named, pair};
+    let (a, b) = (Named::parse(a)?, Named::parse(b)?);
+    let pr = pr_for_status(cache, target).await?;
+    let stored = cache.xray(pr.summary.id.clone()).await?;
+    let (a, b) = pair(&a, &b, stored.versions.as_ref(), synced)?;
+    Ok(ComparePick { pr, stored, a, b })
+}
+
+/// `xray compare --sync`: read the PR and its commits (its versions),
+/// then the compare of the two versions when it is not stored, then
+/// count the lines ngt counts itself. A stored rate limit sends nothing
+/// (NEX-350); a rate limit met is stored for every process. A failed
+/// read stores nothing of its own.
+pub async fn read_xray_compare<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    target: &crate::grammar::PrTarget,
+    (a, b): (&str, &str),
+    clock: crate::session::Clock,
+) -> Result<()> {
+    if let Some(e) = crate::events::rate_limit_held(cache, clock).await? {
+        return Err(e);
+    }
+    let run = async {
+        read_xray(provider, cache, target, clock).await?;
+        let pick = pick_compare(cache, target, a, b, true).await?;
+        sync_compare(
+            provider,
+            cache,
+            &pick.pr.summary.id,
+            (&pick.a.head, &pick.b.head),
+            clock,
+        )
+        .await
+    };
+    match run.await {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            crate::events::hold_rate_limit(cache, &e, clock).await;
+            Err(e)
+        }
+    }
+}
+
+/// Read the compare of heads `a` (older) and `b` of PR `id` when it is
+/// not stored, or was stored before ngt read each version's own change;
+/// then count the files ngt counts itself (an amended or squashed
+/// history), within `COUNT_BUDGET_BYTES` of file text. A file too slow
+/// to count is left for a later run.
+pub async fn sync_compare<P: crate::provider::Provider>(
+    provider: &P,
+    cache: &crate::cache::Cache,
+    id: &ngt_proto::PrId,
+    (a, b): (&str, &str),
+    clock: crate::session::Clock,
+) -> Result<()> {
+    use crate::xray::compare::{COUNT_BUDGET_BYTES, How, count_step, read};
+    let stored = cache
+        .version_compare(id.clone(), a.to_owned(), b.to_owned())
+        .await?;
+    let due = stored
+        .as_ref()
+        .is_none_or(|c| c.how == How::NewBase && c.own_complete.is_none());
+    if due {
+        read(provider, cache, id, a, b, clock).await?;
+    }
+    let (mut bytes, mut skip) = (0u64, std::collections::BTreeSet::new());
+    while bytes < COUNT_BUDGET_BYTES {
+        let step = count_step(provider, cache, id, a, b, &skip).await?;
+        bytes += step.bytes;
+        skip.extend(step.slow);
+        if !step.more {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// The records of `ngt xray compare`: `meta`, a `file` record for each
+/// file the PR changed, then with `all` the files that only moved with a
+/// new base and the base's own files, and `end`. `page`: the cursor and
+/// the most files to list.
+pub fn xray_compare_records(
+    account: &str,
+    pick: &ComparePick,
+    c: &crate::xray::compare::Compare,
+    all: bool,
+    page: (Option<&CompareCursor>, Option<usize>),
+    now_ms: i64,
+    vis: &Visibility,
+) -> Result<Vec<Value>> {
+    use crate::records::{LineCounts, XrayCompareRecord as X};
+    use crate::xray::compare::{How, Lines, Size};
+    let pr = &pick.pr;
+    let trust = Trust::host_text(vis.of_id(pr.summary.id.repo_db_id));
+    let mut rows: Vec<(usize, &'static str)> = c.pr_files().map(|i| (i, "pr")).collect();
+    if all {
+        rows.extend(c.moved_files().map(|i| (i, "moved")));
+        rows.extend(c.base_files().map(|i| (i, "base")));
+    }
+    let (after, limit) = page;
+    let start = after
+        .map_or(Ok(0), |cur| cur.start_in(c, all))?
+        .min(rows.len());
+    let stop = limit.map_or(rows.len(), |n| start.saturating_add(n).min(rows.len()));
+    let size = |s: Size| LineCounts {
+        additions: s.additions,
+        deletions: s.deletions,
+    };
+    let totals = c.totals();
+    let no_totals = match (totals.is_some(), c.how, c.own_complete) {
+        (true, ..) => None,
+        (false, How::BaseNotKnown, _) => Some("base_not_known"),
+        (false, How::NewBase, None) => Some("own_not_read"),
+        (false, How::NewBase, _) => Some("own_list_cut"),
+        _ if !c.to_count().is_empty() => Some("to_count"),
+        _ => Some("not_known"),
+    };
+    let mut out = vec![X::Meta(Box::new(r::XrayCompareMeta {
+        schema: SCHEMA,
+        command: "xray compare",
+        account: account.to_owned(),
+        read_at_ms: now_ms,
+        pr: pr.summary.pr_ref.to_string(),
+        pr_id: pr.summary.id.to_string(),
+        a_head: c.a.clone(),
+        b_head: c.b.clone(),
+        a_version: pick.a.number,
+        b_version: pick.b.number,
+        versions_read_at_ms: pick
+            .stored
+            .versions
+            .as_ref()
+            .and(pick.stored.commits.as_ref())
+            .map(|l| l.fetched_at_ms),
+        compared_at_ms: c.fetched_at_ms,
+        how: c.how.as_str(),
+        base_oid: c.base_oid.clone(),
+        a_merge_base: c.a_base.clone(),
+        b_merge_base: c.b_base.clone(),
+        rebase_only: c.rebase_only(),
+        complete: c.complete,
+        own_complete: c.own_complete,
+        totals: totals.map(|t| r::XrayCompareTotals {
+            additions: t.additions,
+            deletions: t.deletions,
+            not_counted: t.not_counted,
+            was: t.was.map(size),
+        }),
+        no_totals,
+        pr_files: c.pr_files().count(),
+        moved_files: c.moved_files().count(),
+        base_files: c.base_files().count(),
+        to_count: c.to_count().len(),
+        files_listed: rows.len(),
+        files_left: rows.len() - stop,
+        untrusted_fields: UNTRUSTED_XRAY_COMPARE,
+        trust,
+    }))];
+    for &(i, group) in &rows[start..stop] {
+        let f = &c.files[i];
+        let (mut additions, mut deletions, mut own_now, mut own_was) = (None, None, None, None);
+        let not_counted = match group {
+            "pr" if f.dir => Some("directory"),
+            "pr" if c.how == How::BaseNotKnown => Some("base_not_known"),
+            "pr" => match f.lines {
+                Lines::Counted {
+                    additions: x,
+                    deletions: y,
+                } if c.how.same_base() => {
+                    (additions, deletions) = (Some(x), Some(y));
+                    None
+                }
+                Lines::Own(o) if c.how == How::NewBase => {
+                    (own_now, own_was) = (Some(size(o.now)), Some(size(o.was)));
+                    None
+                }
+                Lines::NotCounted if c.how == How::NewBase && f.from_base.is_none() => {
+                    Some("base_not_checked")
+                }
+                Lines::NotCounted if c.how == How::NewBase && c.own_complete == Some(false) => {
+                    Some("own_list_cut")
+                }
+                Lines::NotCounted if c.how == How::NewBase && c.own_complete.is_none() => {
+                    Some("own_not_read")
+                }
+                Lines::NotCounted if c.how == How::Rewritten => Some("to_count"),
+                l => Some(l.no_count().unwrap_or("not_known")),
+            },
+            // A file that only moved keeps its two own sizes, as the TUI
+            // shows them; they are the same change.
+            "moved" => match f.lines {
+                Lines::Own(o) => {
+                    (own_now, own_was) = (Some(size(o.now)), Some(size(o.was)));
+                    None
+                }
+                _ => Some("moved"),
+            },
+            other => Some(other),
+        };
+        let changed_by_pr = match group {
+            "pr" if c.how == How::BaseNotKnown => OrUnknown::UNKNOWN,
+            "pr" if c.how == How::NewBase && f.from_base.is_none() => OrUnknown::UNKNOWN,
+            "pr" => OrUnknown::Known(true),
+            _ => OrUnknown::Known(false),
+        };
+        out.push(X::File(Box::new(r::XrayCompareFile {
+            group,
+            path: clean(&f.path),
+            previous_path: f.previous_path.as_deref().map(clean),
+            status: clean(f.status.as_str()),
+            change: f.status.letter().to_string(),
+            dir: f.dir,
+            additions,
+            deletions,
+            own_now,
+            own_was,
+            not_counted,
+            changed_by_pr,
+            trust,
+        })));
+    }
+    let left = rows.len() - stop;
+    out.push(X::End(r::OneEnd {
+        count: stop - start,
+        more: left > 0,
+        next: (left > 0 && stop > 0).then(|| {
+            CompareCursor {
+                position: stop,
+                a: c.a.clone(),
+                b: c.b.clone(),
+                compared_at_ms: c.fetched_at_ms,
+                all,
+            }
+            .encode()
+        }),
+    }));
+    Ok(out.into_iter().map(value).collect())
+}
+
 /// Host text in `ci failures` records (NEX-81).
 pub const UNTRUSTED_FAILURES: &[&str] = &[
     "check", "workflow", "url", "path", "title", "message", "text",
@@ -3697,6 +4036,128 @@ mod golden {
             code,
             message: "stopped\u{202e} here".into(),
         }
+    }
+
+    /// NEX-345: after a new base, `--all` lists the PR's files, then
+    /// those that only moved (`=`, with their two own sizes), then the
+    /// base's (no counts). An uncounted file of the PR says why in
+    /// words the TUI uses; without `--all` only `meta` counts the others.
+    #[test]
+    fn xray_compare_lists_each_group_with_its_counts() {
+        use crate::diff::FileStatus;
+        use crate::xray::compare::{Compare, CompareFile, How, Lines, Own, Size};
+        use crate::xray::pair::Picked;
+        let size = |additions, deletions| Size {
+            additions,
+            deletions,
+        };
+        let file = |path: &str, status, from_base, lines| CompareFile {
+            path: path.into(),
+            previous_path: None,
+            status,
+            dir: false,
+            a_blob: None,
+            b_blob: None,
+            lines,
+            from_base,
+        };
+        let own = |now, was| Lines::Own(Own { now, was });
+        let c = Compare {
+            a: "a".repeat(40),
+            b: "b".repeat(40),
+            base_oid: "c".repeat(40),
+            a_base: Some("d".repeat(40)),
+            b_base: Some("e".repeat(40)),
+            how: How::NewBase,
+            files: vec![
+                file(
+                    "base.rs",
+                    FileStatus::Modified,
+                    Some(true),
+                    Lines::NotCounted,
+                ),
+                file(
+                    "moved.rs",
+                    FileStatus::Unchanged,
+                    Some(false),
+                    own(size(3, 0), size(5, 1)),
+                ),
+                file(
+                    "pr.rs",
+                    FileStatus::Modified,
+                    Some(false),
+                    own(size(2, 1), size(1, 1)),
+                ),
+                file("sub", FileStatus::Modified, None, Lines::NotCounted),
+            ],
+            complete: true,
+            own_complete: Some(true),
+            fetched_at_ms: 5,
+        };
+        let pick = ComparePick {
+            pr: PrView {
+                summary: summary(8, false),
+                body: String::new(),
+                code: Default::default(),
+                doc: std::sync::Arc::new(crate::markdown::Doc::parse("")),
+                node_id: "PR_8".into(),
+                detail: None,
+                since_review: None,
+                landing: None,
+                files: None,
+                overlap: None,
+            },
+            stored: Default::default(),
+            a: Picked {
+                head: c.a.clone(),
+                place: None,
+                number: None,
+            },
+            b: Picked {
+                head: c.b.clone(),
+                place: None,
+                number: None,
+            },
+        };
+        let vis = Visibility::default();
+        let rows = |all| {
+            xray_compare_records("me@github.com", &pick, &c, all, (None, None), 10, &vis).unwrap()
+        };
+        let all = rows(true);
+        let got: Vec<(&str, &str, &str, Value, Value)> = all[1..all.len() - 1]
+            .iter()
+            .map(|r| {
+                (
+                    r["group"].as_str().unwrap(),
+                    r["path"].as_str().unwrap(),
+                    r["change"].as_str().unwrap(),
+                    r["own_now"].clone(),
+                    r["not_counted"].clone(),
+                )
+            })
+            .collect();
+        let n = |a, d| serde_json::json!({ "additions": a, "deletions": d });
+        assert_eq!(
+            got,
+            [
+                ("pr", "pr.rs", "M", n(2, 1), Value::Null),
+                ("pr", "sub", "M", Value::Null, "base_not_checked".into()),
+                ("moved", "moved.rs", "=", n(3, 0), Value::Null),
+                ("base", "base.rs", "M", Value::Null, "base".into()),
+            ]
+        );
+        assert_eq!(all[2]["changed_by_pr"], "unknown");
+        assert_eq!(all[3]["own_was"], n(5, 1));
+        assert_eq!(all[3]["changed_by_pr"], false);
+        let meta = &all[0];
+        assert_eq!(
+            (&meta["pr_files"], &meta["moved_files"], &meta["base_files"]),
+            (&2.into(), &1.into(), &1.into())
+        );
+        assert_eq!(meta["rebase_only"], false);
+        let some = rows(false);
+        assert_eq!(some.len(), 4, "meta, the PR's two files, end");
+        assert_eq!(some[0]["files_listed"], 2);
     }
 
     #[test]

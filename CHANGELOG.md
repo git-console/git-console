@@ -7,6 +7,18 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt xray compare <PR> <A> <B>` and the MCP tool `xray_compare`
+  compare two versions of a PR for agents (NEX-345): `vN` or a head oid
+  names each version, and the output always gives both head oids. One
+  `file` record per file the PR changed, with its counts between the
+  heads, or after a new base the PR's own change at each version, or
+  why it has none; the merge bases, the totals, `rebase_only` and how
+  old the compare is in `meta`. Files that only moved with the new base
+  and the base's own files are counted, and listed with `--all`.
+  `--limit` and `--after` page; `--sync` reads the compare when it is
+  not stored and counts an amended history's lines. In the TUI,
+  `:xray compare <PR> v2 v3` opens "Versions compared" over the PR's
+  x-ray.
 - `ngt next --json` gives each row what its TUI row shows (NEX-345):
   `ci`, `review` and the approval counts as in `ngt pr list`,
   `checked_at_ms`, `waits_since_ms` (the TUI's `waits`) and `url`. The

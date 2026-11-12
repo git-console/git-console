@@ -273,6 +273,19 @@ Controls:
   with the same hidden-character marks as the PR view)
   (`crates/tui/src/components/preview.rs`). It adds no write and no
   host read.
+- `ngt xray compare` and the MCP tool `xray_compare` (NEX-345) pass the
+  paths of a stored compare to an agent: each file's `path` and
+  `previous_path`, cleaned (`text::clean`) and named in
+  `untrusted_fields`; the human output prints the same cleaned values
+  (`agent::xray_compare_records`). The two versions the caller names
+  are checked before anything runs: `vN`, or 7 to 64 hex characters
+  (`xray::pair::Named`); a whole oid goes to GitHub only as a GraphQL
+  variable and in a REST compare path, as `c` in the TUI sends it, and a
+  short one only picks a stored head. The cursor holds only numbers and
+  two checked oids. `--sync` reads what `xray pr --sync` and `r` in
+  "Versions compared" read, under the same caps, and sends nothing
+  while a stored rate limit holds. `:xray compare` opens the same view
+  as `c` in the x-ray: no new host text reaches the TUI.
 - The top line's main red badge (NEX-292) shows a repo's full name
   from the cache on every view, through `text::clean`. It adds no write
   and no host read.

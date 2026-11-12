@@ -6919,6 +6919,83 @@ mod xray {
         mock.assert_async().await;
     }
 
+    /// NEX-345: `xray compare --sync` reads the PR and its commits, then
+    /// the compare its versions name (v3 and v2 given the other way
+    /// round), and counts the amended file from its blobs (17 added, 8
+    /// removed). A second sync reads the PR again, but neither the
+    /// compare nor the blobs: a compare of two commits never changes.
+    #[tokio::test]
+    async fn xray_compare_sync_reads_and_counts_a_compare_once() {
+        use ngt_core::xray::compare::Lines;
+        let (dir, cache, id, _) = stored_tree("compare-sync").await;
+        let (server, gh) = setup().await;
+        let detail = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("fragment Detail");
+                then.status(200)
+                    .json_body(fixture("pr_detail_ratatui_1997.json"));
+            })
+            .await;
+        server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("changedFilesIfAvailable");
+                then.status(200)
+                    .json_body(fixture("pr_commits_ratatui_1997.json"));
+            })
+            .await;
+        let start = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("object(oid: $a)")
+                    .json_body_includes(json!({ "variables": { "a": V2 } }).to_string());
+                then.status(200)
+                    .json_body(fixture("compare_start_ratatui_v2_v3.json"));
+            })
+            .await;
+        mount_relation(&server, BASE, V2, MB_OLD, "diverged").await;
+        mount_relation(&server, BASE, V3, MB_OLD, "diverged").await;
+        server
+            .mock_async(|when, then| {
+                when.method("GET")
+                    .path(compare_path(V2, V3))
+                    .query_param("page", "2");
+                then.status(200)
+                    .json_body(fixture("compare_page2_ratatui_v2_v3.json"));
+            })
+            .await;
+        mount_answers(&server, "compare_answers_ratatui_v2_v3.json").await;
+        let blobs = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("byteSize");
+                then.status(200)
+                    .json_body(fixture("blobs_at_ratatui_block.json"));
+            })
+            .await;
+        let target = ngt_core::grammar::PrTarget::parse("ratatui/ratatui#1997").unwrap();
+        for _ in 0..2 {
+            ngt_core::agent::read_xray_compare(&gh, &cache, &target, ("v3", "v2"), clock)
+                .await
+                .unwrap();
+        }
+        let c = cache
+            .version_compare(id.clone(), V2.into(), V3.into())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            c.files[0].lines,
+            Lines::Counted {
+                additions: 17,
+                deletions: 8
+            }
+        );
+        detail.assert_calls_async(2).await;
+        start.assert_calls_async(1).await;
+        blobs.assert_calls_async(1).await;
+        drop(cache);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// NEX-244: GitHub sends a file in another encoding as changed text
     /// (git/git `t/t3900/ISO8859-1.txt`: 15 bytes, 24 of text, with
     /// replacement characters). Counting asks each blob's size and stores

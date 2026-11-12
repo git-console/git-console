@@ -34,3 +34,6 @@ actionable.
   (NEX-362), the rule the TUI's feeds use too (NEX-337). `repo_scope`
   only turns it into `meta` fields and words: change the rule in core,
   never in the CLI.
+- `xray compare` (NEX-345) parses its two versions and its cursor in
+  `run`, before `source`: a bad argument is `usage` (2) and reads
+  nothing, also with `--sync`.

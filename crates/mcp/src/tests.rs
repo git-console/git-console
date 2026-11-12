@@ -11,16 +11,21 @@ use super::*;
 /// `agent_context` (founder, 2026-10-25: "CLI now, one MCP tool"): 13,284
 /// bytes before, 14,582 with it. The tool's smallest useful form (`pr`,
 /// `trusted_only`, `sync`; no `max_bytes`) takes 1,298 bytes, and 14 KB
-/// would have meant cutting other tools' texts.
-const TOOLS_LIST_MAX_BYTES: usize = 14 * 1024 + 512;
+/// would have meant cutting other tools' texts. NEX-345 raised it to 16
+/// KB for `xray_compare` (founder, 2026-11-11: the compare as an MCP
+/// tool): 14,614 bytes before, 16,079 with it. Its `limit` and `after`
+/// keep a result of 300 files under `RESULT_MAX_BYTES`; the rest is the
+/// output schema every tool carries.
+const TOOLS_LIST_MAX_BYTES: usize = 16 * 1024;
 /// The gate of the `--allow-writes` form: the same list and
 /// `pr_write_send` (1,686 bytes; 13,004 in all on 2026-10-07). Only a
 /// user who turns writes on pays for the extra tool. NEX-230 raised it
 /// to 15 KB with the default form (14,827 bytes; `pr_write_send` 1,717).
 /// NEX-228 then added `xray_pr`'s `limit` and `after` (14,991 bytes in
 /// all). NEX-236 raised it to 16 KB for `agent_context` (15,001 before,
-/// 16,299 with it).
-const TOOLS_LIST_WRITES_MAX_BYTES: usize = 16 * 1024;
+/// 16,299 with it). NEX-345 raised it to 18 KB for `xray_compare`, as
+/// the default form (17,796 bytes with it).
+const TOOLS_LIST_WRITES_MAX_BYTES: usize = 18 * 1024;
 
 /// Run a future that is ready at once (the fake runners below).
 fn now<F: Future>(f: F) -> F::Output {
@@ -256,6 +261,7 @@ fn every_tool_is_read_only_and_mirrors_a_command() {
             "pr_threads",
             "pr_overlap",
             "xray_pr",
+            "xray_compare",
             "ci_failures",
             "activity",
             "landed",
@@ -400,6 +406,14 @@ fn arguments_become_the_command_line() {
             json!({ "pr": "o/r#1", "limit": 20, "after": "x1.20.ab" })
         ),
         "ngt --json xray pr --limit=20 --after=x1.20.ab -- o/r#1"
+    );
+    // NEX-345: the versions go after `--` too, in the order given.
+    assert_eq!(
+        ok(
+            "xray_compare",
+            json!({ "pr": "o/r#1", "a": "v2", "b": "-v3", "all": true, "sync": true })
+        ),
+        "ngt --json xray compare --all --limit=100 --sync -- o/r#1 v2 -v3"
     );
     assert_eq!(
         ok("ci_failures", json!({ "pr": "o/r#1", "max_bytes": 2048 })),

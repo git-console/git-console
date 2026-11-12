@@ -31,6 +31,7 @@ ngt ci failures OWNER/NAME#N --ndjson [--max-bytes N]
 ngt pr threads OWNER/NAME#N --ndjson [--sync] [--unresolved] [--after CURSOR]
 ngt pr overlap --ndjson [--repo OWNER/NAME]
 ngt xray pr   OWNER/NAME#N --ndjson [--sync] [--limit N] [--after CURSOR]
+ngt xray compare OWNER/NAME#N vA vB --ndjson [--sync] [--all] [--limit N] [--after CURSOR]
 ngt pr reply  OWNER/NAME#N THREAD --ndjson --body TEXT [--confirm PLAN_ID]
 ngt pr resolve OWNER/NAME#N THREAD --ndjson [--confirm PLAN_ID]
 ngt watch pr  OWNER/NAME#N --until checks|failure|ready|merged|review
@@ -44,7 +45,8 @@ ngt sync      --ndjson
 - The cache only, by default: fast, and it makes no network call. Check
   the age of the data: `meta.synced_at_ms` in `activity`, `landed`,
   `pr status`, `pr threads` and `xray pr`; `meta.sources[].synced_at_ms`
-  in `next`; `meta.files_read_at_ms` in `pr overlap`; each row's
+  in `next`; `meta.files_read_at_ms` in `pr overlap`;
+  `meta.compared_at_ms` in `xray compare`; each row's
   `read_at_ms` in `search`. `ci failures`, `ci rerun` and the writes read
   GitHub at each call (`meta.read_at_ms`). Add `--sync` to read GitHub
   first, or run `ngt sync` for every section; it costs rate limit and
@@ -52,7 +54,7 @@ ngt sync      --ndjson
 - A stream without an `end` record was cut. Do not trust it.
 - Without a shell, use the MCP server `ngt mcp` if the user added it
   (`ngt skill install` prints the line for each client). Its tools
-  `next`, `agent_context` (records, not Markdown), `pr_status`, `pr_threads`, `pr_overlap`, `xray_pr`, `ci_failures`,
+  `next`, `agent_context` (records, not Markdown), `pr_status`, `pr_threads`, `pr_overlap`, `xray_pr`, `xray_compare`, `ci_failures`,
   `activity`, `landed`, `search` and `sync` run these commands and return their `--json`
   object; arguments are the flags (`max_bytes` for `--max-bytes`). Call
   `sync` before `search` or `pr_overlap` when their data is old.
@@ -147,6 +149,14 @@ ngt sync      --ndjson
   out of the PR, `not_known` says why a thread's commit is not known.
   Use it to see whether a thread was written on code that a later push
   changed or removed.
+- **What changed since v3?** `ngt xray compare OWNER/NAME#N v3 v5
+  --ndjson --sync`: the files the PR changed between two versions (the
+  numbers of `xray pr`, or head oids), with line counts. After a new
+  base (`how: new_base`) the counts are the PR's own change at each
+  version (`own_now`, `own_was`), never the base's lines;
+  `rebase_only: true` means nothing of the PR's own changed. A number
+  can name another head after a sync: reuse `meta.a_head` and
+  `meta.b_head` to repeat the exact compare.
 - **Wait for CI, a review or the merge?** Do not poll yourself: run
   `ngt watch pr OWNER/NAME#N --until checks` in a background monitor
   (Claude Code's Monitor tool). It prints a line only when something

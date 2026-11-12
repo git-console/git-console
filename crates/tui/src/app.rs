@@ -15,6 +15,7 @@ use ngt_core::grammar::{self, BarOutcome, PrCommand, PrTarget};
 use ngt_core::history;
 use ngt_core::review::{self, Write, WriteContext, WriteKind, WriteTarget};
 use ngt_core::session::{Command, CopyWhat, Section, Update};
+use ngt_core::xray::pair::Named;
 use ngt_proto::PrId;
 use tokio::sync::mpsc;
 
@@ -572,6 +573,9 @@ pub struct App {
     /// The PR `:xray pr` looks up: its tree opens when it is found
     /// (NEX-33).
     xray_target: Option<PrTarget>,
+    /// `:xray compare` (NEX-345): the two versions its tree compares
+    /// once it opens.
+    xray_compare: Option<(Named, Named)>,
     /// `:ci rerun`: say how to re-run once the checks open.
     ci_rerun_hint: bool,
     /// A review write from the bar, until its dialog opens (NEX-45).
@@ -768,6 +772,7 @@ impl App {
             finding: None,
             ci_target: None,
             xray_target: None,
+            xray_compare: None,
             ci_rerun_hint: false,
             bar_write: None,
             merge_sent: None,
@@ -1888,6 +1893,24 @@ impl App {
                 }
                 self.ci_target = None;
                 self.xray_target = Some(target.clone());
+                self.xray_compare = None;
+                self.send(Command::Find(target));
+            }
+            // NEX-345: the tree opens when the PR is found, and the two
+            // versions compared over it when its commits are read.
+            grammar::Command::Xray(grammar::XrayCommand::Compare(args)) => {
+                if args.all {
+                    return Err("--all is for the shell; here l shows the folded files".into());
+                }
+                let a = Named::parse(&args.a).map_err(|e| e.to_string())?;
+                let b = Named::parse(&args.b).map_err(|e| e.to_string())?;
+                let target = self.bar_target(&args.pr)?;
+                if let Some(bar) = self.bar.as_mut() {
+                    bar.finding(target.clone());
+                }
+                self.ci_target = None;
+                self.xray_target = Some(target.clone());
+                self.xray_compare = Some((a, b));
                 self.send(Command::Find(target));
             }
             grammar::Command::Search(args) => {
@@ -3386,9 +3409,11 @@ impl App {
                     self.bar = None;
                     self.close_to_root();
                     if self.xray_target.take().as_ref() == Some(target) {
-                        self.handle_action(Action::Push(Box::new(
-                            crate::components::xray::XrayView::new((**pr).clone(), None),
-                        )));
+                        let mut view = crate::components::xray::XrayView::new((**pr).clone(), None);
+                        if let Some((a, b)) = self.xray_compare.take() {
+                            view = view.comparing(a, b);
+                        }
+                        self.handle_action(Action::Push(Box::new(view)));
                     } else if self.ci_target.take().as_ref() == Some(target) {
                         self.handle_action(Action::Ci(pr.clone()));
                         if std::mem::take(&mut self.ci_rerun_hint) {
@@ -3419,6 +3444,7 @@ impl App {
                 }
                 if self.xray_target.as_ref() == Some(target) {
                     self.xray_target = None;
+                    self.xray_compare = None;
                 }
                 if self.bar_write.as_ref().is_some_and(|w| w.target == *target) {
                     self.bar_write = None;

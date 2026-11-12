@@ -256,6 +256,27 @@ without `--after`.
 | `not_known` | `oid` (`null`), `why` (`not_read`: stored before ngt read thread commits, `--sync` tells; `no_commit`: GitHub names none; `beyond_list`: the list was cut at 250; `old_list`: the commits were read for an older head, or the PR's head is not known, so a commit pushed since may be the thread's; `--sync` tells), `threads`, `open_threads`, `thread_ids`, `trust` |
 | `end` | `count`, `more` (`true`: commits after this page), `next` (the cursor for `--after`; `null` on the last page) |
 
+## `ngt xray compare <PR> <A> <B>` (NEX-345)
+
+Two versions of a PR compared, from the cache (`--sync` reads the PR,
+its commits and the compare first, and counts an amended history's
+lines): `meta`, one `file` record per file the PR changed (by path),
+then with `--all` the files that only moved with a new base and the
+files only the new base changed, `end`. `A` and `B` are `vN` (the
+numbers `xray pr` prints) or a head oid (whole, or 7+ hex characters of
+a version's head); the older comes first. A number names a version as
+ngt stored the versions, so `meta` always gives both heads: pass them to
+repeat the exact compare. `--limit N` (1 to 300) prints at most N
+files; pass `end.next` with `--after` for the next page, with the same
+`--all`. After the compare is read again the cursor is `cursor_gone`
+(7). No stored compare: `not_found` (4), `--sync` reads it.
+
+| Record | Fields |
+|---|---|
+| `meta` | `schema`, `command` (`"xray compare"`), `account`, `read_at_ms`, `pr`, `pr_id`, `a_head`, `b_head` (the older head and the newer), `a_version`, `b_version` (`null`: not a numbered version), `versions_read_at_ms` (`null`: no versions stored), `compared_at_ms` (when GitHub was read), `how` (`pushed`: one merge base, a plain push; `rewritten`: one merge base, amended or squashed; `new_base`: the merge bases differ; `base_not_known`: a head is in the base), `base_oid`, `a_merge_base`, `b_merge_base`, `rebase_only` (`true`: after a new base nothing of the PR's own changed), `complete` (`false`: stopped at 300 paths), `own_complete` (`null` with one merge base), `totals` (`additions`, `deletions`, `not_counted`, `was`: after a new base the PR's own change at the older version) or `null`, `no_totals` (why `totals` is `null`: `base_not_known`, `own_not_read`, `own_list_cut`, `to_count`, `not_known`), `pr_files`, `moved_files`, `base_files` (counts; listed only with `--all`), `to_count` (files ngt still counts: `--sync`), `files_listed`, `files_left`, `untrusted_fields`, `trust` |
+| `file` | `group` (`pr`, `moved`, `base`), `path`, `previous_path`, `status`, `change` (`A`, `D`, `M`, `R`, `C`, `=`, `?`), `dir`, `additions` and `deletions` (one merge base: between the two heads; else `null`), `own_now` and `own_was` (after a new base, for the PR's files and those that only moved: `additions`, `deletions` of the PR's own change at the newer and the older version; else `null`), `not_counted` (`null` with counts; else why: `directory`, `to_count`, `base_not_known`, `base_not_checked`, `own_list_cut`, `own_not_read`, `binary`, `too_large`, `not_text`, `not_given`, `not_utf8`, `not_known`, `moved` (no own sizes stored), `base`), `changed_by_pr` (`true`, `false`, or `"unknown"`: GitHub sent no patch to tell, or a head is in the base), `trust` |
+| `end` | `count`, `more`, `next` (the cursor for `--after`; `null` on the last page) |
+
 ## `ngt xray path <OWNER/NAME> <PATH>` (NEX-234)
 
 A path of a repo, from the cache (`--sync` reads GitHub first): the open

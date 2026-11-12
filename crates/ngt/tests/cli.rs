@@ -1843,6 +1843,176 @@ mod agent {
         }
     }
 
+    /// ratatui/ratatui#1997 as `xray compare` reads it (NEX-345): its
+    /// detail, commits and versions, and two stored compares.
+    fn compare_store(name: &str) -> (Sandbox, fixture::Events) {
+        let sb = Sandbox::new(name);
+        let store = events(&sb);
+        store.store_detail(include_str!(
+            "../../github/tests/fixtures/pr_detail_ratatui_1997.json"
+        ));
+        store.store_commits(
+            "ratatui/ratatui",
+            1997,
+            include_str!("../../github/tests/fixtures/pr_commits_ratatui_1997.json"),
+        );
+        let now = ngt_core::time::now_ms();
+        let pr = ("ratatui/ratatui", 1997);
+        store.store_compare(pr.0, pr.1, fixture::ratatui::v2_v3(now, true));
+        store.store_compare(pr.0, pr.1, fixture::ratatui::v3_group(now));
+        (sb, store)
+    }
+
+    fn compare_json(out: &Output) -> serde_json::Value {
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let mut v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        for key in ["read_at_ms", "versions_read_at_ms", "compared_at_ms"] {
+            v["meta"][key] = "[time]".into();
+        }
+        v
+    }
+
+    /// NEX-345: `xray compare` from stored compares. v3 and v2 given the
+    /// other way round: the older comes first, and both heads print. v2
+    /// to v3 is an amend (one merge base: counts between the heads); v3
+    /// to the group after it (named by a short oid; it has no number) is
+    /// a new base: the PR's own change at each version, the base's 42
+    /// files counted in meta and listed only with --all.
+    #[test]
+    fn xray_compare_json_is_golden() {
+        let (sb, _store) = compare_store("agent-compare");
+        let pr = "ratatui/ratatui#1997";
+        let amend = compare_json(&sb.run(&["xray", "compare", pr, "v3", "v2", "--json"], &[]));
+        assert_eq!(amend["meta"]["a_head"], fixture::ratatui::V2);
+        assert_eq!(amend["meta"]["b_head"], fixture::ratatui::V3);
+        insta::assert_json_snapshot!("xray_compare_amend", amend);
+        let base = compare_json(&sb.run(&["xray", "compare", pr, "v3", "1c3c9cf", "--json"], &[]));
+        insta::assert_json_snapshot!("xray_compare_new_base", base);
+        let all = compare_json(&sb.run(
+            &["xray", "compare", pr, "v3", "1c3c9cf", "--all", "--json"],
+            &[],
+        ));
+        let items = all["items"].as_array().unwrap();
+        assert_eq!(items.len(), 48);
+        assert_eq!(
+            items[..6],
+            base["items"].as_array().unwrap()[..],
+            "the PR's first"
+        );
+        assert!(items[6..].iter().all(|f| f["group"] == "base"
+            && f["not_counted"] == "base"
+            && f["changed_by_pr"] == false));
+        assert_eq!(all["meta"]["files_listed"], 48);
+        // Repeat the exact compare with the printed heads.
+        let (a, b) = (
+            base["meta"]["a_head"].as_str().unwrap(),
+            base["meta"]["b_head"].as_str().unwrap(),
+        );
+        let again = compare_json(&sb.run(&["xray", "compare", pr, a, b, "--json"], &[]));
+        assert_eq!(again, base);
+    }
+
+    /// `--limit` pages the files, the PR's first; `--after` takes the
+    /// `next` of the page before. A cursor of another compare, or with
+    /// --all on one page only, is a usage error; after the compare is
+    /// read again it is gone (7).
+    #[test]
+    fn xray_compare_pages_with_limit_and_after() {
+        let (sb, store) = compare_store("agent-compare-pages");
+        let pr = "ratatui/ratatui#1997";
+        let args = ["xray", "compare", pr, "v3", "1c3c9cf", "--all", "--ndjson"];
+        let mut paths = Vec::new();
+        let mut next: Option<String> = None;
+        let mut pages = 0;
+        loop {
+            let mut line: Vec<&str> = args.to_vec();
+            line.extend(["--limit", "20"]);
+            if let Some(n) = &next {
+                line.extend(["--after", n.as_str()]);
+            }
+            let page = records(&sb.run(&line, &[]));
+            assert_eq!(page[0]["files_left"], [28, 8, 0][pages]);
+            pages += 1;
+            paths.extend(
+                page.iter()
+                    .filter_map(|r| r["path"].as_str().map(str::to_owned)),
+            );
+            next = page.last().unwrap()["next"].as_str().map(str::to_owned);
+            if next.is_none() {
+                break;
+            }
+        }
+        assert_eq!(pages, 3);
+        let whole = records(&sb.run(&args, &[]));
+        let want: Vec<String> = whole
+            .iter()
+            .filter_map(|r| r["path"].as_str().map(str::to_owned))
+            .collect();
+        assert_eq!(paths, want, "each file once, in order");
+        let first = records(&sb.run(&[&args[..], &["--limit", "5"]].concat(), &[]));
+        let cursor = first.last().unwrap()["next"].as_str().unwrap().to_owned();
+        for wrong in [
+            &["xray", "compare", pr, "v2", "v3", "--after", &cursor][..],
+            &["xray", "compare", pr, "v3", "1c3c9cf", "--after", &cursor],
+            &["xray", "compare", pr, "v3", "1c3c9cf", "--after", "c1.x"],
+        ] {
+            let out = sb.run(wrong, &[]);
+            assert_eq!(out.status.code(), Some(2), "{wrong:?}: {out:?}");
+        }
+        let later = ngt_core::time::now_ms() + 1_000;
+        store.store_compare("ratatui/ratatui", 1997, fixture::ratatui::v3_group(later));
+        let out = sb.run(&[&args[..], &["--after", &cursor]].concat(), &[]);
+        assert_eq!(out.status.code(), Some(7), "{out:?}");
+        assert_eq!(json_error(&out)["error"]["code"], "cursor_gone");
+    }
+
+    /// No stored compare, a version ngt does not know: `not_found` with
+    /// the next step. A bad version, the same head twice, --fields and a
+    /// limit out of 1 to 300 are usage errors, before any read.
+    #[test]
+    fn xray_compare_says_what_to_do() {
+        let (sb, _store) = compare_store("agent-compare-wrong");
+        let pr = "ratatui/ratatui#1997";
+        let out = sb.run(&["xray", "compare", pr, "v1", "v3", "--json"], &[]);
+        assert_eq!(out.status.code(), Some(4), "{out:?}");
+        let e = json_error(&out);
+        let (message, hint) = (
+            e["error"]["message"].as_str().unwrap(),
+            e["error"]["remediation"].as_str().unwrap(),
+        );
+        assert!(
+            message.contains("1673ecb and de5cbc7") && hint.contains("--sync"),
+            "{message} {hint}"
+        );
+        let out = sb.run(&["xray", "compare", pr, "v9", "v3", "--json"], &[]);
+        assert_eq!(out.status.code(), Some(4), "{out:?}");
+        let message = json_error(&out)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(message.contains("v1 to v3"), "{message}");
+        let out = sb.run(&["xray", "compare", "o/r#1", "v1", "v2", "--json"], &[]);
+        assert_eq!(out.status.code(), Some(4), "{out:?}");
+        for args in [
+            &["xray", "compare", pr, "v3", "de5cbc7"][..],
+            &["xray", "compare", pr, "v3", "head"],
+            &["xray", "compare", pr, "v0", "v3"],
+            &["xray", "compare", pr, "v2", "v3", "--fields", "path"],
+            &["xray", "compare", pr, "v2", "v3", "--limit", "0"],
+            &["xray", "compare", pr, "v2", "v3", "--limit", "301"],
+            &["xray", "compare", pr, "v2"],
+            &["xray", "compare", "not a pr", "v2", "v3"],
+        ] {
+            let out = sb.run(args, &[]);
+            assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+        }
+    }
+
     /// Without a stored detail: `not_found` with the hint to sync. Paging
     /// flags, and a PR on another host, are refused.
     #[test]
@@ -3594,7 +3764,7 @@ mod mcp {
         let list = c.request("tools/list", serde_json::json!({ "_meta": meta }));
         assert_eq!(
             list["result"]["tools"].as_array().unwrap().len(),
-            12,
+            13,
             "{list}"
         );
         let found = c.request(
@@ -4034,6 +4204,122 @@ mod mcp {
             assert_eq!(json_error(&out)["error"]["code"], code);
             assert_eq!(cached(), before, "{code}: the stored commits stay");
         }
+    }
+
+    /// NEX-345: `xray compare --sync` honours a rate limit: a 429 on the
+    /// PR's read stops it (exit 5) and leaves the stored compare as it
+    /// was; the next `--sync` sends nothing while the stored limit holds
+    /// (NEX-350).
+    #[test]
+    fn xray_compare_sync_stops_at_a_rate_limit_and_keeps_the_cache() {
+        let sb = Sandbox::new("compare-sync-held");
+        let gh = FakeGitHub::start();
+        let env = gh.env();
+        let env: Vec<(&str, &str)> = env.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let out = sb.run(&["xray", "pr", PR, "--sync", "--json"], &env);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let older = "ab".repeat(20);
+        let mut stored = fixture::ratatui::v2_v3(ngt_core::time::now_ms(), true);
+        (stored.a, stored.b) = (older.clone(), gh.head());
+        let store = fixture::Events::new(&sb.root.join("cache"), &sb.root.join("state"));
+        store.store_compare("cli/cli", 13798, stored);
+        let args = ["xray", "compare", PR, older.as_str(), &gh.head(), "--json"];
+        let cached = || {
+            let out = sb.run(&args, &[]);
+            assert_eq!(out.status.code(), Some(0), "{out:?}");
+            let mut v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            v["meta"]["read_at_ms"] = "[time]".into();
+            v
+        };
+        let before = cached();
+        assert_eq!(before["meta"]["totals"]["additions"], 17);
+        gh.fail_next(
+            "pr",
+            429,
+            Some(("retry-after", "600")),
+            serde_json::json!({ "message": "You have exceeded a secondary rate limit." }),
+        );
+        // Reads of the PR and after it; connecting asks for the viewer.
+        let reads = || {
+            gh.requests()
+                .into_iter()
+                .filter(|k| *k != "viewer")
+                .collect::<Vec<_>>()
+        };
+        let sent = reads().len();
+        let out = sb.run(&[&args[..], &["--sync"]].concat(), &env);
+        assert_eq!(out.status.code(), Some(5), "{out:?}");
+        assert_eq!(json_error(&out)["error"]["code"], "rate_limited");
+        assert_eq!(reads()[sent..], ["pr"]);
+        assert_eq!(cached(), before, "the stored compare stays");
+        let sent = reads().len();
+        let out = sb.run(&[&args[..], &["--sync"]].concat(), &env);
+        assert_eq!(out.status.code(), Some(5), "{out:?}");
+        assert_eq!(reads().len(), sent, "nothing read during the hold");
+    }
+
+    /// NEX-345: the `xray_compare` tool runs `xray compare`: the CLI's
+    /// records, 100 files a call, each page under the result limit, and
+    /// `after` goes on. 300 files with long paths are too large for one
+    /// result.
+    #[test]
+    fn the_compare_tool_pages_what_the_cli_prints() {
+        let sb = Sandbox::new("mcp-compare");
+        let store = fixture::Events::new(&sb.root.join("cache"), &sb.root.join("state"));
+        store.store_detail(include_str!(
+            "../../github/tests/fixtures/pr_detail_ratatui_1997.json"
+        ));
+        store.store_commits(
+            "ratatui/ratatui",
+            1997,
+            include_str!("../../github/tests/fixtures/pr_commits_ratatui_1997.json"),
+        );
+        let mut big = fixture::ratatui::v2_v3(ngt_core::time::now_ms(), true);
+        let one = big.files[0].clone();
+        big.files = (0..300)
+            .map(|i| {
+                let mut f = one.clone();
+                f.path = format!(
+                    "{}{i:03}.rs",
+                    "ratatui-widgets/src/a-long-module-name/".repeat(3)
+                );
+                f
+            })
+            .collect();
+        store.store_compare("ratatui/ratatui", 1997, big);
+        let pr = "ratatui/ratatui#1997";
+        let whole = sb.run(&["xray", "compare", pr, "v2", "v3", "--json"], &[]);
+        assert_eq!(whole.status.code(), Some(0), "{whole:?}");
+        assert!(
+            whole.stdout.len() > ngt_mcp::RESULT_MAX_BYTES,
+            "300 files are too large for a result: {} bytes",
+            whole.stdout.len()
+        );
+        let cli: serde_json::Value = serde_json::from_slice(&whole.stdout).unwrap();
+        let mut c = Client::start(&sb, &[], &[]);
+        c.initialize();
+        let mut items = Vec::new();
+        let mut after: Option<String> = None;
+        loop {
+            let mut args = serde_json::json!({ "pr": pr, "a": "v2", "b": "v3" });
+            if let Some(a) = &after {
+                args["after"] = a.clone().into();
+            }
+            let r = c.call("xray_compare", args);
+            assert_eq!(r["isError"], false, "{r}");
+            let page = &r["structuredContent"];
+            assert_eq!(page["meta"]["command"], "xray compare");
+            assert!(page.to_string().len() <= ngt_mcp::RESULT_MAX_BYTES);
+            assert!(page["items"].as_array().unwrap().len() <= 100);
+            items.extend(page["items"].as_array().unwrap().iter().cloned());
+            match page["end"]["next"].as_str() {
+                Some(next) => after = Some(next.to_owned()),
+                None => break,
+            }
+        }
+        assert_eq!(serde_json::Value::from(items), cli["items"]);
+        let (status, _, stderr) = c.finish();
+        assert_eq!(status, Some(0), "{stderr}");
     }
 
     /// NEX-234: `xray path --sync` reads the path's facts and the merged

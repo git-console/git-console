@@ -17,7 +17,7 @@ actionable.
   (`--flag=value`, values after `--`) and runs `ngt_cli::run`; never
   write a second implementation in `crates/mcp`. A new tool or argument
   updates the golden `tools/list` snapshot; its gate refuses removals
-  and new required arguments, and `tools/list` stays under 14.5 KB (ADR
+  and new required arguments, and `tools/list` stays under 16 KB (ADR
   0028; NEX-207 raised it from 12 KB, NEX-236 from 13 KB, each with a
   measured reason).
   rmcp logs whole results at `debug` and client text at `info`: the
@@ -29,3 +29,6 @@ actionable.
   `crates/ngt/tests/cli.rs`); the stateless revision needs
   `io.modelcontextprotocol/protocolVersion` and `…/clientCapabilities`
   in each request's `_meta`.
+- `xray_compare` (NEX-345) raised the `tools/list` caps to 16 KB and 18
+  KB (16,079 and 17,796 bytes): a tool with paging costs about 1.5 KB,
+  most of it the output schema. Measure both forms before a new tool.

@@ -509,6 +509,187 @@ pub async fn xray(
     Ok(xray_human(meta, &rows, end, src.now_ms, &src.account))
 }
 
+/// `ngt xray compare` (NEX-345): two versions of a PR compared, from the
+/// stored compare. Without one: `not_found`, with the hint to pass
+/// `--sync`. `synced`: `--sync` read the versions in this run.
+pub async fn xray_compare(
+    target: &ngt_core::grammar::PrTarget,
+    args: &ngt_core::grammar::XrayCompareArgs,
+    page: (Option<&agent::CompareCursor>, Option<usize>),
+    synced: bool,
+    out: OutputMode,
+    src: &Source,
+) -> Result<String> {
+    let pick = agent::pick_compare(&src.cache, target, &args.a, &args.b, synced).await?;
+    let compare = src
+        .cache
+        .version_compare(
+            pick.pr.summary.id.clone(),
+            pick.a.head.clone(),
+            pick.b.head.clone(),
+        )
+        .await?
+        .ok_or_else(|| {
+            Error::not_cached(format!(
+                "the compare of {} and {} is not in the local cache",
+                short_head(&pick.a.head),
+                short_head(&pick.b.head)
+            ))
+        })?;
+    let vis = src.cache.visibility().await?;
+    let records = agent::xray_compare_records(
+        &src.account,
+        &pick,
+        &compare,
+        args.all,
+        page,
+        src.now_ms,
+        &vis,
+    )?;
+    let (meta, end) = (&records[0], &records[records.len() - 1]);
+    let rows = records[1..records.len() - 1].to_vec();
+    if out != OutputMode::Human {
+        return Ok(render(out, meta.clone(), rows, end.clone(), None));
+    }
+    Ok(xray_compare_human(meta, &rows, end, src.now_ms))
+}
+
+fn short_head(oid: &str) -> String {
+    oid.chars().take(7).collect()
+}
+
+/// `xray compare` for people, in the TUI's words: the range and how the
+/// versions relate, a line per file, what is folded, and how old.
+fn xray_compare_human(meta: &Value, rows: &[Value], end: &Value, now_ms: i64) -> String {
+    let side = |v: &str, h: &str| {
+        let head = short_head(meta[h].as_str().unwrap_or_default());
+        match meta[v].as_u64() {
+            Some(n) => format!("v{n} {head}"),
+            None => head,
+        }
+    };
+    let how = match meta["how"].as_str().unwrap_or_default() {
+        "pushed" | "rewritten" => "same base",
+        "new_base" => "new base",
+        _ => "base not known",
+    };
+    let size = |v: &Value| {
+        format!(
+            "+{} −{}",
+            v["additions"].as_u64().unwrap_or_default(),
+            v["deletions"].as_u64().unwrap_or_default()
+        )
+    };
+    let plural = |n: u64, one: &str, many: &str| {
+        if n == 1 {
+            format!("1 {one}")
+        } else {
+            format!("{n} {many}")
+        }
+    };
+    let pr_files = meta["pr_files"].as_u64().unwrap_or_default();
+    let summary = if meta["rebase_only"] == true {
+        "rebase only: no change of the PR's own".to_owned()
+    } else {
+        let files = plural(pr_files, "file", "files");
+        match (&meta["totals"], meta["no_totals"].as_str()) {
+            (t, _) if t.is_object() => {
+                let mut text = format!("{files} · {}", size(t));
+                if t["was"].is_object() {
+                    text.push_str(&format!(" (was {}) the PR's own change", size(&t["was"])));
+                }
+                match t["not_counted"].as_u64().unwrap_or_default() {
+                    0 => text,
+                    n => format!("{text} · {n} not counted"),
+                }
+            }
+            (_, Some("to_count")) => format!("{files} · lines still to count: run with --sync"),
+            (_, Some("own_list_cut")) => {
+                format!(
+                    "{files} · no total: GitHub lists at most 300 files of a version's own change"
+                )
+            }
+            (_, Some("own_not_read")) => {
+                format!("{files} · no total: the PR's own change was not read")
+            }
+            (_, Some("base_not_known")) => {
+                format!("{files} · a head is in the base: no line counts")
+            }
+            _ => format!("{files} · no total"),
+        }
+    };
+    let mut lines = vec![format!(
+        "{} · {}..{} · {how} · {summary}",
+        meta["pr"].as_str().unwrap_or_default(),
+        side("a_version", "a_head"),
+        side("b_version", "b_head"),
+    )];
+    if meta["complete"] == false {
+        lines.push("first 300 paths; more not listed".into());
+    }
+    for r in rows {
+        let counts = if r["additions"].is_u64() {
+            size(r)
+        } else if r["own_now"].is_object() {
+            format!("{} (was {})", size(&r["own_now"]), size(&r["own_was"]))
+        } else {
+            match r["not_counted"].as_str().unwrap_or_default() {
+                "directory" => "directory".into(),
+                "to_count" => "not counted yet: run with --sync".into(),
+                "base_not_checked" => "not known if it changed".into(),
+                "own_list_cut" => "not counted: GitHub's list was cut".into(),
+                "too_large" => "too large to count".into(),
+                "not_given" => "no count from GitHub".into(),
+                "not_utf8" => "not UTF-8 text".into(),
+                "not_text" => "not text".into(),
+                "moved" => "same at both heads".into(),
+                "base" => "the base's change".into(),
+                other => other.replace('_', " "),
+            }
+        };
+        let path = match r["previous_path"].as_str() {
+            Some(old) => format!("{old} → {}", r["path"].as_str().unwrap_or_default()),
+            None => r["path"].as_str().unwrap_or_default().to_owned(),
+        };
+        lines.push(format!(
+            "  {} {path}  {counts}",
+            r["change"].as_str().unwrap_or_default()
+        ));
+    }
+    let moved = meta["moved_files"].as_u64().unwrap_or_default();
+    let base = meta["base_files"].as_u64().unwrap_or_default();
+    let listed = rows.iter().any(|r| r["group"] != "pr");
+    let mut folded = Vec::new();
+    if moved > 0 {
+        folded.push(format!(
+            "{} only moved with the new base",
+            plural(moved, "file", "files")
+        ));
+    }
+    if base > 0 {
+        folded.push(format!(
+            "{} only the base changed",
+            plural(base, "file", "files")
+        ));
+    }
+    if !folded.is_empty() && !listed {
+        lines.push(format!("{}: --all lists them", folded.join(" · ")));
+    }
+    if let (Some(left), Some(next)) = (meta["files_left"].as_u64(), end["next"].as_str())
+        && left > 0
+    {
+        lines.push(format!("{left} more files: --after {next}"));
+    }
+    lines.push(format!(
+        "compared {} · heads {} {} · {}",
+        ngt_core::time::ago(now_ms, meta["compared_at_ms"].as_i64().unwrap_or_default()),
+        meta["a_head"].as_str().unwrap_or_default(),
+        meta["b_head"].as_str().unwrap_or_default(),
+        meta["account"].as_str().unwrap_or_default()
+    ));
+    lines.join("\n")
+}
+
 /// `ngt xray path` (NEX-234): the records, or the four sections for
 /// people. Cache only; `--sync` read the host before.
 pub async fn xray_path(
@@ -2104,6 +2285,43 @@ mod tests {
             "kind": "push", "ref": "refs/heads/main", "actor": null });
         let line = super::human(&event, NOW);
         assert!(line.ends_with("  (unknown)"), "{line}");
+    }
+
+    /// NEX-345: `xray compare` for people, as cli/cli#14356 v8..v9 reads
+    /// (live, 2026-11-12): the range and how the versions relate, the
+    /// PR's own change, the folded files with how to list them, and both
+    /// whole heads to repeat the compare.
+    #[test]
+    fn xray_compare_says_the_range_and_what_folds() {
+        let a = "fb27f6df842f12d5eb3441cc27d834313642bf92";
+        let b = "d5fb2b8a50d82e0a0155d69b55b302624dfbf255";
+        let meta = serde_json::json!({
+            "pr": "cli/cli#14356", "account": "me@github.com",
+            "a_head": a, "b_head": b, "a_version": 8, "b_version": 9,
+            "how": "new_base", "rebase_only": false, "complete": true,
+            "totals": { "additions": 0, "deletions": 0, "not_counted": 0,
+                        "was": { "additions": 4, "deletions": 0 } },
+            "no_totals": null, "pr_files": 1, "moved_files": 156, "base_files": 15,
+            "files_left": 0, "compared_at_ms": NOW - 60_000,
+        });
+        let rows = [serde_json::json!({
+            "group": "pr", "path": "AGENTS.md", "previous_path": null, "change": "M",
+            "additions": null, "deletions": null,
+            "own_now": { "additions": 0, "deletions": 0 },
+            "own_was": { "additions": 4, "deletions": 0 }, "not_counted": null,
+        })];
+        let end = serde_json::json!({ "count": 1, "more": false, "next": null });
+        assert_eq!(
+            xray_compare_human(&meta, &rows, &end, NOW),
+            format!(
+                "cli/cli#14356 · v8 fb27f6d..v9 d5fb2b8 · new base · 1 file · +0 −0 (was +4 −0) \
+                 the PR's own change\n  \
+                 M AGENTS.md  +0 −0 (was +4 −0)\n\
+                 156 files only moved with the new base · 15 files only the base changed: \
+                 --all lists them\n\
+                 compared 1m ago · heads {a} {b} · me@github.com"
+            )
+        );
     }
 
     /// NEX-233: versions for people: each before its commits; a replaced

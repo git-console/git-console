@@ -239,6 +239,17 @@ pub async fn source(
                     .await?;
                 tracing::info!("PR detail and commits read for a command");
             }
+            ngt_cli::Fetch::XrayCompare { target, a, b } => {
+                ngt_core::agent::read_xray_compare(
+                    &c.provider,
+                    &c.cache,
+                    target,
+                    (a, b),
+                    ngt_core::time::now_ms,
+                )
+                .await?;
+                tracing::info!("PR detail, commits and a compare read for a command");
+            }
             ngt_cli::Fetch::XrayPath(ask) => {
                 let out = ngt_core::agent::read_xray_path(
                     &c.provider,

@@ -199,7 +199,10 @@ each one.
 | Enter | `:next`, on a `≃` line | list the open PRs that close the same issue; Enter there opens one (NEX-261) |
 
 The x-ray's `c` picker takes the popup keys to move, Enter to compare
-and `esc` or `q` to close (NEX-233).
+and `esc` or `q` to close (NEX-233). `:xray compare <PR> v2 v3` (or two
+head oids; the `<PR>` can be left out for the selected one) opens the
+PR's x-ray and, when its commits are read, "Versions compared" over it,
+as `c` and Enter there do; Back goes to the x-ray (NEX-345).
 
 In "Versions compared", Enter on a file opens the line diff between the
 two versions at that file (NEX-233); after a rebase, the PR's own change

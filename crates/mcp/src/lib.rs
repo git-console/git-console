@@ -92,6 +92,10 @@ const NEXT_LIMIT: (u64, u64) = (30, 50);
 /// record takes about 370 to 460 bytes, so 120 stay under
 /// [`RESULT_MAX_BYTES`] with room for the threads (NEX-228).
 const XRAY_LIMIT: (u64, u64) = (100, 120);
+/// `xray_compare`: files per call (the CLI: all, pages of at most 300).
+/// A file record takes about 400 to 600 bytes with a long path, so 100
+/// stay under [`RESULT_MAX_BYTES`] (NEX-345).
+const COMPARE_LIMIT: (u64, u64) = (100, 100);
 /// `pr_threads` and `ci_failures`: the text budget, the CLI's default
 /// (32 KB) up to 48 KB, so that a whole result stays under
 /// [`RESULT_MAX_BYTES`].
@@ -361,6 +365,49 @@ const TOOLS: &[ToolDef] = &[
             SYNC,
         ],
         records: &["xray pr"],
+        open_world: true,
+        sends: false,
+    },
+    // NEX-345.
+    ToolDef {
+        name: "xray_compare",
+        title: "Versions compared",
+        description: "Two versions of a PR compared: the files the PR changed between them, with line counts, both heads and the merge bases.",
+        command: &["xray", "compare"],
+        params: &[
+            PR,
+            needed(
+                "a",
+                Kind::Text,
+                Place::Positional,
+                "vN (as xray_pr numbers them) or a head oid.",
+            ),
+            needed("b", Kind::Text, Place::Positional, "The other version."),
+            param(
+                "all",
+                Kind::Bool,
+                Place::Switch("--all"),
+                "Also list the files a new base changed.",
+            ),
+            param(
+                "limit",
+                Kind::Int {
+                    min: 1,
+                    max: COMPARE_LIMIT.1,
+                    default: COMPARE_LIMIT.0,
+                },
+                Place::Flag("--limit"),
+                "Files per call.",
+            ),
+            param(
+                "after",
+                Kind::Text,
+                Place::Flag("--after"),
+                "The `end.next` of an earlier call.",
+            ),
+            SYNC,
+        ],
+        records: &["xray compare"],
         open_world: true,
         sends: false,
     },

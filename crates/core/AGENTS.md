@@ -651,6 +651,13 @@ actionable.
   (NEX-350). `sync_section` stores a search's limit but checks none:
   the session's schedule and `agent::sync_all_with` check before it.
 
+- `xray compare` (NEX-345): `xray::pair` is the one rule that turns
+  `vN` or an oid into two heads, older first; the CLI, the MCP tool and
+  the TUI's `:xray compare` all use it. A version number is a place in
+  the stored versions, not a fact of GitHub's: every record prints both
+  heads. `agent::sync_compare` reads a compare only when it is not
+  stored (two commits never change), so a second `--sync` reads the PR
+  again but not the compare or its blobs.
 - Capture log lines in a test with `Logs::install` (session tests) or
   `search::tests::captured` (GitHub client), never with a bare
   `tracing::subscriber::set_default` or `with_default` (NEX-364).

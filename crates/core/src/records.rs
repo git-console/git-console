@@ -1616,6 +1616,153 @@ pub struct XrayThreads {
     pub trust: Trust,
 }
 
+// `ngt xray compare` (NEX-345)
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum XrayCompareRecord {
+    Meta(Box<XrayCompareMeta>),
+    File(Box<XrayCompareFile>),
+    End(OneEnd),
+}
+
+/// Lines a change adds and removes.
+#[derive(Debug, Clone, Copy, Serialize, JsonSchema)]
+pub struct LineCounts {
+    pub additions: u64,
+    pub deletions: u64,
+}
+
+/// What the PR's files add up to.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct XrayCompareTotals {
+    /// One merge base: the lines between the two heads. After a new base:
+    /// the PR's own change at the newer version.
+    pub additions: u64,
+    pub deletions: u64,
+    /// The PR's files with no count (a directory, a binary, a large
+    /// file, no count from GitHub): not in the sums.
+    pub not_counted: usize,
+    /// After a new base: the PR's own change at the older version;
+    /// `null` with one merge base.
+    pub was: Option<LineCounts>,
+}
+
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct XrayCompareMeta {
+    pub schema: u32,
+    pub command: &'static str,
+    pub account: String,
+    pub read_at_ms: i64,
+    pub pr: String,
+    /// The PR's stable ID (`pr:gh:<repo_id>:<number>`).
+    pub pr_id: String,
+    /// The older version's head and the newer one's: pass them to repeat
+    /// this exact compare.
+    pub a_head: String,
+    pub b_head: String,
+    /// Their version numbers as ngt stored the versions; `null`: not a
+    /// numbered version (a group whose push boundaries are not known, or
+    /// a commit no stored version has as its head).
+    pub a_version: Option<u32>,
+    pub b_version: Option<u32>,
+    /// When the versions that give the numbers were read; `null`: the
+    /// versions are not stored.
+    pub versions_read_at_ms: Option<i64>,
+    /// When the compare was read from GitHub. A compare of two commits
+    /// never changes; only the counts ngt still makes (`to_count`) grow.
+    pub compared_at_ms: i64,
+    /// `pushed` (one merge base, the newer head descends from the older
+    /// one), `rewritten` (one merge base, history amended or squashed),
+    /// `new_base` (the merge bases differ) or `base_not_known` (a head is
+    /// in the base, as for a merged PR).
+    pub how: &'static str,
+    /// The PR's base when the compare was read, and each head's merge
+    /// base with it; `null`: not known.
+    pub base_oid: String,
+    pub a_merge_base: Option<String>,
+    pub b_merge_base: Option<String>,
+    /// After a new base: no file of the PR's own changed. `false` also
+    /// when ngt cannot tell (a list GitHub cut).
+    pub rebase_only: bool,
+    /// Every path that differs is listed: `false` when GitHub or the tree
+    /// walk stopped at 300 paths.
+    pub complete: bool,
+    /// After a new base: GitHub listed each version's whole own change
+    /// (`false`: a list stopped at 300 files; `null`: not read). `null`
+    /// with one merge base.
+    pub own_complete: Option<bool>,
+    /// The sums over the PR's files; `null` when ngt cannot sum them
+    /// whole (`no_totals` says why).
+    pub totals: Option<XrayCompareTotals>,
+    /// Why `totals` is `null`: `base_not_known`, `own_not_read`,
+    /// `own_list_cut`, `to_count` (files ngt still counts; `--sync`
+    /// counts them) or `not_known` (a file GitHub did not count). `null`
+    /// with totals.
+    pub no_totals: Option<&'static str>,
+    /// The files the PR changed between the two versions.
+    pub pr_files: usize,
+    /// After a new base: files both heads hold the same, which only moved
+    /// with the new base. Listed only with `--all`.
+    pub moved_files: usize,
+    /// After a new base: files only the new base changed (a directory
+    /// counts once). Listed only with `--all`.
+    pub base_files: usize,
+    /// Files ngt counts itself (an amended or squashed history) and has
+    /// not counted yet: `--sync` counts them.
+    pub to_count: usize,
+    /// `file` records this command lists in all: the PR's files, and with
+    /// `--all` the others.
+    pub files_listed: usize,
+    /// Files after this page (`--limit`); 0 on the last page.
+    pub files_left: usize,
+    pub untrusted_fields: Untrusted,
+    pub trust: Trust,
+}
+
+/// One file that differs between the two versions.
+#[derive(Debug, Clone, Serialize, JsonSchema)]
+pub struct XrayCompareFile {
+    /// `pr` (the PR changed it), `moved` (both heads hold the same file;
+    /// only with `--all`) or `base` (only the new base changed it; only
+    /// with `--all`).
+    pub group: &'static str,
+    pub path: String,
+    /// The old path of a rename GitHub found; `null`: none.
+    pub previous_path: Option<String>,
+    /// `added`, `removed`, `modified`, `renamed`, `copied`, `changed` or
+    /// `unchanged`, between the two heads.
+    pub status: String,
+    /// The same as one letter, as the TUI shows it: A, D, M, R, C, `=`
+    /// (the same at both heads: a file that only moved with the new
+    /// base), or `?` for a status ngt does not know.
+    pub change: String,
+    /// A whole directory: the tree walk does not list what is inside.
+    pub dir: bool,
+    /// One merge base: the lines between the two heads; `null` when not
+    /// counted (`not_counted` says why) or after a new base.
+    pub additions: Option<u64>,
+    pub deletions: Option<u64>,
+    /// After a new base: the PR's own change to the file at the newer
+    /// version (its head against its merge base) and at the older one,
+    /// for the PR's files and those that only moved; `null` otherwise. A
+    /// file the newer version no longer changes has `own_now` 0 and 0.
+    pub own_now: Option<LineCounts>,
+    pub own_was: Option<LineCounts>,
+    /// Why the file has no counts: `directory`, `to_count` (ngt counts
+    /// it; `--sync`), `base_not_known`, `base_not_checked`,
+    /// `own_list_cut`, `own_not_read`, `binary`, `too_large`, `not_text`,
+    /// `not_given` (GitHub gave no count), `not_utf8`, `not_known`,
+    /// `moved` (no own sizes stored) or `base` (the base's lines are
+    /// never counted). `null` with counts.
+    pub not_counted: Option<&'static str>,
+    /// The PR changed the file between the two versions: `true` for the
+    /// PR's files, `false` for the others; `unknown` after a new base
+    /// when GitHub sent no patch to tell, or when a head is in the base.
+    pub changed_by_pr: OrUnknown<bool>,
+    pub trust: Trust,
+}
+
 // `ngt watch pr`
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
@@ -2374,6 +2521,7 @@ pub const COMMANDS: &[&str] = &[
     "pr threads",
     "agent-context",
     "xray pr",
+    "xray compare",
     "xray path",
     "ci rerun",
     "ci failures",
@@ -2440,6 +2588,7 @@ pub fn schema_of(command: &str) -> Option<schemars::Schema> {
         "pr overlap" => generator().into_root_schema_for::<OverlapRecord>(),
         "pr threads" => generator().into_root_schema_for::<ThreadsRecord>(),
         "xray pr" => generator().into_root_schema_for::<XrayRecord>(),
+        "xray compare" => generator().into_root_schema_for::<XrayCompareRecord>(),
         "xray path" => generator().into_root_schema_for::<XrayPathRecord>(),
         "ci rerun" => generator().into_root_schema_for::<RerunRecord>(),
         "ci failures" => generator().into_root_schema_for::<FailuresRecord>(),

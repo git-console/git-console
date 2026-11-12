@@ -95,7 +95,7 @@ fn mcp_help() -> String {
     format!(
         "Serve the agent commands as MCP tools on stdin and stdout.
 
-For MCP clients such as Claude Code, Codex, VS Code and Cursor: the client starts `ngt mcp` and talks JSON-RPC to it. Stdout carries only MCP messages; logs go to the log file. Each tool runs the CLI command of the same name and returns its `--json` object: next, agent_context, pr_status, pr_threads, pr_overlap, xray_pr, ci_failures, activity, landed, search and sync, and pr_write_plan, which shows what a review write or a CI re-run would send and sends nothing. By default the server sends no writes. --account (or NGT_ACCOUNT) fixes the account for the whole process.
+For MCP clients such as Claude Code, Codex, VS Code and Cursor: the client starts `ngt mcp` and talks JSON-RPC to it. Stdout carries only MCP messages; logs go to the log file. Each tool runs the CLI command of the same name and returns its `--json` object: next, agent_context, pr_status, pr_threads, pr_overlap, xray_pr, xray_compare, ci_failures, activity, landed, search and sync, and pr_write_plan, which shows what a review write or a CI re-run would send and sends nothing. By default the server sends no writes. --account (or NGT_ACCOUNT) fixes the account for the whole process.
 
 To add it to Claude Code, run:
   {}
@@ -166,6 +166,11 @@ pub enum XrayCommand {
     /// A pull request's commits, each with its review threads.
     #[command(long_about = XRAY_HELP)]
     Pr(XrayPrArgs),
+    // NEX-345.
+    /// Two versions of a pull request compared: the files the PR changed
+    /// between them.
+    #[command(long_about = XRAY_COMPARE_HELP)]
+    Compare(XrayCompareArgs),
     /// A path of a repo: open PRs on it, merged PRs, owners, and files
     /// that change with it.
     #[command(long_about = XRAY_PATH_HELP)]
@@ -196,6 +201,30 @@ pub struct XrayPathArgs {
 pub struct XrayPrArgs {
     /// A pull request: `owner/repo#123`, a URL, or a stable ID.
     pub pr: String,
+}
+
+const XRAY_COMPARE_HELP: &str = "Two versions of a pull request compared: the files the PR changed between them.
+
+A version is vN (such as v3, the numbers `xray pr` prints) or a head commit's oid (7 to 40 hex characters; a short oid must start the head of one version). A number names a version as ngt stored it: a sync that learns of a new push can number the versions again. The output always prints both head oids: pass them to repeat the exact compare. The older version comes first, whatever the order you give.
+
+From the cache: a compare of two commits never changes, so ngt keeps it. --sync reads the PR and its commits from GitHub first (as `xray pr --sync`), then the compare when it is not stored (1 GraphQL query and 1 to 3 REST compares), then counts the lines of an amended or squashed history from the two versions' files (at most 20 MB of file text a run). Without --sync and no stored compare: not_found, with the hint to pass --sync.
+
+Records: meta (both heads and versions, how the two relate, the merge bases, the totals, whether the compare is a rebase only, and when it was read), then one `file` record for each file the PR changed: its path, its change, its line counts, or why it has none. With one merge base the counts are between the two heads. After a new base they are the PR's own change at each version (each head against its merge base): the base's lines are never counted. Files that only moved with the new base, and files only the new base changed, are counted in meta; --all lists them too, after the PR's files. --limit N prints at most N files (1 to 300); --after takes the `next` of the `end` record. In the TUI, `:xray compare` opens the versions compared over the PR's x-ray.";
+
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+pub struct XrayCompareArgs {
+    /// A pull request: `owner/repo#123`, a URL, or a stable ID.
+    pub pr: String,
+    /// One version: vN (such as v2) or a head commit's oid.
+    #[arg(value_name = "A")]
+    pub a: String,
+    /// The other version: vN or a head commit's oid.
+    #[arg(value_name = "B")]
+    pub b: String,
+    /// Also list the files that only moved with a new base, and the
+    /// files only the new base changed.
+    #[arg(long)]
+    pub all: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
@@ -848,6 +877,12 @@ const BAR_ABOUT: &[(&str, &str, &str, bool)] = &[
         false,
     ),
     (
+        "xray",
+        "compare",
+        "Compare two versions of a pull request: v2 v3, or two heads",
+        false,
+    ),
+    (
         "pr",
         "approve",
         "Approve the pull request, for its head commit",
@@ -905,8 +940,11 @@ pub fn bar_writes(parent: &str, name: &str) -> bool {
 }
 
 /// Flags the bar refuses (NEX-45): a write there opens its dialog;
-/// `pr list --head-prefix` filters only in a shell (NEX-236).
+/// `pr list --head-prefix` filters only in a shell (NEX-236); `xray
+/// compare --all` lists folded files only in a shell, the view unfolds
+/// them (NEX-345).
 const SHELL_ONLY_FLAGS: &[&str] = &[
+    "all",
     "confirm",
     "body_file",
     "head_prefix",
@@ -1275,6 +1313,41 @@ mod tests {
             })),
             "the board"
         );
+    }
+
+    /// NEX-345: `xray compare <PR> <A> <B>` is one grammar for the bar
+    /// and the shell; in the bar a left-out PR is the selected one, and
+    /// `--all` is for the shell (hidden there, but it parses).
+    #[test]
+    fn xray_compare_takes_a_pr_and_two_versions() {
+        let compare = |pr: &str, all| {
+            BarOutcome::Run(Command::Xray(XrayCommand::Compare(XrayCompareArgs {
+                pr: pr.into(),
+                a: "v2".into(),
+                b: "v3".into(),
+                all,
+            })))
+        };
+        assert_eq!(
+            parse_bar("xray compare o/r#1 v2 v3").unwrap(),
+            compare("o/r#1", false)
+        );
+        assert_eq!(
+            parse_bar_in("xray compare v2 v3", Some("pr:gh:1:7")).unwrap(),
+            compare("pr:gh:1:7", false)
+        );
+        assert_eq!(
+            parse_bar_in("xray compare v2 v3 --all", Some("pr:gh:1:7")).unwrap(),
+            compare("pr:gh:1:7", true)
+        );
+        assert_eq!(
+            parse_bar("xray compare o/r#1 v2").unwrap_err().to_string(),
+            "missing argument: <B>; usage: xray compare <PR> <A> <B>"
+        );
+        let cli = Bar::try_parse_from(["xray", "compare", "o/r#1", "v2", "v3", "--all"]).unwrap();
+        assert_eq!(BarOutcome::Run(cli.command), compare("o/r#1", true));
+        let help = bar_help(&["xray".into(), "compare".into()]);
+        assert!(!help.contains("--all"), "{help}");
     }
 
     /// NEX-32: `search` takes the rest of the line as terms; at least one.

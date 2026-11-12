@@ -23,6 +23,7 @@ pub mod commit_diff;
 pub mod compare;
 pub mod compare_diff;
 pub mod interdiff;
+pub mod pair;
 pub mod path;
 pub mod since;
 pub mod version_diff;

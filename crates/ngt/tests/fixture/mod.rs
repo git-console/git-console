@@ -538,6 +538,28 @@ impl Events {
         self.store_list(full_name, number, answer, false);
     }
 
+    /// Store a compare of two versions of a stored PR (`xray compare`,
+    /// NEX-345); returns its read time.
+    pub fn store_compare(
+        &self,
+        full_name: &str,
+        number: u64,
+        compare: ngt_core::xray::compare::Compare,
+    ) -> i64 {
+        let at = compare.fetched_at_ms;
+        let id = self
+            .rt
+            .block_on(self.cache.find_pr(full_name.into(), number))
+            .unwrap()
+            .expect("the PR is stored");
+        assert!(
+            self.rt
+                .block_on(self.cache.record_version_compare(id, compare))
+                .unwrap()
+        );
+        at
+    }
+
     fn store_list(&self, full_name: &str, number: u64, answer: &str, versions: bool) {
         let mut list = ngt_github::commits::from_answer(answer, ngt_core::time::now_ms()).unwrap();
         if !versions {
@@ -553,5 +575,100 @@ impl Events {
                 .block_on(self.cache.record_pr_commits(id, list))
                 .unwrap()
         );
+    }
+}
+
+/// ratatui/ratatui#1997's compares (NEX-345), as ngt's GitHub client
+/// read them from the answers recorded in `crates/github/tests/fixtures`.
+#[allow(dead_code)]
+pub mod ratatui {
+    use ngt_core::diff::FileStatus;
+    use ngt_core::xray::compare::{Compare, CompareFile, How, Lines, Own, Size};
+
+    pub const V2: &str = "9428c2a438aad89269e7be3b8d254f57aca92dad";
+    pub const V3: &str = "de5cbc7ac9d5cdc5e1b68c88d7eae39c6b51a46d";
+    pub const GROUP: &str = "1c3c9cff55ab8acfbbe6cbb02a7718f6b4df028d";
+    const BASE: &str = "2b0a044cedfc3f58c99ef8ac21f83d20432c2144";
+    const MB_OLD: &str = "98f85b86502fca754ec25698298684e9acbda746";
+
+    /// v2 to v3: one merge base, the history amended. ngt counted the one
+    /// file from its two blobs (git's `--numstat`: 17 added, 8 removed);
+    /// `counted: false` is the compare before counting.
+    pub fn v2_v3(at_ms: i64, counted: bool) -> Compare {
+        Compare {
+            a: V2.into(),
+            b: V3.into(),
+            base_oid: BASE.into(),
+            a_base: Some(MB_OLD.into()),
+            b_base: Some(MB_OLD.into()),
+            how: How::Rewritten,
+            files: vec![CompareFile {
+                path: "ratatui-widgets/src/block.rs".into(),
+                previous_path: None,
+                status: FileStatus::Modified,
+                dir: false,
+                a_blob: Some("499ba0b5a86918d54696fac10d334393db4480a7".into()),
+                b_blob: Some("a6cc9e1ba749ef22b78da7707c33e534c470b34e".into()),
+                lines: if counted {
+                    Lines::Counted {
+                        additions: 17,
+                        deletions: 8,
+                    }
+                } else {
+                    Lines::NotCounted
+                },
+                from_base: None,
+            }],
+            complete: true,
+            own_complete: None,
+            fetched_at_ms: at_ms,
+        }
+    }
+
+    /// v3 to the group after it: a new base. 6 files of the PR's own
+    /// (GitHub's counts of each version's own change) and 42 of the
+    /// base's, 20 of them whole directories.
+    pub fn v3_group(at_ms: i64) -> Compare {
+        let v: serde_json::Value =
+            serde_json::from_str(include_str!("compare_ratatui_v3_group.json")).unwrap();
+        let text = |x: &serde_json::Value| x.as_str().map(str::to_owned);
+        let size = |x: &serde_json::Value| Size {
+            additions: x[0].as_u64().unwrap(),
+            deletions: x[1].as_u64().unwrap(),
+        };
+        let files = v["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| CompareFile {
+                path: text(&f["path"]).unwrap(),
+                previous_path: None,
+                status: FileStatus::parse(f["status"].as_str().unwrap()),
+                dir: f["dir"].as_bool().unwrap(),
+                a_blob: text(&f["a_blob"]),
+                b_blob: text(&f["b_blob"]),
+                lines: if f["own"].is_null() {
+                    Lines::NotCounted
+                } else {
+                    Lines::Own(Own {
+                        now: size(&f["own"]["now"]),
+                        was: size(&f["own"]["was"]),
+                    })
+                },
+                from_base: f["from_base"].as_bool(),
+            })
+            .collect();
+        Compare {
+            a: text(&v["a"]).unwrap(),
+            b: text(&v["b"]).unwrap(),
+            base_oid: text(&v["base_oid"]).unwrap(),
+            a_base: text(&v["a_base"]),
+            b_base: text(&v["b_base"]),
+            how: How::NewBase,
+            files,
+            complete: true,
+            own_complete: Some(true),
+            fetched_at_ms: at_ms,
+        }
     }
 }

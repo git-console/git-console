@@ -24031,6 +24031,75 @@ mod xray_view {
         h
     }
 
+    /// NEX-345: `:xray compare <PR> v2 v1` opens the tree, and when the
+    /// read of its commits ends, the versions compared over it, the older
+    /// first: the same view and read as `c` there. Back goes to the tree.
+    /// A version the PR does not have says why, over the tree.
+    #[test]
+    fn the_bar_opens_two_versions_compared() {
+        let open = |line: &str, answers: &[bool]| {
+            let mut h = Harness::new(IconSet::Unicode).with(normal());
+            h.press(KeyCode::Char(':'));
+            type_text(&mut h, line);
+            h.press(KeyCode::Enter);
+            let target = commands_of(&mut h)
+                .into_iter()
+                .find_map(|c| match c {
+                    Command::Find(t) => Some(t),
+                    _ => None,
+                })
+                .expect("a lookup");
+            h.app.update(&Update::Found {
+                target,
+                pr: Box::new(queue()[0].clone()),
+            });
+            assert_eq!(h.app.view_name(), "x-ray");
+            for &reading in answers {
+                h.app.update(&Update::Xray {
+                    id: queue()[0].id.clone(),
+                    stored: std::sync::Arc::new(versioned()),
+                    reading,
+                    files_of: None,
+                });
+            }
+            h
+        };
+        let pr_ref = queue()[0].pr_ref.to_string();
+        let line = format!("xray compare {pr_ref} v2 v1");
+        let mut h = open(&line, &[true]);
+        assert_eq!(h.app.view_name(), "x-ray", "the read of the commits runs");
+        let _ = commands_of(&mut h);
+        h.app.update(&Update::Xray {
+            id: queue()[0].id.clone(),
+            stored: std::sync::Arc::new(versioned()),
+            reading: false,
+            files_of: None,
+        });
+        assert_eq!(h.app.view_name(), "Versions compared");
+        assert!(commands_of(&mut h).contains(&Command::Compare {
+            id: queue()[0].id.clone(),
+            a: oid('9'),
+            b: oid('a'),
+            refresh: false,
+        }));
+        let screen = h.screen(100, 12);
+        assert!(screen.contains("v1..v2"), "{screen}");
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.view_name(), "x-ray");
+        // The tree's own answers later open nothing more.
+        h.app.update(&Update::Xray {
+            id: queue()[0].id.clone(),
+            stored: std::sync::Arc::new(versioned()),
+            reading: false,
+            files_of: None,
+        });
+        assert_eq!(h.app.view_name(), "x-ray");
+        let h = open(&format!("xray compare {pr_ref} v9 v1"), &[false]);
+        assert_eq!(h.app.view_name(), "x-ray");
+        let screen = h.screen(160, 12);
+        assert!(screen.contains("v9 is not a version"), "{screen}");
+    }
+
     /// The versions with the gone commit under v1 and commit b unfolded.
     fn versions_unfolded(icons: IconSet) -> Harness {
         let mut h = versioned_tree(icons);

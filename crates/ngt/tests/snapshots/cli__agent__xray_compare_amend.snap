@@ -1,0 +1,76 @@
+---
+source: crates/ngt/tests/cli.rs
+expression: amend
+---
+{
+  "end": {
+    "count": 1,
+    "more": false,
+    "next": null,
+    "type": "end"
+  },
+  "items": [
+    {
+      "additions": 17,
+      "change": "M",
+      "changed_by_pr": true,
+      "deletions": 8,
+      "dir": false,
+      "group": "pr",
+      "not_counted": null,
+      "own_now": null,
+      "own_was": null,
+      "path": "ratatui-widgets/src/block.rs",
+      "previous_path": null,
+      "status": "modified",
+      "trust": {
+        "confidentiality": "public",
+        "integrity": "untrusted"
+      },
+      "type": "file"
+    }
+  ],
+  "meta": {
+    "a_head": "9428c2a438aad89269e7be3b8d254f57aca92dad",
+    "a_merge_base": "98f85b86502fca754ec25698298684e9acbda746",
+    "a_version": 2,
+    "account": "speed@github.com",
+    "b_head": "de5cbc7ac9d5cdc5e1b68c88d7eae39c6b51a46d",
+    "b_merge_base": "98f85b86502fca754ec25698298684e9acbda746",
+    "b_version": 3,
+    "base_files": 0,
+    "base_oid": "2b0a044cedfc3f58c99ef8ac21f83d20432c2144",
+    "command": "xray compare",
+    "compared_at_ms": "[time]",
+    "complete": true,
+    "files_left": 0,
+    "files_listed": 1,
+    "how": "rewritten",
+    "moved_files": 0,
+    "no_totals": null,
+    "own_complete": null,
+    "pr": "ratatui/ratatui#1997",
+    "pr_files": 1,
+    "pr_id": "pr:gh:600886023:1997",
+    "read_at_ms": "[time]",
+    "rebase_only": false,
+    "schema": 1,
+    "to_count": 0,
+    "totals": {
+      "additions": 17,
+      "deletions": 8,
+      "not_counted": 0,
+      "was": null
+    },
+    "trust": {
+      "confidentiality": "public",
+      "integrity": "untrusted"
+    },
+    "type": "meta",
+    "untrusted_fields": [
+      "path",
+      "previous_path"
+    ],
+    "versions_read_at_ms": "[time]"
+  }
+}

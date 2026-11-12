@@ -26,6 +26,7 @@ use ngt_core::cache::{PrSummary, ThreadRecord};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ngt_core::xray::compare::Step;
+use ngt_core::xray::pair::Named;
 use ngt_core::xray::versions::{CiState, Commits, How, ReviewState, Version};
 use ngt_core::xray::{Kind, Stored, Tree, Unknown};
 use ratatui::Frame;
@@ -241,6 +242,10 @@ pub struct XrayView {
     /// Compares that came while this view lived, by their two heads
     /// (NEX-346): newer than the read that built `stored`.
     compared: BTreeMap<(String, String), Step>,
+    /// `:xray compare` (NEX-345): the two versions to compare once the
+    /// read of the commits ends, and the compare view it opens then.
+    comparing: Option<(Named, Named)>,
+    then: Option<Action>,
 }
 
 /// Versions whose `c` choice the view keeps: more than PRs have.
@@ -352,12 +357,65 @@ impl XrayView {
             message: None,
             widths: Widths::default(),
             compared: BTreeMap::new(),
+            comparing: None,
+            then: None,
         };
         if let Some(d) = detail {
             v.take_detail(d);
         }
         v.build();
         v
+    }
+
+    /// `:xray compare` (NEX-345): open the compare of versions `a` and
+    /// `b` over this tree when the read of its commits ends, so the
+    /// numbers name the versions GitHub has now.
+    pub fn comparing(mut self, a: Named, b: Named) -> Self {
+        self.comparing = Some((a, b));
+        self
+    }
+
+    /// The compare `:xray compare` asked for, now that the read ended:
+    /// its view, or why the versions name no compare. `synced`: the read
+    /// succeeded.
+    fn open_asked(&mut self, synced: bool) {
+        let Some((a, b)) = self.comparing.take() else {
+            return;
+        };
+        let versions = self.stored.as_ref().and_then(|s| s.versions.as_ref());
+        match ngt_core::xray::pair::pair(&a, &b, versions, synced) {
+            Ok((a, b)) => self.then = Some(self.compare_heads(&a, &b)),
+            Err(e) => self.message = Some(Message::failure(e.to_string())),
+        }
+    }
+
+    /// The compare of two picked heads: over the tree's versions when
+    /// both are versions, else by their short oids (no thread places).
+    fn compare_heads(
+        &self,
+        a: &ngt_core::xray::pair::Picked,
+        b: &ngt_core::xray::pair::Picked,
+    ) -> Action {
+        if let (Some(older), Some(newer)) = (a.place, b.place) {
+            return self.compare(older, newer);
+        }
+        let side = |p: &ngt_core::xray::pair::Picked, version| super::compare::Side {
+            head: p.head.clone(),
+            label: p.head.chars().take(7).collect(),
+            version,
+        };
+        let threads = super::compare::Threads {
+            threads: self.threads.clone(),
+            commits_of: self.thread_commits.clone(),
+            at_ms: self.detail_at_ms,
+        };
+        Action::Push(Box::new(super::compare::CompareView::new(
+            self.pr.clone(),
+            side(a, 0),
+            side(b, 1),
+            threads,
+            None,
+        )))
     }
 
     /// The PR's host ID, when the opener knows it (the PR view).
@@ -1723,6 +1781,13 @@ impl Component for XrayView {
         Some(Command::XrayLeft(self.pr.id.clone()))
     }
 
+    /// A compare `:xray compare` asked for must not open over this view
+    /// after another view was on top (NEX-345).
+    fn came_back(&mut self) {
+        self.comparing = None;
+        self.then = None;
+    }
+
     fn keymap(&self) -> &'static [Entry] {
         KEYS
     }
@@ -1852,6 +1917,10 @@ impl Component for XrayView {
         }
     }
 
+    fn take_action(&mut self) -> Option<Action> {
+        self.then.take()
+    }
+
     fn take_message(&mut self) -> Option<Message> {
         self.message.take()
     }
@@ -1905,6 +1974,9 @@ impl Component for XrayView {
                 }
                 self.stored = Some(Arc::clone(stored));
                 self.build();
+                if !*reading && files_of.is_none() {
+                    self.open_asked(true);
+                }
             }
             // A compare read or counted while this view lives (NEX-346).
             Update::Compare {
@@ -1925,6 +1997,8 @@ impl Component for XrayView {
                 None => {
                     self.reading = false;
                     self.error = Some(format!("reading the commits failed: {message}"));
+                    // What is stored still names the versions.
+                    self.open_asked(false);
                 }
             },
             _ => {}
