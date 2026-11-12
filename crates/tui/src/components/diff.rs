@@ -976,6 +976,9 @@ pub struct DiffView {
     compared: Option<Arc<ngt_core::xray::compare_diff::WholeDiff>>,
     /// Where a versions diff tells its opener the file it left on.
     left_at: Option<FileAt>,
+    /// The file not read yet that the user moved to, as last told to the
+    /// session (NEX-370).
+    read_next: Option<usize>,
     /// The diff and its rows, built by core (NEX-109).
     diff: Option<Arc<DiffRows>>,
     /// The diff is for the PR's latest known head.
@@ -1157,6 +1160,7 @@ impl DiffView {
             text_misfit: HashSet::new(),
             compared: None,
             left_at: None,
+            read_next: None,
             diff: None,
             current: false,
             error: None,
@@ -6108,6 +6112,24 @@ impl Component for DiffView {
             .as_ref()
             .filter(|q| q.editing())
             .map(FilterLine::typing_hints)
+    }
+
+    /// A versions diff still read (NEX-370): the file in view, when it is
+    /// not read yet and was not told before.
+    fn wants_read_next(&mut self) -> Option<Command> {
+        let v = self.versions.as_ref()?;
+        self.compared.as_ref().filter(|w| w.reading)?;
+        let i = self.file_at(self.top.get())?;
+        if !self.waiting(i) || self.read_next == Some(i) {
+            return None;
+        }
+        self.read_next = Some(i);
+        Some(Command::CompareDiffAt {
+            id: self.id().clone(),
+            a: v.a.clone(),
+            b: v.b.clone(),
+            file: i,
+        })
     }
 
     /// The `/` filter's search (NEX-296), when its query, its rows or the

@@ -654,6 +654,10 @@ actionable.
   together. Blobs are keyed by `BlobAt`, so a list that differs costs
   one more query per file, never a wrong file. A failed read ahead
   sets `file_by_file`, and the per-file rules apply as before.
+  The step in flight holds the `Job`: a move to a file not read yet
+  (`CompareDiffAt`, NEX-370) waits in the session loop and
+  `Job::prefer` takes it before the next step, after `ahead_to`, so
+  blobs read ahead are never read again.
 
 - A sync that asks the host outside a section's schedule (`:next`,
   the world sync, `pr list --sync`) checks `events::rate_limit_held`

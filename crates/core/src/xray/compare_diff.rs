@@ -10,7 +10,10 @@
 //! has no lines. The own changes are read once for all files.
 //!
 //! The files are read in order: the chosen file first, alone, then the
-//! files after it, then those before it. After the first, the blobs of
+//! files after it, then those before it. When the user moves to a file
+//! not read yet, the files left are read in the same order from that
+//! file (NEX-370, `Job::prefer`): the step in flight and the blobs it
+//! read ahead finish first. After the first, the blobs of
 //! the next files are read ahead in one request, up to `AHEAD_BLOBS`
 //! (NEX-365: with one query per file, the 157 files of cli/cli#14356
 //! v8..v9 took 204 to 262 s; read ahead, 55 to 61 s). Blobs the cache
@@ -166,6 +169,21 @@ impl Job {
     /// Every file is read, or said why not.
     pub fn done(&self) -> bool {
         self.next >= self.order.len()
+    }
+
+    /// Read file `i` next, then the files left after it, then those
+    /// before it (NEX-370): the user moved to it. Files whose blobs were
+    /// read ahead stay first, so no blob is read twice. A file read
+    /// already, or read ahead, keeps its place. True when the order
+    /// changed.
+    pub fn prefer(&mut self, i: usize) -> bool {
+        let from = self.next.max(self.ahead_to).min(self.order.len());
+        let left = &mut self.order[from..];
+        if left.first().is_none_or(|&k| k == i) || !left.contains(&i) {
+            return false;
+        }
+        left.sort_unstable_by_key(|&k| (k < i, k));
+        true
     }
 
     /// The next file's colours, in read order: its path and job.
@@ -503,5 +521,40 @@ fn assemble(
         reading: false,
         budget_reached: false,
         error: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job(n: usize, first: usize) -> Job {
+        let paths = (0..n).map(|i| format!("f{i}.rs")).collect();
+        let id = ngt_proto::PrId {
+            host: ngt_proto::Host::github_com(),
+            repo_db_id: 1,
+            number: 1,
+        };
+        Job::new(id, "a".into(), "b".into(), paths, first)
+    }
+
+    /// NEX-370: the file the user moved to is read next, then the files
+    /// after it, then those before it. Files read, and files whose blobs
+    /// were read ahead, keep their place.
+    #[test]
+    fn the_file_in_view_is_read_next() {
+        let mut j = job(8, 2);
+        // f2 and f3 read; f4's blobs read ahead, f4 not read yet.
+        j.next = 2;
+        j.ahead_to = 3;
+        assert!(j.prefer(6));
+        assert_eq!(j.order, [2, 3, 4, 6, 7, 0, 1, 5]);
+        // Already next, read ahead, or read: no change.
+        assert!(!j.prefer(6));
+        assert!(!j.prefer(4));
+        assert!(!j.prefer(2));
+        assert_eq!(j.order, [2, 3, 4, 6, 7, 0, 1, 5]);
+        // Out of range: no change.
+        assert!(!j.prefer(9));
     }
 }

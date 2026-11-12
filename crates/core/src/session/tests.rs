@@ -17188,6 +17188,145 @@ mod compare {
         assert_eq!(asked_paths(&state), asked);
     }
 
+    /// NEX-370: the user moves to a file not read yet. The read in
+    /// flight ends first; then that file is read next, for the user,
+    /// with the files after it, then those before it. No blob is read
+    /// twice, and each file gets its own blobs.
+    #[tokio::test(start_paused = true)]
+    async fn the_file_the_user_moves_to_is_read_next() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("whole-compare-moved").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_version_compare(pr_id(1), rewritten(25))
+            .await
+            .unwrap();
+        let order: Vec<usize> = [0]
+            .into_iter()
+            .chain(1..11)
+            .chain([22, 23, 24])
+            .chain(11..22)
+            .collect();
+        let batches = [&order[..1], &order[1..11], &order[11..21], &order[21..]];
+        let answer = |files: &[usize]| -> Result<Vec<Fetched>> {
+            Ok(files.iter().flat_map(|&i| grown(i + 2).unwrap()).collect())
+        };
+        state
+            .blobs_at
+            .lock()
+            .unwrap()
+            .extend(batches.iter().map(|b| answer(b)));
+        *state.serial.lock().unwrap() = Some(Duration::from_secs(1));
+        run.send(ask_whole(25, 0)).await;
+        run.until(|u| whole(u).is_some()).await;
+        // The read ahead of f1.rs to f10.rs is in flight.
+        run.send(Command::CompareDiffAt {
+            id: pr_id(1),
+            a: o('a'),
+            b: o('b'),
+            file: 22,
+        })
+        .await;
+        let moved = run
+            .until(|u| whole(u).is_some_and(|w| w.files[22].kind.is_some()))
+            .await;
+        let read: Vec<usize> = whole(&moved)
+            .unwrap()
+            .files
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.kind.is_some())
+            .map(|(i, _)| i)
+            .collect();
+        let mut want = order[..21].to_vec();
+        want.sort_unstable();
+        assert_eq!(read, want);
+        let last = run.until(|u| whole(u).is_some_and(|w| !w.reading)).await;
+        let w = whole(&last).unwrap();
+        let all: Told = (0..25)
+            .map(|i| (format!("f{i}.rs"), Ok(((i + 1) as u64, 0))))
+            .collect();
+        assert_eq!(told(w), all);
+        let asked: Vec<Vec<String>> = batches
+            .iter()
+            .map(|files| {
+                files
+                    .iter()
+                    .flat_map(|i| [format!("f{i}.rs"), format!("f{i}.rs")])
+                    .collect()
+            })
+            .collect();
+        assert_eq!(asked_paths(&state), asked);
+        assert_eq!(
+            state.lanes_of("blobs_at"),
+            [Lane::User, Lane::Background, Lane::User, Lane::Background]
+        );
+    }
+
+    /// NEX-370: a move to a file read already (or read ahead), or to a
+    /// file of another compare, changes nothing: the read goes on in its
+    /// order.
+    #[tokio::test(start_paused = true)]
+    async fn a_move_to_a_file_read_or_of_another_compare_changes_nothing() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("whole-compare-moved-read").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_version_compare(pr_id(1), rewritten(25))
+            .await
+            .unwrap();
+        let order: Vec<usize> = (0..25).collect();
+        let batches = [&order[..1], &order[1..11], &order[11..21], &order[21..]];
+        let answer = |files: &[usize]| -> Result<Vec<Fetched>> {
+            Ok(files.iter().flat_map(|&i| grown(i + 2).unwrap()).collect())
+        };
+        state
+            .blobs_at
+            .lock()
+            .unwrap()
+            .extend(batches.iter().map(|b| answer(b)));
+        *state.serial.lock().unwrap() = Some(Duration::from_secs(1));
+        run.send(ask_whole(25, 0)).await;
+        run.until(|u| whole(u).is_some()).await;
+        // f5.rs is in the read ahead in flight.
+        run.send(Command::CompareDiffAt {
+            id: pr_id(1),
+            a: o('a'),
+            b: o('b'),
+            file: 5,
+        })
+        .await;
+        run.until(|u| whole(u).is_some_and(|w| w.files[5].kind.is_some()))
+            .await;
+        run.send(Command::CompareDiffAt {
+            id: pr_id(1),
+            a: o('a'),
+            b: o('c'),
+            file: 22,
+        })
+        .await;
+        run.until(|u| whole(u).is_some_and(|w| !w.reading)).await;
+        let asked: Vec<Vec<String>> = batches
+            .iter()
+            .map(|files| {
+                files
+                    .iter()
+                    .flat_map(|i| [format!("f{i}.rs"), format!("f{i}.rs")])
+                    .collect()
+            })
+            .collect();
+        assert_eq!(asked_paths(&state), asked);
+        assert_eq!(
+            state.lanes_of("blobs_at"),
+            [
+                Lane::User,
+                Lane::Background,
+                Lane::Background,
+                Lane::Background
+            ]
+        );
+    }
+
     /// NEX-365: after a new base, each file's four blobs (both merge
     /// bases and both heads) only colour its patch of patches. The read
     /// ahead brings those of f1.rs and f2.rs in one call, and the files

@@ -928,6 +928,17 @@ pub enum Command {
         paths: Vec<String>,
         first: usize,
     },
+    /// The user moved to file `file` (an index into its `paths`) of the
+    /// whole compare of versions `a` and `b` of PR `id`, not read yet
+    /// (NEX-370): read it next, in the user lane, then the files after
+    /// it, then those before it. The step in flight ends first.
+    /// No answer of its own: the next `CompareDiff` step has the file.
+    CompareDiffAt {
+        id: PrId,
+        a: String,
+        b: String,
+        file: usize,
+    },
     /// One commit of a PR as a diff (NEX-258, commit steps; `None`: the
     /// first that is not a merge). Answered with `CommitDiff` or
     /// `CommitDiffFailed`.
@@ -6542,6 +6553,8 @@ pub async fn run<P, C, F>(
     // it, and its colours, found after its rows, one file at a time.
     let mut version_pending: Option<Pending<'_, P>> = None;
     let mut compare_diff_for: Option<PrId> = None;
+    // The file of it the user moved to (NEX-370), for its next step.
+    let mut compare_diff_at: Option<(PrId, String, String, usize)> = None;
     let mut compare_colours: CompareColours = std::collections::VecDeque::new();
     // The commit diff the user waits for (NEX-258): a newer ask replaces it.
     let mut commit_pending: Option<Pending<'_, P>> = None;
@@ -7249,9 +7262,18 @@ pub async fn run<P, C, F>(
                     version_colour_pending = None;
                     compare_colours.clear();
                     compare_diff_for = Some(id.clone());
+                    compare_diff_at = None;
                     let job = crate::xray::compare_diff::Job::new(id, a, b, paths, first);
                     // The user waits for the first file (NEX-154).
                     version_pending = Some(s.compare_step(Box::new(job), true));
+                    true
+                }
+                Some(Command::CompareDiffAt { id, a, b, file }) => {
+                    // Its step in flight holds the job: the next step
+                    // takes it.
+                    if compare_diff_for.as_ref() == Some(&id) {
+                        compare_diff_at = Some((id, a, b, file));
+                    }
                     true
                 }
                 Some(Command::CompareLeft(id)) => {
@@ -7276,6 +7298,7 @@ pub async fn run<P, C, F>(
                     // A whole compare's diff reads for nobody now (NEX-347).
                     if compare_diff_for.as_ref() == Some(&id) {
                         compare_diff_for = None;
+                        compare_diff_at = None;
                         version_pending = None;
                         version_colour_pending = None;
                         compare_colours.clear();
@@ -7630,8 +7653,13 @@ pub async fn run<P, C, F>(
                             while let Some((path, colour, start)) = job.next_colour() {
                                 compare_colours.push_back((job.id.clone(), job.a.clone(), job.b.clone(), path, colour, start));
                             }
+                            // The file the user moved to goes first, for
+                            // the user (NEX-370).
+                            let moved = compare_diff_at
+                                .take_if(|(id, a, b, _)| job.id == *id && job.a == *a && job.b == *b)
+                                .is_some_and(|(.., file)| job.prefer(file));
                             if !job.done() {
-                                version_pending = Some(s.compare_step(job, false));
+                                version_pending = Some(s.compare_step(job, moved));
                             }
                         }
                         if version_colour_pending.is_none() {

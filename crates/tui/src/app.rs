@@ -678,6 +678,8 @@ impl Sent {
             | Command::LeftPr { .. }
             | Command::XrayLeft(_)
             | Command::CompareLeft(_)
+            // Sent once per file the user moved to (NEX-370).
+            | Command::CompareDiffAt { .. }
             // A commit's files the user unfolded (NEX-33): the view
             // waits for them, and `reopen` would not ask again.
             | Command::CommitFiles { .. }
@@ -1029,9 +1031,10 @@ impl App {
     }
 
     /// Send the PRs the top view would open next, when they changed
-    /// (NEX-94), its preview's read and the diff's search (NEX-296). The
-    /// main loop asks after each frame, so a burst of keys sends one
-    /// command, not one per key.
+    /// (NEX-94), its preview's read, the diff's search (NEX-296) and the
+    /// whole compare's file to read next (NEX-370). The main loop asks
+    /// after each frame, so a burst of keys sends one command, not one
+    /// per key.
     pub fn ask_prefetch(&mut self) {
         let feed = self.top().feed_on_screen();
         if self.feed_told.as_ref() != Some(&feed) {
@@ -1052,6 +1055,9 @@ impl App {
             self.send(cmd);
         }
         if let Some(cmd) = self.top_mut().wants_search() {
+            self.send(cmd);
+        }
+        if let Some(cmd) = self.top_mut().wants_read_next() {
             self.send(cmd);
         }
     }

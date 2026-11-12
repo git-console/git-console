@@ -1017,6 +1017,12 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The whole compare's diff reads the file in view next (NEX-370). When
+  you move to a file not read yet (`}`/`{` or the files pane), the
+  query in flight ends, then that file is read for you, then the files
+  after it, then those before it. On cli/cli#14356 v8..v9 file 120
+  showed 1.8 s after the view reached it, with 53 of 157 files read;
+  before, it waited for the files before it in the read order.
 - The whole compare's diff reads its files' blobs in batches (NEX-365):
   after the chosen file, one GitHub query brings the blobs of about 5
   files (20 blobs), not one query per file. On cli/cli#14356 v8..v9

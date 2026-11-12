@@ -430,6 +430,13 @@ pub trait Component {
         None
     }
 
+    /// The file to read next (the whole compare's diff, NEX-370): the
+    /// user moved to one not read yet. The app asks after each frame, so
+    /// a burst of keys sends one.
+    fn wants_read_next(&mut self) -> Option<ngt_core::session::Command> {
+        None
+    }
+
     /// The search the view needs now (the diff's `/`, NEX-296), when its
     /// query or its rows changed since the last time. The app asks after
     /// each frame, so a burst of keys sends one search.

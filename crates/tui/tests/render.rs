@@ -25241,6 +25241,65 @@ mod xray_view {
             );
         }
 
+        /// The whole compare's file the session is told to read next
+        /// (NEX-370), and the reads `r` asks for, since the last look.
+        fn reads_of(h: &mut Harness) -> Vec<Command> {
+            h.app.ask_prefetch();
+            commands_of(h)
+                .into_iter()
+                .filter(|c| {
+                    matches!(
+                        c,
+                        Command::CompareDiffAt { .. } | Command::CompareDiff { .. }
+                    )
+                })
+                .collect()
+        }
+
+        /// NEX-370: a move to a file not read yet tells the session to
+        /// read it next, once per file; a file read, or a whole compare
+        /// read to its end, tells nothing. `r` reads from the file in
+        /// view.
+        #[test]
+        fn a_move_to_a_file_not_read_reads_it_next() {
+            let mut h = lines_shown(IconSet::Unicode, lines_of(old_session()));
+            let _ = h.screen(120, 30);
+            let _ = commands_of(&mut h);
+            assert_eq!(reads_of(&mut h), [], "src/session.rs is read");
+            let at = |file| Command::CompareDiffAt {
+                id: with_detail(MIN).summary.id,
+                a: oid('a'),
+                b: oid('c'),
+                file,
+            };
+            // To src/old.rs, not read yet.
+            h.press(KeyCode::Char('{'));
+            assert_eq!(reads_of(&mut h), [at(2)]);
+            // Back to src/session.rs, and to src/old.rs again: told once.
+            h.press(KeyCode::Char('}'));
+            assert_eq!(reads_of(&mut h), []);
+            h.press(KeyCode::Char('{'));
+            assert_eq!(reads_of(&mut h), []);
+            h.press(KeyCode::Char('{'));
+            assert_eq!(reads_of(&mut h), [at(1)]);
+            h.press(KeyCode::Char('r'));
+            assert_eq!(
+                reads_of(&mut h),
+                [Command::CompareDiff {
+                    id: with_detail(MIN).summary.id,
+                    a: oid('a'),
+                    b: oid('c'),
+                    paths: own_paths(&same_base()),
+                    first: 1,
+                }]
+            );
+            // Read to its end: nothing is waiting.
+            let diff = lines_of(old_session()).0;
+            h.app.update(&whole_of(&same_base(), &[&diff], false));
+            h.press(KeyCode::Char('{'));
+            assert_eq!(reads_of(&mut h), []);
+        }
+
         /// NEX-347: the versions diff holds every file of the compare:
         /// its files pane shows on a wide screen, as the PR's diff's does,
         /// and `t` hides it.
