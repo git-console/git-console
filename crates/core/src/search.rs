@@ -71,6 +71,21 @@ impl Query {
         self.terms.is_empty() && self.qualifiers.is_empty()
     }
 
+    /// The full `owner/name`s that positive `repo:` qualifiers ask for:
+    /// an explicit ask wins over the scope (NEX-325), as in the `/`
+    /// filter ([`crate::filter::Query::full_repos`]).
+    pub fn full_repos(&self) -> impl Iterator<Item = &str> {
+        self.qualifiers
+            .iter()
+            .filter(|q| !q.negate)
+            .flat_map(|q| match &q.test {
+                Test::Repo(needles) => needles.as_slice(),
+                _ => &[],
+            })
+            .map(|n| n.text.as_str())
+            .filter(|text| crate::filter::full_repo_name(text))
+    }
+
     /// Parse `input` as of `now_ms`. Only the qualifier names above are
     /// qualifiers: any other `name:value` is a term, as before NEX-159.
     /// A qualifier with a value it does not take is an error.
@@ -304,6 +319,11 @@ pub struct Found {
     pub commits: Vec<CommitHit>,
     /// Every landed commit that matched.
     pub commits_total: usize,
+    /// PRs that matched in repos the scope hides (NEX-325): not in
+    /// `hits` or `total`.
+    pub outside: usize,
+    /// Landed commits that matched in repos the scope hides.
+    pub commits_outside: usize,
 }
 
 /// Where the terms show in a PR: the title when one is in it, else the

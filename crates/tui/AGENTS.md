@@ -657,7 +657,13 @@ actionable.
   (`Session::scoped_world`, never the CLI's world): they hold the
   `Active` only to say what it hides (`outside` in their data), and
   `Component::on_scope_changed` reads the view on top again; the views
-  under it read again on Back. `S` has
+  under it read again on Back. Search (NEX-325) reads under it too:
+  core's `read::search` takes the scope, drops it when the query names
+  a full `repo:` outside it (`search::Query::full_repos`), and counts
+  the matches it hides (`Found::outside`). In a test, `:search` takes a
+  term or qualifier that starts with `-` only after `--`. In a live
+  check, the search input keeps the keys after `:search`: a `:` sent
+  next goes into the query, not the bar. `S` has
   priority 9 in `GLOBAL`: at 3 it pushed `s sort` out of the list's
   grid.
 

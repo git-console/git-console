@@ -258,6 +258,12 @@ pub struct SearchView {
     pane: super::preview::Pane,
     /// The rows prefetch reads (NEX-94, #460).
     prefetch: super::prefetch::Prefetch,
+    /// The scope in use (NEX-325): the session searches under it; the
+    /// view says what it hides.
+    scope: ngt_core::scope::Active,
+    /// The full repos the shown query asks for: one outside the scope is
+    /// an explicit ask, and the session searches it whatever the scope.
+    asked: Vec<String>,
 }
 
 /// One row of the list: PRs first, then landed commits.
@@ -294,6 +300,8 @@ impl SearchView {
             widths: Widths::default(),
             pane: super::preview::Pane::default(),
             prefetch: Default::default(),
+            scope: ngt_core::scope::Active::Off,
+            asked: Vec::new(),
         }
     }
 
@@ -533,12 +541,18 @@ impl SearchView {
         .into_iter()
         .flatten()
         .collect();
-        let count = if parts.is_empty() {
+        let count = match (self.hidden(found), parts.is_empty()) {
+            // Every match is outside the scope (NEX-325): never "no
+            // match"; the line under it counts them.
+            (Some((_, label)), true) => {
+                format!("No cached PR or landed commit in scope {label} matches.")
+            }
             // Why, and what helps (NEX-259): the cache holds only what
             // ngt has read.
-            "No cached PR or landed commit matches; fewer words find more.".to_owned()
-        } else {
-            parts.join(" · ")
+            (None, true) => {
+                "No cached PR or landed commit matches; fewer words find more.".to_owned()
+            }
+            (_, false) => parts.join(" · "),
         };
         let mut spans = vec![Span::raw(format!(" {count}"))];
         if !parts.is_empty() {
@@ -551,6 +565,39 @@ impl SearchView {
             ));
         }
         Line::from(spans)
+    }
+
+    /// What the scope hides of the matches (NEX-325): `2 PRs, 1 landed
+    /// commit`, and the scope's label. `None` without a scope, or when it
+    /// hides none.
+    fn hidden(&self, found: &Found) -> Option<(String, String)> {
+        let s = self.scope.scope()?;
+        let plural = |n: usize, one: &str, many: &str| match n {
+            0 => None,
+            1 => Some(format!("1 {one}")),
+            n => Some(format!("{n} {many}")),
+        };
+        let what: Vec<String> = [
+            plural(found.outside, "PR", "PRs"),
+            plural(found.commits_outside, "landed commit", "landed commits"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        (!what.is_empty()).then(|| (what.join(", "), clean(s.label())))
+    }
+
+    /// `1 PR, 2 landed commits outside scope work · S changes the scope`:
+    /// under the hits while the scope hides matches (NEX-325), as the
+    /// list's, so a hidden match is never silent.
+    fn outside_line(&self, ctx: &Ctx<'_>) -> Option<Line<'static>> {
+        let (what, label) = self.hidden(self.found.as_deref()?)?;
+        let t = ctx.theme;
+        Some(Line::from(vec![
+            Span::styled(format!(" {what} outside scope {label} · "), t.muted),
+            Span::styled("S", t.key),
+            Span::styled(" changes the scope", t.muted),
+        ]))
     }
 
     fn pr_state(hit: &Hit) -> &'static str {
@@ -747,10 +794,15 @@ impl Component for SearchView {
                 Fact::new("commits", NOT_KNOWN.to_owned()),
             ];
         };
+        // What the scope hides is counted too (NEX-325), as the list's.
+        let with = |n: usize, out: usize| match out {
+            0 => n.to_string(),
+            out => format!("{n}, {out} outside"),
+        };
         vec![
             Fact::new("query", filter_fact(Some(&self.shown))),
-            Fact::new("PRs", found.total.to_string()),
-            Fact::new("commits", found.commits_total.to_string()),
+            Fact::new("PRs", with(found.total, found.outside)),
+            Fact::new("commits", with(found.commits_total, found.commits_outside)),
         ]
     }
 
@@ -777,6 +829,18 @@ impl Component for SearchView {
     fn on_events_changed(&self) -> Option<Command> {
         // New landed commits can match before the section sync ends.
         self.ask()
+    }
+
+    /// The session searches under the scope (NEX-325): a new one asks
+    /// again.
+    fn on_scope_changed(&self) -> Option<Command> {
+        self.ask()
+    }
+
+    /// A `repo:owner/name` the scope does not hold asks for that repo:
+    /// the session searches it whatever the scope (NEX-325).
+    fn outside_scope(&self, scope: &ngt_core::scope::Scope) -> bool {
+        scope.asks_outside(self.asked.iter().map(String::as_str))
     }
 
     fn keymap(&self) -> &'static [Entry] {
@@ -872,6 +936,12 @@ impl Component for SearchView {
                 self.widths = Widths::of(found);
                 self.found = Some(Arc::clone(found));
                 self.shown = self.input.value().trim().to_owned();
+                // Core's grammar names the repos asked for; the time
+                // does not change them. A query that does not parse has
+                // no answer, only an error.
+                self.asked = ngt_core::search::Query::parse(&self.shown, 0)
+                    .map(|q| q.full_repos().map(str::to_owned).collect())
+                    .unwrap_or_default();
                 self.error = None;
                 self.sel = before
                     .and_then(|key| {
@@ -883,6 +953,7 @@ impl Component for SearchView {
             Update::SearchFailed { seq, message } if *seq == self.sent.get() => {
                 self.error = Some(message.clone());
             }
+            Update::Scope(scope) => self.scope = scope.clone(),
             _ => {}
         }
         self.pane.update(event);
@@ -919,6 +990,15 @@ impl Component for SearchView {
             ),
             _ => body,
         };
+        let outside = self.outside_line(ctx);
+        let [body, below] = Layout::vertical([
+            Constraint::Fill(1),
+            Constraint::Length(u16::from(outside.is_some())),
+        ])
+        .areas(body);
+        if let Some(line) = outside {
+            frame.render_widget(line, below);
+        }
         let cols = usize::from(body.width.max(1));
         let len = self.len();
         let c = Columns::new(cols, self.widths);

@@ -255,8 +255,8 @@ mean the same on every machine.
 ## `[[scopes]]`
 
 Named scopes (NEX-321). A scope is one filter that every TUI view
-applies: the PR list, `:next`, activity, landed, `:ci`, `:overlap`, the
-views that open from them, the red-main badge and the alerts. Use it to
+applies: the PR list, `:next`, activity, landed, `:ci`, `:overlap`,
+`:search`, the views that open from them, the red-main badge and the alerts. Use it to
 see only the repos you care about, wherever you go. `S` or
 `:scope <name>` chooses one; `:scope off` turns it off.
 
@@ -294,9 +294,12 @@ filter = "cli/cli rust-lang/rust"
   you change shows its rows at once, from the cache.
 - An explicit ask wins: a `/` filter with a full `repo:owner/name` (or
   `@owner/name`) the scope does not hold shows that repo, and so does a
-  PR opened by number. The top line then says `outside scope <name>`.
+  PR opened by number. A `:search` with a full `repo:owner/name` (not
+  `-repo:`) searches that repo whatever the scope. The top line then
+  says `outside scope <name>`.
 - Each view counts what the scope hides (`12 PRs outside scope work`;
-  activity, landed and `:ci`: `3 repos outside scope work`), so a hidden
+  activity, landed and `:ci`: `3 repos outside scope work`; search: `1
+  PR, 2 landed commits outside scope work`), so a hidden
   PR that waits on you is never lost in silence. Activity's heatmap and
   landed's counts, release lines and red line count only the repos in
   the scope. `--repo` names one repo, read whatever the scope, and

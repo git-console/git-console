@@ -7918,7 +7918,7 @@ mod search_more {
             let c = &c;
             let q = q.to_owned();
             async move {
-                let f = c.search_at(q, 50, now).await.unwrap();
+                let f = c.search_at(q, 50, now, None).await.unwrap();
                 let mut prs: Vec<u64> = f.hits.iter().map(|h| h.pr.id.number).collect();
                 prs.sort_unstable();
                 let mut commits: Vec<u64> = f
@@ -7977,12 +7977,12 @@ mod search_more {
         // Any other `name:` is text, as before.
         assert_eq!(found("title:x").await, (none.clone(), none.clone()));
         for (q, says) in [("is:foo", "is:pr|commit"), ("since:5x", "since:30m")] {
-            let err = c.search_at(q.into(), 50, now).await.unwrap_err();
+            let err = c.search_at(q.into(), 50, now, None).await.unwrap_err();
             assert_eq!(err.code(), crate::error::ErrorCode::Usage, "{q}");
             assert!(err.to_string().contains(says), "{q}: {err}");
         }
         // Qualifiers alone rank by the newest update.
-        let f = c.search_at("org:org".into(), 50, now).await.unwrap();
+        let f = c.search_at("org:org".into(), 50, now, None).await.unwrap();
         let order: Vec<u64> = f.hits.iter().map(|h| h.pr.id.number).collect();
         assert_eq!(order, [1, 3, 4, 2]);
         assert!(f.hits.iter().all(|h| h.words));
@@ -8040,6 +8040,71 @@ mod search_more {
             !holds(&bytes, "zqxheadlineword"),
             "the headline left the file"
         );
+    }
+
+    /// NEX-325: search follows the scope. The scope's repos give the
+    /// rows; matches outside it are counted, never silent. A search that
+    /// names a full repo outside the scope is an explicit ask and reads
+    /// it; a hidden repo (`-repo:`) is no ask.
+    #[tokio::test]
+    async fn search_follows_the_scope() {
+        let dir = Dir::new("search-scope");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let now = 10 * 24 * 3_600_000;
+        cache
+            .record_section_fetch(fetch(
+                "s",
+                100,
+                true,
+                vec![
+                    pr(1, 1, "Token refresh", 10),
+                    pr(1, 2, "Token parser", 20),
+                    pr(2, 3, "Token cache", 30),
+                ],
+            ))
+            .await
+            .unwrap();
+        landed(
+            &cache,
+            &[(1, now - 1_000, "Refresh the token", PrLink::None)],
+            now,
+        )
+        .await;
+        let scope = |f: &str| {
+            Some(std::sync::Arc::new(
+                crate::scope::Scope::parse(None, f).unwrap(),
+            ))
+        };
+        let found = |q: &str, s| {
+            let cache = cache.clone();
+            let q = q.to_owned();
+            async move { cache.search_at(q, 50, now, s).await.unwrap() }
+        };
+        let all = found("token", None).await;
+        assert_eq!((all.total, all.commits_total), (3, 1));
+        assert_eq!((all.outside, all.commits_outside), (0, 0));
+        let held = found("token", scope("org/repo2")).await;
+        let numbers: Vec<_> = held.hits.iter().map(|h| h.pr.id.number).collect();
+        assert_eq!(numbers, [3]);
+        assert!(held.commits.is_empty());
+        assert_eq!((held.total, held.commits_total), (1, 0));
+        assert_eq!((held.outside, held.commits_outside), (2, 1));
+        // An org hidden: the same.
+        let hid = found("token", scope("-org/repo1")).await;
+        assert_eq!((hid.total, hid.outside, hid.commits_outside), (1, 2, 1));
+        // An explicit ask outside the scope reads that repo.
+        let asked = found("token repo:org/repo1", scope("org/repo2")).await;
+        assert_eq!((asked.total, asked.commits_total), (2, 1));
+        assert_eq!((asked.outside, asked.commits_outside), (0, 0));
+        // A hidden repo is no ask: the scope applies.
+        let not = found("token -repo:org/repo2", scope("org/repo2")).await;
+        assert_eq!((not.total, not.outside, not.commits_outside), (0, 2, 1));
+        // The limit cuts the rows, never the counts.
+        let one = cache
+            .search_at("token".into(), 1, now, scope("org/repo1"))
+            .await
+            .unwrap();
+        assert_eq!((one.hits.len(), one.total, one.outside), (1, 2, 1));
     }
 }
 

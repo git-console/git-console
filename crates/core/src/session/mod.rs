@@ -7096,10 +7096,12 @@ pub async fn run<P, C, F>(
                     Some((cache, _)) => {
                         // `since:` counts back from the session's clock.
                         let now = (s.clock)();
+                        // The TUI's scope (NEX-325), as the feeds read.
+                        let scope = s.scope.shared();
                         // A newer search replaces one still running.
                         search_pending = Some(Box::pin(async move {
                             let found = cache
-                                .search_at(query, crate::search::LIMIT, now)
+                                .search_at(query, crate::search::LIMIT, now, scope)
                                 .await;
                             Done::Searched(seq, cache.path().to_owned(), found)
                         }));

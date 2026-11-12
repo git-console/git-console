@@ -2210,6 +2210,12 @@ fn full_landed_seq(i: usize) -> i64 {
 /// 30 days), with release heads between the rows (NEX-313). Returns how
 /// long the feed's arrival took.
 fn open_full_landed(app: &mut ngt_tui::app::App) -> Duration {
+    open_full_landed_with(app, 0)
+}
+
+/// `open_full_landed`, read under a scope that hides `outside` repos
+/// (NEX-325).
+fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> Duration {
     use ngt_core::landed::{Ci, Feed, LandedRow, MAX_FEED_LIMIT, PrLink, Release};
     app.set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
     app.handle_key(KeyEvent::from(KeyCode::Char('L')));
@@ -2346,11 +2352,134 @@ fn open_full_landed(app: &mut ngt_tui::app::App) -> Duration {
                 .collect(),
             ..Default::default()
         }),
+        outside,
         ..Feed::default()
     };
     let start = Instant::now();
     app.update(&ngt_core::session::Update::Landed(Box::new(feed)));
     start.elapsed()
+}
+
+/// NEX-325: activity (Events and By PR) and landed at their row limits,
+/// read under a scope that hides two repos. The scoped feed's arrival,
+/// each key, `/` and a change of scope fit the frame budget, with the
+/// counts of what the scope hides on screen.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn the_feeds_under_a_scope_repaint_within_budget() {
+    use ngt_core::scope::{Active, Scope};
+    use ngt_core::session::Update;
+    let _serial = serial();
+    let scope = |name: &str, filter: &str| {
+        Active::On(std::sync::Arc::new(
+            Scope::parse(Some(name.into()), filter).unwrap(),
+        ))
+    };
+    let work = scope("work", "org/* -org/hidden-1 -org/hidden-2");
+    let wider = scope("wider", "org/* -org/hidden-1");
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::PageDown,
+        KeyCode::Char('G'),
+        KeyCode::Char('g'),
+    ];
+    let moves = |app: &mut ngt_tui::app::App, term: &mut queue::Sink| -> Vec<Duration> {
+        (0..400)
+            .map(|i| {
+                let start = Instant::now();
+                app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+                draw_synced(term, |f| app.render_linked(f)).unwrap();
+                start.elapsed()
+            })
+            .collect()
+    };
+    let rescoped = |app: &mut ngt_tui::app::App, term: &mut queue::Sink| -> Vec<Duration> {
+        (0..40)
+            .map(|i| {
+                let start = Instant::now();
+                app.update(&Update::Scope(
+                    if i % 2 == 0 { &wider } else { &work }.clone(),
+                ));
+                draw_synced(term, |f| app.render_linked(f)).unwrap();
+                start.elapsed()
+            })
+            .collect()
+    };
+    let screen = |app: &ngt_tui::app::App| {
+        let mut check =
+            ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+        check.draw(|f| app.render(f)).unwrap();
+        check.backend().to_string()
+    };
+    let (mut app, mut term) = queue::app_with_full_list();
+    app.update(&Update::Scope(work.clone()));
+
+    // Activity.
+    let pr = |i: usize| i.is_multiple_of(2).then_some((i % 100) as u64 + 1);
+    open_full_activity(&mut app, pr);
+    let mut feed = full_activity_feed(pr);
+    feed.outside = 2;
+    let start = Instant::now();
+    app.update(&Update::Activity(Box::new(feed)));
+    let arrived = start.elapsed();
+    let shown = screen(&app);
+    assert!(shown.contains("· 2 repos outside scope work"), "{shown}");
+    assert!(shown.contains("your repos in scope work"), "{shown}");
+    assert!(arrived < BUDGET, "the activity arrival took {arrived:?}");
+    within_budget(
+        "activity under a scope key to frame",
+        moves(&mut app, &mut term),
+    );
+    within_budget(
+        "activity under a scope filter key to frame",
+        typed_filter(
+            &mut app,
+            &mut term,
+            "org:org -kind:push @user1 ref:feature-1",
+        ),
+    );
+    app.handle_key(KeyEvent::from(KeyCode::Esc));
+    within_budget(
+        "activity scope change to frame",
+        rescoped(&mut app, &mut term),
+    );
+    let start = Instant::now();
+    app.handle_key(KeyEvent::from(KeyCode::Char('2')));
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    let switched = start.elapsed();
+    let shown = screen(&app);
+    assert!(shown.contains("2 By PR"), "{shown}");
+    assert!(shown.contains("outside scope work"), "{shown}");
+    assert!(switched < BUDGET, "switching to By PR took {switched:?}");
+    within_budget(
+        "by PR under a scope key to frame",
+        moves(&mut app, &mut term),
+    );
+
+    // Landed.
+    app.update(&Update::Scope(work.clone()));
+    let built = open_full_landed_with(&mut app, 2);
+    let shown = screen(&app);
+    assert!(shown.contains("· 2 repos outside scope work"), "{shown}");
+    assert!(built < BUDGET, "the landed arrival took {built:?}");
+    within_budget(
+        "landed under a scope key to frame",
+        moves(&mut app, &mut term),
+    );
+    within_budget(
+        "landed under a scope filter key to frame",
+        typed_filter(
+            &mut app,
+            &mut term,
+            "-ci:fail @user1 kind:merge repo:repo-1",
+        ),
+    );
+    app.handle_key(KeyEvent::from(KeyCode::Esc));
+    within_budget(
+        "landed scope change to frame",
+        rescoped(&mut app, &mut term),
+    );
+    eprintln!("under a scope: activity arrival {arrived:?}, by PR {switched:?}, landed {built:?}");
 }
 
 /// NEX-290: a landing's runs. A commit holds few runs; 2,000 is the
@@ -2802,6 +2931,7 @@ fn a_keystroke_in_a_full_search_repaints_within_budget() {
         hits,
         commits,
         commits_total: 900,
+        ..Default::default()
     };
     let mut arrivals: Vec<Duration> = (1..=20u64)
         .map(|seq| {

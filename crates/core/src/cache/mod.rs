@@ -1284,19 +1284,22 @@ impl Cache {
     /// Local search over every cached PR (NEX-32), as of the wall clock.
     /// See [`read::search`].
     pub async fn search(&self, input: String, limit: usize) -> Result<crate::search::Found> {
-        self.search_at(input, limit, crate::time::now_ms()).await
+        self.search_at(input, limit, crate::time::now_ms(), None)
+            .await
     }
 
     /// Local search; `since:` counts back from `now_ms` (NEX-159). A
-    /// qualifier with a value it does not take is `Error::Usage`.
+    /// qualifier with a value it does not take is `Error::Usage`. Under
+    /// `scope`, the TUI's (NEX-325), only its repos' rows.
     pub async fn search_at(
         &self,
         input: String,
         limit: usize,
         now_ms: i64,
+        scope: Option<std::sync::Arc<crate::scope::Scope>>,
     ) -> Result<crate::search::Found> {
         let host = self.account.host.clone();
-        self.read(move |conn| read::search(conn, &host, &input, limit, now_ms))
+        self.read(move |conn| read::search(conn, &host, &input, limit, now_ms, scope.as_deref()))
             .await
     }
 

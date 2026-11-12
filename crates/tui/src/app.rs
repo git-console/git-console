@@ -5003,6 +5003,7 @@ mod tests {
                                 words: true,
                             }],
                             commits_total: 1,
+                            ..Default::default()
                         }),
                     });
                     view.handle_key(KeyEvent::from(KeyCode::Esc));

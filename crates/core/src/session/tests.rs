@@ -14339,6 +14339,35 @@ async fn a_search_answers_with_its_query_number() {
     assert_eq!((seq, found.total), (6, 0));
 }
 
+/// NEX-325: a search reads under the session's scope, as the feeds do,
+/// and counts what it hides.
+#[tokio::test(start_paused = true)]
+async fn a_search_follows_the_scope() {
+    use crate::scope::Saved;
+    fresh_clock();
+    let (mut run, _state, _dir) = open_session("search-scope").await;
+    let search = async |run: &mut Run, seq| {
+        run.send(Command::Search {
+            seq,
+            query: "body".into(),
+        })
+        .await;
+        let u = run
+            .until(|u| matches!(u, Update::Searched { seq: s, .. } if *s == seq))
+            .await;
+        let Update::Searched { found, .. } = u else {
+            unreachable!()
+        };
+        (found.total, found.outside)
+    };
+    assert_eq!(search(&mut run, 1).await, (1, 0));
+    run.send(Command::Scope(Some(Saved::Typed("acme/web".into()))))
+        .await;
+    assert_eq!(search(&mut run, 2).await, (0, 1), "outside, and counted");
+    run.send(Command::Scope(None)).await;
+    assert_eq!(search(&mut run, 3).await, (1, 0));
+}
+
 /// NEX-296: the diff's `/` runs in the session's worker and echoes its
 /// number. Two sent at once: the newer replaces the older if the older
 /// still runs. It may have ended by then, so its answer can come first

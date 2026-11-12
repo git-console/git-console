@@ -307,7 +307,13 @@ impl Scope {
     /// Whether a view's `/` filter asks by full name for a repo this
     /// scope does not hold. The view then shows what was asked for.
     pub fn asked_outside<R: filter::Fields + ?Sized>(&self, filter: &Query<R>) -> bool {
-        filter.full_repos().any(|repo| !self.holds(repo))
+        self.asks_outside(filter.full_repos())
+    }
+
+    /// Whether any of `repos`, full names asked for explicitly, is one
+    /// this scope does not hold: then the scope does not apply.
+    pub fn asks_outside<'a>(&self, mut repos: impl Iterator<Item = &'a str>) -> bool {
+        repos.any(|repo| !self.holds(repo))
     }
 
     /// Whether it holds the same repos as `other`, however each is

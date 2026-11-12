@@ -883,30 +883,77 @@ fn list_section(
 /// hold every term of `input`, and the landed commits whose headline
 /// does; best first, at most `limit` of each, with the totals. One read
 /// transaction. See `crate::search` for how terms match.
+///
+/// Under `scope` (NEX-325), only rows of the repos it holds, and how
+/// many matches it hides; a search that names a full repo outside it
+/// asks for that repo, and the scope does not apply.
 pub(super) fn search(
     conn: &Connection,
     host: &Host,
     input: &str,
     limit: usize,
     now_ms: i64,
+    scope: Option<&crate::scope::Scope>,
 ) -> Result<crate::search::Found> {
     use crate::search::{Found, Query};
     let query = Query::parse(input, now_ms).map_err(Error::Usage)?;
     if query.is_empty() {
         return Ok(Found::default());
     }
+    let scope = scope.filter(|s| !s.asks_outside(query.full_repos()));
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
-    let (hits, total) = search_prs(&tx, host, &query, limit)?;
-    let (commits, commits_total) = search_commits(&tx, &query, limit)?;
+    let held = scope.map(|s| held_repos(&tx, s)).transpose()?;
+    let held = held.as_deref();
+    let (hits, total, outside) = search_prs(&tx, host, &query, limit, held)?;
+    let (commits, commits_total, commits_outside) = search_commits(&tx, &query, limit, held)?;
     tx.commit().map_err(|e| Error::cache("end read", e))?;
     Ok(Found {
         hits,
         total,
         commits,
         commits_total,
+        outside,
+        commits_outside,
     })
+}
+
+/// The stored repos `scope` holds, as a JSON list of their IDs for
+/// `json_each`. The scope matches names, so it is applied here, not in
+/// SQL; a cache holds hundreds of repos, not more.
+fn held_repos(tx: &Connection, scope: &crate::scope::Scope) -> Result<String> {
+    let fail = |e| Error::cache("read repos", e);
+    let mut stmt = tx
+        .prepare("SELECT repo_db_id, full_name FROM repos")
+        .map_err(fail)?;
+    let rows = stmt
+        .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))
+        .map_err(fail)?;
+    let mut held = Vec::new();
+    for row in rows {
+        let (id, name) = row.map_err(fail)?;
+        if scope.holds(&name) {
+            held.push(id.to_string());
+        }
+    }
+    Ok(format!("[{}]", held.join(",")))
+}
+
+/// Whether a matched row's repo `r` is in the scope: an SQL condition
+/// over the held repos' JSON list, pushed to `args`; always without a
+/// scope.
+fn inside_sql(held: Option<&str>, args: &mut Vec<String>) -> String {
+    match held {
+        Some(held) => {
+            args.push(held.to_owned());
+            format!(
+                "(r.repo_db_id IN (SELECT value FROM json_each(?{})))",
+                args.len()
+            )
+        }
+        None => "1".to_owned(),
+    }
 }
 
 /// For each term, the keys of the rows that hold it in one of `sources`;
@@ -1050,12 +1097,15 @@ fn qualifiers_sql(query: &crate::search::Query, commit: bool, args: &mut Vec<Str
     }
 }
 
+/// The PR hits in the scope, best first; how many match in it, and how
+/// many outside it.
 fn search_prs(
     tx: &Connection,
     host: &Host,
     query: &crate::search::Query,
     limit: usize,
-) -> Result<(Vec<crate::search::Hit>, usize)> {
+    held: Option<&str>,
+) -> Result<(Vec<crate::search::Hit>, usize, usize)> {
     use crate::search::{self, Field, Hit};
     let terms = query.terms.as_slice();
     const OWN: &str = "SELECT rowid AS k FROM {i} WHERE {i} MATCH ?{p}";
@@ -1086,6 +1136,7 @@ fn search_prs(
         hits
     };
     let quals = qualifiers_sql(query, false, &mut args);
+    let inside = inside_sql(held, &mut args);
     // Every term as a word or prefix in the title or body: these rank by
     // bm25, title first.
     let all_words = terms
@@ -1109,40 +1160,48 @@ fn search_prs(
     args.push(limit.min(i64::MAX as usize).to_string());
     // With no term, every hit holds every term as a word.
     let no_terms = u8::from(terms.is_empty());
+    // Rows in the scope come first; one outside it is read only to
+    // carry the counts when none in it match (NEX-325), and dropped.
     let sql = format!(
         "WITH hits(pk) AS MATERIALIZED ({hits}),
-              matched(pk) AS MATERIALIZED (
-                SELECT p.pk FROM hits JOIN pull_requests p ON p.pk = hits.pk
+              matched(pk, inside) AS MATERIALIZED (
+                SELECT p.pk, {inside} FROM hits JOIN pull_requests p ON p.pk = hits.pk
                 JOIN repos r ON r.repo_db_id = p.repo_db_id
                 WHERE {quals}),
               ranked(pk, score) AS MATERIALIZED ({ranked})
          SELECT {COLUMNS}, ranked.score IS NOT NULL OR {no_terms}, p.pk,
-                (SELECT count(*) FROM matched)
+                (SELECT count(*) FROM matched WHERE inside),
+                (SELECT count(*) FROM matched WHERE NOT inside), matched.inside
          FROM matched JOIN pull_requests p ON p.pk = matched.pk
          JOIN repos r ON r.repo_db_id = p.repo_db_id
          LEFT JOIN ranked ON ranked.pk = p.pk
-         ORDER BY ranked.score IS NULL, ranked.score, p.updated_at_ms DESC, p.pk DESC
+         ORDER BY matched.inside DESC, ranked.score IS NULL, ranked.score,
+                  p.updated_at_ms DESC, p.pk DESC
          LIMIT CAST(?{} AS INTEGER)",
         args.len()
     );
     let mut stmt = tx.prepare(&sql).map_err(fail)?;
     let rows = stmt
         .query_map(rusqlite::params_from_iter(&args), |row| {
+            let inside = row.get::<_, bool>(COLUMN_COUNT + 4)?;
             Ok((
-                raw(row),
+                inside.then(|| raw(row)),
                 row.get::<_, bool>(COLUMN_COUNT)?,
                 row.get::<_, i64>(COLUMN_COUNT + 1)?,
                 row.get::<_, i64>(COLUMN_COUNT + 2)?,
+                row.get::<_, i64>(COLUMN_COUNT + 3)?,
             ))
         })
         .map_err(fail)?;
-    // Every row carries the total: the matches are found once.
-    let mut total = 0;
+    // Every row carries the counts: the matches are found once.
+    let (mut total, mut outside) = (0, 0);
     let mut hits = Vec::new();
     let mut pks = Vec::new();
     for row in rows {
-        let (raw, words, pk, all) = row.map_err(fail)?;
-        total = all;
+        let (raw, words, pk, all, out) = row.map_err(fail)?;
+        (total, outside) = (all, out);
+        // Outside the scope: the rest are too.
+        let Some(raw) = raw else { break };
         let (pr, body) = raw?.into_summary_and_body(host)?;
         let (field, snippet) = search::snippet(&pr.title, &body, terms);
         hits.push(Hit {
@@ -1214,14 +1273,21 @@ fn search_prs(
             }
         }
     }
-    Ok((hits, usize::try_from(total).unwrap_or_default()))
+    Ok((
+        hits,
+        usize::try_from(total).unwrap_or_default(),
+        usize::try_from(outside).unwrap_or_default(),
+    ))
 }
 
+/// The landed commit hits in the scope, best first; how many match in
+/// it, and how many outside it.
 fn search_commits(
     tx: &Connection,
     query: &crate::search::Query,
     limit: usize,
-) -> Result<(Vec<crate::search::CommitHit>, usize)> {
+    held: Option<&str>,
+) -> Result<(Vec<crate::search::CommitHit>, usize, usize)> {
     use crate::search::{self, CommitHit};
     use crate::text::clean;
     const OWN: &str = "SELECT rowid AS k FROM {i} WHERE {i} MATCH ?{p}";
@@ -1239,6 +1305,7 @@ fn search_commits(
         hits
     };
     let quals = qualifiers_sql(query, true, &mut args);
+    let inside = inside_sql(held, &mut args);
     let no_terms = u8::from(terms.is_empty());
     let all_words = terms
         .iter()
@@ -1260,20 +1327,22 @@ fn search_commits(
     args.push(limit.min(i64::MAX as usize).to_string());
     let sql = format!(
         "WITH hits(k) AS MATERIALIZED ({hits}),
-              matched(k) AS MATERIALIZED (
-                SELECT c.rowid FROM hits JOIN landed_commits c ON c.rowid = hits.k
+              matched(k, inside) AS MATERIALIZED (
+                SELECT c.rowid, {inside} FROM hits JOIN landed_commits c ON c.rowid = hits.k
                 JOIN events e ON e.event_key = c.event_key
                 JOIN repos r ON r.repo_db_id = c.repo_db_id
                 WHERE {quals}),
               ranked(k, score) AS MATERIALIZED ({ranked})
          SELECT r.full_name, c.oid, c.headline, c.pr_number, c.author_login,
                 e.occurred_at_ms, ranked.score IS NOT NULL OR {no_terms},
-                (SELECT count(*) FROM matched)
+                (SELECT count(*) FROM matched WHERE inside),
+                (SELECT count(*) FROM matched WHERE NOT inside), matched.inside
          FROM matched JOIN landed_commits c ON c.rowid = matched.k
          JOIN events e ON e.event_key = c.event_key
          JOIN repos r ON r.repo_db_id = c.repo_db_id
          LEFT JOIN ranked ON ranked.k = matched.k
-         ORDER BY ranked.score IS NULL, ranked.score, e.occurred_at_ms DESC, c.position
+         ORDER BY matched.inside DESC, ranked.score IS NULL, ranked.score,
+                  e.occurred_at_ms DESC, c.position
          LIMIT CAST(?{} AS INTEGER)",
         args.len()
     );
@@ -1290,14 +1359,20 @@ fn search_commits(
                 r.get::<_, i64>(5)?,
                 r.get::<_, bool>(6)?,
                 r.get::<_, i64>(7)?,
+                r.get::<_, i64>(8)?,
+                r.get::<_, bool>(9)?,
             ))
         })
         .map_err(fail)?;
-    let mut total = 0;
+    let (mut total, mut outside) = (0, 0);
     let mut commits = Vec::new();
     for row in rows {
-        let (repo, oid, headline, pr, author, at, words, all) = row.map_err(fail)?;
-        total = all;
+        let (repo, oid, headline, pr, author, at, words, all, out, inside) = row.map_err(fail)?;
+        (total, outside) = (all, out);
+        // Outside the scope: the rest are too.
+        if !inside {
+            break;
+        }
         commits.push(CommitHit {
             repo: clean(&repo),
             snippet: search::snippet_of(&headline, terms).unwrap_or_default(),
@@ -1309,7 +1384,11 @@ fn search_commits(
             words,
         });
     }
-    Ok((commits, usize::try_from(total).unwrap_or_default()))
+    Ok((
+        commits,
+        usize::try_from(total).unwrap_or_default(),
+        usize::try_from(outside).unwrap_or_default(),
+    ))
 }
 
 /// What `:next` needs (NEX-64): each built-in search's rows and sync, and

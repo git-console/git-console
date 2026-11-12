@@ -407,6 +407,13 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   repos outside scope work`; `:ci`: `· 3 repos, 2 PRs outside scope
   work`), and an empty feed says why: `No repo of yours is in scope oss
   (3 repos outside it) · S changes the scope`, never "nothing yet".
+  Search reads the cache under the scope in the session too (NEX-325).
+  The matches it hides go on a muted line under the hits, as the
+  list's (`1 PR, 2 landed commits outside scope work · S changes the
+  scope`), and in the `PRs` and `commits` facts (`41, 1 outside`). When
+  the scope hides every match, the status line says `No cached PR or
+  landed commit in scope work matches.`, never "no match". A full
+  `repo:owner/name` outside the scope is an explicit ask.
   The `S` picker shows each scope in words a person reads at a glance,
   not in filter syntax: `only acme/*, cli/cli · hide acme/dotfiles`,
   `all · hide noisy/*` (`acme/*` is the whole org, `*api*` a part of a

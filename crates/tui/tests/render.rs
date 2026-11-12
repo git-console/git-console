@@ -16970,6 +16970,7 @@ mod search_view {
                 },
             ],
             commits_total: 2,
+            ..Default::default()
         }
     }
 
@@ -33321,6 +33322,231 @@ mod scope {
         let mut h = Harness::new(IconSet::Ascii).with(normal());
         h.app.update(&Update::Scope(Active::On(Arc::new(work()))));
         insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// NEX-325: the views under a scope, as the session reads them: only
+    /// the rows of the repos `scope` holds; the repos it hides counted.
+    fn activity_in(scope: &Scope, mut f: ngt_core::events::Feed) -> ngt_core::events::Feed {
+        let repos = |f: &ngt_core::events::Feed| {
+            f.rows
+                .iter()
+                .map(|r| r.repo.clone())
+                .collect::<std::collections::BTreeSet<_>>()
+                .len() as u64
+        };
+        let all = repos(&f);
+        f.rows.retain(|r| scope.holds(&r.repo));
+        f.outside = all - repos(&f);
+        f.repos = f.repos.saturating_sub(f.outside);
+        f.total = f.rows.len() as u64;
+        f
+    }
+
+    fn landed_in(scope: &Scope, mut f: ngt_core::landed::Feed) -> ngt_core::landed::Feed {
+        let repos = |f: &ngt_core::landed::Feed| {
+            f.rows
+                .iter()
+                .map(|r| r.repo.clone())
+                .collect::<std::collections::BTreeSet<_>>()
+                .len() as u64
+        };
+        let all = repos(&f);
+        f.rows.retain(|r| scope.holds(&r.repo));
+        f.outside = all - repos(&f);
+        f.repos = f.repos.saturating_sub(f.outside);
+        f.total = f.rows.len() as u64;
+        f
+    }
+
+    fn search_in(scope: &Scope, mut f: ngt_core::search::Found) -> ngt_core::search::Found {
+        let before = (f.hits.len(), f.commits.len());
+        f.hits.retain(|h| scope.holds(&h.pr.pr_ref.full_name));
+        f.commits.retain(|c| scope.holds(&c.repo));
+        f.outside = before.0 - f.hits.len();
+        f.commits_outside = before.1 - f.commits.len();
+        f.total -= f.outside;
+        f.commits_total -= f.commits_outside;
+        f
+    }
+
+    /// Activity's Events tab under scope work, which hides org/web-app.
+    fn activity_scoped(icons: IconSet) -> Harness {
+        let mut h = activity_view::opened(icons);
+        h.app.set_scopes(vec![work(), oss()]);
+        h.app.update(&Update::Scope(Active::On(Arc::new(work()))));
+        let f = activity_in(&work(), activity_view::feed());
+        h.app.update(&Update::Activity(Box::new(f)));
+        h
+    }
+
+    /// Activity's By PR tab under scope work.
+    fn by_pr_scoped(icons: IconSet) -> Harness {
+        let mut h = activity_view::opened(icons);
+        h.app.set_scopes(vec![work(), oss()]);
+        h.app.update(&Update::Scope(Active::On(Arc::new(work()))));
+        let f = activity_in(&work(), activity_view::feed_with_pushes());
+        h.app.update(&Update::Activity(Box::new(f)));
+        h.press(KeyCode::Char('2'));
+        h
+    }
+
+    fn landed_scoped(icons: IconSet) -> Harness {
+        let mut h = landed_view::opened(icons);
+        h.app.set_scopes(vec![work(), oss()]);
+        h.app.update(&Update::Scope(Active::On(Arc::new(work()))));
+        let f = landed_in(&work(), landed_view::feed());
+        h.app.update(&Update::Landed(Box::new(f)));
+        h
+    }
+
+    /// Search under scope work: #9921 (org/web-app) is hidden.
+    fn search_scoped(icons: IconSet) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        h.app.set_scopes(vec![work(), oss()]);
+        h.app.update(&Update::Scope(Active::On(Arc::new(work()))));
+        search_view::search_for(&mut h, "token refresh");
+        let asked = search_view::searches(&mut h);
+        assert_eq!(asked, [(1, "token refresh".to_owned())]);
+        search_view::answered(&mut h, 1, search_in(&work(), search_view::found()));
+        h
+    }
+
+    /// NEX-325: search reads under the scope in the session. It counts
+    /// what the scope hides; a new scope asks again, the same one does
+    /// not.
+    #[test]
+    fn search_counts_what_the_scope_hides_and_asks_again() {
+        let mut h = search_view::shown(IconSet::Unicode);
+        h.app.set_scopes(vec![work(), oss()]);
+        let _ = commands_of(&mut h);
+        h.app.update(&Update::Scope(Active::On(Arc::new(work()))));
+        let asked = search_view::searches(&mut h);
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        let (seq, _) = asked[0];
+        let mut f = search_in(&work(), search_view::found());
+        f.commits_outside = 2;
+        search_view::answered(&mut h, seq, f);
+        let screen = h.screen(200, 30);
+        assert!(
+            screen.contains("41 PRs, the best 3 shown · 2 landed commits · from the cache"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("1 PR, 2 landed commits outside scope work · S changes the scope"),
+            "{screen}"
+        );
+        assert!(!screen.contains("#9921"), "{screen}");
+        assert!(top(&screen).starts_with(" ngt · scope work "), "{screen}");
+        h.app.update(&Update::Scope(Active::On(Arc::new(work()))));
+        assert!(search_view::searches(&mut h).is_empty());
+    }
+
+    /// NEX-325: a search the scope empties says so, never "no match".
+    #[test]
+    fn a_search_the_scope_empties_says_why() {
+        let mut h = search_scoped(IconSet::Unicode);
+        let f = ngt_core::search::Found {
+            outside: 3,
+            commits_outside: 1,
+            ..Default::default()
+        };
+        h.press(KeyCode::Char('x'));
+        let asked = search_view::searches(&mut h);
+        search_view::answered(&mut h, asked[0].0, f);
+        let screen = h.screen(200, 30);
+        assert!(
+            screen.contains("No cached PR or landed commit in scope work matches."),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("3 PRs, 1 landed commit outside scope work · S changes the scope"),
+            "{screen}"
+        );
+        assert!(!screen.contains("fewer words find more"), "{screen}");
+    }
+
+    /// NEX-325: `repo:owner/name` outside the scope is an explicit ask:
+    /// the top line says the view is outside it.
+    #[test]
+    fn a_search_for_a_repo_outside_the_scope_says_so() {
+        let mut h = scoped(work());
+        search_view::search_for(&mut h, "token repo:org/web-app");
+        let asked = search_view::searches(&mut h);
+        let (seq, _) = *asked.last().unwrap();
+        search_view::answered(&mut h, seq, search_view::found());
+        let screen = h.screen(200, 30);
+        assert!(
+            top(&screen).starts_with(" ngt · outside scope work "),
+            "{screen}"
+        );
+        // A hidden repo is no ask.
+        let mut h = scoped(work());
+        search_view::search_for(&mut h, "-- token -repo:org/web-app");
+        let asked = search_view::searches(&mut h);
+        let (seq, _) = *asked.last().unwrap();
+        search_view::answered(&mut h, seq, search_view::found());
+        let screen = h.screen(200, 30);
+        assert!(top(&screen).starts_with(" ngt · scope work "), "{screen}");
+    }
+
+    #[test]
+    fn search_in_scope_80x24() {
+        insta::assert_snapshot!(search_scoped(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn search_in_scope_200x50() {
+        insta::assert_snapshot!(search_scoped(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn search_in_scope_ascii_80x24() {
+        insta::assert_snapshot!(search_scoped(IconSet::Ascii).screen(80, 24));
+    }
+
+    #[test]
+    fn activity_in_scope_80x24() {
+        insta::assert_snapshot!(activity_scoped(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn activity_in_scope_200x50() {
+        insta::assert_snapshot!(activity_scoped(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn activity_in_scope_ascii_80x24() {
+        insta::assert_snapshot!(activity_scoped(IconSet::Ascii).screen(80, 24));
+    }
+
+    #[test]
+    fn by_pr_in_scope_80x24() {
+        insta::assert_snapshot!(by_pr_scoped(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn by_pr_in_scope_200x50() {
+        insta::assert_snapshot!(by_pr_scoped(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn by_pr_in_scope_ascii_80x24() {
+        insta::assert_snapshot!(by_pr_scoped(IconSet::Ascii).screen(80, 24));
+    }
+
+    #[test]
+    fn landed_in_scope_80x24() {
+        insta::assert_snapshot!(landed_scoped(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn landed_in_scope_200x50() {
+        insta::assert_snapshot!(landed_scoped(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn landed_in_scope_ascii_80x24() {
+        insta::assert_snapshot!(landed_scoped(IconSet::Ascii).screen(80, 24));
     }
 
     /// The case from the field: a repo's path is a scope, not an error.

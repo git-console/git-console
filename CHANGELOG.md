@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Search follows the scope (NEX-325). `:search` shows only the PRs and
+  landed commits of the repos in the scope, and a line under the hits
+  counts the matches it hides (`1 PR, 2 landed commits outside scope
+  work · S changes the scope`). A new scope searches again. A full
+  `repo:owner/name` outside the scope searches that repo, and the top
+  line says `outside scope`.
 - `ngt xray compare <PR> <A> <B>` and the MCP tool `xray_compare`
   compare two versions of a PR for agents (NEX-345): `vN` or a head oid
   names each version, and the output always gives both head oids. One

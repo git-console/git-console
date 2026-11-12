@@ -187,7 +187,7 @@ pub async fn search(
     let query = args.query();
     let found = src
         .cache
-        .search_at(query.clone(), limit, src.now_ms)
+        .search_at(query.clone(), limit, src.now_ms, None)
         .await?;
     if out == OutputMode::Human {
         let mut lines: Vec<String> = found
