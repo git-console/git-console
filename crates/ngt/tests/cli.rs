@@ -886,6 +886,49 @@ mod agent {
         check(&sb.run(&["xray", "pr", "cli/cli#14783"], &[]));
     }
 
+    #[test]
+    fn search_pr_link_states_are_explicit_in_json_and_ndjson() {
+        use ngt_core::landed::PrLink;
+        let sb = Sandbox::new("search-pr-link-states");
+        let events = fixture::Events::new(&sb.root.join("cache"), &sb.root.join("state"));
+        events.store_released_with_links(
+            ngt_core::time::now_ms(),
+            [PrLink::Unknown, PrLink::None, PrLink::Pr(3)],
+        );
+        let out = sb.run(&["search", "Change", "--json"], &[]);
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let rows = json["items"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        for (id, known, number) in [(1, false, None), (2, true, None), (3, true, Some(3))] {
+            let row = rows
+                .iter()
+                .find(|r| r["oid"] == format!("{:040x}", id * 2 + 1))
+                .unwrap();
+            assert_eq!(row["pr_known"], serde_json::json!(known));
+            assert_eq!(row["pr"], serde_json::json!(number));
+        }
+        let out = sb.run(
+            &["search", "Change", "--ndjson", "--fields", "pr,pr_known"],
+            &[],
+        );
+        assert_eq!(out.status.code(), Some(0), "{out:?}");
+        let rows = records(&out);
+        let links: Vec<_> = rows
+            .iter()
+            .filter(|r| r["type"] == "commit")
+            .map(|r| (r["pr"].clone(), r["pr_known"].clone()))
+            .collect();
+        assert_eq!(links.len(), 3);
+        for pair in [
+            (serde_json::Value::Null, serde_json::json!(false)),
+            (serde_json::Value::Null, serde_json::json!(true)),
+            (serde_json::json!(3), serde_json::json!(true)),
+        ] {
+            assert!(links.contains(&pair), "{links:?}");
+        }
+    }
+
     /// NEX-32: `search` reads the cache only; its JSON is golden, with
     /// times masked. Best first: every fixture title matches as words, so
     /// the newest update wins.

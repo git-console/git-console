@@ -1684,6 +1684,12 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Commit search keeps unknown PR links separate from confirmed no PR.
+  JSON adds `pr_known` and keeps the existing `pr` field.
+- Missing cache reads keep a failed preview fetch's error visible.
+  Manual feed sync permits one retry after reading the cache again.
+- Back keeps the preview scroll for the same item. Selecting a different
+  item still starts at the top.
 - Preview refresh warnings stay visible while the content scrolls.
   Shared preview text reports omitted checks, lines and folded content
   without promising unavailable `C` or Enter actions.

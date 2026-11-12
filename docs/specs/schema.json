@@ -7223,6 +7223,10 @@
                 "null"
               ]
             },
+            "pr_known": {
+              "description": "False when the stored PR link is unknown; null alone is not absence.",
+              "type": "boolean"
+            },
             "repo": {
               "type": "string"
             },
@@ -7242,6 +7246,7 @@
             "headline",
             "snippet",
             "pr",
+            "pr_known",
             "author",
             "landed_at_ms",
             "words",

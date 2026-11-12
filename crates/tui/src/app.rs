@@ -5003,7 +5003,7 @@ mod tests {
                                 oid: "a".repeat(40),
                                 headline: "Fix the token".into(),
                                 snippet: ngt_core::search::Snippet::default(),
-                                pr: Some(1),
+                                pr: ngt_core::landed::PrLink::Pr(1),
                                 author: None,
                                 pr_author: None,
                                 landed_at_ms: 1,

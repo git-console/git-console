@@ -610,6 +610,12 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   A failed preview refresh keeps its last successful content and scroll.
   It shows `Refresh failed`, the error, and the stored preview's age;
   an unknown age stays unknown. A successful read clears the warning.
+  A missing cache result keeps a prior GitHub fetch error visible. A
+  background feed update does not retry that failed host fetch. Manual
+  sync in Activity, Landed or the CI board permits one retry after a
+  cache read; a PR now in the cache needs no host fetch. Returning to
+  the item also permits a retry and keeps the same item's preview
+  scroll. A different item starts at the top.
   The warning stays above the scrolling preview content. Scrolling does
   not hide it. On a short pane, the warning keeps one content row when
   there is room for both; the rest of a long error is clipped.

@@ -1642,7 +1642,10 @@ impl Component for CiBoardView {
                     )));
                 }
             }
-            (SYNC, _) => return Action::Send(Command::SyncBoard),
+            (SYNC, _) => {
+                self.pane.retry();
+                return Action::Send(Command::SyncBoard);
+            }
             (PREVIEW, _) => return Action::Send(self.pane.toggle('P')),
             (SCROLL_PREVIEW, code) => self.pane.scroll(code == KeyCode::Char('J')),
             (FACETS, _) => self.facets.open(self.facet_data()),

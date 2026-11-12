@@ -2921,7 +2921,7 @@ fn a_keystroke_in_a_full_search_repaints_within_budget() {
                 cut_start: false,
                 cut_end: false,
             },
-            pr: Some(100 + i),
+            pr: ngt_core::landed::PrLink::Pr(100 + i),
             author: None,
             pr_author: None,
             landed_at_ms: queue::NOW - i as i64 * 3_600_000,

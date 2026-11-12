@@ -7787,6 +7787,35 @@ mod search_more {
         cache.record_landed(landed, now, now).await.unwrap();
     }
 
+    #[tokio::test]
+    async fn search_keeps_unknown_and_absent_pr_links_apart() {
+        let dir = Dir::new("search-pr-link-states");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        landed(
+            &cache,
+            &[
+                (1, 100, "Audit unknown link", PrLink::Unknown),
+                (2, 101, "Audit no link", PrLink::None),
+                (3, 102, "Audit linked PR", PrLink::Pr(12)),
+            ],
+            200,
+        )
+        .await;
+        let found = cache.search("Audit".into(), 10).await.unwrap();
+        assert_eq!(found.commits.len(), 3);
+        let vis = crate::records::Visibility::default();
+        for (id, known, number) in [(1, false, None), (2, true, None), (3, true, Some(12))] {
+            let hit = found
+                .commits
+                .iter()
+                .find(|c| c.oid == format!("{id:040}"))
+                .unwrap();
+            let record = crate::agent::search_commit(hit, &vis);
+            assert_eq!(record["pr_known"], serde_json::json!(known));
+            assert_eq!(record["pr"], serde_json::json!(number));
+        }
+    }
+
     /// A PR holds every term across its title, body and comments; the
     /// snippet comes from the comment when the PR's own text shows none.
     #[tokio::test]
@@ -7958,7 +7987,7 @@ mod search_more {
         );
         let first = &found.commits[0];
         assert_eq!(first.repo, "org/repo1");
-        assert_eq!(first.pr, Some(12));
+        assert_eq!(first.pr, PrLink::Pr(12));
         assert_eq!(first.landed_at_ms, now - 3_000);
         assert_eq!(first.author.as_deref(), Some("lena"));
         assert!(

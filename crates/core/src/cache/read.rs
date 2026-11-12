@@ -1337,7 +1337,7 @@ fn search_commits(
                 e.occurred_at_ms, ranked.score IS NOT NULL OR {no_terms},
                 (SELECT count(*) FROM matched WHERE inside),
                 (SELECT count(*) FROM matched WHERE NOT inside), matched.inside,
-                c.pr_title IS NOT NULL, c.pr_author, c.pr_author_kind
+                c.pr_title IS NOT NULL, c.pr_author, c.pr_author_kind, c.pr_state
          FROM matched JOIN landed_commits c ON c.rowid = matched.k
          JOIN events e ON e.event_key = c.event_key
          JOIN repos r ON r.repo_db_id = c.repo_db_id
@@ -1367,13 +1367,14 @@ fn search_commits(
                     r.get::<_, Option<String>>(11)?,
                     r.get::<_, Option<String>>(12)?,
                 ),
+                r.get::<_, String>(13)?,
             ))
         })
         .map_err(fail)?;
     let (mut total, mut outside) = (0, 0);
     let mut commits = Vec::new();
     for row in rows {
-        let (repo, oid, headline, pr, author, at, words, all, out, inside, facts) =
+        let (repo, oid, headline, pr, author, at, words, all, out, inside, facts, pr_state) =
             row.map_err(fail)?;
         (total, outside) = (all, out);
         // Outside the scope: the rest are too.
@@ -1385,7 +1386,11 @@ fn search_commits(
             snippet: search::snippet_of(&headline, terms).unwrap_or_default(),
             headline: clean(&headline),
             oid,
-            pr: pr.map(|n| positive(n, "PR number")).transpose()?,
+            pr: match (pr_state.as_str(), pr) {
+                ("pr", Some(n)) => crate::landed::PrLink::Pr(positive(n, "PR number")?),
+                ("none", _) => crate::landed::PrLink::None,
+                _ => crate::landed::PrLink::Unknown,
+            },
             author: author.map(|a| clean(&a)),
             // The PR's facts, as `landed` reads them (`pr_title` marks a read).
             pr_author: match facts {

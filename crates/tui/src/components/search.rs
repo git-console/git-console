@@ -313,11 +313,11 @@ impl SearchView {
         match item {
             Item::Pr(h) => Below::Row(&h.pr),
             Item::Commit(c) => Below::Key(Some(match c.pr {
-                Some(number) => Key::Number(ngt_core::session::PrNumber {
+                ngt_core::landed::PrLink::Pr(number) => Key::Number(ngt_core::session::PrNumber {
                     repo: c.repo.clone(),
                     number,
                 }),
-                None => Key::Commit {
+                ngt_core::landed::PrLink::None | ngt_core::landed::PrLink::Unknown => Key::Commit {
                     repo: c.repo.clone(),
                     oid: c.oid.clone(),
                 },
@@ -631,7 +631,11 @@ impl SearchView {
 
     /// The commit's PR, or that it had none.
     fn commit_pr(c: &CommitHit) -> String {
-        c.pr.map_or("no PR".to_owned(), |n| format!("#{n}"))
+        match c.pr {
+            ngt_core::landed::PrLink::Pr(n) => format!("#{n}"),
+            ngt_core::landed::PrLink::None => "no PR".to_owned(),
+            ngt_core::landed::PrLink::Unknown => "? PR".to_owned(),
+        }
     }
 
     fn commit_line(c: &CommitHit, cols: &Columns, ctx: &Ctx<'_>) -> Line<'static> {

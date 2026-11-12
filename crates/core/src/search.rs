@@ -301,8 +301,8 @@ pub struct CommitHit {
     /// Cleaned host text.
     pub headline: String,
     pub snippet: Snippet,
-    /// The PR it landed through, if GitHub named one.
-    pub pr: Option<u64>,
+    /// The stored PR link, including whether it is known.
+    pub pr: crate::landed::PrLink,
     /// The commit's author, cleaned host text.
     pub author: Option<String>,
     /// Its PR's author (cleaned host text) and the account's kind, when

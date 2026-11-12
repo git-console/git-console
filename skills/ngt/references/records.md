@@ -155,7 +155,7 @@ the cache does not know matches neither a qualifier nor its negation.
 |---|---|
 | `meta` | `schema`, `command` (`"search"`), `account`, `read_at_ms`, `query`, `untrusted_fields` |
 | `pr` | `id`, `repo`, `number`, `title`, `state` (`open`, `closed`, `merged`), `draft`, `matched_in` (`title`, `body`, `comment`, `commit`, or `null` when the terms matched in different ways), `comment_by` (the comment's author, for `comment`), `commit_oid` (the commit, for `commit`), `snippet` (the text around the match; `...` where it was cut; empty when `matched_in` is `null`), `words` (every term matched as a word in the title or body), `updated_at_ms`, `read_at_ms` |
-| `commit` | a landed commit: `repo`, `oid`, `headline`, `snippet`, `pr` (the number it landed through, or `null`), `author`, `landed_at_ms`, `words` |
+| `commit` | a landed commit: `repo`, `oid`, `headline`, `snippet`, `pr` (the number it landed through, or `null`), `pr_known` (`false`: the PR link is unknown; `true` with `pr: null`: the host confirmed no PR), `author`, `landed_at_ms`, `words` |
 | `end` | `count` (records printed), `total` (every PR that matched), `commits_total` (every landed commit that matched), `more` (true when either list was cut), `next` (`null`: no cursor) |
 
 ## `ngt ci rerun <PR> [--confirm <PLAN_ID>]` (NEX-31, ADR 0024)

@@ -269,9 +269,17 @@ impl Events {
     /// published 30 minutes after it landed (NEX-313). Returns when v1.0.0
     /// was published.
     pub fn store_released(&self, now_ms: i64) -> i64 {
+        self.store_released_with_links(now_ms, [1, 2, 3].map(ngt_core::landed::PrLink::Pr))
+    }
+
+    pub fn store_released_with_links(
+        &self,
+        now_ms: i64,
+        links: [ngt_core::landed::PrLink; 3],
+    ) -> i64 {
         use ngt_core::landed::{
-            ChainUpdate, EventState, Frontier, LandedCommit, PrLink, ReleasesRead, RepoLanded,
-            StoredTag, Tag, TagSource,
+            ChainUpdate, EventState, Frontier, LandedCommit, ReleasesRead, RepoLanded, StoredTag,
+            Tag, TagSource,
         };
         const HOUR: i64 = 3_600_000;
         let ago: i64 = ngt_core::time::now_ms() - now_ms;
@@ -291,7 +299,7 @@ impl Events {
                     position: 0,
                     headline: format!("Change {id}"),
                     author_login: Some("lena".into()),
-                    pr: PrLink::Pr(id),
+                    pr: links[(id - 1) as usize],
                     pr_facts: None,
                     reverts: None,
                 })

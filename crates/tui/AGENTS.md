@@ -6,6 +6,10 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- `Preview::refresh` is for background updates and keeps the host-fetch
+  guard. Manual sync uses `retry`. Keep `sent` on Back: it identifies the
+  selected item and preserves scroll. A pending cache read must finish
+  before a host retry.
 - `Preview::draw` reserves the refresh warning above the scrollable
   content. Do not put it in `Parts`, where scrolling hides it. Shared
   omission text gives counts or names folded content; action hints

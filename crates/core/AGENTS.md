@@ -6,6 +6,9 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- Search carries `landed::PrLink` through `CommitHit`. A null PR number
+  alone cannot distinguish unknown from absent; search records also expose
+  `pr_known`.
 - `landing_runs` also serves Activity tips outside landed history. Read
   stored PR commit headlines and exact-oid runs there, but keep CI
   unknown and completeness false without a landing.

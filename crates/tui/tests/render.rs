@@ -17009,6 +17009,56 @@ mod ci_board_scroll {
 mod search_view {
     use super::*;
 
+    #[test]
+    fn commit_search_shows_unknown_pr_links_as_unknown() {
+        use ngt_core::landed::PrLink;
+        for icons in [IconSet::Unicode, IconSet::Ascii] {
+            for (link, label) in [
+                (PrLink::Unknown, "? PR"),
+                (PrLink::None, "no PR"),
+                (PrLink::Pr(4790), "#4790"),
+            ] {
+                let mut h = Harness::new(icons).with(normal());
+                search_for(&mut h, "token refresh");
+                searches(&mut h);
+                let mut f = found();
+                f.hits.clear();
+                f.total = 0;
+                f.commits.truncate(1);
+                f.commits_total = 1;
+                f.commits[0].pr = link;
+                answered(&mut h, 1, f);
+                h.press(KeyCode::Esc);
+                let screen = h.screen(200, 50);
+                assert!(screen.contains(label), "{screen}");
+                assert!(
+                    super::feed_preview::pane(&screen.replace('|', "│")).contains(label),
+                    "{screen}"
+                );
+                if link == PrLink::Unknown {
+                    assert!(!screen.contains("no PR"), "{screen}");
+                    match icons {
+                        IconSet::Unicode => {
+                            insta::assert_snapshot!("unknown_pr_link_200x50", screen)
+                        }
+                        IconSet::Ascii => {
+                            insta::assert_snapshot!("unknown_pr_link_ascii_200x50", screen)
+                        }
+                        _ => unreachable!(),
+                    }
+                }
+                let asked = super::feed_preview::asked(&mut h);
+                assert!(
+                    asked.iter().any(|c| match link {
+                        PrLink::Pr(_) => matches!(c, Command::PreviewNumber(_)),
+                        _ => matches!(c, Command::PreviewCommit { .. }),
+                    }),
+                    "{asked:?}"
+                );
+            }
+        }
+    }
+
     /// #460: search asks to prefetch the chosen hit and the hits ahead,
     /// PRs only. While the input has the keys, only once the chosen hit
     /// stayed for the preview's dwell: each key gives new hits.
@@ -17135,7 +17185,7 @@ mod search_view {
                         cut_start: false,
                         cut_end: false,
                     },
-                    pr: Some(4790),
+                    pr: ngt_core::landed::PrLink::Pr(4790),
                     author: Some("mkoenig".into()),
                     pr_author: None,
                     landed_at_ms: NOW - 3 * DAY - HOUR,
@@ -17150,7 +17200,7 @@ mod search_view {
                         cut_start: false,
                         cut_end: false,
                     },
-                    pr: None,
+                    pr: ngt_core::landed::PrLink::None,
                     author: None,
                     pr_author: None,
                     landed_at_ms: NOW - 5 * DAY,
@@ -30358,6 +30408,33 @@ mod feed_preview {
         );
     }
 
+    #[test]
+    fn manual_sync_retries_a_failed_preview_once_after_reading_the_cache() {
+        let mut h = landed_view::opened(IconSet::Unicode);
+        h.screen(200, 50);
+        asked(&mut h);
+        let n = number("cli/cli", 14437);
+        answer(&mut h, n.clone(), None);
+        h.app.set_now(NOW + 500);
+        h.screen(200, 50);
+        assert_eq!(asked(&mut h), [Command::FetchPreview(n.clone())]);
+        h.app.update(&Update::PreviewNumberFailed {
+            pr: n.clone(),
+            message: "GitHub answered 502".into(),
+            from_host: true,
+        });
+        assert!(h.screen(200, 50).contains("502"));
+        h.press(KeyCode::Char('r'));
+        assert!(commands_of(&mut h).contains(&Command::SyncEvents));
+        h.screen(200, 50);
+        assert_eq!(asked(&mut h), [Command::PreviewNumber(n.clone())]);
+        assert!(asked(&mut h).is_empty(), "cache read must finish first");
+        answer(&mut h, n.clone(), None);
+        assert!(h.screen(200, 50).contains("502"));
+        assert_eq!(asked(&mut h), [Command::FetchPreview(n)]);
+        assert!(asked(&mut h).is_empty(), "one retry, no loop");
+    }
+
     /// A row with no PR shows its commit: the headline, its stored
     /// runs, never a guess. An answer for another commit is not taken.
     #[test]
@@ -30506,7 +30583,7 @@ mod feed_preview {
             found.hits.clear();
             found.commits.truncate(1);
             if !with_pr {
-                found.commits[0].pr = None;
+                found.commits[0].pr = ngt_core::landed::PrLink::None;
             }
             let mut h = super::search_view::shown(IconSet::Unicode);
             super::search_view::answered(&mut h, 1, found.clone());
@@ -30976,6 +31053,30 @@ mod row_preview {
 
     fn long() -> String {
         (1..=60).map(|n| format!("line {n}\n\n")).collect()
+    }
+
+    #[test]
+    fn back_from_an_item_keeps_its_preview_scroll() {
+        for v in views() {
+            let mut h = (v.open)(IconSet::Unicode);
+            h.screen(200, 34);
+            let id = id_of(v.name, &asked(&mut h));
+            answer(&mut h, id, &long());
+            h.screen(200, 34);
+            for _ in 0..20 {
+                h.press(KeyCode::Char('J'));
+            }
+            let before = pane(&h.screen(200, 34));
+            commands_of(&mut h);
+            h.press(KeyCode::Enter);
+            assert!(!commands_of(&mut h).is_empty(), "{} opens an item", v.name);
+            h.screen(200, 34);
+            h.press(KeyCode::Esc);
+            commands_of(&mut h);
+            h.screen(200, 34);
+            asked(&mut h); // The live loop asks for preview data after each frame.
+            assert_eq!(pane(&h.screen(200, 34)), before, "{}", v.name);
+        }
     }
 
     #[test]

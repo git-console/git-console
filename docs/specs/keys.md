@@ -151,11 +151,11 @@ each one.
 | `p` | `:ci`, checks | the PR view of the chosen PR; from checks opened in that PR's view, back to it (NEX-271). On `:ci` it stays so (keys are additive) |
 | `P` | `:ci` | show or hide the preview beside the rows (from 120x30): the same choice as `p` in the other views |
 | `J` `K` | list, landed, activity, `:next`, search, overlap, `:ci` | scroll the preview |
-| `r` | list, PR, diff, checks, activity, landed, a landing's runs, `:next`, log | sync |
+| `r` | list, PR, diff, checks, activity, landed, a landing's runs, `:next`, log | sync; in Activity and Landed, also permits one failed preview fetch to retry after a cache read |
 | `r` | x-ray | reads the x-ray and the PR's detail from GitHub |
 | `r` | versions compared | compares again from GitHub |
 | `r` | line diff of two versions | reads it again |
-| `r` | `:ci` | sync: `:next`'s searches (your PRs) and the default branches of your world (founder, 2026-11-02, NEX-278) |
+| `r` | `:ci` | also permits one failed preview fetch to retry after a cache read; sync: `:next`'s searches (your PRs) and the default branches of your world (founder, 2026-11-02, NEX-278) |
 | `r` | overlap | sync every section, the one on screen first, each once; a failure ends the round (founder, 2026-11-02, NEX-278) |
 | `r` | path | reads the path's facts and new merged PRs from GitHub |
 | `r` | doctor | run again |

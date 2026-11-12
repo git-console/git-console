@@ -2290,7 +2290,10 @@ impl Component for ActivityView {
             (DIFF, _) => return self.find(Goal::Diff),
             (CHECKS, _) => return self.find(Goal::Checks),
             // New events come back through `on_events_changed`.
-            (SYNC, _) => return Action::Send(Command::SyncEvents),
+            (SYNC, _) => {
+                self.preview.retry();
+                return Action::Send(Command::SyncEvents);
+            }
             // In By PR the PR's page (review of #477); a ref's newest event.
             (BROWSE, _) if self.chosen_group().is_some_and(|g| g.pr().is_some()) => {
                 if let Some(g) = self.chosen_group()

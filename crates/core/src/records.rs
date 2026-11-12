@@ -530,6 +530,8 @@ pub struct SearchCommit {
     pub headline: String,
     pub snippet: String,
     pub pr: Option<u64>,
+    /// False when the stored PR link is unknown; null alone is not absence.
+    pub pr_known: bool,
     pub author: Option<String>,
     pub landed_at_ms: i64,
     pub words: bool,

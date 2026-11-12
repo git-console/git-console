@@ -2590,7 +2590,10 @@ impl Component for LandedView {
             (DIFF, _) => return self.find(Goal::Diff),
             (CHECKS, _) => return self.find(Goal::Checks),
             // New data comes back through `on_events_changed`.
-            (SYNC, _) => return Action::Send(Command::SyncEvents),
+            (SYNC, _) => {
+                self.preview.retry();
+                return Action::Send(Command::SyncEvents);
+            }
             // The PR, or the commit when it has none (NEX-70).
             (BROWSE, _) => {
                 let Some(row) = self.chosen() else {

@@ -292,6 +292,8 @@ pub struct Preview {
     sent: Option<(Key, i64)>,
     /// A feed was read again: refresh its selected row once, after a frame.
     refresh: bool,
+    /// A cache read is pending; do not fetch from an older missing answer.
+    reading: bool,
     /// The host read asked for the selected row (founder, 2026-11-05).
     fetched: Option<PrNumber>,
     /// The row drawn, and the first frame that drew it: the dwell.
@@ -393,6 +395,15 @@ impl Preview {
             }
             _ => return,
         };
+        // A host failure does not complete a pending cache read.
+        if !matches!(&read, Read::HostFailed(_)) {
+            self.reading = false;
+        }
+        // A cache miss is not recovery from a host failure. The fetch
+        // guard still holds, so replacing it would leave a false wait.
+        if matches!(read, Read::Missing) && matches!(self.stored(&key), Some(Read::HostFailed(_))) {
+            return;
+        }
         if matches!(self.stored(&key), Some(Read::Stored(_) | Read::Runs(_))) {
             let failure = match &read {
                 Read::Failed(why) => {
@@ -435,6 +446,8 @@ impl Preview {
         self.error = None;
         self.sent = None;
         self.fetched = None;
+        self.refresh = false;
+        self.reading = false;
         self.body.replace(None);
         self.scroll.set(0);
     }
@@ -445,11 +458,16 @@ impl Preview {
         self.refresh = true;
     }
 
+    /// A manual sync permits one host retry, after the cache read.
+    pub fn retry(&mut self) {
+        self.refresh = true;
+        self.fetched = None;
+    }
+
     /// On top again, or a read was lost (NEX-145): read again, as the
     /// cache may have changed (NEX-254); a lost host read is asked again.
     pub fn came_back(&mut self) {
-        self.sent = None;
-        self.fetched = None;
+        self.retry();
     }
 
     /// `J` and `K`: one row down or up, never past the end.
@@ -479,6 +497,7 @@ impl Preview {
                 self.fetched = None;
             }
             let cmd = want.0.command();
+            self.reading = true;
             self.sent = Some(want);
             return Some(cmd);
         }
@@ -486,7 +505,10 @@ impl Preview {
             return None;
         };
         let due = self.dwell_ends(&want.0)?;
-        (self.missing(&want.0) && self.fetched.as_ref() != Some(n) && self.now_ms.get() >= due)
+        (!self.reading
+            && self.missing(&want.0)
+            && self.fetched.as_ref() != Some(n)
+            && self.now_ms.get() >= due)
             .then(|| {
                 self.fetched = Some(n.clone());
                 Command::FetchPreview(n.clone())
@@ -495,7 +517,7 @@ impl Preview {
 
     /// The cache's last answer for `key` was that it holds no such PR.
     fn missing(&self, key: &Key) -> bool {
-        matches!(self.stored(key), Some(Read::Missing))
+        matches!(self.stored(key), Some(Read::Missing | Read::HostFailed(_)))
     }
 
     /// When the dwell on `key` ends: `None` before a frame drew it.
@@ -1169,6 +1191,11 @@ impl Pane {
         self.preview.refresh();
     }
 
+    /// A manual sync permits one host retry, after the cache read.
+    pub fn retry(&mut self) {
+        self.preview.retry();
+    }
+
     /// On top again, or a read was lost (NEX-145): read again.
     pub fn came_back(&mut self) {
         self.preview.came_back();
@@ -1784,5 +1811,113 @@ mod tests {
         let drawn = list(&p, &row, &t, NOW);
         assert!(!drawn.contains("Old account."), "{drawn}");
         assert_eq!(drawn, list(&Preview::default(), &row, &t, NOW));
+    }
+    #[test]
+    fn a_missing_cache_refresh_keeps_a_host_error_without_retrying() {
+        let n = PrNumber {
+            repo: "cli/cli".into(),
+            number: 1,
+        };
+        let key = Key::Number(n.clone());
+        let mut p = Preview::default();
+        p.wants(Some(key.clone()), 0).unwrap();
+        p.update(&Update::PreviewNumber {
+            pr: n.clone(),
+            view: None,
+        });
+        let t = theme();
+        let draw = |p: &Preview, now| {
+            screen((80, 30), &t, now, |f, ctx| {
+                p.render_top(f, f.area(), Top::default(), Some(&key), ctx);
+            })
+        };
+        draw(&p, NOW);
+        draw(&p, NOW + 1000);
+        assert!(matches!(
+            p.wants(Some(key.clone()), 0),
+            Some(Command::FetchPreview(_))
+        ));
+        p.update(&Update::PreviewNumberFailed {
+            pr: n.clone(),
+            message: "GitHub answered 502".into(),
+            from_host: true,
+        });
+        for now in [NOW + 15_000, NOW + 30_000, NOW + 60_000] {
+            p.refresh();
+            assert!(matches!(
+                p.wants(Some(key.clone()), 0),
+                Some(Command::PreviewNumber(_))
+            ));
+            p.update(&Update::PreviewNumber {
+                pr: n.clone(),
+                view: None,
+            });
+            let shown = draw(&p, now);
+            assert!(shown.contains("GitHub answered 502"), "{shown}");
+            assert!(!shown.contains("Reading the PR"), "{shown}");
+            assert!(p.wants(Some(key.clone()), 0).is_none());
+            assert_eq!(p.next_frame_ms(&key, now), None);
+        }
+        // Only an explicit retry lifts the host guard. Read the cache
+        // first; repeated frames and a second host failure do not loop.
+        for _ in 0..2 {
+            p.retry();
+            assert!(matches!(
+                p.wants(Some(key.clone()), 0),
+                Some(Command::PreviewNumber(_))
+            ));
+            // A host answer can arrive while that cache read waits.
+            p.update(&Update::PreviewNumberFailed {
+                pr: n.clone(),
+                message: "GitHub answered 502".into(),
+                from_host: true,
+            });
+            assert!(p.wants(Some(key.clone()), 0).is_none());
+            p.update(&Update::PreviewNumber {
+                pr: n.clone(),
+                view: None,
+            });
+            draw(&p, NOW + 60_000);
+            assert!(matches!(
+                p.wants(Some(key.clone()), 0),
+                Some(Command::FetchPreview(_))
+            ));
+            assert!(p.wants(Some(key.clone()), 0).is_none());
+            p.update(&Update::PreviewNumberFailed {
+                pr: n.clone(),
+                message: "GitHub answered 502".into(),
+                from_host: true,
+            });
+        }
+        // Another reader may have cached the PR. That recovery needs
+        // no host fetch, even though the retry guard was lifted.
+        p.retry();
+        p.wants(Some(key.clone()), 0).unwrap();
+        p.update(&Update::PreviewNumber {
+            pr: n,
+            view: Some(view(&summary(1), "Recovered description")),
+        });
+        let recovered = draw(&p, NOW + 60_000);
+        assert!(recovered.contains("Recovered description"), "{recovered}");
+        assert!(!recovered.contains("502"), "{recovered}");
+        assert!(p.wants(Some(key), 0).is_none());
+    }
+
+    #[test]
+    fn back_keeps_the_same_preview_scroll_and_other_rows_start_at_the_top() {
+        let row = summary(1);
+        let mut p = answered(&row, &long_body());
+        list(&p, &row, &theme(), NOW);
+        p.scroll.set(20);
+        p.came_back();
+        assert!(
+            p.wants(Some(Key::Id(row.id.clone())), row.fetched_at_ms)
+                .is_some()
+        );
+        assert_eq!(p.scroll.get(), 20);
+        p.wants(Some(Key::Id(summary(2).id)), row.fetched_at_ms);
+        assert_eq!(p.scroll.get(), 0);
+        p.clear();
+        assert_eq!(p.scroll.get(), 0);
     }
 }

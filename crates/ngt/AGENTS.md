@@ -6,6 +6,12 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- Plain Cargo still follows an mbx `target` symlink. If collection removes
+  a live test binary, use a scratch `CARGO_TARGET_DIR` outside mbx for
+  verification. Keep `scripts/run-ngt` unchanged.
+- `Events::store_released_with_links` seeds unknown, absent and linked PRs
+  for real-binary search contract tests. `pr: null` alone does not prove
+  absence; check `pr_known` too.
 - When agent detection changes in `cli::output::agent`, update the marker
   list in `scripts/soak` too. Clear markers inside the pane command: an
   existing tmux server can retain them.
