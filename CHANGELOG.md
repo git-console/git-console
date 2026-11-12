@@ -1670,6 +1670,10 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Activity and Landed refresh the selected preview from the cache after
+  feed updates. Commit previews show failed external checks, sync
+  failures and data age even with no workflow runs. Older-run counts
+  no longer offer an unavailable `C` action.
 - `ngt doctor --verify` no longer counts drift for a landed commit
   whose stored PR is right (NEX-368, #519). It links each sampled
   commit as the sync does: a PR merged into the branch whose merge

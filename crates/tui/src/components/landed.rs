@@ -2654,6 +2654,7 @@ impl Component for LandedView {
         match event {
             // Only the answer to this view's own request (NEX-149).
             Update::Landed(feed) if feed.filter == self.filter => {
+                self.preview.refresh();
                 self.note_changes(feed);
                 let keep = self
                     .focus

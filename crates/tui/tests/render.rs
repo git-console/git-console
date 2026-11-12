@@ -30174,6 +30174,189 @@ mod feed_preview {
         }
     }
 
+    /// Feed updates refresh a selected PR or commit even if its key,
+    /// fetch time and the clock have not changed. Frames alone do not.
+    #[test]
+    fn feed_previews_refresh_the_selected_facts_once_per_update() {
+        for activity in [false, true] {
+            for commit in [false, true] {
+                let mut h = if activity {
+                    activity_view::opened(IconSet::Unicode)
+                } else {
+                    landed_view::opened(IconSet::Unicode)
+                };
+                h.screen(200, 50);
+                if activity != commit {
+                    h.press(KeyCode::Char('j'));
+                    if commit {
+                        h.press(KeyCode::Char('j'));
+                    }
+                    h.screen(200, 50);
+                }
+                let request = asked(&mut h).pop().unwrap();
+                assert!(matches!(request, Command::PreviewCommit { .. }) == commit);
+                for _ in 0..2 {
+                    let update = if activity {
+                        Update::Activity(Box::new(activity_view::feed()))
+                    } else {
+                        Update::Landed(Box::new(landed_view::feed()))
+                    };
+                    h.app.update(&update);
+                    h.screen(200, 50);
+                    assert_eq!(asked(&mut h).as_slice(), std::slice::from_ref(&request));
+                    for _ in 0..3 {
+                        h.screen(200, 50);
+                        assert!(asked(&mut h).is_empty());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_feed_refresh_keeps_the_pr_content_and_scroll_until_the_answer() {
+        let mut h = landed(200, 34, IconSet::Unicode);
+        answer(&mut h, number("cli/cli", 14437), Some(long()));
+        h.screen(200, 34);
+        h.press(KeyCode::Char('J'));
+        let before = pane(&h.screen(200, 34));
+        h.app.update(&Update::Landed(Box::new(landed_view::feed())));
+        h.screen(200, 34);
+        assert_eq!(
+            asked(&mut h),
+            [Command::PreviewNumber(number("cli/cli", 14437))]
+        );
+        assert_eq!(pane(&h.screen(200, 34)), before);
+        let mut fresh = long();
+        fresh.body = "New stored description".into();
+        fresh.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&fresh.body));
+        answer(&mut h, number("cli/cli", 14437), Some(fresh));
+        // Scroll back to the description to read the replacement.
+        for _ in 0..100 {
+            h.press(KeyCode::Char('K'));
+        }
+        assert!(pane(&h.screen(200, 50)).contains("New stored description"));
+    }
+
+    #[test]
+    fn a_feed_refresh_does_not_repeat_a_missing_prs_host_read() {
+        let mut h = landed_view::opened(IconSet::Unicode);
+        h.screen(200, 50);
+        asked(&mut h);
+        answer(&mut h, number("cli/cli", 14437), None);
+        h.app.set_now(NOW + 500);
+        h.screen(200, 50);
+        assert_eq!(
+            asked(&mut h),
+            [Command::FetchPreview(number("cli/cli", 14437))]
+        );
+        h.app.update(&Update::Landed(Box::new(landed_view::feed())));
+        h.screen(200, 50);
+        assert_eq!(
+            asked(&mut h),
+            [Command::PreviewNumber(number("cli/cli", 14437))]
+        );
+        answer(&mut h, number("cli/cli", 14437), None);
+        h.app.set_now(NOW + 1000);
+        h.screen(200, 50);
+        assert!(asked(&mut h).is_empty());
+    }
+
+    #[test]
+    fn commit_preview_keeps_failed_checks_and_age_with_no_workflow_runs() {
+        for icons in [IconSet::Unicode, IconSet::Ascii] {
+            let mut h = activity_view::opened(icons);
+            h.screen(200, 50);
+            asked(&mut h);
+            let mut data = (*super::runs_view::red()).clone();
+            data.repo = "cli/cli".into();
+            data.oid = "a".repeat(40);
+            data.runs.clear();
+            data.replaced = 0;
+            data.ci = ngt_core::landed::Ci::Fail;
+            data.complete = true;
+            data.sync_failed = true;
+            data.synced_at_ms = Some(NOW - 2 * MIN);
+            data.failed_checks = vec![ngt_core::landed::FailedCheck {
+                name: "Buildkite\u{1b}[2J".into(),
+                failed: 2,
+            }];
+            h.app
+                .update(&Update::LandingRuns(std::sync::Arc::new(data.clone())));
+            let screen = h.screen(200, 50);
+            for text in [
+                "Last sync failed",
+                "Buildkite [2J: 2 failed",
+                "No workflow ran on this commit.",
+                "runs from 2m ago",
+            ] {
+                assert!(screen.contains(text), "{text}: {screen}");
+            }
+            assert!(!screen.contains('\u{1b}'));
+            match icons {
+                IconSet::Unicode => {
+                    insta::assert_snapshot!("commit_preview_failed_checks_200x50", screen)
+                }
+                IconSet::Ascii => {
+                    insta::assert_snapshot!("commit_preview_failed_checks_ascii_200x50", screen)
+                }
+                _ => unreachable!(),
+            }
+            // A passing workflow cannot hide another CI app's failure.
+            data.runs = super::runs_view::red().runs.clone();
+            for run in &mut data.runs {
+                run.conclusion = Some("success".into());
+                run.status = "completed".into();
+            }
+            h.app
+                .update(&Update::LandingRuns(std::sync::Arc::new(data.clone())));
+            let screen = h.screen(200, 50);
+            assert!(screen.contains("Buildkite [2J: 2 failed"), "{screen}");
+            assert!(screen.contains("Tests · passing"), "{screen}");
+            // Unknown freshness is explicit too, including an empty list.
+            data.synced_at_ms = None;
+            data.runs.clear();
+            data.landed_at_ms = None;
+            data.complete = false;
+            h.app
+                .update(&Update::LandingRuns(std::sync::Arc::new(data)));
+            let screen = h.screen(200, 50);
+            assert!(screen.contains("runs age not known"), "{screen}");
+            assert!(screen.contains("Last sync failed"), "{screen}");
+            assert!(!screen.contains("No workflow ran"), "{screen}");
+        }
+    }
+
+    #[test]
+    fn activity_commit_preview_does_not_offer_an_unavailable_c_action() {
+        let mut h = activity_view::opened(IconSet::Unicode);
+        h.screen(200, 50);
+        asked(&mut h);
+        let data = ngt_core::landed::LandingRuns {
+            repo: "cli/cli".into(),
+            oid: "a".repeat(40),
+            replaced: 2,
+            ..(*super::runs_view::red()).clone()
+        };
+        h.app
+            .update(&Update::LandingRuns(std::sync::Arc::new(data)));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("+2 older runs not shown"), "{screen}");
+        assert!(!screen.contains("C shows all"), "{screen}");
+        assert!(
+            !h.app
+                .hints()
+                .iter()
+                .any(|(entry, hint)| entry.hint == "C" && *hint != ngt_tui::keys::Hint::Blank)
+        );
+        h.press(KeyCode::Char('C'));
+        assert!(
+            !commands_of(&mut h)
+                .iter()
+                .any(|c| matches!(c, Command::LandingRuns { .. } | Command::Find { .. }))
+        );
+    }
+
     /// The PR's read says so after 300 ms; before, its row is blank.
     /// The first frame already has the pane and offers `p`: the view
     /// knows the terminal's size before it draws, so no key moves.

@@ -6,6 +6,9 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- Activity and Landed call `Preview::refresh` when a feed arrives. It
+  queues one cache read after a frame and keeps content, scroll and the
+  host-fetch guard. Do not use `came_back` for a background refresh.
 - The main red badge says `was red` in each stale form. If none fits,
   it hides whole; never show stale facts as `main red`.
 - Styles come from roles in `Theme` (`docs/specs/design.md`, ADR 0030):

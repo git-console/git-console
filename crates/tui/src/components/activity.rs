@@ -2318,6 +2318,7 @@ impl Component for ActivityView {
             // Only the answer to this view's own request (NEX-149): a late
             // answer for a view that was replaced has another filter.
             Update::Activity(feed) if feed.filter == self.filter => {
+                self.preview.refresh();
                 let keep = self.keep();
                 if self.pinned.is_none() {
                     self.pinned = Some(feed.last_looked.clone());

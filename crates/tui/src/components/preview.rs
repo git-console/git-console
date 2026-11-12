@@ -288,6 +288,8 @@ pub struct Preview {
     /// What the pane last asked for, with its row's fetch time: a newer
     /// row reads again.
     sent: Option<(Key, i64)>,
+    /// A feed was read again: refresh its selected row once, after a frame.
+    refresh: bool,
     /// The host read asked for the selected row (founder, 2026-11-05).
     fetched: Option<PrNumber>,
     /// The row drawn, and the first frame that drew it: the dwell.
@@ -415,6 +417,12 @@ impl Preview {
         self.scroll.set(0);
     }
 
+    /// Read the selected row from the cache again after a feed update.
+    /// Keep its content, scroll and host-fetch guard while that read waits.
+    pub fn refresh(&mut self) {
+        self.refresh = true;
+    }
+
     /// On top again, or a read was lost (NEX-145): read again, as the
     /// cache may have changed (NEX-254); a lost host read is asked again.
     pub fn came_back(&mut self) {
@@ -442,7 +450,8 @@ impl Preview {
     pub fn wants(&mut self, key: Option<Key>, stamp: i64) -> Option<Command> {
         let key = key?;
         let want = (key, stamp);
-        if self.sent.as_ref() != Some(&want) {
+        if self.refresh || self.sent.as_ref() != Some(&want) {
+            self.refresh = false;
             if self.sent.as_ref().is_none_or(|(k, _)| *k != want.0) {
                 self.scroll.set(0);
                 self.fetched = None;
@@ -706,6 +715,20 @@ impl Preview {
                 return out;
             }
         };
+        if runs.sync_failed {
+            out.extend(padded(
+                &Line::styled("Last sync failed · stored runs may be old.", t.warn),
+                cols,
+            ));
+        }
+        if let Some(words) = super::landed::checks_words(&runs.failed_checks) {
+            out.extend(fact(
+                "Checks",
+                vec![Span::styled(format!("{} {words}", t.icons.bad), t.alert)],
+                cols,
+                t,
+            ));
+        }
         if runs.runs.is_empty() {
             let why = if runs.landed_at_ms.is_none() {
                 "not known · no runs cached for this commit"
@@ -713,17 +736,9 @@ impl Preview {
                 super::runs::RunsView::empty(runs, ctx.now_ms).trim()
             };
             out.extend(fact("Runs", vec![Span::styled(why, t.muted)], cols, t));
-            return out;
-        }
-        if runs.landed_at_ms.is_none() {
+        } else if !runs.complete {
             out.extend(padded(
                 &Line::styled("Stored runs only · list may be incomplete.", t.muted),
-                cols,
-            ));
-        }
-        if runs.sync_failed {
-            out.extend(padded(
-                &Line::styled("Last sync failed · stored runs may be old.", t.warn),
                 cols,
             ));
         }
@@ -745,13 +760,8 @@ impl Preview {
                 "",
                 vec![Span::styled(
                     format!(
-                        "+{} older{}",
-                        count(runs.replaced as u64, "run", "runs"),
-                        if runs.landed_at_ms.is_some() {
-                            " · C shows all"
-                        } else {
-                            " not shown"
-                        }
+                        "+{} not shown",
+                        count(runs.replaced as u64, "older run", "older runs")
                     ),
                     t.faint,
                 )],
@@ -759,12 +769,11 @@ impl Preview {
                 t,
             ));
         }
-        if let Some(at) = runs.synced_at_ms {
-            out.extend(padded(
-                &Line::styled(format!("runs from {}", ago(ctx.now_ms, at)), t.faint),
-                cols,
-            ));
-        }
+        let age = match runs.synced_at_ms {
+            Some(at) => format!("runs from {}", ago(ctx.now_ms, at)),
+            None => "runs age not known".to_owned(),
+        };
+        out.extend(padded(&Line::styled(age, t.faint), cols));
         out
     }
 
