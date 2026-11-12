@@ -18,6 +18,11 @@ updates:
     groups:
       cargo:
         update-types: ["minor", "patch"]
+    ignore:
+      # similar 3 changes the API that xray's diffs use (NEX-373).
+      # Move to it on purpose, with a check against git's output.
+      - dependency-name: similar
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: rust-toolchain
     directory: /
     schedule:
