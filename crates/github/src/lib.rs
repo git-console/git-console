@@ -88,6 +88,9 @@ pub struct GitHub {
     basic_search: std::sync::atomic::AtomicBool,
     /// Each version's own change read in this session (NEX-247).
     own: compare::OwnMemo,
+    /// Pushed commits per PR query for a repo, by node ID, after a query
+    /// that GitHub stopped as too slow (NEX-358).
+    push_batch: std::sync::Mutex<std::collections::HashMap<String, usize>>,
 }
 
 impl GitHub {
@@ -97,6 +100,7 @@ impl GitHub {
             client,
             basic_search: std::sync::atomic::AtomicBool::new(false),
             own: compare::OwnMemo::default(),
+            push_batch: std::sync::Mutex::default(),
         }
     }
 
@@ -436,8 +440,22 @@ impl Provider for GitHub {
         &self,
         repo_node_id: &str,
         pushes: &[ngt_core::events::PushToRead],
+        budget: std::time::Duration,
     ) -> Result<ngt_core::events::PushPrs> {
-        landed::push_prs(&self.client, repo_node_id, pushes).await
+        let batch = || {
+            self.push_batch
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        let mut size = batch()
+            .get(repo_node_id)
+            .copied()
+            .unwrap_or(landed::PUSHES_PER_QUERY);
+        let got = landed::push_prs(&self.client, repo_node_id, pushes, budget, &mut size).await;
+        if size < landed::PUSHES_PER_QUERY {
+            batch().insert(repo_node_id.to_owned(), size);
+        }
+        got
     }
 
     async fn run_attempt(

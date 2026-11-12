@@ -1635,6 +1635,13 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A busy repo's push PRs no longer make every world sync take minutes
+  (NEX-358). Each repo's push PR read stops starting queries after
+  10 s of a sync, newest pushes first; the rest wait for the next sync
+  and show their PR as not known until then. A query that GitHub stops
+  as too slow is not sent again: that repo's later queries ask for half
+  as many pushes. On oven-sh/bun, 100 pushes took 51 to 72 s in every
+  sync, with two timeouts each time.
 - `:next` no longer sends its searches again while a stored rate limit
   holds (NEX-350). `r`, a stale view and the alert round ask the host
   for nothing, also when another ngt stored the limit. The view says

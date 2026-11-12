@@ -360,6 +360,13 @@ actionable.
   the rows of a failed group, or left when the read gave up, are held
   with no strike (`PushPrs::held`, second review of #430). The cache
   keeps the hold apart from the strikes (`held_until_ms`).
+- `associatedPullRequests` costs per commit, and the cost depends on
+  the repo (NEX-358, 2026-11-11): on oven-sh/bun about 0.4 s per
+  commit (10 in 4.9 s, 25 in 10.2 s or a 502, 50 always a 502), on
+  cli/cli 50 in about 2 s. A batch size that suits one repo times out
+  in another: `push_prs` halves the repo's size after a timeout, and
+  `GitHub::push_batch` keeps it for the session. To find which query
+  timed out, send ngt's own query text with `gh api graphql --input`.
 - Tests mock GitHub with httpmock (ADR 0032, #419). Keep the `Mock` a
   `mock_async` returns and assert it (`assert_async`,
   `assert_calls_async`): nothing is verified on drop, and a mock that

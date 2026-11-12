@@ -539,11 +539,15 @@ pub trait Provider {
     /// (NEX-319), with its head and size now (founder report
     /// 2026-11-06). One answer per push that was
     /// read. A failure keeps what was read, and names the pushes that
-    /// failed (review of #430). `Err`: nothing was read.
+    /// failed (review of #430). `Err`: nothing was read. A new query
+    /// starts only while the read has spent less than `budget`, and the
+    /// first always does: the pushes not reached are in no list
+    /// (NEX-358).
     fn push_prs(
         &self,
         repo_node_id: &str,
         pushes: &[crate::events::PushToRead],
+        budget: std::time::Duration,
     ) -> impl Future<Output = Result<crate::events::PushPrs>> + Send;
 
     /// One page (from 1) of a repo's Actions runs of `event` created from
@@ -981,8 +985,9 @@ impl<P: Provider> Provider for Guarded<P> {
         &self,
         repo_node_id: &str,
         pushes: &[crate::events::PushToRead],
+        budget: std::time::Duration,
     ) -> impl Future<Output = Result<crate::events::PushPrs>> + Send {
-        self.inner.push_prs(repo_node_id, pushes)
+        self.inner.push_prs(repo_node_id, pushes, budget)
     }
 
     fn workflow_runs(

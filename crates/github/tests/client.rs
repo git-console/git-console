@@ -13,6 +13,9 @@ use serde_json::{Value, json};
 
 const TOKEN: &str = "gho_testtoken123";
 
+/// A budget for a read of push PRs that never runs out (NEX-358).
+const ALL: Duration = Duration::MAX;
+
 /// An answer a mock sends, built on the mock's `Then`: status, headers,
 /// body and delay. A value, so a list of cases or a helper can hold one.
 type Answer = Box<dyn Fn(Then) -> Then>;
@@ -3535,7 +3538,7 @@ mod landed {
             ),
             push(4, "0000000000000000000000000000000000000001", "gone"),
         ];
-        let got = gh.push_prs("R_1", &pushes).await.unwrap();
+        let got = gh.push_prs("R_1", &pushes, ALL).await.unwrap();
         assert!(got.failed.is_empty() && got.error.is_none(), "{got:?}");
         let got = got.reads;
         let read = |number, head: &str, size: (u64, u64, u64)| {
@@ -3608,7 +3611,10 @@ mod landed {
                 then.status(200).json_body(c0);
             })
             .await;
-        assert_eq!(gh.push_prs("R_1", &other).await.unwrap().reads, [none(5)]);
+        assert_eq!(
+            gh.push_prs("R_1", &other, ALL).await.unwrap().reads,
+            [none(5)]
+        );
         mock2.assert_async().await;
         mock3.assert_async().await;
     }
@@ -3669,7 +3675,7 @@ mod landed {
             }
         };
         let (by_commit, by_branch) = mount(branches.clone()).await;
-        let got = gh.push_prs("R_1", &pushes).await.unwrap();
+        let got = gh.push_prs("R_1", &pushes, ALL).await.unwrap();
         assert!(got.failed.is_empty() && got.error.is_none(), "{got:?}");
         let pr = |id: u64, number, head: &str, size: (u64, u64, u64)| PushPr {
             event_key: format!("activity:{id}"),
@@ -3707,7 +3713,7 @@ mod landed {
             no_pr["data"]["node"][b] = json!({ "totalCount": 0, "nodes": [] });
         }
         let (by_commit, by_branch) = mount(no_pr).await;
-        let got = gh.push_prs("R_1", &pushes).await.unwrap();
+        let got = gh.push_prs("R_1", &pushes, ALL).await.unwrap();
         assert!(got.reads.iter().all(|p| p.pr.is_none()), "{got:?}");
         assert_eq!(got.reads.len(), 3);
         by_commit.assert_async().await;
@@ -3780,7 +3786,7 @@ mod landed {
             }))
         }))
         .await;
-        let got = gh.push_prs("R_1", &pushes).await.unwrap();
+        let got = gh.push_prs("R_1", &pushes, ALL).await.unwrap();
         assert_eq!(got.reads.len(), per, "the first batch stays");
         assert!(got.reads.iter().all(|p| p.pr.is_none()));
         assert_eq!(got.failed, std::slice::from_ref(&last));
@@ -3792,7 +3798,7 @@ mod landed {
                 .json_body(json!({ "data": { "node": null } }))
         }))
         .await;
-        let got = gh.push_prs("R_1", &pushes).await.unwrap();
+        let got = gh.push_prs("R_1", &pushes, ALL).await.unwrap();
         assert_eq!(got.reads.len(), per, "the first batch stays");
         assert!(got.failed.is_empty(), "the repo is gone");
         assert_eq!(got.held, std::slice::from_ref(&last));
@@ -3814,7 +3820,7 @@ mod landed {
                 .json_body(json!({ "errors": [ { "type": "RATE_LIMITED", "message": "API rate limit exceeded" } ] }))
         }))
         .await;
-        let got = gh.push_prs("R_1", &pushes).await.unwrap();
+        let got = gh.push_prs("R_1", &pushes, ALL).await.unwrap();
         assert_eq!(got.reads.len(), per, "the first batch stays");
         assert!(
             got.failed.is_empty() && got.held.is_empty(),
@@ -3883,7 +3889,7 @@ mod landed {
                 });
             })
             .await;
-        let got = gh.push_prs("R_1", &pushes).await.unwrap();
+        let got = gh.push_prs("R_1", &pushes, ALL).await.unwrap();
         let mut read: Vec<_> = got.reads.iter().map(|p| p.event_key.clone()).collect();
         read.sort();
         let others: Vec<String> = [1, 2, 3, 4, 5, 7, 8]
@@ -3914,7 +3920,7 @@ mod landed {
                         then.and(send);
                     })
                     .await;
-                let got = gh.push_prs("R_1", many).await.unwrap();
+                let got = gh.push_prs("R_1", many, ALL).await.unwrap();
                 assert!(got.reads.is_empty());
                 assert_eq!(got.failed.len() + got.held.len(), 100);
                 (all.calls_async().await, got.failed.len())
@@ -4536,12 +4542,222 @@ mod query_timeouts {
                 branch: "b".into(),
             })
             .collect();
-        let got = gh.push_prs("R_1", &pushes).await.unwrap();
+        let got = gh.push_prs("R_1", &pushes, ALL).await.unwrap();
         assert!(got.reads.is_empty() && got.failed.is_empty());
         assert_eq!(got.held.len(), 100);
         let err = got.error.expect("the last timeout");
         assert!(err.to_string().contains("took too long"), "{err}");
         mock.assert_calls_async(3).await;
+    }
+
+    /// The five pushes of `push_prs_bun.json`, and a mock that answers
+    /// any of them from it (and their branches from
+    /// `push_branch_prs_bun.json`), in the order asked.
+    async fn bun_pushes(server: &MockServer) -> Vec<ngt_core::events::PushToRead> {
+        use std::collections::BTreeMap;
+        let commits: Value =
+            serde_json::from_str(include_str!("fixtures/push_prs_bun.json")).unwrap();
+        let branches: Value =
+            serde_json::from_str(include_str!("fixtures/push_branch_prs_bun.json")).unwrap();
+        let pushed = [
+            (
+                "4ac64575accd51420eb4c83bfe2dc8903822ac7b",
+                "robobun/86391600/codegen-sources-list",
+            ),
+            (
+                "b62d00014ab191c33533347f75dc79a4a5c725be",
+                "robobun/a4c80bea/npmrc-certfile-keyfile",
+            ),
+            (
+                "6e067f36ae76d4ded1dc4bf43f05fa072f996c67",
+                "robobun/306902d5/jest-snapshot-cause-instanceof-error",
+            ),
+            (
+                "0d9f82062cfffc841b59d02e9677e5be43b7a7cb",
+                "robobun/bbdd64b4/restored-spy-under-fake-timers",
+            ),
+            (
+                "bd765e81b3071e8b225e35df80516821ac7e2fa4",
+                "robobun/48cec0f4/preload-stubs-follow-environment",
+            ),
+        ];
+        let by_branch: BTreeMap<String, Value> = [
+            (pushed[1].1, branches["data"]["node"]["b0"].clone()),
+            (pushed[3].1, branches["data"]["node"]["b1"].clone()),
+        ]
+        .into_iter()
+        .map(|(b, v)| (b.to_owned(), v))
+        .collect();
+        let by_oid: BTreeMap<String, Value> = pushed
+            .iter()
+            .enumerate()
+            .map(|(i, (oid, _))| {
+                (
+                    (*oid).to_owned(),
+                    commits["data"]["node"][format!("c{i}")].clone(),
+                )
+            })
+            .collect();
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.respond_with(move |req| {
+                    let body: Value = serde_json::from_slice(req.body_ref()).unwrap();
+                    let vars = body["variables"].as_object().unwrap();
+                    let node: serde_json::Map<String, Value> = vars
+                        .iter()
+                        .filter(|(k, _)| *k != "id")
+                        .map(|(k, v)| {
+                            let v = v.as_str().unwrap();
+                            let found = match &k[..1] {
+                                "o" => by_oid[v].clone(),
+                                _ => by_branch[v].clone(),
+                            };
+                            (
+                                format!("{}{}", if &k[..1] == "o" { "c" } else { "b" }, &k[1..]),
+                                found,
+                            )
+                        })
+                        .collect();
+                    HttpMockResponse::builder()
+                        .status(200)
+                        .body(json!({ "data": { "node": node } }).to_string())
+                        .build()
+                });
+            })
+            .await;
+        pushed
+            .iter()
+            .enumerate()
+            .map(|(i, (oid, branch))| ngt_core::events::PushToRead {
+                event_key: format!("activity:{}", i + 1),
+                oid: (*oid).into(),
+                branch: (*branch).into(),
+            })
+            .collect()
+    }
+
+    /// NEX-358: on oven-sh/bun GitHub took about 0.4 s per commit, and
+    /// the first query of 50 pushes timed out in every sync. A query that
+    /// times out makes the repo's later queries half its size, also in
+    /// the next read: the same query is not sent again. Another repo
+    /// keeps the full size.
+    #[tokio::test]
+    async fn a_push_pr_query_that_timed_out_is_not_sent_again() {
+        let (server, gh) = slow_setup().await;
+        // GitHub's own 502 page, after the query ran too long.
+        let slow = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(
+                    json!({ "variables": { "o4": "bd765e81b3071e8b225e35df80516821ac7e2fa4" } })
+                        .to_string(),
+                );
+                then.status(502)
+                    .body(include_str!("fixtures/graphql_timeout_502.html"))
+                    .delay(Duration::from_millis(150));
+            })
+            .await;
+        let pushes = bun_pushes(&server).await;
+        let prs = |got: &ngt_core::events::PushPrs| -> Vec<(String, Option<u64>)> {
+            got.reads
+                .iter()
+                .map(|p| (p.event_key.clone(), p.pr.as_ref().map(|p| p.number)))
+                .collect()
+        };
+        let want: Vec<(String, Option<u64>)> = [Some(48320), None, Some(48046), None, Some(48219)]
+            .into_iter()
+            .enumerate()
+            .map(|(i, pr)| (format!("activity:{}", i + 1), pr))
+            .collect();
+        let got = gh.push_prs("R_kgDOFVKCyQ", &pushes, ALL).await.unwrap();
+        assert_eq!(prs(&got), want, "read in halves");
+        assert!(got.failed.is_empty() && got.held.is_empty(), "{got:?}");
+        slow.assert_calls_async(1).await;
+
+        let got = gh.push_prs("R_kgDOFVKCyQ", &pushes, ALL).await.unwrap();
+        assert_eq!(prs(&got), want);
+        assert!(got.error.is_none(), "{got:?}");
+        slow.assert_calls_async(1).await;
+
+        gh.push_prs("R_2", &pushes, ALL).await.unwrap();
+        slow.assert_calls_async(2).await;
+    }
+
+    /// NEX-358: a read of push PRs starts no query once it has spent its
+    /// budget, but always its first. The pushes it did not reach are in
+    /// no list: nothing is stored for them, and no hold or strike keeps
+    /// them from the next read. A query that timed out spends the budget;
+    /// the next read asks for half as many.
+    #[tokio::test]
+    async fn a_push_pr_read_stops_at_its_budget() {
+        let (server, gh) = slow_setup().await;
+        let per = ngt_github::landed::PUSHES_PER_QUERY as u64;
+        let slow = server
+            .mock_async(|when, then| {
+                when.method("POST").json_body_includes(
+                    json!({ "variables": { format!("o{}", per - 1): format!("{per:040x}") } })
+                        .to_string(),
+                );
+                then.and(gateway(150));
+            })
+            .await;
+        let branch = server
+            .mock_async(|when, then| {
+                when.method("POST")
+                    .body_includes("pullRequests(headRefName");
+                then.status(200).json_body(json!({ "data": { "node": {
+                    "b0": { "totalCount": 0, "nodes": [] }
+                } } }));
+            })
+            .await;
+        let rest = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.respond_with(|req| {
+                    let body: Value = serde_json::from_slice(req.body_ref()).unwrap();
+                    let n = body["variables"].as_object().unwrap().len() - 1;
+                    let node: serde_json::Map<String, Value> = (0..n)
+                        .map(|i| {
+                            let none = json!({ "associatedPullRequests": { "nodes": [] } });
+                            (format!("c{i}"), none)
+                        })
+                        .collect();
+                    HttpMockResponse::builder()
+                        .status(200)
+                        .body(json!({ "data": { "node": node } }).to_string())
+                        .build()
+                });
+            })
+            .await;
+        let pushes: Vec<ngt_core::events::PushToRead> = (1..=per + 10)
+            .map(|id| ngt_core::events::PushToRead {
+                event_key: format!("activity:{id}"),
+                oid: format!("{id:040x}"),
+                branch: "b".into(),
+            })
+            .collect();
+        let got = gh.push_prs("R_1", &pushes, Duration::ZERO).await.unwrap();
+        assert!(
+            got.reads.is_empty() && got.failed.is_empty() && got.held.is_empty(),
+            "{got:?}"
+        );
+        assert!(
+            got.error
+                .expect("the timeout")
+                .to_string()
+                .contains("took too long")
+        );
+        slow.assert_calls_async(1).await;
+        rest.assert_calls_async(0).await;
+
+        let got = gh.push_prs("R_1", &pushes, Duration::ZERO).await.unwrap();
+        let read: Vec<String> = got.reads.iter().map(|p| p.event_key.clone()).collect();
+        let first: Vec<String> = (1..=per / 2).map(|i| format!("activity:{i}")).collect();
+        assert_eq!(read, first, "one query, of half the size");
+        assert!(got.failed.is_empty() && got.held.is_empty() && got.error.is_none());
+        slow.assert_calls_async(1).await;
+        rest.assert_calls_async(1).await;
+        branch.assert_calls_async(1).await;
     }
 
     #[tokio::test]

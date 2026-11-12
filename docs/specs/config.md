@@ -359,7 +359,8 @@ The order of one world sync (NEX-337):
 2. For each repo in the same order: the rest of its new pages (at most
    ten in all), then what landed on its default branch and its runs.
 3. The PRs of pushes, then older events (the history), then each repo's
-   CI retention.
+   CI retention. A repo's push PRs take at most about 10 s of a sync,
+   newest pushes first; the rest wait for the next sync (NEX-358).
 
 The repo that the feed on screen asks for (`--repo`) goes before all
 others, with its new pages and its landings, also when you open the feed

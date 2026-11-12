@@ -817,7 +817,9 @@ pub async fn merged_pr_sizes(
 }
 
 /// Pushed commits per PR query: 1 point and about 1.7 s for 50
-/// (cli/cli, 2026-11-06).
+/// (cli/cli, 2026-11-06). A repo where GitHub takes longer reads fewer
+/// (`push_prs`): on oven-sh/bun a commit took about 0.4 s, and 50 timed
+/// out in every sync (NEX-358).
 pub const PUSHES_PER_QUERY: usize = 50;
 
 /// PRs read per pushed commit. A commit in a stack is in every PR above
@@ -876,6 +878,12 @@ const TIMEOUTS_PER_READ: usize = 3;
 /// branch's own PRs are read (`branch_pr`, NEX-319): a second query, for
 /// those pushes only.
 ///
+/// Pushes go in queries of `size`, in their order. A query that GitHub
+/// stops as too slow makes `size` half that query's (NEX-358): the caller
+/// keeps it for the repo, so the next read does not send it again. A new
+/// query starts only while the read has spent less than `budget`; the
+/// pushes not reached are in no list, and are read later (NEX-358).
+///
 /// What was read stays, whatever fails after it (review of #430). A batch
 /// that fails is read in halves, down to one push, as `merged_pr_sizes`
 /// does. Only a push that fails alone in its own query, for a reason
@@ -889,15 +897,33 @@ pub async fn push_prs(
     client: &Client,
     repo_node_id: &str,
     pushes: &[PushToRead],
+    budget: std::time::Duration,
+    size: &mut usize,
 ) -> Result<PushPrs> {
+    let began = std::time::Instant::now();
     let mut out = PushPrs::default();
     let (pushes, bad_oids): (Vec<&PushToRead>, Vec<&PushToRead>) =
         pushes.iter().partition(|p| is_oid(&p.oid));
     out.failed
         .extend(bad_oids.iter().map(|p| p.event_key.clone()));
-    let (mut misses, mut timeouts) = (0, 0);
-    let mut todo: Vec<&[&PushToRead]> = pushes.chunks(PUSHES_PER_QUERY).rev().collect();
-    while let Some(batch) = todo.pop() {
+    let (mut misses, mut timeouts, mut sent) = (0, 0, false);
+    // Halves of a failed batch, read before the rest.
+    let mut todo: Vec<&[&PushToRead]> = Vec::new();
+    let mut rest: &[&PushToRead] = &pushes;
+    loop {
+        if sent && began.elapsed() >= budget {
+            break;
+        }
+        let batch = match todo.pop() {
+            Some(b) => b,
+            None if rest.is_empty() => break,
+            None => {
+                let (b, r) = rest.split_at((*size).clamp(1, rest.len()));
+                rest = r;
+                b
+            }
+        };
+        sent = true;
         let e = match push_prs_batch(client, repo_node_id, batch).await {
             Ok(Some(reads)) => {
                 out.reads.extend(reads);
@@ -905,7 +931,7 @@ pub async fn push_prs(
             }
             // No batch can be read then.
             Ok(None) => {
-                let left = todo.iter().flat_map(|b| b.iter());
+                let left = todo.iter().flat_map(|b| b.iter()).chain(rest);
                 out.held
                     .extend(batch.iter().chain(left).map(|p| p.event_key.clone()));
                 out.error = Some(gone());
@@ -918,7 +944,10 @@ pub async fn push_prs(
             Err(e) => e,
         };
         misses += 1;
-        timeouts += usize::from(crate::client::timed_out(&e));
+        if crate::client::timed_out(&e) {
+            timeouts += 1;
+            *size = (*size).min(batch.len() / 2).max(1);
+        }
         let transient = e.is_transient();
         // A push alone in its query failed for its own reason.
         let alone = batch.len() == 1 && !transient;
@@ -927,7 +956,7 @@ pub async fn push_prs(
         }
         if transient || misses >= MISSES_PER_READ || timeouts >= TIMEOUTS_PER_READ {
             let this = batch.iter().filter(|_| !alone);
-            let left = todo.iter().flat_map(|b| b.iter());
+            let left = todo.iter().flat_map(|b| b.iter()).chain(rest);
             out.held
                 .extend(this.chain(left).map(|p| p.event_key.clone()));
             out.error = Some(e);

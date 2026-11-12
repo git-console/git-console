@@ -97,7 +97,9 @@ pub struct PrRead {
 }
 
 /// What one read of the pushes' PRs gave (review of #430). What was read
-/// stays, also when a later batch fails.
+/// stays, also when a later batch fails. A push in no list was not
+/// reached before the read's budget ran out (NEX-358): nothing is stored
+/// for it, and it is read again at the next sync.
 #[derive(Debug, Default)]
 pub struct PushPrs {
     /// One answer per push that was read.
@@ -120,6 +122,13 @@ pub struct PushPrs {
 /// 1 point each, as `landed::SIZES_PER_SYNC`. Older pushes get theirs
 /// over the next syncs, newest first.
 pub const PUSHES_PER_SYNC: usize = crate::landed::SIZES_PER_SYNC;
+
+/// The time one repo's sync spends on the PRs of its pushes: no new
+/// query starts after it (NEX-358). On oven-sh/bun GitHub took about
+/// 0.4 s per pushed commit, and 100 pushes took 51 to 72 s in every sync
+/// while 12,843 pushes waited. The pushes not reached are read first in
+/// the next sync, newest first.
+pub const PUSH_PRS_FOR: Duration = Duration::from_secs(10);
 
 /// Pushes read with no PR are read again together, once an hour per
 /// repo, while they are younger than `NO_PR_FOR`: a PR is often opened
@@ -1028,7 +1037,8 @@ struct PushPass {
 }
 
 /// Read the PR of each push to a branch in `HISTORY` that is due
-/// (founder report 2026-11-06), newest first, at most `PUSHES_PER_SYNC`:
+/// (founder report 2026-11-06), newest first, at most `PUSHES_PER_SYNC`
+/// and for at most `PUSH_PRS_FOR`:
 /// the PR list's cache holds only the PRs of my sections. What was read
 /// is stored, also when a batch fails. A push that failed alone takes a
 /// strike; one held for others' failure waits with none (`FAILED_AGAIN`).
@@ -1052,7 +1062,7 @@ async fn push_prs_of<P: crate::provider::Provider>(
         });
     }
     let (asked, began) = (pushes.len(), std::time::Instant::now());
-    let got = match provider.push_prs(&node_id, &pushes).await {
+    let got = match provider.push_prs(&node_id, &pushes, PUSH_PRS_FOR).await {
         Ok(got) => got,
         // A rate limit or a refused token is no fault of the pushes: they
         // are asked again when the sync can run.
@@ -1071,6 +1081,8 @@ async fn push_prs_of<P: crate::provider::Provider>(
         repo,
         asked,
         read = got.reads.len(),
+        // Not reached: the budget ran out.
+        left = asked.saturating_sub(got.reads.len() + got.failed.len() + got.held.len()),
         ms = began.elapsed().as_millis() as u64,
         "push PRs read"
     );

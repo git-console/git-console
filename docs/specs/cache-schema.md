@@ -1894,6 +1894,17 @@ only when the stored field of its own direction is 0.
       and sync, from the last 30 days: those never read first, newest
       first; then those read again, oldest read first. That is 2 queries
       of 50, 1 point each.
+    - A repo's read starts no new query after `events::PUSH_PRS_FOR`
+      (10 s) in one sync, but always sends its first (NEX-358). The
+      pushes it did not reach get no row: the next sync reads them
+      first, with no hold and no strike. Until then the feeds show their
+      PR as not known. On oven-sh/bun GitHub took about 0.4 s per
+      pushed commit: 100 pushes took 51 to 72 s in every sync.
+    - A query that GitHub stops as too slow (a 502 or 504 after about
+      10 s) makes that repo's later queries half its size. The GitHub
+      provider keeps the size while ngt runs, so the next sync does not
+      send the query again (NEX-358). On bun a query of 50 timed out in
+      every sync; 10 took about 5 s.
     - A push read with its PR is not read again: an open PR's size
       changes with each push, and each new push is a new event.
     - Pushes read with no PR are read again together, once an hour per

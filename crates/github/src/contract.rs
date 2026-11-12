@@ -400,6 +400,34 @@ fn cases() -> Vec<Case> {
                 }),
             ),
         },
+        // NEX-358: pushes to oven-sh/bun, where GitHub takes about 0.4 s
+        // per commit: three PRs by their commits, two pushes with none,
+        // and those two branches' PRs, which name neither push.
+        Case {
+            fixtures: &["push_prs_bun.json"],
+            replay: Replay::Graphql(
+                crate::landed::push_prs_query(5),
+                json!({
+                    "id": "R_kgDOFVKCyQ",
+                    "o0": "4ac64575accd51420eb4c83bfe2dc8903822ac7b",
+                    "o1": "b62d00014ab191c33533347f75dc79a4a5c725be",
+                    "o2": "6e067f36ae76d4ded1dc4bf43f05fa072f996c67",
+                    "o3": "0d9f82062cfffc841b59d02e9677e5be43b7a7cb",
+                    "o4": "bd765e81b3071e8b225e35df80516821ac7e2fa4",
+                }),
+            ),
+        },
+        Case {
+            fixtures: &["push_branch_prs_bun.json"],
+            replay: Replay::Graphql(
+                crate::landed::branch_prs_query(2),
+                json!({
+                    "id": "R_kgDOFVKCyQ",
+                    "h0": "robobun/a4c80bea/npmrc-certfile-keyfile",
+                    "h1": "robobun/bbdd64b4/restored-spy-under-fake-timers",
+                }),
+            ),
+        },
         // NEX-319: a closed PR and a new one from the same branch.
         Case {
             fixtures: &["push_branch_prs_uv.json"],

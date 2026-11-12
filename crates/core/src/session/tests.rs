@@ -843,6 +843,7 @@ impl Provider for Fake {
         &self,
         _repo_node_id: &str,
         pushes: &[crate::events::PushToRead],
+        _budget: std::time::Duration,
     ) -> Result<crate::events::PushPrs> {
         self.0
             .push_pr_calls
