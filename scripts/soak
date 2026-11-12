@@ -12,6 +12,14 @@
 # end it copies last-run.json. It records numbers only, never the screen:
 # the session reads your own account, which can hold private repos.
 #
+# The CLI reads the same cache while the TUI runs (#413): once a minute
+# `ngt next` (the cache only) and `ngt doctor --full` (SQLite's
+# integrity_check and foreign_key_check, and ngt's own times). cli.csv
+# gets each exit status and time; the output goes to files, never to the
+# screen. After the TUI quits, `ngt doctor --full --verify` compares a
+# sample of the cache with GitHub. The run fails when a doctor run fails.
+# At the end it prints the growth per minute after the warm-up.
+#
 # Scratch directories keep your own cache and config apart. The config
 # lists public repos only; the built-in :next searches still read your
 # review queue.
@@ -20,11 +28,13 @@ set -euo pipefail
 minutes=${1:-60}
 ngt=${2:-target/release/ngt}
 [ -x "$ngt" ] || { echo "no ngt at $ngt: cargo build --release --locked -p ngt" >&2; exit 1; }
-ngt=$(cd "$(dirname "$ngt")" && pwd)/$(basename "$ngt")
 command -v tmux >/dev/null || { echo "tmux is needed" >&2; exit 1; }
 
 dir=$(mktemp -d "${TMPDIR:-/tmp}/ngt-soak.XXXXXX")
-mkdir -p "$dir/config" "$dir/cache" "$dir/state" "$dir/bin"
+mkdir -p "$dir/config" "$dir/cache" "$dir/state" "$dir/bin" "$dir/cli"
+# A copy: another build can replace or remove the binary during the run.
+cp "$ngt" "$dir/bin/ngt"
+ngt=$dir/bin/ngt
 cat >"$dir/config/config.toml" <<'EOF'
 [[sections]]
 title = "cli"
@@ -43,14 +53,14 @@ chmod +x "$dir/bin/browser"
 session=ngt-soak-$$
 # Clear every marker checked by cli::output::agent (NEX-82).
 # Do this in the pane: an existing tmux server can retain these variables.
-tmux new-session -d -s "$session" -x 160 -y 45 \
-  "env -u AI_AGENT -u AGENT -u CURSOR_EXTENSION_HOST_ROLE \
+run="env -u AI_AGENT -u AGENT -u CURSOR_EXTENSION_HOST_ROLE \
    -u CLAUDE_CODE_CHILD_SESSION -u CODEX_SANDBOX -u CODEX_CI -u CODEX_THREAD_ID \
    -u GEMINI_CLI -u COPILOT_CLI -u COPILOT_AGENT_SESSION_ID -u OPENCODE \
    -u ANTIGRAVITY_AGENT -u AUGMENT_AGENT -u CLAUDE_CODE_IS_COWORK \
    -u CLAUDECODE -u CLAUDE_CODE -u CURSOR_AGENT \
    NGT_CONFIG_DIR='$dir/config' NGT_CACHE_DIR='$dir/cache' NGT_STATE_DIR='$dir/state' \
    GH_TELEMETRY=0 GH_BROWSER='$dir/bin/browser' NGT_NO_UPDATE_NOTIFIER=1 '$ngt'"
+tmux new-session -d -s "$session" -x 160 -y 45 "$run"
 trap 'tmux kill-session -t "$session" 2>/dev/null || true' EXIT
 sleep 3
 pid=$(tmux list-panes -t "$session" -F '#{pane_pid}')
@@ -84,6 +94,25 @@ idle_wakeups() {
 }
 size() { [ -f "$1" ] && wc -c <"$1" | tr -d ' ' || echo 0; }
 
+# One CLI command on the TUI's cache: its exit status and time go to
+# cli.csv, its output to a file (it can name private repos).
+cli_csv="$dir/cli.csv"
+echo "minute,command,exit,ms" >"$cli_csv"
+doctor_failed=0
+cli() {
+  local name=$1 began status=0
+  shift
+  began=$(date +%s%N 2>/dev/null)
+  sh -c "$run \"\$@\"" sh "$@" >"$dir/cli/$name.out" 2>"$dir/cli/$name.err" || status=$?
+  local ended; ended=$(date +%s%N 2>/dev/null)
+  local ms=
+  case $began$ended in *N*) ;; *) ms=$(( (ended - began) / 1000000 )) ;; esac
+  echo "$minute,$name,$status,$ms" >>"$cli_csv"
+  # Keep what a failed run said: the next run writes the same files.
+  [ "$status" -eq 0 ] || cp "$dir/cli/$name.out" "$dir/cli/$name.$minute.failed" 2>/dev/null || true
+  return "$status"
+}
+
 csv="$dir/soak.csv"
 echo "minute,rss_kb,cpu_time,idle_wakeups_10s,cache_bytes,wal_bytes" >"$csv"
 end=$(( $(date +%s) + minutes * 60 ))
@@ -95,6 +124,9 @@ while [ "$(date +%s)" -lt "$end" ]; do
   read -r rss cpu < <(ps -o rss=,time= -p "$pid")
   db=$(find "$dir/cache" -name cache.db | head -1)
   echo "$minute,$rss,$cpu,$(idle_wakeups "$pid"),$(size "$db"),$(size "$db-wal")" >>"$csv"
+  # `next` can say not_found (4) before the first sync stored a cache.
+  cli next next || true
+  cli doctor doctor --full || doctor_failed=1
   minute=$((minute + 1))
   # The rest of the minute idle: idle wakeups count here.
   left=$(( started + 60 - $(date +%s) ))
@@ -103,4 +135,31 @@ done
 tmux send-keys -t "$session" q
 sleep 2
 cp "$dir/state/last-run.json" "$dir/" 2>/dev/null || true
-echo "numbers in $csv; last run in $dir/last-run.json; logs in $dir/state/logs"
+cli verify doctor --full --verify || doctor_failed=1
+
+# Growth per minute after the warm-up (the first 5 minutes, or the first
+# third of a short run): the least-squares slope of each size.
+awk -F, -v skip="$(( minute / 3 < 5 ? minute / 3 : 5 ))" '
+  NR > 1 && $1 >= skip {
+    n++; sx += $1; sxx += $1 * $1
+    v[1] = $2; v[2] = $5; v[3] = $6
+    for (i = 1; i <= 3; i++) {
+      sy[i] += v[i]; sxy[i] += $1 * v[i]
+      if (n == 1 || v[i] < lo[i]) lo[i] = v[i]
+      if (n == 1 || v[i] > hi[i]) hi[i] = v[i]
+    }
+  }
+  END {
+    split("rss_kb cache_bytes wal_bytes", name, " ")
+    if (n < 2) { print "too few samples for a slope"; exit }
+    for (i = 1; i <= 3; i++)
+      printf "%s: %+.1f per minute over %d samples (min %d, max %d)\n", name[i],
+        (n * sxy[i] - sx * sy[i]) / (n * sxx - sx * sx), n, lo[i], hi[i]
+  }' "$csv" | tee "$dir/slopes.txt"
+echo "CLI runs that failed (command, exit status, count):"
+awk -F, 'NR > 1 && $3 != 0 { c[$2 " " $3]++ } END { for (k in c) print "  " k, c[k] }' "$cli_csv"
+echo "numbers in $csv and $cli_csv; last run in $dir/last-run.json; logs in $dir/state/logs"
+if [ "$doctor_failed" -ne 0 ]; then
+  echo "a doctor run failed: see $cli_csv and $dir/cli" >&2
+  exit 1
+fi

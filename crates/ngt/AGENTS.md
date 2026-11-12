@@ -45,6 +45,11 @@ actionable.
   wakeups in the hour. The script now prints the difference of two
   samples. A settled live list: about 10 context switches per 30 s,
   about 160 per section sync (NEX-221).
+  Since #413 the script also runs the CLI on the TUI's cache each
+  minute (`ngt next`, `ngt doctor --full`), runs `ngt doctor --full
+  --verify` at the end, prints the growth per minute and exits 1 when
+  a doctor run failed (report 56). The Mac may have no tmux: `lima
+  bash scripts/soak 30 <binary>` runs it in the VM.
 - A wall-clock gate in the debug check job needs a debug bound
   (`KEY_BUDGET`, NEX-214): a shared runner made five debug starts take
   44 to 231 ms with no change. Prove an order with the log instead of a
