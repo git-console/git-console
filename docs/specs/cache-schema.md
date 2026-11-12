@@ -1806,6 +1806,21 @@ only when the stored field of its own direction is 0.
       A failure of this query fails its batch, as rule 57 says.
     - Step 67 marks each push read with no PR and no strike as due, so
       the next sync reads it again, within the 30 days.
+    - Since NEX-367 (founder decision 2026-11-12) the branch is asked
+      first for every push, and the commit (rule 57) only for the pushes
+      this rule links to no PR. On oven-sh/bun the commit costs about
+      0.45 s at GitHub, a branch about 0.07 s. In 30 days (2026-11-12)
+      this rule linked 181 of 200 cli/cli pushes and 4,289 of 14,663 bun
+      pushes: a plain push that a later push replaced is no head GitHub
+      records. Where both rules give one PR they agree (35 on cli/cli,
+      2,926 of 2,927 on bun). On the one other push the branch is right:
+      bun `10835049` is the head of the closed #47517, pushed while it
+      was open, and the commit named only the later #47554 from the same
+      branch.
+    - Live, side by side on fresh caches (2026-11-12, 9 syncs each): bun
+      read 50 pushes per sync at 0.34 s each, against 0 to 50 (32 on
+      average) at 0.46 s each before. GitHub stopped 1 query as too
+      slow, against 2 before.
 60. The CI state of a detail's checks (schema step 61).
     - `pr_detail_state.ci_state` is the row's CI state when the detail's
       checks were stored, `''` for none. Kept checks keep theirs (NEX-75).
@@ -1880,10 +1895,10 @@ only when the stored field of its own direction is 0.
       the PR list's cache. That cache holds the PRs of my sections, so
       most pushes had no size.
     - The events sync reads the PR of each push to a branch
-      (`Provider::push_prs`): by the pushed commit, the one PR from the
-      pushed branch in this repo that holds it, with the PR's head and
-      size at that read. When the commit's PRs hold none from the
-      branch, the branch's own PRs (rule 66). These reads run after every repo of the sync has
+      (`Provider::push_prs`), with the PR's head and size at that read.
+      First by the branch's own PRs (rule 66). Then, only for the pushes
+      that rule links to no PR, by the pushed commit: the one PR from
+      the pushed branch in this repo that holds it (NEX-367). These reads run after every repo of the sync has
       its new events and landings, before older events: a slow read does
       not hold up the next repo's new events. The feeds are told after
       each repo whose reads changed a row. A push to the default branch,
@@ -1892,8 +1907,9 @@ only when the stored field of its own direction is 0.
       gives a landing's PR, and the merge queue's refs have no PR of
       their own. At most `events::PUSHES_PER_SYNC` (100) pushes per repo
       and sync, from the last 30 days: those never read first, newest
-      first; then those read again, oldest read first. That is 2 queries
-      of 50, 1 point each.
+      first; then those read again, oldest read first. That is 2 batches
+      of 50: per batch one branch query (6 points for 50 branches) and
+      one commit query (1 point) for the pushes the branches do not link.
     - A repo's read starts no new query after `events::PUSH_PRS_FOR`
       (10 s) in one sync, but always sends its first (NEX-358). The
       pushes it did not reach get no row: the next sync reads them

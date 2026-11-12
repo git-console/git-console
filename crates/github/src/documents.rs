@@ -227,7 +227,7 @@ mod tests {
             "&pr_sizes_query(batch.len())",
             "landed_pr_sizes",
         ),
-        ("landed.rs", "&push_prs_query(batch.len())", "push_prs"),
+        ("landed.rs", "&push_prs_query(gaps.len())", "push_prs"),
         (
             "landed.rs",
             "&branch_prs_query(branches.len())",

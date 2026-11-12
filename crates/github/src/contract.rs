@@ -389,20 +389,25 @@ fn cases() -> Vec<Case> {
                 }),
             ),
         },
+        // NEX-367: the branches of the pushes in `push_prs_cli.json`. A
+        // PR whose force push replaced the pushed commit, a branch with no
+        // PR, and a PR at a later head after a plain push.
         Case {
             fixtures: &["push_branch_prs_cli.json"],
             replay: Replay::Graphql(
-                crate::landed::branch_prs_query(2),
+                crate::landed::branch_prs_query(4),
                 json!({
                     "id": CLI_REPO,
-                    "h0": "gone",
-                    "h1": "williammartin-git-real-repo-test-harness",
+                    "h0": "bagtoad/triage-ghmock-scaffolding",
+                    "h1": "gone",
+                    "h2": "tidy-dev-merge-blocker",
+                    "h3": "williammartin-git-real-repo-test-harness",
                 }),
             ),
         },
         // NEX-358: pushes to oven-sh/bun, where GitHub takes about 0.4 s
-        // per commit: three PRs by their commits, two pushes with none,
-        // and those two branches' PRs, which name neither push.
+        // per commit: three PRs by their commits and two pushes with none.
+        // NEX-367: those five branches' PRs, which name one push as a head.
         Case {
             fixtures: &["push_prs_bun.json"],
             replay: Replay::Graphql(
@@ -420,11 +425,14 @@ fn cases() -> Vec<Case> {
         Case {
             fixtures: &["push_branch_prs_bun.json"],
             replay: Replay::Graphql(
-                crate::landed::branch_prs_query(2),
+                crate::landed::branch_prs_query(5),
                 json!({
                     "id": "R_kgDOFVKCyQ",
-                    "h0": "robobun/a4c80bea/npmrc-certfile-keyfile",
-                    "h1": "robobun/bbdd64b4/restored-spy-under-fake-timers",
+                    "h0": "robobun/306902d5/jest-snapshot-cause-instanceof-error",
+                    "h1": "robobun/48cec0f4/preload-stubs-follow-environment",
+                    "h2": "robobun/86391600/codegen-sources-list",
+                    "h3": "robobun/a4c80bea/npmrc-certfile-keyfile",
+                    "h4": "robobun/bbdd64b4/restored-spy-under-fake-timers",
                 }),
             ),
         },

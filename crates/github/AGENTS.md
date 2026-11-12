@@ -367,6 +367,21 @@ actionable.
   in another: `push_prs` halves the repo's size after a timeout, and
   `GitHub::push_batch` keeps it for the session. To find which query
   timed out, send ngt's own query text with `gh api graphql --input`.
+- A push read asks the branch's PRs first, and the commit lookup only
+  for the pushes the branch rule links to no PR (NEX-367, 30 days on
+  2026-11-12). The branch query costs about 0.07 s per branch on bun
+  (3,325 branches in 243 s), the commit lookup about 0.45 s per commit.
+  The branch rule links 181 of 200 cli/cli pushes, but only 4,289 of
+  14,663 on bun: a plain push that a later push replaced is no head
+  GitHub records, so it still needs the commit lookup. Where both give
+  one PR they agree (35 on cli/cli, 2,926 of 2,927 on bun). The one
+  difference is a reused branch: `associatedPullRequests` named only
+  the open #47554 for the head of the closed #47517, pushed while
+  #47517 was open. The commit lookup can omit a closed PR that holds
+  the commit.
+- The commits each commit query asked are in `push_answers` of
+  `tests/client.rs` (`Asked`): a test can assert which pushes reached
+  the slow lookup.
 - Tests mock GitHub with httpmock (ADR 0032, #419). Keep the `Mock` a
   `mock_async` returns and assert it (`assert_async`,
   `assert_calls_async`): nothing is verified on drop, and a mock that

@@ -1017,6 +1017,14 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- Activity links a push to its PR by the branch first (NEX-367). ngt
+  reads the branch's PRs first, by the NEX-319 rule, and asks GitHub's
+  slow commit lookup only for the pushes that rule cannot link. On
+  oven-sh/bun each sync now reads 50 pushes' PRs, not 0 to 50 (32 on
+  average), at 0.34 s per push, not 0.46 s. On cli/cli the commit
+  lookup is needed for 19 of 200 pushes in 30 days. On 2,962 pushes
+  where both ways give one PR, they agree on all but one. There, the
+  commit lookup was wrong: it named a later PR from a reused branch.
 - Enter in "Versions compared" opens one diff of the whole compare at
   the chosen file (NEX-347), not a diff of that file alone: every file
   the compare lists open, in its order, with `}`/`{`, the files pane

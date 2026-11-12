@@ -256,7 +256,9 @@ nearest one.
   check `pwd` before the first edit: the next command can run in the main
   checkout again, and edits then land there (NEX-76).
 - `pkill -f <pattern>` also matches your own shell when its command line
-  holds the pattern. Kill by PID. Scripting Terminal.app from a session
+  holds the pattern. Kill by PID. A PID found by the binary's path can
+  be the tmux server: its process line is the `new-session` command that
+  started it (NEX-367). Kill only the PID whose line is the binary alone. Scripting Terminal.app from a session
   raises macOS automation prompts; ask the founder to check it by hand.
 - Wall time on shared CI runners varies by up to about 50% with no code
   change. Gate precision with instruction counts (gungraun); keep

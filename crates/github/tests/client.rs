@@ -45,6 +45,54 @@ async fn setup() -> (MockServer, GitHub) {
     (server, GitHub::new(client))
 }
 
+/// The commits each commit query of a push PR read asked for, in order.
+type Asked = std::sync::Arc<std::sync::Mutex<Vec<Vec<String>>>>;
+
+/// A mock that answers the queries of a push PR read from real answers:
+/// a commit query (`o{i}`) from `commits`, a branch query (`h{i}`) from
+/// `branches` (NEX-367). It keeps the commits each commit query asked.
+async fn push_answers<'a>(
+    server: &'a MockServer,
+    commits: std::collections::BTreeMap<String, Value>,
+    branches: std::collections::BTreeMap<String, Value>,
+) -> (Mock<'a>, Asked) {
+    let asked = Asked::default();
+    let log = asked.clone();
+    let mock = server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.respond_with(move |req| {
+                let body: Value = serde_json::from_slice(req.body_ref()).unwrap();
+                let vars = body["variables"].as_object().unwrap();
+                let mut oids = Vec::new();
+                let node: serde_json::Map<String, Value> = vars
+                    .iter()
+                    .filter(|(k, _)| *k != "id")
+                    .map(|(k, v)| {
+                        let v = v.as_str().unwrap();
+                        let (name, found) = match &k[..1] {
+                            "o" => {
+                                oids.push(v.to_owned());
+                                ("c", commits[v].clone())
+                            }
+                            _ => ("b", branches[v].clone()),
+                        };
+                        (format!("{name}{}", &k[1..]), found)
+                    })
+                    .collect();
+                if !oids.is_empty() {
+                    log.lock().unwrap().push(oids);
+                }
+                HttpMockResponse::builder()
+                    .status(200)
+                    .body(json!({ "data": { "node": node } }).to_string())
+                    .build()
+            });
+        })
+        .await;
+    (mock, asked)
+}
+
 fn pr_node(number: u64, overrides: Value) -> Value {
     let mut node = json!({
         "__typename": "PullRequest",
@@ -3474,47 +3522,23 @@ mod landed {
         mock.assert_async().await;
     }
 
-    /// Real answers (cli/cli, 2026-11-06), founder report 2026-11-06: a
-    /// commit in a stack is in five open PRs; the pushed branch picks
-    /// #14953, at the pushed head. An older push of a merged PR gives the
-    /// PR at its later head. A force-pushed-away commit has no PR by its
-    /// commit; its branch's one PR names it as the head a force push
-    /// replaced, so it is #14348 (NEX-319, answer of 2026-11-11). A commit
-    /// GitHub does not know is `null`, and its branch has no PR: none. A
-    /// push to a branch no PR of this repo comes from has none either.
+    /// Real answers (cli/cli): the commits' PRs of 2026-11-06 (founder
+    /// report) and the branches' PRs of 2026-11-12. The branches are asked
+    /// first (NEX-367). #14953 later replaced the pushed commit with a
+    /// force push, and #14348 too (NEX-319): each links by its branch, at
+    /// its head now. An older plain push of a merged PR is no head GitHub
+    /// records, so only its commit gives the PR, at its later head. A
+    /// commit GitHub does not know is `null`, and its branch has no PR:
+    /// none. Only those two pushes are asked by commit. A push to a branch
+    /// no PR of this repo comes from has none either.
     #[tokio::test]
     async fn push_prs_come_from_real_answers() {
         use ngt_core::events::{PrRead, PushPr, PushToRead};
         let (server, gh) = setup().await;
-        let answer: Value =
+        let commits: Value =
             serde_json::from_str(include_str!("fixtures/push_prs_cli.json")).unwrap();
         let branches: Value =
             serde_json::from_str(include_str!("fixtures/push_branch_prs_cli.json")).unwrap();
-        let no_pr = branches["data"]["node"]["b0"].clone();
-        let branch_mock = server
-            .mock_async(|when, then| {
-                when.method("POST").json_body_includes(
-                    json!({ "variables": {
-                        "h0": "gone",
-                        "h1": "williammartin-git-real-repo-test-harness",
-                    } })
-                    .to_string(),
-                );
-                then.status(200).json_body(branches);
-            })
-            .await;
-        let mock1 = server
-            .mock_async(|when, then| {
-                when.method("POST").json_body_includes(
-                    json!({ "variables": {
-                        "o0": "7ab99285057425a0b4bd3838dbea45f5cb2ad0e4",
-                        "o3": "0000000000000000000000000000000000000001",
-                    } })
-                    .to_string(),
-                );
-                then.status(200).json_body(answer);
-            })
-            .await;
         let push = |id: u64, oid: &str, branch: &str| PushToRead {
             event_key: format!("activity:{id}"),
             oid: oid.into(),
@@ -3538,6 +3562,33 @@ mod landed {
             ),
             push(4, "0000000000000000000000000000000000000001", "gone"),
         ];
+        let by_oid = || {
+            pushes
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    (
+                        p.oid.clone(),
+                        commits["data"]["node"][format!("c{i}")].clone(),
+                    )
+                })
+                .collect()
+        };
+        let mut names: Vec<&str> = pushes.iter().map(|p| p.branch.as_str()).collect();
+        names.sort_unstable();
+        let mut by_branch: std::collections::BTreeMap<String, Value> = names
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                (
+                    (*b).to_owned(),
+                    branches["data"]["node"][format!("b{i}")].clone(),
+                )
+            })
+            .collect();
+        let no_pr = by_branch["gone"].clone();
+        by_branch.insert("someone-elses-branch".into(), no_pr);
+        let (mock, asked) = push_answers(&server, by_oid(), by_branch.clone()).await;
         let got = gh.push_prs("R_1", &pushes, ALL).await.unwrap();
         assert!(got.failed.is_empty() && got.error.is_none(), "{got:?}");
         let got = got.reads;
@@ -3563,8 +3614,8 @@ mod landed {
                     event_key: "activity:1".into(),
                     pr: read(
                         14953,
-                        "7ab99285057425a0b4bd3838dbea45f5cb2ad0e4",
-                        (3624, 227, 27)
+                        "d675e340e79dde5430b624a7f1dafb7946b61c0e",
+                        (3932, 232, 27)
                     ),
                 },
                 PushPr {
@@ -3586,8 +3637,13 @@ mod landed {
                 none(4),
             ]
         );
-        mock1.assert_async().await;
-        branch_mock.assert_async().await;
+        assert_eq!(
+            *asked.lock().unwrap(),
+            [[pushes[1].oid.clone(), pushes[3].oid.clone()]],
+            "by commit only the pushes no branch links"
+        );
+        mock.assert_calls_async(2).await;
+
         // The same commit pushed to another branch: no PR from there.
         let other = [push(
             5,
@@ -3595,28 +3651,12 @@ mod landed {
             "someone-elses-branch",
         )];
         server.reset_async().await;
-        let one: Value = serde_json::from_str(include_str!("fixtures/push_prs_cli.json")).unwrap();
-        let c0 = json!({ "data": { "node": { "c0": one["data"]["node"]["c0"] } } });
-        let b0 = json!({ "data": { "node": { "b0": no_pr } } });
-        let mock3 = server
-            .mock_async(|when, then| {
-                when.method("POST")
-                    .body_includes("pullRequests(headRefName");
-                then.status(200).json_body(b0);
-            })
-            .await;
-        let mock2 = server
-            .mock_async(|when, then| {
-                when.method("POST");
-                then.status(200).json_body(c0);
-            })
-            .await;
+        let (mock, _) = push_answers(&server, by_oid(), by_branch).await;
         assert_eq!(
             gh.push_prs("R_1", &other, ALL).await.unwrap().reads,
             [none(5)]
         );
-        mock2.assert_async().await;
-        mock3.assert_async().await;
+        mock.assert_calls_async(2).await;
     }
 
     /// NEX-319, real answers (cli/cli, 2026-11-11): force pushes to a
@@ -3627,7 +3667,9 @@ mod landed {
     /// link each push to its PR: #14952 at its head, and for the earlier
     /// push, as the head a force push made. `bagtoad/triage-ghmock-skill`
     /// has 4 PRs: the one whose head is the pushed commit is #14960, not
-    /// the newest. The two pushes to one branch ask for it once.
+    /// the newest. The two pushes to one branch ask for it once. The
+    /// branches are asked first and link each push, so the slow commit
+    /// lookup is not sent (NEX-367).
     #[tokio::test]
     async fn a_push_to_a_stacked_branch_links_its_own_pr() {
         use ngt_core::events::{PrRead, PushPr, PushToRead};
@@ -3703,7 +3745,7 @@ mod landed {
                 pr(3, 14952, schema_head, (4029, 100, 23)),
             ]
         );
-        by_commit.assert_async().await;
+        by_commit.assert_calls_async(0).await;
         by_branch.assert_async().await;
 
         // The commit lookup alone links no wrong PR: with no PR from the
@@ -3899,7 +3941,7 @@ mod landed {
         assert_eq!(read, others);
         assert_eq!(got.failed, ["activity:6"]);
         assert_eq!(failing.calls_async().await + rest.calls_async().await, 7);
-        assert_eq!(branch.calls_async().await, 3, "one per batch read");
+        assert_eq!(branch.calls_async().await, 7, "one per batch read");
 
         let many: Vec<PushToRead> = (1..=100u64)
             .map(|id| PushToRead {
@@ -4554,7 +4596,6 @@ mod query_timeouts {
     /// any of them from it (and their branches from
     /// `push_branch_prs_bun.json`), in the order asked.
     async fn bun_pushes(server: &MockServer) -> Vec<ngt_core::events::PushToRead> {
-        use std::collections::BTreeMap;
         let commits: Value =
             serde_json::from_str(include_str!("fixtures/push_prs_bun.json")).unwrap();
         let branches: Value =
@@ -4581,14 +4622,19 @@ mod query_timeouts {
                 "robobun/48cec0f4/preload-stubs-follow-environment",
             ),
         ];
-        let by_branch: BTreeMap<String, Value> = [
-            (pushed[1].1, branches["data"]["node"]["b0"].clone()),
-            (pushed[3].1, branches["data"]["node"]["b1"].clone()),
-        ]
-        .into_iter()
-        .map(|(b, v)| (b.to_owned(), v))
-        .collect();
-        let by_oid: BTreeMap<String, Value> = pushed
+        let mut names: Vec<&str> = pushed.iter().map(|(_, b)| *b).collect();
+        names.sort_unstable();
+        let by_branch = names
+            .iter()
+            .enumerate()
+            .map(|(i, b)| {
+                (
+                    (*b).to_owned(),
+                    branches["data"]["node"][format!("b{i}")].clone(),
+                )
+            })
+            .collect();
+        let by_oid = pushed
             .iter()
             .enumerate()
             .map(|(i, (oid, _))| {
@@ -4598,34 +4644,8 @@ mod query_timeouts {
                 )
             })
             .collect();
-        server
-            .mock_async(|when, then| {
-                when.method("POST");
-                then.respond_with(move |req| {
-                    let body: Value = serde_json::from_slice(req.body_ref()).unwrap();
-                    let vars = body["variables"].as_object().unwrap();
-                    let node: serde_json::Map<String, Value> = vars
-                        .iter()
-                        .filter(|(k, _)| *k != "id")
-                        .map(|(k, v)| {
-                            let v = v.as_str().unwrap();
-                            let found = match &k[..1] {
-                                "o" => by_oid[v].clone(),
-                                _ => by_branch[v].clone(),
-                            };
-                            (
-                                format!("{}{}", if &k[..1] == "o" { "c" } else { "b" }, &k[1..]),
-                                found,
-                            )
-                        })
-                        .collect();
-                    HttpMockResponse::builder()
-                        .status(200)
-                        .body(json!({ "data": { "node": node } }).to_string())
-                        .build()
-                });
-            })
-            .await;
+        // A dropped mock stays on the server.
+        let _ = push_answers(server, by_oid, by_branch).await;
         pushed
             .iter()
             .enumerate()
@@ -4641,7 +4661,8 @@ mod query_timeouts {
     /// the first query of 50 pushes timed out in every sync. A query that
     /// times out makes the repo's later queries half its size, also in
     /// the next read: the same query is not sent again. Another repo
-    /// keeps the full size.
+    /// keeps the full size. The branches link one push as its head
+    /// (NEX-367); the commit query of the other four times out.
     #[tokio::test]
     async fn a_push_pr_query_that_timed_out_is_not_sent_again() {
         let (server, gh) = slow_setup().await;
@@ -4649,7 +4670,7 @@ mod query_timeouts {
         let slow = server
             .mock_async(|when, then| {
                 when.method("POST").json_body_includes(
-                    json!({ "variables": { "o4": "bd765e81b3071e8b225e35df80516821ac7e2fa4" } })
+                    json!({ "variables": { "o3": "bd765e81b3071e8b225e35df80516821ac7e2fa4" } })
                         .to_string(),
                 );
                 then.status(502)
@@ -4753,11 +4774,12 @@ mod query_timeouts {
         let got = gh.push_prs("R_1", &pushes, Duration::ZERO).await.unwrap();
         let read: Vec<String> = got.reads.iter().map(|p| p.event_key.clone()).collect();
         let first: Vec<String> = (1..=per / 2).map(|i| format!("activity:{i}")).collect();
-        assert_eq!(read, first, "one query, of half the size");
+        assert_eq!(read, first, "one batch, of half the size");
         assert!(got.failed.is_empty() && got.held.is_empty() && got.error.is_none());
         slow.assert_calls_async(1).await;
         rest.assert_calls_async(1).await;
-        branch.assert_calls_async(1).await;
+        // Each read asks the branch first (NEX-367).
+        branch.assert_calls_async(2).await;
     }
 
     #[tokio::test]

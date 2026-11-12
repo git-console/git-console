@@ -870,13 +870,14 @@ const MISSES_PER_READ: usize = 8;
 /// takes about 10 s.
 const TIMEOUTS_PER_READ: usize = 3;
 
-/// The PR of each push (founder report 2026-11-06): of the PRs that hold
-/// the pushed commit, the one from the pushed branch in this repo, with
-/// its head and size now. A commit in a stack is in every PR above it:
-/// the branch picks one. Two such PRs give none. When the commit's PRs
-/// hold none from the branch, or the host does not find the commit, the
-/// branch's own PRs are read (`branch_pr`, NEX-319): a second query, for
-/// those pushes only.
+/// The PR of each push (founder report 2026-11-06), with its head and
+/// size now. The branch's own PRs are read first (`branch_pr`, NEX-319):
+/// the one PR that GitHub records with the pushed commit as a head. That
+/// query is fast (NEX-367: 50 bun pushes in 2.9 s). Only for the pushes
+/// it links to no PR, a second query asks GitHub for the PRs that hold
+/// the commit (about 0.4 s per commit on oven-sh/bun, NEX-358): the one
+/// from the pushed branch in this repo. A commit in a stack is in every
+/// PR above it: the branch picks one. Two such PRs give none.
 ///
 /// Pushes go in queries of `size`, in their order. A query that GitHub
 /// stops as too slow makes `size` half that query's (NEX-358): the caller
@@ -971,32 +972,64 @@ pub async fn push_prs(
     Ok(out)
 }
 
-/// One query of push PRs, and one more for the pushes it found no PR
-/// for (NEX-319). `None`: the host does not show the repo.
+/// One query of the branches' PRs, and one more by commit for the pushes
+/// the branches link to no PR (NEX-367). `None`: the host does not show
+/// the repo.
 async fn push_prs_batch(
     client: &Client,
     repo_node_id: &str,
     batch: &[&PushToRead],
 ) -> Result<Option<Vec<PushPr>>> {
+    let mut branches: Vec<&str> = batch.iter().map(|p| p.branch.as_str()).collect();
+    branches.sort_unstable();
+    branches.dedup();
+    let Some(prs) = branch_prs(client, repo_node_id, &branches).await? else {
+        return Ok(None);
+    };
+    let mut out = Vec::with_capacity(batch.len());
+    // Pushes the branch rule links to no PR.
+    let mut gaps = Vec::new();
+    for (i, push) in batch.iter().enumerate() {
+        let at = branches
+            .binary_search(&push.branch.as_str())
+            .map_err(|_| bad(client, "branch PRs"))?;
+        let pr = match branch_pr(&prs[at], &push.oid) {
+            Some(p) => Some(pr_read(
+                client,
+                p.number,
+                &p.head_ref_oid,
+                (p.additions, p.deletions, p.changed_files),
+            )?),
+            None => {
+                gaps.push(i);
+                None
+            }
+        };
+        out.push(PushPr {
+            event_key: push.event_key.clone(),
+            pr,
+        });
+    }
+    if gaps.is_empty() {
+        return Ok(Some(out));
+    }
     let mut values = serde_json::Map::new();
     values.insert("id".into(), repo_node_id.into());
-    for (i, p) in batch.iter().enumerate() {
-        values.insert(format!("o{i}"), p.oid.as_str().into());
+    for (j, &i) in gaps.iter().enumerate() {
+        values.insert(format!("o{j}"), batch[i].oid.as_str().into());
     }
     let answer = client
         .graphql::<NodeData<serde_json::Map<String, serde_json::Value>>>(
-            &push_prs_query(batch.len()),
+            &push_prs_query(gaps.len()),
             serde_json::Value::Object(values),
         )
         .await?;
     let Some(repo) = answer.data.node else {
         return Ok(None);
     };
-    let mut out = Vec::with_capacity(batch.len());
-    // Pushes with no PR from their branch among the commit's PRs.
-    let mut gaps = Vec::new();
-    for (i, push) in batch.iter().enumerate() {
-        let nodes: Vec<PushPrNode> = match repo.get(&format!("c{i}")) {
+    for (j, &i) in gaps.iter().enumerate() {
+        let push = batch[i];
+        let nodes: Vec<PushPrNode> = match repo.get(&format!("c{j}")) {
             Some(serde_json::Value::Null) | None => Vec::new(),
             Some(v) => {
                 let a: PushAssociated =
@@ -1010,38 +1043,7 @@ async fn push_prs_batch(
                     .collect()
             }
         };
-        if nodes.is_empty() {
-            gaps.push(i);
-        }
-        let pr = match <[PushPrNode; 1]>::try_from(nodes) {
-            Ok([p]) => Some(pr_read(
-                client,
-                p.number,
-                &p.head_ref_oid,
-                (p.additions, p.deletions, p.changed_files),
-            )?),
-            Err(_) => None,
-        };
-        out.push(PushPr {
-            event_key: push.event_key.clone(),
-            pr,
-        });
-    }
-    if gaps.is_empty() {
-        return Ok(Some(out));
-    }
-    let mut branches: Vec<&str> = gaps.iter().map(|&i| batch[i].branch.as_str()).collect();
-    branches.sort_unstable();
-    branches.dedup();
-    let Some(prs) = branch_prs(client, repo_node_id, &branches).await? else {
-        return Ok(None);
-    };
-    for i in gaps {
-        let push = batch[i];
-        let at = branches
-            .binary_search(&push.branch.as_str())
-            .map_err(|_| bad(client, "branch PRs"))?;
-        if let Some(p) = branch_pr(&prs[at], &push.oid) {
+        if let Ok([p]) = <[PushPrNode; 1]>::try_from(nodes) {
             out[i].pr = Some(pr_read(
                 client,
                 p.number,
@@ -1176,11 +1178,11 @@ async fn branch_prs(
         .map(Some)
 }
 
-/// The PR of a push to a branch, from the branch's PRs, when the pushed
-/// commit's own PRs held none from the branch (NEX-319). GitHub gives a
-/// commit on the default branch only the PR that brought it there: a
-/// stacked PR merged into the layer below links that layer's PR (cli/cli
-/// `0f95a906` gives #14951, not #14952).
+/// The PR of a push to a branch, from the branch's PRs (NEX-319), asked
+/// before the pushed commit's own PRs (NEX-367). GitHub gives a commit
+/// on the default branch only the PR that brought it there: a stacked PR
+/// merged into the layer below links that layer's PR (cli/cli `0f95a906`
+/// gives #14951, not #14952).
 ///
 /// A PR from the branch in this repo is the push's when GitHub recorded
 /// the pushed commit as a head of that PR: its head now, or the head a
