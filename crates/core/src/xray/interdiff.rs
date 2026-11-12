@@ -181,6 +181,11 @@ fn lines_in(lines: &[PatchLine], from: usize, to: usize) -> usize {
 /// hunks (no hunks: the version does not change the file). `None` when
 /// the diff takes longer than `deadline`: a cut diff is not the smallest.
 pub fn interdiff(a: &[Hunk], b: &[Hunk], deadline: Duration) -> Option<Interdiff> {
+    interdiff_within(a, b, Some(deadline))
+}
+
+/// `interdiff` with an optional deadline; `None`: no limit.
+fn interdiff_within(a: &[Hunk], b: &[Hunk], deadline: Option<Duration>) -> Option<Interdiff> {
     use similar::{Algorithm, DiffOp, capture_diff_slices_deadline, group_diff_ops};
     let la = patch_lines(a);
     let lb = patch_lines(b);
@@ -189,8 +194,9 @@ pub fn interdiff(a: &[Hunk], b: &[Hunk], deadline: Duration) -> Option<Interdiff
     let ra: Vec<&str> = ka.iter().map(String::as_str).collect();
     let rb: Vec<&str> = kb.iter().map(String::as_str).collect();
     let start = Instant::now();
-    let ops = capture_diff_slices_deadline(Algorithm::Myers, &ra, &rb, Some(start + deadline));
-    if start.elapsed() >= deadline {
+    let end = deadline.map(|d| start + d);
+    let ops = capture_diff_slices_deadline(Algorithm::Myers, &ra, &rb, end);
+    if deadline.is_some_and(|d| start.elapsed() >= d) {
         return None;
     }
     let ops = compact(&ra, &rb, &ops);
@@ -901,7 +907,9 @@ mod tests {
         let a = change("", &lines(3_000, |i| format!("a{i}")));
         let b = change("", &lines(3_000, |i| format!("b{i}")));
         assert_eq!(interdiff(&a, &b, Duration::from_millis(1)), None);
-        assert!(interdiff(&a, &b, LONG).is_some());
+        // With no limit the same diff completes. No time limit here: 30 s
+        // failed under heavy load (NEX-366).
+        assert!(interdiff_within(&a, &b, None).is_some());
     }
 
     fn compared() -> CompareFile {

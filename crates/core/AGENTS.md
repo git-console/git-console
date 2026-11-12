@@ -667,3 +667,9 @@ actionable.
   then off for the capture too. Both helpers keep a second, quiet
   subscriber registered for the whole run. The capture sees only its
   own thread: a line written in `spawn_blocking` does not reach it.
+- A unit test that proves a bound on hostile input counts work or runs
+  the success case without a deadline; it never asserts on wall time
+  (NEX-366: a 2 s and a 30 s limit failed at load average 55 to 175).
+  `codeowners::tests::step` gives `close` a step budget in test builds;
+  `interdiff_within(.., None)` diffs with no deadline. A short deadline
+  that must pass (1 ms on a slow input) stays: load only makes it surer.

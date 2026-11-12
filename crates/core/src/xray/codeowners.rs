@@ -306,6 +306,8 @@ fn close(states: &[State], s: usize, on: &mut [bool], list: &mut Vec<usize>) {
             continue;
         }
         on[s] = true;
+        #[cfg(test)]
+        tests::step();
         match states[s] {
             State::Split(a, b) => {
                 stack.push(b);
@@ -505,14 +507,35 @@ mod tests {
         assert_eq!(rule.owners[0], "@cli/package-security");
     }
 
+    std::thread_local! {
+        /// The states `close` may still visit on this thread; `None`: no
+        /// limit.
+        static STEPS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// Count one state that `close` visits; panic past the budget.
+    pub(super) fn step() {
+        STEPS.with(|left| {
+            if let Some(n) = left.get() {
+                assert!(n > 0, "the matcher passed its step budget");
+                left.set(Some(n - 1));
+            }
+        });
+    }
+
     /// A pattern built to make a backtracking matcher slow: the automaton
-    /// reads each character once.
+    /// visits each state at most once per character. Counted, not timed:
+    /// a time limit failed under heavy load (NEX-366).
     #[test]
     fn a_hostile_pattern_stays_fast() {
         let pattern = "*a".repeat(200) + "*b";
         let path = "a".repeat(5_000);
-        let start = std::time::Instant::now();
-        assert!(!m(&pattern, &path));
-        assert!(start.elapsed() < std::time::Duration::from_secs(2));
+        let states = compile(&pattern).expect("a pattern");
+        // The start's closure, then one closure per character.
+        let linear = (path.chars().count() + 1) * states.len();
+        STEPS.with(|left| left.set(Some(linear)));
+        let matched = matches(&states, &path);
+        STEPS.with(|left| left.set(None));
+        assert!(!matched);
     }
 }
