@@ -1873,6 +1873,70 @@ async fn verify_reports_a_planted_drift() {
     assert_eq!(r.drift(), 1);
 }
 
+/// NEX-368 (GitHub #519): the squash merge commit of #506 in this repo
+/// is its `mergeCommit`, and the sync stored it with PR 506 from the
+/// merged PR list. GitHub's `associatedPullRequests` for the commit was
+/// empty hours after the merge. `verify` links it by the sync's rule, so
+/// the right link is no drift; a wrong stored link still is.
+#[tokio::test(start_paused = true)]
+async fn verify_links_a_landing_as_the_sync_does() {
+    use crate::landed::{MergedPr, MergedPrs, PrFacts, PrLink};
+    use crate::verify::{LandedSample, Sample};
+    // Cut from the real case: the commit and the PR number only.
+    const SQUASH: &str = "1d2ca145643a49271d2675fc79b1576870c0023e";
+    const LANDED_AT: i64 = 1_762_900_000_000;
+    let sample = |link| Sample {
+        prs: Vec::new(),
+        section: None,
+        landed: vec![LandedSample {
+            repo_node_id: "R_7".into(),
+            branch: "main".into(),
+            oid: SQUASH.into(),
+            link,
+            landed_at_ms: LANDED_AT,
+        }],
+    };
+    let merged = || MergedPrs {
+        prs: vec![MergedPr {
+            number: 506,
+            merge_oid: SQUASH.into(),
+            facts: PrFacts {
+                title: "PR 506".into(),
+                author_login: None,
+                author_kind: ngt_proto::AuthorKind::User,
+            },
+        }],
+        complete: true,
+    };
+    let state = Arc::new(State::default());
+    let queue = Section::review_queue();
+    for (stored, drifted) in [
+        (PrLink::Pr(506), 0),
+        (PrLink::Pr(505), 1),
+        (PrLink::None, 1),
+    ] {
+        state.merged.lock().unwrap().push_back(Ok(merged()));
+        // What GitHub's association said: no PR, a direct push.
+        state.commit_prs.lock().unwrap().clear();
+        state
+            .commit_prs
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![(SQUASH.into(), PrLink::None)]));
+        let r = crate::verify::check(&Fake(state.clone()), &sample(stored), &queue)
+            .await
+            .unwrap();
+        assert_eq!(
+            (r.landed.checked, r.landed.drifted),
+            (1, drifted),
+            "{stored:?}"
+        );
+    }
+    // Read back to the oldest landing, as the sync reads.
+    let since = LANDED_AT - crate::events::OVERLAP.as_millis() as i64;
+    assert_eq!(*state.merged_calls.lock().unwrap(), [since; 3]);
+}
+
 /// NEX-53: retention runs once a day, after a good sync: a PR in no
 /// section, not fetched or opened for 30 days, goes. A second sync that
 /// day does not prune again. NEX-36: a section no longer configured loses

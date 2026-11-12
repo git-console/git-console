@@ -1670,6 +1670,15 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- `ngt doctor --verify` no longer counts drift for a landed commit
+  whose stored PR is right (NEX-368, #519). It links each sampled
+  commit as the sync does: a PR merged into the branch whose merge
+  commit it is, then GitHub's association for the rest. GitHub can
+  associate no PR with a squash merge commit, even hours after the
+  merge; `verify` then said "pushed directly". A wrong stored link
+  still counts as drift. `--verify` also reads, per repo in the landed
+  sample, the PRs merged since its oldest sampled landing (1 point per
+  50 PRs).
 - Activity's commit preview shows stored commit headlines and runs even
   without a stored landing. Missing data is marked unknown. The event
   stays visible, with a link hint to open it on GitHub.

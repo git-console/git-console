@@ -168,7 +168,7 @@ impl DoctorView {
                 t.muted,
             ),
             Line::styled(
-                " Cost: --online, one GraphQL call per token; --verify, about 3 points.",
+                " Cost: --online, one GraphQL call per token; --verify, a few points.",
                 t.muted,
             ),
         ];

@@ -469,7 +469,8 @@ pub struct DoctorArgs {
     #[arg(long)]
     pub full: bool,
     /// Compare a sample of the cache with the host now: about 3 GraphQL
-    /// points and one read of the first section.
+    /// points, 1 more per 50 PRs merged in each repo of the landed sample,
+    /// and one read of the first section.
     #[arg(long)]
     pub verify: bool,
 }

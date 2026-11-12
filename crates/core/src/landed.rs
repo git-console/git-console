@@ -2071,9 +2071,8 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
                 .map(|l| l.landed_at_ms)
                 .min()
                 .unwrap_or(now_ms);
-            let since = oldest - crate::events::OVERLAP.as_millis() as i64;
-            let merged = provider.merged_prs(&work.node_id, &r.branch, since).await?;
-            pr_links(provider, &work.node_id, &r.branch, &merged, &landed).await?
+            let oids: Vec<&str> = landed.iter().map(|l| l.oid.as_str()).collect();
+            links_since(provider, &work.node_id, &r.branch, &oids, oldest).await?
         };
         steps.mark("links");
         for l in landed {
@@ -2476,7 +2475,8 @@ async fn below<P: crate::provider::Provider>(
             let merged = provider
                 .merged_prs_between(&work.full_name, branch, first - overlap, last + overlap)
                 .await?;
-            pr_links(provider, &work.node_id, branch, &merged, &landed).await?
+            let oids: Vec<&str> = landed.iter().map(|l| l.oid.as_str()).collect();
+            pr_links(provider, &work.node_id, branch, &merged, &oids).await?
         }
         _ => HashMap::new(),
     };
@@ -2734,6 +2734,23 @@ pub(crate) async fn place<P: crate::provider::Provider>(
     Ok(if holds { None } else { found })
 }
 
+/// The PR of each commit that landed on `branch` from `oldest_ms` on,
+/// as the sync from the tip links it: the PRs merged since then, then
+/// `pr_links`. `doctor --verify` checks a stored link the same way
+/// (NEX-368): GitHub can associate no PR with a squash merge commit
+/// that is a PR's `mergeCommit` (#506, hours after the merge).
+pub(crate) async fn links_since<P: crate::provider::Provider>(
+    provider: &P,
+    node_id: &str,
+    branch: &str,
+    oids: &[&str],
+    oldest_ms: i64,
+) -> crate::Result<HashMap<String, (PrLink, Option<PrFacts>)>> {
+    let since = oldest_ms - crate::events::OVERLAP.as_millis() as i64;
+    let merged = provider.merged_prs(node_id, branch, since).await?;
+    pr_links(provider, node_id, branch, &merged, oids).await
+}
+
 /// The PR of each landed commit: `merged` PRs matched on their merge
 /// commit, then the host's association for the rest.
 async fn pr_links<P: crate::provider::Provider>(
@@ -2741,7 +2758,7 @@ async fn pr_links<P: crate::provider::Provider>(
     node_id: &str,
     branch: &str,
     merged: &MergedPrs,
-    landed: &[&Landing],
+    oids: &[&str],
 ) -> crate::Result<HashMap<String, (PrLink, Option<PrFacts>)>> {
     let by_merge: HashMap<&str, &MergedPr> = merged
         .prs
@@ -2750,12 +2767,15 @@ async fn pr_links<P: crate::provider::Provider>(
         .collect();
     let mut links = HashMap::new();
     let mut rest = Vec::new();
-    for l in landed {
-        match by_merge.get(l.oid.as_str()) {
+    for &oid in oids {
+        match by_merge.get(oid) {
             Some(p) => {
-                links.insert(l.oid.clone(), (PrLink::Pr(p.number), Some(p.facts.clone())));
+                links.insert(
+                    oid.to_owned(),
+                    (PrLink::Pr(p.number), Some(p.facts.clone())),
+                );
             }
-            None => rest.push(l.oid.clone()),
+            None => rest.push(oid.to_owned()),
         }
     }
     if !rest.is_empty() {

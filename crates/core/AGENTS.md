@@ -683,3 +683,8 @@ actionable.
   `codeowners::tests::step` gives `close` a step budget in test builds;
   `interdiff_within(.., None)` diffs with no deadline. A short deadline
   that must pass (1 ms on a slow input) stays: load only makes it surer.
+- A check of stored data reads the host by the rule that stored it
+  (NEX-368). `doctor --verify` once read only `commit_prs`, but the
+  sync links a landing from the merged PR list first: a squash merge
+  that GitHub associates with no PR counted as drift. Landed links go
+  through `landed::links_since` (or `pr_links` with a merged list).

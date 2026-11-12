@@ -5,7 +5,7 @@ expression: screen
 " ngt · doctor                                                 checks ran 2m ago "
 " :doctor --online                                                               "
 " y copies the report. It holds your login and local paths, never a token.       "
-" Cost: --online, one GraphQL call per token; --verify, about 3 points.          "
+" Cost: --online, one GraphQL call per token; --verify, a few points.            "
 "                                                                                "
 " ngt 0.1.0 (macos aarch64)                                                      "
 "                                                                                "

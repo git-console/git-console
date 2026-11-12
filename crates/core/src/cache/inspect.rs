@@ -296,7 +296,8 @@ pub fn sample(
     };
     let mut stmt = tx
         .prepare(
-            "SELECT r.node_id, ls.branch, lc.oid, lc.pr_state, lc.pr_number
+            "SELECT r.node_id, ls.branch, lc.oid, lc.pr_state, lc.pr_number,
+                    e.occurred_at_ms
              FROM landed_commits lc
              JOIN repos r ON r.repo_db_id = lc.repo_db_id
              JOIN landed_sync ls ON ls.repo_db_id = lc.repo_db_id
@@ -318,6 +319,7 @@ pub fn sample(
                     ("pr", Some(n)) => crate::landed::PrLink::Pr(n.unsigned_abs()),
                     _ => crate::landed::PrLink::None,
                 },
+                landed_at_ms: r.get(5)?,
             })
         })
         .and_then(Iterator::collect)

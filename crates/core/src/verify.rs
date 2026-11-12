@@ -50,6 +50,9 @@ pub struct LandedSample {
     pub branch: String,
     pub oid: String,
     pub link: PrLink,
+    /// When its landing event happened: the merged PRs are read back to
+    /// the oldest one, as the sync reads them.
+    pub landed_at_ms: i64,
 }
 
 /// The result, per part of the sample.
@@ -97,7 +100,9 @@ pub struct SectionDrift {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct LandedDrift {
     pub checked: u64,
-    /// Commits whose PR the host now names differently.
+    /// Commits whose PR the host now names differently, by the sync's
+    /// rule: a merged PR whose merge commit it is, else the host's
+    /// association (NEX-368).
     pub drifted: u64,
 }
 
@@ -227,8 +232,9 @@ pub fn compare_landed(stored: &[LandedSample], live: &[(String, PrLink)]) -> Lan
     out
 }
 
-/// Read the sample's live side and compare. About 3 GraphQL points and
-/// one search walk of the first section.
+/// Read the sample's live side and compare. About 3 GraphQL points, one
+/// search walk of the first section, and for each repo of the landed
+/// sample the PRs merged since its oldest landing (1 point per 50).
 pub async fn check<P: Provider>(
     provider: &P,
     sample: &Sample,
@@ -268,13 +274,18 @@ pub async fn check<P: Provider>(
             .push(l);
     }
     for ((repo, branch), rows) in by_repo {
-        let oids: Vec<String> = rows.iter().map(|r| r.oid.clone()).collect();
-        let live: Vec<(String, PrLink)> = provider
-            .commit_prs(repo, branch, &oids)
-            .await?
-            .into_iter()
-            .map(|c| (c.oid, c.link))
-            .collect();
+        let oids: Vec<&str> = rows.iter().map(|r| r.oid.as_str()).collect();
+        let Some(oldest) = rows.iter().map(|r| r.landed_at_ms).min() else {
+            continue;
+        };
+        // The sync's own rule (NEX-368): the host's association alone
+        // misses a squash merge GitHub links to no PR.
+        let live: Vec<(String, PrLink)> =
+            crate::landed::links_since(provider, repo, branch, &oids, oldest)
+                .await?
+                .into_iter()
+                .map(|(oid, (link, _))| (oid, link))
+                .collect();
         let stored: Vec<LandedSample> = rows.into_iter().cloned().collect();
         let part = compare_landed(&stored, &live);
         landed.checked += part.checked;
@@ -466,6 +477,7 @@ mod tests {
             branch: "main".into(),
             oid: oid.into(),
             link,
+            landed_at_ms: 0,
         };
         let stored = [
             row("a", PrLink::Pr(1)),

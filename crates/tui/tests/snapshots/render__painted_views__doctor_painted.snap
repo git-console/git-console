@@ -6,7 +6,7 @@ expression: "shot(&h, 120, 30)"
 ccccc
  :doctor --online
  y copies the report. It holds your login and local paths, never a token.
- Cost: --online, one GraphQL call per token; --verify, about 3 points.
+ Cost: --online, one GraphQL call per token; --verify, a few points.
 
 
  ACCOUNTS
