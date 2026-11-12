@@ -1,0 +1,126 @@
+{
+  "data": {
+    "repository": {
+      "b0": {
+        "byteSize": 626,
+        "isBinary": false,
+        "isTruncated": false,
+        "text": "package example\n\nimport (\n\t\"fmt\"\n\t\"io\"\n\t\"net/http\"\n\n\t\"github.com/cli/cli/v2/pkg/iostreams\"\n)\n\ntype Options struct {\n\tIO         *iostreams.IOStreams\n\tHTTPClient *http.Client\n\tURL        string\n}\n\nfunc run(opts *Options) error {\n\tresp, err := opts.HTTPClient.Get(opts.URL)\n\tif err != nil {\n\t\treturn err\n\t}\n\tdefer resp.Body.Close()\n\n\tbody, err := io.ReadAll(resp.Body)\n\tif err != nil {\n\t\treturn err\n\t}\n\n\t// BAD: server-controlled bytes are written to IO.Out, which does not\n\t// sanitize. Any ANSI escape sequences in the response will be rendered\n\t// by the user's terminal.\n\tfmt.Fprint(opts.IO.Out, string(body))\n\treturn nil\n}\n"
+      },
+      "b1": {
+        "byteSize": 734,
+        "isBinary": false,
+        "isTruncated": false,
+        "text": "package fixtures\n\nimport (\n\t\"encoding/base64\"\n\t\"fmt\"\n\t\"io\"\n\t\"strings\"\n\n\t\"github.com/cli/cli/v2/pkg/iostreams\"\n)\n\n// A base64 field decoded back into raw bytes, then printed to Out. The decode\n// reintroduces content that escaped any sanitization of the encoded text. Must\n// be flagged.\ntype blobResponse struct {\n\tContent string\n}\n\nfunc fetchBlob(resp blobResponse) (string, error) {\n\tdecoded, err := io.ReadAll(base64.NewDecoder(base64.StdEncoding, strings.NewReader(resp.Content)))\n\tif err != nil {\n\t\treturn \"\", err\n\t}\n\treturn string(decoded), nil\n}\n\nfunc PreviewBlob(resp blobResponse, ios *iostreams.IOStreams) error {\n\tcontent, err := fetchBlob(resp)\n\tif err != nil {\n\t\treturn err\n\t}\n\tfmt.Fprint(ios.Out, content)\n\treturn nil\n}\n"
+      },
+      "b2": {
+        "byteSize": 541,
+        "isBinary": false,
+        "isTruncated": false,
+        "text": "package fixtures\n\nimport (\n\t\"io\"\n\t\"net/http\"\n\n\t\"github.com/cli/cli/v2/pkg/iostreams\"\n)\n\n// A helper returns the raw body; the caller streams it to Out from a different\n// function. Must be flagged.\nfunc fetchBodyForCopy(url string) (io.ReadCloser, error) {\n\tresp, err := http.Get(url)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn resp.Body, nil\n}\n\nfunc CopyBodyToOut(url string, ios *iostreams.IOStreams) error {\n\tr, err := fetchBodyForCopy(url)\n\tif err != nil {\n\t\treturn err\n\t}\n\tdefer r.Close()\n\t_, err = io.Copy(ios.Out, r)\n\treturn err\n}\n"
+      },
+      "b3": {
+        "byteSize": 369,
+        "isBinary": false,
+        "isTruncated": false,
+        "text": "package fixtures\n\nimport (\n\t\"fmt\"\n\t\"io\"\n\t\"net/http\"\n\n\t\"github.com/cli/cli/v2/pkg/iostreams\"\n)\n\n// io.ReadAll of the body, printed to Out in the same function. Must be flagged.\nfunc ReadAllToOut(resp *http.Response, ios *iostreams.IOStreams) error {\n\tbody, err := io.ReadAll(resp.Body)\n\tif err != nil {\n\t\treturn err\n\t}\n\tfmt.Fprintln(ios.Out, string(body))\n\treturn nil\n}\n"
+      },
+      "b4": {
+        "byteSize": 613,
+        "isBinary": false,
+        "isTruncated": false,
+        "text": "package fixtures\n\nimport (\n\t\"bufio\"\n\t\"fmt\"\n\t\"io\"\n\t\"net/http\"\n\n\t\"github.com/cli/cli/v2/pkg/iostreams\"\n)\n\n// A helper returns the raw body; the caller scans it line by line and prints to\n// Out. Must be flagged.\nfunc fetchLog(url string) (io.ReadCloser, error) {\n\tresp, err := http.Get(url)\n\tif err != nil {\n\t\treturn nil, err\n\t}\n\treturn resp.Body, nil\n}\n\nfunc ScanLogToOut(url string, ios *iostreams.IOStreams) error {\n\trc, err := fetchLog(url)\n\tif err != nil {\n\t\treturn err\n\t}\n\tdefer rc.Close()\n\tscanner := bufio.NewScanner(rc)\n\tfor scanner.Scan() {\n\t\tfmt.Fprintf(ios.Out, \"%s\\n\", scanner.Text())\n\t}\n\treturn nil\n}\n"
+      },
+      "b5": {
+        "byteSize": 518,
+        "isBinary": false,
+        "isTruncated": false,
+        "text": "package fixtures\n\nimport (\n\t\"fmt\"\n\t\"io\"\n\t\"net/http\"\n\n\t\"github.com/cli/cli/v2/pkg/iostreams\"\n)\n\n// A body minted as Untrusted but taken out through Raw and printed. Raw is the\n// deliberate opt-out and is not a barrier, so the content reaches the terminal\n// raw and must be flagged.\nfunc RawEscapeHatchToOut(resp *http.Response, ios *iostreams.IOStreams) error {\n\tbody, err := io.ReadAll(resp.Body)\n\tif err != nil {\n\t\treturn err\n\t}\n\tu := iostreams.NewUntrustedBytes(body)\n\tfmt.Fprintln(ios.Out, u.Raw())\n\treturn nil\n}\n"
+      },
+      "b6": {
+        "byteSize": 668,
+        "isBinary": false,
+        "isTruncated": false,
+        "text": "package fixtures\n\nimport (\n\t\"fmt\"\n\t\"io\"\n\t\"net/http\"\n\n\t\"github.com/cli/cli/v2/pkg/iostreams\"\n)\n\n// Raw body written to the blessed ContentOut writer. Must NOT be flagged.\nfunc ReadAllToContentOut(url string, ios *iostreams.IOStreams) error {\n\tresp, err := http.Get(url)\n\tif err != nil {\n\t\treturn err\n\t}\n\tdefer resp.Body.Close()\n\tbody, err := io.ReadAll(resp.Body)\n\tif err != nil {\n\t\treturn err\n\t}\n\tfmt.Fprintln(ios.ContentOut, string(body))\n\treturn nil\n}\n\nfunc CopyToContentOut(url string, ios *iostreams.IOStreams) error {\n\tresp, err := http.Get(url)\n\tif err != nil {\n\t\treturn err\n\t}\n\tdefer resp.Body.Close()\n\t_, err = io.Copy(ios.ContentOut, resp.Body)\n\treturn err\n}\n"
+      },
+      "b7": {
+        "byteSize": 595,
+        "isBinary": false,
+        "isTruncated": false,
+        "text": "package fixtures\n\nimport (\n\t\"encoding/json\"\n\t\"fmt\"\n\t\"net/http\"\n\n\t\"github.com/cli/cli/v2/pkg/iostreams\"\n)\n\n// json.NewDecoder on the body. The transport JSON sanitizer feeds this path, so\n// the Decode barrier keeps the query silent. Must NOT be flagged.\ntype issueView struct {\n\tTitle string\n}\n\nfunc ViewIssueTitle(url string, ios *iostreams.IOStreams) error {\n\tresp, err := http.Get(url)\n\tif err != nil {\n\t\treturn err\n\t}\n\tdefer resp.Body.Close()\n\tvar iss issueView\n\tif err := json.NewDecoder(resp.Body).Decode(&iss); err != nil {\n\t\treturn err\n\t}\n\tfmt.Fprintln(ios.Out, iss.Title)\n\treturn nil\n}\n"
+      },
+      "b8": {
+        "byteSize": 894,
+        "isBinary": false,
+        "isTruncated": false,
+        "text": "package fixtures\n\nimport (\n\t\"bufio\"\n\t\"fmt\"\n\t\"io\"\n\t\"net/http\"\n\t\"os\"\n\n\t\"github.com/cli/cli/v2/pkg/iostreams\"\n)\n\n// The body is written to a disk cache, then reopened and printed. Static taint\n// cannot bridge the filesystem, so the query is silent here by necessity. The\n// runtime ContentOut writer is what covers this case. Documented as a known\n// limitation; must NOT be flagged.\nfunc cacheBody(url, path string) error {\n\tresp, err := http.Get(url)\n\tif err != nil {\n\t\treturn err\n\t}\n\tdefer resp.Body.Close()\n\tf, err := os.Create(path)\n\tif err != nil {\n\t\treturn err\n\t}\n\tdefer f.Close()\n\t_, err = io.Copy(f, resp.Body)\n\treturn err\n}\n\nfunc PrintCachedFile(path string, ios *iostreams.IOStreams) error {\n\tf, err := os.Open(path)\n\tif err != nil {\n\t\treturn err\n\t}\n\tdefer f.Close()\n\tscanner := bufio.NewScanner(f)\n\tfor scanner.Scan() {\n\t\tfmt.Fprintf(ios.Out, \"%s\\n\", scanner.Text())\n\t}\n\treturn nil\n}\n"
+      },
+      "b9": {
+        "byteSize": 387,
+        "isBinary": false,
+        "isTruncated": false,
+        "text": "package fixtures\n\nimport (\n\t\"io\"\n\t\"net/http\"\n\t\"os\"\n)\n\n// The body is copied to a file on disk, not a terminal. Must NOT be flagged.\nfunc DownloadToFile(url, path string) error {\n\tresp, err := http.Get(url)\n\tif err != nil {\n\t\treturn err\n\t}\n\tdefer resp.Body.Close()\n\tf, err := os.Create(path)\n\tif err != nil {\n\t\treturn err\n\t}\n\tdefer f.Close()\n\t_, err = io.Copy(f, resp.Body)\n\treturn err\n}\n"
+      },
+      "b10": {
+        "byteSize": 435,
+        "isBinary": false,
+        "isTruncated": false,
+        "text": "package fixtures\n\nimport (\n\t\"fmt\"\n\t\"io\"\n\t\"net/http\"\n\n\t\"github.com/cli/cli/v2/pkg/iostreams\"\n)\n\n// A body minted as Untrusted and printed through String(), which sanitizes. Must\n// NOT be flagged.\nfunc UntrustedStringToOut(resp *http.Response, ios *iostreams.IOStreams) error {\n\tbody, err := io.ReadAll(resp.Body)\n\tif err != nil {\n\t\treturn err\n\t}\n\tu := iostreams.NewUntrustedBytes(body)\n\tfmt.Fprintln(ios.Out, u.String())\n\treturn nil\n}\n"
+      },
+      "b11": {
+        "byteSize": 803,
+        "isBinary": false,
+        "isTruncated": false,
+        "text": "package iostreams\n\nimport \"io\"\n\n// IOStreams is a minimal stub mirroring the real package's writer fields so the\n// query can match Out / ErrOut / ContentOut by qualified name in tests.\ntype IOStreams struct {\n\tOut        io.Writer\n\tErrOut     io.Writer\n\tContentOut io.Writer\n}\n\n// Untrusted is a minimal stub of the real provenance type so fixtures can mint\n// and unwrap external content and the query can match String / Raw by qualified\n// name.\ntype Untrusted struct {\n\traw string\n}\n\nfunc NewUntrusted(s string) Untrusted { return Untrusted{raw: s} }\n\nfunc NewUntrustedBytes(b []byte) Untrusted { return Untrusted{raw: string(b)} }\n\nfunc (u Untrusted) String() string { return sanitizeStub(u.raw) }\n\nfunc (u Untrusted) Raw() string { return u.raw }\n\nfunc sanitizeStub(s string) string { return s }\n\n"
+      },
+      "b12": {
+        "byteSize": 408,
+        "isBinary": false,
+        "isTruncated": false,
+        "text": "// Minimal stub of github.com/cli/go-gh/v2/pkg/asciisanitizer for CodeQL test\n// extraction. Only needs the Sanitizer type to exist under the expected\n// qualified name so the barrier predicate's hasQualifiedName check matches.\npackage asciisanitizer\n\ntype Sanitizer struct{}\n\nfunc (s *Sanitizer) Reset() {}\n\nfunc (s *Sanitizer) Transform(dst, src []byte, atEOF bool) (int, int, error) {\n\treturn 0, 0, nil\n}\n"
+      },
+      "b13": {
+        "byteSize": 465,
+        "isBinary": false,
+        "isTruncated": false,
+        "text": "// Minimal stub of golang.org/x/text/transform for CodeQL test extraction.\n// Only needs NewReader to exist under the expected qualified name.\npackage transform\n\nimport \"io\"\n\ntype Transformer interface {\n\tTransform(dst, src []byte, atEOF bool) (nDst, nSrc int, err error)\n\tReset()\n}\n\ntype Reader struct{ r io.Reader }\n\nfunc (r *Reader) Read(p []byte) (int, error) { return r.r.Read(p) }\n\nfunc NewReader(r io.Reader, t Transformer) *Reader {\n\treturn &Reader{r: r}\n}\n"
+      },
+      "b14": {
+        "byteSize": 724,
+        "isBinary": false,
+        "isTruncated": false,
+        "text": "package main\n\nimport (\n\t\"os\"\n\t\"strings\"\n\t\"testing\"\n)\n\nfunc Test_run(t *testing.T) {\n\tdir := t.TempDir()\n\targs := []string{\"--man-page\", \"--website\", \"--doc-path\", dir}\n\terr := run(args)\n\tif err != nil {\n\t\tt.Fatalf(\"got error: %v\", err)\n\t}\n\n\tmanPage, err := os.ReadFile(dir + \"/gh-issue-create.1\")\n\tif err != nil {\n\t\tt.Fatalf(\"error reading `gh-issue-create.1`: %v\", err)\n\t}\n\tif !strings.Contains(string(manPage), `\\fBgh issue create`) {\n\t\tt.Fatal(\"man page corrupted\")\n\t}\n\n\tmarkdownPage, err := os.ReadFile(dir + \"/gh_issue_create.md\")\n\tif err != nil {\n\t\tt.Fatalf(\"error reading `gh_issue_create.md`: %v\", err)\n\t}\n\tif !strings.Contains(string(markdownPage), `## gh issue create`) {\n\t\tt.Fatal(\"markdown page corrupted\")\n\t}\n}\n"
+      },
+      "b15": {
+        "byteSize": 657,
+        "isBinary": false,
+        "isTruncated": false,
+        "text": "package git\n\nimport (\n\t\"errors\"\n\t\"fmt\"\n)\n\n// ErrNotOnAnyBranch indicates that the user is in detached HEAD state.\nvar ErrNotOnAnyBranch = errors.New(\"git: not on any branch\")\n\ntype NotInstalled struct {\n\tmessage string\n\terr     error\n}\n\nfunc (e *NotInstalled) Error() string {\n\treturn e.message\n}\n\nfunc (e *NotInstalled) Unwrap() error {\n\treturn e.err\n}\n\ntype GitError struct {\n\tExitCode int\n\tStderr   string\n\terr      error\n}\n\nfunc (ge *GitError) Error() string {\n\tif ge.Stderr == \"\" {\n\t\treturn fmt.Sprintf(\"failed to run git: %v\", ge.err)\n\t}\n\treturn fmt.Sprintf(\"failed to run git: %s\", ge.Stderr)\n}\n\nfunc (ge *GitError) Unwrap() error {\n\treturn ge.err\n}\n"
+      },
+      "b16": {
+        "byteSize": 824,
+        "isBinary": false,
+        "isTruncated": false,
+        "text": "package git\n\nimport (\n\t\"path/filepath\"\n\t\"testing\"\n)\n\n// IsolateConfig prevents the ambient git configuration from reaching tests that shell\n// out to real git.\n//\n// https://git-scm.com/docs/git-config#ENVIRONMENT\nfunc IsolateConfig(t *testing.T) {\n\tt.Helper()\n\n\t// Point the global config at an empty file and ignore the system one.\n\tt.Setenv(\"GIT_CONFIG_GLOBAL\", filepath.Join(t.TempDir(), \".gitconfig\"))\n\tt.Setenv(\"GIT_CONFIG_NOSYSTEM\", \"true\")\n\n\t// Config from these vars is command line scope, which outranks the global and\n\t// system files, so redirecting those files alone leaves it in place. Tools that\n\t// wrap git inject config this way, and an inherited safe.bareRepository=explicit\n\t// makes git refuse to open a bare repository at all.\n\tt.Setenv(\"GIT_CONFIG_COUNT\", \"\")\n\tt.Setenv(\"GIT_CONFIG_PARAMETERS\", \"\")\n}\n"
+      },
+      "b17": {
+        "byteSize": 827,
+        "isBinary": false,
+        "isTruncated": false,
+        "text": "package browser\n\ntype Stub struct {\n\turls []string\n}\n\nfunc (b *Stub) Browse(url string) error {\n\tb.urls = append(b.urls, url)\n\treturn nil\n}\n\nfunc (b *Stub) BrowsedURL() string {\n\tif len(b.urls) > 0 {\n\t\treturn b.urls[0]\n\t}\n\treturn \"\"\n}\n\ntype _testing interface {\n\tErrorf(string, ...any)\n\tHelper()\n}\n\nfunc (b *Stub) Verify(t _testing, url string) {\n\tt.Helper()\n\tif url != \"\" {\n\t\tswitch len(b.urls) {\n\t\tcase 0:\n\t\t\tt.Errorf(\"expected browser to open URL %q, but it was never invoked\", url)\n\t\tcase 1:\n\t\t\tif url != b.urls[0] {\n\t\t\t\tt.Errorf(\"expected browser to open URL %q, got %q\", url, b.urls[0])\n\t\t\t}\n\t\tdefault:\n\t\t\tt.Errorf(\"expected browser to open one URL, but was invoked %d times\", len(b.urls))\n\t\t}\n\t} else if len(b.urls) > 0 {\n\t\tt.Errorf(\"expected no browser to open, but was invoked %d times: %v\", len(b.urls), b.urls)\n\t}\n}\n"
+      },
+      "b18": {
+        "byteSize": 766,
+        "isBinary": false,
+        "isTruncated": false,
+        "text": "package build\n\nimport (\n\t\"os\"\n\t\"runtime/debug\"\n)\n\n// Version is dynamically set by the toolchain or overridden by the Makefile.\nvar Version = \"DEV\"\n\n// Date is dynamically set at build time in the Makefile.\nvar Date = \"\" // YYYY-MM-DD\n\nfunc init() {\n\tif Version == \"DEV\" {\n\t\tif info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != \"(devel)\" {\n\t\t\tVersion = info.Main.Version\n\t\t}\n\t}\n\n\t// Signal the tcell library to skip its expensive `init` block. This saves 30-40ms in startup\n\t// time for the gh process. The downside is that some Unicode glyphs from user-generated\n\t// content might cause misalignment in tcell-enabled views.\n\t//\n\t// https://github.com/gdamore/tcell/commit/2f889d79bd61b1fd2f43372529975a65b792a7ae\n\t_ = os.Setenv(\"TCELL_MINIMIZE\", \"1\")\n}\n"
+      },
+      "b19": {
+        "byteSize": 868,
+        "isBinary": false,
+        "isTruncated": false,
+        "text": "// Package ci provides helpers for detecting CI/CD execution environments.\npackage ci\n\nimport \"os\"\n\n// IsCI determines if the current execution context is within a known CI/CD system.\n// This is based on https://github.com/watson/ci-info/blob/HEAD/index.js.\nfunc IsCI() bool {\n\treturn os.Getenv(\"CI\") != \"\" || // GitHub Actions, Travis CI, CircleCI, Cirrus CI, GitLab CI, AppVeyor, CodeShip, dsari\n\t\tos.Getenv(\"BUILD_NUMBER\") != \"\" || // Jenkins, TeamCity\n\t\tos.Getenv(\"RUN_ID\") != \"\" // TaskCluster, dsari\n}\n\n// IsGitHubActions determines if the current execution context is within GitHub Actions.\n// GitHub Actions sets the GITHUB_ACTIONS environment variable to \"true\" for all steps.\n// See https://docs.github.com/en/actions/learn-github-actions/variables#default-environment-variables.\nfunc IsGitHubActions() bool {\n\treturn os.Getenv(\"GITHUB_ACTIONS\") == \"true\"\n}\n"
+      }
+    }
+  }
+}

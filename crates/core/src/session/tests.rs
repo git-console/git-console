@@ -16946,11 +16946,23 @@ mod compare {
         ])
     }
 
+    /// The paths of the blobs each `blobs_at` call asked for.
+    fn asked_paths(state: &State) -> Vec<Vec<String>> {
+        state
+            .blobs_at_calls
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|at| at.iter().map(|b| b.path.clone()).collect())
+            .collect()
+    }
+
     /// NEX-347: Enter on a file reads the whole compare, the chosen file
     /// first and for the user: it shows at once, every other file says
     /// it is not read yet. Then the files after it, then those before
-    /// it, in the background lane. Each file keeps its own counts; the
-    /// files stay in the compare's order. Nothing is stored.
+    /// it, in the background lane, their blobs in one read (NEX-365).
+    /// Each file keeps its own counts; the files stay in the compare's
+    /// order. Nothing is stored.
     #[tokio::test(start_paused = true)]
     async fn a_whole_compare_reads_the_chosen_file_first() {
         fresh_clock();
@@ -16961,11 +16973,8 @@ mod compare {
             .record_version_compare(pr_id(1), c.clone())
             .await
             .unwrap();
-        state
-            .blobs_at
-            .lock()
-            .unwrap()
-            .extend([grown(2), grown(3), grown(4)]);
+        let ahead = [grown(3).unwrap(), grown(4).unwrap()].concat();
+        state.blobs_at.lock().unwrap().extend([grown(2), Ok(ahead)]);
         run.send(ask_whole(3, 1)).await;
         let got = run.until(|u| whole(u).is_some()).await;
         let w = whole(&got).unwrap();
@@ -16991,18 +17000,11 @@ mod compare {
         );
         assert_eq!(w.error, None);
         assert!(!w.budget_reached);
-        let paths: Vec<String> = state
-            .blobs_at_calls
-            .lock()
-            .unwrap()
-            .iter()
-            .map(|at| at[0].path.clone())
-            .collect();
-        assert_eq!(paths, ["f1.rs", "f2.rs", "f0.rs"]);
         assert_eq!(
-            state.lanes_of("blobs_at"),
-            [Lane::User, Lane::Background, Lane::Background]
+            asked_paths(&state),
+            [vec!["f1.rs"; 2], vec!["f2.rs", "f2.rs", "f0.rs", "f0.rs"]]
         );
+        assert_eq!(state.lanes_of("blobs_at"), [Lane::User, Lane::Background]);
         let stored = cache
             .version_compare(pr_id(1), o('a'), o('b'))
             .await
@@ -17014,17 +17016,23 @@ mod compare {
     /// A host failure stops the read: the files left say why, the diff
     /// says it stopped, and the files read stay. A file's own reason
     /// (its text is gone) is its note alone; the others still read.
+    /// NEX-365: a read ahead answered for fewer blobs than asked (a
+    /// partial batch): the files read stay, and the rest read file by
+    /// file, each by its own rules. Nothing is stored.
     #[tokio::test(start_paused = true)]
     async fn a_failed_read_stops_and_says_so() {
         fresh_clock();
         let (mut run, state, dir) = open_session("whole-compare-failed").await;
         let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let c = rewritten(3);
         cache
-            .record_version_compare(pr_id(1), rewritten(3))
+            .record_version_compare(pr_id(1), c.clone())
             .await
             .unwrap();
         state.blobs_at.lock().unwrap().extend([
             grown(2),
+            // The read ahead of f1.rs and f2.rs: one blob of four.
+            Ok(vec![Fetched::Blob(crate::diff::Blob::Text("x\n".into()))]),
             Ok(vec![
                 Fetched::Blob(crate::diff::Blob::Text("x\n".into())),
                 Fetched::Missing,
@@ -17048,6 +17056,275 @@ mod compare {
                 .as_deref()
                 .is_some_and(|e| e.contains("no blobs_at answer"))
         );
+        assert_eq!(
+            asked_paths(&state),
+            [
+                vec!["f0.rs"; 2],
+                vec!["f1.rs", "f1.rs", "f2.rs", "f2.rs"],
+                vec!["f1.rs"; 2],
+                vec!["f2.rs"; 2],
+            ]
+        );
+        let stored = cache
+            .version_compare(pr_id(1), o('a'), o('b'))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stored, c);
+    }
+
+    /// NEX-365: after the chosen file, the blobs of the files after it,
+    /// then of those before it, are read twenty at a time, in order:
+    /// each file gets its own blobs (file `i` grows to `i + 2` lines).
+    /// Each read takes a second: each sends its own diff, so the view
+    /// shows the files as they come.
+    #[tokio::test(start_paused = true)]
+    async fn many_files_read_their_blobs_in_batches() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("whole-compare-batches").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_version_compare(pr_id(1), rewritten(25))
+            .await
+            .unwrap();
+        let order: Vec<usize> = (20..25).chain(0..20).collect();
+        let answer = |files: &[usize]| -> Result<Vec<Fetched>> {
+            Ok(files.iter().flat_map(|&i| grown(i + 2).unwrap()).collect())
+        };
+        state.blobs_at.lock().unwrap().extend([
+            answer(&order[..1]),
+            answer(&order[1..11]),
+            answer(&order[11..21]),
+            answer(&order[21..]),
+        ]);
+        *state.serial.lock().unwrap() = Some(Duration::from_secs(1));
+        run.send(ask_whole(25, 20)).await;
+        let last = run.until(|u| whole(u).is_some_and(|w| !w.reading)).await;
+        let read: Vec<usize> = run
+            .seen
+            .iter()
+            .filter_map(whole)
+            .map(|w| w.files.iter().filter(|f| f.kind.is_some()).count())
+            .collect();
+        assert_eq!(read, [1, 11, 21, 25]);
+        let w = whole(&last).unwrap();
+        let want: Told = (0..25)
+            .map(|i| (format!("f{i}.rs"), Ok(((i + 1) as u64, 0))))
+            .collect();
+        assert_eq!(told(w), want);
+        let asked: Vec<Vec<String>> = [&order[..1], &order[1..11], &order[11..21], &order[21..]]
+            .iter()
+            .map(|files| {
+                files
+                    .iter()
+                    .flat_map(|i| [format!("f{i}.rs"), format!("f{i}.rs")])
+                    .collect()
+            })
+            .collect();
+        assert_eq!(asked_paths(&state), asked);
+    }
+
+    /// NEX-365: after a new base, each file's four blobs (both merge
+    /// bases and both heads) only colour its patch of patches. The read
+    /// ahead brings those of f1.rs and f2.rs in one call, and the files
+    /// read them from there: no file reads its own.
+    #[tokio::test(start_paused = true)]
+    async fn a_read_ahead_after_a_new_base_brings_each_files_colour_texts() {
+        use crate::diff::Blob;
+        use crate::xray::compare::{OwnChange, OwnFile};
+        fresh_clock();
+        let (mut run, state, dir) = open_session("whole-compare-rebase").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let mut c = rewritten(3);
+        c.how = How::NewBase;
+        c.b_base = Some(o('9'));
+        for f in &mut c.files {
+            f.from_base = Some(false);
+        }
+        cache.record_version_compare(pr_id(1), c).await.unwrap();
+        let own = |line: &str| OwnChange {
+            files: (0..3)
+                .map(|i| OwnFile {
+                    path: format!("f{i}.rs"),
+                    previous_path: None,
+                    status: crate::diff::FileStatus::Modified,
+                    blob: None,
+                    lines: Lines::Counted {
+                        additions: 1,
+                        deletions: 1,
+                    },
+                    patch: Some(format!("@@ -1 +1 @@\n-a\n+{line}")),
+                })
+                .collect(),
+            complete: true,
+        };
+        state
+            .owns
+            .lock()
+            .unwrap()
+            .extend([Ok(own("b")), Ok(own("c"))]);
+        let texts = |n: usize| -> Vec<Fetched> {
+            (0..n)
+                .map(|_| Fetched::Blob(Blob::Text("fn a() {}\n".into())))
+                .collect()
+        };
+        state
+            .blobs_at
+            .lock()
+            .unwrap()
+            .extend([Ok(texts(4)), Ok(texts(8))]);
+        run.send(ask_whole(3, 0)).await;
+        let last = run.until(|u| whole(u).is_some_and(|w| !w.reading)).await;
+        let w = whole(&last).unwrap();
+        assert_eq!(w.error, None);
+        for (i, f) in w.files.iter().enumerate() {
+            assert_eq!(
+                f.kind,
+                Some(crate::xray::version_diff::Kind::Changes {
+                    own: Some(crate::xray::compare::Own {
+                        now: crate::xray::compare::Size {
+                            additions: 1,
+                            deletions: 1
+                        },
+                        was: crate::xray::compare::Size {
+                            additions: 1,
+                            deletions: 1
+                        },
+                    })
+                }),
+                "file {i}"
+            );
+            assert_eq!(f.colour_error, None, "file {i}");
+        }
+        let calls = state.blobs_at_calls.lock().unwrap();
+        let sizes: Vec<usize> = calls.iter().map(Vec::len).collect();
+        assert_eq!(sizes, [4, 8], "{calls:?}");
+        let ahead: Vec<(&str, &str)> = calls[1]
+            .iter()
+            .map(|b| (b.path.as_str(), b.commit.as_str()))
+            .collect();
+        let (a, b, ma, mb) = (o('a'), o('b'), o('0'), o('9'));
+        assert_eq!(
+            ahead,
+            [
+                ("f1.rs", ma.as_str()),
+                ("f1.rs", a.as_str()),
+                ("f1.rs", mb.as_str()),
+                ("f1.rs", b.as_str()),
+                ("f2.rs", ma.as_str()),
+                ("f2.rs", a.as_str()),
+                ("f2.rs", mb.as_str()),
+                ("f2.rs", b.as_str()),
+            ]
+        );
+    }
+
+    /// NEX-365: blobs the cache holds are not read again, in a read
+    /// ahead too: f1.rs's newer blob and f2.rs's older one are stored,
+    /// so the read ahead asks for the other two only.
+    #[tokio::test(start_paused = true)]
+    async fn a_read_ahead_skips_the_blobs_the_cache_holds() {
+        use crate::diff::{Blob, FileDiff, FileStatus, PrDiff};
+        fresh_clock();
+        let (mut run, state, dir) = open_session("whole-compare-stored").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let c = rewritten(3);
+        cache
+            .record_version_compare(pr_id(1), c.clone())
+            .await
+            .unwrap();
+        let named = |path: &str, oid: &str| FileDiff {
+            path: path.into(),
+            previous_path: None,
+            status: FileStatus::Modified,
+            additions: 1,
+            deletions: 0,
+            patch: Some("@@ -1 +1,2 @@\n x\n+y".into()),
+            blob_oid: Some(oid.into()),
+        };
+        let (f1_new, f2_old) = (
+            c.files[1].b_blob.clone().unwrap(),
+            c.files[2].a_blob.clone().unwrap(),
+        );
+        cache
+            .record_pr_diff(
+                pr_id(1),
+                clock(),
+                PrDiff {
+                    head_oid: o('b'),
+                    base_oid: o('f'),
+                    base_ref: None,
+                    files: vec![named("f1.rs", &f1_new), named("f2.rs", &f2_old)],
+                    files_total: 2,
+                    fetched_at_ms: 0,
+                    blob_oids_known: true,
+                },
+            )
+            .await
+            .unwrap();
+        let text = |n: usize| Blob::Text((0..n).map(|i| format!("x{i}\n")).collect());
+        cache
+            .record_blobs(
+                clock(),
+                vec![(f1_new.clone(), text(3)), (f2_old.clone(), text(1))],
+            )
+            .await
+            .unwrap();
+        state.blobs_at.lock().unwrap().extend([
+            grown(2),
+            Ok(vec![Fetched::Blob(text(1)), Fetched::Blob(text(5))]),
+        ]);
+        run.send(ask_whole(3, 0)).await;
+        let last = run.until(|u| whole(u).is_some_and(|w| !w.reading)).await;
+        assert_eq!(
+            told(whole(&last).unwrap()),
+            [
+                ("f0.rs".into(), Ok((1, 0))),
+                ("f1.rs".into(), Ok((2, 0))),
+                ("f2.rs".into(), Ok((4, 0))),
+            ]
+        );
+        let calls = state.blobs_at_calls.lock().unwrap();
+        let ahead: Vec<Option<String>> = calls[1].iter().map(|b| b.oid.clone()).collect();
+        assert_eq!(
+            ahead,
+            [c.files[1].a_blob.clone(), c.files[2].b_blob.clone()]
+        );
+        assert_eq!(calls.len(), 2);
+    }
+
+    /// NEX-365: no read starts past the budget, but the files whose
+    /// blobs a read ahead brought are read: the read ahead of f1.rs to
+    /// f10.rs passes the budget, f11.rs says it is past it.
+    #[tokio::test(start_paused = true)]
+    async fn a_read_ahead_past_the_budget_still_shows_its_files() {
+        fresh_clock();
+        let (mut run, state, dir) = open_session("whole-compare-ahead-budget").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        cache
+            .record_version_compare(pr_id(1), rewritten(12))
+            .await
+            .unwrap();
+        let tenth = crate::xray::compare::COUNT_BUDGET_BYTES / 10;
+        state
+            .blobs_at
+            .lock()
+            .unwrap()
+            .extend([grown(2), Ok(vec![Fetched::NotUtf8 { bytes: tenth }; 20])]);
+        run.send(ask_whole(12, 0)).await;
+        let last = run.until(|u| whole(u).is_some_and(|w| !w.reading)).await;
+        let w = whole(&last).unwrap();
+        assert!(w.budget_reached);
+        let said = told(w);
+        assert_eq!(said[0], ("f0.rs".into(), Ok((1, 0))));
+        for (_, note) in &said[1..11] {
+            assert!(
+                matches!(note, Err(n) if n.contains("not UTF-8")),
+                "{said:?}"
+            );
+        }
+        assert_eq!(said[11].1, Err(crate::xray::compare_diff::past_budget()));
+        assert_eq!(state.blobs_at_calls.lock().unwrap().len(), 2);
     }
 
     /// The budget of blob text counting has (20 MB) holds for the whole
@@ -17173,11 +17450,8 @@ mod compare {
                 Fetched::Blob(Blob::Text("fn b() {}\n".into())),
             ])
         };
-        state
-            .blobs_at
-            .lock()
-            .unwrap()
-            .extend([large(), large(), small()]);
+        let ahead = [large().unwrap(), small().unwrap()].concat();
+        state.blobs_at.lock().unwrap().extend([large(), Ok(ahead)]);
         run.send(ask_whole(3, 0)).await;
         run.until(|u| whole(u).is_some_and(|w| !w.reading)).await;
         // The newer read's blobs take a second: the older colours would
@@ -17208,11 +17482,8 @@ mod compare {
             run.seen.iter().filter_map(colours_for).collect::<Vec<_>>()
         );
         // Left: nothing more comes for it.
-        state
-            .blobs_at
-            .lock()
-            .unwrap()
-            .extend([small(), small(), small()]);
+        let ahead = [small().unwrap(), small().unwrap()].concat();
+        state.blobs_at.lock().unwrap().extend([small(), Ok(ahead)]);
         run.send(ask_whole(3, 0)).await;
         run.until(|u| whole(u).is_some()).await;
         run.send(Command::DiffLeft(pr_id(1))).await;

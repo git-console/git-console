@@ -571,7 +571,7 @@ impl Client {
         let bytes = read_capped(resp, cap).await.map_err(|e| match e {
             ReadError::TooLarge => Error::Host {
                 host: self.host.to_string(),
-                message: format!("answer larger than {} KiB", cap / 1024),
+                message: format!("{TOO_LARGE} {} KiB", cap / 1024),
             },
             ReadError::Network(e) => self.network(&e),
         })?;
@@ -955,6 +955,8 @@ fn merge_budget(
 
 /// The message of a query GitHub stopped because it ran too long.
 pub const TIMED_OUT: &str = "the query took too long";
+/// The message of an answer over the body cap.
+pub const TOO_LARGE: &str = "answer larger than";
 /// The message of a query GitHub stopped at its resource limits.
 pub const TOO_MUCH: &str = "GitHub stopped the query: it reads too much at once";
 

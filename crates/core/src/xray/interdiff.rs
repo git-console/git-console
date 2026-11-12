@@ -521,6 +521,72 @@ pub fn build(
     )
 }
 
+/// The file at each merge base and head (`ma`, `a`, `mb`, `b`), for
+/// colour: known absent from GitHub's kind of change; a removed file's
+/// blob is its merge base's. `None`: the version does not change the
+/// file (`fa`, `fb`: its entry in each version's own change), so no
+/// line comes from it.
+fn sides(
+    ma: &str,
+    mb: &str,
+    a: &str,
+    b: &str,
+    fa: Option<&OwnFile>,
+    fb: Option<&OwnFile>,
+) -> [Option<BlobAt>; 4] {
+    let of = |e: Option<&OwnFile>, base: &str, head: &str| -> [Option<BlobAt>; 2] {
+        let Some(e) = e else { return [None, None] };
+        let at = |oid: Option<String>, commit: &str, path: &str| {
+            Some(BlobAt {
+                oid,
+                commit: commit.to_owned(),
+                path: path.to_owned(),
+            })
+        };
+        let base_path = e.previous_path.as_deref().unwrap_or(&e.path);
+        match e.status {
+            FileStatus::Added => [None, at(e.blob.clone(), head, &e.path)],
+            FileStatus::Removed => [at(e.blob.clone(), base, base_path), None],
+            _ => [at(None, base, base_path), at(e.blob.clone(), head, &e.path)],
+        }
+    };
+    let [s0, s1] = of(fa, ma, a);
+    let [s2, s3] = of(fb, mb, b);
+    [s0, s1, s2, s3]
+}
+
+/// The blobs `read` reads for compared file `f` after a new base, for
+/// colour (stored ones too; NEX-365: a whole compare reads them ahead).
+/// None when its own changes say why it has none.
+pub fn blobs_of(
+    compare: &Compare,
+    f: &CompareFile,
+    own_a: &OwnChange,
+    own_b: &OwnChange,
+) -> Vec<BlobAt> {
+    let (Some(ma), Some(mb)) = (&compare.a_base, &compare.b_base) else {
+        return Vec::new();
+    };
+    let pairs = crate::xray::compare::own_pairs(own_a, own_b);
+    let pair = pairs.iter().find(|p| p.path == f.path);
+    let (Ok((.., fa)), Ok((.., fb))) = (
+        patch_of(own_a, pair.and_then(|p| p.a), "older"),
+        patch_of(own_b, pair.and_then(|p| p.b), "newer"),
+    ) else {
+        return Vec::new();
+    };
+    let mut out: Vec<BlobAt> = Vec::new();
+    for at in sides(ma, mb, &compare.a, &compare.b, fa.as_ref(), fb.as_ref())
+        .into_iter()
+        .flatten()
+    {
+        if !out.contains(&at) {
+            out.push(at);
+        }
+    }
+    out
+}
+
 /// The patch of patches of compared file `f` between versions `a` and
 /// `b` of PR `id` after a new base (`compare`), from each version's own
 /// change (`own_a`, `own_b`: GitHub's compare of its merge base and its
@@ -536,6 +602,7 @@ pub async fn read<P: crate::provider::Provider>(
     f: CompareFile,
     own_a: &OwnChange,
     own_b: &OwnChange,
+    ahead: &crate::xray::version_diff::Ahead,
     clock: crate::session::Clock,
 ) -> Result<(VersionDiff, Option<ColourJob>, u64)> {
     // `version_diff::no_lines` refused the files with no line diff.
@@ -553,29 +620,7 @@ pub async fn read<P: crate::provider::Provider>(
     let pair = pairs.iter().find(|p| p.path == f.path);
     let (a_patch, a_size, fa) = patch_of(own_a, pair.and_then(|p| p.a), "older")?;
     let (b_patch, b_size, fb) = patch_of(own_b, pair.and_then(|p| p.b), "newer")?;
-    // The file at each merge base and head, for colour: known absent from
-    // GitHub's kind of change; a removed file's blob is its merge base's.
-    // `None`: the version does not change the file, so no line comes
-    // from it.
-    let sides = |e: &Option<OwnFile>, base: &str, head: &str| -> [Option<BlobAt>; 2] {
-        let Some(e) = e else { return [None, None] };
-        let at = |oid: Option<String>, commit: &str, path: &str| {
-            Some(BlobAt {
-                oid,
-                commit: commit.to_owned(),
-                path: path.to_owned(),
-            })
-        };
-        let base_path = e.previous_path.as_deref().unwrap_or(&e.path);
-        match e.status {
-            FileStatus::Added => [None, at(e.blob.clone(), head, &e.path)],
-            FileStatus::Removed => [at(e.blob.clone(), base, base_path), None],
-            _ => [at(None, base, base_path), at(e.blob.clone(), head, &e.path)],
-        }
-    };
-    let [s0, s1] = sides(&fa, ma, a);
-    let [s2, s3] = sides(&fb, mb, b);
-    let wanted = [s0, s1, s2, s3];
+    let wanted = sides(ma, mb, a, b, fa.as_ref(), fb.as_ref());
     let oids: Vec<String> = wanted
         .iter()
         .flatten()
@@ -589,6 +634,7 @@ pub async fn read<P: crate::provider::Provider>(
         id,
         &wanted,
         oids,
+        ahead,
         [fa.is_some(), fa.is_some(), fb.is_some(), fb.is_some()],
     )
     .await
@@ -635,6 +681,7 @@ async fn colour_texts<P: crate::provider::Provider>(
     id: &ngt_proto::PrId,
     wanted: &[Option<BlobAt>; 4],
     oids: Vec<String>,
+    ahead: &crate::xray::version_diff::Ahead,
     changes: [bool; 4],
 ) -> Result<([Option<String>; 4], u64)> {
     let stored = cache.get_blobs(oids).await?;
@@ -648,7 +695,7 @@ async fn colour_texts<P: crate::provider::Provider>(
     // Both heads first, then both merge bases.
     let mut missing: Vec<BlobAt> = Vec::new();
     for at in [1, 3, 0, 2].into_iter().filter_map(|k| wanted[k].as_ref()) {
-        if stored_of(at).is_none() && !missing.contains(at) {
+        if stored_of(at).is_none() && !ahead.contains_key(at) && !missing.contains(at) {
             missing.push(at.clone());
         }
     }
@@ -677,8 +724,11 @@ async fn colour_texts<P: crate::provider::Provider>(
         let blob = match stored_of(at) {
             Some(b) => b,
             None => {
-                let i = missing.iter().position(|m| m == at)?;
-                match &read[i] {
+                let fetched = match ahead.get(at) {
+                    Some(f) => f,
+                    None => &read[missing.iter().position(|m| m == at)?],
+                };
+                match fetched {
                     Fetched::Blob(b) => b.clone(),
                     _ => return None,
                 }

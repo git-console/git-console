@@ -644,6 +644,13 @@ actionable.
   session's queue; a new `CompareDiff` or `DiffLeft` of its PR clears
   the read, the running colour job and the queue. `version_diff::read`
   is the same path for one file (the GitHub client tests use it).
+  After the first file, a step reads the next files' blobs ahead in
+  one `blobs_at` call (NEX-365, `AHEAD_BLOBS`), and `read_file` takes
+  them from `Ahead`. `version_diff::blobs_of` (and
+  `interdiff::blobs_of`) list the blobs `read_file` reads: change both
+  together. Blobs are keyed by `BlobAt`, so a list that differs costs
+  one more query per file, never a wrong file. A failed read ahead
+  sets `file_by_file`, and the per-file rules apply as before.
 
 - A sync that asks the host outside a section's schedule (`:next`,
   the world sync, `pr list --sync`) checks `events::rate_limit_held`

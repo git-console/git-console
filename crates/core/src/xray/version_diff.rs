@@ -52,7 +52,7 @@ pub const CONTEXT: usize = 3;
 /// Where one side's blob is: its object ID when the compare names one
 /// (a plain push's compare names only the newer blob), and its path at
 /// its head, to find it without one or to tell a submodule.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct BlobAt {
     pub oid: Option<String>,
     pub commit: String,
@@ -1114,7 +1114,17 @@ pub async fn read<P: crate::provider::Provider>(
         return Err(e);
     }
     let owns = Owns::read(provider, &compare, id.repo_db_id).await?;
-    let r = read_file(provider, cache, id, &compare, f, &owns, clock).await?;
+    let r = read_file(
+        provider,
+        cache,
+        id,
+        &compare,
+        f,
+        &owns,
+        &Ahead::new(),
+        clock,
+    )
+    .await?;
     Ok((r.diff, r.colour))
 }
 
@@ -1147,54 +1157,44 @@ pub struct FileRead {
     pub bytes: u64,
 }
 
-/// The line diff of compared file `f` between the two versions of
-/// `compare` (of PR `id`), by its kind of compare, from `owns`. Stored
-/// blobs come from the cache; the rest from the host, in one query.
-/// Stores nothing. An error of kind `Usage` or `NotFound` is this file's
-/// alone: why it has no lines.
-pub async fn read_file<P: crate::provider::Provider>(
-    provider: Option<&P>,
-    cache: &crate::cache::Cache,
-    id: &ngt_proto::PrId,
-    compare: &Compare,
-    f: CompareFile,
-    owns: &Owns,
-    clock: crate::session::Clock,
-) -> Result<FileRead> {
-    let (a, b) = (compare.a.as_str(), compare.b.as_str());
-    if let Some(e) = no_lines(compare, &f) {
-        return Err(e);
+/// Blobs read ahead for a whole compare (NEX-365), by where they are.
+pub type Ahead = std::collections::HashMap<BlobAt, Fetched>;
+
+/// The blobs `read_file` reads for compared file `f` of `compare`, by
+/// its kind of compare, from `owns` (stored ones too): none when it has
+/// no line diff, or its own changes say why not.
+pub fn blobs_of(compare: &Compare, f: &CompareFile, owns: &Owns) -> Vec<BlobAt> {
+    if no_lines(compare, f).is_some() {
+        return Vec::new();
     }
     match (compare.how, owns) {
-        (How::Pushed, Owns::Pushed(_)) | (How::Rewritten, Owns::None) => {}
-        // After a rebase: the PR's own change at each version (NEX-247).
         (How::NewBase, Owns::NewBase(own_a, own_b)) => {
-            let (diff, colour, bytes) =
-                crate::xray::interdiff::read(provider, cache, id, compare, f, own_a, own_b, clock)
-                    .await?;
-            return Ok(FileRead {
-                diff,
-                colour,
-                bytes,
-            });
+            crate::xray::interdiff::blobs_of(compare, f, own_a, own_b)
         }
-        _ => {
-            return Err(Error::Internal(
-                "the own changes are not of this compare's kind".into(),
-            ));
+        (How::Pushed, Owns::Pushed(_)) | (How::Rewritten, Owns::None) => {
+            let (_, old, new) = patch_and_sides(compare, f, owns);
+            let mut out: Vec<BlobAt> = Vec::new();
+            for s in [old, new] {
+                if let Side::At(at) = s
+                    && !out.contains(&at)
+                {
+                    out.push(at);
+                }
+            }
+            out
         }
+        _ => Vec::new(),
     }
-    let (old, new) = sides(&f, compare.how, a, b);
-    let started = clock();
-    let pr_name = || async {
-        cache
-            .get_pr(id.clone())
-            .await?
-            .map(|pr| pr.summary.pr_ref.full_name)
-            .ok_or_else(|| Error::NotFound {
-                what: "the PR in the cache".into(),
-            })
-    };
+}
+
+/// GitHub's patch of `f` after a plain push, and the sides to read: the
+/// older one only when there is no patch.
+fn patch_and_sides(
+    compare: &Compare,
+    f: &CompareFile,
+    owns: &Owns,
+) -> (Option<FilePatch>, Side, Side) {
+    let (old, new) = sides(f, compare.how, &compare.a, &compare.b);
     // A plain push: GitHub's patch and counts, as the compare's row. No
     // patch (a binary, a diff too large to show, a file past the list's
     // end): diffed from both blobs.
@@ -1219,6 +1219,61 @@ pub async fn read_file<P: crate::provider::Provider>(
             _ => None,
         };
     let old = if patch.is_some() { Side::Absent } else { old };
+    (patch, old, new)
+}
+
+/// The line diff of compared file `f` between the two versions of
+/// `compare` (of PR `id`), by its kind of compare, from `owns`. Stored
+/// blobs come from the cache, then those read `ahead`; the rest from the
+/// host, in one query. Stores nothing. An error of kind `Usage` or
+/// `NotFound` is this file's alone: why it has no lines. The bytes are
+/// the blob text this call read from the host.
+#[allow(clippy::too_many_arguments)]
+pub async fn read_file<P: crate::provider::Provider>(
+    provider: Option<&P>,
+    cache: &crate::cache::Cache,
+    id: &ngt_proto::PrId,
+    compare: &Compare,
+    f: CompareFile,
+    owns: &Owns,
+    ahead: &Ahead,
+    clock: crate::session::Clock,
+) -> Result<FileRead> {
+    let (a, b) = (compare.a.as_str(), compare.b.as_str());
+    if let Some(e) = no_lines(compare, &f) {
+        return Err(e);
+    }
+    match (compare.how, owns) {
+        (How::Pushed, Owns::Pushed(_)) | (How::Rewritten, Owns::None) => {}
+        // After a rebase: the PR's own change at each version (NEX-247).
+        (How::NewBase, Owns::NewBase(own_a, own_b)) => {
+            let (diff, colour, bytes) = crate::xray::interdiff::read(
+                provider, cache, id, compare, f, own_a, own_b, ahead, clock,
+            )
+            .await?;
+            return Ok(FileRead {
+                diff,
+                colour,
+                bytes,
+            });
+        }
+        _ => {
+            return Err(Error::Internal(
+                "the own changes are not of this compare's kind".into(),
+            ));
+        }
+    }
+    let (patch, old, new) = patch_and_sides(compare, &f, owns);
+    let started = clock();
+    let pr_name = || async {
+        cache
+            .get_pr(id.clone())
+            .await?
+            .map(|pr| pr.summary.pr_ref.full_name)
+            .ok_or_else(|| Error::NotFound {
+                what: "the PR in the cache".into(),
+            })
+    };
     let wanted: Vec<&BlobAt> = [&old, &new]
         .into_iter()
         .filter_map(|s| match s {
@@ -1237,7 +1292,7 @@ pub async fn read_file<P: crate::provider::Provider>(
     };
     let missing: Vec<BlobAt> = wanted
         .iter()
-        .filter(|at| stored_of(at).is_none())
+        .filter(|at| stored_of(at).is_none() && !ahead.contains_key(at))
         .map(|at| (*at).clone())
         .collect();
     let read: Vec<Fetched> = if missing.is_empty() {
@@ -1259,11 +1314,17 @@ pub async fn read_file<P: crate::provider::Provider>(
         if let Some(b) = stored_of(at) {
             return Ok(Text::Blob(b));
         }
-        let k = missing
-            .iter()
-            .position(|m| m == at)
-            .ok_or_else(|| Error::Internal("a blob was not asked for".into()))?;
-        match &read[k] {
+        let fetched = match ahead.get(at) {
+            Some(f) => f,
+            None => {
+                let k = missing
+                    .iter()
+                    .position(|m| m == at)
+                    .ok_or_else(|| Error::Internal("a blob was not asked for".into()))?;
+                &read[k]
+            }
+        };
+        match fetched {
             Fetched::Blob(b) => Ok(Text::Blob(b.clone())),
             Fetched::NotUtf8 { .. } => Ok(Text::NotUtf8),
             Fetched::Submodule => Ok(Text::Submodule),

@@ -398,3 +398,14 @@ actionable.
   30 days that was 23 ruff and 47 uv landings. Link a landed commit to
   the PR merged into the branch, else to the merged PR whose
   `mergeCommit.oid` is the commit (`commit_prs`); never by base alone.
+
+- Blobs by expression (NEX-365, cli/cli and kubernetes, 2026-11-12):
+  a query of `object(expression: "<commit>^{tree}:<path>")` aliases
+  costs 1 point and about 0.5 s plus about 40 ms per blob: 10 in 0.8
+  to 1.0 s, 20 in 1.1 to 1.6 s, 100 in 3.3 to 4.6 s. GitHub sends a
+  cut blob's first 512 KB: 20 cut blobs took 2.8 s and were 10 MB of
+  text, 30 were 13.6 MB, near the client's 16 MB cap. `blobs_at` sends
+  20 (`AT_BATCH`) and halves after a timeout or an answer over the
+  cap, as `push_prs` does; `GitHub::blob_batch` keeps the half for the
+  repo. An alias missing from the answer fails the read: never read
+  it as `null` (a missing file).

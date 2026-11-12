@@ -91,6 +91,9 @@ pub struct GitHub {
     /// Pushed commits per PR query for a repo, by node ID, after a query
     /// that GitHub stopped as too slow (NEX-358).
     push_batch: std::sync::Mutex<std::collections::HashMap<String, usize>>,
+    /// Blobs per query for a repo, by name, after a query that asked too
+    /// much (NEX-365).
+    blob_batch: std::sync::Mutex<std::collections::HashMap<String, usize>>,
 }
 
 impl GitHub {
@@ -101,6 +104,7 @@ impl GitHub {
             basic_search: std::sync::atomic::AtomicBool::new(false),
             own: compare::OwnMemo::default(),
             push_batch: std::sync::Mutex::default(),
+            blob_batch: std::sync::Mutex::default(),
         }
     }
 
@@ -525,7 +529,17 @@ impl Provider for GitHub {
         full_name: &str,
         at: &[ngt_core::xray::version_diff::BlobAt],
     ) -> Result<Vec<ngt_core::xray::version_diff::Fetched>> {
-        blobs::blobs_at(&self.client, full_name, at).await
+        let batch = || {
+            self.blob_batch
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        let mut size = batch().get(full_name).copied().unwrap_or(blobs::AT_BATCH);
+        let got = blobs::blobs_at(&self.client, full_name, at, &mut size).await;
+        if size < blobs::AT_BATCH {
+            batch().insert(full_name.to_owned(), size);
+        }
+        got
     }
 
     async fn own_change(

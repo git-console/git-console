@@ -745,7 +745,8 @@ async fn fold_rebases(
             })
         })
         .collect();
-    let got = crate::blobs::blobs_at(client, read.full_name, &at).await?;
+    let mut size = crate::blobs::AT_BATCH;
+    let got = crate::blobs::blobs_at(client, read.full_name, &at, &mut size).await?;
     if got.len() != at.len() {
         return Err(bad(client, "blobs"));
     }

@@ -127,16 +127,40 @@ fn fetched_of(n: AtNode) -> Option<Fetched> {
     }
 }
 
+/// Blobs read by expression in one query (NEX-365). Each is about 50 ms
+/// of GitHub's time, after about 0.5 s for the query: 20 small files
+/// took 1.1 to 1.6 s on cli/cli and kubernetes, 20 files GitHub cut at
+/// 512 KB took 2.8 s, far from its 10 s limit. 20 cut files are 10 MB of
+/// text: their answer stays under the client's 16 MB cap.
+pub const AT_BATCH: usize = 20;
+
+/// Queries that asked too much (GitHub stopped them, or the answer was
+/// over the cap) one read spends before it gives up: a timeout takes
+/// about 10 s (review of #430).
+const TOO_MUCH_PER_READ: usize = 3;
+
 /// The blobs of one repo by oid, or by path at a commit when no oid is
 /// known (NEX-233: a version's file; NEX-244: the blobs a compare
-/// counts), in the order asked, `BATCH` to a query. GraphQL's
+/// counts), in the order asked, `size` to a query. GraphQL's
 /// `object(expression:)` reads both (`<oid>`, or
 /// `<commit>^{tree}:<path>`). A side GitHub has no blob for is looked
 /// up in its directory at its commit: a submodule is an entry of type
 /// `commit`; else it is missing. The commit is a checked oid, so an
 /// expression never names a branch; the path is host text and goes only
 /// in a variable.
-pub async fn blobs_at(client: &Client, full_name: &str, at: &[BlobAt]) -> Result<Vec<Fetched>> {
+///
+/// A query that asks too much (GitHub stops it, or its answer is over
+/// the cap) is sent again in halves, and `size` keeps the half
+/// (NEX-365, as NEX-358 does for push PRs): the caller keeps it for the
+/// repo. The read gives up after `TOO_MUCH_PER_READ` such queries. An
+/// answer without a blob it was asked for fails the read: a blob not
+/// sent is not known, never missing.
+pub async fn blobs_at(
+    client: &Client,
+    full_name: &str,
+    at: &[BlobAt],
+    size: &mut usize,
+) -> Result<Vec<Fetched>> {
     let (owner, name) = checked_name(full_name)?
         .split_once('/')
         .ok_or_else(|| Error::Internal("not owner/repo".into()))?;
@@ -149,66 +173,148 @@ pub async fn blobs_at(client: &Client, full_name: &str, at: &[BlobAt]) -> Result
     // `<commit>^{tree}:<path>`, never `<commit>:<path>`: GitHub answers
     // `null` to the second for some paths that exist (git/git's `ci` and
     // `t/t3900/ISO8859-1.txt` at v2.50.0, 2026-10-27).
-    let expression = |a: &BlobAt| match &a.oid {
-        Some(oid) => oid.clone(),
-        None => format!("{}^{{tree}}:{}", a.commit, a.path),
-    };
-    let mut out: Vec<Option<Fetched>> = Vec::with_capacity(at.len());
-    for batch in at.chunks(BATCH) {
-        let mut vars = serde_json::json!({ "owner": owner, "name": name });
-        for (i, a) in batch.iter().enumerate() {
-            vars[format!("e{i}")] = expression(a).into();
-        }
-        let data = client
-            .graphql::<AtData>(&at_query(batch.len()), vars)
-            .await?
-            .data;
-        let mut nodes = data.repository.ok_or_else(|| Error::NotFound {
-            what: format!("repository {full_name}"),
-        })?;
-        for i in 0..batch.len() {
-            out.push(
-                nodes
-                    .remove(&format!("b{i}"))
-                    .flatten()
-                    .and_then(fetched_of),
-            );
-        }
-    }
+    let expressions: Vec<String> = at
+        .iter()
+        .map(|a| match &a.oid {
+            Some(oid) => oid.clone(),
+            None => format!("{}^{{tree}}:{}", a.commit, a.path),
+        })
+        .collect();
+    let mut too_much = 0;
+    let nodes = in_halves(&expressions, size, &mut too_much, |batch| {
+        read_at(client, owner, name, full_name, batch)
+    })
+    .await?;
+    let mut out: Vec<Option<Fetched>> = nodes.into_iter().map(|n| n.and_then(fetched_of)).collect();
     // Sides with no blob: their directory says whether they are a
     // submodule.
     let unknown: Vec<usize> = (0..at.len()).filter(|&i| out[i].is_none()).collect();
-    for batch in unknown.chunks(BATCH) {
-        let mut vars = serde_json::json!({ "owner": owner, "name": name });
-        for (k, &i) in batch.iter().enumerate() {
+    let dirs: Vec<String> = unknown
+        .iter()
+        .map(|&i| {
             let dir = at[i].path.rsplit_once('/').map_or("", |(d, _)| d);
-            vars[format!("e{k}")] = format!("{}^{{tree}}:{dir}", at[i].commit).into();
-        }
-        let data = client
-            .graphql::<EntriesData>(&entries_query(batch.len()), vars)
-            .await?
-            .data;
-        let mut nodes = data.repository.ok_or_else(|| Error::NotFound {
-            what: format!("repository {full_name}"),
-        })?;
-        for (k, &i) in batch.iter().enumerate() {
-            let file = at[i].path.rsplit('/').next().unwrap_or(&at[i].path);
-            let submodule = nodes
-                .remove(&format!("t{k}"))
-                .flatten()
-                .and_then(|t| t.entries)
-                .is_some_and(|es| es.iter().any(|e| e.name == file && e.kind == "commit"));
-            out[i] = Some(if submodule {
-                Fetched::Submodule
-            } else {
-                Fetched::Missing
-            });
-        }
+            format!("{}^{{tree}}:{dir}", at[i].commit)
+        })
+        .collect();
+    let trees = in_halves(&dirs, size, &mut too_much, |batch| {
+        read_entries(client, owner, name, full_name, batch)
+    })
+    .await?;
+    for (&i, tree) in unknown.iter().zip(trees) {
+        let file = at[i].path.rsplit('/').next().unwrap_or(&at[i].path);
+        let submodule = tree
+            .and_then(|t| t.entries)
+            .is_some_and(|es| es.iter().any(|e| e.name == file && e.kind == "commit"));
+        out[i] = Some(if submodule {
+            Fetched::Submodule
+        } else {
+            Fetched::Missing
+        });
     }
     Ok(out
         .into_iter()
         .map(|f| f.unwrap_or(Fetched::Missing))
         .collect())
+}
+
+/// `read` over `items` in order, `size` to a query. A query that asked
+/// too much is sent again in halves, and `size` keeps the half; the
+/// read gives up at `TOO_MUCH_PER_READ` of them (`too_much` counts
+/// them across the reads of one call).
+async fn in_halves<'i, T, F, Fut>(
+    items: &'i [String],
+    size: &mut usize,
+    too_much: &mut usize,
+    mut read: F,
+) -> Result<Vec<Option<T>>>
+where
+    F: FnMut(&'i [String]) -> Fut,
+    Fut: std::future::Future<Output = Result<Vec<Option<T>>>>,
+{
+    let mut out = Vec::with_capacity(items.len());
+    while out.len() < items.len() {
+        let rest = &items[out.len()..];
+        let batch = &rest[..(*size).clamp(1, rest.len())];
+        match read(batch).await {
+            Ok(got) => out.extend(got),
+            Err(e) if asked_too_much(&e) && batch.len() > 1 => {
+                *too_much += 1;
+                if *too_much >= TOO_MUCH_PER_READ {
+                    return Err(e);
+                }
+                *size = batch.len() / 2;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(out)
+}
+
+/// GitHub stopped the query, or its answer was over the cap: a smaller
+/// query can pass.
+fn asked_too_much(e: &Error) -> bool {
+    crate::client::asked_too_much(e)
+        || matches!(e, Error::Host { message, .. } if message.starts_with(crate::client::TOO_LARGE))
+}
+
+/// The answer's node for each alias `{prefix}{i}` of `n`: `None` for
+/// `null` (no such object). An alias the answer lacks fails the read.
+fn by_alias<T>(
+    client: &Client,
+    nodes: Option<HashMap<String, Option<T>>>,
+    full_name: &str,
+    prefix: char,
+    n: usize,
+) -> Result<Vec<Option<T>>> {
+    let mut nodes = nodes.ok_or_else(|| Error::NotFound {
+        what: format!("repository {full_name}"),
+    })?;
+    (0..n)
+        .map(|i| {
+            nodes
+                .remove(&format!("{prefix}{i}"))
+                .ok_or_else(|| Error::Host {
+                    host: client.host().to_string(),
+                    message: "the answer lacks a blob it was asked for".into(),
+                })
+        })
+        .collect()
+}
+
+async fn read_at(
+    client: &Client,
+    owner: &str,
+    name: &str,
+    full_name: &str,
+    expressions: &[String],
+) -> Result<Vec<Option<AtNode>>> {
+    let mut vars = serde_json::json!({ "owner": owner, "name": name });
+    for (i, e) in expressions.iter().enumerate() {
+        vars[format!("e{i}")] = e.as_str().into();
+    }
+    let data = client
+        .graphql::<AtData>(&at_query(expressions.len()), vars)
+        .await?
+        .data;
+    by_alias(client, data.repository, full_name, 'b', expressions.len())
+}
+
+async fn read_entries(
+    client: &Client,
+    owner: &str,
+    name: &str,
+    full_name: &str,
+    expressions: &[String],
+) -> Result<Vec<Option<TreeEntries>>> {
+    let mut vars = serde_json::json!({ "owner": owner, "name": name });
+    for (i, e) in expressions.iter().enumerate() {
+        vars[format!("e{i}")] = e.as_str().into();
+    }
+    let data = client
+        .graphql::<EntriesData>(&entries_query(expressions.len()), vars)
+        .await?
+        .data;
+    by_alias(client, data.repository, full_name, 't', expressions.len())
 }
 
 /// The query for `n` blobs by expression: blob `i` is alias `b{i}`.

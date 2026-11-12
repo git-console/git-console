@@ -9,13 +9,21 @@
 //! patches after a new base (NEX-247), and a note that says why when it
 //! has no lines. The own changes are read once for all files.
 //!
-//! The files are read one at a time: the chosen file first, then the
-//! files after it, then those before it. Each step sends the whole diff:
+//! The files are read in order: the chosen file first, alone, then the
+//! files after it, then those before it. After the first, the blobs of
+//! the next files are read ahead in one request, up to `AHEAD_BLOBS`
+//! (NEX-365: with one query per file, the 157 files of cli/cli#14356
+//! v8..v9 took 204 to 262 s; read ahead, 55 to 61 s). Blobs the cache
+//! holds are not read again.
+//! A read ahead that fails reads the rest file by file, as each file
+//! reads alone: what was read stays, and each file left says why it has
+//! no lines by its own rules. Each step sends the whole diff:
 //! the files read so far with their rows, every other file with one note
 //! row. The first step ends after the chosen file, so it shows at once;
 //! a later step ends after `STEP_MS`, so the view does not take a new
 //! diff for each small file. Blob text read from the host stops at
-//! `COUNT_BUDGET_BYTES`, as counting does: the files past it say so.
+//! `COUNT_BUDGET_BYTES`, as counting does: no read starts past it, and
+//! the files it did not reach say so.
 //!
 //! Nothing here runs on the UI loop, and nothing is stored.
 
@@ -25,11 +33,18 @@ use std::sync::Arc;
 use crate::diff::rows::{DiffRows, Row};
 use crate::diff::{FileDiff, FileText, PrDiff};
 use crate::xray::compare::{COUNT_BUDGET_BYTES, Compare, CompareFile};
-use crate::xray::version_diff::{ColourJob, Colours, Kind, Owns, VersionDiff, read_file, stored};
+use crate::xray::version_diff::{
+    Ahead, BlobAt, ColourJob, Colours, Kind, Owns, VersionDiff, blobs_of, read_file, stored,
+};
 use crate::{Error, Result};
 
 /// A step after the first ends once it ran this long.
 pub const STEP_MS: i64 = 200;
+
+/// Blobs read ahead in one request (NEX-365): the files' blobs up to
+/// this many, at least one file's. GitHub reads 20 in one query in
+/// about 1.2 s (`blobs::AT_BATCH`).
+pub const AHEAD_BLOBS: usize = 20;
 
 /// The note of a file not read yet. The view says it its own way.
 pub const WAITING: &str = "not read yet";
@@ -104,6 +119,12 @@ pub struct Job {
     owns: Option<Owns>,
     /// Blob text read from the host.
     spent: u64,
+    /// Blobs read ahead for the files up to `ahead_to` (an index into
+    /// `order`), by where they are.
+    ahead: Ahead,
+    ahead_to: usize,
+    /// A read ahead failed: the rest is read file by file.
+    file_by_file: bool,
     budget_reached: bool,
     error: Option<String>,
     /// Each read file's colour job, in read order, with where its rows
@@ -133,6 +154,9 @@ impl Job {
             compare: None,
             owns: None,
             spent: 0,
+            ahead: Ahead::new(),
+            ahead_to: 0,
+            file_by_file: false,
             budget_reached: false,
             error: None,
             colours: VecDeque::new(),
@@ -177,10 +201,10 @@ pub fn relative(path: String, mut colours: Colours, start: usize) -> FileColours
     FileColours { path, colours }
 }
 
-/// Read the next files of `job`: the first file alone, else until
-/// `STEP_MS` passed. Then the whole diff as it stands. An error ends the
-/// read before any file: the compare is not stored, or its kind has no
-/// line diff.
+/// Read the next files of `job`: the first file alone, else the files
+/// of one read ahead and on until `STEP_MS` passed. Then the whole diff
+/// as it stands. An error ends the read before any file: the compare is
+/// not stored, or its kind has no line diff.
 pub async fn step<P: crate::provider::Provider>(
     provider: Option<&P>,
     cache: &crate::cache::Cache,
@@ -193,9 +217,25 @@ pub async fn step<P: crate::provider::Provider>(
     let compare = job.compare.clone().expect("opened");
     let started = clock();
     let first = job.next == 0;
+    // The step's time runs from its read ahead: the files it read ahead
+    // come in one diff. A step reads ahead again only within `STEP_MS`
+    // of its start, so each slow read ahead sends its own diff.
+    let mut since = started;
+    let mut read_ahead_once = false;
     while !job.done() {
         let i = job.order[job.next];
-        if job.spent >= COUNT_BUDGET_BYTES {
+        if !first && !job.file_by_file && job.next >= job.ahead_to && job.spent < COUNT_BUDGET_BYTES
+        {
+            if read_ahead_once && clock() - started >= STEP_MS {
+                break;
+            }
+            read_ahead(provider, cache, job, &compare).await;
+            read_ahead_once = true;
+            since = clock();
+        }
+        // No read from the host starts past the budget; blobs read ahead
+        // are at hand.
+        if job.spent >= COUNT_BUDGET_BYTES && job.next >= job.ahead_to {
             job.budget_reached = true;
             for &k in &job.order[job.next..] {
                 job.parts[k] = Part::NotRead(past_budget());
@@ -209,7 +249,11 @@ pub async fn step<P: crate::provider::Provider>(
             continue;
         };
         let owns = job.owns.as_ref().expect("opened");
-        match read_file(provider, cache, &job.id, &compare, f, owns, clock).await {
+        match read_file(
+            provider, cache, &job.id, &compare, f, owns, &job.ahead, clock,
+        )
+        .await
+        {
             Ok(read) => {
                 job.spent += read.bytes;
                 let diff = Arc::new(read.diff);
@@ -234,7 +278,7 @@ pub async fn step<P: crate::provider::Provider>(
                 job.stop(&e.to_string());
             }
         }
-        if first || clock() - started >= STEP_MS {
+        if first || clock() - since >= STEP_MS {
             break;
         }
     }
@@ -254,6 +298,82 @@ pub async fn step<P: crate::provider::Provider>(
     whole.budget_reached = job.budget_reached;
     whole.error.clone_from(&job.error);
     Ok(whole)
+}
+
+/// Read ahead the blobs of the files from `job.next` on, in order, up to
+/// `AHEAD_BLOBS` (at least the first file's), less those the cache
+/// holds, in one request. Their text counts against the budget now. A
+/// failure leaves the files to read their own blobs, file by file from
+/// then on.
+async fn read_ahead<P: crate::provider::Provider>(
+    provider: Option<&P>,
+    cache: &crate::cache::Cache,
+    job: &mut Job,
+    compare: &Compare,
+) {
+    job.ahead.clear();
+    job.ahead_to = job.next;
+    let Some(owns) = job.owns.as_ref() else {
+        return;
+    };
+    let mut wanted: Vec<BlobAt> = Vec::new();
+    let mut end = job.next;
+    while let Some(&i) = job.order.get(end) {
+        let mut more = file_of(compare, &job.paths[i])
+            .map(|f| blobs_of(compare, &f, owns))
+            .unwrap_or_default();
+        more.retain(|at| !wanted.contains(at));
+        if !wanted.is_empty() && wanted.len() + more.len() > AHEAD_BLOBS {
+            break;
+        }
+        wanted.extend(more);
+        end += 1;
+    }
+    let got = async {
+        let oids: Vec<String> = wanted.iter().filter_map(|at| at.oid.clone()).collect();
+        let stored = cache.get_blobs(oids).await?;
+        wanted.retain(|at| {
+            at.oid
+                .as_ref()
+                .is_none_or(|o| !stored.iter().any(|(s, _)| s == o))
+        });
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        let provider =
+            provider.ok_or_else(|| Error::Internal("not connected to the host".into()))?;
+        let name = cache
+            .get_pr(job.id.clone())
+            .await?
+            .map(|pr| pr.summary.pr_ref.full_name)
+            .ok_or_else(|| Error::NotFound {
+                what: "the PR in the cache".into(),
+            })?;
+        let read = provider.blobs_at(&name, &wanted).await?;
+        if read.len() != wanted.len() {
+            return Err(Error::Internal("the host answered for other blobs".into()));
+        }
+        Ok(read)
+    }
+    .await;
+    match got {
+        Ok(read) => {
+            job.spent += read
+                .iter()
+                .map(crate::xray::compare::fetched_bytes)
+                .sum::<u64>();
+            job.ahead.extend(wanted.into_iter().zip(read));
+            job.ahead_to = end;
+        }
+        Err(e) => {
+            tracing::warn!(
+                code = e.code().as_str(),
+                "reading ahead the files of a whole compare failed: {}",
+                e.log_text()
+            );
+            job.file_by_file = true;
+        }
+    }
 }
 
 /// The stored compare and the own changes its kind reads from.

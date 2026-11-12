@@ -4897,6 +4897,155 @@ mod query_timeouts {
         mock2.assert_async().await;
         mock3.assert_async().await;
     }
+
+    /// The head of cli/cli#14356 and twenty of its files, as
+    /// `blobs_at_cli_twenty.json` reads them (NEX-365).
+    const TWENTY_AT: &str = "10d0a4591217edf0fb74d8a73c393645b87c6c17";
+    const TWENTY: [&str; 20] = [
+        ".github/codeql/queries/examples/UnsanitizedResponseToTerminalBad.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/hits_base64_after_json.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/hits_iocopy_crossfunc.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/hits_readall_intraproc.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/hits_scanner_crossfunc.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/hits_untrusted_raw.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/misses_contentout.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/misses_decoder_decode.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/misses_disk_roundtrip.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/misses_file_sink.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/misses_untrusted_string.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/pkg/iostreams/iostreams.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/vendor/github.com/cli/go-gh/v2/pkg/asciisanitizer/sanitizer.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/vendor/golang.org/x/text/transform/reader.go",
+        "cmd/gen-docs/main_test.go",
+        "git/errors.go",
+        "git/test.go",
+        "internal/browser/stub.go",
+        "internal/build/build.go",
+        "internal/ci/ci.go",
+    ];
+
+    /// The twenty files by path, and GitHub's real answer for them.
+    fn twenty() -> (Vec<ngt_core::xray::version_diff::BlobAt>, Value) {
+        let at = TWENTY
+            .iter()
+            .map(|path| ngt_core::xray::version_diff::BlobAt {
+                oid: None,
+                commit: TWENTY_AT.into(),
+                path: (*path).into(),
+            })
+            .collect();
+        let answer =
+            serde_json::from_str(include_str!("fixtures/blobs_at_cli_twenty.json")).unwrap();
+        (at, answer)
+    }
+
+    fn twenty_expression(i: usize) -> String {
+        format!("{TWENTY_AT}^{{tree}}:{}", TWENTY[i])
+    }
+
+    /// The answer's blobs `from..from + n`, as the answer to a query of
+    /// those `n`.
+    fn twenty_part(answer: &Value, from: usize, n: usize) -> Value {
+        let repo = &answer["data"]["repository"];
+        let part: serde_json::Map<String, Value> = (0..n)
+            .map(|i| (format!("b{i}"), repo[format!("b{}", from + i)].clone()))
+            .collect();
+        json!({ "data": { "repository": part } })
+    }
+
+    /// NEX-365: twenty blobs go in one query. GitHub stops it as too
+    /// slow: the read sends the two halves, in order, and gets each blob
+    /// at its place. The next read of the repo sends halves at once.
+    #[tokio::test]
+    async fn blob_reads_halve_after_a_timeout_and_keep_the_half() {
+        use ngt_core::diff::Blob;
+        use ngt_core::xray::version_diff::Fetched;
+        let (server, gh) = slow_setup().await;
+        let (at, answer) = twenty();
+        let whole = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("$e19");
+                then.and(gateway(150));
+            })
+            .await;
+        let mut halves = Vec::new();
+        for from in [0, 10] {
+            let part = twenty_part(&answer, from, 10);
+            halves.push(
+                server
+                    .mock_async(|when, then| {
+                        when.method("POST").json_body_includes(
+                            json!({ "variables": { "e0": twenty_expression(from), "e9": twenty_expression(from + 9) } })
+                                .to_string(),
+                        );
+                        then.status(200).json_body(part);
+                    })
+                    .await,
+            );
+        }
+        let texts: Vec<Fetched> = (0..20)
+            .map(|i| {
+                let text = answer["data"]["repository"][format!("b{i}")]["text"]
+                    .as_str()
+                    .unwrap();
+                Fetched::Blob(Blob::Text(text.into()))
+            })
+            .collect();
+        assert_eq!(gh.blobs_at("cli/cli", &at).await.unwrap(), texts);
+        assert_eq!(gh.blobs_at("cli/cli", &at).await.unwrap(), texts);
+        whole.assert_calls_async(1).await;
+        for half in &halves {
+            half.assert_calls_async(2).await;
+        }
+    }
+
+    /// A blob read whose queries GitHub stops as too slow gives up after
+    /// three (20, 10 and 5 blobs): each takes 10 s.
+    #[tokio::test]
+    async fn blob_reads_give_up_after_three_timeouts() {
+        let (server, gh) = slow_setup().await;
+        let mock = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.and(gateway(150));
+            })
+            .await;
+        let (at, _) = twenty();
+        let err = gh.blobs_at("cli/cli", &at).await.unwrap_err();
+        assert!(err.to_string().contains("took too long"), "{err}");
+        mock.assert_calls_async(3).await;
+    }
+
+    /// An answer that lacks a blob it was asked for fails the read: the
+    /// blob is not known, never missing, and no directory is read for
+    /// it.
+    #[tokio::test]
+    async fn an_answer_without_an_asked_blob_fails_the_read() {
+        let (server, gh) = setup().await;
+        let (at, mut answer) = twenty();
+        answer["data"]["repository"]
+            .as_object_mut()
+            .unwrap()
+            .remove("b7");
+        let blobs = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("byteSize");
+                then.status(200).json_body(answer);
+            })
+            .await;
+        let entries = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("entries");
+                then.status(200)
+                    .json_body(json!({ "data": { "repository": { "t0": { "entries": [] } } } }));
+            })
+            .await;
+        let err = gh.blobs_at("cli/cli", &at).await.unwrap_err();
+        assert_eq!(err.code(), ErrorCode::Host);
+        assert!(err.to_string().contains("lacks a blob"), "{err}");
+        blobs.assert_async().await;
+        entries.assert_calls_async(0).await;
+    }
 }
 
 /// NEX-99: a batch of waiting-workflow reads that GitHub stops at its
@@ -7427,6 +7576,12 @@ mod xray {
         };
         let mut gone = fixture("compare_blobs_ratatui_block.json");
         gone["data"]["repository"]["b0"] = Value::Null;
+        // The same mock answers the look in each side's directory, which
+        // names it as a file, not a submodule (NEX-365: an answer
+        // without its alias fails the read).
+        let entries = json!({ "entries": [{ "name": "block.rs", "type": "blob" }] });
+        gone["data"]["repository"]["t0"] = entries.clone();
+        gone["data"]["repository"]["t1"] = entries;
         let fast_timeout = Pacing {
             request_timeout: Duration::from_millis(150),
             ..fast()

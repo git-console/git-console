@@ -83,6 +83,35 @@ fn cases() -> Vec<Case> {
     ]
     .map(String::from);
     let (blob_query, blob_vars) = crate::blobs::batch_query("cli", "cli", &blobs);
+    // NEX-365: twenty files of cli/cli#14356's head by path, in one
+    // query.
+    let twenty = [
+        ".github/codeql/queries/examples/UnsanitizedResponseToTerminalBad.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/hits_base64_after_json.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/hits_iocopy_crossfunc.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/hits_readall_intraproc.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/hits_scanner_crossfunc.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/hits_untrusted_raw.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/misses_contentout.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/misses_decoder_decode.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/misses_disk_roundtrip.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/misses_file_sink.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/misses_untrusted_string.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/pkg/iostreams/iostreams.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/vendor/github.com/cli/go-gh/v2/pkg/asciisanitizer/sanitizer.go",
+        ".github/codeql/tests/unsanitized-response-to-terminal/vendor/golang.org/x/text/transform/reader.go",
+        "cmd/gen-docs/main_test.go",
+        "git/errors.go",
+        "git/test.go",
+        "internal/browser/stub.go",
+        "internal/build/build.go",
+        "internal/ci/ci.go",
+    ];
+    let mut twenty_vars = json!({ "owner": "cli", "name": "cli" });
+    for (i, path) in twenty.iter().enumerate() {
+        twenty_vars[format!("e{i}")] =
+            format!("10d0a4591217edf0fb74d8a73c393645b87c6c17^{{tree}}:{path}").into();
+    }
     vec![
         Case {
             fixtures: &["pr_detail_cli_13788.json"],
@@ -833,6 +862,10 @@ fn cases() -> Vec<Case> {
         // A Latin-1 file (GitHub sends changed text: 15 bytes, 24 of
         // text) and a submodule (`null`), and the root tree that names
         // the submodule as a `commit` entry (git/git at v2.50.0).
+        Case {
+            fixtures: &["blobs_at_cli_twenty.json"],
+            replay: Replay::Graphql(crate::blobs::at_query(twenty.len()), twenty_vars),
+        },
         Case {
             fixtures: &["blobs_at_git_latin1_submodule.json"],
             replay: Replay::Graphql(

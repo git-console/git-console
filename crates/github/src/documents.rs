@@ -245,10 +245,10 @@ mod tests {
         ("paths.rs", "FACTS", "path_facts"),
         ("paths.rs", "MERGED_FILES", "path_merged_files"),
         ("blobs.rs", "&query", "blobs"),
-        ("blobs.rs", "&at_query(batch.len())", "blobs_at"),
+        ("blobs.rs", "&at_query(expressions.len())", "blobs_at"),
         (
             "blobs.rs",
-            "&entries_query(batch.len())",
+            "&entries_query(expressions.len())",
             "blobs_at_entries",
         ),
     ];

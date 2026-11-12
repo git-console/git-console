@@ -1017,6 +1017,15 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The whole compare's diff reads its files' blobs in batches (NEX-365):
+  after the chosen file, one GitHub query brings the blobs of about 5
+  files (20 blobs), not one query per file. On cli/cli#14356 v8..v9
+  (157 files) every file was read in about a minute (55 and 61 s), not
+  in 3.5 to 4.5 minutes (204 and 262 s), and the view shows them 5 at
+  a time as they come. Blobs
+  the cache holds are not read again. A query GitHub stops as too slow
+  is sent again in halves. A batch that fails keeps the files read, and
+  the rest are read file by file with their own rules.
 - Activity links a push to its PR by the branch first (NEX-367). ngt
   reads the branch's PRs first, by the NEX-319 rule, and asks GitHub's
   slow commit lookup only for the pushes that rule cannot link. On
