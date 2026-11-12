@@ -695,3 +695,14 @@ actionable.
   sync links a landing from the merged PR list first: a squash merge
   that GitHub associates with no PR counted as drift. Landed links go
   through `landed::links_since` (or `pr_links` with a merged list).
+
+- Landed health (NEX-316, `landed::health`): the walk reads the whole
+  chain in `REACH` per feed read (two statements: the chain's landings,
+  and every run of the repos in scope, placed on the chain in Rust).
+  `an_old_busy_cache_reads_fast` had no `main_chain` before NEX-316, so
+  the red streaks and the walk cost nothing there; with a chain, the
+  1-day landed read is about 90 ms on a loaded laptop before health and
+  about 125 ms with it. A rule test proves its rule only if its fixture
+  can tell the rule from a near miss: a start that is not known because
+  nothing came before passes with or without the cut rule, so the
+  fixture puts a stored pass before the commit not reached.

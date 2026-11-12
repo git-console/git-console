@@ -18,6 +18,8 @@ expression: all
     "landings_reverted": 0,
     "landings_unreached": 0,
     "read_at_ms": "[time]",
+    "red_ms": 0,
+    "red_streaks": [],
     "releases_failing_repos": 0,
     "repo_hint": "acme/gone is in [changes] repos, but GitHub did not find it [ago] (a wrong name, or a repo this token cannot see): check the name in [root]/config/config.toml, then run again with --sync",
     "repo_in_world": true,
@@ -47,7 +49,8 @@ expression: all
       "passed_on_retry",
       "cancelled",
       "failed_checks",
-      "unreleased"
+      "unreleased",
+      "red_streaks"
     ]
   },
   "not_read": {
@@ -65,6 +68,8 @@ expression: all
     "landings_reverted": 0,
     "landings_unreached": 0,
     "read_at_ms": "[time]",
+    "red_ms": 0,
+    "red_streaks": [],
     "releases_failing_repos": 0,
     "repo_hint": "astral-sh/uv is not in your repos: ngt reads the repos of the PRs in your sections and in `ngt next`'s searches, and the repos in [changes] repos. To add it, put it in [changes] repos in [root]/config/config.toml, then run again with --sync",
     "repo_in_world": false,
@@ -94,7 +99,8 @@ expression: all
       "passed_on_retry",
       "cancelled",
       "failed_checks",
-      "unreleased"
+      "unreleased",
+      "red_streaks"
     ]
   },
   "queued": {
@@ -112,6 +118,8 @@ expression: all
     "landings_reverted": 0,
     "landings_unreached": 0,
     "read_at_ms": "[time]",
+    "red_ms": 0,
+    "red_streaks": [],
     "releases_failing_repos": 0,
     "repo_hint": "acme/never-synced is in [changes] repos but has not synced yet: run again with --sync",
     "repo_in_world": true,
@@ -141,7 +149,8 @@ expression: all
       "passed_on_retry",
       "cancelled",
       "failed_checks",
-      "unreleased"
+      "unreleased",
+      "red_streaks"
     ]
   },
   "read": {
@@ -159,6 +168,8 @@ expression: all
     "landings_reverted": 0,
     "landings_unreached": 0,
     "read_at_ms": "[time]",
+    "red_ms": 0,
+    "red_streaks": [],
     "releases_failing_repos": 0,
     "repo_hint": null,
     "repo_in_world": true,
@@ -188,7 +199,8 @@ expression: all
       "passed_on_retry",
       "cancelled",
       "failed_checks",
-      "unreleased"
+      "unreleased",
+      "red_streaks"
     ]
   }
 }

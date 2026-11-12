@@ -2283,6 +2283,7 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> Duration 
             size: None,
             ci_on: None,
             cancelled: vec![],
+            checks: Vec::new(),
             passed_on_retry: vec![],
             timing: Default::default(),
             failed_checks: Vec::new(),
@@ -2320,6 +2321,8 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> Duration 
             },
             took: ngt_core::landed::Took::of((1..=500).map(|m| m * 60_000).collect()),
             reverted: 3,
+            // NEX-316: the Health tab at its limit.
+            health: full_health().into(),
             // NEX-313: a release at every fourth landing of each repo, so
             // about 500 heads go between the rows.
             releases: (0..23)
@@ -2359,6 +2362,96 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> Duration 
     let start = Instant::now();
     app.update(&ngt_core::session::Update::Landed(Box::new(feed)));
     start.elapsed()
+}
+
+/// The Health tab's checks at their limit (NEX-316): 12 checks in each
+/// of the 23 repos, each red twice a day over the 30 days, with landings
+/// skipped inside, so the chosen check's preview lists 60 streaks.
+fn full_health() -> ngt_core::landed::health::Health {
+    use ngt_core::landed::PrLink;
+    use ngt_core::landed::health::{Check, Health, How, Now, Point, Skip, Streak};
+    let at = |n: usize| Point {
+        oid: format!("{n:040x}"),
+        pr: PrLink::Pr(n as u64 + 1),
+        landed_at_ms: queue::NOW - n as i64 * 12 * 3_600_000,
+    };
+    let checks = (0..23 * 12)
+        .map(|i| Check {
+            repo: format!("org/repo-{}", i % 23),
+            name: format!("Workflow number {} of the build", i / 23),
+            actions: i % 3 != 0,
+            now: if i % 7 == 0 { Now::Red } else { Now::Green },
+            since: Some(at(1)),
+            streaks: (0..60)
+                .map(|k| Streak {
+                    from: at(k + 1),
+                    start_known: k % 9 != 0,
+                    to: (k > 0 || i % 7 != 0)
+                        .then(|| (at(k), if k % 4 == 0 { How::Retry } else { How::Commit })),
+                    cut: k % 13 == 0,
+                    last_red_ms: at(k + 1).landed_at_ms,
+                    red: 3,
+                    skipped: (0..5)
+                        .map(|j| {
+                            (
+                                at(k + 1),
+                                [Skip::Cancelled, Skip::NoRun, Skip::NotNamed][j % 3],
+                            )
+                        })
+                        .collect(),
+                })
+                .collect(),
+            retries: (i % 3 != 0).then_some(4),
+            complete: i % 5 != 0,
+        })
+        .collect();
+    Health { checks }
+}
+
+/// NEX-316: the Health tab with every check of the window and a preview
+/// of 60 streaks: each key repaints within the budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_keystroke_in_the_landed_health_tab_repaints_within_budget() {
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    let built = open_full_landed(&mut app);
+    let start = Instant::now();
+    app.handle_key(KeyEvent::from(KeyCode::Char('7')));
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    let switched = start.elapsed();
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    let screen = check.backend().to_string();
+    // The rows, the legend and the preview's streaks are on screen, or
+    // the gate times nothing of them.
+    assert!(screen.contains("RED FOR"), "{screen}");
+    assert!(screen.contains("Workflow number"), "{screen}");
+    assert!(screen.contains("Window  red 60 times"), "{screen}");
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::PageDown,
+        KeyCode::Char('G'),
+        KeyCode::Char('g'),
+    ];
+    let mut times: Vec<Duration> = (0..400)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    times.sort();
+    let median = times[times.len() / 2];
+    let p99 = times[times.len() * 99 / 100];
+    eprintln!(
+        "landed health: built in {built:?}, tab in {switched:?}; key to frame: median {median:?}, p99 {p99:?}"
+    );
+    assert!(built < BUDGET, "building took {built:?}");
+    assert!(switched < BUDGET, "the tab took {switched:?}");
+    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
+    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
 
 /// NEX-325: activity (Events and By PR) and landed at their row limits,
@@ -2524,6 +2617,7 @@ fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
             size: None,
             ci_on: None,
             cancelled: vec![],
+            checks: Vec::new(),
             passed_on_retry: vec![],
             timing: Default::default(),
             failed_checks: Vec::new(),
@@ -3063,6 +3157,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
         size: None,
         ci_on: None,
         cancelled: vec![],
+        checks: Vec::new(),
         passed_on_retry: vec![],
         timing: Default::default(),
         failed_checks: Vec::new(),

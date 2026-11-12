@@ -34,6 +34,8 @@ use crate::format::{age, ago, duration};
 use crate::keys::{Entry, Group, HELP_ONLY, Key};
 use crate::theme::Theme;
 
+mod health;
+
 const ENTRIES: [Entry; 17] = [
     Entry {
         keys: &[
@@ -152,8 +154,10 @@ const ENTRIES: [Entry; 17] = [
             Key::char('5'),
             // NEX-313: the Unreleased tab, added last.
             Key::char('6'),
+            // NEX-316: the Health tab.
+            Key::char('7'),
         ],
-        hint: "tab/1-6",
+        hint: "tab/1-7",
         label: "quick filter",
         priority: 3,
         group: Group::Navigate,
@@ -199,6 +203,18 @@ const NO_PR_KEYS: &[Entry] = &{
     keys
 };
 
+/// The keys on the Health tab (NEX-316): Enter lists the check's
+/// landings.
+const HEALTH_KEYS: &[Entry] = &{
+    let mut keys = ENTRIES;
+    keys[OPEN] = Entry {
+        label: "its landings",
+        short: "its landings",
+        ..ENTRIES[OPEN]
+    };
+    keys
+};
+
 /// A landing's change, and when its tint started (NEX-255).
 type Tint = (Change, std::cell::Cell<Option<i64>>);
 
@@ -207,15 +223,20 @@ const TINTS_AT_MOST: usize = 8;
 
 /// The quick filters (founder, NEX-262): each is a `/` query, and the
 /// user's own `/` filter applies on top. Tabs are only added, at the end
-/// (NEX-313: Unreleased).
-const TABS: [(&str, &str); 6] = [
+/// (NEX-313: Unreleased). Health (NEX-316) is no filter: its rows are
+/// the checks of the window, not landings.
+const TABS: [(&str, &str); 7] = [
     ("All", ""),
     ("Red", "ci:fail"),
     ("Reverts", "is:revert|reverted"),
     ("Direct", "is:direct"),
     ("Bots", "is:bot"),
     ("Unreleased", "is:unreleased"),
+    ("Health", ""),
 ];
+
+/// The Health tab's place (NEX-316).
+const HEALTH: usize = 6;
 
 /// Cells of the release column.
 const RELEASE_W: usize = 12;
@@ -430,6 +451,14 @@ pub struct LandedView {
     /// (founder, 2026-11-05); `p` hides it for the account.
     preview: super::preview::Preview,
     pane: super::preview::Shared,
+    /// The Health tab (NEX-316): the chosen check and the first on
+    /// screen, by place in the feed's checks, and the widest names.
+    health_sel: usize,
+    health_top: usize,
+    health_widest: health::Widest,
+    /// The landings in the window whose CI is not settled, counted when
+    /// the feed arrives, and whether only the rows read are counted.
+    unsettled: (u64, bool),
 }
 
 /// A landed commit's CI as a word (also in the path view, NEX-285). One
@@ -700,7 +729,66 @@ impl LandedView {
             now_ms: std::cell::Cell::new(0),
             preview: super::preview::Preview::default(),
             pane: super::preview::Shared::default(),
+            health_sel: 0,
+            health_top: 0,
+            health_widest: health::Widest::default(),
+            unsettled: (0, false),
         }
+    }
+
+    /// The Health tab is on screen (NEX-316).
+    fn on_health(&self) -> bool {
+        self.tab == HEALTH
+    }
+
+    /// The window's checks (NEX-316), red now first.
+    fn checks(&self) -> &[ngt_core::landed::health::Check] {
+        self.feed
+            .as_ref()
+            .and_then(|f| f.facts.as_ref())
+            .map_or(&[], |w| w.health.checks.as_slice())
+    }
+
+    /// The check the cursor is on, on the Health tab.
+    fn chosen_check(&self) -> Option<&ngt_core::landed::health::Check> {
+        self.on_health()
+            .then(|| self.checks().get(self.health_sel))
+            .flatten()
+    }
+
+    /// Move the Health tab's cursor to `to`, kept on screen.
+    fn select_check(&mut self, to: usize) {
+        let last = self.checks().len().saturating_sub(1);
+        self.health_sel = to.min(last);
+        let page = self.page.get().max(1);
+        if self.health_sel < self.health_top {
+            self.health_top = self.health_sel;
+        } else if self.health_sel >= self.health_top + page {
+            self.health_top = self.health_sel + 1 - page;
+        }
+    }
+
+    /// Enter on a check (NEX-316): its landings, on the All tab, through
+    /// the `/` filter, so Esc and the tabs work as ever.
+    fn check_landings(&mut self) -> Action {
+        let Some(c) = self.chosen_check() else {
+            return Action::Consumed;
+        };
+        let Some(text) = health::landings_filter(c, self.one_repo()) else {
+            self.note = Some(Message::info("this check's name cannot go in a filter"));
+            return Action::Consumed;
+        };
+        let name = clean(&c.name);
+        let mut q = FilterLine::new();
+        q.set_text(&text);
+        q.stop_editing();
+        self.query = Some(q);
+        self.tab = 0;
+        self.rebuild();
+        self.note = Some(Message::info(format!(
+            "the landings of {name} · esc clears the filter"
+        )));
+        Action::Consumed
     }
 
     /// The preview is on screen: switched on, with room for it.
@@ -878,8 +966,11 @@ impl LandedView {
         crate::fx::tint(change, start, ctx.now_ms, under, ctx.theme).colour
     }
 
-    /// The commit the cursor is on.
+    /// The commit the cursor is on; none on the Health tab.
     fn chosen(&self) -> Option<&LandedRow> {
+        if self.on_health() {
+            return None;
+        }
         match self.rows.get(self.sel)? {
             Row::Commit(i) => self.feed.as_ref()?.rows.get(*i),
             Row::Day(_) | Row::Release(..) => None,
@@ -947,7 +1038,7 @@ impl LandedView {
         {
             // Each tab's count with the `/` filter (NEX-262).
             for (k, q) in self.tab_queries.iter().enumerate() {
-                if q.matches(r, now) {
+                if k != HEALTH && q.matches(r, now) {
                     counts[k] += 1;
                 }
             }
@@ -966,6 +1057,8 @@ impl LandedView {
             heads.before(r, &mut rows);
             rows.push(Row::Commit(i));
         }
+        // NEX-316: Health counts the window's checks; `/` does not apply.
+        counts[HEALTH] = feed.facts.as_ref().map_or(0, |w| w.health.checks.len());
         self.passing = passing;
         self.any_pr = any_pr;
         self.any_open = any_open;
@@ -2255,6 +2348,63 @@ pub(crate) fn view_key(filter: &Filter) -> String {
 }
 
 impl LandedView {
+    /// The Health tab's rows (NEX-316): the column heads, one row per
+    /// check, then what the marks mean when there is room.
+    fn render_health(&self, frame: &mut Frame, area: Rect, feed: &Feed, ctx: &Ctx<'_>) {
+        let t = ctx.theme;
+        let checks = self.checks();
+        if checks.is_empty() {
+            let line = Line::from(vec![
+                Span::styled("   No check ran in this window. ", t.muted),
+                Span::styled("1", t.key),
+                Span::styled(" shows all", t.muted),
+            ]);
+            frame.render_widget(line, area);
+            return;
+        }
+        let cols = usize::from(area.width);
+        let c = health::columns(cols, self.health_widest, self.one_repo());
+        let [head, body] =
+            Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(area);
+        frame.render_widget(health::heads(&c, t), head);
+        let outside = super::outside_scope(&self.scope, feed.outside, "repo", "repos");
+        let legend = health::legend(checks, feed.since_ms, self.unsettled, outside, t);
+        let height = usize::from(body.height);
+        // The rows first; then as much of the legend as fits.
+        let shown = checks.len().min(height);
+        let room = height.saturating_sub(shown + 1);
+        self.page.set(shown.max(1));
+        let top = if self.health_sel >= self.health_top + shown.max(1) {
+            self.health_sel + 1 - shown.max(1)
+        } else {
+            self.health_top.min(self.health_sel)
+        };
+        let mut lines: Vec<Line<'static>> = checks
+            .iter()
+            .enumerate()
+            .skip(top)
+            .take(shown)
+            .map(|(at, check)| {
+                let mut line = health::row(check, &c, feed.since_ms, ctx);
+                if at != self.health_sel {
+                    return line;
+                }
+                ctx.select_row(body, at - top);
+                // The cursor in the first cell (NEX-254).
+                if let Some(lead) = line.spans.get_mut(0) {
+                    *lead = Span::raw(" ".repeat(LEAD - 1));
+                }
+                line.spans.insert(0, Span::styled(t.icons.cursor, t.accent));
+                line.style(t.selected)
+            })
+            .collect();
+        if shown == checks.len() && room > 0 && !legend.is_empty() {
+            lines.push(Line::raw(""));
+            lines.extend(legend.into_iter().take(room));
+        }
+        frame.render_widget(Paragraph::new(lines), body);
+    }
+
     /// Open the chosen landing's PR, its diff or its checks (Enter, `d`,
     /// `C`); the PR is found by number. On a commit with no PR number,
     /// Enter and `C` open its runs, and `C` does on any landing that did
@@ -2363,6 +2513,23 @@ impl Component for LandedView {
     }
 
     fn available(&self, index: usize) -> bool {
+        // NEX-316: the Health tab's rows are checks, not landings.
+        if self.on_health() {
+            return match index {
+                MOVE | PAGE | ENDS | OPEN => self.chosen_check().is_some(),
+                TAB | SYNC => true,
+                PREVIEW => self.pane.room(),
+                SCROLL_PREVIEW => self.preview_on() && self.chosen_check().is_some(),
+                OLDER => self.feed.as_ref().is_some_and(|f| {
+                    if f.filter == self.filter {
+                        self.filter.older(f.total).is_some()
+                    } else {
+                        self.error.is_some()
+                    }
+                }),
+                _ => false,
+            };
+        }
         match index {
             // No row: nothing to move to (NEX-280).
             MOVE | PAGE | ENDS | BROWSE => self.chosen().is_some(),
@@ -2476,7 +2643,8 @@ impl Component for LandedView {
     /// The chosen landing's PR or commit, when the preview shows
     /// (founder, 2026-11-05).
     fn wants_preview(&mut self) -> Option<Command> {
-        if !self.preview_on() {
+        // The Health tab's pane is the check's, from the feed (NEX-316).
+        if !self.preview_on() || self.on_health() {
             return None;
         }
         let key = self.chosen().and_then(Self::preview_key);
@@ -2517,7 +2685,16 @@ impl Component for LandedView {
             .as_ref()
             .map(|q| q.text().trim().to_owned())
             .filter(|q| !q.is_empty());
+        // NEX-316: Health lists checks, not commits.
+        let showing = match (&self.feed, self.on_health()) {
+            (Some(_), true) => {
+                let n = self.checks().len();
+                format!("{n} {}", if n == 1 { "check" } else { "checks" })
+            }
+            _ => showing,
+        };
         let filter = match (self.tab, query) {
+            (HEALTH, _) => TABS[HEALTH].0.to_owned(),
             (0, None) => "none".to_owned(),
             (0, Some(q)) => q,
             (t, None) => TABS[t].0.to_owned(),
@@ -2567,6 +2744,9 @@ impl Component for LandedView {
     }
 
     fn keymap(&self) -> &'static [Entry] {
+        if self.on_health() {
+            return HEALTH_KEYS;
+        }
         let now = self.now_ms.get();
         match self.chosen() {
             Some(r) if opens_runs(r) => NO_PR_KEYS,
@@ -2577,6 +2757,22 @@ impl Component for LandedView {
 
     fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
         let page = self.page.get().max(1);
+        if self.on_health() {
+            let at = self.health_sel;
+            match (index, key.code) {
+                (MOVE, KeyCode::Char('k') | KeyCode::Up) => self.select_check(at.saturating_sub(1)),
+                (MOVE, _) => self.select_check(at + 1),
+                (PAGE, KeyCode::PageUp) => self.select_check(at.saturating_sub(page)),
+                (PAGE, _) => self.select_check(at + page),
+                (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.select_check(0),
+                (ENDS, _) => self.select_check(usize::MAX),
+                (OPEN, _) => return self.check_landings(),
+                _ => {}
+            }
+            if matches!(index, MOVE | PAGE | ENDS) {
+                return Action::Consumed;
+            }
+        }
         match (index, key.code) {
             (MOVE, KeyCode::Char('k') | KeyCode::Up) => {
                 self.select(self.sel.saturating_sub(1), false);
@@ -2663,8 +2859,32 @@ impl Component for LandedView {
                     .focus
                     .take()
                     .or_else(|| self.chosen().map(|r| (r.repo.clone(), r.oid.clone())));
+                // NEX-316: the Health cursor stays on its check.
+                let check = self
+                    .checks()
+                    .get(self.health_sel)
+                    .map(|c| (c.repo.clone(), c.name.clone(), c.actions));
                 self.feed = Some((**feed).clone());
                 self.widest = Widest::of(feed);
+                let checks = self.checks();
+                let widest = health::Widest::of(checks);
+                let at = check.and_then(|(repo, name, actions)| {
+                    checks
+                        .iter()
+                        .position(|c| c.repo == repo && c.name == name && c.actions == actions)
+                });
+                self.health_widest = widest;
+                if let Some(at) = at {
+                    self.health_sel = at;
+                }
+                let now = self.now_ms.get();
+                let unsettled = feed
+                    .rows
+                    .iter()
+                    .filter(|r| matches!(r.ci_at(now), Ci::Running | Ci::Unknown | Ci::Cancelled))
+                    .count() as u64;
+                self.unsettled = (unsettled, (feed.rows.len() as u64) < feed.total);
+                self.select_check(self.health_sel);
                 self.listed.clear();
                 for r in feed.rows.iter().filter(|r| r.release == Release::NotYet) {
                     *self.listed.entry(r.repo.clone()).or_default() += 1;
@@ -2726,7 +2946,8 @@ impl Component for LandedView {
         // The filter's row at the bottom (NEX-159): what it hides is
         // always counted.
         let body = match &self.query {
-            Some(q) if q.shown() => {
+            // NEX-316: `/` filters landings, not the Health tab's checks.
+            Some(q) if q.shown() && !self.on_health() => {
                 let [body, row] =
                     Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(body);
                 q.render_row(
@@ -2742,12 +2963,19 @@ impl Component for LandedView {
         };
         // The preview beside the rows takes the footer's place (founder,
         // 2026-11-05); without it, the footer shows.
-        let (body, pane) = match self.chosen() {
-            Some(row) if self.preview_on() => {
+        let (body, pane) = match (self.chosen(), self.chosen_check()) {
+            (Some(row), _) if self.preview_on() => {
                 let (list, pane) = super::preview::split(frame, body, ctx.theme);
                 let top = self.preview_top(row, ctx, usize::from(pane.width));
                 let key = Self::preview_key(row);
                 self.preview.render_top(frame, pane, top, key.as_ref(), ctx);
+                (list, true)
+            }
+            // NEX-316: a check's streaks, from the feed; nothing to read.
+            (_, Some(check)) if self.preview_on() => {
+                let (list, pane) = super::preview::split(frame, body, ctx.theme);
+                let top = health::preview_top(check, feed.since_ms, ctx, usize::from(pane.width));
+                self.preview.render_top(frame, pane, top, None, ctx);
                 (list, true)
             }
             _ => (body, false),
@@ -2757,6 +2985,13 @@ impl Component for LandedView {
         let cols = usize::from(body.width.max(1));
         let foot: Vec<Line<'static>> = if pane {
             Vec::new()
+        } else if self.on_health() {
+            self.chosen_check()
+                .map(|c| health::footer(c, feed.since_ms, ctx))
+                .unwrap_or_default()
+                .iter()
+                .flat_map(|l| wrap_indented(l, cols))
+                .collect()
         } else {
             self.footer(ctx, cols)
                 .iter()
@@ -2823,6 +3058,10 @@ impl Component for LandedView {
         let [tab_row, body] =
             Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(body);
         frame.render_widget(self.tab_line(ctx, cols), tab_row);
+        if self.on_health() {
+            self.render_health(frame, body, feed, ctx);
+            return;
+        }
         if self.rows.is_empty() {
             let t = ctx.theme;
             let query = self.query.as_ref().map_or("", FilterLine::text);

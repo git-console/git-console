@@ -1312,6 +1312,7 @@ mod merged_pr {
             size: None,
             ci_on: None,
             cancelled: vec![],
+            checks: Vec::new(),
             passed_on_retry: vec![],
             timing: Default::default(),
             failed_checks: Vec::new(),
@@ -12419,6 +12420,7 @@ mod landed_view {
             size: None,
             ci_on: None,
             cancelled: vec![],
+            checks: Vec::new(),
             passed_on_retry: vec![],
             timing: Default::default(),
             failed_checks: Vec::new(),
@@ -12562,6 +12564,260 @@ mod landed_view {
         };
         f.facts = Some(facts);
         f
+    }
+
+    /// NEX-316: the Health tab's checks, in the shape of the mockup
+    /// (option B) with the founder's rule: a pass on retry ends a streak,
+    /// so uv's CI is three streaks. org/infra's Deploy crosses landings
+    /// the stored runs do not reach: its time is not known.
+    pub(super) fn health_feed() -> Feed {
+        use ngt_core::landed::health::{Check, Health, How, Now, Point, Skip, Streak};
+        let at = |pr: u64, ago: i64| Point {
+            oid: format!("{pr:040x}"),
+            pr: PrLink::Pr(pr),
+            landed_at_ms: NOW - ago,
+        };
+        let streak = |from: Point, to: Option<(Point, How)>, red: u32| Streak {
+            last_red_ms: from.landed_at_ms,
+            from,
+            start_known: true,
+            to,
+            cut: false,
+            red,
+            skipped: vec![],
+        };
+        let check = |repo: &str, name: &str, actions: bool, now: Now| Check {
+            repo: repo.into(),
+            name: name.into(),
+            actions,
+            now,
+            since: None,
+            streaks: vec![],
+            retries: actions.then_some(0),
+            complete: true,
+        };
+        let mut bun = check("oven-sh/bun", "buildkite/bun", false, Now::Red);
+        bun.since = Some(at(24296, 11 * HOUR));
+        bun.streaks = vec![
+            streak(at(24296, 11 * HOUR), None, 4),
+            streak(
+                at(24280, 30 * HOUR),
+                Some((at(24290, 14 * HOUR), How::Commit)),
+                1,
+            ),
+        ];
+        let mut codspeed = check("astral-sh/ruff", "CodSpeed", false, Now::Green);
+        codspeed.since = Some(at(21538, HOUR));
+        codspeed.streaks = vec![
+            streak(
+                at(21535, 113 * MIN),
+                Some((at(21538, HOUR), How::Commit)),
+                1,
+            ),
+            streak(
+                at(21520, 6 * HOUR),
+                Some((at(21523, 4 * HOUR), How::Commit)),
+                1,
+            ),
+        ];
+        let mut uv = check("astral-sh/uv", "CI", true, Now::Green);
+        uv.since = Some(at(16729, 4 * HOUR));
+        uv.retries = Some(1);
+        let mut first = streak(
+            at(16716, 6 * HOUR),
+            Some((at(16721, 315 * MIN), How::Commit)),
+            4,
+        );
+        first.skipped = vec![(at(16719, 330 * MIN), Skip::Cancelled)];
+        uv.streaks = vec![
+            streak(
+                at(16728, 258 * MIN),
+                Some((at(16729, 4 * HOUR), How::Commit)),
+                1,
+            ),
+            streak(
+                at(16722, 5 * HOUR),
+                Some((at(16727, 261 * MIN), How::Retry)),
+                3,
+            ),
+            first,
+        ];
+        let mut uv_speed = check("astral-sh/uv", "CodSpeed", false, Now::Green);
+        uv_speed.since = Some(at(16721, 315 * MIN));
+        let mut s = streak(
+            at(16718, 339 * MIN),
+            Some((at(16721, 315 * MIN), How::Commit)),
+            1,
+        );
+        s.skipped = vec![
+            (at(16719, 330 * MIN), Skip::Cancelled),
+            (at(16720, 320 * MIN), Skip::NotNamed),
+        ];
+        uv_speed.streaks = vec![s];
+        let mut deploy = check("org/infra", "Deploy", true, Now::Green);
+        let mut cut = streak(at(77, 3 * HOUR), Some((at(78, 2 * HOUR), How::Commit)), 2);
+        cut.start_known = false;
+        deploy.streaks = vec![cut];
+        deploy.complete = false;
+        let mut ruff = check("astral-sh/ruff", "CI", true, Now::Green);
+        ruff.retries = Some(1);
+        let cli = check("cli/cli", "CI", true, Now::Green);
+        let mut f = feed();
+        f.rows[0].checks = vec!["CI".into(), "Lint".into()];
+        f.facts.as_mut().unwrap().health = Health {
+            checks: vec![bun, codspeed, uv, uv_speed, deploy, ruff, cli],
+        }
+        .into();
+        f
+    }
+
+    /// `L`, the health feed, then `7`.
+    fn on_health(icons: IconSet) -> Harness {
+        let mut h = opened(icons);
+        h.app.update(&Update::Landed(Box::new(health_feed())));
+        h.press(KeyCode::Char('7'));
+        h
+    }
+
+    /// NEX-316: the Health tab at 80 columns: the tab line is full, so
+    /// the other tabs' names give way; the detail below lists the chosen
+    /// check's streaks.
+    #[test]
+    fn landed_health_80x24() {
+        insta::assert_snapshot!(on_health(IconSet::Unicode).screen(80, 24));
+    }
+
+    /// NEX-316: wide, with the preview: each streak of the chosen check.
+    #[test]
+    fn landed_health_200x50() {
+        let mut h = on_health(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        insta::assert_snapshot!(h.screen(200, 50));
+    }
+
+    #[test]
+    fn landed_health_ascii() {
+        insta::assert_snapshot!(on_health(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-316: the tab counts the window's checks; the rows say red now
+    /// first, `+` for red before the window or a part not known, `?` for
+    /// re-runs outside Actions, and the last fix; the keys of a landing
+    /// are not offered on a check.
+    #[test]
+    fn the_health_tab_lists_each_check_of_the_window() {
+        let h = on_health(IconSet::Unicode);
+        let screen = h.screen(120, 34);
+        assert!(
+            screen.contains("[7 Health 7]") || screen.contains("7 Health 7"),
+            "{screen}"
+        );
+        let line = |what: &str| {
+            screen
+                .lines()
+                .map(|l| l.split('│').next().unwrap())
+                .find(|l| l.contains(what))
+                .unwrap_or_else(|| panic!("{what}: {screen}"))
+                .to_owned()
+        };
+        let bun = line("buildkite/bun");
+        assert!(bun.contains("✗ red") && bun.contains("21h 0m+"), "{bun}");
+        assert!(bun.contains("#24290 · 14h"), "{bun}");
+        let uv = line("16729 · 4h");
+        assert!(uv.contains("astral-sh/uv") && uv.contains(" 3 "), "{uv}");
+        let deploy = line("Deploy");
+        assert!(
+            deploy.contains("not known") && deploy.contains("1+"),
+            "{deploy}"
+        );
+        assert!(
+            screen.contains("+ red before the window: at least this long"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("? not known: ngt reads re-runs of Actions only"),
+            "{screen}"
+        );
+        let keys = h.screen(80, 24);
+        let hints = keys.lines().last().unwrap();
+        assert!(hints.contains("enter its landings"), "{hints}");
+        assert!(
+            !hints.contains("diff") && !hints.contains("filter"),
+            "{hints}"
+        );
+    }
+
+    /// NEX-316: a pass on retry ends a streak; a cancelled landing and a
+    /// failed rollup that names another check are skipped, never green;
+    /// the preview says so, newest streak first.
+    #[test]
+    fn the_health_preview_lists_each_streak() {
+        let mut h = on_health(IconSet::Unicode);
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        let screen = h.screen(200, 34);
+        let pane: Vec<&str> = screen
+            .lines()
+            .filter_map(|l| l.split_once('│').map(|(_, p)| p.trim_end()))
+            .collect();
+        let text = pane.join("\n");
+        assert!(text.contains("astral-sh/uv · CI"), "{text}");
+        assert!(
+            text.contains("Now     ✓ green since #16729, 4h ago"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Window  red 3 times · 1h 42m in all"),
+            "{text}"
+        );
+        assert!(text.contains("retry 1"), "{text}");
+        let order: Vec<usize> = [
+            "#16728 · fixed by #16729",
+            "#16722 · passed on retry at #16727",
+            "#16716 · fixed by #16721",
+        ]
+        .iter()
+        .map(|w| text.find(w).unwrap_or_else(|| panic!("{w}: {text}")))
+        .collect();
+        assert!(
+            order.windows(2).all(|w| w[0] < w[1]),
+            "newest first: {text}"
+        );
+        assert!(text.contains("#16719 cancelled, skipped"), "{text}");
+        h.press(KeyCode::Char('j'));
+        let text = h.screen(200, 34);
+        assert!(text.contains("#16720 not named, skipped"), "{text}");
+        assert!(
+            text.contains("retry ? · ngt reads re-runs of Actions only"),
+            "{text}"
+        );
+    }
+
+    /// NEX-316: Enter on a check lists its landings: the All tab with
+    /// the check and its repo as the `/` filter; Esc clears it, and `7`
+    /// goes back to the same check. A new read keeps the cursor on it.
+    #[test]
+    fn enter_on_a_check_lists_its_landings() {
+        let mut h = on_health(IconSet::Unicode);
+        // cli/cli's CI, the last row.
+        h.press(KeyCode::Char('G'));
+        h.app.update(&Update::Landed(Box::new(health_feed())));
+        h.press(KeyCode::Enter);
+        let screen = h.screen(120, 34);
+        assert!(
+            screen.contains("check:CI") && screen.contains("repo:cli/cli"),
+            "{screen}"
+        );
+        assert!(
+            screen.contains("[1 All 1]") || screen.contains("1 All 1"),
+            "{screen}"
+        );
+        assert!(screen.contains("Fix the lock in refresh"), "{screen}");
+        assert!(!screen.contains("Bump the TLS crate"), "{screen}");
+        h.press(KeyCode::Char('7'));
+        let screen = h.screen(200, 34);
+        assert!(screen.contains("cli/cli · CI"), "the same check: {screen}");
     }
 
     /// A window with no landing: every hour and repo read, every main
@@ -12913,11 +13169,20 @@ mod landed_view {
             let line = screen.lines().find(|l| l.contains("1 All")).unwrap();
             line.to_owned()
         };
+        let at80 = tabs(80);
+        assert!(at80.contains("5 Bots 1   6 1   7 0"), "{at80}");
         let at70 = tabs(70);
-        assert!(at70.contains("5 Bots 1   6 1"), "{at70}");
+        assert!(at70.contains("4 Direct 2   5 1   6 1   7 0"), "{at70}");
         let at60 = tabs(60);
-        assert!(at60.contains("3 Reverts 2   4 2   5 1   6 1"), "{at60}");
-        assert!(tabs(80).contains("6 Unreleased 1"));
+        assert!(
+            at60.contains("3 Reverts 2   4 2   5 1   6 1   7 0"),
+            "{at60}"
+        );
+        assert!(
+            tabs(90).contains("6 Unreleased 1   7 Health 0"),
+            "{}",
+            tabs(90)
+        );
     }
 
     /// NEX-340: an empty window says when the last landing was, and that
@@ -14037,7 +14302,7 @@ mod landed_view {
     fn the_large_header_shows_landeds_own_keys() {
         let screen = opened(IconSet::Unicode).screen(120, 35);
         let grid: String = screen.lines().take(8).collect();
-        for key in ["n/N", "tab/1-6", "/ filter", "? all keys"] {
+        for key in ["n/N", "tab/1-7", "/ filter", "? all keys"] {
             assert!(grid.contains(key), "{key}:\n{screen}");
         }
     }
@@ -16361,6 +16626,7 @@ mod ci_board {
             size: None,
             ci_on: None,
             cancelled: vec![],
+            checks: Vec::new(),
             passed_on_retry: if ci == Ci::Pass {
                 vec!["Tests".into()]
             } else {
@@ -17677,6 +17943,7 @@ mod search_view {
             size: None,
             ci_on: None,
             cancelled: vec![],
+            checks: Vec::new(),
             passed_on_retry: vec![],
             timing: Default::default(),
             failed_checks: Vec::new(),
@@ -27028,6 +27295,7 @@ mod xray_path_view {
             size: None,
             ci_on: None,
             cancelled: vec![],
+            checks: Vec::new(),
             passed_on_retry: vec![],
             timing: Default::default(),
             failed_checks: Vec::new(),

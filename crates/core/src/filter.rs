@@ -874,6 +874,8 @@ const LANDED_FIELDS: &[Field] = &[
         "ci",
         &["pass", "fail", "running", "cancelled", "none", "unknown"],
     ),
+    // NEX-316: a check its CI names, whole (Health's Enter).
+    text("check"),
     values(
         "is",
         &[
@@ -915,6 +917,7 @@ impl Fields for crate::landed::LandedRow {
             "org" => out.extend(owner(&self.repo).map(Cow::Borrowed)),
             "author" => out.extend(self.author().map(Cow::Borrowed)),
             "actor" => out.extend(self.actor_login.as_deref().map(Cow::Borrowed)),
+            "check" => out.extend(self.checks.iter().map(|c| Cow::Borrowed(c.as_str()))),
             "pr" => {
                 if let crate::landed::PrLink::Pr(n) = self.pr {
                     out.push(Cow::Owned(n.to_string()));
@@ -945,6 +948,13 @@ impl Fields for crate::landed::LandedRow {
                 PrLink::Pr(p) => return pr_is(Some(p), n),
                 PrLink::None => false,
                 PrLink::Unknown => return None,
+            },
+            // NEX-316: the whole name. A landing whose CI is not known
+            // names none it may have had.
+            "check" => match self.ci {
+                _ if self.checks.iter().any(|c| n.is(c)) => true,
+                crate::landed::Ci::Unknown => return None,
+                _ => false,
             },
             _ => return None,
         })
@@ -1319,8 +1329,9 @@ fn text_facets<R: Fields>(rows: &[&R], field: &str) -> Vec<(String, usize)> {
         // (`pr_is`).
         "pr" => (0..distinct.len()).map(|i| vec![i]).collect(),
         // A stored repo is a full name, and `org:` takes the owner whole
-        // (NEX-269): the word written keeps only rows with that value.
-        "repo" | "org" => whole_holders(&distinct),
+        // (NEX-269), as `check:` takes a check's name (NEX-316): the word
+        // written keeps only rows with that value.
+        "repo" | "org" | "check" => whole_holders(&distinct),
         _ => holders(&distinct),
     };
     let mut out = held
@@ -1343,7 +1354,7 @@ fn text_facets<R: Fields>(rows: &[&R], field: &str) -> Vec<(String, usize)> {
 }
 
 /// A facet value the grammar can write as one word.
-fn writable(v: &str) -> bool {
+pub fn writable(v: &str) -> bool {
     !v.is_empty() && !v.contains(['|', '"'])
 }
 
@@ -2377,6 +2388,9 @@ mod tests {
             landed(3, "other/web", PrLink::Unknown, LandedCi::Unknown),
         ];
         commits[2].release = Release::Unknown;
+        // NEX-316: a check's name is taken whole.
+        commits[0].checks = vec!["CI".into()];
+        commits[1].checks = vec!["CI".into(), "CI extra".into()];
         let facets = Facets::for_rows(&commits, NOW);
         assert_eq!(
             facets.field("ci"),
@@ -2500,6 +2514,7 @@ mod tests {
             size: None,
             ci_on: None,
             cancelled: vec![],
+            checks: Vec::new(),
             passed_on_retry: vec![],
             timing: Default::default(),
             failed_checks: Vec::new(),
@@ -2585,6 +2600,42 @@ mod tests {
         assert_eq!(ids("-is:bot"), [1], "unknown kinds on no side");
         assert_eq!(ids("author-kind:user"), [1]);
         assert_eq!(ids("author-kind:bot|user"), [1, 4]);
+    }
+
+    /// NEX-316: `check:` takes a check's whole name, as Health's Enter
+    /// writes it; a landing whose CI is not known is on neither side,
+    /// and the `f` picker counts what the term keeps.
+    #[test]
+    fn landed_rows_filter_by_a_check_by_its_whole_name() {
+        let mut rows = vec![
+            landed(1, "org/api", PrLink::Pr(1), LandedCi::Fail),
+            landed(2, "org/api", PrLink::Pr(2), LandedCi::Pass),
+            landed(3, "org/api", PrLink::Pr(3), LandedCi::Unknown),
+            landed(4, "org/api", PrLink::Pr(4), LandedCi::Pass),
+        ];
+        rows[0].checks = vec!["CI".into(), "buildkite/bun".into()];
+        rows[1].checks = vec!["CI".into(), "Lint".into()];
+        rows[3].checks = vec!["CI extra".into()];
+        let ids = |line: &str| {
+            query(&rows, line, |r: &LandedRow| {
+                r.oid.trim_start_matches('0').parse().unwrap()
+            })
+        };
+        assert_eq!(ids("check:CI"), [1, 2], "never a part of a name");
+        assert_eq!(ids("check:ci"), [1, 2], "smart case");
+        assert_eq!(ids("-check:CI"), [4], "CI not known: on neither side");
+        assert_eq!(ids(r#"check:"CI extra""#), [4]);
+        assert_eq!(ids("check:buildkite/bun"), [1]);
+        let facets = Facets::for_rows(&rows, NOW);
+        assert_eq!(
+            facets.field("check"),
+            [
+                ("CI".into(), 2),
+                ("CI extra".into(), 1),
+                ("Lint".into(), 1),
+                ("buildkite/bun".into(), 1)
+            ]
+        );
     }
 
     /// NEX-159: `:next` takes the PR fields, why it waits and new

@@ -137,7 +137,13 @@ Controls:
   push and merge-queue workflow names of the same read (NEX-356) are
   stored in `rollup_failed_push` and reach the same places, and a check
   name can now name a `red` entry, the red line and the `:ci` board,
-  under the same rules.
+  under the same rules. Landed's Health tab (NEX-316) shows workflow
+  and check names in its rows and preview, and in the `/` filter that
+  Enter writes (`check:NAME`; a name the grammar cannot write as one
+  word is refused, never written). They reach the `meta` record of
+  `ngt landed` too (`red_streaks[].workflow`): `clean`ed, listed in
+  `untrusted_fields`, and the meta's trust takes the repos of the
+  streaks, not only of the rows.
 - PRs that close the same issue (NEX-261): the titles and logins of open
   PRs from any repo and author, also outside the user's queue, reach
   `:next`'s popup and `ngt next --json` (`duplicates`). Both go through

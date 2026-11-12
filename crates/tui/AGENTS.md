@@ -698,3 +698,12 @@ actionable.
   pane and the large header. The compare learns the file the diff
   left on through `diff::FileAt` (`on_leave` writes it, `came_back`
   reads it). `whole` (the files shown whole by `E`) is another field.
+
+- Landed's Health tab (NEX-316) lists checks, not landings: it keeps
+  its own cursor (`health_sel`, by repo and name across reads), and
+  `chosen()` is `None` there, so every landing key turns off by itself.
+  Its pane is built from the feed (`render_top` with no key): nothing
+  to read. Unicode text must not carry East Asian Ambiguous code
+  points either: `→` and `×` from the mockup became ` · ` and words.
+  A test that finds a row by its text at 120 columns or more cuts each
+  line at the `│` first: the tab line holds the pane's title too.

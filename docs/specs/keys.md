@@ -143,7 +143,7 @@ each one.
 | Ctrl-N Ctrl-P | PR, diff | next, previous thread, resolved ones too |
 | `n` `N` | log | next, previous error |
 | `n` `N` | landed | next, previous landing whose CI failed, among the rows shown |
-| Tab, `1`-`6` | landed | quick filter: All, Red, Reverts, Direct, Bots, Unreleased (`6`, NEX-313) (with the `/` filter on top) |
+| Tab, `1`-`7` | landed | quick filter: All, Red, Reverts, Direct, Bots, Unreleased (`6`, NEX-313) (with the `/` filter on top); Health (`7`, NEX-316): one row per check of the window, `/` does not apply |
 | Tab, `1` `2` | activity | tab: Events, or By PR (one row per PR; NEX-314). The chosen event stays chosen, or its group |
 | `O` | list | overlap |
 | `O` | diff | file order: path (as GitHub sends the files), largest first, tests last; kept per account (NEX-258) |
@@ -196,6 +196,7 @@ each one.
 | Enter | most views | open the chosen item |
 | Enter | PR | the diff at the chosen thread's line; with no thread, the diff (NEX-271) |
 | Enter | landed, on a commit with no PR number | its workflow runs: no PR, or a PR that is not known (NEX-290). The hint says `enter CI runs` |
+| Enter | landed's Health tab | the check's landings: the All tab with `/repo:R check:NAME` (NEX-316). The hint says `enter its landings`; `o`, `d`, `C`, `/`, `f` and `n`/`N` are not offered on a check |
 | Enter | `:next`, on a `≃` line | list the open PRs that close the same issue; Enter there opens one (NEX-261) |
 
 The x-ray's `c` picker takes the popup keys to move, Enter to compare

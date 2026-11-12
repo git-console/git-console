@@ -2993,6 +2993,24 @@
               "format": "int64",
               "type": "integer"
             },
+            "red_ms": {
+              "description": "How long the default branches were red in the window (NEX-316):\nper repo, the time at least one check was red, summed over the\nrepos. `null`: not read, a streak's time in the window is not\nknown, or a landing the stored runs do not reach may hide one.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "red_streaks": {
+              "description": "Each red streak of a check on a default branch in scope that\nreaches into the window (NEX-316), per check newest first.\n`null`: not read.",
+              "items": {
+                "$ref": "#/$defs/RedStreak"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
             "releases_failing_repos": {
               "format": "uint64",
               "minimum": 0,
@@ -3084,6 +3102,8 @@
             "ci_took_count",
             "ci_took_median_ms",
             "ci_took_p90_ms",
+            "red_streaks",
+            "red_ms",
             "repo_in_world",
             "repo_not_found_at_ms",
             "repo_status",
@@ -3203,6 +3223,91 @@
           ],
           "type": "object"
         },
+        "RedStreak": {
+          "description": "One red streak of one check on a default branch (NEX-316): it opens\nat the first failure after a pass and closes at the next pass, also a\npass on a re-run of the same commit.",
+          "properties": {
+            "before_window": {
+              "description": "It was red at the window's start.",
+              "type": "boolean"
+            },
+            "from_oid": {
+              "description": "Its first red landing seen.",
+              "type": "string"
+            },
+            "green_at_ms": {
+              "description": "When `to_oid` landed.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "how": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/StreakHow"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "How it ended: `commit` (a newer commit passed) or `retry` (a\nre-run of a commit passed after its first attempt failed); `null`\nwhile still red, or when not known."
+            },
+            "red_landings": {
+              "description": "Its red landings.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "red_ms": {
+              "description": "How long it was red inside the window; `null` when not known.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "red_since_ms": {
+              "description": "When `from_oid` landed, when the check turned red there; `null`\nwhen the stored runs do not reach back to a pass before it.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "repo": {
+              "type": "string"
+            },
+            "still_red": {
+              "type": "boolean"
+            },
+            "to_oid": {
+              "description": "The landing that passed again; `null` while still red, or when\nwhere it ended is not known.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "workflow": {
+              "description": "The workflow's name, or another check's or status's name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "repo",
+            "workflow",
+            "from_oid",
+            "to_oid",
+            "red_since_ms",
+            "green_at_ms",
+            "how",
+            "still_red",
+            "before_window",
+            "red_ms",
+            "red_landings"
+          ],
+          "type": "object"
+        },
         "Release": {
           "anyOf": [
             {
@@ -3292,6 +3397,13 @@
             "next"
           ],
           "type": "object"
+        },
+        "StreakHow": {
+          "enum": [
+            "commit",
+            "retry"
+          ],
+          "type": "string"
         },
         "Trust": {
           "description": "A trust label (NEX-82), in the shape of GitHub's MCP labels. On a row:\nthat row. On `meta`: the strictest label of the rows, what the whole\nresult must be treated as.",

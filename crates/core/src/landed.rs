@@ -25,6 +25,8 @@ use std::time::Duration;
 
 use crate::events::EventRecord;
 
+pub mod health;
+
 /// Landings are mapped this far back (and `:landed` shows at most this).
 pub const REACH: Duration = Duration::from_secs(30 * 24 * 3600);
 
@@ -799,6 +801,11 @@ pub struct LandedRow {
     /// of the same run fail: "passed on retry" (NEX-162). The only
     /// evidence is that failed attempt; ngt never says "flaky".
     pub passed_on_retry: Vec<String>,
+    /// The checks its CI names (NEX-316), as `ci` counts them: each
+    /// workflow with a run on it, and each other check that failed. A
+    /// check outside Actions is named only where it failed: ngt reads
+    /// those names only then.
+    pub checks: Vec<String>,
     /// How long its CI took and waited to start (NEX-162).
     pub timing: CiTiming,
     /// Checks that failed beyond its push and merge-queue workflows, by
@@ -1104,6 +1111,9 @@ pub struct WindowFacts {
     pub hours: Hours,
     /// Each repo in scope with releases read, by name (NEX-313).
     pub releases: Vec<RepoReleases>,
+    /// Each check in the window, with its red streaks (NEX-316). Shared:
+    /// a view clones the feed when it arrives, on the UI loop.
+    pub health: std::sync::Arc<health::Health>,
 }
 
 /// One hour of the window: its landed commits, whether one of them

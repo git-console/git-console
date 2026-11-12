@@ -9321,10 +9321,23 @@ async fn an_old_busy_cache_reads_fast() {
                             })
                         })
                         .collect(),
-                    push: None,
-                    queue: None,
+                    // NEX-316: a chain and whole runs lists, so the
+                    // Health walk and red streaks read what a real cache
+                    // holds.
+                    push: Some(crate::landed::RunsRead {
+                        etag: None,
+                        since_ms: Some(NOW - 31 * DAY),
+                    }),
+                    queue: Some(crate::landed::RunsRead {
+                        etag: None,
+                        since_ms: Some(NOW - 31 * DAY),
+                    }),
                     runs_full: true,
-                    chain: None,
+                    chain: Some(crate::landed::ChainUpdate {
+                        reset: false,
+                        cut_above: None,
+                        rows: landed.iter().map(|&i| (sha(i), 10_000 - i)).collect(),
+                    }),
                     releases: None,
                     frontier: crate::landed::Frontier::Keep,
                     chain_below: None,
@@ -11373,6 +11386,280 @@ mod flow_rows {
             ),
             (None, Some(oid('c')), false)
         );
+    }
+
+    /// NEX-316: main health over the window, from stored rows only, in
+    /// two repos. In org/repo1, CI turned red before the window (b), a
+    /// cancelled run inside the streak (d) settles nothing, and e fixes
+    /// it; f fails and g passes on a re-run, which ends that streak. Lint
+    /// runs only on some commits (a `paths` filter): the commits without
+    /// a run are skipped, never green. In org/repo2 the runs list reaches
+    /// back only to q: o's run passed, but CI's streak crosses p, whose
+    /// runs it does not reach, so its start and time are not known;
+    /// Buildkite's comes from the stored rollups.
+    #[tokio::test]
+    async fn health_streaks_follow_the_stored_runs_in_two_repos() {
+        use crate::landed::health::{How, Now, Skip};
+        use crate::landed::{AttemptJobs, ChainUpdate, EarlierAttempt, RollupChecks, RunFacts};
+        let main = "refs/heads/main";
+        let ids = [80, 70, 50, 45, 40, 30, 20, 10];
+        let shas = ['a', 'b', 'c', 'd', 'e', 'f', '1', '2'];
+        let (_dir, cache) = setup(
+            "health-two-repos",
+            ids.iter()
+                .zip(shas)
+                .map(|(id, c)| ev(*id, "pr_merge", main, c))
+                .collect(),
+        )
+        .await;
+        let commits = ids
+            .iter()
+            .zip(shas)
+            .map(|(id, c)| commit(*id, c, 0, PrLink::Pr(*id), None))
+            .collect();
+        let mut runs = vec![
+            run(1, 1, "CI", 'a', "success", 1),
+            run(2, 1, "CI", 'b', "failure", 1),
+            run(3, 1, "CI", 'c', "failure", 1),
+            run(4, 1, "CI", 'd', "cancelled", 1),
+            run(5, 1, "CI", 'e', "success", 1),
+            run(6, 1, "CI", 'f', "failure", 1),
+            run(7, 1, "CI", '1', "success", 2),
+            run(8, 1, "CI", '2', "success", 1),
+            run(9, 2, "Lint", 'a', "success", 1),
+            run(10, 2, "Lint", 'c', "failure", 1),
+            run(11, 2, "Lint", 'f', "success", 1),
+        ];
+        for r in &mut runs {
+            r.created_at_ms = T - 90 * 60_000 + r.run_id as i64;
+        }
+        let mut l = landed(commits, &ids, runs);
+        l.push = Some(crate::landed::RunsRead {
+            etag: None,
+            since_ms: Some(T - 86_400_000),
+        });
+        l.queue = l.push.clone();
+        l.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: shas
+                .iter()
+                .enumerate()
+                .map(|(i, c)| (oid(*c), i as i64 + 1))
+                .collect(),
+        });
+        cache.record_landed(l, T, T).await.unwrap();
+        let mut facts = landed(vec![], &[], vec![]);
+        facts.run_facts = RunFacts {
+            earlier: vec![EarlierAttempt {
+                run_id: 7,
+                attempt: 2,
+                failed: true,
+            }],
+            jobs: vec![AttemptJobs {
+                run_id: 4,
+                attempt: 1,
+                jobs: 3,
+            }],
+        };
+        cache.record_landed(facts, T, T).await.unwrap();
+        // org/repo2: the runs list holds every run only from q on.
+        cache
+            .record_section_fetch(fetch("s2", T - 1, true, vec![pr(2, 9, "Nine", 10)]))
+            .await
+            .unwrap();
+        let ev2 = |id: u64, c: char| EventRecord {
+            repo_db_id: 2,
+            ..ev(id, "pr_merge", main, c)
+        };
+        cache
+            .record_repo_events(
+                RepoEvents {
+                    repo_db_id: 2,
+                    events: vec![ev2(58, 'o'), ev2(55, 'p'), ev2(50, 'q'), ev2(35, 'r')],
+                    etag: None,
+                    complete_since_ms: Some(T - 30 * 86_400_000),
+                    not_modified: false,
+                    older_cursor: None,
+                },
+                T,
+                T,
+            )
+            .await
+            .unwrap();
+        let mut l = landed(
+            vec![
+                commit(58, 'o', 0, PrLink::Pr(58), None),
+                commit(55, 'p', 0, PrLink::Pr(55), None),
+                commit(50, 'q', 0, PrLink::Pr(50), None),
+                commit(35, 'r', 0, PrLink::Pr(35), None),
+            ],
+            &[58, 55, 50, 35],
+            vec![
+                // o's run is stored from an earlier read; p's is not.
+                run(19, 3, "CI", 'o', "success", 1),
+                run(20, 3, "CI", 'q', "failure", 1),
+                run(21, 3, "CI", 'r', "success", 1),
+            ],
+        );
+        l.repo_db_id = 2;
+        l.push = Some(crate::landed::RunsRead {
+            etag: None,
+            since_ms: Some(T - 52 * 60_000),
+        });
+        l.queue = l.push.clone();
+        l.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('o'), 1), (oid('p'), 2), (oid('q'), 3), (oid('r'), 4)],
+        });
+        l.rollups.states = vec![
+            rollup('o', Some("SUCCESS")),
+            rollup('p', Some("SUCCESS")),
+            rollup('q', Some("FAILURE")),
+            rollup('r', Some("SUCCESS")),
+        ];
+        l.rollups.checks = vec![RollupChecks {
+            oid: oid('q'),
+            failed: vec![failed_check("buildkite/app")],
+            push: vec![failed_check("CI")],
+        }];
+        cache.record_landed(l, T, T).await.unwrap();
+        let since = T - 60 * 60_000;
+        let feed = cache
+            .landed_feed(crate::landed::Filter::default(), since, T, vec![1, 2], true)
+            .await
+            .unwrap();
+        let health = feed.facts.unwrap().health;
+        let at = |id: i64| T - id * 60_000;
+        let rows: Vec<(&str, &str, Now, usize)> = health
+            .checks
+            .iter()
+            .map(|c| (c.repo.as_str(), c.name.as_str(), c.now, c.streaks.len()))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("org/repo1", "CI", Now::Green, 2),
+                ("org/repo1", "Lint", Now::Green, 1),
+                ("org/repo2", "buildkite/app", Now::Green, 1),
+                ("org/repo2", "CI", Now::Green, 1),
+            ]
+        );
+        let ci = &health.checks[0];
+        // Newest first: f, passed on a re-run at g; then b, before the
+        // window, through the cancelled d to e.
+        let (retry, before) = (&ci.streaks[0], &ci.streaks[1]);
+        assert_eq!(retry.from.oid, oid('f'));
+        assert_eq!(
+            retry.to.as_ref().map(|(p, h)| (p.oid.clone(), *h)),
+            Some((oid('1'), How::Retry))
+        );
+        assert_eq!(retry.red_ms(since, T), Some(10 * 60_000));
+        assert_eq!(before.from.oid, oid('b'));
+        assert!(before.before(since));
+        assert_eq!(before.red_since_ms(), Some(at(70)));
+        assert_eq!(before.red, 2);
+        assert_eq!(
+            before
+                .skipped
+                .iter()
+                .map(|(p, w)| (p.oid.clone(), *w))
+                .collect::<Vec<_>>(),
+            [(oid('d'), Skip::Cancelled)]
+        );
+        assert_eq!(before.green_at_ms(), Some(at(40)));
+        assert_eq!(before.red_ms(since, T), Some(20 * 60_000));
+        assert_eq!(ci.retries, Some(1));
+        assert_eq!(ci.last_fix().map(|p| p.oid.clone()), Some(oid('e')));
+        assert_eq!(ci.since.as_ref().map(|p| p.oid.clone()), Some(oid('1')));
+        let lint = &health.checks[1];
+        let s = &lint.streaks[0];
+        assert!(s.start_known, "b has no Lint run: skipped, not green");
+        assert_eq!((s.from.oid.clone(), s.red), (oid('c'), 1));
+        assert_eq!(
+            s.skipped
+                .iter()
+                .map(|(p, w)| (p.oid.clone(), *w))
+                .collect::<Vec<_>>(),
+            [(oid('d'), Skip::NoRun), (oid('e'), Skip::NoRun)]
+        );
+        assert_eq!(s.to.as_ref().map(|(p, _)| p.oid.clone()), Some(oid('f')));
+        let cut = &health.checks[3].streaks[0];
+        assert!(
+            !cut.start_known,
+            "o passed, but p is older than the runs list: it may have failed there"
+        );
+        assert_eq!(cut.red_ms(since, T), None);
+        assert_eq!(health.checks[3].retries, Some(0));
+        let kite = &health.checks[2];
+        assert_eq!(kite.retries, None, "re-runs outside Actions are not read");
+        assert!(kite.streaks[0].start_known);
+        assert_eq!(kite.streaks[0].red_ms(since, T), Some(15 * 60_000));
+        assert_eq!(
+            health.red_ms(since, T),
+            None,
+            "repo2's CI time is not known"
+        );
+        assert_eq!(health.streaks().count(), 5);
+    }
+
+    /// NEX-316 live check (oven-sh/bun, 2026-11-12): the stored chain
+    /// reached back only part of the window, and older landings, some of
+    /// them red, were stored off it. The walk sees only the chain, so a
+    /// streak there is not seen: the check's counts are "at least" and
+    /// the window's red time is not known, never a sum that leaves them
+    /// out. What the chain holds keeps its facts.
+    #[tokio::test]
+    async fn landings_below_the_stored_chain_make_health_not_complete() {
+        use crate::landed::ChainUpdate;
+        let main = "refs/heads/main";
+        let ids = [50, 45, 40, 30, 20];
+        let shas = ['a', 'b', 'c', 'd', 'e'];
+        let (_dir, cache) = setup(
+            "health-below-chain",
+            ids.iter()
+                .zip(shas)
+                .map(|(id, c)| ev(*id, "pr_merge", main, c))
+                .collect(),
+        )
+        .await;
+        let commits = ids
+            .iter()
+            .zip(shas)
+            .map(|(id, c)| commit(*id, c, 0, PrLink::Pr(*id), None))
+            .collect();
+        let runs = vec![
+            run(1, 1, "CI", 'a', "failure", 1),
+            run(2, 1, "CI", 'b', "success", 1),
+            run(3, 1, "CI", 'c', "success", 1),
+            run(4, 1, "CI", 'd', "failure", 1),
+            run(5, 1, "CI", 'e', "success", 1),
+        ];
+        let mut l = landed(commits, &ids, runs);
+        l.push = Some(crate::landed::RunsRead {
+            etag: None,
+            since_ms: Some(T - 86_400_000),
+        });
+        l.queue = l.push.clone();
+        // a and b landed, but the chain holds only c, d and e.
+        l.chain = Some(ChainUpdate {
+            reset: false,
+            cut_above: None,
+            rows: vec![(oid('c'), 1), (oid('d'), 2), (oid('e'), 3)],
+        });
+        cache.record_landed(l, T, T).await.unwrap();
+        let since = T - 60 * 60_000;
+        let feed = cache
+            .landed_feed(crate::landed::Filter::default(), since, T, vec![1], true)
+            .await
+            .unwrap();
+        let health = feed.facts.unwrap().health;
+        let ci = &health.checks[0];
+        assert_eq!(ci.streaks.len(), 1, "a's streak is not on the chain");
+        assert!(ci.streaks[0].start_known, "c passed right before d");
+        assert!(!ci.complete, "a streak below the chain is not seen");
+        assert_eq!(health.red_ms(since, T), None);
     }
 
     fn rollup(c: char, state: Option<&str>) -> RollupRead {

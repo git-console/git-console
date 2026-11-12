@@ -248,6 +248,15 @@ pub struct LandedMeta {
     pub ci_took_count: Option<u64>,
     pub ci_took_median_ms: Option<i64>,
     pub ci_took_p90_ms: Option<i64>,
+    /// Each red streak of a check on a default branch in scope that
+    /// reaches into the window (NEX-316), per check newest first.
+    /// `null`: not read.
+    pub red_streaks: Option<Vec<RedStreak>>,
+    /// How long the default branches were red in the window (NEX-316):
+    /// per repo, the time at least one check was red, summed over the
+    /// repos. `null`: not read, a streak's time in the window is not
+    /// known, or a landing the stored runs do not reach may hide one.
+    pub red_ms: Option<i64>,
     /// With `--repo`: whether that repo is in my world: a repo of my
     /// sections, of `[changes] repos` (also before its first sync), or one
     /// that was there lately. `false`: ngt reads no data for it, so 0 rows
@@ -403,6 +412,44 @@ pub struct Red {
     /// When the first red commit of the streak landed (NEX-162); `null`
     /// when no green run is stored, or its landing is not.
     pub red_since_ms: Option<i64>,
+}
+
+/// One red streak of one check on a default branch (NEX-316): it opens
+/// at the first failure after a pass and closes at the next pass, also a
+/// pass on a re-run of the same commit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct RedStreak {
+    pub repo: String,
+    /// The workflow's name, or another check's or status's name.
+    pub workflow: String,
+    /// Its first red landing seen.
+    pub from_oid: String,
+    /// The landing that passed again; `null` while still red, or when
+    /// where it ended is not known.
+    pub to_oid: Option<String>,
+    /// When `from_oid` landed, when the check turned red there; `null`
+    /// when the stored runs do not reach back to a pass before it.
+    pub red_since_ms: Option<i64>,
+    /// When `to_oid` landed.
+    pub green_at_ms: Option<i64>,
+    /// How it ended: `commit` (a newer commit passed) or `retry` (a
+    /// re-run of a commit passed after its first attempt failed); `null`
+    /// while still red, or when not known.
+    pub how: Option<StreakHow>,
+    pub still_red: bool,
+    /// It was red at the window's start.
+    pub before_window: bool,
+    /// How long it was red inside the window; `null` when not known.
+    pub red_ms: Option<i64>,
+    /// Its red landings.
+    pub red_landings: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StreakHow {
+    Commit,
+    Retry,
 }
 
 /// Per repo: the newest landed commit and the CI on it.

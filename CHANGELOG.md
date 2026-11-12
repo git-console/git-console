@@ -7,6 +7,18 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Landed has a Health tab (NEX-316, `7`): one row per check of the
+  default branches in the window, with red now or not, its red streaks,
+  how long it was red, re-runs that passed and the landing that last
+  fixed it. The preview lists each streak: where it started, how it
+  ended (`fixed by #16729`, `passed on retry at #16727`, `still red`),
+  and the landings inside it that settled nothing. A pass on a re-run
+  ends a streak. A commit with no run of a workflow, or only a
+  cancelled run, is skipped, never green; a streak across landings the
+  stored runs do not reach says "not known". Enter lists the check's
+  landings through a new `/` term, `check:`. `ngt landed` and the MCP
+  `landed` tool add `meta.red_streaks` and `meta.red_ms`. No new
+  GitHub reads.
 - Activity, the `:ci` board and search show bot or person (NEX-376).
   Activity reads each actor's account type from the answer it already
   reads (no new request) and marks a bot `(dependabot)`, faint and

@@ -5320,6 +5320,7 @@ mod tests {
             size: None,
             ci_on: None,
             cancelled: vec![],
+            checks: Vec::new(),
             passed_on_retry: vec![],
             timing: Default::default(),
             failed_checks: Vec::new(),

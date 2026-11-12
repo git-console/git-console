@@ -39,6 +39,7 @@ contract where the two differ; the table says where.
 | `themes.html` | Themes and the `:theme` picker | NEX-256 | built: palettes and picker A (docked); its variant and background rows name the config keys instead of `tab` and `b` keys |
 | `cendre.html` | Cendre in real frames: hard, medium, soft, and light hard, medium, soft | NEX-306 | built: written by the shots test (`NGT_SHOTS_THEME`), not by hand. The founder checks it, then the theme in a real terminal |
 | `landed.html` | Landed at 120x35 | NEX-262, NEX-255 | built: strip, hourly bar, red line, tabs, rows, `n`/`N`, change marks |
+| `landed-health.html` | Landed: main health over the window (options A, B, C) | NEX-316 | built: option B, the Health tab (founder 2026-11-12). A pass on retry ends a streak, not the frames' NEX-335 rule. `→` and `×` are East Asian Ambiguous: the rows count streaks with a number (`2`, not `2×`), the preview says `red 2 times`, and a streak reads `#16722 · fixed by #16729`. Enter lists the check's landings through a new `/` term, `check:` |
 
 Real frames of built views, with the terminal's tones, come from the
 shots tool (`crates/tui/AGENTS.md`); compare them with these mockups
@@ -811,10 +812,77 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   Direct (`is:direct`), Bots (`is:bot`), Unreleased (`is:unreleased`,
   NEX-313, added last), each with how many rows it
   shows with the `/` filter on top; Red's count in alert; Tab and
-  `1`-`6` switch; an empty tab says so and names `1`. A new read of the
+  `1`-`7` switch; an empty tab says so and names `1`. The seventh tab,
+  Health (NEX-316), lists checks, not landings: see below. A new read of the
   same window marks (`✦`) and tints a new landing (the accent) and CI
   that failed since (alert), as the PR list does; a branch that newly
   turned red tints the red line. A wider read (`m`) marks nothing.
+- Landed's Health tab (NEX-316, founder 2026-11-12, option B of
+  `landed-health.html`): how often and how long each default branch was
+  red in the window, and which landing fixed it. One row per check in
+  the window: an Actions workflow (`push` or `merge_group`) with a run
+  on a landing in the window, or a check outside Actions (another app,
+  a commit status) that failed in the window, and any check with a
+  streak that reaches into it. Columns: NOW (`✓ green`, `✗ red`, `? not
+  known`: the check at its newest result), REPO (left out when the feed
+  reads one repo), CHECK, RED (its streaks in the window), RED FOR (their
+  time in the window), RETRY (landings in the window that passed on a
+  re-run; `?` outside Actions: ngt reads re-runs of Actions only, never
+  0) and LAST FIX (the newest landing that passed again after a streak,
+  never a re-run, with its age). Red now first, then the most streaks,
+  then the longest red, then by repo and name. The tab counts the rows;
+  `/` does not apply to them. Under the rows, as room allows, what the
+  marks mean: `+ red before the window: at least this long` (a time
+  with `+` counts from the window's start), `+ at least: the stored data
+  does not reach every landing` (a count with `+`, or a time not known),
+  `? not known: ngt reads re-runs of Actions only`, how many landings in
+  the window are not settled (`at least` when the rows read stop at the
+  row limit), and the repos the scope hides. The preview (or the detail
+  below the rows) says where the check stands (`Now ✓ green since
+  #16729, 4h ago`), the window's sum (`Window red 3 times · 1h 42m in
+  all`, `retry 1`), then each streak, newest first: its time, where it
+  started (`red before the window` when before it) and how it ended
+  (`fixed by #16729`, `passed on retry at #16727`, `still red`, `end not
+  known`), its red landings, `start not known`, and the landings inside
+  it that settled nothing (`#16719 cancelled, skipped`, `#16720 not
+  named, skipped`, `3 without a run, skipped`). Enter lists the check's
+  landings on the All tab through `/` (`repo:astral-sh/uv check:CI`); Esc
+  clears it, `7` goes back to the same check. `m` widens the window as
+  in the other tabs (7, 14, 30 days). No summary line: the red line
+  already says since when a branch is red now (founder 2026-11-12: an
+  open streak alone shows no summary).
+  The streak rule, from stored data only (`workflow_runs`, the stored
+  rollups and `main_chain`; no new read). Per check along the
+  first-parent chain, oldest first, each landing's mark: an Actions
+  workflow by its newest run on the commit (a run cancelled before any
+  job ran is no run), a check outside Actions by GitHub's stored rollup
+  (a pass passes every check; a failure fails the checks it names).
+  - A streak opens at the first failure after a pass and closes at the
+    next pass. A pass on a re-run of the same commit also closes it
+    (`how: retry`; this replaced the NEX-335 note's rule: a re-run that
+    passed is no fix, but main was green again).
+  - A commit with no run of that workflow (a `paths` filter, a commit
+    inside a push), only a cancelled run, a run still going, or a
+    failed rollup that does not name the check is skipped: it settles
+    nothing, never ends a streak and is never green.
+  - A commit the stored results do not reach (older than both runs
+    lists' reach with no run stored, a rollup not read) makes a streak
+    across it not known: its start, or its end, and so its time. A
+    stored rollup that names a push workflow as failed still marks it
+    red there (NEX-356). Not known at the newest end only waits, as a
+    running one. A landing in reach that is stored below the stored
+    chain's oldest commit (the chain does not reach it yet; live check on
+    oven-sh/bun, 2026-11-12) cannot be placed: it counts as one landing
+    not reached before the chain, so every check's counts there are
+    "at least" and `red_ms` is not known.
+  - A streak whose first red landing is before the window's start says
+    `red before the window`; its time in the window counts from the
+    window's start, and its true start stays in the JSON.
+  - Time red is from the first red landing to the landing that passed
+    again, by landing times (the end of a run is stored for Actions
+    only).
+  The walk reads the whole chain in reach (30 days), so a streak open
+  at the window's start knows where it began.
 - Landed's releases (NEX-313): what waits to ship, from the stored
   list of releases and the stored first-parent chain, with no new read.
   - Under the summary (and the red line), one line. With one repo in

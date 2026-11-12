@@ -45,6 +45,8 @@ pub const UNTRUSTED_LANDED: &[&str] = &[
     "failed_checks",
     // A tag's name (NEX-313).
     "unreleased",
+    // Workflow and check names (NEX-316).
+    "red_streaks",
 ];
 
 /// Where an agent stopped reading the event store: the cache that gave the
@@ -332,11 +334,24 @@ pub fn landed_meta(
     now_ms: i64,
     vis: &Visibility,
 ) -> Value {
+    let health = feed.facts.as_ref().map(|w| w.health.as_ref());
+    // NEX-316: the streaks name checks, which is host text.
     let trust = Trust::strictest(
         feed.rows
             .iter()
-            .map(|row| Trust::host_text(vis.of_name(&row.repo))),
+            .map(|row| row.repo.as_str())
+            .chain(
+                health
+                    .iter()
+                    .flat_map(|h| h.checks.iter().map(|c| c.repo.as_str())),
+            )
+            .map(|repo| Trust::host_text(vis.of_name(repo))),
     );
+    let red_streaks = health.map(|h| {
+        h.streaks()
+            .map(|(c, s)| red_streak(c, s, feed.since_ms, now_ms))
+            .collect()
+    });
     value(LandedRecord::Meta(r::LandedMeta {
         schema: SCHEMA,
         command: "landed",
@@ -358,6 +373,8 @@ pub fn landed_meta(
         ci_took_count: feed.facts.as_ref().map(|w| w.took.n),
         ci_took_median_ms: feed.facts.as_ref().and_then(|w| w.took.median_ms),
         ci_took_p90_ms: feed.facts.as_ref().and_then(|w| w.took.p90_ms),
+        red_streaks,
+        red_ms: health.and_then(|h| h.red_ms(feed.since_ms, now_ms)),
         repo_in_world: repo.in_world,
         repo_not_found_at_ms: repo.not_found_at_ms,
         repo_status: repo.status.map(crate::events::RepoAsked::code),
@@ -365,6 +382,32 @@ pub fn landed_meta(
         untrusted_fields: UNTRUSTED_LANDED,
         trust,
     }))
+}
+
+/// One red streak in the window (NEX-316).
+fn red_streak(
+    c: &crate::landed::health::Check,
+    s: &crate::landed::health::Streak,
+    since_ms: i64,
+    now_ms: i64,
+) -> r::RedStreak {
+    use crate::landed::health::How;
+    r::RedStreak {
+        repo: clean(&c.repo),
+        workflow: clean(&c.name),
+        from_oid: s.from.oid.clone(),
+        to_oid: s.to.as_ref().map(|(p, _)| p.oid.clone()),
+        red_since_ms: s.red_since_ms(),
+        green_at_ms: s.green_at_ms(),
+        how: s.to.as_ref().map(|(_, how)| match how {
+            How::Commit => r::StreakHow::Commit,
+            How::Retry => r::StreakHow::Retry,
+        }),
+        still_red: s.still_red(),
+        before_window: s.before(since_ms),
+        red_ms: s.red_ms(since_ms, now_ms),
+        red_landings: s.red,
+    }
 }
 
 fn pr(link: PrLink) -> r::PrLink {
@@ -1474,6 +1517,7 @@ mod tests {
             }),
             ci_on: Some("d".repeat(40)),
             cancelled: vec![],
+            checks: Vec::new(),
             passed_on_retry: vec!["Tests".into()],
             timing: crate::landed::CiTiming {
                 took_ms: Some(600_000),
@@ -4043,6 +4087,7 @@ mod golden {
             size: None,
             ci_on: None,
             cancelled: vec![],
+            checks: Vec::new(),
             passed_on_retry: vec![],
             timing: Default::default(),
             failed_checks: Vec::new(),
@@ -4178,6 +4223,43 @@ mod golden {
         assert_eq!(some[0]["files_listed"], 2);
     }
 
+    /// NEX-316: one check of the private o/r with three streaks in the
+    /// window 1..10: red before it and fixed by a commit, ended by a
+    /// re-run, and still red. A check name is host text.
+    fn golden_health() -> crate::landed::health::Health {
+        use crate::landed::health::{Check, Health, How, Now, Point, Streak};
+        let at = |c: char, ms: i64| Point {
+            oid: c.to_string().repeat(40),
+            pr: PrLink::Pr(ms as u64 + 1),
+            landed_at_ms: ms,
+        };
+        let streak = |from: Point, known: bool, to: Option<(Point, How)>| Streak {
+            last_red_ms: from.landed_at_ms,
+            from,
+            start_known: known,
+            to,
+            cut: false,
+            red: 1,
+            skipped: Vec::new(),
+        };
+        Health {
+            checks: vec![Check {
+                repo: "o/r".into(),
+                name: "CI \u{1b}[31m".into(),
+                actions: true,
+                now: Now::Red,
+                since: Some(at('e', 8)),
+                streaks: vec![
+                    streak(at('e', 8), true, None),
+                    streak(at('c', 4), true, Some((at('d', 6), How::Retry))),
+                    streak(at('a', 0), false, Some((at('b', 3), How::Commit))),
+                ],
+                retries: Some(1),
+                complete: true,
+            }],
+        }
+    }
+
     #[test]
     fn every_record_shape_is_golden() {
         let mut out: Vec<Value> = Vec::new();
@@ -4216,6 +4298,7 @@ mod golden {
             facts: Some(crate::landed::WindowFacts {
                 reverted: 1,
                 took: crate::landed::Took::of(vec![60_000, 120_000, 540_000]),
+                health: golden_health().into(),
                 ..Default::default()
             }),
             since_ms: 1,

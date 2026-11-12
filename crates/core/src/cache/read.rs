@@ -5067,6 +5067,14 @@ fn landed_rows<P: rusqlite::Params>(
             .map(|r| r.name.clone())
             .collect();
         let timing = crate::landed::CiTiming::of(&refs);
+        // NEX-316: the checks its CI names, for `check:`.
+        let mut checks: Vec<String> = crate::landed::newest_runs(&refs)
+            .into_iter()
+            .map(|r| r.name.clone())
+            .chain(failed_checks.iter().map(|c| c.name.clone()))
+            .collect();
+        checks.sort();
+        checks.dedup();
         // Why it did not pass (NEX-335): the cancelled workflows.
         let cancelled: Vec<String> = if ci == Ci::Cancelled {
             crate::landed::newest_runs(&refs)
@@ -5230,6 +5238,7 @@ fn landed_rows<P: rusqlite::Params>(
             ci_on,
             cancelled,
             passed_on_retry,
+            checks,
             timing,
             failed_checks,
             release,
@@ -6075,13 +6084,334 @@ fn window_facts(
         .into_iter()
         .flatten()
         .collect();
+    let health = std::sync::Arc::new(window_health(tx, &in_scope, since_ms, now_ms)?);
     Ok(crate::landed::WindowFacts {
         reverted: reverted.max(0) as u64,
         took,
         main,
         hours: Default::default(),
         releases,
+        health,
     })
+}
+
+/// Each check of the default branches in scope over the window, with
+/// its red streaks (NEX-316), from the stored chain, runs and rollups
+/// only. The walk reads the whole chain in `REACH`: a streak open at the
+/// window's start began before it.
+fn window_health(
+    tx: &Connection,
+    repos: &[u64],
+    since_ms: i64,
+    now_ms: i64,
+) -> Result<crate::landed::health::Health> {
+    use crate::landed::health::{
+        Check, Health, Mark, Now, Point, no_run_mark, rollup_mark, run_mark,
+    };
+    use crate::landed::{PrLink, REACH, Rollup};
+    use std::collections::{BTreeMap, HashMap};
+    let ids = serde_json::to_string(repos).map_err(|e| Error::Internal(e.to_string()))?;
+    let from_ms = now_ms.saturating_sub(REACH.as_millis() as i64);
+    // One landing on a chain: its place, the point a streak names, its
+    // rollup and the failed names of it, and whether both runs lists
+    // reach back to it.
+    struct Landing {
+        point: Point,
+        rollup: Rollup,
+        failed: Option<Vec<String>>,
+        complete: bool,
+        /// On the stored chain: else stored below it, not placed.
+        reached: bool,
+    }
+    let mut chains: BTreeMap<i64, (String, Vec<(i64, Landing)>)> = BTreeMap::new();
+    {
+        let mut stmt = tx
+            .prepare_cached(
+                "SELECT m.repo_db_id, r.full_name, m.seq, m.oid, c.pr_state, c.pr_number,
+                        e.occurred_at_ms, c.rollup_read_ms IS NOT NULL, c.rollup_state,
+                        c.rollup_failed, c.rollup_failed_push,
+                        e.occurred_at_ms >= max(s.push_since_ms, s.queue_since_ms)
+                 FROM json_each(?1) j
+                 CROSS JOIN main_chain m ON m.repo_db_id = j.value
+                 JOIN repos r ON r.repo_db_id = m.repo_db_id
+                 JOIN landed_commits c ON c.repo_db_id = m.repo_db_id AND c.oid = m.oid
+                 JOIN events e ON e.event_key = c.event_key
+                 LEFT JOIN landed_sync s ON s.repo_db_id = m.repo_db_id
+                 WHERE e.occurred_at_ms >= ?2",
+            )
+            .map_err(|e| Error::cache("prepare health chain", e))?;
+        type Raw = (
+            (i64, String, i64, String, String, Option<i64>, i64),
+            (
+                bool,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+                Option<bool>,
+            ),
+        );
+        let rows = stmt
+            .query_map(params![ids, from_ms], |r| {
+                Ok((
+                    (
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get(2)?,
+                        r.get(3)?,
+                        r.get(4)?,
+                        r.get(5)?,
+                        r.get(6)?,
+                    ),
+                    (r.get(7)?, r.get(8)?, r.get(9)?, r.get(10)?, r.get(11)?),
+                ))
+            })
+            .map_err(|e| Error::cache("read health chain", e))?;
+        for row in rows {
+            let (
+                (repo, name, seq, oid, pr_state, pr_number, at),
+                (read, state, failed, push, complete),
+            ): Raw = row.map_err(|e| Error::cache("read health landing", e))?;
+            let pr = match (pr_state.as_str(), pr_number) {
+                ("pr", Some(n)) => PrLink::Pr(positive(n, "PR number")?),
+                ("none", _) => PrLink::None,
+                _ => PrLink::Unknown,
+            };
+            let rollup = Rollup::of(read, state.as_deref());
+            // Failed names, when read: other checks, then the failed
+            // push workflows (NEX-356).
+            let failed = match (failed.as_deref(), rollup) {
+                (Some(f), Rollup::Failure) => Some(
+                    stored_checks(Some(f))?
+                        .into_iter()
+                        .chain(stored_checks(push.as_deref())?)
+                        .map(|c| c.name)
+                        .collect(),
+                ),
+                _ => None,
+            };
+            chains
+                .entry(repo)
+                .or_insert_with(|| (name, Vec::new()))
+                .1
+                .push((
+                    seq,
+                    Landing {
+                        point: Point {
+                            oid,
+                            pr,
+                            landed_at_ms: at,
+                        },
+                        rollup,
+                        failed,
+                        complete: complete.unwrap_or(false),
+                        reached: true,
+                    },
+                ));
+        }
+    }
+    // Oldest first, by place on the chain.
+    for (_, chain) in chains.values_mut() {
+        chain.sort_unstable_by_key(|(seq, _)| *seq);
+    }
+    // A landing in reach stored below the chain's oldest commit (the
+    // chain does not reach it yet; live check on oven-sh/bun): the walk
+    // cannot place it, so a streak there is not seen. It goes before the
+    // chain as a landing not reached: every check's mark there is not
+    // known (live check, NEX-316).
+    {
+        let mut stmt = tx
+            .prepare_cached(
+                "SELECT c.repo_db_id, c.oid, c.pr_state, c.pr_number, e.occurred_at_ms
+                 FROM json_each(?1) j
+                 CROSS JOIN landed_commits c ON c.repo_db_id = j.value
+                 JOIN events e ON e.event_key = c.event_key
+                 WHERE e.occurred_at_ms >= ?2
+                   AND NOT EXISTS (SELECT 1 FROM main_chain m
+                                   WHERE m.repo_db_id = c.repo_db_id AND m.oid = c.oid)",
+            )
+            .map_err(|e| Error::cache("prepare health landings off the chain", e))?;
+        let rows = stmt
+            .query_map(params![ids, from_ms], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<i64>>(3)?,
+                    r.get::<_, i64>(4)?,
+                ))
+            })
+            .map_err(|e| Error::cache("read health landings off the chain", e))?;
+        let mut below: HashMap<i64, Point> = HashMap::new();
+        for row in rows {
+            let (repo, oid, pr_state, pr_number, at) =
+                row.map_err(|e| Error::cache("read health landing off the chain", e))?;
+            let Some((_, chain)) = chains.get(&repo) else {
+                continue;
+            };
+            let oldest = chain.iter().map(|(_, l)| l.point.landed_at_ms).min();
+            if oldest.is_none_or(|o| at >= o)
+                || below.get(&repo).is_some_and(|p| p.landed_at_ms >= at)
+            {
+                continue;
+            }
+            let pr = match (pr_state.as_str(), pr_number) {
+                ("pr", Some(n)) => PrLink::Pr(positive(n, "PR number")?),
+                ("none", _) => PrLink::None,
+                _ => PrLink::Unknown,
+            };
+            below.insert(
+                repo,
+                Point {
+                    oid,
+                    pr,
+                    landed_at_ms: at,
+                },
+            );
+        }
+        for (repo, point) in below {
+            if let Some((_, chain)) = chains.get_mut(&repo) {
+                let first = chain.first().map_or(1, |(seq, _)| *seq);
+                chain.insert(
+                    0,
+                    (
+                        first - 1,
+                        Landing {
+                            point,
+                            rollup: Rollup::NotRead,
+                            failed: None,
+                            complete: false,
+                            reached: false,
+                        },
+                    ),
+                );
+            }
+        }
+    }
+    // Each chain commit's place.
+    let mut places: HashMap<(i64, &str), i64> = HashMap::new();
+    for (repo, (_, chain)) in &chains {
+        for (seq, l) in chain.iter().filter(|(_, l)| l.reached) {
+            places.insert((*repo, l.point.oid.as_str()), *seq);
+        }
+    }
+    // The newest run of each workflow on each chain commit, as `ci_of`
+    // counts runs: a run cancelled before any job is no run (NEX-335).
+    // Runs on commits off the chain (a merge queue's) are left out.
+    type Run = (i64, i64, i64, String, String, Option<String>, bool);
+    let mut runs: HashMap<i64, BTreeMap<(u64, i64), Run>> = HashMap::new();
+    let mut names: HashMap<i64, BTreeMap<u64, (i64, String)>> = HashMap::new();
+    {
+        let mut stmt = tx
+            .prepare_cached(
+                "SELECT w.repo_db_id, w.head_sha, w.workflow_id, w.name, w.status, w.conclusion,
+                        w.created_at_ms, w.run_id, w.attempt, w.failed_attempt IS NOT NULL
+                 FROM json_each(?1) j
+                 CROSS JOIN workflow_runs w ON w.repo_db_id = j.value
+                 WHERE w.conclusion IS NOT 'cancelled' OR w.jobs IS NOT 0",
+            )
+            .map_err(|e| Error::cache("prepare health runs", e))?;
+        let found = stmt
+            .query_map([&ids], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                    (
+                        r.get::<_, i64>(6)?,
+                        r.get::<_, i64>(7)?,
+                        r.get::<_, i64>(8)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, Option<String>>(5)?,
+                        r.get::<_, bool>(9)?,
+                    ),
+                ))
+            })
+            .map_err(|e| Error::cache("read health runs", e))?;
+        for row in found {
+            let (repo, sha, workflow, run) = row.map_err(|e| Error::cache("read health run", e))?;
+            let Some(&seq) = places.get(&(repo, sha.as_str())) else {
+                continue;
+            };
+            let workflow = positive(workflow, "workflow ID")?;
+            // The newest name of each workflow.
+            match names.entry(repo).or_default().entry(workflow) {
+                std::collections::btree_map::Entry::Vacant(e) => {
+                    e.insert((run.0, run.3.clone()));
+                }
+                std::collections::btree_map::Entry::Occupied(mut e) if run.0 > e.get().0 => {
+                    e.insert((run.0, run.3.clone()));
+                }
+                std::collections::btree_map::Entry::Occupied(_) => {}
+            }
+            let newest = runs.entry(repo).or_default();
+            match newest.get(&(workflow, seq)) {
+                Some(old) if (old.0, old.1, old.2) >= (run.0, run.1, run.2) => {}
+                _ => {
+                    newest.insert((workflow, seq), run);
+                }
+            }
+        }
+    }
+    drop(places);
+    let mut checks = Vec::new();
+    for (repo, (name, chain)) in &chains {
+        let runs = runs.remove(repo).unwrap_or_default();
+        let workflows = names.remove(repo).unwrap_or_default();
+        for (workflow, (_, wf_name)) in &workflows {
+            let marks: Vec<(&Point, Mark)> = chain
+                .iter()
+                .map(|(seq, l)| {
+                    let mark = match runs.get(&(*workflow, *seq)) {
+                        _ if !l.reached => Mark::NotKnown,
+                        Some((.., status, conclusion, failed_attempt)) => {
+                            run_mark(status, conclusion.as_deref(), *failed_attempt)
+                        }
+                        None => no_run_mark(l.complete, l.failed.as_deref(), wf_name),
+                    };
+                    (&l.point, mark)
+                })
+                .collect();
+            checks.push((check(name, wf_name, true), marks));
+        }
+        // Checks outside Actions: the names failed rollups list, less
+        // the push workflows the runs name (NEX-356).
+        let mut others: std::collections::BTreeSet<&str> = Default::default();
+        for (_, l) in chain {
+            for n in l.failed.iter().flatten() {
+                if !workflows.values().any(|(_, w)| w == n) {
+                    others.insert(n);
+                }
+            }
+        }
+        for other in others {
+            let marks = chain
+                .iter()
+                .map(|(_, l)| {
+                    let mark = if l.reached {
+                        rollup_mark(l.rollup, l.failed.as_deref(), other)
+                    } else {
+                        Mark::NotKnown
+                    };
+                    (&l.point, mark)
+                })
+                .collect();
+            checks.push((check(name, other, false), marks));
+        }
+    }
+    fn check(repo: &str, name: &str, actions: bool) -> Check {
+        Check {
+            repo: repo.to_owned(),
+            name: name.to_owned(),
+            actions,
+            now: Now::NotKnown,
+            since: None,
+            streaks: Vec::new(),
+            retries: None,
+            complete: true,
+        }
+    }
+    Ok(Health::of(checks, since_ms, now_ms))
 }
 
 /// One repo's releases and what waits for one (NEX-313), from the stored
