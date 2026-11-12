@@ -54,6 +54,7 @@ the founder are tracked in Linear, not here.
 | `51-callgrind-symbol-loading.md` | Zero instruction counts: Valgrind 3.22 skipped a PIE's symbols when its RW segments merged (bug 492663); the bench links with one RW segment | #410 |
 | `52-smart-fetching.md` | How ngt fetches against peers and research; ranked next changes; prefetch waits for the cursor to rest (detail reads −90 %); the journey's fake answered stale details; quiet timings favour busier builds | Founder request |
 | `53-global-scope.md` | Global scope across views: what k9s, Kibana, Graphite, GitKraken, Gitify and GitHub do; user demand; founder decisions (show only, named scopes, whole TUI, exact names); `53-mockups/` holds the scope mockup | NEX-320, NEX-269 |
+| `55-delta-walks.md` | Delta walks for large sections: what only the full walk reads (CI, read mark, stack), a design with a margin, a count check and by-ID reads for running CI, a cost model, the simpler choice of slowing the walk by size, and the decisions and evidence needed first | #461 |
 | `56-recovery-soak.md` | A 30-minute soak with the CLI on the TUI's cache: 60 CLI runs and the integrity checks pass; `doctor --verify` warns about a right landed link when GitHub lists no PR for a merge commit; one 43 s doctor run; RSS not settled on a new cache | #413 |
 
 ## Corrections to the handoff brief found by this research

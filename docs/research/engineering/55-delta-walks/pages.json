@@ -1,0 +1,224 @@
+[
+ {
+  "repo": "NixOS/nixpkgs",
+  "page": 0,
+  "first": 10,
+  "rows": 10,
+  "s": 1.92,
+  "cost": 1,
+  "total": 12716,
+  "pending": 4
+ },
+ {
+  "repo": "NixOS/nixpkgs",
+  "page": 1,
+  "first": 25,
+  "rows": 25,
+  "s": 2.99,
+  "cost": 1,
+  "total": 12716,
+  "pending": 1
+ },
+ {
+  "repo": "NixOS/nixpkgs",
+  "page": 2,
+  "first": 25,
+  "rows": 25,
+  "s": 2.78,
+  "cost": 1,
+  "total": 12716,
+  "pending": 1
+ },
+ {
+  "repo": "NixOS/nixpkgs",
+  "page": 3,
+  "first": 25,
+  "rows": 25,
+  "s": 2.86,
+  "cost": 1,
+  "total": 12716,
+  "pending": 0
+ },
+ {
+  "repo": "NixOS/nixpkgs",
+  "page": 4,
+  "first": 25,
+  "rows": 25,
+  "s": 3.06,
+  "cost": 1,
+  "total": 12716,
+  "pending": 0
+ },
+ {
+  "repo": "NixOS/nixpkgs",
+  "page": 5,
+  "first": 25,
+  "rows": 25,
+  "s": 3.12,
+  "cost": 1,
+  "total": 12716,
+  "pending": 1
+ },
+ {
+  "repo": "NixOS/nixpkgs",
+  "by_id": 10,
+  "s": 1.34,
+  "cost": 1,
+  "errors": 0
+ },
+ {
+  "repo": "NixOS/nixpkgs",
+  "by_id": 25,
+  "s": 2.39,
+  "cost": 1,
+  "errors": 0
+ },
+ {
+  "repo": "rust-lang/rust",
+  "page": 0,
+  "first": 10,
+  "rows": 10,
+  "s": 2.64,
+  "cost": 1,
+  "total": 1422,
+  "pending": 4
+ },
+ {
+  "repo": "rust-lang/rust",
+  "page": 1,
+  "first": 25,
+  "rows": 25,
+  "s": 2.8,
+  "cost": 1,
+  "total": 1422,
+  "pending": 1
+ },
+ {
+  "repo": "rust-lang/rust",
+  "page": 2,
+  "first": 25,
+  "rows": 25,
+  "s": 3.05,
+  "cost": 1,
+  "total": 1422,
+  "pending": 0
+ },
+ {
+  "repo": "rust-lang/rust",
+  "page": 3,
+  "first": 25,
+  "rows": 25,
+  "s": 3.4,
+  "cost": 1,
+  "total": 1422,
+  "pending": 0
+ },
+ {
+  "repo": "rust-lang/rust",
+  "page": 4,
+  "first": 25,
+  "rows": 25,
+  "s": 3.64,
+  "cost": 1,
+  "total": 1422,
+  "pending": 0
+ },
+ {
+  "repo": "rust-lang/rust",
+  "page": 5,
+  "first": 25,
+  "rows": 25,
+  "s": 4.94,
+  "cost": 1,
+  "total": 1422,
+  "pending": 0
+ },
+ {
+  "repo": "rust-lang/rust",
+  "by_id": 10,
+  "s": 1.2,
+  "cost": 1,
+  "errors": 0
+ },
+ {
+  "repo": "rust-lang/rust",
+  "by_id": 25,
+  "s": 2.42,
+  "cost": 1,
+  "errors": 0
+ },
+ {
+  "repo": "kubernetes/kubernetes",
+  "page": 0,
+  "first": 10,
+  "rows": 10,
+  "s": 1.95,
+  "cost": 1,
+  "total": 1352,
+  "pending": 6
+ },
+ {
+  "repo": "kubernetes/kubernetes",
+  "page": 1,
+  "first": 25,
+  "rows": 25,
+  "s": 4.22,
+  "cost": 1,
+  "total": 1352,
+  "pending": 12
+ },
+ {
+  "repo": "kubernetes/kubernetes",
+  "page": 2,
+  "first": 25,
+  "rows": 25,
+  "s": 5.38,
+  "cost": 1,
+  "total": 1352,
+  "pending": 18
+ },
+ {
+  "repo": "kubernetes/kubernetes",
+  "page": 3,
+  "first": 25,
+  "rows": 25,
+  "s": 5.74,
+  "cost": 1,
+  "total": 1352,
+  "pending": 17
+ },
+ {
+  "repo": "kubernetes/kubernetes",
+  "page": 4,
+  "first": 25,
+  "rows": 25,
+  "s": 4.26,
+  "cost": 1,
+  "total": 1352,
+  "pending": 14
+ },
+ {
+  "repo": "kubernetes/kubernetes",
+  "page": 5,
+  "first": 25,
+  "rows": 25,
+  "s": 5.94,
+  "cost": 1,
+  "total": 1352,
+  "pending": 19
+ },
+ {
+  "repo": "kubernetes/kubernetes",
+  "by_id": 10,
+  "s": 1.36,
+  "cost": 1,
+  "errors": 0
+ },
+ {
+  "repo": "kubernetes/kubernetes",
+  "by_id": 25,
+  "s": 4.09,
+  "cost": 1,
+  "errors": 0
+ }
+]

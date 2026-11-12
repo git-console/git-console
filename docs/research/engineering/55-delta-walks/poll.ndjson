@@ -1,0 +1,711 @@
+{"kind": "poll", "n": 1, "at": "2026-11-11T19:19:24Z"}
+{"kind": "poll", "n": 2, "at": "2026-11-11T19:19:48Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:19:45Z", "mark": "2026-11-11T19:19:08Z", "late": false, "at": "2026-11-11T19:19:59Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:02Z"}
+{"kind": "poll", "n": 3, "at": "2026-11-11T19:20:07Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:20:23Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": false, "same_head": true, "m": ["UNKNOWN", "UNKNOWN"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:20:23Z"}
+{"kind": "poll", "n": 4, "at": "2026-11-11T19:20:26Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:20:31Z", "mark": "2026-11-11T19:19:45Z", "late": false, "at": "2026-11-11T19:20:39Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 1, "updatedAt": "2026-11-11T19:20:20Z", "mark": "2026-11-11T19:19:45Z", "late": false, "at": "2026-11-11T19:20:39Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 2, "updatedAt": "2026-11-11T19:20:16Z", "mark": "2026-11-11T19:19:45Z", "late": false, "at": "2026-11-11T19:20:39Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 3, "updatedAt": "2026-11-11T19:20:11Z", "mark": "2026-11-11T19:19:45Z", "late": false, "at": "2026-11-11T19:20:39Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": false, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "MERGEABLE"], "ci": ["FAILURE", "PENDING"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:20:41Z"}
+{"kind": "poll", "n": 5, "at": "2026-11-11T19:20:46Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:20:53Z", "mark": "2026-11-11T19:20:31Z", "late": false, "at": "2026-11-11T19:20:59Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 1, "updatedAt": "2026-11-11T19:20:29Z", "mark": "2026-11-11T19:20:31Z", "late": true, "at": "2026-11-11T19:20:59Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": false, "same_head": true, "m": ["MERGEABLE", "MERGEABLE"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:21:01Z"}
+{"kind": "poll", "n": 6, "at": "2026-11-11T19:21:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:21:14Z", "mark": "2026-11-11T19:20:53Z", "late": false, "at": "2026-11-11T19:21:19Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": false, "same_head": true, "m": ["MERGEABLE", "MERGEABLE"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:21:23Z"}
+{"kind": "poll", "n": 7, "at": "2026-11-11T19:21:26Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 1, "updatedAt": "2026-11-11T19:21:13Z", "mark": "2026-11-11T19:21:14Z", "late": true, "at": "2026-11-11T19:21:39Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": false, "same_head": true, "m": ["MERGEABLE", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:21:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "MERGEABLE"], "ci": ["PENDING", "SUCCESS"], "at": "2026-11-11T19:21:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "MERGEABLE"], "ci": ["PENDING", "SUCCESS"], "at": "2026-11-11T19:21:41Z"}
+{"kind": "poll", "n": 8, "at": "2026-11-11T19:21:48Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": false, "same_head": true, "m": ["UNKNOWN", "UNKNOWN"], "ci": ["SUCCESS", "PENDING"], "at": "2026-11-11T19:22:01Z"}
+{"repo": "kubernetes/kubernetes", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:21:52Z", "mark": "2026-11-11T19:15:03Z", "late": false, "at": "2026-11-11T19:22:02Z"}
+{"repo": "kubernetes/kubernetes", "kind": "fact", "same_updated": false, "same_head": true, "m": ["MERGEABLE", "MERGEABLE"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:22:05Z"}
+{"kind": "poll", "n": 9, "at": "2026-11-11T19:22:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:21:58Z", "mark": "2026-11-11T19:21:14Z", "late": false, "at": "2026-11-11T19:22:19Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 24, "updatedAt": "2026-11-11T19:22:15Z", "mark": "2026-11-11T19:21:14Z", "late": false, "at": "2026-11-11T19:22:19Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:22:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "UNKNOWN"], "ci": ["PENDING", "SUCCESS"], "at": "2026-11-11T19:22:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": false, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:22:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:22:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:25Z"}
+{"kind": "poll", "n": 10, "at": "2026-11-11T19:22:28Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:22:33Z", "mark": "2026-11-11T19:22:15Z", "late": false, "at": "2026-11-11T19:22:39Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 1, "updatedAt": "2026-11-11T19:22:30Z", "mark": "2026-11-11T19:22:15Z", "late": false, "at": "2026-11-11T19:22:39Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 2, "updatedAt": "2026-11-11T19:22:29Z", "mark": "2026-11-11T19:22:15Z", "late": false, "at": "2026-11-11T19:22:39Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 3, "updatedAt": "2026-11-11T19:22:25Z", "mark": "2026-11-11T19:22:15Z", "late": false, "at": "2026-11-11T19:22:39Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 9, "updatedAt": "2026-11-11T19:22:36Z", "mark": "2026-11-11T19:22:15Z", "late": false, "at": "2026-11-11T19:22:39Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 12, "updatedAt": "2026-11-11T19:22:38Z", "mark": "2026-11-11T19:22:15Z", "late": false, "at": "2026-11-11T19:22:39Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 14, "updatedAt": "2026-11-11T19:22:37Z", "mark": "2026-11-11T19:22:15Z", "late": false, "at": "2026-11-11T19:22:39Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": false, "same_head": true, "m": ["UNKNOWN", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": false, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": false, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": false, "same_head": true, "m": ["UNKNOWN", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:22:42Z"}
+{"kind": "poll", "n": 11, "at": "2026-11-11T19:22:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:22:41Z", "mark": "2026-11-11T19:22:38Z", "late": false, "at": "2026-11-11T19:22:59Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 1, "updatedAt": "2026-11-11T19:22:40Z", "mark": "2026-11-11T19:22:38Z", "late": false, "at": "2026-11-11T19:22:59Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 2, "updatedAt": "2026-11-11T19:22:39Z", "mark": "2026-11-11T19:22:38Z", "late": false, "at": "2026-11-11T19:22:59Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 3, "updatedAt": "2026-11-11T19:22:39Z", "mark": "2026-11-11T19:22:38Z", "late": false, "at": "2026-11-11T19:22:59Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": false, "same_head": true, "m": ["UNKNOWN", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": false, "same_head": true, "m": ["UNKNOWN", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": false, "same_head": true, "m": ["UNKNOWN", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": false, "same_head": true, "m": ["UNKNOWN", "UNKNOWN"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:23:01Z"}
+{"kind": "poll", "n": 12, "at": "2026-11-11T19:23:04Z"}
+{"kind": "poll", "n": 13, "at": "2026-11-11T19:23:28Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:23:29Z", "mark": "2026-11-11T19:22:41Z", "late": false, "at": "2026-11-11T19:23:39Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 11, "updatedAt": "2026-11-11T19:23:36Z", "mark": "2026-11-11T19:22:41Z", "late": false, "at": "2026-11-11T19:23:39Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": false, "same_head": true, "m": ["MERGEABLE", "MERGEABLE"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:23:41Z"}
+{"kind": "poll", "n": 14, "at": "2026-11-11T19:23:46Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "MERGEABLE"], "ci": ["PENDING", "SUCCESS"], "at": "2026-11-11T19:24:00Z"}
+{"kind": "poll", "n": 15, "at": "2026-11-11T19:24:04Z"}
+{"kind": "poll", "n": 16, "at": "2026-11-11T19:24:24Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:24:45Z"}
+{"kind": "poll", "n": 17, "at": "2026-11-11T19:24:50Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:24:40Z", "mark": "2026-11-11T19:23:36Z", "late": false, "at": "2026-11-11T19:24:59Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 1, "updatedAt": "2026-11-11T19:24:34Z", "mark": "2026-11-11T19:23:36Z", "late": false, "at": "2026-11-11T19:24:59Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:01Z"}
+{"kind": "poll", "n": 18, "at": "2026-11-11T19:25:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:25:02Z", "mark": "2026-11-11T19:24:40Z", "late": false, "at": "2026-11-11T19:25:19Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:25:23Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": false, "same_head": true, "m": ["MERGEABLE", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:23Z"}
+{"kind": "poll", "n": 19, "at": "2026-11-11T19:25:26Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:25:28Z", "mark": "2026-11-11T19:25:02Z", "late": false, "at": "2026-11-11T19:25:39Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 1, "updatedAt": "2026-11-11T19:25:22Z", "mark": "2026-11-11T19:25:02Z", "late": false, "at": "2026-11-11T19:25:39Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 2, "updatedAt": "2026-11-11T19:25:18Z", "mark": "2026-11-11T19:25:02Z", "late": false, "at": "2026-11-11T19:25:39Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 3, "updatedAt": "2026-11-11T19:25:12Z", "mark": "2026-11-11T19:25:02Z", "late": false, "at": "2026-11-11T19:25:39Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": false, "same_head": true, "m": ["MERGEABLE", "MERGEABLE"], "ci": ["PENDING", "SUCCESS"], "at": "2026-11-11T19:25:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": false, "same_head": true, "m": ["MERGEABLE", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:25:41Z"}
+{"kind": "poll", "n": 20, "at": "2026-11-11T19:25:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:25:41Z", "mark": "2026-11-11T19:25:28Z", "late": false, "at": "2026-11-11T19:25:59Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 1, "updatedAt": "2026-11-11T19:25:41Z", "mark": "2026-11-11T19:25:28Z", "late": false, "at": "2026-11-11T19:25:59Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "MERGEABLE"], "ci": ["PENDING", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": false, "same_head": true, "m": ["MERGEABLE", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": false, "same_head": true, "m": ["UNKNOWN", "UNKNOWN"], "ci": ["SUCCESS", "PENDING"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:05Z"}
+{"kind": "poll", "n": 21, "at": "2026-11-11T19:26:07Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:25:47Z", "mark": "2026-11-11T19:25:41Z", "late": false, "at": "2026-11-11T19:26:19Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "UNKNOWN"], "ci": ["PENDING", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:20Z"}
+{"kind": "poll", "n": 22, "at": "2026-11-11T19:26:24Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:26:45Z"}
+{"kind": "poll", "n": 23, "at": "2026-11-11T19:26:47Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:27:01Z"}
+{"kind": "poll", "n": 24, "at": "2026-11-11T19:27:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:26:59Z", "mark": "2026-11-11T19:25:47Z", "late": false, "at": "2026-11-11T19:27:19Z"}
+{"kind": "poll", "n": 25, "at": "2026-11-11T19:27:25Z"}
+{"repo": "kubernetes/kubernetes", "kind": "changed", "pos": 8, "updatedAt": "2026-11-11T19:27:40Z", "mark": "2026-11-11T19:21:52Z", "late": false, "at": "2026-11-11T19:27:41Z"}
+{"repo": "kubernetes/kubernetes", "kind": "fact", "same_updated": false, "same_head": true, "m": ["MERGEABLE", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:27:43Z"}
+{"kind": "poll", "n": 26, "at": "2026-11-11T19:27:43Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:27:24Z", "mark": "2026-11-11T19:26:59Z", "late": false, "at": "2026-11-11T19:27:59Z"}
+{"kind": "poll", "n": 27, "at": "2026-11-11T19:28:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": false, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:21Z"}
+{"repo": "kubernetes/kubernetes", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:28:22Z", "mark": "2026-11-11T19:27:40Z", "late": false, "at": "2026-11-11T19:28:22Z"}
+{"kind": "poll", "n": 28, "at": "2026-11-11T19:28:27Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:28:33Z", "mark": "2026-11-11T19:27:24Z", "late": false, "at": "2026-11-11T19:28:39Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:28:41Z"}
+{"repo": "kubernetes/kubernetes", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:28:26Z", "mark": "2026-11-11T19:28:22Z", "late": false, "at": "2026-11-11T19:28:42Z"}
+{"kind": "poll", "n": 29, "at": "2026-11-11T19:28:43Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 13, "updatedAt": "2026-11-11T19:28:55Z", "mark": "2026-11-11T19:28:33Z", "late": false, "at": "2026-11-11T19:28:59Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": false, "same_head": true, "m": ["UNKNOWN", "UNKNOWN"], "ci": ["SUCCESS", "PENDING"], "at": "2026-11-11T19:29:03Z"}
+{"repo": "kubernetes/kubernetes", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:29:01Z", "mark": "2026-11-11T19:28:26Z", "late": false, "at": "2026-11-11T19:29:04Z"}
+{"kind": "poll", "n": 30, "at": "2026-11-11T19:29:06Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:29:07Z", "mark": "2026-11-11T19:28:55Z", "late": false, "at": "2026-11-11T19:29:19Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "UNKNOWN"], "ci": ["PENDING", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:25Z"}
+{"repo": "kubernetes/kubernetes", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:29:15Z", "mark": "2026-11-11T19:29:01Z", "late": false, "at": "2026-11-11T19:29:26Z"}
+{"kind": "poll", "n": 31, "at": "2026-11-11T19:29:28Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:29:21Z", "mark": "2026-11-11T19:29:07Z", "late": false, "at": "2026-11-11T19:29:39Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["UNKNOWN", "MERGEABLE"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:29:42Z"}
+{"repo": "kubernetes/kubernetes", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:29:27Z", "mark": "2026-11-11T19:29:15Z", "late": false, "at": "2026-11-11T19:29:43Z"}
+{"kind": "poll", "n": 32, "at": "2026-11-11T19:29:45Z"}
+{"kind": "poll", "n": 33, "at": "2026-11-11T19:30:06Z"}
+{"kind": "poll", "n": 34, "at": "2026-11-11T19:30:24Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:30:36Z", "mark": "2026-11-11T19:29:21Z", "late": false, "at": "2026-11-11T19:30:39Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 1, "updatedAt": "2026-11-11T19:30:23Z", "mark": "2026-11-11T19:29:21Z", "late": false, "at": "2026-11-11T19:30:39Z"}
+{"kind": "poll", "n": 35, "at": "2026-11-11T19:30:46Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 0, "updatedAt": "2026-11-11T19:30:51Z", "mark": "2026-11-11T19:30:36Z", "late": false, "at": "2026-11-11T19:30:59Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 1, "updatedAt": "2026-11-11T19:30:50Z", "mark": "2026-11-11T19:30:36Z", "late": false, "at": "2026-11-11T19:30:59Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 2, "updatedAt": "2026-11-11T19:30:49Z", "mark": "2026-11-11T19:30:36Z", "late": false, "at": "2026-11-11T19:30:59Z"}
+{"repo": "NixOS/nixpkgs", "kind": "changed", "pos": 5, "updatedAt": "2026-11-11T19:30:57Z", "mark": "2026-11-11T19:30:36Z", "late": false, "at": "2026-11-11T19:30:59Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": false, "same_head": true, "m": ["UNKNOWN", "UNKNOWN"], "ci": ["SUCCESS", "PENDING"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["FAILURE", "FAILURE"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["PENDING", "PENDING"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"repo": "NixOS/nixpkgs", "kind": "fact", "same_updated": true, "same_head": true, "m": ["MERGEABLE", "UNKNOWN"], "ci": ["SUCCESS", "SUCCESS"], "at": "2026-11-11T19:31:04Z"}
+{"kind": "poll", "n": 36, "at": "2026-11-11T19:31:07Z"}
