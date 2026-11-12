@@ -17,7 +17,7 @@ ccccc...........................................................................
 .rrrrrrrrrrrrrrrrrrrrrrr
  1 Events 7   2 By PR 6   ─────────────────────────────────────────────────────────────────────────────────────────────
 .........cc
-  Activity by hour · last 4 weeks · your repos · 4 hours not read               │
+  Activity by hour · last 4 weeks · your repos · 4 hours not read               │ push · trunk
   Mon                ▒▒▒▒████████████████▒▒▒▒▒▒▒▒                               │ cli/cli · trunk · Today 11:51
 .......cccccccccccccccccccccccccccccccccccccccccccccccc
   Tue                ▒▒▒▒████████████████▒▒▒▒▒▒▒▒                               │
@@ -30,10 +30,10 @@ ccccc...........................................................................
 .......cccccccccccccccccccccccccccccccccccccccccccccccc
   Sat                      ░░░░░░░░░░░░░░░░                                     │ Actor   BagToad
 .......cccccccccccccccccccccccccccccccccccccccccccccccc
-  Sun                      ░░░░░░░░░░░░░░░░                                     │
+  Sun                      ░░░░░░░░░░░░░░░░                                     │ Open    o opens on GitHub
 .......cccccccccccccccccccccccccccccccccccccccccccccccc
-       0           6           12          18   ░ few  █ many  ⋅ not read       │ ── COMMIT ────────────────────────────
-                                                                                │
+       0           6           12          18   ░ few  █ many  ⋅ not read       │
+                                                                                │ ── COMMIT ────────────────────────────
    TIME   REPO             KIND           REF          PR                   SIZE│
  Today                                                                          │
 ›◉ 11:51  cli/cli          push           trunk                                ?│

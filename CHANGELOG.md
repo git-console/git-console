@@ -1670,6 +1670,9 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Activity's commit preview shows stored commit headlines and runs even
+  without a stored landing. Missing data is marked unknown. The event
+  stays visible, with a link hint to open it on GitHub.
 - A busy repo's push PRs no longer make every world sync take minutes
   (NEX-358). Each repo's push PR read stops starting queries after
   10 s of a sync, newest pushes first; the rest wait for the next sync

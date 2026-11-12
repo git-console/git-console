@@ -905,8 +905,8 @@ pub struct LandingRuns {
     pub ci: Ci,
     /// `None`: the cache holds no such landing.
     pub landed_at_ms: Option<i64>,
-    /// The commit's first line, as stored with the landing. Host text.
-    /// `None`: the cache holds no such landing.
+    /// The commit's first line, from a stored landing or PR commit. Host text.
+    /// `None`: no headline is stored.
     pub headline: Option<String>,
     pub retention: crate::ci::Retention,
     /// The repo's last landed sync that ended well: how old the runs are.

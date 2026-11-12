@@ -6,6 +6,9 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- `landing_runs` also serves Activity tips outside landed history. Read
+  stored PR commit headlines and exact-oid runs there, but keep CI
+  unknown and completeness false without a landing.
 - A red-main badge with no successful sync time must receive the first
   known time even if its red facts stay the same. Otherwise it stays stale.
 - Version-diff colour work must use `ColourJob::run_async`: dropping a

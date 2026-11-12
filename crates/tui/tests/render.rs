@@ -30119,6 +30119,61 @@ mod feed_preview {
         assert!(p.contains(" Runs    ✗ Tests · failing"), "{p}");
     }
 
+    #[test]
+    fn activity_unlanded_shows_unknown_facts_and_keeps_the_event() {
+        for icons in [IconSet::Unicode, IconSet::Ascii] {
+            let mut h = activity_view::opened(icons);
+            h.screen(200, 50);
+            assert_eq!(
+                asked(&mut h),
+                [Command::PreviewCommit {
+                    repo: "cli/cli".into(),
+                    oid: "a".repeat(40)
+                }]
+            );
+            let mut runs = (*super::runs_view::red()).clone();
+            runs.repo = "cli/cli".into();
+            runs.oid = "a".repeat(40);
+            runs.landed_at_ms = None;
+            runs.headline = None;
+            runs.runs.clear();
+            runs.ci = ngt_core::landed::Ci::Unknown;
+            runs.complete = false;
+            h.app
+                .update(&Update::LandingRuns(std::sync::Arc::new(runs.clone())));
+            let screen = h.screen(200, 50);
+            let p = screen.clone();
+            for text in [
+                "push · trunk",
+                "Not in stored default-branch history.",
+                "Message not cached",
+                "not known · no runs cached for this commit",
+            ] {
+                assert!(p.contains(text), "{text}: {p}");
+            }
+            assert!(!p.contains("No workflow ran"));
+            assert!(!p.contains("Not stored as a landed commit"));
+            match icons {
+                IconSet::Unicode => {
+                    insta::assert_snapshot!("activity_unlanded_200x50", screen);
+                    insta::assert_snapshot!("activity_unlanded_80x24", h.screen(80, 24));
+                }
+                IconSet::Ascii => {
+                    insta::assert_snapshot!("activity_unlanded_ascii_200x50", screen);
+                }
+                _ => unreachable!(),
+            }
+            runs.headline = Some("Stored commit headline\u{1b}[2J".into());
+            runs.runs = super::runs_view::red().runs.clone();
+            h.app
+                .update(&Update::LandingRuns(std::sync::Arc::new(runs)));
+            let p = h.screen(200, 50);
+            assert!(p.contains("Stored commit headline"), "{p}");
+            assert!(p.contains("Tests · failing"), "{p}");
+            assert!(!p.contains('\u{1b}'));
+        }
+    }
+
     /// The PR's read says so after 300 ms; before, its row is blank.
     /// The first frame already has the pane and offers `p`: the view
     /// knows the terminal's size before it draws, so no key moves.

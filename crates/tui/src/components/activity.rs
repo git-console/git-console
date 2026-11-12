@@ -562,8 +562,20 @@ impl ActivityView {
                 t,
             ));
         }
-        // With nothing to read, the event itself is the title.
-        let title = Self::preview_key(row)
+        if row.pr.is_none() && Self::page_of(row).is_ok() {
+            lines.extend(fact(
+                "Open",
+                vec![
+                    Span::styled("o", t.key),
+                    Span::styled(" opens on GitHub", t.muted),
+                ],
+                cols,
+                t,
+            ));
+        }
+        // The event gives a useful title even when no commit is cached.
+        let title = row
+            .pr
             .is_none()
             .then(|| format!("{word} · {}", clean(&git_ref)));
         super::preview::Top {

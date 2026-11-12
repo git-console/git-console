@@ -553,7 +553,11 @@ impl Preview {
         ctx: &Ctx<'_>,
     ) -> Vec<Line<'static>> {
         let t = ctx.theme;
-        let title = top.title.or_else(|| match read {
+        let commit_title = match read {
+            Some(Read::Runs(r)) => r.headline.clone(),
+            _ => None,
+        };
+        let title = commit_title.or(top.title).or_else(|| match read {
             Some(Read::Stored(v)) => Some(v.summary.title.clone()),
             Some(Read::Runs(r)) => r.headline.clone(),
             _ => None,
@@ -669,24 +673,21 @@ impl Preview {
         let t = ctx.theme;
         let mut out = vec![section_head("COMMIT", "", cols, t)];
         let runs = match read {
-            // A commit that did not land, or is not mapped yet: the cache
-            // keeps no message and no runs for it.
-            Some(Read::Runs(r)) if r.landed_at_ms.is_none() => {
-                out.extend(padded(
-                    &Line::styled(
-                        "Not stored as a landed commit: no message or runs.",
-                        t.muted,
-                    ),
-                    cols,
-                ));
-                return out;
-            }
             Some(Read::Runs(r)) => {
-                // ngt stores a commit's first line only.
-                out.extend(padded(
-                    &Line::styled("Only its first line is stored.", t.muted),
-                    cols,
-                ));
+                let note = if r.landed_at_ms.is_none() {
+                    "Not in stored default-branch history."
+                } else {
+                    "Only its first line is stored."
+                };
+                out.extend(padded(&Line::styled(note, t.muted), cols));
+                if r.headline.is_none() {
+                    out.extend(fact(
+                        "Message",
+                        vec![Span::styled("not cached", t.muted)],
+                        cols,
+                        t,
+                    ));
+                }
                 out.push(Line::raw(""));
                 r
             }
@@ -706,9 +707,25 @@ impl Preview {
             }
         };
         if runs.runs.is_empty() {
-            let why = super::runs::RunsView::empty(runs, ctx.now_ms).trim();
+            let why = if runs.landed_at_ms.is_none() {
+                "not known · no runs cached for this commit"
+            } else {
+                super::runs::RunsView::empty(runs, ctx.now_ms).trim()
+            };
             out.extend(fact("Runs", vec![Span::styled(why, t.muted)], cols, t));
             return out;
+        }
+        if runs.landed_at_ms.is_none() {
+            out.extend(padded(
+                &Line::styled("Stored runs only · list may be incomplete.", t.muted),
+                cols,
+            ));
+        }
+        if runs.sync_failed {
+            out.extend(padded(
+                &Line::styled("Last sync failed · stored runs may be old.", t.warn),
+                cols,
+            ));
         }
         for (i, r) in runs.runs.iter().enumerate() {
             let (glyph, style) = checks::mark(r.outcome(), t);
@@ -728,8 +745,13 @@ impl Preview {
                 "",
                 vec![Span::styled(
                     format!(
-                        "+{} older · C shows all",
-                        count(runs.replaced as u64, "run", "runs")
+                        "+{} older{}",
+                        count(runs.replaced as u64, "run", "runs"),
+                        if runs.landed_at_ms.is_some() {
+                            " · C shows all"
+                        } else {
+                            " not shown"
+                        }
                     ),
                     t.faint,
                 )],

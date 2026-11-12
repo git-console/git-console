@@ -588,10 +588,18 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   at once and offline. Once the PR is read, the PR's own Size fact
   replaces it, so the size shows once.
   A row with no PR shows its commit below the top block: `── COMMIT`,
-  `Only its first line is stored.` (ngt stores no commit message), and
-  the commit's stored runs, worst first, as the runs view lists them, or
-  why none show. A commit that is not stored as a landing says `Not
-  stored as a landed commit: no message or runs.`
+  then its stored runs, worst first, as the runs view lists them, or
+  why none show. For a stored landing it says `Only its first line is
+  stored.`: the landing store holds a headline. A commit outside stored default-branch history says
+  `Not in stored default-branch history.` This does not prove that it
+  never landed. The preview reads headlines from stored PR commits and
+  workflow runs for the exact repository and commit ID too. It keeps
+  overall CI unknown and the run list incomplete without a landing.
+  A missing headline says `Message not cached`; missing runs say
+  `not known · no runs cached for this commit`. Activity keeps the
+  event as its title until a stored headline is available, and offers
+  `o opens on GitHub` when the event has a page. These reads use the
+  cache worker only; selecting a commit sends no host request.
 - The preview in `:next`, search, overlap and the CI board (founder,
   2026-11-05, part 2). Their rows hold their PR, read from the cache:
   the pane shows the top block, then the PR as the list's pane shows

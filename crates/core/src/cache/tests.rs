@@ -10136,6 +10136,76 @@ mod flow_rows {
         assert!(missing.runs.is_empty());
     }
 
+    #[tokio::test]
+    async fn an_unlanded_commit_keeps_stored_facts_without_claiming_complete_ci() {
+        use crate::landed::Ci;
+        let (_dir, cache) = setup("unlanded-commit-facts", vec![]).await;
+        cache
+            .record_landed(
+                landed(
+                    vec![],
+                    &[],
+                    vec![
+                        run(1, 1, "Tests", 'c', "success", 1),
+                        run(2, 1, "Tests", 'c', "failure", 1),
+                        run(3, 2, "Build", 'c', "success", 1),
+                        run(4, 3, "Other commit", 'd', "failure", 1),
+                    ],
+                ),
+                T,
+                T,
+            )
+            .await
+            .unwrap();
+        let mut other_detail = detail(vec![], vec![]);
+        other_detail.pr = with_ci(pr(2, 5, "Other repo", 10), Some(CiState::Success), None);
+        other_detail.commits = Some(PrCommits {
+            messages: vec![CommitMessage {
+                oid: oid('c'),
+                message: "Other repository headline".into(),
+            }],
+            total: 1,
+        });
+        cache.record_pr_detail(T - 1, other_detail).await.unwrap();
+        let same_oid = cache
+            .landing_runs("org/repo2".into(), oid('c'))
+            .await
+            .unwrap();
+        assert_eq!(
+            same_oid.headline.as_deref(),
+            Some("Other repository headline")
+        );
+        assert!(same_oid.runs.is_empty(), "runs must not cross repositories");
+        let got = cache
+            .landing_runs("org/repo1".into(), oid('c'))
+            .await
+            .unwrap();
+        assert_eq!(got.headline.as_deref(), Some("Work"));
+        assert_eq!(
+            got.runs.iter().map(|r| r.run_id).collect::<Vec<_>>(),
+            [2, 3]
+        );
+        assert_eq!(got.replaced, 1);
+        assert_eq!(got.ci, Ci::Unknown);
+        assert_eq!(got.landed_at_ms, None);
+        assert!(!got.complete);
+        let other = cache
+            .landing_runs("org/missing".into(), oid('c'))
+            .await
+            .unwrap();
+        assert!(other.headline.is_none());
+        assert!(other.runs.is_empty());
+        assert_eq!(other.ci, Ci::Unknown);
+        let missing = cache
+            .landing_runs("org/repo1".into(), oid('e'))
+            .await
+            .unwrap();
+        assert!(missing.headline.is_none());
+        assert!(missing.runs.is_empty());
+        assert_eq!(missing.ci, Ci::Unknown);
+        assert!(!missing.complete);
+    }
+
     /// NEX-290: a failed landed sync shows on the landing's runs and
     /// leaves them as stored; the next sync that ends well clears it.
     #[tokio::test]
@@ -13618,6 +13688,23 @@ mod xray {
             fetched_at_ms: at,
             versions: None,
         }
+    }
+
+    #[tokio::test]
+    async fn an_unlanded_commit_reads_its_stored_commit_list_headline() {
+        let (_dir, cache) = seeded("unlanded-list-headline").await;
+        cache
+            .record_pr_commits(id(1, 1), list(&['a', 'b'], 2, 1))
+            .await
+            .unwrap();
+        let got = cache
+            .landing_runs("org/repo1".into(), oid('b'))
+            .await
+            .unwrap();
+        assert_eq!(got.headline.as_deref(), Some("commit b"));
+        assert_eq!(got.landed_at_ms, None);
+        assert!(!got.complete);
+        assert!(got.runs.is_empty());
     }
 
     fn files(paths: &[&str], complete: bool) -> CommitFiles {

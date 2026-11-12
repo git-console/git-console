@@ -5502,8 +5502,46 @@ fn release_tags(conn: &Connection, repo: i64) -> Result<Vec<crate::landed::Store
     .map_err(|e| Error::cache("read releases", e))
 }
 
-/// One landing's stored runs (NEX-290), in one transaction. `complete`
-/// and the CI come by the same rule as the landing's row in the feed.
+/// Stored workflows for an exact commit, also when no landing is stored.
+fn stored_commit_runs(
+    conn: &Connection,
+    repo_id: i64,
+    oid: &str,
+) -> Result<Vec<crate::landed::WorkflowRun>> {
+    use crate::landed::WorkflowRun;
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT run_id, workflow_id, name, event, head_sha, status, conclusion, attempt,
+                    created_at_ms, started_at_ms, updated_at_ms
+             FROM workflow_runs
+             WHERE repo_db_id = ?1 AND head_sha = ?2
+               -- NEX-335: no job ran, so GitHub lists no check.
+               AND (conclusion IS NOT 'cancelled' OR jobs IS NOT 0)
+             ORDER BY run_id",
+        )
+        .map_err(|e| Error::cache("prepare landing runs", e))?;
+    stmt.query_map(params![repo_id, oid], |r| {
+        Ok(WorkflowRun {
+            run_id: r.get::<_, i64>(0)? as u64,
+            workflow_id: r.get::<_, i64>(1)? as u64,
+            name: r.get(2)?,
+            event: r.get(3)?,
+            head_sha: r.get(4)?,
+            status: r.get(5)?,
+            conclusion: r.get(6)?,
+            attempt: r.get::<_, i64>(7)? as u32,
+            created_at_ms: r.get(8)?,
+            started_at_ms: r.get(9)?,
+            updated_at_ms: r.get(10)?,
+        })
+    })
+    .map_err(|e| Error::cache("read landing runs", e))?
+    .collect::<rusqlite::Result<_>>()
+    .map_err(|e| Error::cache("read landing run", e))
+}
+
+/// A commit's stored facts in one transaction. A missing landing keeps
+/// CI unknown; a landing uses the feed's completeness and CI rules.
 pub(super) fn landing_runs(
     conn: &Connection,
     repo: String,
@@ -5576,53 +5614,74 @@ pub(super) fn landing_runs(
         (tip, tip_rollup),
     )) = head
     else {
+        // An Activity tip need not be a landing. Keep facts stored for
+        // this exact repo and oid; missing history cannot prove no runs.
+        let headline = tx
+            .query_row(
+                "SELECT headline FROM pr_commit_list_commits c
+             JOIN pull_requests p ON p.pk = c.pr_pk
+             JOIN repos r ON r.repo_db_id = p.repo_db_id
+             WHERE c.oid = ?2 AND r.full_name = ?1 LIMIT 1",
+                params![repo, oid],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()
+            .map_err(|e| Error::cache("read commit headline", e))?;
+        let headline = match headline {
+            Some(h) => Some(h),
+            None => tx
+                .query_row(
+                    "SELECT c.message FROM repos r
+                 JOIN pull_requests p ON p.repo_db_id = r.repo_db_id
+                 JOIN pr_commits c ON c.pr_pk = p.pk AND c.oid = ?2
+                 WHERE r.full_name = ?1 LIMIT 1",
+                    params![repo, oid],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+                .map_err(|e| Error::cache("read commit message", e))?
+                .map(|m| m.lines().next().unwrap_or_default().to_owned()),
+        };
+        let meta = tx
+            .query_row(
+                "SELECT r.repo_db_id, s.last_success_ms, s.last_error IS NOT NULL
+             FROM repos r LEFT JOIN landed_sync s ON s.repo_db_id = r.repo_db_id
+             WHERE r.full_name = ?1",
+                [&repo],
+                |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, Option<i64>>(1)?,
+                        r.get::<_, bool>(2)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|e| Error::cache("read commit runs age", e))?;
+        let stored = match meta {
+            Some((repo_id, _, _)) => stored_commit_runs(&tx, repo_id, &oid)?,
+            None => Vec::new(),
+        };
+        let refs: Vec<_> = stored.iter().collect();
+        let mut runs: Vec<_> = newest_runs(&refs).into_iter().cloned().collect();
+        runs.sort_by_key(WorkflowRun::outcome);
         return Ok(LandingRuns {
             repo,
             oid,
-            runs: Vec::new(),
-            replaced: 0,
+            replaced: stored.len() - runs.len(),
+            runs,
             ci: Ci::Unknown,
             landed_at_ms: None,
-            headline: None,
+            headline,
             retention: crate::ci::Retention::default(),
-            synced_at_ms: None,
+            synced_at_ms: meta.and_then(|(_, at, _)| at),
             complete: false,
-            sync_failed: false,
+            sync_failed: meta.is_some_and(|(_, _, failed)| failed),
             failed_checks: Vec::new(),
             ci_on: None,
         });
     };
-    let mut stmt = tx
-        .prepare_cached(
-            "SELECT run_id, workflow_id, name, event, head_sha, status, conclusion, attempt,
-                    created_at_ms, started_at_ms, updated_at_ms
-             FROM workflow_runs
-             WHERE repo_db_id = ?1 AND head_sha = ?2
-               -- NEX-335: no job ran, so GitHub lists no check.
-               AND (conclusion IS NOT 'cancelled' OR jobs IS NOT 0)
-             ORDER BY run_id",
-        )
-        .map_err(|e| Error::cache("prepare landing runs", e))?;
-    let mut runs_of = |of: &str| -> Result<Vec<WorkflowRun>> {
-        stmt.query_map(params![repo_id, of], |r| {
-            Ok(WorkflowRun {
-                run_id: r.get::<_, i64>(0)? as u64,
-                workflow_id: r.get::<_, i64>(1)? as u64,
-                name: r.get(2)?,
-                event: r.get(3)?,
-                head_sha: r.get(4)?,
-                status: r.get(5)?,
-                conclusion: r.get(6)?,
-                attempt: r.get::<_, i64>(7)? as u32,
-                created_at_ms: r.get(8)?,
-                started_at_ms: r.get(9)?,
-                updated_at_ms: r.get(10)?,
-            })
-        })
-        .map_err(|e| Error::cache("read landing runs", e))?
-        .collect::<rusqlite::Result<_>>()
-        .map_err(|e| Error::cache("read landing run", e))
-    };
+    let runs_of = |of: &str| stored_commit_runs(&tx, repo_id, of);
     let rollup_of = |(read, state, ..): &StoredRollup| Rollup::of(*read, state.as_deref());
     // NEX-356: a commit inside a push shows its tip's runs, as its row.
     let own = runs_of(&oid)?;
