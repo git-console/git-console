@@ -1241,11 +1241,7 @@ pub(crate) fn ref_line(row: &PrSummary, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<
         (PrState::Closed, _) => "closed",
         (PrState::Merged, _) => "merged",
     };
-    let author = match (&row.author_login, row.author_kind) {
-        (None, _) => ngt_core::text::UNKNOWN_AUTHOR.to_owned(),
-        (Some(a), ngt_proto::AuthorKind::Bot) => format!("{} (bot)", clean(a)),
-        (Some(a), _) => clean(a),
-    };
+    let author = super::text::author_in_text(row.author_login.as_deref(), row.author_kind);
     let meta = Line::styled(
         format!(
             "{} · {author} · {state} · opened {}",

@@ -63,6 +63,10 @@ pub struct EventRecord {
     pub after_oid: Option<String>,
     pub actor_login: Option<String>,
     pub actor_db_id: Option<u64>,
+    /// The actor's account type as the host gives it (NEX-376): REST's
+    /// `type`, read as GraphQL's `__typename` (NEX-237). `Unknown` for an
+    /// event stored before ngt read it, and with no actor.
+    pub actor_kind: ngt_proto::AuthorKind,
     /// The host's timestamp, verbatim.
     pub occurred_at: String,
     pub occurred_at_ms: i64,
@@ -1280,6 +1284,7 @@ mod tests {
             after_oid: None,
             actor_login: Some("a".into()),
             actor_db_id: Some(1),
+            actor_kind: ngt_proto::AuthorKind::Unknown,
             occurred_at: String::new(),
             occurred_at_ms: NOW - age_ms,
         }
@@ -2121,6 +2126,7 @@ mod feed_tests {
                 after_oid: None,
                 actor_login: None,
                 actor_db_id: None,
+                actor_kind: ngt_proto::AuthorKind::Unknown,
                 occurred_at: String::new(),
                 occurred_at_ms: 0,
             },

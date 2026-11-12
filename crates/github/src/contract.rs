@@ -892,6 +892,11 @@ fn cases() -> Vec<Case> {
             fixtures: &["activity_cli_3.json"],
             replay: Replay::Rest("/repositories/212613049/activity?per_page=3"),
         },
+        // NEX-376: actors of each type (`Bot`, `User`), cut from a page.
+        Case {
+            fixtures: &["activity_cli_bots.json"],
+            replay: Replay::Rest("/repositories/212613049/activity?per_page=100"),
+        },
         // NEX-162: an older page, read with a stored cursor. The cursor
         // holds a time and an event ID, so it gives the same page later.
         Case {

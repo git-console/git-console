@@ -1821,6 +1821,21 @@ only when the stored field of its own direction is 0.
       read 50 pushes per sync at 0.34 s each, against 0 to 50 (32 on
       average) at 0.46 s each before. GitHub stopped 1 query as too
       slow, against 2 before.
+67. Who acted in an event (schema step 68, NEX-376).
+    - The activity answer already holds each actor's account type
+      (`actor.type`); ngt reads it in the same request, no new call.
+      `User` and `Mannequin` are `user`, `Bot` is `bot`, as rule 45
+      reads GraphQL's `__typename`. No actor, or a type new to ngt
+      (`Organization`), is NULL: not known. Never read from the login.
+    - Live on cli/cli (2026-11-12): the REST type and GraphQL's
+      `__typename` agree for the same account (`databaseId`):
+      `dependabot[bot]`, `github-actions[bot]` and `Copilot` are `Bot`
+      (GraphQL logins `dependabot`, `github-actions`,
+      `copilot-swe-agent`); `BagToad` and `williammartin` are `User`.
+    - `events.actor_kind`: 'user' or 'bot', only with an `actor_login`
+      (CHECK). An event is stored once and never written again, so an
+      event stored before the step stays NULL: not known, never a
+      person. The step changes no data.
 60. The CI state of a detail's checks (schema step 61).
     - `pr_detail_state.ci_state` is the row's CI state when the detail's
       checks were stored, `''` for none. Kept checks keep theirs (NEX-75).

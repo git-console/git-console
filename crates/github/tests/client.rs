@@ -2605,6 +2605,51 @@ mod activity {
         mock.assert_async().await;
     }
 
+    /// NEX-376: the actor's REST `type` is its kind. A real answer
+    /// (cli/cli, 2026-11-12): Dependabot, GitHub Actions and Copilot are
+    /// `Bot`, a person `User`. GraphQL's `__typename` said the same for
+    /// each account. A type ngt does not know, or none, is not known.
+    #[tokio::test]
+    async fn an_actors_type_is_its_kind() {
+        use ngt_proto::AuthorKind::{Bot, Unknown, User};
+        let (server, gh) = setup().await;
+        let mut body: Value =
+            serde_json::from_str(include_str!("fixtures/activity_cli_bots.json")).unwrap();
+        let mut other = body[0].clone();
+        other["id"] = Value::from(1);
+        other["actor"]["type"] = Value::from("Organization");
+        let mut none = body[0].clone();
+        none["id"] = Value::from(2);
+        none["actor"].as_object_mut().unwrap().remove("type");
+        body.as_array_mut().unwrap().extend([other, none]);
+        server
+            .mock_async(|when, then| {
+                when.method("GET").path(PATH);
+                then.status(200).json_body(body);
+            })
+            .await;
+        let ActivityPage::Page { events, .. } =
+            gh.repo_activity(212_613_049, None, None).await.unwrap()
+        else {
+            panic!("expected a page");
+        };
+        let kinds: Vec<_> = events
+            .iter()
+            .map(|e| (e.actor_login.as_deref().unwrap(), e.actor_kind))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                ("BagToad", User),
+                ("dependabot[bot]", Bot),
+                ("github-actions[bot]", Bot),
+                ("Copilot", Bot),
+                ("BagToad", Unknown),
+                ("BagToad", Unknown),
+            ]
+        );
+    }
+
     /// NEX-162: an older page is read with a cursor as GitHub gave it in
     /// the Link header, sent back verbatim, and gives the next one. Real
     /// answers and headers (cli/cli, 2026-10-05).

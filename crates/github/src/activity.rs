@@ -27,6 +27,11 @@ struct Activity {
 struct Actor {
     login: String,
     id: u64,
+    /// The account's type (NEX-376): `User` or `Bot`, as GraphQL's
+    /// `__typename` gives it for the same account (live check on cli/cli,
+    /// 2026-11-12).
+    #[serde(rename = "type")]
+    kind: Option<String>,
 }
 
 pub async fn page(
@@ -68,6 +73,9 @@ fn to_events(host: &str, repo_db_id: u64, data: Vec<Activity>) -> Result<Vec<Eve
                 before_oid: a.before,
                 after_oid: a.after,
                 actor_login: a.actor.as_ref().map(|x| x.login.clone()),
+                actor_kind: crate::search::author_kind(
+                    a.actor.as_ref().and_then(|x| x.kind.as_deref()),
+                ),
                 actor_db_id: a.actor.map(|x| x.id).filter(|id| *id > 0),
             })
         })

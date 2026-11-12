@@ -153,6 +153,10 @@
                 "null"
               ]
             },
+            "actor_kind": {
+              "description": "How GitHub types the actor (NEX-376): `user`, `bot`, or\n`unknown` (no actor, or stored before ngt read it).",
+              "type": "string"
+            },
             "after": {
               "type": [
                 "string",
@@ -223,6 +227,7 @@
             "before",
             "after",
             "actor",
+            "actor_kind",
             "at",
             "at_ms",
             "pr",

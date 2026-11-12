@@ -35,6 +35,16 @@ pub fn author_label(login: Option<&str>, kind: AuthorKind) -> (String, bool) {
     }
 }
 
+/// Who wrote something, in a line of text such as a preview's head
+/// (NEX-376): a person's login; a bot `name (bot)`; an author not known
+/// `(unknown)`. A kind not known adds nothing: it is not "person".
+pub fn author_in_text(login: Option<&str>, kind: AuthorKind) -> String {
+    match (login, kind) {
+        (Some(a), AuthorKind::Bot) => format!("{} (bot)", clean(a)),
+        (login, _) => author(login),
+    }
+}
+
 /// The PR list's author cell: `author_label`, a person muted, a bot or
 /// an author not known faint and italic. Every author column draws
 /// through it.

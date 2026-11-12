@@ -1807,6 +1807,14 @@ ALTER TABLE landed_commits ADD COLUMN rollup_missing_ms INTEGER
 UPDATE event_pr_reads SET due = 1
   WHERE pr_number IS NULL AND read_at_ms IS NOT NULL AND failures = 0;
 "#,
+    // Step 68 (NEX-376): an event's actor keeps its account type as
+    // GitHub gives it (REST `type`, as GraphQL's `__typename`, NEX-237),
+    // for bot or person in Activity. NULL: not known, also for every
+    // event stored before.
+    r#"
+ALTER TABLE events ADD COLUMN actor_kind TEXT
+  CHECK (actor_kind IS NULL OR (actor_kind IN ('user', 'bot') AND actor_login IS NOT NULL));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

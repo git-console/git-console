@@ -2912,6 +2912,7 @@ mod tests {
             after_oid: Some(after.into()),
             actor_login: None,
             actor_db_id: None,
+            actor_kind: ngt_proto::AuthorKind::Unknown,
             occurred_at: String::new(),
             occurred_at_ms: at,
         }

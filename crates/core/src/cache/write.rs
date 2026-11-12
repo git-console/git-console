@@ -2906,8 +2906,9 @@ fn insert_events(
         let mut insert = tx
             .prepare_cached(
                 "INSERT INTO events (event_key, repo_db_id, kind, git_ref, before_oid, after_oid,
-                   actor_login, actor_db_id, occurred_at, occurred_at_ms, fetched_at_ms, seq)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                   actor_login, actor_db_id, occurred_at, occurred_at_ms, fetched_at_ms, seq,
+                   actor_kind)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                  ON CONFLICT (event_key) DO NOTHING",
             )
             .map_err(|e| Error::cache("prepare events", e))?;
@@ -2929,6 +2930,7 @@ fn insert_events(
                     e.occurred_at_ms,
                     started_ms,
                     seq + 1,
+                    kind_param(e.actor_login.as_deref(), e.actor_kind),
                 ])
                 .map_err(|err| Error::cache(format!("store event {}", e.key), err))?;
             seq += stored as i64;

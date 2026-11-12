@@ -9458,6 +9458,7 @@ mod activity_view {
                 }),
                 actor_login: Some(who.into()),
                 actor_db_id: Some(1),
+                actor_kind: ngt_proto::AuthorKind::Unknown,
                 occurred_at: String::new(),
                 occurred_at_ms: NOW - ago,
             },
@@ -10318,6 +10319,131 @@ mod activity_view {
             footer(&h, 160)
         );
         assert!(h.screen(120, 40).contains("i what changed"));
+    }
+
+    /// NEX-376: the feed with each kind of actor: a bot (`github-actions[bot]`
+    /// pushed the tag), a person (lena-s's force push), and actors of
+    /// events stored before ngt read kinds. `theme` draws the styles.
+    fn with_kinds(theme: Theme) -> Harness {
+        use ngt_proto::AuthorKind;
+        let mut f = feed();
+        f.rows[6].event.actor_login = Some("github-actions[bot]".into());
+        f.rows[6].event.actor_kind = AuthorKind::Bot;
+        f.rows[2].event.actor_kind = AuthorKind::User;
+        f.rows[3].event.actor_kind = AuthorKind::User;
+        let mut h = Harness::themed(theme).with(normal());
+        h.app
+            .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
+        h.press(KeyCode::Char('A'));
+        h.app.update(&Update::Activity(Box::new(f)));
+        h
+    }
+
+    /// The cell where `text` starts on the screen, and the row's text.
+    fn find(buf: &ratatui::buffer::Buffer, text: &str) -> (u16, u16) {
+        let area = buf.area;
+        for y in 0..area.height {
+            let line: Vec<&str> = (0..area.width).map(|x| buf[(x, y)].symbol()).collect();
+            let joined = line.concat();
+            if let Some(at) = joined.find(text) {
+                // Each cell holds one char here: the screen is ASCII left
+                // of the text.
+                let x = joined[..at].chars().count() as u16;
+                return (x, y);
+            }
+        }
+        panic!("{text} not on the screen");
+    }
+
+    /// NEX-376: who acted, as GitHub types the account. A bot is
+    /// `(name)`, faint and italic, as in the PR list, without REST's
+    /// `[bot]` (GraphQL names the account so); a person and an actor not
+    /// known keep the plain login, never a person's mark for "not known".
+    /// The preview says `name (bot)`, as the list's preview.
+    #[test]
+    fn activity_marks_a_bot_actor() {
+        use ratatui::style::Modifier;
+        let h = with_kinds(Theme::new(IconSet::Unicode, true));
+        let buf = h.drawn(200, 50).buffer().clone();
+        let (x, y) = find(&buf, "(github-actions)");
+        assert!(buf[(x, y)].modifier.contains(Modifier::ITALIC));
+        assert!(buf[(x + 1, y)].modifier.contains(Modifier::ITALIC));
+        let (x, y) = find(&buf, "lena-s");
+        assert!(!buf[(x, y)].modifier.contains(Modifier::ITALIC), "a person");
+        let (x, y) = find(&buf, "mkoenig");
+        assert!(
+            !buf[(x, y)].modifier.contains(Modifier::ITALIC),
+            "not known"
+        );
+        let screen = h.screen(200, 50);
+        assert!(!screen.contains("[bot]"), "{screen}");
+        assert!(!screen.contains("(mkoenig)"), "{screen}");
+        let mut h = h;
+        for _ in 0..6 {
+            h.press(KeyCode::Char('j'));
+        }
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("github-actions (bot)"), "{screen}");
+        let screen = h.screen(80, 24);
+        assert!(screen.contains("by github-actions (bot)"), "{screen}");
+    }
+
+    /// NEX-376: `/author-kind:bot` keeps the bot's event; `-author-kind:bot`
+    /// keeps the people's, never an actor not known.
+    #[test]
+    fn activity_filters_by_author_kind() {
+        let mut h = with_kinds(Theme::new(IconSet::Unicode, false));
+        for key in "/author-kind:bot".chars() {
+            h.press(KeyCode::Char(key));
+        }
+        h.press(KeyCode::Enter);
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("(github-actions)"), "{screen}");
+        assert!(!screen.contains("lena-s"), "{screen}");
+        assert!(!screen.contains("mkoenig"), "{screen}");
+        h.press(KeyCode::Esc);
+        for key in "/-author-kind:bot".chars() {
+            h.press(KeyCode::Char(key));
+        }
+        h.press(KeyCode::Enter);
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("lena-s"), "{screen}");
+        assert!(!screen.contains("github-actions"), "{screen}");
+        assert!(!screen.contains("mkoenig"), "{screen}");
+    }
+
+    /// On the bot's event: its footer at 80 columns, its preview at 200.
+    fn on_the_bot(icons: IconSet) -> Harness {
+        let mut h = with_kinds(Theme::new(icons, false));
+        for _ in 0..6 {
+            h.press(KeyCode::Char('j'));
+        }
+        h
+    }
+
+    #[test]
+    fn activity_bot_actor_80x24() {
+        insta::assert_snapshot!(on_the_bot(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn activity_bot_actor_200x50() {
+        insta::assert_snapshot!(on_the_bot(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn activity_bot_actor_ascii_80x24() {
+        insta::assert_snapshot!(on_the_bot(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-376: the By PR tab names each actor once with its kind.
+    #[test]
+    fn activity_by_pr_marks_a_bot_actor_200x50() {
+        let mut h = on_the_bot(IconSet::Unicode);
+        h.press(KeyCode::Char('2'));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("(github-actions)"), "{screen}");
+        insta::assert_snapshot!(screen);
     }
 
     #[test]
@@ -16731,6 +16857,66 @@ mod ci_board {
         );
     }
 
+    /// NEX-376: the board with a bot's PR on a red branch (renovate),
+    /// chosen.
+    fn on_a_bot_branch(icons: IconSet) -> Harness {
+        let mut h = asked(icons);
+        let mut b = board();
+        let facts = b.red[1].tip.pr_facts.as_mut().unwrap();
+        facts.author_login = Some("renovate".into());
+        facts.author_kind = ngt_proto::AuthorKind::Bot;
+        h.app.update(&Update::CiBoard(std::sync::Arc::new(b)));
+        for _ in 0..5 {
+            h.press(KeyCode::Char('j'));
+        }
+        h
+    }
+
+    /// NEX-376: a red branch's preview names its PR's author as the list's
+    /// preview does: a bot `name (bot)`, a person the plain login.
+    /// `/author-kind:bot` keeps the bot's item; `-author-kind:bot` keeps
+    /// the people's.
+    #[test]
+    fn a_bot_branch_says_so_and_filters() {
+        let mut h = on_a_bot_branch(IconSet::Unicode);
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("renovate (bot)"), "{screen}");
+        h.press(KeyCode::Char('k'));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("sam-k · landed"), "{screen}");
+        assert!(!screen.contains("sam-k (bot)"), "{screen}");
+        for key in "/author-kind:bot".chars() {
+            h.press(KeyCode::Char(key));
+        }
+        h.press(KeyCode::Enter);
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("Bump the TLS crate"), "{screen}");
+        assert!(!screen.contains("Rewrite the deploy script"), "{screen}");
+        h.press(KeyCode::Esc);
+        for key in "/-author-kind:bot".chars() {
+            h.press(KeyCode::Char(key));
+        }
+        h.press(KeyCode::Enter);
+        let screen = h.screen(200, 50);
+        assert!(!screen.contains("Bump the TLS crate"), "{screen}");
+        assert!(screen.contains("Rewrite the deploy script"), "{screen}");
+    }
+
+    #[test]
+    fn ci_board_bot_branch_80x24() {
+        insta::assert_snapshot!(on_a_bot_branch(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn ci_board_bot_branch_200x50() {
+        insta::assert_snapshot!(on_a_bot_branch(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn ci_board_bot_branch_ascii_80x24() {
+        insta::assert_snapshot!(on_a_bot_branch(IconSet::Ascii).screen(80, 24));
+    }
+
     /// A sync or a stored detail, `:next`'s searches, or new landings:
     /// the board reads itself again.
     #[test]
@@ -16951,6 +17137,7 @@ mod search_view {
                     },
                     pr: Some(4790),
                     author: Some("mkoenig".into()),
+                    pr_author: None,
                     landed_at_ms: NOW - 3 * DAY - HOUR,
                     words: true,
                 },
@@ -16965,6 +17152,7 @@ mod search_view {
                     },
                     pr: None,
                     author: None,
+                    pr_author: None,
                     landed_at_ms: NOW - 5 * DAY,
                     words: false,
                 },
@@ -17004,6 +17192,53 @@ mod search_view {
         assert_eq!(searches(&mut h), [(1, "token refresh".to_owned())]);
         answered(&mut h, 1, found());
         h
+    }
+
+    /// NEX-376: the first commit hit landed through a PR a bot wrote, as
+    /// the landed sync read it; the second has no PR facts. The first is
+    /// chosen.
+    fn on_a_bot_commit(icons: IconSet) -> Harness {
+        let mut h = Harness::new(icons).with(normal());
+        search_for(&mut h, "token refresh");
+        let _ = searches(&mut h);
+        let mut f = found();
+        f.commits[0].pr_author = Some((Some("renovate".into()), ngt_proto::AuthorKind::Bot));
+        answered(&mut h, 1, f);
+        let _ = h.screen(80, 24);
+        h.press(KeyCode::Esc);
+        for _ in 0..4 {
+            h.press(KeyCode::Char('j'));
+        }
+        h
+    }
+
+    /// NEX-376: a commit hit's preview names its PR's author as landed
+    /// does, a bot as `name (bot)`; with no PR facts, the commit's author
+    /// as before, its kind not known.
+    #[test]
+    fn a_commit_hit_names_its_prs_author_and_kind() {
+        let mut h = on_a_bot_commit(IconSet::Unicode);
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("renovate (bot) · landed"), "{screen}");
+        assert!(!screen.contains("mkoenig"), "the PR's author: {screen}");
+        h.press(KeyCode::Char('j'));
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("(unknown) · landed"), "{screen}");
+    }
+
+    #[test]
+    fn search_bot_commit_80x24() {
+        insta::assert_snapshot!(on_a_bot_commit(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn search_bot_commit_200x50() {
+        insta::assert_snapshot!(on_a_bot_commit(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn search_bot_commit_ascii_80x24() {
+        insta::assert_snapshot!(on_a_bot_commit(IconSet::Ascii).screen(80, 24));
     }
 
     /// NEX-283: from 160 columns the title stops at 72 cells, cut with

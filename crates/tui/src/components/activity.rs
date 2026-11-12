@@ -12,6 +12,7 @@ use ngt_core::events::{EventRecord, Feed, FeedRow, Filter, Since};
 use ngt_core::grammar::PrTarget;
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
+use ngt_proto::AuthorKind;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::Style;
@@ -550,7 +551,8 @@ impl ActivityView {
         if let Some(n) = row.commits {
             lines.extend(fact("Commits", vec![Span::raw(n.to_string())], cols, t));
         }
-        lines.extend(fact("Actor", vec![Span::raw(who_of(e))], cols, t));
+        let actor = who_in_text(e.actor_login.as_deref(), e.actor_kind);
+        lines.extend(fact("Actor", vec![Span::raw(actor)], cols, t));
         if push_of(row).is_some() {
             lines.extend(fact(
                 "Compare",
@@ -1020,8 +1022,11 @@ impl ActivityView {
             // As the row says it: `trunk`, `tag v1.4.0` (NEX-340).
             clean(&ref_name(&e.git_ref)),
         ];
-        if let Some(who) = &e.actor_login {
-            parts.push(format!("by {}", clean(who)));
+        if e.actor_login.is_some() {
+            parts.push(format!(
+                "by {}",
+                who_in_text(e.actor_login.as_deref(), e.actor_kind)
+            ));
         }
         if let Some(n) = row.pr {
             parts.push(format!("#{n}"));
@@ -1284,7 +1289,7 @@ impl ActivityView {
         let who: Vec<String> = g
             .actors
             .iter()
-            .map(|a| super::text::author(a.as_deref()))
+            .map(|(a, kind)| who_in_text(a.as_deref(), *kind))
             .collect();
         if !who.is_empty() {
             lines.extend(fact("Who", vec![Span::raw(who.join(", "))], cols, t));
@@ -1508,7 +1513,7 @@ impl ActivityView {
             (Some(b), None) => b,
             (None, None) => String::new(),
         };
-        let who = who_of(e);
+        let (who, who_style) = who_of(e, t);
         // Its PR and how many commits it landed, when known (NEX-162).
         let mut links = Vec::new();
         if let Some(n) = r.pr {
@@ -1567,10 +1572,11 @@ impl ActivityView {
             }
         }
         if who_w > 0 {
-            spans.push(Span::raw(format!(
-                "{} ",
-                fit(&who, who_w - 1, t.icons.ellipsis)
-            )));
+            spans.push(Span::styled(
+                fit(&who, who_w - 1, t.icons.ellipsis),
+                who_style,
+            ));
+            spans.push(Span::raw(" "));
         }
         if shas_w > 0 {
             spans.push(Span::styled(
@@ -1629,7 +1635,7 @@ impl Widest {
         for r in &feed.rows {
             w.repo = w.repo.max(r.repo.chars().count());
             w.git_ref = w.git_ref.max(width(&clean(&ref_name(&r.event.git_ref))));
-            w.who = w.who.max(width(&who_of(&r.event)));
+            w.who = w.who.max(who_width(&r.event));
             if title_of(r).is_some() {
                 w.titles = 1;
             }
@@ -1757,7 +1763,9 @@ fn said(g: &PrGroup, rows: &[FeedRow], tz: &TimeZone) -> Said {
         by_pr::Key::Ref { git_ref, .. } => (String::new(), Some(clean(&ref_name(git_ref)))),
     };
     let mut parts = Vec::new();
-    let who = |a: &Option<String>| super::text::author(a.as_deref());
+    let who = |(a, kind): &(Option<String>, AuthorKind)| {
+        super::text::author_label(actor_login(a.as_deref(), *kind), *kind).0
+    };
     match g.actors.as_slice() {
         [] => {}
         [one] => parts.push(who(one)),
@@ -1824,9 +1832,43 @@ fn no_push(row: &FeedRow) -> &'static str {
     }
 }
 
-/// Who acted, as an event's row says it.
-fn who_of(e: &EventRecord) -> String {
-    super::text::author(e.actor_login.as_deref())
+/// An actor's login as the PR list names the account (NEX-376): REST
+/// names an app `dependabot[bot]`, GraphQL `dependabot`; the bot mark
+/// says the rest. Only for an account GitHub types as a bot.
+fn actor_login(login: Option<&str>, kind: AuthorKind) -> Option<&str> {
+    match (login, kind) {
+        (Some(l), AuthorKind::Bot) => Some(
+            l.strip_suffix("[bot]")
+                .filter(|n| !n.is_empty())
+                .unwrap_or(l),
+        ),
+        (login, _) => login,
+    }
+}
+
+/// Who acted, as an event's row says it, and its style: a bot `(name)`
+/// and an actor not given `(unknown)` faint and italic, as the PR list's
+/// author cell (NEX-376); a login in the row's own style.
+fn who_of(e: &EventRecord, t: &crate::theme::Theme) -> (String, Style) {
+    let login = actor_login(e.actor_login.as_deref(), e.actor_kind);
+    let (who, person) = super::text::author_label(login, e.actor_kind);
+    let style = if person {
+        Style::default()
+    } else {
+        t.faint.add_modifier(ratatui::style::Modifier::ITALIC)
+    };
+    (who, style)
+}
+
+/// The width of `who_of`'s text.
+fn who_width(e: &EventRecord) -> usize {
+    let login = actor_login(e.actor_login.as_deref(), e.actor_kind);
+    width(&super::text::author_label(login, e.actor_kind).0)
+}
+
+/// Who acted, in a line of text: `dependabot (bot)`.
+fn who_in_text(login: Option<&str>, kind: AuthorKind) -> String {
+    super::text::author_in_text(actor_login(login, kind), kind)
 }
 
 /// The widths of a group row's columns (`ActivityView::group_widths`).

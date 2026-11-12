@@ -5005,6 +5005,7 @@ mod tests {
                                 snippet: ngt_core::search::Snippet::default(),
                                 pr: Some(1),
                                 author: None,
+                                pr_author: None,
                                 landed_at_ms: 1,
                                 words: true,
                             }],

@@ -303,7 +303,12 @@ pub struct CommitHit {
     pub snippet: Snippet,
     /// The PR it landed through, if GitHub named one.
     pub pr: Option<u64>,
+    /// The commit's author, cleaned host text.
     pub author: Option<String>,
+    /// Its PR's author (cleaned host text) and the account's kind, when
+    /// the landed sync read the PR (NEX-162, NEX-376): who `:landed` and
+    /// `author:` name. `None`: not read.
+    pub pr_author: Option<(Option<String>, ngt_proto::AuthorKind)>,
     pub landed_at_ms: i64,
     /// Every term matched as a word or word prefix.
     pub words: bool,

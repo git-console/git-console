@@ -182,6 +182,9 @@ pub struct Event {
     pub before: Option<String>,
     pub after: Option<String>,
     pub actor: Option<String>,
+    /// How GitHub types the actor (NEX-376): `user`, `bot`, or
+    /// `unknown` (no actor, or stored before ngt read it).
+    pub actor_kind: &'static str,
     /// The host's time, verbatim: display only.
     pub at: String,
     pub at_ms: i64,

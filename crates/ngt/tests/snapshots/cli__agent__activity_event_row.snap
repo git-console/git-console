@@ -4,6 +4,7 @@ expression: row
 ---
 {
   "actor": "lena",
+  "actor_kind": "unknown",
   "after": "0000000000000000000000000000000000000003",
   "at": "host time 1",
   "at_ms": "[time]",

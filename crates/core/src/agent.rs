@@ -123,8 +123,20 @@ pub fn project(record: Value, fields: Option<&[String]>) -> Value {
 pub fn row_fields(command: &str) -> &'static [&'static str] {
     match command {
         "activity" => &[
-            "id", "seq", "repo", "kind", "ref", "before", "after", "actor", "at", "at_ms", "pr",
-            "commits", "trust",
+            "id",
+            "seq",
+            "repo",
+            "kind",
+            "ref",
+            "before",
+            "after",
+            "actor",
+            "actor_kind",
+            "at",
+            "at_ms",
+            "pr",
+            "commits",
+            "trust",
         ],
         "pr list" => &[
             "id",
@@ -288,6 +300,7 @@ pub fn event(row: &FeedRow, vis: &Visibility) -> Value {
         before: e.before_oid.clone(),
         after: e.after_oid.clone(),
         actor: opt(e.actor_login.as_deref()),
+        actor_kind: e.actor_kind.as_str(),
         at: e.occurred_at.clone(),
         at_ms: e.occurred_at_ms,
         pr: row.pr,
@@ -4291,6 +4304,7 @@ mod golden {
             },
             pr: None,
             author: None,
+            pr_author: None,
             landed_at_ms: 6,
             words: false,
         };

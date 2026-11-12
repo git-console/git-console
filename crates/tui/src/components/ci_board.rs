@@ -673,11 +673,13 @@ impl CiBoardView {
                     ngt_core::landed::PrLink::Pr(n) => format!("{}#{n}", clean(&tip.repo)),
                     _ => format!("{} {short}", clean(&tip.repo)),
                 }];
-                let who = tip
-                    .pr_facts
-                    .as_ref()
-                    .map_or(tip.author_login.as_deref(), |f| f.author_login.as_deref());
-                head.push(super::text::author(who));
+                // The PR's author as landed names it, and its kind (NEX-376):
+                // a commit's author without PR facts is not known.
+                let (who, kind) = tip.pr_facts.as_ref().map_or(
+                    (tip.author_login.as_deref(), ngt_proto::AuthorKind::Unknown),
+                    |f| (f.author_login.as_deref(), f.author_kind),
+                );
+                head.push(super::text::author_in_text(who, kind));
                 head.push(format!("landed {}", ago(now, tip.landed_at_ms)));
                 lines.extend(padded(&Line::styled(head.join(" · "), t.muted), cols));
                 lines.push(Line::raw(""));

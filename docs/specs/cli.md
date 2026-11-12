@@ -369,10 +369,10 @@ does not know is in neither a term nor its negation.
 
 | View | Fields |
 |---|---|
-| activity | `actor:` (`@`), `repo:`, `org:`, `kind:push\|force-push\|merge\|queue-merge\|new-branch\|deleted-branch`, `ref:` (the branch or tag), `pr:` (its PR, whole; not known: no side), `is:new`. A plain term also matches the PR's stored title (NEX-339) |
+| activity | `actor:` (`@`), `author-kind:bot\|user` (as GitHub types the actor; not known on neither side, NEX-376), `repo:`, `org:`, `kind:push\|force-push\|merge\|queue-merge\|new-branch\|deleted-branch`, `ref:` (the branch or tag), `pr:` (its PR, whole; not known: no side), `is:new`. A plain term also matches the PR's stored title (NEX-339) |
 | landed | `author:` (`@`, the PR's author when known), `author-kind:bot\|user` (as GitHub types the PR's author; not known on neither side, NEX-262), `actor:` (who landed it), `repo:`, `org:`, `kind:merge\|queue-merge\|push\|force-push`, `pr:`, `ci:pass\|fail\|running\|cancelled\|none\|unknown` (as shown), `is:released\|reverted\|revert\|direct\|bot\|unreleased` (`unreleased`: in no release yet, in a repo that has releases; NEX-313) |
 | `:next` | the list's fields, `is:new` (GitHub says I have not read its activity; "read" from GitHub is "nothing new known"), `reason:review-requested\|re-review\|changes\|ci-failed\|blocked\|queue\|ready\|replies` (`replies`: review threads wait on my reply, NEX-343) |
-| `:ci` | `author:` (`@`), `repo:`, `org:`, `kind:pr\|branch\|queue`, `ci:fail\|running\|waiting\|pass\|retried` |
+| `:ci` | `author:` (`@`), `author-kind:bot\|user` (as GitHub types the PR's author, or the red branch tip's PR author; not known on neither side, NEX-376), `repo:`, `org:`, `kind:pr\|branch\|queue`, `ci:fail\|running\|waiting\|pass\|retried` |
 
 On the `:ci` board a part whose items the filter hides all says how
 many (`3 items hidden by the filter`).
@@ -590,6 +590,11 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   (NEX-281): only a `push` or `force_push` to a branch that no commit links; never a landing (an event the landed sync mapped, in any state), the repo's default branch, or a branch of a repo whose default branch is not known; only a cached PR of the same repo whose head branch is in that repo and has that exact name; only a PR open on the branch at the push: opened at or before it, and open when read at or after the push, or merged or closed at or after it; only when exactly one PR fits and no other may (an open PR read before the push, or a merged or closed PR updated at or after the push whose end time is not known). Else `null`. `commits` counts the commits
   a landing put on its default branch, once mapped; `null` for other
   events and force pushes (only their tip is mapped).
+- An `activity` event's `actor_kind` (NEX-376) is `user`, `bot` or
+  `unknown`, as GitHub types the actor's account (the activity answer's
+  `type`, read in the same request; it agrees with GraphQL's
+  `__typename`). `unknown` for no actor, a type ngt does not know, and
+  an event stored before ngt read it: never a person.
 - **`pr status`** (NEX-101) prints one `pr_status` record for one PR: the
   verdict (`ready`, `blocked`, `in_merge_queue`, `unknown`, `not_read`,
   `merged`, `closed`), the blockers as fixed codes, and the facts they

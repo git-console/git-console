@@ -7051,6 +7051,7 @@ mod events {
             after_oid: None,
             actor_login: Some("lena".into()),
             actor_db_id: Some(3),
+            actor_kind: ngt_proto::AuthorKind::Unknown,
             occurred_at: "2026-09-26T10:00:00Z".into(),
             occurred_at_ms: clock() - 1_000,
         }
@@ -8554,6 +8555,7 @@ mod events {
             after_oid: None,
             actor_login: Some("lena".into()),
             actor_db_id: Some(3),
+            actor_kind: ngt_proto::AuthorKind::Unknown,
             occurred_at: "2026-09-26T10:00:00Z".into(),
             occurred_at_ms: clock() - age,
         }
@@ -9014,6 +9016,7 @@ mod activity {
             after_oid: None,
             actor_login: Some(actor.into()),
             actor_db_id: Some(3),
+            actor_kind: ngt_proto::AuthorKind::Unknown,
             occurred_at: "2026-09-26T10:00:00Z".into(),
             occurred_at_ms: clock() - ms_of(ago),
         };
@@ -9496,6 +9499,7 @@ mod landed {
             after_oid: Some(o(after)),
             actor_login: Some("lena".into()),
             actor_db_id: Some(3),
+            actor_kind: ngt_proto::AuthorKind::Unknown,
             occurred_at: "2026-09-26T10:00:00Z".into(),
             occurred_at_ms: clock() - ms_of(ago),
         }
@@ -13569,6 +13573,7 @@ mod landing_runs {
                         after_oid: Some(sha()),
                         actor_login: Some("lena".into()),
                         actor_db_id: Some(3),
+                        actor_kind: ngt_proto::AuthorKind::Unknown,
                         occurred_at: "2026-09-26T10:00:00Z".into(),
                         occurred_at_ms: clock() - 1_000,
                     }],

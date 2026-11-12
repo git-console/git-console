@@ -25,8 +25,8 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes steps 67 to 58, as a cache from an older release holds them
-/// (step 67 changes data only):
+/// Undoes steps 68 to 58, as a cache from an older release holds them:
+/// no actor kind on events (step 68; step 67 changes data only),
 /// no failed push workflows or missing rollups (step 66), no rollup on
 /// landed commits (step 65), no earlier attempt read (step
 /// 64; step 63 changes data only), no
@@ -35,6 +35,7 @@ impl Drop for Dir {
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+ALTER TABLE events DROP COLUMN actor_kind;
 ALTER TABLE landed_commits DROP COLUMN rollup_missing_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_failed_push;
 ALTER TABLE landed_commits DROP COLUMN rollup_failed;
@@ -3278,6 +3279,7 @@ async fn releases_placed_below_the_chain_are_placed_again_after_the_step() {
          DROP TABLE config_repos_not_found;
          ALTER TABLE pr_detail_state DROP COLUMN ci_state;
          DROP INDEX pr_head_ref;
+         ALTER TABLE events DROP COLUMN actor_kind;
          PRAGMA user_version = 58;",
         a = "a".repeat(40),
     ))
@@ -3340,6 +3342,7 @@ async fn landings_with_no_pr_are_mapped_again_after_the_step() {
          ALTER TABLE landed_commits DROP COLUMN rollup_read_ms;
          ALTER TABLE workflow_runs DROP COLUMN jobs;
          ALTER TABLE workflow_runs DROP COLUMN earlier_read;
+         ALTER TABLE events DROP COLUMN actor_kind;
          PRAGMA user_version = 62;",
         a = o('a'),
         b = o('b'),
@@ -3389,6 +3392,7 @@ async fn pushes_read_with_no_pr_are_read_again_after_the_step() {
            VALUES ('activity:1', 7, 3);
          INSERT INTO event_pr_reads (event_key, repo_db_id, read_at_ms, pr_number, head_oid)
            VALUES ('activity:2', 7, 3, 5, '{b}');
+         ALTER TABLE events DROP COLUMN actor_kind;
          PRAGMA user_version = 66;",
         a = o('a'),
         b = o('b'),
@@ -3405,6 +3409,65 @@ async fn pushes_read_with_no_pr_are_read_again_after_the_step() {
             oid: o('a'),
             branch: "stack-2".into(),
         }]
+    );
+}
+
+/// NEX-376: an event stored before step 68 has no actor kind: after the
+/// upgrade it reads as not known, never as a person, and keeps its other
+/// facts. An event stored after it keeps the kind GitHub gave.
+#[tokio::test]
+async fn events_stored_before_the_step_have_no_actor_kind() {
+    use ngt_proto::AuthorKind;
+    let dir = Dir::new("actor-kind-upgrade");
+    let path = Cache::open(&dir.0, &owner(1, "repo"))
+        .unwrap()
+        .path()
+        .to_owned();
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(&format!(
+        "ALTER TABLE events DROP COLUMN actor_kind;
+         INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
+           VALUES (1, 'R_1', 'o/r', 0, 1);
+         INSERT INTO events (event_key, repo_db_id, kind, git_ref, after_oid, actor_login,
+                             actor_db_id, occurred_at, occurred_at_ms, fetched_at_ms, seq)
+           VALUES ('activity:1', 1, 'push', 'refs/heads/main', '{a}', 'dependabot[bot]',
+                   49699333, 't', 1, 1, 1);
+         UPDATE meta SET value = '1' WHERE key = 'event_seq';
+         PRAGMA user_version = 67;",
+        a = "a".repeat(40),
+    ))
+    .unwrap();
+    drop(conn);
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut new = events::ev(2, 2);
+    new.actor_login = Some("dependabot[bot]".into());
+    new.actor_kind = AuthorKind::Bot;
+    cache
+        .record_repo_events(events::run(vec![new], "E", None), 3, 3)
+        .await
+        .unwrap();
+    let page = cache
+        .event_page(crate::events::Filter::default(), None, None, vec![1], 50)
+        .await
+        .unwrap();
+    let kinds: Vec<_> = page
+        .rows
+        .iter()
+        .map(|r| {
+            (
+                r.event.key.as_str(),
+                r.event.actor_login.as_deref(),
+                r.event.actor_kind,
+            )
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("activity:1", Some("dependabot[bot]"), AuthorKind::Unknown),
+            ("activity:2", Some("dependabot[bot]"), AuthorKind::Bot),
+        ]
     );
 }
 
@@ -3425,6 +3488,7 @@ async fn failed_checks_are_read_again_after_the_step() {
     conn.execute_batch(&format!(
         "ALTER TABLE landed_commits DROP COLUMN rollup_missing_ms;
          ALTER TABLE landed_commits DROP COLUMN rollup_failed_push;
+         ALTER TABLE events DROP COLUMN actor_kind;
          PRAGMA user_version = 65;
          INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
            VALUES (7, 'R_7', 'o/r', 0, 1);
@@ -4619,7 +4683,7 @@ mod events {
 
     const NOW: i64 = 1_800_000_000_000;
 
-    fn ev(id: u64, at: i64) -> EventRecord {
+    pub(super) fn ev(id: u64, at: i64) -> EventRecord {
         EventRecord {
             key: format!("activity:{id}"),
             repo_db_id: 1,
@@ -4629,12 +4693,13 @@ mod events {
             after_oid: Some("b".repeat(40)),
             actor_login: Some("lena".into()),
             actor_db_id: Some(7),
+            actor_kind: ngt_proto::AuthorKind::Unknown,
             occurred_at: "2026-09-26T10:00:00Z".into(),
             occurred_at_ms: at,
         }
     }
 
-    fn run(events: Vec<EventRecord>, etag: &str, since: Option<i64>) -> RepoEvents {
+    pub(super) fn run(events: Vec<EventRecord>, etag: &str, since: Option<i64>) -> RepoEvents {
         RepoEvents {
             repo_db_id: 1,
             events,
@@ -4642,6 +4707,85 @@ mod events {
             complete_since_ms: since,
             not_modified: false,
             older_cursor: None,
+        }
+    }
+
+    /// NEX-376: the actor's kind round-trips in the feed and the agent's
+    /// page: a bot, a person, and not known (a type ngt does not know, or
+    /// no actor: a kind with no actor is stored as not known). The schema
+    /// refuses a kind ngt never writes, and a kind with no actor.
+    #[tokio::test]
+    async fn an_actors_kind_round_trips() {
+        use ngt_proto::AuthorKind::{Bot, Unknown, User};
+        let dir = Dir::new("activity-actor-kind");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        cache
+            .record_section_fetch(fetch("s", NOW, true, vec![pr(1, 1, "a", 10)]))
+            .await
+            .unwrap();
+        let mut bot = ev(1, NOW - 40);
+        bot.actor_login = Some("dependabot[bot]".into());
+        bot.actor_kind = Bot;
+        let mut person = ev(2, NOW - 30);
+        person.actor_kind = User;
+        let unknown = ev(3, NOW - 20);
+        let mut nobody = ev(4, NOW - 10);
+        nobody.actor_login = None;
+        nobody.actor_db_id = None;
+        nobody.actor_kind = Bot;
+        cache
+            .record_repo_events(
+                run(vec![nobody, unknown, person, bot], "E", Some(NOW - 100)),
+                NOW,
+                NOW,
+            )
+            .await
+            .unwrap();
+        let want = [
+            ("activity:4", Unknown),
+            ("activity:3", Unknown),
+            ("activity:2", User),
+            ("activity:1", Bot),
+        ];
+        let window = Window {
+            since_ms: Some(NOW - 1_000),
+            after: None,
+            marks: [(1, 0)].into(),
+            now_ms: NOW,
+        };
+        let feed = cache
+            .event_feed(crate::events::Filter::default(), window, vec![1])
+            .await
+            .unwrap();
+        let kinds: Vec<_> = feed
+            .rows
+            .iter()
+            .map(|r| (r.event.key.as_str(), r.event.actor_kind))
+            .collect();
+        assert_eq!(kinds, want);
+        let page = cache
+            .event_page(crate::events::Filter::default(), None, None, vec![1], 50)
+            .await
+            .unwrap();
+        let mut kinds: Vec<_> = page
+            .rows
+            .iter()
+            .map(|r| (r.event.key.as_str(), r.event.actor_kind))
+            .collect();
+        kinds.sort_unstable_by_key(|k| k.0);
+        let mut want = want;
+        want.sort_unstable_by_key(|k| k.0);
+        assert_eq!(kinds, want);
+        let path = cache.path().to_owned();
+        drop(cache);
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        for sql in [
+            "UPDATE events SET actor_kind = 'app' WHERE event_key = 'activity:1'",
+            "UPDATE events SET actor_kind = 'Bot' WHERE event_key = 'activity:1'",
+            "UPDATE events SET actor_kind = 'bot' WHERE event_key = 'activity:4'",
+        ] {
+            assert!(conn.execute(sql, []).is_err(), "accepted: {sql}");
         }
     }
 
@@ -7247,6 +7391,7 @@ async fn the_ci_board_reads_my_prs_and_my_worlds_branches() {
                     after_oid: Some("b".repeat(40)),
                     actor_login: None,
                     actor_db_id: None,
+                    actor_kind: ngt_proto::AuthorKind::Unknown,
                     occurred_at: "2026-01-01T00:00:00Z".into(),
                     occurred_at_ms: at,
                 }],
@@ -7572,6 +7717,7 @@ mod search_more {
             after_oid: Some(format!("{id:040}")),
             actor_login: Some("lena".into()),
             actor_db_id: Some(7),
+            actor_kind: ngt_proto::AuthorKind::Unknown,
             occurred_at: "2026-09-26T10:00:00Z".into(),
             occurred_at_ms: at,
         }
@@ -7821,6 +7967,61 @@ mod search_more {
                 .parts
                 .iter()
                 .any(|p| p.hit && p.text == "token")
+        );
+    }
+
+    /// NEX-376: a commit hit carries its PR's author and that account's
+    /// kind as the landed sync read them: a bot, a person; without PR
+    /// facts, not read (never a person).
+    #[tokio::test]
+    async fn a_commit_hit_knows_its_prs_author_kind() {
+        use ngt_proto::AuthorKind::{Bot, User};
+        let dir = Dir::new("search-landed-kind");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let now = 10 * 24 * 3_600_000;
+        landed(
+            &cache,
+            &[
+                (1, now - 3_000, "Bump the token crate (#12)", PrLink::Pr(12)),
+                (2, now - 2_000, "Fix the token cache (#13)", PrLink::Pr(13)),
+                (3, now - 1_000, "Token docs", PrLink::None),
+            ],
+            now,
+        )
+        .await;
+        let conn = Connection::open(cache.path()).unwrap();
+        conn.execute_batch(&format!(
+            "UPDATE landed_commits SET pr_title = 'Bump', pr_author = 'renovate',
+               pr_author_kind = 'bot' WHERE oid = '{:040}';
+             UPDATE landed_commits SET pr_title = 'Fix', pr_author = 'lena-s',
+               pr_author_kind = 'user' WHERE oid = '{:040}';",
+            1, 2
+        ))
+        .unwrap();
+        drop(conn);
+        let found = cache.search("token".into(), 10).await.unwrap();
+        let mut got: Vec<_> = found
+            .commits
+            .iter()
+            .map(|c| (c.oid.clone(), c.author.clone(), c.pr_author.clone()))
+            .collect();
+        got.sort_by(|a, b| a.0.cmp(&b.0));
+        let lena = Some("lena".to_owned());
+        assert_eq!(
+            got,
+            [
+                (
+                    format!("{:040}", 1),
+                    lena.clone(),
+                    Some((Some("renovate".into()), Bot))
+                ),
+                (
+                    format!("{:040}", 2),
+                    lena.clone(),
+                    Some((Some("lena-s".into()), User))
+                ),
+                (format!("{:040}", 3), lena, None),
+            ]
         );
     }
 
@@ -8905,6 +9106,7 @@ async fn a_search_waits_behind_cache_work() {
                         after_oid: None,
                         actor_login: Some("dev".into()),
                         actor_db_id: Some(1),
+                        actor_kind: ngt_proto::AuthorKind::Unknown,
                         occurred_at: "2026-09-26T10:00:00Z".into(),
                         occurred_at_ms: NOW - i * (DAY / 40),
                     })
@@ -9028,6 +9230,7 @@ async fn an_old_busy_cache_reads_fast() {
                 after_oid: Some(format!("{i:040}")),
                 actor_login: Some(format!("dev{}", i % 25)),
                 actor_db_id: Some((i % 25) as u64 + 1),
+                actor_kind: ngt_proto::AuthorKind::Unknown,
                 occurred_at: "2026-09-26T10:00:00Z".into(),
                 occurred_at_ms: NOW - i * (DAY / 40),
             })
@@ -9844,6 +10047,7 @@ mod flow_rows {
             after_oid: Some(oid(after)),
             actor_login: Some("lena".into()),
             actor_db_id: Some(7),
+            actor_kind: ngt_proto::AuthorKind::Unknown,
             occurred_at: "2026-09-21T10:00:00Z".into(),
             occurred_at_ms: T - id as i64 * 60_000,
         }
@@ -14469,6 +14673,7 @@ mod xray {
                 after_oid: Some(oid(after)),
                 actor_login: Some("sam".into()),
                 actor_db_id: Some(7),
+                actor_kind: ngt_proto::AuthorKind::Unknown,
                 occurred_at: "2026-10-21T10:00:00Z".into(),
                 occurred_at_ms: at,
             };

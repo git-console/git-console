@@ -409,3 +409,11 @@ actionable.
   cap, as `push_prs` does; `GitHub::blob_batch` keeps the half for the
   repo. An alias missing from the answer fails the read: never read
   it as `null` (a missing file).
+
+- Activity's actor (NEX-376, cli/cli, 2026-11-12): the REST answer's
+  `actor.type` is the account's type, and GraphQL's `__typename`
+  agrees for the same `databaseId` (Dependabot, GitHub Actions and
+  Copilot `Bot`, people `User`). Read it with `search::author_kind`.
+  The logins differ: REST says `dependabot[bot]` and `Copilot`,
+  GraphQL `dependabot` and `copilot-swe-agent`. Never match a REST
+  login with a GraphQL login; compare `databaseId`.

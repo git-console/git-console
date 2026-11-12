@@ -362,7 +362,11 @@ impl SearchView {
             }
             Item::Commit(c) => {
                 let mut head = vec![Self::commit_ref(c)];
-                head.push(super::text::author(c.author.as_deref()));
+                // Its PR's author when read, as landed names it (NEX-376).
+                head.push(match &c.pr_author {
+                    Some((who, kind)) => super::text::author_in_text(who.as_deref(), *kind),
+                    None => super::text::author(c.author.as_deref()),
+                });
                 head.push(format!("landed {}", ago(ctx.now_ms, c.landed_at_ms)));
                 head.push(Self::commit_pr(c));
                 let mut lines = padded(&Line::styled(head.join(" · "), t.muted), cols);

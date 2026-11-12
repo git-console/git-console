@@ -2100,6 +2100,7 @@ fn full_activity_feed(pr: impl Fn(usize) -> Option<u64>) -> ngt_core::events::Fe
                 after_oid: Some("b".repeat(40)),
                 actor_login: Some(format!("user{}", i % 17)),
                 actor_db_id: Some(1),
+                actor_kind: ngt_proto::AuthorKind::Unknown,
                 occurred_at: String::new(),
                 occurred_at_ms: queue::NOW - i as i64 * step,
             },
@@ -2922,6 +2923,7 @@ fn a_keystroke_in_a_full_search_repaints_within_budget() {
             },
             pr: Some(100 + i),
             author: None,
+            pr_author: None,
             landed_at_ms: queue::NOW - i as i64 * 3_600_000,
             words: true,
         })

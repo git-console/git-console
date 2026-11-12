@@ -694,6 +694,7 @@ fn review_is(value: &str, review: ReviewNow) -> Option<bool> {
 /// `:activity` (NEX-159): an event of my world.
 const EVENT_FIELDS: &[Field] = &[
     text("actor"),
+    values("author-kind", AUTHOR_KIND),
     text("repo"),
     text("org"),
     values(
@@ -791,6 +792,8 @@ impl Fields for crate::events::FeedRow {
     fn value(&self, field: &str, value: &str, _now_ms: i64) -> Option<bool> {
         match (field, value) {
             ("kind", v) => Some(event_kind(&self.event.kind) == Some(v)),
+            // NEX-376: as GitHub types the actor; unknown is neither.
+            ("author-kind", v) => kind_is(v, self.event.actor_kind),
             ("is", "new") => Some(self.new),
             _ => None,
         }
@@ -1089,6 +1092,7 @@ pub enum BoardItem<'a> {
 
 const BOARD_FIELDS: &[Field] = &[
     text("author"),
+    values("author-kind", AUTHOR_KIND),
     text("repo"),
     text("org"),
     values("kind", &["pr", "branch", "queue"]),
@@ -1109,6 +1113,16 @@ impl BoardItem<'_> {
             Self::Mine(r) => r.pr.author_login.as_deref(),
             Self::Branch { row, .. } => row.tip.author(),
             Self::Queue(q) => q.pr.author_login.as_deref(),
+        }
+    }
+
+    /// The kind of `author()` (NEX-376): a branch's tip without PR facts
+    /// is not known, as in landed.
+    fn author_kind(&self) -> AuthorKind {
+        match self {
+            Self::Mine(r) => r.pr.author_kind,
+            Self::Branch { row, .. } => row.tip.author_kind(),
+            Self::Queue(q) => q.pr.author_kind,
         }
     }
 }
@@ -1156,6 +1170,7 @@ impl Fields for BoardItem<'_> {
             None => "none",
         };
         match (field, self) {
+            ("author-kind", _) => kind_is(value, self.author_kind()),
             ("kind", Self::Mine(_)) => Some(value == "pr"),
             ("kind", Self::Branch { .. }) => Some(value == "branch"),
             ("kind", Self::Queue(_)) => Some(value == "queue"),
@@ -2304,6 +2319,7 @@ mod tests {
                 after_oid: Some("a".repeat(40)),
                 actor_login: actor.map(str::to_owned),
                 actor_db_id: None,
+                actor_kind: ngt_proto::AuthorKind::Unknown,
                 occurred_at: String::new(),
                 occurred_at_ms: 0,
             },
@@ -2450,7 +2466,7 @@ mod tests {
         assert!(
             Query::<FeedRow>::parse("label:x")
                 .unwrap_err()
-                .contains("actor:, repo:, org:, kind:, ref:, pr:, is:")
+                .contains("actor:, author-kind:, repo:, org:, kind:, ref:, pr:, is:")
         );
         assert!(
             Query::<FeedRow>::parse("kind:pushed")
@@ -2657,5 +2673,95 @@ mod tests {
         assert_eq!(ids("@mkoenig"), [2]);
         assert_eq!(ids("org:org"), [1, 2]);
         assert_eq!(ids("queue"), [3], "plain: the title");
+    }
+
+    /// NEX-376: the board's `author-kind:` is its PR author's kind as
+    /// GitHub types the account; a branch tip without PR facts is on
+    /// neither side.
+    #[test]
+    fn board_items_filter_by_author_kind() {
+        use crate::ci::{BoardRow, BranchRow, QueueRow, RedSince};
+        let mine = BoardRow {
+            pr: pr("org/api", 1, "Fix", "lena", &[]),
+            ci: CiState::Pending,
+            detail: None,
+        };
+        let red = BranchRow {
+            tip: landed(2, "org/web", PrLink::Pr(9), LandedCi::Fail),
+            newer: 0,
+            red_since: RedSince::Unknown,
+        };
+        let mut bot = pr("other/api", 3, "Bump", "renovate", &[]);
+        bot.author_kind = AuthorKind::Bot;
+        let queued = QueueRow {
+            pr: bot,
+            entry: crate::merge::QueueEntry {
+                position: 1,
+                state: "QUEUED".into(),
+                eta_secs: None,
+            },
+            read_at_ms: NOW,
+        };
+        let items = vec![
+            BoardItem::Mine(&mine),
+            BoardItem::Branch {
+                row: &red,
+                red: true,
+            },
+            BoardItem::Queue(&queued),
+        ];
+        let ids = |line: &str| {
+            query(&items, line, |i: &BoardItem| match i {
+                BoardItem::Mine(_) => 1,
+                BoardItem::Branch { .. } => 2,
+                BoardItem::Queue(_) => 3,
+            })
+        };
+        assert_eq!(ids("author-kind:bot"), [3]);
+        assert_eq!(ids("author-kind:user"), [1]);
+        assert_eq!(ids("-author-kind:user"), [3], "the tip's kind is not known");
+        assert_eq!(offered::<BoardItem<'static>>("author-kind:b").1, ["bot"]);
+    }
+
+    /// NEX-376: activity's `author-kind:` is the actor's kind as GitHub
+    /// types the account; an event stored before ngt read it is on
+    /// neither side, also in a "By PR" group.
+    #[test]
+    fn events_filter_by_actor_kind() {
+        let mut rows = vec![
+            event(1, "org/api", "push", "refs/heads/a", Some("lena")),
+            event(
+                2,
+                "org/api",
+                "push",
+                "refs/heads/b",
+                Some("dependabot[bot]"),
+            ),
+            event(3, "org/api", "push", "refs/heads/c", Some("old")),
+        ];
+        rows[0].event.actor_kind = AuthorKind::User;
+        rows[1].event.actor_kind = AuthorKind::Bot;
+        let ids = |line: &str| query(&rows, line, |r: &FeedRow| r.seq as u64);
+        assert_eq!(ids("author-kind:bot"), [2]);
+        assert_eq!(ids("author-kind:user"), [1]);
+        assert_eq!(ids("-author-kind:bot"), [1], "an unknown kind on no side");
+        assert_eq!(ids("-author-kind:user"), [2]);
+        assert_eq!(ids("author-kind:bot|user"), [1, 2]);
+        assert_eq!(offered::<FeedRow>("author-kind:u").1, ["user"]);
+        // The bot's push and the old one, to one PR.
+        rows[1].pr = Some(7);
+        rows[2].pr = Some(7);
+        let groups = crate::events::by_pr::group(&rows, [1, 2]);
+        assert_eq!(groups.len(), 1);
+        let one = InGroup {
+            group: &groups[0],
+            rows: &rows,
+        };
+        let f = Query::<InGroup<'_>>::parse("author-kind:bot").unwrap();
+        assert!(f.matches(&one, NOW), "a group with a bot's event");
+        let f = Query::<InGroup<'_>>::parse("-author-kind:bot").unwrap();
+        assert!(!f.matches(&one, NOW), "a group with a bot's event");
+        let f = Query::<InGroup<'_>>::parse("author-kind:user").unwrap();
+        assert!(!f.matches(&one, NOW), "no person's event in it");
     }
 }

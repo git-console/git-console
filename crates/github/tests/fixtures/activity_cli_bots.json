@@ -1,0 +1,58 @@
+[
+ {
+  "id": 50050241863,
+  "node_id": "PSH_kwLODKw3uc8AAAALpzoVRw",
+  "before": "61a1bcdf2165cd4c1b79c8a1b0f6954f2c053750",
+  "after": "0000000000000000000000000000000000000000",
+  "ref": "refs/heads/dependabot/go_modules/charm.land/lipgloss/v2-2.1.0",
+  "timestamp": "2026-11-12T18:25:01Z",
+  "activity_type": "branch_deletion",
+  "actor": {
+   "login": "BagToad",
+   "id": 47394200,
+   "type": "User"
+  }
+ },
+ {
+  "id": 50016869541,
+  "node_id": "PSH_kwLODKw3uc8AAAALpTzcpQ",
+  "before": "0000000000000000000000000000000000000000",
+  "after": "52af47bd6b2510eb60ba8b9daaa62d45c0b4871e",
+  "ref": "refs/heads/dependabot/go_modules/github.com/klauspost/compress-1.20.4",
+  "timestamp": "2026-11-12T14:03:57Z",
+  "activity_type": "branch_creation",
+  "actor": {
+   "login": "dependabot[bot]",
+   "id": 49699333,
+   "type": "Bot"
+  }
+ },
+ {
+  "id": 49868679351,
+  "node_id": "PSH_kwLODKw3uc8AAAALnGeotw",
+  "before": "0000000000000000000000000000000000000000",
+  "after": "06e666b930ecd87e4146db42cef1addf8361dc76",
+  "ref": "refs/heads/bump-go-1.27.4",
+  "timestamp": "2026-11-11T14:15:33Z",
+  "activity_type": "branch_creation",
+  "actor": {
+   "login": "github-actions[bot]",
+   "id": 41898282,
+   "type": "Bot"
+  }
+ },
+ {
+  "id": 49694848336,
+  "node_id": "PSH_kwLODKw3uc8AAAALkgs1UA",
+  "before": "e8022e837d4d422370059c3ea954d13e11ebeeaf",
+  "after": "942c1f88e95df8a026170ca90add8b074ee80416",
+  "ref": "refs/heads/copilot/fix-gh-auth-status-errors",
+  "timestamp": "2026-11-10T10:13:05Z",
+  "activity_type": "push",
+  "actor": {
+   "login": "Copilot",
+   "id": 198982749,
+   "type": "Bot"
+  }
+ }
+]

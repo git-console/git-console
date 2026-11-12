@@ -7,6 +7,14 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Activity, the `:ci` board and search show bot or person (NEX-376).
+  Activity reads each actor's account type from the answer it already
+  reads (no new request) and marks a bot `(dependabot)`, faint and
+  italic, as the PR list does. An event stored before stays not known,
+  never a person. A red branch on the board and a landed commit in
+  search name their PR's author with `(bot)` in the preview. In
+  Activity and on the board, `/author-kind:bot|user` filters by it.
+  `ngt activity` events add `actor_kind` (`user`, `bot`, `unknown`).
 - Search follows the scope (NEX-325). `:search` shows only the PRs and
   landed commits of the repos in the scope, and a line under the hits
   counts the matches it hides (`1 PR, 2 landed commits outside scope

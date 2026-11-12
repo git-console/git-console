@@ -167,6 +167,7 @@ pub fn write_force_push(cache_dir: &Path, state_dir: &Path) -> (String, String) 
         after_oid: Some(after.clone()),
         actor_login: Some("lena".into()),
         actor_db_id: Some(3),
+        actor_kind: ngt_proto::AuthorKind::Unknown,
         occurred_at: "host time 1".into(),
         occurred_at_ms: now_ms - 60_000,
     };
@@ -239,6 +240,7 @@ impl Events {
                 after_oid: Some(format!("{:040x}", id * 2 + 1)),
                 actor_login: Some("lena".into()),
                 actor_db_id: Some(3),
+                actor_kind: ngt_proto::AuthorKind::Unknown,
                 occurred_at: format!("host time {id}"),
                 occurred_at_ms: ngt_core::time::now_ms() - ago,
             })

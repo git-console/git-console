@@ -50,9 +50,10 @@ pub struct Group {
     pub merged: Option<(i64, bool)>,
     /// The newest event's time.
     pub newest_ms: i64,
-    /// Who acted, newest first, each once; `None`: an event with no
-    /// actor.
-    pub actors: Vec<Option<String>>,
+    /// Who acted, newest first, each once, with the account's kind
+    /// (NEX-376: known when any of its events knows it); `None`: an event
+    /// with no actor.
+    pub actors: Vec<(Option<String>, ngt_proto::AuthorKind)>,
     /// The PR's title as stored (host text): a merge's when one has it,
     /// as the landed sync read it at the merge; else the newest row's.
     pub title: Option<String>,
@@ -173,8 +174,12 @@ pub fn group(rows: &[FeedRow], passing: impl IntoIterator<Item = usize>) -> Vec<
                 _ => {}
             }
         }
-        if !g.actors.contains(&r.event.actor_login) {
-            g.actors.push(r.event.actor_login.clone());
+        let (login, kind) = (&r.event.actor_login, r.event.actor_kind);
+        match g.actors.iter_mut().find(|(a, _)| a == login) {
+            // An event stored before ngt read kinds does not know it.
+            Some((_, k)) if *k == ngt_proto::AuthorKind::Unknown => *k = kind,
+            Some(_) => {}
+            None => g.actors.push((login.clone(), kind)),
         }
         if g.title.is_none() {
             g.title.clone_from(&r.pr_title);
@@ -247,6 +252,7 @@ mod tests {
                 after_oid: Some(format!("{:040x}", i + 1)),
                 actor_login: Some(who.into()),
                 actor_db_id: Some(1),
+                actor_kind: ngt_proto::AuthorKind::Unknown,
                 occurred_at: String::new(),
                 occurred_at_ms: 1_000_000 - i as i64 * 1_000,
             },
@@ -273,6 +279,31 @@ mod tests {
             pushes,
             force_pushes,
         })
+    }
+
+    /// NEX-376: each actor once, with its kind; an event stored before
+    /// ngt read kinds does not hide the kind another event of the same
+    /// actor gives, and an actor no event types stays not known.
+    #[test]
+    fn a_group_keeps_each_actors_kind() {
+        use ngt_proto::AuthorKind::{Bot, Unknown, User};
+        let mut rows = vec![
+            row(1, "push", "refs/heads/fix", Some(7), "renovate[bot]"),
+            row(2, "push", "refs/heads/fix", Some(7), "renovate[bot]"),
+            row(3, "push", "refs/heads/fix", Some(7), "lena-s"),
+            row(4, "push", "refs/heads/fix", Some(7), "old"),
+        ];
+        rows[1].event.actor_kind = Bot;
+        rows[2].event.actor_kind = User;
+        let groups = group(&rows, 0..rows.len());
+        assert_eq!(
+            groups[0].actors,
+            [
+                (Some("renovate[bot]".to_owned()), Bot),
+                (Some("lena-s".to_owned()), User),
+                (Some("old".to_owned()), Unknown),
+            ]
+        );
     }
 
     /// A PR's pushes, force pushes and merge are one group, newest first;
@@ -303,10 +334,8 @@ mod tests {
         assert_eq!((pr.pushes, pr.force_pushes, pr.merges), (3, 1, 1));
         assert_eq!(pr.merged, Some((999_000, false)));
         assert_eq!(pr.newest_ms, 999_000);
-        assert_eq!(
-            pr.actors,
-            [Some("lena-s".to_owned()), Some("sam-k".to_owned())]
-        );
+        let logins: Vec<_> = pr.actors.iter().map(|(a, _)| a.as_deref()).collect();
+        assert_eq!(logins, [Some("lena-s"), Some("sam-k")]);
         assert_eq!(pr.title.as_deref(), Some("Fix the lock"));
         assert_eq!(pr.size, None, "a size only from a row with its PR");
         assert_eq!(pr.heads, heads(5, 3, 3, 1));

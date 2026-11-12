@@ -1336,7 +1336,8 @@ fn search_commits(
          SELECT r.full_name, c.oid, c.headline, c.pr_number, c.author_login,
                 e.occurred_at_ms, ranked.score IS NOT NULL OR {no_terms},
                 (SELECT count(*) FROM matched WHERE inside),
-                (SELECT count(*) FROM matched WHERE NOT inside), matched.inside
+                (SELECT count(*) FROM matched WHERE NOT inside), matched.inside,
+                c.pr_title IS NOT NULL, c.pr_author, c.pr_author_kind
          FROM matched JOIN landed_commits c ON c.rowid = matched.k
          JOIN events e ON e.event_key = c.event_key
          JOIN repos r ON r.repo_db_id = c.repo_db_id
@@ -1361,13 +1362,19 @@ fn search_commits(
                 r.get::<_, i64>(7)?,
                 r.get::<_, i64>(8)?,
                 r.get::<_, bool>(9)?,
+                (
+                    r.get::<_, bool>(10)?,
+                    r.get::<_, Option<String>>(11)?,
+                    r.get::<_, Option<String>>(12)?,
+                ),
             ))
         })
         .map_err(fail)?;
     let (mut total, mut outside) = (0, 0);
     let mut commits = Vec::new();
     for row in rows {
-        let (repo, oid, headline, pr, author, at, words, all, out, inside) = row.map_err(fail)?;
+        let (repo, oid, headline, pr, author, at, words, all, out, inside, facts) =
+            row.map_err(fail)?;
         (total, outside) = (all, out);
         // Outside the scope: the rest are too.
         if !inside {
@@ -1380,6 +1387,11 @@ fn search_commits(
             oid,
             pr: pr.map(|n| positive(n, "PR number")).transpose()?,
             author: author.map(|a| clean(&a)),
+            // The PR's facts, as `landed` reads them (`pr_title` marks a read).
+            pr_author: match facts {
+                (true, who, kind) => Some((who.map(|a| clean(&a)), stored_kind(kind.as_deref())?)),
+                (false, ..) => None,
+            },
             landed_at_ms: at,
             words,
         });
@@ -2183,7 +2195,7 @@ pub(super) fn feed_rows_sql() -> String {
     format!(
         "SELECT e.event_key, e.repo_db_id, e.kind, e.git_ref, e.before_oid, e.after_oid,
                 e.actor_login, e.actor_db_id, e.occurred_at, e.occurred_at_ms, r.full_name,
-                e.seq
+                e.seq, e.actor_kind
          FROM events e JOIN repos r ON r.repo_db_id = e.repo_db_id
          WHERE {FEED_FILTER} AND {FEED_WANTED} AND ?4 >= 0
          ORDER BY e.occurred_at_ms DESC, CAST(substr(e.event_key, 10) AS INTEGER) DESC
@@ -2287,6 +2299,7 @@ pub(super) fn event_feed(
                         r.get::<_, i64>(9)?,
                         r.get::<_, String>(10)?,
                         r.get::<_, i64>(11)?,
+                        r.get::<_, Option<String>>(12)?,
                     ),
                 ))
             },
@@ -2294,8 +2307,10 @@ pub(super) fn event_feed(
         .map_err(|e| Error::cache("read feed", e))?;
     let mut out = Vec::new();
     for row in rows {
-        let ((key, repo, kind, git_ref, before, after), (login, actor, at, at_ms, name, seq)) =
-            row.map_err(|e| Error::cache("read feed row", e))?;
+        let (
+            (key, repo, kind, git_ref, before, after),
+            (login, actor, at, at_ms, name, seq, actor_kind),
+        ) = row.map_err(|e| Error::cache("read feed row", e))?;
         let repo = positive(repo, "repo ID")?;
         out.push(FeedRow {
             event: EventRecord {
@@ -2307,6 +2322,7 @@ pub(super) fn event_feed(
                 after_oid: after,
                 actor_login: login,
                 actor_db_id: actor.map(|a| positive(a, "actor ID")).transpose()?,
+                actor_kind: stored_kind(actor_kind.as_deref())?,
                 occurred_at: at,
                 occurred_at_ms: at_ms,
             },
@@ -2616,7 +2632,7 @@ pub(super) fn event_page_sql(after: bool) -> String {
     format!(
         "SELECT e.event_key, e.repo_db_id, e.kind, e.git_ref, e.before_oid, e.after_oid,
                 e.actor_login, e.actor_db_id, e.occurred_at, e.occurred_at_ms, r.full_name,
-                e.seq
+                e.seq, e.actor_kind
          FROM events e {index} JOIN repos r ON r.repo_db_id = e.repo_db_id
          WHERE {window} {EVENT_PAGE_FILTER}"
     )
@@ -2668,7 +2684,7 @@ pub(super) fn event_page(
                 limit_i
             ],
             |r| {
-                Ok(FeedRow {
+                let row = FeedRow {
                     event: EventRecord {
                         key: r.get(0)?,
                         repo_db_id: r.get::<_, i64>(1)? as u64,
@@ -2678,6 +2694,7 @@ pub(super) fn event_page(
                         after_oid: r.get(5)?,
                         actor_login: r.get(6)?,
                         actor_db_id: r.get::<_, Option<i64>>(7)?.map(|a| a as u64),
+                        actor_kind: ngt_proto::AuthorKind::Unknown,
                         occurred_at: r.get(8)?,
                         occurred_at_ms: r.get(9)?,
                     },
@@ -2692,12 +2709,19 @@ pub(super) fn event_page(
                     pr_branch: false,
                     on_default: false,
                     pr_merged: false,
-                })
+                };
+                Ok((row, r.get::<_, Option<String>>(12)?))
             },
         )
         .map_err(|e| Error::cache("read event page", e))?
         .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|e| Error::cache("read event page row", e))?;
+        .map_err(|e| Error::cache("read event page row", e))?
+        .into_iter()
+        .map(|(mut row, kind)| {
+            row.event.actor_kind = stored_kind(kind.as_deref())?;
+            Ok(row)
+        })
+        .collect::<Result<Vec<_>>>()?;
     drop(stmt);
     let more = rows.len() > limit;
     rows.truncate(limit);
@@ -4387,6 +4411,8 @@ pub(super) fn landed_work(
                 after_oid: r.get(4)?,
                 actor_login: r.get(5)?,
                 actor_db_id: r.get::<_, Option<i64>>(6)?.map(|a| a as u64),
+                // Landed work does not read it.
+                actor_kind: ngt_proto::AuthorKind::Unknown,
                 occurred_at: r.get(7)?,
                 occurred_at_ms: r.get(8)?,
             })

@@ -661,7 +661,9 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
     description`, `in a comment`, `in a commit`) and the whole snippet,
     wrapped, with who wrote a comment and the terms marked as the hit's
     line marks them. A landed commit's hit has its headline as the
-    title, `org/api-gateway c0ffeec · mkoenig · landed 3d ago · #4790`,
+    title, `org/api-gateway c0ffeec · mkoenig · landed 3d ago · #4790`
+    (the PR's author when the landed sync read it, as landed names it,
+    a bot `renovate (bot)`; else the commit's author; NEX-376),
     its Match, then its PR by number as landed shows it (from GitHub
     after the dwell when the cache does not hold it), or with no PR its
     commit and runs. While the input has the keys, the pane reads
@@ -685,7 +687,9 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
     commit, or that they were not read) and Waits (workflows that wait
     for approval). A PR in a merge queue says Queue (its place, state,
     estimate and when it was read). A branch shows its landing: the
-    PR's title or the headline, `org/infra#1 · sam-k · landed 16h ago`,
+    PR's title or the headline, `org/infra#1 · sam-k · landed 16h ago`
+    (a bot that wrote the PR `renovate (bot)`, as the list's preview;
+    NEX-376),
     Branch (since when it is red, or that it passed on a retry), Failing
     or Retried (the names), After (landings whose CI is not settled
     yet), and the size the landing holds; then its PR by number as
@@ -939,7 +943,15 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   nothing against the push; only a push that fails alone three times
   is not read again, until a PR on its branch is first found;
   `9999999..aaaaaaa` between commits (git's notation; `›` reads as the
-  cursor). Activity's detail is muted and names the day as landed's
+  cursor). WHO marks a bot as the list does (NEX-376): `(name)`, faint
+  and italic, as GitHub types the account (the activity answer's
+  `type`). It drops REST's `[bot]` from the login (`dependabot[bot]`
+  reads `(dependabot)`), as GraphQL names the same account. A person,
+  and an actor of an event stored before ngt read kinds, keep the
+  plain login: not known is never marked as a person or a bot. The
+  detail's `by`, the preview's Actor and By PR's Who say
+  `dependabot (bot)`, as the list's preview; By PR's WHAT HAPPENED
+  says `(dependabot)`. Activity's detail is muted and names the day as landed's
   does (`Today 11:51`, the year when it is not this year's; NEX-286).
   From 120x30 the preview takes the detail's place (founder,
   2026-11-05): the top block is the event. Its title is the PR's, or
