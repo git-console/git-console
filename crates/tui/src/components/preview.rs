@@ -68,7 +68,7 @@ const LABEL: usize = 8;
 /// Failing and running checks named under the CI line; the rest are
 /// counted.
 const CHECKS_SHOWN: usize = 3;
-/// Rows of the description the pane holds; Enter opens the rest.
+/// Rows of the description the pane holds; omitted rows are counted.
 const BODY_ROWS: usize = 200;
 
 type Rows = Rc<Vec<Line<'static>>>;
@@ -559,9 +559,32 @@ impl Preview {
         lines
     }
 
-    /// Draw the rows of `parts` on screen from the pane's scroll on: a
-    /// frame copies only those.
-    fn draw(&self, frame: &mut Frame, area: Rect, parts: &[Rows]) {
+    /// Keep a refresh warning above the scrolling content. A frame
+    /// copies only the content rows on screen, as it does without one.
+    fn draw(
+        &self,
+        frame: &mut Frame,
+        mut area: Rect,
+        parts: &[Rows],
+        key: Option<&Key>,
+        ctx: &Ctx<'_>,
+    ) {
+        if let Some(key) = key {
+            let mut warning = self.refresh_warning(key, ctx, usize::from(area.width));
+            // Keep one content row when there is room for both.
+            let room = if area.height > 1 {
+                area.height - 1
+            } else {
+                area.height
+            };
+            warning.truncate(usize::from(room));
+            let height = warning.len() as u16;
+            if height > 0 {
+                frame.render_widget(Paragraph::new(warning), Rect { height, ..area });
+                area.y += height;
+                area.height -= height;
+            }
+        }
         let height = usize::from(area.height);
         let len: usize = parts.iter().map(|p| p.len()).sum();
         let max = len.saturating_sub(height);
@@ -596,10 +619,9 @@ impl Preview {
         let cols = usize::from(area.width);
         let mut out = Parts::default();
         out.extend(head(row, ctx, cols));
-        out.extend(self.refresh_warning(&key, ctx, cols));
         let read = self.stored(&key);
         self.pr_part(&mut out, row, read, &key, ctx, cols, "CI");
-        self.draw(frame, area, &out.finish());
+        self.draw(frame, area, &out.finish(), Some(&key), ctx);
     }
 
     /// The top block's lines: its title (else the read's), its lines,
@@ -653,10 +675,9 @@ impl Preview {
         top.title.get_or_insert_with(|| row.title.clone());
         let mut out = Parts::default();
         out.extend(self.top_lines(top, read, cols, ctx));
-        out.extend(self.refresh_warning(&key, ctx, cols));
         out.push(Line::raw(""));
         self.pr_part(&mut out, row, read, &key, ctx, cols, "CI");
-        self.draw(frame, area, &out.finish());
+        self.draw(frame, area, &out.finish(), Some(&key), ctx);
     }
 
     /// Draw `top`, then what `key` names (`None`: nothing more), in
@@ -676,7 +697,6 @@ impl Preview {
         out.extend(self.top_lines(top, read, cols, ctx));
         if let Some(key) = key {
             self.drawn(key, ctx.now_ms);
-            out.extend(self.refresh_warning(key, ctx, cols));
             out.push(Line::raw(""));
             match (key, read) {
                 (_, Some(Read::Stored(v))) => {
@@ -709,7 +729,7 @@ impl Preview {
                 _ => out.push(Line::styled(self.wait_label(key, "the PR", ctx), t.muted)),
             }
         }
-        self.draw(frame, area, &out.finish());
+        self.draw(frame, area, &out.finish(), key, ctx);
     }
 
     /// The wait label for `key`'s read: its own clock (NEX-255).
@@ -1030,13 +1050,18 @@ impl Preview {
             let shown = super::doc::rows(&view.doc, cols, false, Some(BODY_ROWS), t);
             let mut rows = shown.rows;
             if shown.left > 0 || view.doc.has_folds() {
-                let more = match shown.left {
-                    0 => String::new(),
-                    1 => "+1 line · ".to_owned(),
-                    n => format!("+{n} lines · "),
-                };
+                let mut more = Vec::new();
+                if shown.left > 0 {
+                    more.push(format!(
+                        "+{} not shown",
+                        count(shown.left as u64, "line", "lines")
+                    ));
+                }
+                if view.doc.has_folds() {
+                    more.push("folded content not shown".to_owned());
+                }
                 rows.push(Line::styled(
-                    format!(" {} {more}enter opens all", t.icons.ellipsis),
+                    format!(" {} {}", t.icons.ellipsis, more.join(" · ")),
                     t.muted,
                 ));
             }
@@ -1347,7 +1372,14 @@ fn failing(checks: &[(Outcome, &CheckRecord)], cols: usize, t: &Theme) -> Vec<Li
         out.extend(fact(
             "",
             vec![Span::styled(
-                format!("+{} more · C shows all", worth.len() - CHECKS_SHOWN),
+                format!(
+                    "+{} not shown",
+                    count(
+                        (worth.len() - CHECKS_SHOWN) as u64,
+                        "more check",
+                        "more checks"
+                    )
+                ),
                 t.faint,
             )],
             cols,
@@ -1679,6 +1711,68 @@ mod tests {
             let drawn = list(&p, &new, &t, NOW);
             assert_eq!(drawn, list(&answered(&row, "Text."), &new, &t, NOW));
             assert_ne!(drawn, list(&answered(&row, "Text."), &row, &t, NOW));
+        }
+    }
+
+    /// All three entry points must keep the error above the scroll.
+    #[test]
+    fn refresh_warnings_stay_visible_while_each_preview_scrolls() {
+        let row = summary(1);
+        for icons in [IconSet::Unicode, IconSet::Ascii] {
+            let t = Theme::new(icons, false);
+            for kind in 0..3 {
+                let mut p = answered(&row, &long_body());
+                let draw = |p: &Preview, size| {
+                    screen(size, &t, NOW, |f, ctx| match kind {
+                        0 => p.render(f, f.area(), &row, ctx),
+                        1 => p.render_row(f, f.area(), Top::default(), &row, ctx),
+                        _ => p.render_top(
+                            f,
+                            f.area(),
+                            Top::default(),
+                            Some(&Key::Id(row.id.clone())),
+                            ctx,
+                        ),
+                    })
+                };
+                draw(&p, (80, 12));
+                p.scroll.set(20);
+                let before = draw(&p, (80, 12));
+                p.update(&Update::PreviewFailed {
+                    id: row.id.clone(),
+                    message: "refresh error\u{1b}[2J".into(),
+                });
+                for size in [(80, 12), (28, 12)] {
+                    let failed = draw(&p, size);
+                    assert!(failed.contains("Refresh failed"), "{kind}: {failed}");
+                    assert!(failed.contains("refresh error [2J"), "{kind}: {failed}");
+                    assert!(!failed.contains('\u{1b}'));
+                    assert_eq!(p.scroll.get(), 20);
+                }
+                // Navigation changes only the content, never the warning.
+                p.scroll(true);
+                assert!(draw(&p, (80, 12)).contains("Refresh failed"));
+                p.scroll(false);
+                p.update(&Update::Preview {
+                    id: row.id.clone(),
+                    pr: Some(view(&row, &long_body())),
+                });
+                assert_eq!(draw(&p, (80, 12)), before);
+                // Select a text row, rather than a blank paragraph gap.
+                let content = draw(&p, (28, 6));
+                let offset = content.lines().position(|l| l.contains("line ")).unwrap();
+                let kept = content.lines().nth(offset).unwrap().to_owned();
+                let scroll = p.scroll.get() + u16::try_from(offset).unwrap();
+                p.scroll.set(scroll);
+                p.update(&Update::PreviewFailed {
+                    id: row.id.clone(),
+                    message: "upstream error ".repeat(100),
+                });
+                let short = draw(&p, (28, 6));
+                assert!(short.contains("Refresh failed"), "{short}");
+                assert_eq!(short.lines().last(), Some(kept.as_str()), "{short}");
+                assert_eq!(p.scroll.get(), scroll);
+            }
         }
     }
 

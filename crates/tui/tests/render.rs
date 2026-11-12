@@ -30354,6 +30354,12 @@ mod feed_preview {
         });
         let failed = pane(&h.screen(200, 34));
         assert!(failed.contains("line 20"), "{failed}");
+        assert!(failed.contains("Refresh failed"), "{failed}");
+        assert!(failed.contains("audit failure"), "{failed}");
+        let narrow = h.screen(120, 30);
+        assert!(narrow.contains("Refresh failed"), "{narrow}");
+        assert!(narrow.contains("audit failure"), "{narrow}");
+        insta::assert_snapshot!("scrolled_preview_refresh_failed_120x30", narrow);
         answer(&mut h, number("cli/cli", 14437), Some(long()));
         assert_eq!(pane(&h.screen(200, 34)), before);
     }
@@ -30758,6 +30764,93 @@ mod row_preview {
         let screen = h.screen(200, 50);
         assert!(screen.contains("Fresh description"));
         assert!(!screen.contains("Refresh failed"));
+    }
+
+    #[test]
+    fn commit_search_previews_do_not_promise_pr_actions() {
+        for icons in [IconSet::Unicode, IconSet::Ascii] {
+            let mut h = searching(icons);
+            h.screen(200, 50);
+            asked(&mut h);
+            for _ in 0..4 {
+                h.press(KeyCode::Char('j'));
+            }
+            h.screen(200, 50);
+            assert!(matches!(
+                asked(&mut h).as_slice(),
+                [Command::PreviewNumber(_)]
+            ));
+            let mut v = Box::new(for_the_head());
+            let d = v.detail.as_mut().unwrap();
+            d.checks = (0..5)
+                .map(|i| {
+                    check(
+                        &format!("run:{i}"),
+                        &format!("failed-{i}"),
+                        "COMPLETED",
+                        Some("FAILURE"),
+                        MIN,
+                    )
+                })
+                .collect();
+            d.checks_total = 5;
+            v.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(
+                "<details>\n<summary>More</summary>\nHidden description\n</details>",
+            ));
+            h.app.update(&Update::PreviewNumber {
+                pr: ngt_core::session::PrNumber {
+                    repo: "org/api-gateway".into(),
+                    number: 4790,
+                },
+                view: Some(v),
+            });
+            let screen = h.screen(200, 50);
+            assert!(screen.contains("+2 more checks not shown"), "{screen}");
+            assert!(screen.contains("folded content not shown"), "{screen}");
+            assert!(!screen.contains("C shows all"), "{screen}");
+            assert!(!screen.contains("enter opens all"), "{screen}");
+            match icons {
+                IconSet::Unicode => {
+                    insta::assert_snapshot!("commit_search_no_pr_actions_200x50", screen)
+                }
+                IconSet::Ascii => {
+                    insta::assert_snapshot!("commit_search_no_pr_actions_ascii_200x50", screen)
+                }
+                _ => unreachable!(),
+            }
+            assert!(
+                !h.app
+                    .hints()
+                    .iter()
+                    .any(|(e, hint)| e.hint == "C" && *hint != ngt_tui::keys::Hint::Blank)
+            );
+            h.press(KeyCode::Char('C'));
+            assert!(commands_of(&mut h).is_empty());
+            h.press(KeyCode::Enter);
+            assert!(
+                commands_of(&mut h)
+                    .iter()
+                    .any(|c| matches!(c, Command::Landed(_)))
+            );
+        }
+    }
+
+    #[test]
+    fn a_cut_description_reports_the_omitted_lines_without_an_action() {
+        let text: String = (0..300)
+            .map(|i| format!("Description line {i}\n\n"))
+            .collect();
+        let mut h = answered(super::next_view::with_queue, 200, 50, IconSet::Unicode);
+        h.screen(200, 50);
+        let id = queue()[0].id.clone();
+        answer(&mut h, id, &text);
+        h.screen(200, 50);
+        for _ in 0..500 {
+            h.press(KeyCode::Char('J'));
+        }
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("lines not shown"), "{screen}");
+        assert!(!screen.contains("enter opens all"), "{screen}");
     }
 
     #[test]

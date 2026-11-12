@@ -1676,6 +1676,9 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Preview refresh warnings stay visible while the content scrolls.
+  Shared preview text reports omitted checks, lines and folded content
+  without promising unavailable `C` or Enter actions.
 - CI-board branch and commit-search previews refresh after new rows
   arrive. Failed preview refreshes keep the last successful content,
   with its age and an error. Commit previews name the push tip when

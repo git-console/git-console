@@ -610,6 +610,9 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   A failed preview refresh keeps its last successful content and scroll.
   It shows `Refresh failed`, the error, and the stored preview's age;
   an unknown age stays unknown. A successful read clears the warning.
+  The warning stays above the scrolling preview content. Scrolling does
+  not hide it. On a short pane, the warning keeps one content row when
+  there is room for both; the rest of a long error is clipped.
   With no successful content to keep, it shows the read error alone.
   The commit block shows failed checks outside workflow runs by name,
   even when no workflow ran. A failed sync and the runs' age show for
@@ -618,6 +621,10 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   actions; the shared preview does not promise that `C` opens runs.
   When a commit uses CI from the push's tip, `CI from push tip eeeeeee`
   names that tip before the CI facts. The selected commit stays the same.
+  Shared preview text describes what it leaves out: `+2 more checks
+  not shown`, `+10 lines not shown`, or `folded content not shown`.
+  It does not promise that `C` or Enter opens that content. Each view's
+  key hints name the actions available on its selected row.
 - The preview in `:next`, search, overlap and the CI board (founder,
   2026-11-05, part 2). Their rows hold their PR, read from the cache:
   the pane shows the top block, then the PR as the list's pane shows

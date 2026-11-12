@@ -6,6 +6,10 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- `Preview::draw` reserves the refresh warning above the scrollable
+  content. Do not put it in `Parts`, where scrolling hides it. Shared
+  omission text gives counts or names folded content; action hints
+  belong to the view, whose Enter and `C` can have other destinations.
 - Activity and Landed call `Preview::refresh` when a feed arrives. It
   queues one cache read after a frame and keeps content, scroll and the
   host-fetch guard. Do not use `came_back` for a background refresh.
