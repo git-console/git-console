@@ -2099,6 +2099,21 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
             out.frontier = frontier(&chain, &events, &m.cut).map_or(Frontier::Keep, Frontier::Set);
             out.chain_below = under(&work.chain, &chain);
             cut_chain = Some(chain.clone());
+        } else {
+            // NEX-379: the stored chain was pruned to the oldest landing an
+            // earlier sync knew, and older events arrive later. It goes on
+            // under down to the oldest landing below it, so each is a row.
+            let landed: HashSet<&str> = work
+                .landed_oids
+                .iter()
+                .chain(out.commits.iter().map(|c| &c.oid))
+                .map(String::as_str)
+                .collect();
+            out.chain_below = under(&work.chain, &chain).and_then(|mut b| {
+                let last = b.rows.iter().rposition(|o| landed.contains(o.as_str()))?;
+                b.rows.truncate(last + 1);
+                Some(b)
+            });
         }
         out.events
             .extend(m.cut.into_iter().map(|k| (k, EventState::Unreached)));
@@ -2211,7 +2226,13 @@ async fn sync_repo_steps<P: crate::provider::Provider>(
     if let Some(b) = deep {
         out.events.extend(b.events);
         out.frontier = b.frontier;
-        out.chain_below = b.chain_below;
+        // Both reads go on under the same lowest row, down one line: the
+        // longer holds the other.
+        if b.chain_below.as_ref().map_or(0, |c| c.rows.len())
+            > out.chain_below.as_ref().map_or(0, |c| c.rows.len())
+        {
+            out.chain_below = b.chain_below;
+        }
     }
     // The size of each merged PR, new landings first. The merged
     // lists do not carry it (up to 2 s more a page, NEX-162), and most

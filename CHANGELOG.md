@@ -1696,6 +1696,11 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Landed: a landing that ngt maps after the first sync (its event came
+  with the older events) now goes on the stored main chain. Before, the
+  chain of a busy repo reached back only as far as the first sync's
+  events (oven-sh/bun: 1 of 7 days), and the Health tab showed those
+  landings as not known (NEX-379).
 - Commit search keeps unknown PR links separate from confirmed no PR.
   JSON adds `pr_known` and keeps the existing `pr` field.
 - Missing cache reads keep a failed preview fetch's error visible.

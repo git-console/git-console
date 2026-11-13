@@ -339,7 +339,9 @@ refactor, test, perf, build, ci, chore. Reference the Linear issue.
    repos such as `cli/cli` in `[changes] repos`), then read the cache with
    `sqlite3 "file:…/cache.db?mode=ro"` (after ngt quit, `mode=ro` once
    failed with "unable to open database file"; `immutable=1` worked,
-   NEX-335). Compare with `gh api`. For private
+   NEX-335; `immutable=1` skips the WAL, so after a run that left rows
+   in it, it read "malformed" and `mode=ro` worked, NEX-379). Compare
+   with `gh api`. For private
    repos print counts and states only, never titles or bodies.
 6. **Gate.** `cargo fmt`, touch a source file, `cargo clippy --workspace
    --all-targets --locked -- -D warnings`, `cargo test --workspace

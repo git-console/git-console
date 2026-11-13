@@ -1380,6 +1380,17 @@ only when the stored field of its own direction is 0.
       (it failed, or was not due), the walk's own chain is stored. While older events still arrive (the
       events read goes back 30 days over several syncs), each such walk
       uses every page; the read below starts after that.
+    - A walk from the tip that leaves no event behind also puts its
+      chain under the stored one, down to the oldest landing in reach
+      below it, and no further (NEX-379). The first sync knows only the
+      newest events (on oven-sh/bun, 300 events were one day), and the
+      prune cuts the chain to the oldest landing it maps. Older events
+      come later and are mapped from the tip; without this, they stayed
+      below the chain, and the Health tab could not place them. A walk
+      that maps nothing below the chain adds no rows there, so a release
+      placed at 0 keeps its place. A landing stored below the chain
+      before this goes on it at the next walk from the tip that reads
+      that far.
     - Step 39 drops the `unreached` marks stored before it (they have no
       frontier): the next sync maps those events again, once.
 40. A PR's head branch name (schema step 40, NEX-170).

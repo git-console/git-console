@@ -706,3 +706,9 @@ actionable.
   can tell the rule from a near miss: a start that is not known because
   nothing came before passes with or without the cut rule, so the
   fixture puts a stored pass before the commit not reached.
+- A landed sync knows only the events stored when it runs. A busy repo's
+  first events page holds about a day (oven-sh/bun: 300 events), and
+  older events come in later syncs. Anything a walk adds to the stored
+  chain must also work for a landing mapped after the prune cut the
+  chain (NEX-379). Live check: count `landed_commits` in reach with no
+  `main_chain` row; it must be 0.

@@ -11276,6 +11276,168 @@ mod landed {
         assert_eq!((rows(&f), f.unreached), (vec!['f', 'b'], 0));
     }
 
+    /// NEX-379, as seen live on oven-sh/bun: the first sync knows only a
+    /// day of events (the newest 300), and the chain is pruned to the
+    /// oldest landing it maps. An older event read later is mapped by a
+    /// walk from the tip that leaves nothing behind. The chain goes on
+    /// under the stored one down to that landing too: else it stays
+    /// below the chain, and its CI streaks are not known.
+    #[tokio::test(start_paused = true)]
+    async fn an_older_landing_mapped_from_the_tip_goes_on_the_chain() {
+        fresh_clock();
+        let (_dir, cache, state) = setup("landed-older-on-chain").await;
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::Page {
+                events: vec![ev(2, "push", "refs/heads/main", 'e', 'f', 60 * MIN)],
+                next: None,
+                etag: Some("E".into()),
+            }));
+        let page = || {
+            Ok(MainHistory {
+                branch: "main".into(),
+                tip: o('f'),
+                commits: vec![
+                    commit('f', 'e'),
+                    commit('e', 'd'),
+                    commit('d', 'c'),
+                    commit('c', 'b'),
+                ],
+                next: Some("older".into()),
+            })
+        };
+        state.history.lock().unwrap().push_back(page());
+        state.merged.lock().unwrap().push_back(Ok(MergedPrs {
+            prs: vec![],
+            complete: true,
+        }));
+        state
+            .commit_prs
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![(o('f'), PrLink::None)]));
+        quiet_runs(&state);
+        crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert_eq!(chain_of(&cache).await, (vec!['f'], None), "pruned to `f`");
+
+        // The older push of `d` arrives; one page from the tip maps it.
+        cache
+            .record_repo_events(
+                crate::events::RepoEvents {
+                    repo_db_id: 7,
+                    events: vec![ev(1, "push", "refs/heads/main", 'c', 'd', 120 * MIN)],
+                    etag: None,
+                    complete_since_ms: None,
+                    not_modified: false,
+                    older_cursor: None,
+                },
+                clock(),
+                clock(),
+            )
+            .await
+            .unwrap();
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::NotModified));
+        state.history.lock().unwrap().push_back(page());
+        state.merged.lock().unwrap().push_back(Ok(MergedPrs {
+            prs: vec![],
+            complete: true,
+        }));
+        state
+            .commit_prs
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![(o('d'), PrLink::None)]));
+        quiet_runs(&state);
+        tokio::time::sleep(5 * MIN).await;
+        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        let f = feed(&cache).await;
+        assert_eq!((rows(&f), f.unreached), (vec!['f', 'd'], 0));
+        // Down to `d`, the oldest landing; `c` and `b` are pruned.
+        assert_eq!(chain_of(&cache).await, (vec!['f', 'e', 'd'], None));
+
+        // A new push of `g`: nothing it maps is below the chain, so it
+        // adds no rows there. A release at `b`, under the chain, keeps
+        // its place 0 (holds no landing); rows put under the chain would
+        // make it not known again at each sync.
+        state
+            .activity
+            .lock()
+            .unwrap()
+            .push_back(Ok(ActivityPage::Page {
+                events: vec![ev(3, "push", "refs/heads/main", 'f', 'g', 30 * MIN)],
+                next: None,
+                etag: Some("F".into()),
+            }));
+        state.history.lock().unwrap().push_back(Ok(MainHistory {
+            branch: "main".into(),
+            tip: o('g'),
+            commits: vec![
+                commit('g', 'f'),
+                commit('f', 'e'),
+                commit('e', 'd'),
+                commit('d', 'c'),
+                commit('c', 'b'),
+                commit('b', 'a'),
+            ],
+            next: Some("older".into()),
+        }));
+        state.merged.lock().unwrap().push_back(Ok(MergedPrs {
+            prs: vec![],
+            complete: true,
+        }));
+        state
+            .commit_prs
+            .lock()
+            .unwrap()
+            .push_back(Ok(vec![(o('g'), PrLink::None)]));
+        quiet_runs(&state);
+        state
+            .tags
+            .lock()
+            .unwrap()
+            .push_back(Ok(crate::landed::TagList {
+                source: crate::landed::TagSource::Releases,
+                tags: vec![crate::landed::Tag {
+                    name: "v1.0".into(),
+                    commit_oid: o('b'),
+                    at_ms: clock() - ms_of(240 * MIN),
+                    prerelease: false,
+                }],
+                complete_from_ms: crate::landed::tags_from(clock()),
+            }));
+        tokio::time::sleep(5 * MIN).await;
+        let w = crate::events::sync_world(&Fake(state.clone()), &cache, &[], clock)
+            .await
+            .unwrap();
+        assert!(w.failed.is_empty(), "{:?}", w.failed);
+        assert_eq!(chain_of(&cache).await, (vec!['g', 'f', 'e', 'd'], None));
+        let path = cache.path().to_owned();
+        let place: Option<i64> = tokio::task::spawn_blocking(move || {
+            rusqlite::Connection::open(path)
+                .unwrap()
+                .query_row(
+                    "SELECT base_seq FROM release_tags WHERE repo_db_id = 7 AND name = 'v1.0'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap()
+        })
+        .await
+        .unwrap();
+        assert_eq!(place, Some(0));
+    }
+
     /// NEX-175: a failed read of releases on the first sync leaves no
     /// chain from releases. The walk's own chain is stored instead, so
     /// the frontier is kept and a later sync reads on.
