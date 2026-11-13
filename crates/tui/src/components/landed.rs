@@ -2108,13 +2108,12 @@ impl LandedView {
         } else {
             String::new()
         };
-        // A change that reached the branch without a PR skipped review
-        // (NEX-162): marked, as GitHub's activity view does not.
-        let no_pr = r.no_pr() || r.pr == PrLink::None;
+        // The PR link is independent of how the commit reached the branch.
+        // The force-push tag below keeps that warning visible.
         let (pr, pr_style) = match r.pr {
-            _ if no_pr => ("no PR".to_owned(), t.notable),
+            PrLink::None => ("no PR".to_owned(), t.notable),
             PrLink::Pr(n) => (format!("#{n}"), t.muted),
-            _ => (format!("{} PR", t.icons.unknown), t.muted),
+            PrLink::Unknown => (format!("{} PR", t.icons.unknown), t.muted),
         };
         let ci_now = r.ci_at(ctx.now_ms);
         let (ci, ci_style) = ci_label(ci_now, t);

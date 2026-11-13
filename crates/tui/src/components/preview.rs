@@ -26,7 +26,7 @@
 //! branch show their PR by number, or their commit, as landed does.
 //! `Pane` holds what each of these views needs.
 
-use ngt_core::cache::{CheckRecord, PrDetailView as Detail, PrSummary, PrView, Size};
+use ngt_core::cache::{PrDetailView as Detail, PrPreview, PrSummary, Size};
 use ngt_core::checks::Outcome;
 use ngt_core::ci::CiNow;
 use ngt_core::landed::LandingRuns;
@@ -72,6 +72,7 @@ const CHECKS_SHOWN: usize = 3;
 const BODY_ROWS: usize = 200;
 
 type Rows = Rc<Vec<Line<'static>>>;
+type CheckRows = Rc<Vec<(Outcome, String)>>;
 
 /// The terminal at `size` has room for a pane.
 pub fn room(size: (u16, u16)) -> bool {
@@ -235,7 +236,7 @@ pub struct Top {
 
 /// What the last read said.
 enum Read {
-    Stored(Box<PrView>),
+    Stored(Box<PrPreview>),
     /// Not in this account's cache.
     Missing,
     /// The cache could not read it: why.
@@ -307,6 +308,9 @@ pub struct Preview {
     /// The description's rows for a PR and a width: wrapping a long body
     /// on every frame costs more than the frame budget (NEX-55).
     body: RefCell<Option<(PrId, usize, u32, Rows)>>,
+    /// Newest checks, worst first. Names and outcomes do not depend on
+    /// the frame's width, theme or clock.
+    checks: RefCell<Option<CheckRows>>,
     /// The selected row's read on its way, and its key (NEX-255): each
     /// row the cursor reaches starts its own wait, so `j` held down
     /// shows no label.
@@ -422,9 +426,27 @@ impl Preview {
                 return;
             }
         }
+        // Compare content, not fetch times: a refresh can keep the same
+        // body, and changed facts can have the same timestamp.
+        let previous = match (self.stored(&key), &read) {
+            (Some(Read::Stored(old)), Read::Stored(new)) if old.summary.id == new.summary.id => {
+                Some((old, new))
+            }
+            _ => None,
+        };
+        if previous.is_none_or(|(old, new)| old.doc != new.doc) {
+            self.body.replace(None);
+        }
+        if previous.is_none_or(|(old, new)| match (&old.detail, &new.detail) {
+            (Some(old), Some(new)) => {
+                old.checks != new.checks || old.events_known != new.events_known
+            }
+            _ => true,
+        }) {
+            self.checks.replace(None);
+        }
         self.error = None;
         self.read = Some((key, read));
-        self.body.replace(None);
     }
 
     fn asked(&self, key: &Key) -> bool {
@@ -435,7 +457,7 @@ impl Preview {
     /// (the palette's merge note, NEX-257).
     pub fn detail_of(&self, id: &PrId) -> Option<&ngt_core::cache::PrDetailView> {
         match &self.read {
-            Some((Key::Id(read_id), Read::Stored(pr))) if read_id == id => pr.detail.as_ref(),
+            Some((Key::Id(read_id), Read::Stored(pr))) if read_id == id => pr.detail.as_deref(),
             _ => None,
         }
     }
@@ -449,6 +471,7 @@ impl Preview {
         self.refresh = false;
         self.reading = false;
         self.body.replace(None);
+        self.checks.replace(None);
         self.scroll.set(0);
     }
 
@@ -900,10 +923,9 @@ impl Preview {
             Some(Read::Stored(v)) => Some(v.as_ref()),
             _ => None,
         };
-        let detail = view.and_then(|v| v.detail.as_ref());
+        let detail = view.and_then(|v| v.detail.as_deref());
         let checks_now = current(row, detail);
-        // Sorted once for the counts and the names (review of #433).
-        let sorted = checks_now.map(|d| (d, checks::newest_sorted(d).0));
+        let sorted = checks_now.map(|d| (d, self.check_rows(d)));
         let sorted = sorted.as_ref().map(|(d, c)| (*d, c.as_slice()));
         out.extend(fact(ci_label, self.ci(row, sorted, ctx), cols, t));
         if let Some((_, checks)) = sorted {
@@ -955,7 +977,7 @@ impl Preview {
     fn ci(
         &self,
         row: &PrSummary,
-        detail: Option<(&Detail, &[(Outcome, &CheckRecord)])>,
+        detail: Option<(&Detail, &[(Outcome, String)])>,
         ctx: &Ctx<'_>,
     ) -> Vec<Span<'static>> {
         let t = ctx.theme;
@@ -1009,6 +1031,21 @@ impl Preview {
         spans
     }
 
+    fn check_rows(&self, detail: &Detail) -> CheckRows {
+        if let Some(rows) = self.checks.borrow().as_ref() {
+            return rows.clone();
+        }
+        let rows: CheckRows = Rc::new(
+            checks::newest_sorted(detail)
+                .0
+                .into_iter()
+                .map(|(outcome, check)| (outcome, check.name.clone()))
+                .collect(),
+        );
+        self.checks.replace(Some(rows.clone()));
+        rows
+    }
+
     /// The description, folded, as the PR view shows it; or why it does
     /// not show.
     fn description(
@@ -1034,7 +1071,10 @@ impl Preview {
             Some(Read::Missing) => {
                 out.push(head(""));
                 out.extend(padded(
-                    &Line::styled("Not in this account's cache. Press r to sync.", t.warn),
+                    &Line::styled(
+                        "Not in this account's cache. Use :sync to sync the current section.",
+                        t.warn,
+                    ),
                     cols,
                 ));
                 return;
@@ -1376,16 +1416,16 @@ fn current<'a>(row: &PrSummary, detail: Option<&'a Detail>) -> Option<&'a Detail
 /// The checks that need a look (`Outcome::needs_look`) by name, at
 /// most `CHECKS_SHOWN`, the rest counted. A cancelled one can be why CI
 /// fails (NEX-303).
-fn failing(checks: &[(Outcome, &CheckRecord)], cols: usize, t: &Theme) -> Vec<Line<'static>> {
+fn failing(checks: &[(Outcome, String)], cols: usize, t: &Theme) -> Vec<Line<'static>> {
     let worth: Vec<_> = checks.iter().filter(|(o, _)| o.needs_look()).collect();
     let mut out = Vec::new();
-    for (o, c) in worth.iter().take(CHECKS_SHOWN) {
+    for (o, name) in worth.iter().take(CHECKS_SHOWN) {
         let (glyph, style) = checks::mark(*o, t);
         out.extend(fact(
             "",
             vec![
                 Span::styled(glyph, style),
-                Span::styled(format!(" {}", clean(&c.name)), t.muted),
+                Span::styled(format!(" {}", clean(name)), t.muted),
             ],
             cols,
             t,
@@ -1589,19 +1629,22 @@ mod tests {
         }
     }
 
-    fn view(row: &PrSummary, body: &str) -> Box<PrView> {
-        Box::new(PrView {
-            summary: row.clone(),
-            body: body.into(),
-            doc: Arc::new(ngt_core::markdown::Doc::parse(body)),
-            code: Default::default(),
-            node_id: "PR_1".into(),
-            detail: None,
-            since_review: None,
-            landing: None,
-            files: None,
-            overlap: None,
-        })
+    fn view(row: &PrSummary, body: &str) -> Box<PrPreview> {
+        Box::new(
+            ngt_core::cache::PrView {
+                summary: row.clone(),
+                body: body.into(),
+                doc: Arc::new(ngt_core::markdown::Doc::parse(body)),
+                code: Default::default(),
+                node_id: "PR_1".into(),
+                detail: None,
+                since_review: None,
+                landing: None,
+                files: None,
+                overlap: None,
+            }
+            .into(),
+        )
     }
 
     /// A long description: more rows than the pane.
@@ -1649,6 +1692,129 @@ mod tests {
         screen((60, 30), t, now_ms, |f, ctx| {
             p.render(f, f.area(), row, ctx)
         })
+    }
+
+    /// Equal content keeps the wrapped rows, even with a new read time.
+    /// A changed body at the same time must replace them.
+    #[test]
+    fn unchanged_refresh_reuses_body_rows_and_changed_text_replaces_them() {
+        let row = summary(1);
+        let t = theme();
+        let mut p = answered(&row, &long_body());
+        list(&p, &row, &t, NOW);
+        let before = p.body.borrow().as_ref().unwrap().3.clone();
+        p.scroll(true);
+        let mut refreshed = view(&row, &long_body());
+        refreshed.summary.fetched_at_ms += 1;
+        p.update(&Update::Preview {
+            id: row.id.clone(),
+            pr: Some(refreshed),
+        });
+        list(&p, &row, &t, NOW);
+        assert!(Rc::ptr_eq(&before, &p.body.borrow().as_ref().unwrap().3));
+        assert_eq!(p.scroll.get(), 1);
+        p.update(&Update::Preview {
+            id: row.id.clone(),
+            pr: Some(view(&row, "Changed body.")),
+        });
+        let changed = list(&p, &row, &t, NOW);
+        assert!(!Rc::ptr_eq(&before, &p.body.borrow().as_ref().unwrap().3));
+        assert!(changed.contains("Changed body."), "{changed}");
+        p.clear();
+        assert!(p.body.borrow().is_none());
+        assert!(p.checks.borrow().is_none());
+    }
+
+    fn checked_view(row: &PrSummary) -> Box<PrPreview> {
+        use ngt_core::cache::{CheckKind, CheckRecord};
+        let mut v = view(row, "Text.");
+        v.detail = Some(Arc::new(Detail {
+            ci_state: Some(Some(CiState::Success)),
+            life: None,
+            stack_layers: None,
+            pr_updated_at_ms: None,
+            fetched_at_ms: NOW,
+            head_sha: row.details.as_ref().unwrap().head_sha.clone(),
+            checks: (1..=2)
+                .map(|i| CheckRecord {
+                    key: format!("run:{i}"),
+                    kind: CheckKind::Run,
+                    name: "build".into(),
+                    workflow: Some("CI".into()),
+                    event: Some("push".into()),
+                    status: Some("COMPLETED".into()),
+                    conclusion: Some(if i == 1 { "FAILURE" } else { "SUCCESS" }.into()),
+                    started_at_ms: None,
+                    completed_at_ms: None,
+                    url: None,
+                })
+                .collect(),
+            checks_total: 2,
+            check_medians: vec![],
+            events_known: true,
+            merge: None,
+            reviews: vec![],
+            requested_reviewers: vec![],
+            requested_total: 0,
+            threads: vec![],
+            threads_total: 0,
+            thread_commits: Default::default(),
+            merge_oid: None,
+            checks_at_ms: NOW,
+            opinions: None,
+            conversation: None,
+        }));
+        v
+    }
+
+    /// Sorting depends on the check content and whether events are known.
+    /// The head gate and the clock must still be evaluated on each frame.
+    #[test]
+    fn check_rows_reuse_content_and_invalidate_for_results_and_events() {
+        let row = summary(1);
+        let t = theme();
+        let mut p = Preview::default();
+        p.wants(Some(Key::Id(row.id.clone())), row.fetched_at_ms);
+        let mut v = checked_view(&row);
+        p.update(&Update::Preview {
+            id: row.id.clone(),
+            pr: Some(v.clone()),
+        });
+        let first = list(&p, &row, &t, NOW);
+        assert!(first.contains("1 passing"), "{first}");
+        assert!(!first.contains("1 failing"), "{first}");
+        let before = p.checks.borrow().as_ref().unwrap().clone();
+        let older = list(&p, &row, &t, NOW + MIN);
+        assert_ne!(first, older, "ages still advance");
+        assert!(Rc::ptr_eq(&before, p.checks.borrow().as_ref().unwrap()));
+        v.doc = Arc::new(ngt_core::markdown::Doc::parse("New text."));
+        p.update(&Update::Preview {
+            id: row.id.clone(),
+            pr: Some(v.clone()),
+        });
+        list(&p, &row, &t, NOW);
+        assert!(Rc::ptr_eq(&before, p.checks.borrow().as_ref().unwrap()));
+        Arc::make_mut(v.detail.as_mut().unwrap()).checks[1].conclusion = Some("FAILURE".into());
+        p.update(&Update::Preview {
+            id: row.id.clone(),
+            pr: Some(v.clone()),
+        });
+        let failed = list(&p, &row, &t, NOW);
+        assert!(failed.contains("1 failing"), "{failed}");
+        assert!(!Rc::ptr_eq(&before, p.checks.borrow().as_ref().unwrap()));
+        Arc::make_mut(v.detail.as_mut().unwrap()).events_known = false;
+        p.update(&Update::Preview {
+            id: row.id.clone(),
+            pr: Some(v),
+        });
+        let both = list(&p, &row, &t, NOW);
+        assert!(both.contains("2 failing"), "{both}");
+        let mut moved = row.clone();
+        moved.details.as_mut().unwrap().head_sha = Some("b".repeat(40));
+        let moved = list(&p, &moved, &t, NOW);
+        assert!(!moved.contains("2 failing"), "{moved}");
+        p.clear();
+        assert!(p.checks.borrow().is_none());
     }
 
     /// A scroll moves the window over the same lines, across the shared

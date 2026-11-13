@@ -2254,6 +2254,64 @@ fn detail(checks: Vec<CheckRecord>, threads: Vec<ThreadRecord>) -> PrDetailRecor
     }
 }
 
+/// The preview preserves every displayed fact and reads no full file list.
+#[tokio::test]
+async fn preview_reads_match_full_facts_without_loading_files() {
+    let dir = Dir::new("preview-projection");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let mut d = detail(
+        vec![check("run:1", "FAILURE")],
+        vec![thread("T1", false, &[1])],
+    );
+    d.pr = on_base(1, 1, HEAD_A, "main", 10);
+    d.pr.body = "# Description\n\nA stored description with **facts**.".into();
+    cache.record_pr_detail(200, d.clone()).await.unwrap();
+    cache
+        .record_pr_files(vec![(
+            "PR_1_1".into(),
+            file_list(HEAD_A, "main", &["src/lib.rs"], 1, 200),
+        )])
+        .await
+        .unwrap();
+    let full = cache.get_pr(id(1, 1)).await.unwrap().unwrap();
+    assert!(full.files.is_some());
+    let expected = PrPreview::from(full);
+    assert_eq!(
+        cache.get_pr_preview(id(1, 1)).await.unwrap(),
+        Some(expected.clone())
+    );
+    assert_eq!(
+        cache
+            .get_pr_preview_by_number("org/repo1".into(), 1)
+            .await
+            .unwrap(),
+        Some(expected.clone())
+    );
+    assert!(cache.get_pr_preview(id(1, 2)).await.unwrap().is_none());
+    let mut other_host = id(1, 1);
+    other_host.host = Host::parse("elsewhere.example").unwrap();
+    assert!(cache.get_pr_preview(other_host).await.unwrap().is_none());
+    // The preview must not visit the file-list rows. A full PR read must
+    // still report a failure there instead of quietly omitting files.
+    let conn = Connection::open(cache.path()).unwrap();
+    conn.execute_batch("DROP TABLE pr_file_list_files").unwrap();
+    assert!(cache.get_pr(id(1, 1)).await.is_err());
+    assert_eq!(
+        cache.get_pr_preview(id(1, 1)).await.unwrap(),
+        Some(expected.clone())
+    );
+    assert_eq!(
+        cache
+            .get_pr_preview_by_number("org/repo1".into(), 1)
+            .await
+            .unwrap(),
+        Some(expected)
+    );
+    // A failure in facts the preview uses must be reported, too.
+    conn.execute_batch("DROP TABLE pr_checks").unwrap();
+    assert!(cache.get_pr_preview(id(1, 1)).await.is_err());
+}
+
 async fn stored(cache: &Cache) -> PrDetailView {
     cache
         .get_pr(id(1, 1))

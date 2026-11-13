@@ -1037,6 +1037,8 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- PR previews read only the cache data they use. They reuse wrapped
+  descriptions and sorted checks when that content stays the same.
 - The whole compare's diff reads the file in view next (NEX-370). When
   you move to a file not read yet (`}`/`{` or the files pane), the
   query in flight ends, then that file is read for you, then the files
@@ -1696,6 +1698,10 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- Landed keeps a stored PR number on force-push rows. The force-push
+  warning and Direct filter keep their existing meaning.
+- Missing PR previews name the global `:sync` command, which works in
+  Search and every other view with a preview.
 - Landed: a landing that ngt maps after the first sync (its event came
   with the older events) now goes on the stored main chain. Before, the
   chain of a busy repo reached back only as far as the first sync's

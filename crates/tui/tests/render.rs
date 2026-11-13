@@ -13067,6 +13067,32 @@ mod landed_view {
         insta::assert_snapshot!(opened(IconSet::Unicode).screen(80, 24));
     }
 
+    #[test]
+    fn force_push_keeps_its_stored_pr_link() {
+        for icons in [IconSet::Unicode, IconSet::Ascii] {
+            for (pr, label) in [(PrLink::Pr(4790), "#4790"), (PrLink::Unknown, "? PR")] {
+                let mut h = opened(icons).no_preview();
+                let mut data = feed();
+                data.rows
+                    .iter_mut()
+                    .find(|r| r.kind == "force_push")
+                    .unwrap()
+                    .pr = pr;
+                h.app.update(&Update::Landed(Box::new(data)));
+                let screen = h.screen(200, 50);
+                let row = screen
+                    .lines()
+                    .find(|l| l.contains("Rewrite the deploy script"))
+                    .unwrap();
+                assert!(row.contains(label), "{row}");
+                assert!(!row.contains("no PR"), "{row}");
+                assert!(row.contains("force push"), "{row}");
+                h.press(KeyCode::Char('4')); // Direct still includes force pushes.
+                assert!(h.screen(200, 50).contains("Rewrite the deploy script"));
+            }
+        }
+    }
+
     /// NEX-262: the large header with the landed view's facts.
     #[test]
     fn landed_120x35() {
@@ -15628,7 +15654,7 @@ mod merge_line {
         pr.detail.as_mut().unwrap().head_sha = head;
         h.app.update(&Update::Preview {
             id: queue()[0].id.clone(),
-            pr: Some(Box::new(pr)),
+            pr: Some(Box::new(pr.into())),
         });
         h.press(KeyCode::Char(':'));
         type_text(&mut h, "merge");
@@ -29206,7 +29232,7 @@ mod shots {
                         h.screen(140, 35);
                         h.app.update(&Update::Preview {
                             id: queue()[0].id.clone(),
-                            pr: Some(Box::new(for_the_head())),
+                            pr: Some(Box::new(for_the_head().into())),
                         });
                         h
                     },
@@ -29746,7 +29772,7 @@ mod preview {
         assert_eq!(asked(&mut harness), [queue()[0].id.clone()]);
         harness.app.update(&Update::Preview {
             id: queue()[0].id.clone(),
-            pr: Some(Box::new(for_the_head())),
+            pr: Some(Box::new(for_the_head().into())),
         });
         harness
     }
@@ -29760,7 +29786,7 @@ mod preview {
         let answer = |h: &mut Harness, i: usize| {
             h.app.update(&Update::Preview {
                 id: queue()[i].id.clone(),
-                pr: Some(Box::new(for_the_head())),
+                pr: Some(Box::new(for_the_head().into())),
             });
         };
         let mut h = Harness::new(IconSet::Unicode).with(normal());
@@ -29792,7 +29818,7 @@ mod preview {
         let answer = |h: &mut Harness, v: PrView| {
             h.app.update(&Update::Preview {
                 id: queue()[0].id.clone(),
-                pr: Some(Box::new(v)),
+                pr: Some(Box::new(v.into())),
             });
             h.screen(200, 50)
         };
@@ -29859,7 +29885,7 @@ mod preview {
         d.checks_total = 2;
         h.app.update(&Update::Preview {
             id: queue()[0].id.clone(),
-            pr: Some(Box::new(v)),
+            pr: Some(Box::new(v.into())),
         });
         let screen = h.screen(200, 50);
         assert!(
@@ -29901,7 +29927,7 @@ mod preview {
         nothing.detail = None;
         h.app.update(&Update::Preview {
             id: section.prs[0].id.clone(),
-            pr: Some(Box::new(nothing)),
+            pr: Some(Box::new(nothing.into())),
         });
         let screen = h.screen(200, 50);
         let pane: Vec<&str> = screen.lines().filter_map(|l| l.split('│').nth(1)).collect();
@@ -29942,7 +29968,7 @@ mod preview {
         other.summary = queue()[2].clone();
         h.app.update(&Update::Preview {
             id: queue()[2].id.clone(),
-            pr: Some(Box::new(other)),
+            pr: Some(Box::new(other.into())),
         });
         let screen = h.waited(200, 50);
         assert!(screen.contains("Reading the description"), "{screen}");
@@ -29989,7 +30015,7 @@ mod preview {
         long.doc = long_doc();
         h.app.update(&Update::Preview {
             id: queue()[0].id.clone(),
-            pr: Some(Box::new(long)),
+            pr: Some(Box::new(long.into())),
         });
         let top = h.screen(200, 34);
         for _ in 0..3 {
@@ -30018,7 +30044,7 @@ mod preview {
         next.doc = long_doc();
         h.app.update(&Update::Preview {
             id: queue()[1].id.clone(),
-            pr: Some(Box::new(next)),
+            pr: Some(Box::new(next.into())),
         });
         let next = h.screen(200, 34);
         assert!(next.contains("│ Migrate settings page"), "{next}");
@@ -30072,7 +30098,7 @@ mod preview {
         pr.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&pr.body));
         h.app.update(&Update::Preview {
             id: queue()[0].id.clone(),
-            pr: Some(Box::new(pr)),
+            pr: Some(Box::new(pr.into())),
         });
         p(&mut h);
         let screen = h.screen(200, 50);
@@ -30098,7 +30124,7 @@ mod preview {
         });
         let screen = h.screen(200, 50);
         assert!(
-            screen.contains("Not in this account's cache. Press r to sync."),
+            screen.contains("Not in this account's cache. Use :sync to sync the current section."),
             "{screen}"
         );
         h.app.update(&Update::PreviewFailed {
@@ -30175,7 +30201,7 @@ mod feed_preview {
     fn answer(h: &mut Harness, pr: PrNumber, view: Option<PrView>) {
         h.app.update(&Update::PreviewNumber {
             pr,
-            view: view.map(Box::new),
+            view: view.map(|v| Box::new(v.into())),
         });
     }
 
@@ -31298,7 +31324,7 @@ mod row_preview {
     fn answer(h: &mut Harness, id: PrId, text: &str) {
         h.app.update(&Update::Preview {
             id,
-            pr: Some(read(text)),
+            pr: Some(Box::new((*read(text)).into())),
         });
     }
 
@@ -31321,6 +31347,28 @@ mod row_preview {
 
     fn long() -> String {
         (1..=60).map(|n| format!("line {n}\n\n")).collect()
+    }
+
+    #[test]
+    fn a_missing_preview_offers_a_working_sync_command_in_every_view() {
+        for v in views() {
+            let mut h = (v.open)(IconSet::Unicode);
+            h.screen(200, 50);
+            let id = id_of(v.name, &asked(&mut h));
+            h.app.update(&Update::Preview { id, pr: None });
+            let screen = h.screen(200, 50);
+            assert!(pane(&screen).contains(":sync"), "{}: {screen}", v.name);
+            assert!(!pane(&screen).contains("Press r"), "{}: {screen}", v.name);
+            commands_of(&mut h);
+            h.press(KeyCode::Char(':'));
+            type_text(&mut h, "sync");
+            h.press(KeyCode::Enter);
+            assert!(
+                commands_of(&mut h).contains(&Command::Refresh),
+                "{}",
+                v.name
+            );
+        }
     }
 
     #[test]
@@ -31406,7 +31454,7 @@ mod row_preview {
                     repo: "org/api-gateway".into(),
                     number: 4790,
                 },
-                view: Some(v),
+                view: Some(Box::new((*v).into())),
             });
             let screen = h.screen(200, 50);
             assert!(screen.contains("+2 more checks not shown"), "{screen}");
@@ -31627,7 +31675,7 @@ mod row_preview {
         assert_eq!(asked(&mut h), [Command::PreviewNumber(pr.clone())]);
         h.app.update(&Update::PreviewNumber {
             pr,
-            view: Some(read(BODY)),
+            view: Some(Box::new((*read(BODY)).into())),
         });
         let screen = h.screen(200, 50);
         let p = pane(&screen);
@@ -31745,7 +31793,10 @@ mod row_preview {
             queue: None,
             rules: None,
         });
-        h.app.update(&Update::Preview { id, pr: Some(v) });
+        h.app.update(&Update::Preview {
+            id,
+            pr: Some(Box::new((*v).into())),
+        });
         assert_eq!(base(&mut h), " Base    ↯ conflicts with main · 1m ago");
         h.press(KeyCode::Char('j'));
         h.press(KeyCode::Char('j'));
@@ -32693,7 +32744,7 @@ mod wait_label {
         second.summary = queue()[1].clone();
         h.app.update(&Update::Preview {
             id: queue()[1].id.clone(),
-            pr: Some(Box::new(second)),
+            pr: Some(Box::new(second.into())),
         });
         assert!(!h.screen(200, 50).contains("Reading"));
         assert_eq!(h.app.next_frame_ms(), None, "the answer came: no timer");
@@ -33440,7 +33491,7 @@ mod theme_picker {
         pr.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&pr.body));
         h.app.update(&Update::Preview {
             id: queue()[0].id.clone(),
-            pr: Some(Box::new(pr)),
+            pr: Some(Box::new(pr.into())),
         });
         only_colours_of(&h, 140, 35, ThemeName::Primer, dark);
         h.app.set_look(ThemeName::Kanagawa);

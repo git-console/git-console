@@ -4393,7 +4393,7 @@ fn the_preview_of_a_long_pr_repaints_within_budget() {
                 app.ask_prefetch();
                 app.update(&ngt_core::session::Update::Preview {
                     id: queue::pr(selected).id,
-                    pr: Some(answer),
+                    pr: Some(Box::new((*answer).into())),
                 });
             }
             draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
@@ -4474,6 +4474,79 @@ fn long_pr(summary: ngt_core::cache::PrSummary) -> ngt_core::cache::PrView {
         files: None,
         overlap: None,
     }
+}
+
+/// Unchanged cache reads still arrive after syncs. Keep the long body
+/// and 2,000 current checks (the provider limit) within budget on both
+/// refreshes and scrolls.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn unchanged_preview_refreshes_repaint_within_budget() {
+    use ngt_core::session::Update;
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    let mut rows: Vec<_> = (0..ngt_core::session::LIST_LIMIT as u64)
+        .map(queue::pr)
+        .collect();
+    let row = &mut rows[1];
+    row.details.as_mut().unwrap().head_sha = Some("a".repeat(40));
+    let mut view = long_pr(row.clone());
+    let detail = view.detail.as_mut().unwrap();
+    detail.head_sha = Some("a".repeat(40));
+    let template = &detail.checks[0];
+    // GitHub reads at most DETAIL_PAGES (20) pages of 100 checks.
+    detail.checks = (0..2_000)
+        .map(|i| {
+            let mut check = template.clone();
+            check.key = format!("run:{}", i + 1);
+            check.name = format!("job {i}");
+            check.conclusion = Some(if i % 10 == 0 { "FAILURE" } else { "SUCCESS" }.into());
+            check
+        })
+        .collect();
+    detail.checks_total = 2_000;
+    app.update(&queue::review_queue(rows));
+    app.handle_key(KeyEvent::from(KeyCode::Char('j')));
+    app.ask_prefetch();
+    let answer = Update::Preview {
+        id: view.summary.id.clone(),
+        pr: Some(Box::new(view.clone().into())),
+    };
+    app.update(&answer);
+    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+    let times = (0..300)
+        .map(|i| {
+            // Each cache read parses a new document; equal text must reuse
+            // the wrapped rows even without shared document identity.
+            let mut read: ngt_core::cache::PrPreview = view.clone().into();
+            read.doc = std::sync::Arc::new(ngt_core::markdown::Doc::parse(&view.body));
+            let update = Update::Preview {
+                id: view.summary.id.clone(),
+                pr: Some(Box::new(read)),
+            };
+            let start = Instant::now();
+            if i % 2 == 0 {
+                app.update(&update);
+            } else {
+                app.handle_key(KeyEvent::from(KeyCode::Char(if i % 4 == 1 {
+                    'J'
+                } else {
+                    'K'
+                })));
+            }
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    let screen = check.backend().to_string();
+    assert!(
+        screen.contains("200 failing") && screen.contains("1800 passing"),
+        "{screen}"
+    );
+    assert!(screen.contains("line 1:"), "{screen}");
+    within_budget("unchanged preview refresh and scroll", times);
 }
 
 /// Key to frame through `keys`, with the preview's read asked after each
@@ -4582,7 +4655,7 @@ fn the_feed_previews_repaint_within_budget() {
         match full_landed_pr(i) {
             PrLink::Pr(number) => Update::PreviewNumber {
                 pr: PrNumber { repo, number },
-                view: Some(Box::new(long_pr(queue::pr(number)))),
+                view: Some(Box::new(long_pr(queue::pr(number)).into())),
             },
             PrLink::None | PrLink::Unknown => {
                 Update::LandingRuns(std::sync::Arc::new(runs(repo, format!("{:040x}", i))))
@@ -4613,7 +4686,7 @@ fn the_feed_previews_repaint_within_budget() {
                     repo,
                     number: i as u64 + 1,
                 },
-                view: Some(Box::new(long_pr(queue::pr(i as u64 + 1)))),
+                view: Some(Box::new(long_pr(queue::pr(i as u64 + 1)).into())),
             }
         } else {
             Update::LandingRuns(std::sync::Arc::new(runs(repo, "b".repeat(40))))
@@ -4645,7 +4718,7 @@ fn the_next_preview_repaints_within_budget() {
         let pr = &shown.queue.rows[i].pr;
         Update::Preview {
             id: pr.id.clone(),
-            pr: Some(Box::new(long_pr(pr.clone()))),
+            pr: Some(Box::new(long_pr(pr.clone()).into())),
         }
     });
     let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();

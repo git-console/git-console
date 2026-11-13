@@ -22,7 +22,9 @@ use std::time::Duration;
 use ngt_proto::PrId;
 use tokio::sync::mpsc;
 
-use crate::cache::{Cache, PrRecord, PrSummary, PrView, ScheduleState, SectionFetch, SectionView};
+use crate::cache::{
+    Cache, PrPreview, PrRecord, PrSummary, PrView, ScheduleState, SectionFetch, SectionView,
+};
 use crate::grammar::PrTarget;
 use crate::history;
 use crate::provider::{Provider, as_user};
@@ -221,7 +223,7 @@ pub enum Update {
     /// it is not in this account's cache.
     Preview {
         id: PrId,
-        pr: Option<Box<PrView>>,
+        pr: Option<Box<PrPreview>>,
     },
     /// The cache could not read the PR the preview asked for.
     PreviewFailed {
@@ -232,7 +234,7 @@ pub enum Update {
     /// `None`: it is not in this account's cache.
     PreviewNumber {
         pr: PrNumber,
-        view: Option<Box<PrView>>,
+        view: Option<Box<PrPreview>>,
     },
     /// The PR a row's preview asked for by number could not be read:
     /// from the cache, or from the host (`from_host`).
@@ -1866,7 +1868,7 @@ enum Previewing {
 
 /// What the cache said for a `Previewing`.
 enum PreviewRead {
-    Pr(Option<Box<PrView>>),
+    Pr(Option<Box<PrPreview>>),
     Runs(Box<crate::landed::LandingRuns>),
 }
 
@@ -5970,11 +5972,11 @@ impl<P: Provider + Send + Sync> Session<P> {
         Some(Box::pin(async move {
             let result = match &what {
                 Previewing::Id(id) => cache
-                    .get_pr(id.clone())
+                    .get_pr_preview(id.clone())
                     .await
                     .map(|pr| PreviewRead::Pr(pr.map(Box::new))),
                 Previewing::Number(n) => cache
-                    .get_pr_by_number(n.repo.clone(), n.number)
+                    .get_pr_preview_by_number(n.repo.clone(), n.number)
                     .await
                     .map(|pr| PreviewRead::Pr(pr.map(Box::new))),
                 Previewing::Commit { repo, oid } => cache
@@ -6091,7 +6093,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let u = match result {
             Ok(view) => Update::PreviewNumber {
                 pr,
-                view: Some(view),
+                view: Some(Box::new((*view).into())),
             },
             Err(e) => Update::PreviewNumberFailed {
                 pr,

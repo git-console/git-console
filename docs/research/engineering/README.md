@@ -56,6 +56,7 @@ the founder are tracked in Linear, not here.
 | `53-global-scope.md` | Global scope across views: what k9s, Kibana, Graphite, GitKraken, Gitify and GitHub do; user demand; founder decisions (show only, named scopes, whole TUI, exact names); `53-mockups/` holds the scope mockup | NEX-320, NEX-269 |
 | `55-delta-walks.md` | Delta walks for large sections: what only the full walk reads (CI, read mark, stack), a design with a margin, a count check and by-ID reads for running CI, a cost model, the simpler choice of slowing the walk by size, and the decisions and evidence needed first | #461 |
 | `56-recovery-soak.md` | A 30-minute soak with the CLI on the TUI's cache: 60 CLI runs and the integrity checks pass; `doctor --verify` warns about a right landed link when GitHub lists no PR for a merge commit; one 43 s doctor run; RSS not settled on a new cache | #413 |
+| `57-preview-facts-and-cost.md` | Preserve force-push PR links, fix the shared sync hint, narrow preview reads and reuse unchanged render data; regression probes and latency measurements | Founder-requested follow-up |
 
 ## Corrections to the handoff brief found by this research
 - Synchronized output is not automatic in ratatui 0.30. We wrap every draw in

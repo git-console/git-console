@@ -282,6 +282,25 @@ pub struct PrView {
     pub overlap: Option<crate::overlap::ForPr>,
 }
 
+/// A preview's stored facts. Full PR reads also load files, comparisons,
+/// landing history and comment code; a preview does not use those.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrPreview {
+    pub summary: PrSummary,
+    pub doc: std::sync::Arc<crate::markdown::Doc>,
+    pub detail: Option<std::sync::Arc<PrDetailView>>,
+}
+
+impl From<PrView> for PrPreview {
+    fn from(pr: PrView) -> Self {
+        Self {
+            summary: pr.summary,
+            doc: pr.doc,
+            detail: pr.detail.map(std::sync::Arc::new),
+        }
+    }
+}
+
 /// The code blocks with hidden characters in a detail's comments and
 /// reviews (NEX-243): `PrView::code`.
 pub fn bodies_code(detail: Option<&PrDetailView>) -> crate::markdown::BodiesCode {
@@ -1590,9 +1609,13 @@ pub(super) fn get_pr(conn: &Connection, host: &Host, id: &PrId) -> Result<Option
     Ok(view)
 }
 
-fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>> {
+fn pr_head(
+    conn: &Connection,
+    host: &Host,
+    id: &PrId,
+) -> Result<Option<(PrSummary, String, i64, String)>> {
     let sql = format!(
-        "SELECT {COLUMNS} FROM pull_requests p
+        "SELECT {COLUMNS}, p.pk, p.node_id FROM pull_requests p
          JOIN repos r ON r.repo_db_id = p.repo_db_id
          WHERE p.repo_db_id = ?1 AND p.number = ?2"
     );
@@ -1603,24 +1626,53 @@ fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>
                 to_i64(id.repo_db_id, "repo ID")?,
                 to_i64(id.number, "PR number")?
             ],
-            |row| Ok(raw(row)),
+            |row| {
+                Ok((
+                    raw(row),
+                    row.get::<_, i64>(COLUMN_COUNT)?,
+                    row.get::<_, String>(COLUMN_COUNT + 1)?,
+                ))
+            },
         )
         .optional()
         .map_err(|e| Error::cache("read pull request", e))?;
-    match raw {
+    raw.map(|(raw, pk, node_id)| {
+        let (summary, body) = raw?.into_summary_and_body(host)?;
+        Ok((summary, body, pk, node_id))
+    })
+    .transpose()
+}
+
+/// Read only what a preview uses, in one account-scoped snapshot.
+pub(super) fn get_pr_preview(
+    conn: &Connection,
+    host: &Host,
+    id: &PrId,
+) -> Result<Option<PrPreview>> {
+    if &id.host != host {
+        return Ok(None);
+    }
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin preview read", e))?;
+    let preview = pr_head(&tx, host, id)?
+        .map(|(summary, body, pk, _)| {
+            Ok::<_, Error>(PrPreview {
+                summary,
+                doc: std::sync::Arc::new(crate::markdown::Doc::parse(&body)),
+                detail: pr_detail(&tx, pk)?.map(std::sync::Arc::new),
+            })
+        })
+        .transpose()?;
+    tx.commit()
+        .map_err(|e| Error::cache("end preview read", e))?;
+    Ok(preview)
+}
+
+fn get_pr_in(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>> {
+    match pr_head(conn, host, id)? {
         None => Ok(None),
-        Some(raw) => {
-            let (summary, body) = raw?.into_summary_and_body(host)?;
-            let (pk, node_id): (i64, String) = conn
-                .query_row(
-                    "SELECT pk, node_id FROM pull_requests WHERE repo_db_id = ?1 AND number = ?2",
-                    params![
-                        to_i64(id.repo_db_id, "repo ID")?,
-                        to_i64(id.number, "PR number")?
-                    ],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .map_err(|e| Error::cache("read pull request", e))?;
+        Some((summary, body, pk, node_id)) => {
             let since_review = since_review(conn, pk, summary.details.as_ref())?;
             let detail = pr_detail(conn, pk)?;
             let landing = if summary.state == PrState::Merged {

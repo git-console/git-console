@@ -6,6 +6,10 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- Preview reads return `PrPreview`, not a partial `PrView`. Its detail
+  is complete. Skip only the full view's unused files, overlap,
+  comparisons, landing history and comment-code parsing. Keep displayed
+  facts in one read transaction and report errors in those facts.
 - Search carries `landed::PrLink` through `CommitHit`. A null PR number
   alone cannot distinguish unknown from absent; search records also expose
   `pr_known`.

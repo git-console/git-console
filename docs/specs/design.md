@@ -541,7 +541,17 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   reads also run without holding command dispatch. A cache read that has
   already started can finish, but a superseded result is not sent. Until
   the selected read answers, the row's facts show and the
-  description says it is being read. Focus stays on the list: `J` `K`
+  description says it is being read. A PR missing from the cache names
+  the global `:sync` command, which syncs the current section from every
+  view. Preview reads load the summary, description and detail in one
+  account-scoped transaction. They skip full file lists, overlap,
+  since-review comparisons, landing history and comment-code parsing.
+  An unchanged description keeps its wrapped rows across refreshes.
+  Newest-check grouping and sorting are reused until checks or their
+  event knowledge change. Content changes invalidate these caches even
+  when timestamps do not change; width and theme changes rebuild wrapped
+  rows. Ages and head checks are evaluated on each frame.
+  Focus stays on the list: `J` `K`
   scroll the pane, `p` hides it (kept per account), Enter opens the PR.
   Below 120x30 neither the pane nor `p` shows.
 - The preview in other views (founder, 2026-11-05: landed and activity,

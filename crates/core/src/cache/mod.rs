@@ -19,8 +19,8 @@ mod tests;
 pub use read::Window;
 pub use read::bodies_code;
 pub use read::{
-    CheckMedian, MEDIAN_FROM, PrDetailView, PrDetailsView, PrSummary, PrView, ScheduleState,
-    SectionView, SyncError, SyncStatus,
+    CheckMedian, MEDIAN_FROM, PrDetailView, PrDetailsView, PrPreview, PrSummary, PrView,
+    ScheduleState, SectionView, SyncError, SyncStatus,
 };
 pub use write::{
     CheckKind, CheckRecord, CommentRecord, CommitMessage, Conversation, ConversationComment,
@@ -1318,6 +1318,29 @@ impl Cache {
     pub async fn get_pr(&self, id: PrId) -> Result<Option<PrView>> {
         let host = self.account.host.clone();
         self.read(move |conn| read::get_pr(conn, &host, &id)).await
+    }
+
+    /// Only the stored facts used by the preview, in one read snapshot.
+    pub async fn get_pr_preview(&self, id: PrId) -> Result<Option<PrPreview>> {
+        let host = self.account.host.clone();
+        self.read(move |conn| read::get_pr_preview(conn, &host, &id))
+            .await
+    }
+
+    /// Preview facts by repo and number, scoped to this account.
+    pub async fn get_pr_preview_by_number(
+        &self,
+        full_name: String,
+        number: u64,
+    ) -> Result<Option<PrPreview>> {
+        let host = self.account.host.clone();
+        self.read(
+            move |conn| match read::find_pr(conn, &host, &full_name, number)? {
+                Some(id) => read::get_pr_preview(conn, &host, &id),
+                None => Ok(None),
+            },
+        )
+        .await
     }
 
     /// The first of `ids` whose stored detail is missing or older than

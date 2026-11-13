@@ -6,6 +6,10 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- Preview render caches compare content on accepted updates, not fetch
+  times. Wrapped bodies depend on document, PR, width and theme; sorted
+  check names depend on checks and `events_known`. Keep ages and the
+  current-head gate outside those caches. Clear both on account changes.
 - `Preview::refresh` is for background updates and keeps the host-fetch
   guard. Manual sync uses `retry`. Keep `sent` on Back: it identifies the
   selected item and preserves scroll. A pending cache read must finish
