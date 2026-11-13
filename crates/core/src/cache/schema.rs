@@ -1815,6 +1815,31 @@ UPDATE event_pr_reads SET due = 1
 ALTER TABLE events ADD COLUMN actor_kind TEXT
   CHECK (actor_kind IS NULL OR (actor_kind IN ('user', 'bot') AND actor_login IS NOT NULL));
 "#,
+    // Step 69 (NEX-380): when a landed commit was mapped, as an insertion
+    // sequence that is never reused, as `events.seq` (step 9): "new since
+    // you looked" in Landed. A commit mapped again keeps its number. The
+    // counter `landed_seq` in `meta` only grows. Rows stored before the
+    // step take their rowid, as events did: no look at Landed was saved
+    // before it, so every later mark is above them, and they are never new.
+    r#"
+ALTER TABLE landed_commits ADD COLUMN mapped_seq INTEGER
+  CHECK (mapped_seq IS NULL OR mapped_seq > 0);
+UPDATE landed_commits SET mapped_seq = rowid;
+CREATE UNIQUE INDEX landed_mapped_seq ON landed_commits (mapped_seq);
+CREATE TRIGGER landed_mapped_seq_required BEFORE INSERT ON landed_commits
+  WHEN NEW.mapped_seq IS NULL
+BEGIN
+  SELECT RAISE(ABORT, 'landed_commits.mapped_seq is required');
+END;
+CREATE TRIGGER landed_mapped_seq_stays BEFORE UPDATE OF mapped_seq ON landed_commits
+  WHEN NEW.mapped_seq IS NOT OLD.mapped_seq
+BEGIN
+  SELECT RAISE(ABORT, 'landed_commits.mapped_seq does not change');
+END;
+INSERT INTO meta (key, value)
+  VALUES ('landed_seq', CAST((SELECT coalesce(max(rowid), 0) FROM landed_commits) AS TEXT))
+  ON CONFLICT (key) DO UPDATE SET value = excluded.value;
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

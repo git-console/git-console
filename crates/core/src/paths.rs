@@ -658,6 +658,10 @@ pub(crate) mod tests {
                 "looked/ghe.example_8443-12",
             ),
             (
+                crate::events::looked::landed_file(d, &account),
+                "looked-landed/ghe.example_8443-12",
+            ),
+            (
                 crate::cache::Cache::file_path(d, &account),
                 "ghe.example_8443/12/cache.db",
             ),

@@ -25,7 +25,16 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes steps 68 to 58, as a cache from an older release holds them:
+/// Undoes step 69 (NEX-380): no mapping numbers on landed commits. Run
+/// it first in a test that sets `user_version` below 69.
+const UNDO_69: &str = "
+DROP TRIGGER landed_mapped_seq_stays; DROP TRIGGER landed_mapped_seq_required;
+DROP INDEX landed_mapped_seq; ALTER TABLE landed_commits DROP COLUMN mapped_seq;
+DELETE FROM meta WHERE key = 'landed_seq';
+";
+
+/// Undoes steps 69 to 58, as a cache from an older release holds them:
+/// no mapping numbers on landed commits (step 69, NEX-380),
 /// no actor kind on events (step 68; step 67 changes data only),
 /// no failed push workflows or missing rollups (step 66), no rollup on
 /// landed commits (step 65), no earlier attempt read (step
@@ -35,6 +44,9 @@ impl Drop for Dir {
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+DROP TRIGGER landed_mapped_seq_stays; DROP TRIGGER landed_mapped_seq_required;
+DROP INDEX landed_mapped_seq; ALTER TABLE landed_commits DROP COLUMN mapped_seq;
+DELETE FROM meta WHERE key = 'landed_seq';
 ALTER TABLE events DROP COLUMN actor_kind;
 ALTER TABLE landed_commits DROP COLUMN rollup_missing_ms;
 ALTER TABLE landed_commits DROP COLUMN rollup_failed_push;
@@ -3321,6 +3333,7 @@ async fn releases_placed_below_the_chain_are_placed_again_after_the_step() {
         .to_owned();
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_69).unwrap();
     conn.execute_batch(&format!(
         "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
            VALUES (7, 'R_7', 'o/r', 0, 1);
@@ -3378,6 +3391,7 @@ async fn landings_with_no_pr_are_mapped_again_after_the_step() {
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
     let o = |c: char| c.to_string().repeat(40);
+    conn.execute_batch(UNDO_69).unwrap();
     conn.execute_batch(&format!(
         "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
            VALUES (7, 'R_7', 'o/r', 0, 1);
@@ -3439,6 +3453,7 @@ async fn pushes_read_with_no_pr_are_read_again_after_the_step() {
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
     let o = |c: char| c.to_string().repeat(40);
+    conn.execute_batch(UNDO_69).unwrap();
     conn.execute_batch(&format!(
         "INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
            VALUES (7, 'R_7', 'o/r', 0, 1);
@@ -3483,6 +3498,7 @@ async fn events_stored_before_the_step_have_no_actor_kind() {
         .to_owned();
     wait_until_closed(&path);
     let conn = Connection::open(&path).unwrap();
+    conn.execute_batch(UNDO_69).unwrap();
     conn.execute_batch(&format!(
         "ALTER TABLE events DROP COLUMN actor_kind;
          INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
@@ -3543,6 +3559,7 @@ async fn failed_checks_are_read_again_after_the_step() {
     let conn = Connection::open(&path).unwrap();
     let o = |c: char| c.to_string().repeat(40);
     let now: i64 = 1_790_000_000_000;
+    conn.execute_batch(UNDO_69).unwrap();
     conn.execute_batch(&format!(
         "ALTER TABLE landed_commits DROP COLUMN rollup_missing_ms;
          ALTER TABLE landed_commits DROP COLUMN rollup_failed_push;
@@ -7765,7 +7782,7 @@ mod search_more {
     use crate::landed::{EventState, LandedCommit, PrLink, RepoLanded};
     use crate::search::Field;
 
-    fn ev(id: u64, at: i64) -> EventRecord {
+    pub(super) fn ev(id: u64, at: i64) -> EventRecord {
         EventRecord {
             key: format!("activity:{id}"),
             repo_db_id: 1,
@@ -7782,7 +7799,7 @@ mod search_more {
     }
 
     /// Landed commits in repo 1 (`org/repo1`): (event id, time, headline, PR).
-    async fn landed(cache: &Cache, commits: &[(u64, i64, &str, PrLink)], now: i64) {
+    pub(super) async fn landed(cache: &Cache, commits: &[(u64, i64, &str, PrLink)], now: i64) {
         cache
             .record_repo(
                 RepoRecord {
@@ -9472,7 +9489,7 @@ async fn an_old_busy_cache_reads_fast() {
     let landed = |days: u64| crate::landed::Filter {
         limit: crate::landed::FEED_LIMIT,
         repo: None,
-        since: std::time::Duration::from_secs(days * 86_400),
+        since: crate::events::Since::Ago(std::time::Duration::from_secs(days * 86_400)),
     };
     time!(
         "landed, 1 day",
@@ -12463,7 +12480,7 @@ mod flow_rows {
             let filter = crate::landed::Filter {
                 limit: crate::landed::FEED_LIMIT,
                 repo: None,
-                since: crate::landed::REACH,
+                since: crate::events::Since::Ago(crate::landed::REACH),
             };
             cache
                 .landed_feed(filter, T - 86_400_000, T, vec![1], true)
@@ -12576,7 +12593,7 @@ mod flow_rows {
             let filter = crate::landed::Filter {
                 limit: crate::landed::FEED_LIMIT,
                 repo: None,
-                since: crate::landed::REACH,
+                since: crate::events::Since::Ago(crate::landed::REACH),
             };
             let feed = cache
                 .landed_feed(filter, T - 86_400_000, T, vec![1], true)
@@ -15696,5 +15713,303 @@ async fn pruned_path_data_leaves_the_file() {
         for word in ["wvbnewtitleword", "wvbnewpathword", "qpzmownerword"] {
             assert!(!holds(&after, word), "`{word}` is still in the file");
         }
+    }
+}
+
+/// NEX-380: "new since you looked" in Landed is by when ngt mapped a
+/// commit, as activity's is by when it stored an event.
+mod landed_new {
+    use super::search_more::landed;
+    use super::*;
+    use crate::cache::Window;
+    use crate::events::Since;
+    use crate::landed::PrLink;
+    use std::time::Duration;
+
+    const HOUR: i64 = 3_600_000;
+    const NOW: i64 = 400 * HOUR;
+
+    fn oid(id: u64) -> String {
+        format!("{id:040}")
+    }
+
+    async fn read(cache: &Cache, since: Since, w: Window) -> crate::landed::Feed {
+        let filter = crate::landed::Filter {
+            since,
+            ..Default::default()
+        };
+        cache
+            .landed_feed_in(filter, w, vec![1], true)
+            .await
+            .unwrap()
+    }
+
+    fn rows(f: &crate::landed::Feed) -> Vec<(String, bool)> {
+        f.rows.iter().map(|r| (r.oid.clone(), r.new)).collect()
+    }
+
+    /// A landing mapped after my mark is new; one mapped again keeps its
+    /// number and stays seen. A merge from days ago that ngt mapped only
+    /// now is new too: `--since last` reads it, whatever its time. The
+    /// mark stops before a new landing the view hid.
+    #[tokio::test]
+    async fn a_landing_is_new_when_mapped_after_my_mark() {
+        let dir = Dir::new("landed-new-mapped");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        landed(
+            &cache,
+            &[
+                (1, NOW - 3 * HOUR, "first", PrLink::None),
+                (2, NOW - 2 * HOUR, "second", PrLink::None),
+            ],
+            NOW - HOUR,
+        )
+        .await;
+        let day = Window {
+            since_ms: Some(NOW - 24 * HOUR),
+            now_ms: NOW,
+            ..Window::default()
+        };
+        let looked = read(&cache, Since::Ago(Duration::from_secs(86_400)), day.clone()).await;
+        assert_eq!(looked.cursor, 2, "two commits mapped");
+        assert_eq!(looked.new_count, 0, "no mark: nothing is new");
+        let mark = looked.looked(|_| true);
+        assert_eq!(mark, [(1, 2)]);
+
+        // The next sync maps a new landing, one that merged 5 days ago,
+        // and the first commit again.
+        landed(
+            &cache,
+            &[
+                (1, NOW - 3 * HOUR, "first", PrLink::None),
+                (3, NOW - HOUR, "third", PrLink::None),
+                (4, NOW - 120 * HOUR, "late", PrLink::None),
+            ],
+            NOW,
+        )
+        .await;
+        let marks: std::collections::BTreeMap<u64, i64> = mark.into_iter().collect();
+        let f = read(
+            &cache,
+            Since::Ago(Duration::from_secs(86_400)),
+            Window {
+                marks: marks.clone(),
+                ..day
+            },
+        )
+        .await;
+        assert_eq!(
+            rows(&f),
+            [(oid(3), true), (oid(2), false), (oid(1), false)],
+            "mapped again: not new again"
+        );
+        assert_eq!((f.new_count, f.cursor), (1, 4));
+
+        let last = read(
+            &cache,
+            Since::LastLooked,
+            Window {
+                since_ms: None,
+                after: Some(2),
+                marks,
+                now_ms: NOW,
+            },
+        )
+        .await;
+        assert_eq!(
+            rows(&last),
+            [(oid(3), true), (oid(4), true)],
+            "since the mark, by mapping: the late merge too"
+        );
+        assert_eq!((last.total, last.new_count), (2, 2));
+        assert_eq!(
+            last.looked(|r| r.oid != oid(3)),
+            [(1, 2)],
+            "never past a new landing the view hid"
+        );
+        assert_eq!(last.looked(|_| true), [(1, 4)]);
+    }
+
+    /// One landing of `repo` (`org/repo<repo>`), event `id`, mapped now.
+    async fn land_in(cache: &Cache, repo: u64, id: u64) {
+        use crate::events::RepoEvents;
+        use crate::landed::{EventState, LandedCommit, RepoLanded};
+        cache
+            .record_repo(
+                RepoRecord {
+                    db_id: repo,
+                    node_id: format!("R_{repo}"),
+                    full_name: format!("org/repo{repo}"),
+                    is_private: false,
+                },
+                NOW,
+            )
+            .await
+            .unwrap();
+        let mut e = super::search_more::ev(id, NOW - HOUR);
+        e.repo_db_id = repo;
+        cache
+            .record_repo_events(
+                RepoEvents {
+                    repo_db_id: repo,
+                    events: vec![e],
+                    etag: None,
+                    complete_since_ms: None,
+                    not_modified: false,
+                    older_cursor: None,
+                },
+                NOW,
+                NOW,
+            )
+            .await
+            .unwrap();
+        let key = format!("activity:{id}");
+        let landed = RepoLanded {
+            repo_db_id: repo,
+            branch: None,
+            commits: vec![LandedCommit {
+                oid: oid(id),
+                event_key: key.clone(),
+                position: 0,
+                headline: format!("landing {id}"),
+                author_login: None,
+                pr: PrLink::None,
+                pr_facts: None,
+                reverts: None,
+            }],
+            events: vec![(key, EventState::Done)],
+            runs: vec![],
+            push: None,
+            queue: None,
+            runs_full: false,
+            chain: None,
+            releases: None,
+            frontier: crate::landed::Frontier::Keep,
+            chain_below: None,
+            sizes: Vec::new(),
+            run_facts: Default::default(),
+            rollups: Default::default(),
+        };
+        cache.record_landed(landed, NOW, NOW).await.unwrap();
+    }
+
+    /// A resync of one repo (NEX-92) gives its new landings numbers after
+    /// every stored one, also when another repo keeps its landings: the
+    /// fresh cache counts from 1 again.
+    #[tokio::test]
+    async fn a_resync_numbers_its_landings_after_the_stored_ones() {
+        let dir = Dir::new("landed-new-resync");
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        land_in(&cache, 1, 1).await;
+        land_in(&cache, 2, 2).await;
+        let fresh_dir = Dir::new("landed-new-resync-fresh");
+        let fresh = Cache::open(&fresh_dir.0, &owner(1, "repo")).unwrap();
+        land_in(&fresh, 1, 3).await;
+        land_in(&fresh, 1, 4).await;
+        let fresh_path = fresh.path().to_owned();
+        drop(fresh);
+        cache.swap_repo_history(fresh_path, 1).await.unwrap();
+        let w = Window {
+            since_ms: Some(0),
+            now_ms: NOW,
+            ..Window::default()
+        };
+        let filter = crate::landed::Filter::default();
+        let f = cache
+            .landed_feed_in(filter, w, vec![1, 2], false)
+            .await
+            .unwrap();
+        let mut seqs: Vec<(String, i64)> = f
+            .rows
+            .iter()
+            .map(|r| (r.oid.clone(), r.mapped_seq))
+            .collect();
+        seqs.sort();
+        assert_eq!(seqs, [(oid(2), 2), (oid(3), 3), (oid(4), 4)]);
+        assert_eq!(f.cursor, 4);
+        land_in(&cache, 2, 5).await;
+        let f = cache
+            .landed_feed_in(
+                crate::landed::Filter::default(),
+                Window {
+                    since_ms: Some(0),
+                    now_ms: NOW,
+                    ..Window::default()
+                },
+                vec![1, 2],
+                false,
+            )
+            .await
+            .unwrap();
+        assert_eq!(f.cursor, 5, "the counter goes on after them");
+    }
+
+    /// Rows stored before step 69 take their rowid as their number, so
+    /// every later mark is above them: they are never new. A commit
+    /// mapped after the upgrade gets the next number. The schema refuses
+    /// a row with no number and a number that changes.
+    #[tokio::test]
+    async fn landings_stored_before_the_step_are_numbered_below_every_mark() {
+        let dir = Dir::new("landed-new-upgrade");
+        let path = Cache::open(&dir.0, &owner(1, "repo"))
+            .unwrap()
+            .path()
+            .to_owned();
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(&format!(
+            "DROP TRIGGER landed_mapped_seq_stays; DROP TRIGGER landed_mapped_seq_required;
+             DROP INDEX landed_mapped_seq; ALTER TABLE landed_commits DROP COLUMN mapped_seq;
+             DELETE FROM meta WHERE key = 'landed_seq';
+             INSERT INTO repos (repo_db_id, node_id, full_name, is_private, fetched_at_ms)
+               VALUES (1, 'R_1', 'org/repo1', 0, 1);
+             INSERT INTO events (event_key, repo_db_id, kind, git_ref, after_oid, occurred_at,
+                                 occurred_at_ms, fetched_at_ms, seq)
+               VALUES ('activity:1', 1, 'push', 'refs/heads/main', '{a}', 't', 1, 1, 1),
+                      ('activity:2', 1, 'push', 'refs/heads/main', '{b}', 't', 2, 2, 2);
+             UPDATE meta SET value = '2' WHERE key = 'event_seq';
+             INSERT INTO landed_commits (repo_db_id, oid, event_key, position, headline, pr_state)
+               VALUES (1, '{a}', 'activity:1', 0, 'a', 'none'),
+                      (1, '{b}', 'activity:2', 0, 'b', 'none');
+             PRAGMA user_version = 68;",
+            a = oid(1),
+            b = oid(2),
+        ))
+        .unwrap();
+        drop(conn);
+        let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        landed(&cache, &[(3, NOW - HOUR, "after", PrLink::None)], NOW).await;
+        let f = read(
+            &cache,
+            Since::Ago(crate::landed::REACH),
+            Window {
+                since_ms: Some(0),
+                now_ms: NOW,
+                ..Window::default()
+            },
+        )
+        .await;
+        let mut seqs: Vec<(String, i64)> = f
+            .rows
+            .iter()
+            .map(|r| (r.oid.clone(), r.mapped_seq))
+            .collect();
+        seqs.sort();
+        assert_eq!(seqs, [(oid(1), 1), (oid(2), 2), (oid(3), 3)]);
+        assert_eq!(f.cursor, 3);
+        drop(cache);
+        wait_until_closed(&path);
+        let conn = Connection::open(&path).unwrap();
+        let no_number = conn.execute(
+            "INSERT INTO landed_commits (repo_db_id, oid, event_key, position, headline, pr_state)
+               VALUES (1, ?1, 'activity:3', 1, 'x', 'none')",
+            [oid(9)],
+        );
+        assert!(no_number.is_err(), "a row needs its number");
+        let moved = conn.execute(
+            "UPDATE landed_commits SET mapped_seq = 99 WHERE mapped_seq = 1",
+            [],
+        );
+        assert!(moved.is_err(), "a number never changes");
     }
 }

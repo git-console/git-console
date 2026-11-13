@@ -1775,6 +1775,78 @@ impl Looks {
     }
 }
 
+/// A feed's looks (NEX-336, NEX-380): my last looks, unless they were
+/// for another cache (`lost`), and the marks of the repos it covers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FeedLooks {
+    pub last: Option<Looks>,
+    pub lost: bool,
+    pub marks: Vec<(u64, Mark)>,
+}
+
+impl FeedLooks {
+    /// `loaded` in the cache `cache_id`, for the repos `covered`. A look
+    /// from another cache is lost: its cursors would hide every new row
+    /// (NEX-66).
+    pub fn of(loaded: Option<Looks>, cache_id: &str, covered: &[u64]) -> Self {
+        let lost = loaded.as_ref().is_some_and(|l| l.cache_id != cache_id);
+        let last = loaded.filter(|_| !lost);
+        let marks = last
+            .as_ref()
+            .map(|l| {
+                covered
+                    .iter()
+                    .filter_map(|&id| l.mark(id).map(|m| (id, m)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self { last, lost, marks }
+    }
+
+    /// The window a feed reads: `since`, or since the oldest mark by the
+    /// store's cursor, or `fallback` when no repo has a mark. A repo
+    /// looked at later shows its rows up to its own mark too, not marked
+    /// new.
+    pub fn window(&self, since: Since, fallback: Duration, now_ms: i64) -> crate::cache::Window {
+        let ms = |d: Duration| i64::try_from(d.as_millis()).unwrap_or(i64::MAX);
+        let oldest = self.marks.iter().map(|(_, m)| *m).min_by_key(|m| m.cursor);
+        let (since_ms, after) = match (since, oldest) {
+            (Since::Ago(d), _) => (Some(now_ms - ms(d)), None),
+            (Since::LastLooked, Some(m)) => (None, Some(m.cursor)),
+            (Since::LastLooked, None) => (Some(now_ms - ms(fallback)), None),
+        };
+        crate::cache::Window {
+            since_ms,
+            after,
+            marks: self.marks.iter().map(|(id, m)| (*id, m.cursor)).collect(),
+            now_ms,
+        }
+    }
+
+    /// The oldest mark's time, for "since you looked".
+    pub fn looked_at_ms(&self) -> Option<i64> {
+        self.marks.iter().map(|(_, m)| m.at_ms).min()
+    }
+}
+
+/// The repos a feed covers, for its marks (NEX-336): my world, or the one
+/// repo asked for when it is in my world.
+pub async fn covered(
+    cache: &crate::cache::Cache,
+    repo: Option<&str>,
+    world: &[u64],
+) -> crate::Result<Vec<u64>> {
+    Ok(match repo {
+        None => world.to_vec(),
+        Some(name) => cache
+            .repo_id(name.to_owned())
+            .await?
+            .filter(|id| world.contains(id))
+            .into_iter()
+            .collect(),
+    })
+}
+
 /// How far back each repo's stored events reach, for a feed's window
 /// (NEX-162).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1863,26 +1935,41 @@ impl Feed {
     /// filter (`shown` is false for its row). A mark never moves back
     /// (`looked::save`).
     pub fn looked(&self, shown: impl Fn(&FeedRow) -> bool) -> Vec<(u64, i64)> {
-        let mut seen = std::collections::BTreeSet::new();
-        let mut hid = self.hid.clone();
-        for r in &self.rows {
-            let repo = r.event.repo_db_id;
-            if shown(r) {
-                seen.insert(repo);
-            } else if r.new {
-                let seq = hid.entry(repo).or_insert(r.seq);
-                *seq = (*seq).min(r.seq);
-            }
-        }
-        seen.into_iter()
-            .map(|repo| {
-                let upto = hid
-                    .get(&repo)
-                    .map_or(self.cursor, |h| self.cursor.min(h - 1));
-                (repo, upto)
-            })
-            .collect()
+        moved_marks(
+            self.cursor,
+            &self.hid,
+            self.rows
+                .iter()
+                .map(|r| (r.event.repo_db_id, r.seq, r.new, shown(r))),
+        )
     }
+}
+
+/// The marks a look moves (NEX-336), for activity and landed (NEX-380):
+/// each repo with a row shown, up to `cursor`, never past a new row of
+/// that repo the feed hid (`hid`, or a row not shown). `rows`: each
+/// row's repo, sequence, whether it is new, and whether it is shown.
+pub(crate) fn moved_marks(
+    cursor: i64,
+    hid: &std::collections::BTreeMap<u64, i64>,
+    rows: impl Iterator<Item = (u64, i64, bool, bool)>,
+) -> Vec<(u64, i64)> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut hid = hid.clone();
+    for (repo, seq, new, shown) in rows {
+        if shown {
+            seen.insert(repo);
+        } else if new {
+            let at = hid.entry(repo).or_insert(seq);
+            *at = (*at).min(seq);
+        }
+    }
+    seen.into_iter()
+        .map(|repo| {
+            let upto = hid.get(&repo).map_or(cursor, |h| cursor.min(h - 1));
+            (repo, upto)
+        })
+        .collect()
 }
 
 /// Days the activity heatmap covers (NEX-263, round 3 mockup 4).
@@ -1945,6 +2032,21 @@ pub mod looked {
         state_dir
             .join("looked")
             .join(crate::paths::account_name(account))
+    }
+
+    /// Landed's looks (NEX-380): the same marks per repo, over when each
+    /// landing was mapped (`landed_commits.mapped_seq`), not over events.
+    pub fn landed_file(state_dir: &Path, account: &AccountId) -> PathBuf {
+        state_dir
+            .join("looked-landed")
+            .join(crate::paths::account_name(account))
+    }
+
+    /// `load` on the blocking pool, for an async caller (the CLI).
+    pub async fn load_async(path: PathBuf) -> Option<Looks> {
+        tokio::task::spawn_blocking(move || load(&path))
+            .await
+            .unwrap_or_default()
     }
 
     /// `None`: never looked, or the file is unreadable or broken

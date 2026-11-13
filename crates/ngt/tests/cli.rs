@@ -1294,6 +1294,54 @@ mod agent {
         );
     }
 
+    /// NEX-380: `landed` reads the TUI's looks at Landed and never moves
+    /// them. A landing ngt mapped after the mark of its repo is `new`;
+    /// `--since last` reads the TUI's window, the landings mapped after
+    /// the mark. Golden, with times masked.
+    #[test]
+    fn landed_since_last_is_golden() {
+        let sb = Sandbox::new("agent-landed-last");
+        let store = events(&sb);
+        let now = ngt_core::time::now_ms();
+        store.store_released(now);
+        // The TUI left Landed when the first two landings were mapped.
+        let cache_id = store.rt_block(store.cache.cache_id()).unwrap();
+        let file = ngt_core::events::looked::landed_file(
+            &sb.root.join("state"),
+            &fixture::owner().account,
+        );
+        ngt_core::events::looked::save(&file, &cache_id, now - HOUR, &[(7, 2)]).unwrap();
+        let before = std::fs::read(&file).unwrap();
+
+        let out = sb.run(&["landed", "--json", "--since", "last"], &[]);
+        assert_eq!(out.status.code(), Some(0));
+        let mut v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["meta"]["looked_at_ms"], now - HOUR);
+        mask_times(&mut v);
+        v["meta"]["since_ms"] = "[time]".into();
+        v["meta"]["complete_since_ms"] = "[time]".into();
+        v["items"][1]["unreleased"]["oldest_landed_ms"] = "[time]".into();
+        insta::assert_json_snapshot!(v);
+
+        // The default window holds all three; only the third is new.
+        let rows = records(&sb.run(&["landed", "--ndjson"], &[]));
+        let new: Vec<(&str, &serde_json::Value)> = rows
+            .iter()
+            .filter(|r| r["type"] == "landed")
+            .map(|r| (r["headline"].as_str().unwrap(), &r["new"]))
+            .collect();
+        assert_eq!(
+            new,
+            [
+                ("Change 1", &serde_json::json!(false)),
+                ("Change 2", &serde_json::json!(false)),
+                ("Change 3", &serde_json::json!(true)),
+            ]
+        );
+        assert_eq!(rows[0]["new_count"], 1);
+        assert_eq!(std::fs::read(&file).unwrap(), before, "reads are inert");
+    }
+
     /// NEX-312: a `[changes] repos` entry that a world sync did not find
     /// says so in a later run without `--sync`: the cache holds when ngt
     /// looked (`meta.repo_not_found_at_ms`), never "not synced yet".

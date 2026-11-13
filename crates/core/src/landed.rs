@@ -687,8 +687,9 @@ pub const DEFAULT_SINCE: Duration = Duration::from_secs(24 * 3600);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Filter {
     pub repo: Option<String>,
-    /// At most `REACH`.
-    pub since: Duration,
+    /// At most `REACH`; or since I last looked (NEX-380): by when each
+    /// landing was mapped, within `REACH`.
+    pub since: crate::events::Since,
     /// Requested row budget, bounded by `MAX_FEED_LIMIT` at the cache.
     pub limit: usize,
 }
@@ -698,7 +699,7 @@ impl Default for Filter {
     fn default() -> Self {
         Self {
             repo: None,
-            since: DEFAULT_SINCE,
+            since: crate::events::Since::Ago(DEFAULT_SINCE),
             limit: FEED_LIMIT,
         }
     }
@@ -707,19 +708,17 @@ impl Default for Filter {
 impl Filter {
     /// From the grammar's arguments.
     pub fn from_args(a: &crate::grammar::LandedArgs) -> Result<Self, String> {
+        use crate::events::Since;
         let since = match &a.since {
-            None => DEFAULT_SINCE,
-            Some(s) => match crate::events::Since::parse(s)? {
-                crate::events::Since::Ago(d) if d <= REACH => d,
-                crate::events::Since::Ago(_) => {
+            None => Since::Ago(DEFAULT_SINCE),
+            Some(s) => match Since::parse(s)? {
+                Since::Ago(d) if d > REACH => {
                     return Err(format!(
                         "`{s}` is too far back; :landed reaches {} days",
                         REACH.as_secs() / 86_400
                     ));
                 }
-                crate::events::Since::LastLooked => {
-                    return Err("`last` works only in :activity; use 30m, 12h or 7d".into());
-                }
+                since => since,
             },
         };
         Ok(Self {
@@ -729,17 +728,18 @@ impl Filter {
         })
     }
 
-    /// More stored commits, then a wider window within `REACH`.
+    /// More stored commits, then a wider window within `REACH`. "Since
+    /// I last looked" only reads more of its rows, as in activity.
     pub fn older(&self, total: u64) -> Option<Self> {
-        let (since, limit) = crate::events::older_window(
-            Some(self.since),
-            self.limit,
-            total,
-            MAX_FEED_LIMIT,
-            REACH,
-        )?;
+        use crate::events::Since;
+        let since = match self.since {
+            Since::Ago(d) => Some(d),
+            Since::LastLooked => None,
+        };
+        let (since, limit) =
+            crate::events::older_window(since, self.limit, total, MAX_FEED_LIMIT, REACH)?;
         Some(Self {
-            since: since?,
+            since: since.map_or(Since::LastLooked, Since::Ago),
             limit,
             ..self.clone()
         })
@@ -812,6 +812,14 @@ pub struct LandedRow {
     /// app, workflow or status (NEX-333): other CI apps, commit statuses.
     /// Empty also while not read; `ci` then says failing without them.
     pub failed_checks: Vec<FailedCheck>,
+    /// Its repo's ID: marks of "since you looked" are per repo (NEX-380).
+    pub repo_db_id: u64,
+    /// When ngt mapped it (NEX-380): the store's mapping order, which
+    /// only grows. A commit mapped again keeps its number.
+    pub mapped_seq: i64,
+    /// Mapped after my last look at its repo (NEX-380): by mapping, not
+    /// by when it landed, so a landing mapped late still counts as new.
+    pub new: bool,
 }
 
 /// How long a landed commit's CI took, over the newest run of each
@@ -1275,6 +1283,37 @@ pub struct Feed {
     /// its repos, before the window (NEX-340). `None`: the window holds
     /// some, or the cache holds none.
     pub last_landed_ms: Option<i64>,
+    /// My looks at Landed before this one (NEX-380): a view keeps them
+    /// for its refreshes, as activity does.
+    pub last_looked: Option<crate::events::Looks>,
+    /// The oldest mark among the repos the feed covers, for "since you
+    /// looked": `None` when none of them has one.
+    pub looked_at_ms: Option<i64>,
+    /// Landings in the window mapped after their repo's mark.
+    pub new_count: u64,
+    /// The store's mapping cursor at this read, and the cache it belongs
+    /// to (NEX-380, as activity's NEX-66).
+    pub cursor: i64,
+    pub cache_id: String,
+    /// My last look was for another cache (rebuilt, or new): nothing can
+    /// be marked new.
+    pub look_lost: bool,
+}
+
+impl Feed {
+    /// The marks that leaving this feed moves (NEX-380), by activity's
+    /// rule (`events::Feed::looked`): each repo it showed, up to the
+    /// store's mapping cursor at the read, never past a new landing the
+    /// view hid (`shown` is false for its row).
+    pub fn looked(&self, shown: impl Fn(&LandedRow) -> bool) -> Vec<(u64, i64)> {
+        crate::events::moved_marks(
+            self.cursor,
+            &Default::default(),
+            self.rows
+                .iter()
+                .map(|r| (r.repo_db_id, r.mapped_seq, r.new, shown(r))),
+        )
+    }
 }
 
 /// Runs-list pages read per event kind in one sync.

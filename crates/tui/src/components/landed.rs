@@ -11,6 +11,7 @@ use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use ngt_core::changes::Change;
 use ngt_core::ci::RedSince;
+use ngt_core::events::Since;
 use ngt_core::grammar::PrTarget;
 use ngt_core::landed::{Ci, Feed, Filter, LandedRow, PrLink, Release, RevertLink};
 use ngt_core::session::{Command, Update};
@@ -459,6 +460,10 @@ pub struct LandedView {
     /// The landings in the window whose CI is not settled, counted when
     /// the feed arrives, and whether only the rows read are counted.
     unsettled: (u64, bool),
+    /// The looks this view opened with: refreshes keep its window and
+    /// marks (NEX-380, as activity's NEX-60). `None` until the first
+    /// answer, and again when the view comes back after the user left it.
+    pinned: Option<Option<ngt_core::events::Looks>>,
 }
 
 /// A landed commit's CI as a word (also in the path view, NEX-285). One
@@ -733,6 +738,16 @@ impl LandedView {
             health_top: 0,
             health_widest: health::Widest::default(),
             unsettled: (0, false),
+            pinned: None,
+        }
+    }
+
+    /// Read again with the same window and marks. Reading is not looking:
+    /// the look moves when the user leaves (`on_leave`, NEX-380).
+    fn refresh(&self) -> Command {
+        Command::Landed {
+            filter: self.filter.clone(),
+            pinned: self.pinned.clone(),
         }
     }
 
@@ -858,7 +873,7 @@ impl LandedView {
             Filter {
                 limit: ngt_core::landed::FEED_LIMIT,
                 repo: Some(repo.to_owned()),
-                since,
+                since: Since::Ago(since),
             },
             tz,
         );
@@ -1092,29 +1107,50 @@ impl LandedView {
             };
             return vec![line];
         };
-        let s = f.filter.since.as_secs();
+        let s = window_secs(f);
         let window = match (s % 86_400, s % 3_600) {
-            (0, _) if s == 86_400 => "last 24 hours".to_owned(),
-            (0, _) => format!("last {} days", s / 86_400),
-            (_, 0) => format!("last {} hours", s / 3_600),
-            _ => format!("last {} minutes", s / 60),
+            // The look says the window `--since last` reads (NEX-380, as
+            // activity's NEX-340).
+            _ if by_mapping(f) => String::new(),
+            (0, _) if s == 86_400 => "last 24 hours · ".to_owned(),
+            (0, _) => format!("last {} days · ", s / 86_400),
+            (_, 0) => format!("last {} hours · ", s / 3_600),
+            _ => format!("last {} minutes · ", s / 60),
         };
         // The scope, then what went wrong, then how long CI took (the
         // landed mockup, founder 2026-10-31). The view's title is the one
         // bold text (design.md).
         let count =
             |n: u64, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
-        let mut spans = vec![
-            Span::styled(" Landed", t.title),
+        let mut spans = vec![Span::styled(" Landed", t.title)];
+        // First, so a narrow terminal cuts the counts, not this (as in
+        // activity, NEX-380).
+        if let Some(at_ms) = f.looked_at_ms {
+            let when = ago(ctx.now_ms, at_ms);
+            spans.push(Span::styled(" · ", t.faint));
+            // No "new" mark beside 0 (NEX-278).
+            spans.push(if f.new_count > 0 {
+                Span::styled(
+                    format!(
+                        "{} {} new since you looked {when}",
+                        t.icons.pending, f.new_count
+                    ),
+                    t.new,
+                )
+            } else {
+                Span::styled(format!("nothing new since you looked {when}"), t.muted)
+            });
+        }
+        spans.extend([
             Span::styled(" · ", t.faint),
             // What the feed covers (NEX-158): my world, or one repo.
             Span::raw(format!(
-                "{window} · {} in {}",
+                "{window}{} in {}",
                 count(f.total, "commit", "commits"),
                 super::activity::scope(self.filter.repo.as_deref(), f.repos + f.unsynced)
                     .trim_start_matches("repo "),
             )),
-        ];
+        ]);
         if let Some(hidden) = super::outside_scope(&self.scope, f.outside, "repo", "repos") {
             spans.push(Span::styled(format!(" · {hidden}"), t.muted));
         }
@@ -1165,6 +1201,14 @@ impl LandedView {
         }
         if f.filter != self.filter && self.error.is_none() {
             notes.push(Span::styled("reading older data", t.muted));
+        }
+        // The last look was in another cache, so nothing can be marked
+        // new (NEX-380, as activity's NEX-66).
+        if f.look_lost {
+            notes.push(Span::styled(
+                "the cache was rebuilt since you last looked: nothing is marked new",
+                t.warn,
+            ));
         }
         // The last sync stopped or left repos out (NEX-52): first, as it
         // makes the rest less complete.
@@ -2149,6 +2193,11 @@ impl LandedView {
         // Tags in their own tone after the title (NEX-254's rule): in
         // brackets where the tones cannot show them.
         let mut tags: Vec<(String, Style)> = Vec::new();
+        // Mapped since you last looked (NEX-380, founder 2026-11-13): a
+        // word, as `◉` already means running CI in the CI column.
+        if r.new {
+            tags.push(("new".to_owned(), t.new));
+        }
         if !r.passed_on_retry.is_empty() {
             tags.push(("retry".to_owned(), t.pending));
         }
@@ -2317,7 +2366,7 @@ fn hour_lines(f: &Feed, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
     // each red group. The line goes first when room is short.
     // The window's own length, as the summary says it (the groups also
     // hold the hour now).
-    let s = f.filter.since.as_secs();
+    let s = window_secs(f);
     let start = match (s % 86_400, s % 3_600) {
         (0, _) if s >= 2 * 86_400 => format!("{}{}d", t.icons.minus, s / 86_400),
         (_, 0) => format!("{}{}h", t.icons.minus, s / 3_600),
@@ -2338,6 +2387,23 @@ fn hour_lines(f: &Feed, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
         lines.push(Line::from(marks));
     }
     lines
+}
+
+/// The window's length in seconds. "Since I last looked" reads all of
+/// `REACH` by mapping, or the default window when no repo has a mark
+/// (NEX-380).
+fn window_secs(f: &Feed) -> u64 {
+    match f.filter.since {
+        Since::Ago(d) => d.as_secs(),
+        Since::LastLooked if by_mapping(f) => ngt_core::landed::REACH.as_secs(),
+        Since::LastLooked => ngt_core::landed::DEFAULT_SINCE.as_secs(),
+    }
+}
+
+/// The feed reads "since I last looked" by when each landing was mapped:
+/// a repo it covers has a mark (NEX-380).
+fn by_mapping(f: &Feed) -> bool {
+    f.filter.since == Since::LastLooked && f.looked_at_ms.is_some()
 }
 
 /// The key of the landed view with `filter` (NEX-158): the app hides the
@@ -2707,7 +2773,31 @@ impl Component for LandedView {
     }
 
     fn reopen(&self) -> Option<Command> {
-        Some(Command::Landed(self.filter.clone()))
+        Some(self.refresh())
+    }
+
+    /// Leaving moved the marks (`on_leave`): a feed that comes back reads
+    /// the saved ones, so what it marks new is true (NEX-380, as
+    /// activity's NEX-354). Its place, tab and filter stay.
+    fn revived(&mut self, _left: u64) {
+        self.pinned = None;
+    }
+
+    /// Leaving Landed is looking at it, up to what it showed last: in each
+    /// repo it showed, never past a landing it hid (NEX-380, activity's
+    /// rule): by `/`, by the tab, or on Health, which shows no landing.
+    fn on_leave(&self) -> Option<Command> {
+        let f = self.feed.as_ref()?;
+        let query = self.query.as_ref().map(FilterLine::applied);
+        let tab = &self.tab_queries[self.tab];
+        let now = self.now_ms.get();
+        let health = self.on_health();
+        let marks =
+            f.looked(|r| !health && query.is_none_or(|q| q.matches(r, now)) && tab.matches(r, now));
+        Some(Command::LandedLooked {
+            marks,
+            cache_id: f.cache_id.clone(),
+        })
     }
 
     fn view_key(&self) -> Option<String> {
@@ -2715,7 +2805,7 @@ impl Component for LandedView {
     }
 
     fn on_events_changed(&self) -> Option<Command> {
-        Some(Command::Landed(self.filter.clone()))
+        Some(self.refresh())
     }
 
     fn feed_on_screen(&self) -> Option<ngt_core::events::OnScreen> {
@@ -2725,7 +2815,7 @@ impl Component for LandedView {
     }
 
     fn on_scope_changed(&self) -> Option<Command> {
-        Some(Command::Landed(self.filter.clone()))
+        Some(self.refresh())
     }
 
     /// A landed view of one repo reads it whatever the scope (NEX-321).
@@ -2735,7 +2825,7 @@ impl Component for LandedView {
 
     /// As in the activity feed: my world follows my sections (NEX-185).
     fn on_section_changed(&self) -> Option<Command> {
-        Some(Command::Landed(self.filter.clone()))
+        Some(self.refresh())
     }
 
     fn share_facet_memory(&mut self, memory: &super::facets::Shared) {
@@ -2810,12 +2900,12 @@ impl Component for LandedView {
             (OLDER, _) => {
                 if self.feed.as_ref().is_some_and(|f| f.filter != self.filter) {
                     self.error = None;
-                    return Action::Send(Command::Landed(self.filter.clone()));
+                    return Action::Send(self.refresh());
                 }
                 if let Some(filter) = self.feed.as_ref().and_then(|f| self.filter.older(f.total)) {
                     self.filter = filter;
                     self.error = None;
-                    return Action::Send(Command::Landed(self.filter.clone()));
+                    return Action::Send(self.refresh());
                 }
             }
             (NEXT_RED, code) => self.next_red(code == KeyCode::Char('N')),
@@ -2853,6 +2943,9 @@ impl Component for LandedView {
             // Only the answer to this view's own request (NEX-149).
             Update::Landed(feed) if feed.filter == self.filter => {
                 self.preview.refresh();
+                if self.pinned.is_none() {
+                    self.pinned = Some(feed.last_looked.clone());
+                }
                 self.note_changes(feed);
                 let keep = self
                     .focus
@@ -3040,7 +3133,10 @@ impl Component for LandedView {
             );
             // When the last landing was, and the next step (NEX-340).
             let mut quiet = "   Nothing landed in this window".to_owned();
-            if let Some(at) = feed.last_landed_ms {
+            if feed.filter.since == Since::LastLooked {
+                // The next step from `--since last` (NEX-380, as activity).
+                quiet = "   Nothing new since you looked · :landed shows the last 24 hours".into();
+            } else if let Some(at) = feed.last_landed_ms {
                 quiet.push_str(&format!(" · last landing {}", ago(ctx.now_ms, at)));
             }
             if self.available(OLDER) {

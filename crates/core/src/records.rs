@@ -252,6 +252,13 @@ pub struct LandedMeta {
     /// reaches into the window (NEX-316), per check newest first.
     /// `null`: not read.
     pub red_streaks: Option<Vec<RedStreak>>,
+    /// Landings in the window that ngt mapped after the TUI's last look at
+    /// their repo in Landed (NEX-380): the same count the view shows.
+    /// 0 when no repo in scope has a look.
+    pub new_count: u64,
+    /// The oldest of those looks, among the repos in scope (NEX-380):
+    /// `null` when no repo has one, and then nothing is new.
+    pub looked_at_ms: Option<i64>,
     /// How long the default branches were red in the window (NEX-316):
     /// per repo, the time at least one check was red, summed over the
     /// repos. `null`: not read, a streak's time in the window is not
@@ -379,6 +386,10 @@ pub struct Landed {
     /// without releases, an unreleased or unknown commit, or a release
     /// published before the commit landed.
     pub released_after_ms: Option<i64>,
+    /// ngt mapped it after the TUI's last look at its repo in Landed
+    /// (NEX-380): by when it was mapped, not when it landed. `false` when
+    /// no look is saved for its repo. Reading never moves a look.
+    pub new: bool,
     pub trust: Trust,
 }
 

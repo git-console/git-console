@@ -222,6 +222,9 @@ mod tests {
     fn row(n: u64, at: i64, ci: crate::landed::Ci) -> crate::landed::LandedRow {
         use crate::landed::{LandedRow, PrLink, Release, RevertLink};
         LandedRow {
+            repo_db_id: 1,
+            mapped_seq: 1,
+            new: false,
             seq: None,
             released_after_ms: None,
             fetched_at_ms: 0,

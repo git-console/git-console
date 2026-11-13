@@ -75,7 +75,7 @@ state directory, one per account.
 | `snoozes/` | Per PR: a snooze or a wake sets or drops only its PR. A wake that `:next` found drops a snooze only while it holds the fingerprint it woke from; one taken again since stays. |
 | `prefs/` | Per choice: a change sets one choice (one section's order, one switch). Choices another window set stay. |
 | `history/` | Per line: an added line goes to the end of the file as it is now. |
-| `looked/` | Per repo (NEX-336): a save moves only the marks of its repos, and a mark with a lower cursor of the same cache does not replace a later one. A look in another cache (a rebuild) replaces every mark. A file that cannot be read stops the save; a broken one reads as no marks and is replaced. |
+| `looked/`, `looked-landed/` | Per repo (NEX-336, NEX-380): a save moves only the marks of its repos, and a mark with a lower cursor of the same cache does not replace a later one. A look in another cache (a rebuild) replaces every mark. A file that cannot be read stops the save; a broken one reads as no marks and is replaced. |
 | `config.toml` | Per key: `:theme` writes only the `[ui]` keys it changed (ADR 0031), under `<file>.lock` beside the file a symlink resolves to, so a link and its target share one lock. A read-only file or folder is refused before the lock. |
 
   `last_account`, `update-check.json` and `last-run.json` hold one value
@@ -542,6 +542,11 @@ ALTER TABLE landed_commits ADD COLUMN rollup_failed_push TEXT   -- rule 65: [{na
              AND json_valid(rollup_failed_push) AND json_type(rollup_failed_push) = 'array'));
 ALTER TABLE landed_commits ADD COLUMN rollup_missing_ms INTEGER -- rule 65: GitHub has no such
   CHECK (rollup_missing_ms IS NULL OR rollup_read_ms IS NULL);  --   commit, said at this time
+ALTER TABLE landed_commits ADD COLUMN mapped_seq INTEGER       -- rule 68: when ngt mapped it,
+  CHECK (mapped_seq IS NULL OR mapped_seq > 0);                 --   from meta `landed_seq`
+CREATE UNIQUE INDEX landed_mapped_seq ON landed_commits (mapped_seq);
+CREATE TRIGGER landed_mapped_seq_required ...;  -- rule 68: an insert needs it
+CREATE TRIGGER landed_mapped_seq_stays ...;     -- rule 68: it never changes
 ```
 
 Search (`Cache::search`, `crate::search`, NEX-32):
@@ -853,7 +858,8 @@ only when the stored field of its own direction is 0.
     event time: an event the host lists late is still new. Each event gets
     `seq` from the `meta` counter `event_seq`, which only grows (schema
     step 9, NEX-66); never use `rowid` as a cursor, as SQLite can reuse it
-    after a delete. The look is kept per repo (NEX-336): the cache's
+    after a delete. Landed has the same "since I last looked" by when a
+    commit was mapped (rule 68). The look is kept per repo (NEX-336): the cache's
     random `cache_id` (`meta`), and for each repo ID a mark, the highest
     `seq` seen there and when. It is saved in the state directory
     (`looked/`, JSON) when the user leaves a feed that a successful read
@@ -1847,6 +1853,32 @@ only when the stored field of its own direction is 0.
       (CHECK). An event is stored once and never written again, so an
       event stored before the step stays NULL: not known, never a
       person. The step changes no data.
+68. "New since I last looked" in Landed (schema step 69, NEX-380).
+    - New means mapped into the cache after my last look, not landed
+      after it: a merge from days ago that ngt maps only now is new.
+      The event's `seq` does not apply: an event is stored before its
+      commits are mapped, and a deep landing is mapped syncs later.
+    - `landed_commits.mapped_seq` takes the next number of the `meta`
+      counter `landed_seq`, which only grows, when ngt first stores the
+      commit. A commit mapped again (an upsert on the same repo and oid)
+      keeps its number and stays seen, as an event stored again keeps
+      its `seq`. A commit deleted and mapped again later gets a new one.
+      The schema requires the number on insert, keeps it unique, and
+      refuses a change.
+    - Rows stored before the step take their rowid as their number, as
+      events did in step 9, and the counter starts at the highest. No
+      look at Landed was saved before the step, so every mark is above
+      them: they are never new, and the first look after the upgrade
+      counts them seen. Until then no repo has a mark, and nothing is new.
+    - A repo's history resync (NEX-92) gives the new rows numbers
+      after the stored ones, in their old order, and renews `cache_id`:
+      every look reads as lost once.
+    - The look is kept as activity's (rule 18), in its own file per
+      account (`looked-landed/`, JSON): one mark per repo, the highest
+      `mapped_seq` seen there and when. Leaving Landed moves the mark of
+      each repo it showed, never past a new landing that `/`, a tab or
+      the Health tab hid. Landed's marks never move activity's, nor the
+      other way.
 60. The CI state of a detail's checks (schema step 61).
     - `pr_detail_state.ci_state` is the row's CI state when the detail's
       checks were stored, `''` for none. Kept checks keep theirs (NEX-75).

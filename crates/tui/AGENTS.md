@@ -711,3 +711,11 @@ actionable.
   points either: `→` and `×` from the mockup became ` · ` and words.
   A test that finds a row by its text at 120 columns or more cuts each
   line at the `│` first: the tab line holds the pane's title too.
+
+- Landed's "since you looked" (NEX-380) follows activity's view rules:
+  `pinned` from the first answer, dropped in `revived`, and `on_leave`
+  sends `LandedLooked`. A row a tab hides counts as hidden there, and
+  so does every row on Health. The row mark is the tag `new`, not `◉`:
+  `◉` is running CI in Landed. Like every tag it goes when the title
+  has under 12 cells left, so at 80 columns a row with three tags can
+  lose it; the header still counts it.

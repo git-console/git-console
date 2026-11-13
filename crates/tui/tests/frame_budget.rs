@@ -2223,6 +2223,9 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> Duration 
     let step = 30 * 24 * 3_600_000 / MAX_FEED_LIMIT as i64;
     let rows = (0..MAX_FEED_LIMIT)
         .map(|i| LandedRow {
+            repo_db_id: 1,
+            mapped_seq: 1,
+            new: false,
             // NEX-313: on each repo's chain, newest highest.
             seq: Some(full_landed_seq(i)),
             released_after_ms: (i % 4 == 0).then_some(i as i64 * 60_000),
@@ -2594,6 +2597,9 @@ fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
     app.update(&Update::Landed(Box::new(Feed {
         filter: ngt_core::landed::Filter::default(),
         rows: vec![LandedRow {
+            repo_db_id: 1,
+            mapped_seq: 1,
+            new: false,
             seq: None,
             released_after_ms: None,
             fetched_at_ms: 0,
@@ -3130,6 +3136,9 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
         conversation: None,
     };
     let tip = |i: usize| ngt_core::landed::LandedRow {
+        repo_db_id: 1,
+        mapped_seq: 1,
+        new: false,
         seq: None,
         released_after_ms: None,
         fetched_at_ms: 0,

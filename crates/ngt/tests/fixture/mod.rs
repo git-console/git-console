@@ -268,6 +268,11 @@ impl Events {
     /// numbered 3, 2 and 1 on the chain; v1.0.0 holds the oldest and was
     /// published 30 minutes after it landed (NEX-313). Returns when v1.0.0
     /// was published.
+    /// Run a cache future to its end, for a test's own read.
+    pub fn rt_block<T>(&self, f: impl std::future::Future<Output = T>) -> T {
+        self.rt.block_on(f)
+    }
+
     pub fn store_released(&self, now_ms: i64) -> i64 {
         self.store_released_with_links(now_ms, [1, 2, 3].map(ngt_core::landed::PrLink::Pr))
     }

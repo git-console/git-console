@@ -885,6 +885,8 @@ const LANDED_FIELDS: &[Field] = &[
             "direct",
             "bot",
             "unreleased",
+            // NEX-380: mapped since I last looked, as activity's.
+            "new",
         ],
     ),
 ];
@@ -967,6 +969,7 @@ impl Fields for crate::landed::LandedRow {
             // NEX-262: as GitHub types the PR's author; unknown is neither.
             ("author-kind", v) => kind_is(v, self.author_kind()),
             ("is", "bot") => kind_is("bot", self.author_kind()),
+            ("is", "new") => Some(self.new),
             ("ci", v) => {
                 let ci = self.ci_at(now_ms);
                 if ci == Ci::Unknown {
@@ -2491,6 +2494,9 @@ mod tests {
 
     fn landed(n: u64, repo: &str, pr: PrLink, ci: LandedCi) -> LandedRow {
         LandedRow {
+            repo_db_id: 1,
+            mapped_seq: 1,
+            new: false,
             seq: None,
             released_after_ms: None,
             fetched_at_ms: 0,
@@ -2586,6 +2592,15 @@ mod tests {
         assert_eq!(ids("is:direct"), [2]);
         assert_eq!(ids("-is:direct"), [1, 4], "an unknown PR on no side");
         assert_eq!(ids("race"), [1], "the PR title");
+        // NEX-380: mapped since I last looked, as activity's `is:new`.
+        rows[2].new = true;
+        let ids = |line: &str| {
+            query(&rows, line, |r: &LandedRow| {
+                r.oid.trim_start_matches('0').parse().unwrap()
+            })
+        };
+        assert_eq!(ids("is:new"), [3]);
+        assert_eq!(ids("-is:new"), [1, 2, 4]);
         assert_eq!(ids("#40"), [4]);
         // NEX-262: the PR author's kind; a row without it is neither.
         let mut bot = rows[0].pr_facts.clone().unwrap();

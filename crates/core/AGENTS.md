@@ -612,6 +612,14 @@ actionable.
   the lowest mark comes first and few rows reach it. A `looked/` file
   from before NEX-336 is one line, not JSON: never read it with
   `paths::read_to_change`, which moves a non-JSON file aside.
+  Landed has the same marks over its own sequence (NEX-380,
+  `landed_commits.mapped_seq`, file `looked-landed/`): the window,
+  marks and save are `events::FeedLooks` and `events::moved_marks`,
+  shared by both feeds and the CLI; never add a third copy. A new
+  schema step that sets `user_version` back below 69 in a test runs
+  `UNDO_69` first: its trigger refuses a landed row with no number. A
+  repo resync renumbers `mapped_seq` like `events.seq`, or the swap
+  breaks the UNIQUE index when another repo keeps its landings.
 - To see where a world sync spends its time (NEX-338), run with
   `NGT_LOG=info,ngt_core=debug,ngt_github=debug`: `repo read`, `landed
   read` (per step), `push PRs read` and `world sync steps` name repos by

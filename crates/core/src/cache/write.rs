@@ -725,6 +725,15 @@ fn swap_in(conn: &mut Connection, repo: i64) -> Result<(usize, usize)> {
         .optional()
         .map_err(err("read the event counter"))?
         .unwrap_or(0);
+    let first_mapped: i64 = tx
+        .query_row(
+            "SELECT CAST(value AS INTEGER) FROM main.meta WHERE key = 'landed_seq'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(err("read the landed counter"))?
+        .unwrap_or(0);
     for table in HISTORY {
         let columns: Vec<String> = tx
             .prepare("SELECT name FROM pragma_table_info(?1)")
@@ -739,6 +748,9 @@ fn swap_in(conn: &mut Connection, repo: i64) -> Result<(usize, usize)> {
                 if *table == "events" && c == "seq" {
                     // After every stored number, in the new order.
                     format!("{first_seq} + row_number() OVER (ORDER BY seq)")
+                } else if *table == "landed_commits" && c == "mapped_seq" {
+                    // The same for when each commit was mapped (NEX-380).
+                    format!("{first_mapped} + row_number() OVER (ORDER BY mapped_seq)")
                 } else {
                     c.clone()
                 }
@@ -762,6 +774,14 @@ fn swap_in(conn: &mut Connection, repo: i64) -> Result<(usize, usize)> {
         [],
     )
     .map_err(err("move the event counter"))?;
+    tx.execute(
+        "UPDATE main.meta SET value = CAST(
+           max(CAST(value AS INTEGER),
+               coalesce((SELECT max(mapped_seq) FROM main.landed_commits), 0)) AS TEXT)
+         WHERE key = 'landed_seq'",
+        [],
+    )
+    .map_err(err("move the landed counter"))?;
     tx.execute(
         "UPDATE main.meta SET value = lower(hex(randomblob(16))) WHERE key = 'cache_id'",
         [],
@@ -3449,13 +3469,24 @@ pub(super) fn record_landed(
         );
     }
     let mut added = 0;
+    // The last mapping number given out (NEX-380): it only grows, also
+    // when landed commits are deleted.
+    let mut mapped: i64 = tx
+        .query_row(
+            "SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'landed_seq'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(|e| Error::cache("read the landed sequence", e))?;
     {
+        // A commit mapped again keeps its number (NEX-380): `mapped_seq`
+        // is not in the update, so the row answers its old one.
         let mut commit = tx
             .prepare_cached(
                 "INSERT INTO landed_commits (repo_db_id, oid, event_key, position, headline,
                    author_login, pr_state, pr_number, reverts_known, reverts_oid, pr_title,
-                   pr_author, pr_author_kind)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?10, ?11, ?12)
+                   pr_author, pr_author_kind, mapped_seq)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 1, ?9, ?10, ?11, ?12, ?13)
                  ON CONFLICT (repo_db_id, oid) DO UPDATE SET
                    event_key = excluded.event_key, position = excluded.position,
                    headline = excluded.headline, author_login = excluded.author_login,
@@ -3471,7 +3502,8 @@ pub(super) fn record_landed(
                    pr_deletions = CASE WHEN excluded.pr_number IS landed_commits.pr_number
                                   THEN landed_commits.pr_deletions END,
                    pr_changed_files = CASE WHEN excluded.pr_number IS landed_commits.pr_number
-                                      THEN landed_commits.pr_changed_files END",
+                                      THEN landed_commits.pr_changed_files END
+                 RETURNING mapped_seq",
             )
             .map_err(|e| Error::cache("prepare landed commits", e))?;
         for c in &l.commits {
@@ -3482,23 +3514,36 @@ pub(super) fn record_landed(
             };
             // Facts go only with a PR (the schema refuses others).
             let facts = c.pr_facts.as_ref().filter(|_| number.is_some());
-            added += commit
-                .execute(params![
-                    repo,
-                    c.oid,
-                    c.event_key,
-                    i64::from(c.position),
-                    c.headline,
-                    c.author_login,
-                    state,
-                    number,
-                    c.reverts,
-                    facts.map(|f| f.title.as_str()),
-                    facts.and_then(|f| f.author_login.as_deref()),
-                    facts.and_then(|f| kind_param(f.author_login.as_deref(), f.author_kind))
-                ])
+            let seq: i64 = commit
+                .query_row(
+                    params![
+                        repo,
+                        c.oid,
+                        c.event_key,
+                        i64::from(c.position),
+                        c.headline,
+                        c.author_login,
+                        state,
+                        number,
+                        c.reverts,
+                        facts.map(|f| f.title.as_str()),
+                        facts.and_then(|f| f.author_login.as_deref()),
+                        facts.and_then(|f| kind_param(f.author_login.as_deref(), f.author_kind)),
+                        mapped + 1
+                    ],
+                    |r| r.get(0),
+                )
                 .map_err(|e| Error::cache(format!("store landed commit {}", c.oid), e))?;
+            if seq == mapped + 1 {
+                mapped = seq;
+            }
+            added += 1;
         }
+        tx.execute(
+            "UPDATE meta SET value = CAST(?1 AS TEXT) WHERE key = 'landed_seq'",
+            [mapped],
+        )
+        .map_err(|e| Error::cache("store the landed sequence", e))?;
         // Each merged PR's size, on every commit of the PR.
         let mut size = tx
             .prepare_cached(

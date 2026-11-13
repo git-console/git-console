@@ -492,7 +492,7 @@ const TOOLS: &[ToolDef] = &[
                 "since",
                 Kind::Text,
                 Place::Flag("--since"),
-                "How far back: 30m, 12h or 7d, at most 30d. Default: 1d.",
+                "How far back: 30m, 12h or 7d, at most 30d, or `last` (mapped since the user last looked in the TUI). Default: 1d.",
             ),
             FIELDS,
             SYNC,

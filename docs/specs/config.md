@@ -399,6 +399,12 @@ stored when it was read, and never past an event it hid (`--actor`,
 A filter or a scope does not clear new events in other repos.
 A feed that comes back after you left it reads the saved marks again
 (NEX-354).
+Landed marks new landings the same way (NEX-380), with its own marks:
+a landing is new when ngt mapped it after you last looked, also when it
+landed long before. Leaving Landed moves its marks only for the repos it
+showed, and never past a landing that `/`, a tab or Health hid.
+`:landed --since last` shows the landings mapped since you looked, and
+`/is:new` keeps the new ones.
 
 Background syncs fetch 30 days of event history. A new cache can need
 several syncs: each repo reads at most ten newest pages, then 20 older

@@ -138,11 +138,24 @@ pub async fn landed(
     if let Some(f) = &opts.fields {
         agent::check_fields("landed", f)?;
     }
-    let since = src.now_ms - ms(filter.since);
-    let feed = src
+    // The TUI's looks at Landed (NEX-380), read and never moved here: the
+    // rows say what is new in any window, and `--since last` reads the
+    // window the TUI reads.
+    let looks = {
+        let file = events::looked::landed_file(&src.state_dir, src.cache.account());
+        let loaded = events::looked::load_async(file).await;
+        let cache_id = src.cache.cache_id().await?;
+        let covered = events::covered(&src.cache, args.repo.as_deref(), &src.world).await?;
+        events::FeedLooks::of(loaded, &cache_id, &covered)
+    };
+    let window = looks.window(filter.since, landed::DEFAULT_SINCE, src.now_ms);
+    let since = window.since_ms.unwrap_or(src.now_ms - ms(landed::REACH));
+    let mut feed = src
         .cache
-        .landed_feed(filter, since, src.now_ms, src.world.clone(), true)
+        .landed_feed_in(filter, window, src.world.clone(), true)
         .await?;
+    feed.looked_at_ms = looks.looked_at_ms();
+    feed.look_lost = looks.lost;
     let vis = src.cache.visibility().await?;
     let mut rows: Vec<Value> = feed
         .rows
@@ -2081,7 +2094,7 @@ fn human(r: &Value, now_ms: i64) -> String {
                 Some(n) => format!("#{n}"),
                 None => s("pr"),
             };
-            format!(
+            let mut line = format!(
                 "{}  {}  {}  {}  {}  {}",
                 s("repo"),
                 short("oid"),
@@ -2089,7 +2102,12 @@ fn human(r: &Value, now_ms: i64) -> String {
                 s("ci"),
                 release,
                 text
-            )
+            );
+            // Mapped since the TUI's last look (NEX-380), as its tag.
+            if r["new"] == true {
+                line.push_str("  new");
+            }
+            line
         }
         Some("branch") => {
             let mut line = format!("{}  tip {}  {}", s("repo"), short("tip"), s("ci"));
@@ -2606,6 +2624,8 @@ mod tests {
         let landed = serde_json::json!({
             "type": "landed", "repo": "o/r", "oid": "a".repeat(40), "pr": 5, "no_pr": false,
             "ci": "pass", "release": "unreleased", "headline": "Fix", "position": 1,
+            // NEX-380: mapped since the TUI's last look.
+            "new": true,
         });
         let branch = serde_json::json!({
             "type": "branch", "repo": "o/r", "tip": "a".repeat(40), "ci": "pass",
@@ -2633,7 +2653,7 @@ mod tests {
                 end,
                 None
             ),
-            "o/r  aaaaaaa  #5  pass  unreleased  Fix\n\
+            "o/r  aaaaaaa  #5  pass  unreleased  Fix  new\n\
              o/r  tip aaaaaaa  pass  unreleased 14 since v2.62.0\n\
              o/s  tip bbbbbbb  fail  unreleased not known\n\
              o/t  tip ccccccc  pass\n\

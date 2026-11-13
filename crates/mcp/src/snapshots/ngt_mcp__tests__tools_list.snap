@@ -967,7 +967,7 @@ expression: now
             "type": "string"
           },
           "since": {
-            "description": "How far back: 30m, 12h or 7d, at most 30d. Default: 1d.",
+            "description": "How far back: 30m, 12h or 7d, at most 30d, or `last` (mapped since the user last looked in the TUI). Default: 1d.",
             "type": "string"
           },
           "sync": {

@@ -785,8 +785,8 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   filter. Rows: the cursor, CI glyph and word, time, repo, PR, author,
   title, release, short ID (from 160 columns) and size under faint
   column heads; a bot that wrote the PR `(name)`, faint and italic, as
-  in the PR list; day heads faint; tags (`retry`, `force push`, `reverts`,
-  `reverted`) in their own tone after the title, which gives way so the
+  in the PR list; day heads faint; tags (`new`, `retry`, `force push`,
+  `reverts`, `reverted`) in their own tone after the title, which gives way so the
   tags stay; a change without a PR has no size (`-`), not an unknown one
   (`?`). The size is the merged PR's, as the landed sync reads it
   (founder report 2026-11-05), or the cached PR's at its head. `?`
@@ -827,6 +827,16 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   same window marks (`✦`) and tints a new landing (the accent) and CI
   that failed since (alert), as the PR list does; a branch that newly
   turned red tints the red line. A wider read (`m`) marks nothing.
+  "New since you looked" (NEX-380, founder 2026-11-13, option B): a
+  landing ngt mapped after your last look has the tag `new`, in the
+  `new` tone, not activity's `◉`: in Landed `◉` already means running
+  CI, in the same colour. No column moves. The header says it in
+  activity's words, first after the title: `◉ 3 new since you looked
+  2h ago`, or `nothing new since you looked 2h ago` (muted); `--since
+  last` says its window there only, and an empty one says `Nothing new
+  since you looked · :landed shows the last 24 hours`. A look from
+  another cache says `the cache was rebuilt since you last looked:
+  nothing is marked new` (warn).
 - Landed's Health tab (NEX-316, founder 2026-11-12, option B of
   `landed-health.html`): how often and how long each default branch was
   red in the window, and which landing fixed it. One row per check in

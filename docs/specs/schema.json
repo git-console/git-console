@@ -2782,6 +2782,10 @@
               "format": "int64",
               "type": "integer"
             },
+            "new": {
+              "description": "ngt mapped it after the TUI's last look at its repo in Landed\n(NEX-380): by when it was mapped, not when it landed. `false` when\nno look is saved for its repo. Reading never moves a look.",
+              "type": "boolean"
+            },
             "no_pr": {
               "description": "It reached the branch without a PR: a direct push the host links to\nno PR, or a force push (NEX-162).",
               "type": "boolean"
@@ -2906,6 +2910,7 @@
             "ci_took_ms",
             "ci_queued_ms",
             "released_after_ms",
+            "new",
             "trust"
           ],
           "type": "object"
@@ -2985,6 +2990,20 @@
               ]
             },
             "landings_unreached": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "looked_at_ms": {
+              "description": "The oldest of those looks, among the repos in scope (NEX-380):\n`null` when no repo has one, and then nothing is new.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "new_count": {
+              "description": "Landings in the window that ngt mapped after the TUI's last look at\ntheir repo in Landed (NEX-380): the same count the view shows.\n0 when no repo in scope has a look.",
               "format": "uint64",
               "minimum": 0,
               "type": "integer"
@@ -3103,6 +3122,8 @@
             "ci_took_median_ms",
             "ci_took_p90_ms",
             "red_streaks",
+            "new_count",
+            "looked_at_ms",
             "red_ms",
             "repo_in_world",
             "repo_not_found_at_ms",

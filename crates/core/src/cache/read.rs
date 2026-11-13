@@ -4847,7 +4847,9 @@ fn landed_rows<P: rusqlite::Params>(
                     c.rollup_read_ms IS NOT NULL, c.rollup_state, c.rollup_failed,
                     t0.rollup_read_ms IS NOT NULL, t0.rollup_state, t0.rollup_failed,
                     -- NEX-356: the failed push workflows of each.
-                    c.rollup_failed_push, t0.rollup_failed_push
+                    c.rollup_failed_push, t0.rollup_failed_push,
+                    -- NEX-380: when it was mapped.
+                    c.mapped_seq
              FROM landed_commits c
              JOIN events e ON e.event_key = c.event_key
              LEFT JOIN landed_commits t0
@@ -4892,8 +4894,9 @@ fn landed_rows<P: rusqlite::Params>(
             Option<i64>,
         ),
         // The repo's CI retention, when ngt fetched the landing's event,
-        // and the tip of the push it came inside (NEX-335).
-        (Option<i64>, i64, Option<String>),
+        // the tip of the push it came inside (NEX-335), and when it was
+        // mapped (NEX-380).
+        (Option<i64>, i64, Option<String>, i64),
         PrPart,
         RevertPart,
         // The rollup of the commit, and of the tip (NEX-333).
@@ -4934,7 +4937,7 @@ fn landed_rows<P: rusqlite::Params>(
                     r.get(12)?,
                     r.get(13)?,
                 ),
-                (r.get(14)?, r.get(26)?, r.get(27)?),
+                (r.get(14)?, r.get(26)?, r.get(27)?, r.get(36)?),
                 (
                     r.get(15)?,
                     r.get(16)?,
@@ -4959,7 +4962,7 @@ fn landed_rows<P: rusqlite::Params>(
     let commits: Vec<(i64, &str)> = raw
         .iter()
         .flat_map(
-            |((_, oid, ..), (.., repo_id, _, _, _), (_, _, tip), _, _, _)| {
+            |((_, oid, ..), (.., repo_id, _, _, _), (_, _, tip, _), _, _, _)| {
                 std::iter::once((*repo_id, oid.as_str()))
                     .chain(tip.as_deref().map(|t| (*repo_id, t)))
             },
@@ -5050,7 +5053,7 @@ fn landed_rows<P: rusqlite::Params>(
     for (
         (repo, oid, headline, author, at, kind),
         (actor, pos, state, number, repo_id, push, queue, seq),
-        (retention_days, fetched, tip),
+        (retention_days, fetched, tip, mapped_seq),
         (pr_title, pr_author, additions, deletions, changed_files, author_kind),
         (known, target, t_state, t_number, on_branch),
         (own_rollup, tip_rollup),
@@ -5297,6 +5300,10 @@ fn landed_rows<P: rusqlite::Params>(
             seq,
             released_after_ms,
             fetched_at_ms: fetched,
+            repo_db_id: positive(repo_id, "repo ID")?,
+            mapped_seq,
+            // Set by the feed, which knows my marks (NEX-380).
+            new: false,
         });
     }
     Ok(rows)
@@ -5837,16 +5844,28 @@ pub(super) fn landing_runs(
     })
 }
 
-/// What landed in my world from `since_ms` on (NEX-50).
+/// A landing mapped after its repo's mark: ?4 maps repo IDs to marks, as
+/// a JSON object (NEX-380, as activity's `AFTER_MARK`). The test against
+/// the lowest mark comes first: it is cheap, and few rows pass it.
+const AFTER_LANDED_MARK: &str = "c.mapped_seq > (SELECT min(value) FROM json_each(?4))
+    AND c.mapped_seq > json_extract(?4, '$.\"' || c.repo_db_id || '\"')";
+
+/// What landed in my world from `w.since_ms` on (NEX-50); with
+/// `w.after`, only the landings mapped after that cursor ("since I last
+/// looked", NEX-380). `w.marks`: each repo's mark, whose later landings
+/// are new.
 pub(super) fn landed_feed(
     conn: &Connection,
     f: &crate::landed::Filter,
-    since_ms: i64,
-    now_ms: i64,
+    w: &Window,
     world: &[u64],
     limit: usize,
     facts: bool,
 ) -> Result<crate::landed::Feed> {
+    let now_ms = w.now_ms;
+    let since_ms = w
+        .since_ms
+        .unwrap_or_else(|| now_ms - crate::landed::REACH.as_millis() as i64);
     use crate::landed::{Feed, LANDING_KINDS};
     let tx = conn
         .unchecked_transaction()
@@ -5860,26 +5879,46 @@ pub(super) fn landed_feed(
     let kinds =
         serde_json::to_string(&LANDING_KINDS).map_err(|e| Error::Internal(e.to_string()))?;
     let limit_i = i64::try_from(limit).unwrap_or(i64::MAX);
-    let scope = "c.repo_db_id IN (SELECT value FROM json_each(?1))
+    // The cursor is ngt's own number, never host text.
+    let after = w
+        .after
+        .map(|a| format!(" AND c.mapped_seq > {a}"))
+        .unwrap_or_default();
+    let scope = format!(
+        "c.repo_db_id IN (SELECT value FROM json_each(?1))
         AND (?2 IS NULL OR r.full_name = ?2 COLLATE NOCASE)
-        AND e.occurred_at_ms >= ?3";
-    let rows = landed_rows(
+        AND e.occurred_at_ms >= ?3{after}"
+    );
+    let scope = scope.as_str();
+    let mut rows = landed_rows(
         &tx,
         &format!("WHERE {scope}"),
         "LIMIT ?4",
         params![world_json, f.repo, since_ms, limit_i],
     )?;
+    for r in &mut rows {
+        r.new = w
+            .marks
+            .get(&r.repo_db_id)
+            .is_some_and(|m| r.mapped_seq > *m);
+    }
+    let marks = (!w.marks.is_empty())
+        .then(|| serde_json::to_string(&w.marks))
+        .transpose()
+        .map_err(|e| Error::Internal(e.to_string()))?;
     // Landed commits and the failed ones (`failed_ci`, NEX-266) by hour,
     // in one pass: the totals are their sums, and the view's bar is the
     // hours (NEX-262).
     let mut by_hour: Vec<(i64, i64, i64)> = Vec::new();
+    let mut new_count = 0i64;
     {
         use crate::landed::HOUR_MS;
         let failed_ci = failed_ci();
         let mut stmt = tx
             .prepare(&format!(
                 "SELECT e.occurred_at_ms / {HOUR_MS}, count(*),
-                        count(*) FILTER (WHERE {failed_ci})
+                        count(*) FILTER (WHERE {failed_ci}),
+                        count(*) FILTER (WHERE {AFTER_LANDED_MARK})
                  FROM landed_commits c
                  JOIN events e ON e.event_key = c.event_key
                  JOIN repos r ON r.repo_db_id = c.repo_db_id
@@ -5888,12 +5927,14 @@ pub(super) fn landed_feed(
             ))
             .map_err(|e| Error::cache("prepare landed counts", e))?;
         let found = stmt
-            .query_map(params![world_json, f.repo, since_ms], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            .query_map(params![world_json, f.repo, since_ms, marks], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)?))
             })
             .map_err(|e| Error::cache("count landed", e))?;
         for row in found {
-            by_hour.push(row.map_err(|e| Error::cache("count landed", e))?);
+            let (hour, n, failed, new) = row.map_err(|e| Error::cache("count landed", e))?;
+            by_hour.push((hour, n, failed));
+            new_count += new;
         }
     }
     let total: i64 = by_hour.iter().map(|(_, n, _)| n).sum();
@@ -6002,7 +6043,12 @@ pub(super) fn landed_feed(
             },
         )
         .map_err(|e| Error::cache("read landed sync state", e))?;
-    let history = history(&tx, &world_json, f.repo.as_deref(), since_ms)?;
+    // "Since I last looked" is by mapping, not host time: no window start
+    // to read history back to (as activity's, NEX-162).
+    let history = match w.after {
+        None => history(&tx, &world_json, f.repo.as_deref(), since_ms)?,
+        Some(_) => crate::events::History::default(),
+    };
     let synced_at_ms = if never > 0 || unsynced > 0 {
         None
     } else {
@@ -6042,11 +6088,26 @@ pub(super) fn landed_feed(
     } else {
         None
     };
+    // The last mapping number given out, and which cache gave it (NEX-380).
+    let (cursor, cache_id): (i64, String) = tx
+        .query_row(
+            "SELECT (SELECT CAST(value AS INTEGER) FROM meta WHERE key = 'landed_seq'),
+                    (SELECT value FROM meta WHERE key = 'cache_id')",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(|e| Error::cache("read landed cursor", e))?;
     let n = |v: i64| v.max(0) as u64;
     Ok(Feed {
         outside: 0,
         asked: crate::events::RepoAsked::Read,
         last_landed_ms,
+        last_looked: None,
+        looked_at_ms: None,
+        new_count: n(new_count),
+        cursor,
+        cache_id,
+        look_lost: false,
         filter: f.clone(),
         rows,
         total: n(total),

@@ -167,7 +167,7 @@ fn activity_filter() -> ngt_core::events::Filter {
 fn landed_filter() -> ngt_core::landed::Filter {
     ngt_core::landed::Filter {
         repo: None,
-        since: ngt_core::landed::DEFAULT_SINCE,
+        since: ngt_core::events::Since::Ago(ngt_core::landed::DEFAULT_SINCE),
         limit: ngt_core::landed::FEED_LIMIT,
     }
 }
@@ -5292,11 +5292,14 @@ mod tests {
             ngt_core::landed::Filter {
                 limit: ngt_core::landed::FEED_LIMIT,
                 repo: None,
-                since: ngt_core::landed::DEFAULT_SINCE,
+                since: ngt_core::events::Since::Ago(ngt_core::landed::DEFAULT_SINCE),
             },
             jiff::tz::TimeZone::UTC,
         );
         let row = |oid: char, pr: PrLink| LandedRow {
+            repo_db_id: 1,
+            mapped_seq: 1,
+            new: false,
             seq: None,
             released_after_ms: None,
             fetched_at_ms: 0,
@@ -6302,7 +6305,7 @@ mod tests {
                 ngt_core::landed::Filter {
                     limit: ngt_core::landed::FEED_LIMIT,
                     repo: None,
-                    since: ngt_core::landed::DEFAULT_SINCE,
+                    since: ngt_core::events::Since::Ago(ngt_core::landed::DEFAULT_SINCE),
                 },
                 app.tz.clone(),
             ),
@@ -6327,7 +6330,7 @@ mod tests {
                 ngt_core::landed::Filter {
                     limit: ngt_core::landed::FEED_LIMIT,
                     repo: None,
-                    since: ngt_core::landed::DEFAULT_SINCE,
+                    since: ngt_core::events::Since::Ago(ngt_core::landed::DEFAULT_SINCE),
                 },
                 app.tz.clone(),
             ))

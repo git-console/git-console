@@ -8418,7 +8418,11 @@ mod events {
                 repo: Some(repo.into()),
                 ..Default::default()
             };
-            run.send(Command::Landed(landed)).await;
+            run.send(Command::Landed {
+                filter: landed,
+                pinned: None,
+            })
+            .await;
             let Update::Landed(l) = run.until(|u| matches!(u, Update::Landed(_))).await else {
                 unreachable!()
             };
@@ -8638,11 +8642,14 @@ mod events {
 
     /// The landed feed over the whole reach, as the TUI asks for it.
     async fn landed_reach(run: &mut Run) -> crate::landed::Feed {
-        run.send(Command::Landed(crate::landed::Filter {
-            limit: crate::landed::FEED_LIMIT,
-            repo: None,
-            since: crate::landed::REACH,
-        }))
+        run.send(Command::Landed {
+            filter: crate::landed::Filter {
+                limit: crate::landed::FEED_LIMIT,
+                repo: None,
+                since: crate::events::Since::Ago(crate::landed::REACH),
+            },
+            pinned: None,
+        })
         .await;
         let Update::Landed(feed) = run.until(|u| matches!(u, Update::Landed(_))).await else {
             unreachable!()
@@ -9546,7 +9553,7 @@ mod landed {
                 Filter {
                     limit: crate::landed::FEED_LIMIT,
                     repo: None,
-                    since,
+                    since: crate::events::Since::Ago(since),
                 },
                 clock() - ms_of(since),
                 clock(),
@@ -9621,15 +9628,166 @@ mod landed {
         ]);
     }
 
+    /// One landing of repo 7, mapped now: its event `ago` before now and
+    /// one commit, `id` as its oid.
+    async fn land(cache: &Cache, id: u64, ago: Duration) {
+        cache
+            .record_repo_events(
+                crate::events::RepoEvents {
+                    repo_db_id: 7,
+                    events: vec![ev(id, "push", "refs/heads/main", 'a', 'b', ago)],
+                    etag: None,
+                    complete_since_ms: None,
+                    not_modified: false,
+                    older_cursor: None,
+                },
+                clock(),
+                clock(),
+            )
+            .await
+            .unwrap();
+        let key = format!("activity:{id}");
+        let landed = crate::landed::RepoLanded {
+            repo_db_id: 7,
+            branch: None,
+            commits: vec![crate::landed::LandedCommit {
+                oid: format!("{id:040}"),
+                event_key: key.clone(),
+                position: 0,
+                headline: format!("landing {id}"),
+                author_login: Some("lena".into()),
+                pr: PrLink::None,
+                pr_facts: None,
+                reverts: None,
+            }],
+            events: vec![(key, crate::landed::EventState::Done)],
+            runs: vec![],
+            push: None,
+            queue: None,
+            runs_full: false,
+            chain: None,
+            releases: None,
+            frontier: crate::landed::Frontier::Keep,
+            chain_below: None,
+            sizes: Vec::new(),
+            run_facts: Default::default(),
+            rollups: Default::default(),
+        };
+        cache.record_landed(landed, clock(), clock()).await.unwrap();
+    }
+
+    /// NEX-380: Landed marks what was mapped after my last look, as
+    /// activity marks what was stored after it: reading is not looking,
+    /// leaving is (`LandedLooked`, in Landed's own file, so activity's
+    /// marks stay). A merge from days ago that ngt mapped only after the
+    /// look is new, and `--since last` reads it. A refresh pinned to the
+    /// looks the view opened with keeps its marks.
+    #[tokio::test(start_paused = true)]
+    async fn new_means_mapped_after_my_look() {
+        fresh_clock();
+        let state_dir = Dir::new("landed-looked-state");
+        STATE_DIR.with(|s| *s.borrow_mut() = Some(state_dir.0.clone()));
+        let (mut run, _state, dir) = open_session("landed-looked").await;
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        land(&cache, 1, 60 * MIN).await;
+        let ask = |since, pinned| Command::Landed {
+            filter: Filter {
+                since,
+                ..Filter::default()
+            },
+            pinned,
+        };
+        let read = async |run: &mut Run, cmd: Command| {
+            run.send(cmd).await;
+            let Update::Landed(f) = run.until(|u| matches!(u, Update::Landed(_))).await else {
+                unreachable!()
+            };
+            *f
+        };
+        let shown = |f: &crate::landed::Feed| -> Vec<(String, bool)> {
+            f.rows.iter().map(|r| (r.headline.clone(), r.new)).collect()
+        };
+        let last = crate::events::Since::LastLooked;
+
+        let first = read(&mut run, ask(last, None)).await;
+        assert_eq!(first.last_looked, None, "never looked before");
+        assert_eq!(first.looked_at_ms, None);
+        assert_eq!(
+            shown(&first),
+            [("landing 1".to_owned(), false)],
+            "no look yet: the default window, nothing new"
+        );
+        run.send(Command::LandedLooked {
+            marks: first.looked(|_| true),
+            cache_id: first.cache_id.clone(),
+        })
+        .await;
+
+        // Mapped after the look: one landed 10 minutes ago, one 5 days ago.
+        tokio::time::sleep(MIN).await;
+        land(&cache, 2, 5 * 24 * 60 * MIN).await;
+        land(&cache, 3, 10 * MIN).await;
+        let second = read(&mut run, ask(last, None)).await;
+        let look = second.last_looked.clone().expect("leaving saved a look");
+        assert_eq!(look.mark(7).map(|m| m.cursor), Some(first.cursor));
+        assert!(second.looked_at_ms.is_some());
+        assert_eq!(
+            shown(&second),
+            [
+                ("landing 3".to_owned(), true),
+                ("landing 2".to_owned(), true)
+            ],
+            "mapped after the look, whatever its time"
+        );
+        assert_eq!(second.new_count, 2);
+        let day = crate::events::Since::Ago(crate::landed::DEFAULT_SINCE);
+        let window = read(&mut run, ask(day, None)).await;
+        assert_eq!(
+            shown(&window),
+            [
+                ("landing 3".to_owned(), true),
+                ("landing 1".to_owned(), false)
+            ]
+        );
+
+        // Activity keeps its own marks: Landed's look is not one.
+        run.send(Command::Activity {
+            filter: crate::events::Filter::default(),
+            pinned: None,
+        })
+        .await;
+        let Update::Activity(a) = run.until(|u| matches!(u, Update::Activity(_))).await else {
+            unreachable!()
+        };
+        assert_eq!(a.last_looked, None);
+
+        // A refresh pinned to the first look keeps it, though the saved
+        // look moves on.
+        run.send(Command::LandedLooked {
+            marks: second.looked(|_| true),
+            cache_id: second.cache_id.clone(),
+        })
+        .await;
+        land(&cache, 4, 5 * MIN).await;
+        let pinned = read(&mut run, ask(last, Some(Some(look.clone())))).await;
+        assert_eq!(pinned.last_looked, Some(look));
+        assert_eq!(pinned.new_count, 3, "landings 2 to 4 are still new");
+        let fresh = read(&mut run, ask(last, None)).await;
+        assert_eq!(shown(&fresh), [("landing 4".to_owned(), true)]);
+    }
+
     /// Wait for the next world sync's `EventsChanged`, then read landed.
     async fn landed_after_sync(run: &mut Run) -> crate::landed::Feed {
         run.send(Command::Active).await;
         run.world_synced().await;
-        run.send(Command::Landed(Filter {
-            limit: crate::landed::FEED_LIMIT,
-            repo: None,
-            since: Duration::from_secs(24 * 3600),
-        }))
+        run.send(Command::Landed {
+            filter: Filter {
+                limit: crate::landed::FEED_LIMIT,
+                repo: None,
+                since: crate::events::Since::Ago(Duration::from_secs(24 * 3600)),
+            },
+            pinned: None,
+        })
         .await;
         let Update::Landed(feed) = run.until(|u| matches!(u, Update::Landed(_))).await else {
             unreachable!()
@@ -10169,11 +10327,14 @@ mod landed {
         // the session stalls here.
         loop {
             s.until(|u| matches!(u, Update::EventsChanged)).await;
-            s.send(Command::Landed(Filter {
-                limit: crate::landed::FEED_LIMIT,
-                repo: None,
-                since: Duration::from_secs(24 * 3600),
-            }))
+            s.send(Command::Landed {
+                filter: Filter {
+                    limit: crate::landed::FEED_LIMIT,
+                    repo: None,
+                    since: crate::events::Since::Ago(Duration::from_secs(24 * 3600)),
+                },
+                pinned: None,
+            })
             .await;
             let Update::Landed(feed) = s.until(|u| matches!(u, Update::Landed(_))).await else {
                 unreachable!()
@@ -10431,11 +10592,14 @@ mod landed {
             .await;
         s.until(|u| matches!(u, Update::RedMains(r) if r.is_empty()))
             .await;
-        s.send(Command::Landed(Filter {
-            limit: crate::landed::FEED_LIMIT,
-            repo: None,
-            since: Duration::from_secs(24 * 3600),
-        }))
+        s.send(Command::Landed {
+            filter: Filter {
+                limit: crate::landed::FEED_LIMIT,
+                repo: None,
+                since: crate::events::Since::Ago(Duration::from_secs(24 * 3600)),
+            },
+            pinned: None,
+        })
         .await;
         let Update::Landed(hidden) = s.until(|u| matches!(u, Update::Landed(_))).await else {
             unreachable!()

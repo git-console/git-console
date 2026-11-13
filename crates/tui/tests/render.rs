@@ -1285,6 +1285,9 @@ mod merged_pr {
 
     fn landed(oid: char, ci: Ci, release: Release) -> LandedRow {
         LandedRow {
+            repo_db_id: 1,
+            mapped_seq: 1,
+            new: false,
             seq: None,
             released_after_ms: None,
             fetched_at_ms: 0,
@@ -4037,7 +4040,7 @@ fn the_palette_runs_an_action_by_its_name() {
     assert!(
         commands_of(&mut h)
             .iter()
-            .any(|c| matches!(c, Command::Landed(_))),
+            .any(|c| matches!(c, Command::Landed { .. })),
         "landed opens"
     );
 }
@@ -10159,7 +10162,7 @@ mod activity_view {
         h.app.update(&Update::Section(normal()));
         let asked = commands_of(&mut h);
         assert!(
-            asked.iter().any(|c| matches!(c, Command::Landed(_))),
+            asked.iter().any(|c| matches!(c, Command::Landed { .. })),
             "{asked:?}"
         );
     }
@@ -12321,7 +12324,7 @@ mod runs_view {
             let filter = asked
                 .iter()
                 .find_map(|c| match c {
-                    Command::Landed(f) => Some(f.clone()),
+                    Command::Landed { filter: f, .. } => Some(f.clone()),
                     _ => None,
                 })
                 .unwrap_or_else(|| panic!("the board opens landed: {asked:?}"));
@@ -12393,6 +12396,9 @@ mod landed_view {
         ago: i64,
     ) -> LandedRow {
         LandedRow {
+            repo_db_id: 1,
+            mapped_seq: 1,
+            new: false,
             seq: None,
             released_after_ms: None,
             fetched_at_ms: 0,
@@ -12944,15 +12950,148 @@ mod landed_view {
         h.press(KeyCode::Char('L'));
         let asked = commands_of(&mut h);
         assert!(
-            asked.contains(&Command::Landed(Filter {
-                limit: ngt_core::landed::FEED_LIMIT,
-                repo: None,
-                since: ngt_core::landed::DEFAULT_SINCE,
-            })),
+            asked.contains(&Command::Landed {
+                filter: Filter {
+                    limit: ngt_core::landed::FEED_LIMIT,
+                    repo: None,
+                    since: ngt_core::events::Since::Ago(ngt_core::landed::DEFAULT_SINCE),
+                },
+                pinned: None
+            }),
             "{asked:?}"
         );
         h.app.update(&Update::Landed(Box::new(feed())));
         h
+    }
+
+    /// NEX-380: two landings mapped since the last look (the first and
+    /// the running push), seen 2h ago. Mapping numbers 1 to 5 by row.
+    fn looked_feed() -> Feed {
+        let mut f = feed();
+        for (i, r) in f.rows.iter_mut().enumerate() {
+            r.mapped_seq = i as i64 + 1;
+        }
+        f.rows[0].new = true;
+        f.rows[2].new = true;
+        f.new_count = 2;
+        f.cursor = 9;
+        f.cache_id = "c1".into();
+        f.looked_at_ms = Some(NOW - 2 * HOUR);
+        f.last_looked = Some(ngt_core::events::Looks {
+            cache_id: "c1".into(),
+            base: None,
+            repos: [(
+                1,
+                ngt_core::events::Mark {
+                    at_ms: NOW - 2 * HOUR,
+                    cursor: 0,
+                },
+            )]
+            .into(),
+        });
+        f
+    }
+
+    /// NEX-380 (founder 2026-11-13): a landing mapped since you looked
+    /// has the tag `new` after its title, in the `new` tone, as `retry`
+    /// and `reverted` are tags; no column moves. The header says it in
+    /// activity's words.
+    #[test]
+    fn new_landings_are_tagged() {
+        for icons in [IconSet::Unicode, IconSet::Ascii] {
+            let mut h = opened(icons).no_preview();
+            h.app.update(&Update::Landed(Box::new(looked_feed())));
+            let big = h.screen(200, 50);
+            assert!(big.contains("2 new since you looked 2h ago"), "{big}");
+            match icons {
+                IconSet::Unicode => {
+                    insta::assert_snapshot!("landed_new_200x50", big);
+                    insta::assert_snapshot!("landed_new_80x24", h.screen(80, 24));
+                }
+                _ => insta::assert_snapshot!("landed_new_ascii_200x50", big),
+            }
+        }
+        // With the terminal's tones, the tag is in the `new` tone, as
+        // `retry` is in the pending one.
+        use ngt_tui::theme::{Background, Colours};
+        let toned = Theme::new(IconSet::Unicode, true)
+            .truecolor(true)
+            .with_background(
+                Some(Background::Dark),
+                Some(Colours {
+                    fg: [0xdc; 3],
+                    bg: [0x15, 0x19, 0x1f],
+                }),
+            );
+        let mut h = Harness::themed(toned).with(normal()).no_preview();
+        h.app
+            .set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
+        h.press(KeyCode::Char('L'));
+        h.app.update(&Update::Landed(Box::new(looked_feed())));
+        let buf = h.drawn(200, 50).buffer().clone();
+        let row = (0..buf.area.height)
+            .find(|&y| {
+                (0..buf.area.width)
+                    .map(|x| buf[(x, y)].symbol())
+                    .collect::<String>()
+                    .contains("Hotfix: header height  new")
+            })
+            .expect("the tag after the title");
+        let line: String = (0..buf.area.width)
+            .map(|x| buf[(x, row)].symbol())
+            .collect();
+        let at = line.find("height  new").unwrap() + "height  ".len();
+        let x = line[..at].chars().count() as u16;
+        assert_eq!(buf[(x, row)].fg, toned.new.fg.unwrap(), "{line}");
+    }
+
+    /// NEX-380: leaving Landed is looking, by activity's rules: each
+    /// repo it showed, up to the cursor of the read, never past a new
+    /// landing the tab hid. Coming back reads the saved marks; a refresh
+    /// keeps the ones the view opened with.
+    #[test]
+    fn leaving_landed_saves_a_look() {
+        let looked = |asked: &[Command]| -> Vec<Vec<(u64, i64)>> {
+            asked
+                .iter()
+                .filter_map(|c| match c {
+                    Command::LandedLooked { marks, cache_id } if cache_id == "c1" => {
+                        Some(marks.clone())
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let reads = |asked: &[Command]| -> Vec<Option<Option<ngt_core::events::Looks>>> {
+            asked
+                .iter()
+                .filter_map(|c| match c {
+                    Command::Landed { pinned, .. } => Some(pinned.clone()),
+                    _ => None,
+                })
+                .collect()
+        };
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('L'));
+        let _ = commands_of(&mut h);
+        h.app.update(&Update::Landed(Box::new(looked_feed())));
+        h.app.update(&Update::EventsChanged);
+        assert_eq!(
+            reads(&commands_of(&mut h)),
+            [Some(looked_feed().last_looked)],
+            "a refresh keeps its marks and is no look"
+        );
+        // The Red tab shows only the failing landing: the new first
+        // landing (mapping number 1) is hidden, so the mark stays below it.
+        h.press(KeyCode::Char('2'));
+        h.press(KeyCode::Char('A'));
+        assert_eq!(looked(&commands_of(&mut h)), [vec![(1, 0)]]);
+        h.press(KeyCode::Char('L'));
+        assert_eq!(reads(&commands_of(&mut h)), [None], "the saved marks");
+        h.app.update(&Update::Landed(Box::new(looked_feed())));
+        h.press(KeyCode::Char('1'));
+        h.press(KeyCode::Char('A'));
+        assert_eq!(looked(&commands_of(&mut h)), [vec![(1, 9)]], "all shown");
     }
 
     /// NEX-231 (colour, `painted`): facts are not doubts. A force push,
@@ -13439,30 +13578,42 @@ mod landed_view {
         h.press(KeyCode::Char(':'));
         type_text(&mut h, "landed --since 7d --repo cli/cli");
         h.press(KeyCode::Enter);
-        let want = Command::Landed(Filter {
-            limit: ngt_core::landed::FEED_LIMIT,
-            repo: Some("cli/cli".into()),
-            since: std::time::Duration::from_secs(7 * 24 * 3600),
-        });
+        let want = Command::Landed {
+            filter: Filter {
+                limit: ngt_core::landed::FEED_LIMIT,
+                repo: Some("cli/cli".into()),
+                since: ngt_core::events::Since::Ago(std::time::Duration::from_secs(7 * 24 * 3600)),
+            },
+            pinned: None,
+        };
         assert!(commands_of(&mut h).contains(&want));
         h.app.update(&Update::EventsChanged);
         assert!(commands_of(&mut h).contains(&want));
         h.press(KeyCode::Char('r'));
         assert!(commands_of(&mut h).contains(&Command::SyncEvents));
 
-        for bad in ["landed --since last", "landed --since 31d"] {
-            h.press(KeyCode::Char(':'));
-            type_text(&mut h, bad);
-            h.press(KeyCode::Enter);
-            assert!(
-                !commands_of(&mut h)
-                    .iter()
-                    .any(|c| matches!(c, Command::Landed(_))),
-                "{bad}"
-            );
-            assert!(h.app.bar_open(), "{bad}: the bar stays open with the error");
-            h.press(KeyCode::Esc);
-        }
+        // NEX-380: `last` works in Landed too.
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "landed --since last");
+        h.press(KeyCode::Enter);
+        assert!(commands_of(&mut h).contains(&Command::Landed {
+            filter: Filter {
+                limit: ngt_core::landed::FEED_LIMIT,
+                repo: None,
+                since: ngt_core::events::Since::LastLooked,
+            },
+            pinned: None,
+        }));
+        h.press(KeyCode::Char(':'));
+        type_text(&mut h, "landed --since 31d");
+        h.press(KeyCode::Enter);
+        assert!(
+            !commands_of(&mut h)
+                .iter()
+                .any(|c| matches!(c, Command::Landed { .. }))
+        );
+        assert!(h.app.bar_open(), "the bar stays open with the error");
+        h.press(KeyCode::Esc);
     }
 
     fn target(repo: &str, number: u64) -> ngt_core::grammar::PrTarget {
@@ -13500,11 +13651,15 @@ mod landed_view {
         let asked = commands_of(&mut h);
         assert!(asked.contains(&Command::Close));
         assert!(
-            asked.contains(&Command::Landed(Filter {
-                limit: ngt_core::landed::FEED_LIMIT,
-                repo: None,
-                since: ngt_core::landed::DEFAULT_SINCE,
-            })),
+            asked.contains(&Command::Landed {
+                filter: Filter {
+                    limit: ngt_core::landed::FEED_LIMIT,
+                    repo: None,
+                    since: ngt_core::events::Since::Ago(ngt_core::landed::DEFAULT_SINCE),
+                },
+                // NEX-380: pinned to the looks it opened with.
+                pinned: Some(None)
+            }),
             "{asked:?}"
         );
         assert!(h.screen(200, 50).contains("Fix the lock in refresh"));
@@ -13526,7 +13681,7 @@ mod landed_view {
         h.press(KeyCode::Char('L'));
         let reads = commands_of(&mut h)
             .iter()
-            .filter(|c| matches!(c, Command::Landed(_)))
+            .filter(|c| matches!(c, Command::Landed { .. }))
             .count();
         assert_eq!(reads, 1);
     }
@@ -13767,7 +13922,10 @@ mod landed_view {
         h.press(KeyCode::Char('m'));
         let mut f = feed();
         f.filter = f.filter.older(f.total).unwrap();
-        assert!(commands_of(&mut h).contains(&Command::Landed(f.filter.clone())));
+        assert!(commands_of(&mut h).contains(&Command::Landed {
+            filter: f.filter.clone(),
+            pinned: Some(None)
+        }));
         assert!(h.screen(200, 50).contains("last 24 hours"));
         h.app.update(&Update::Landed(Box::new(f)));
         h.app.update(&Update::Landed(Box::new(feed())));
@@ -14345,7 +14503,7 @@ mod landed_view {
             let filter = commands_of(&mut h)
                 .into_iter()
                 .find_map(|c| match c {
-                    Command::Landed(f) => Some(f),
+                    Command::Landed { filter: f, .. } => Some(f),
                     _ => None,
                 })
                 .expect("landed asks for its window");
@@ -14508,7 +14666,7 @@ mod landed_view {
         Feed {
             filter: Filter {
                 repo: Some("cli/cli".into()),
-                since: std::time::Duration::from_secs(3 * 86_400),
+                since: ngt_core::events::Since::Ago(std::time::Duration::from_secs(3 * 86_400)),
                 ..Filter::default()
             },
             total: rows.len() as u64,
@@ -14534,7 +14692,10 @@ mod landed_view {
         h.press(KeyCode::Enter);
         let asked = commands_of(&mut h);
         assert!(
-            asked.contains(&Command::Landed(filter.clone())),
+            asked.contains(&Command::Landed {
+                filter: filter.clone(),
+                pinned: None
+            }),
             "{asked:?}"
         );
         h.app.update(&Update::Landed(Box::new(released())));
@@ -16621,6 +16782,9 @@ mod ci_board {
 
     fn tip(repo: &str, oid: char, title: &str, ci: Ci, ago: i64) -> LandedRow {
         LandedRow {
+            repo_db_id: 1,
+            mapped_seq: 1,
+            new: false,
             seq: None,
             released_after_ms: None,
             fetched_at_ms: 0,
@@ -17143,7 +17307,7 @@ mod ci_board {
         assert!(
             asked.iter().any(|c| matches!(
                 c,
-                Command::Landed(f) if f.repo.as_deref() == Some("org/api-gateway")
+                Command::Landed { filter: f, .. } if f.repo.as_deref() == Some("org/api-gateway")
             )),
             "{asked:?}"
         );
@@ -17932,9 +18096,9 @@ mod search_view {
         );
         h.press(KeyCode::Enter);
         let asked = commands_of(&mut h);
-        let Some(Command::Landed(filter)) = asked
+        let Some(Command::Landed { filter, .. }) = asked
             .iter()
-            .find(|c| matches!(c, Command::Landed(_)))
+            .find(|c| matches!(c, Command::Landed { .. }))
             .cloned()
         else {
             panic!("no landed feed asked: {asked:?}");
@@ -17942,10 +18106,13 @@ mod search_view {
         assert_eq!(filter.repo.as_deref(), Some("org/api-gateway"));
         assert_eq!(
             filter.since,
-            std::time::Duration::from_secs(5 * 24 * 3600),
+            ngt_core::events::Since::Ago(std::time::Duration::from_secs(5 * 24 * 3600)),
             "3 days and an hour back: 4 whole days, and 1"
         );
         let row = |oid: &str, pr: PrLink, ago: i64| LandedRow {
+            repo_db_id: 1,
+            mapped_seq: 1,
+            new: false,
             seq: None,
             released_after_ms: None,
             fetched_at_ms: 0,
@@ -20136,7 +20303,7 @@ mod navigation {
         assert!(
             commands_of(&mut h)
                 .iter()
-                .any(|c| matches!(c, Command::Landed(_)))
+                .any(|c| matches!(c, Command::Landed { .. }))
         );
         // Enter on a commit opens its PR on top (a drill-down).
         h.press(KeyCode::Enter);
@@ -20157,7 +20324,7 @@ mod navigation {
         assert_eq!(h.app.depth(), depth, "back to landed");
         let asked = commands_of(&mut h);
         assert!(asked.contains(&Command::Close), "{asked:?}");
-        assert!(asked.iter().any(|c| matches!(c, Command::Landed(_))));
+        assert!(asked.iter().any(|c| matches!(c, Command::Landed { .. })));
         assert!(h.screen(200, 50).contains("Fix the lock in refresh"));
         // Another top-level view replaces it.
         bar(&mut h, "next");
@@ -20223,7 +20390,7 @@ mod navigation {
         assert!(
             commands_of(&mut h)
                 .iter()
-                .any(|c| matches!(c, Command::Landed(_))),
+                .any(|c| matches!(c, Command::Landed { .. })),
             "it reads again"
         );
         assert_eq!(h.screen(200, 50), landed);
@@ -27291,6 +27458,9 @@ mod xray_path_view {
 
     fn landed(oid: String, ci: Ci, release: Release, reverted: bool) -> LandedRow {
         LandedRow {
+            repo_db_id: 1,
+            mapped_seq: 1,
+            new: false,
             seq: None,
             released_after_ms: None,
             fetched_at_ms: 0,
@@ -31482,7 +31652,7 @@ mod row_preview {
             assert!(
                 commands_of(&mut h)
                     .iter()
-                    .any(|c| matches!(c, Command::Landed(_)))
+                    .any(|c| matches!(c, Command::Landed { .. }))
             );
         }
     }

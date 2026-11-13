@@ -827,11 +827,30 @@ impl Cache {
         world: Vec<u64>,
         facts: bool,
     ) -> Result<crate::landed::Feed> {
+        let window = Window {
+            since_ms: Some(since_ms),
+            after: None,
+            marks: Default::default(),
+            now_ms,
+        };
+        self.landed_feed_in(filter, window, world, facts).await
+    }
+
+    /// `landed_feed` over a window (NEX-380): `since_ms` (`None`: all of
+    /// `landed::REACH`), only the landings mapped after `after`, and each
+    /// repo's mark, whose later landings are new.
+    pub async fn landed_feed_in(
+        &self,
+        filter: crate::landed::Filter,
+        window: Window,
+        world: Vec<u64>,
+        facts: bool,
+    ) -> Result<crate::landed::Feed> {
         self.read(move |conn| {
             let limit = filter
                 .limit
                 .clamp(crate::landed::FEED_LIMIT, crate::landed::MAX_FEED_LIMIT);
-            read::landed_feed(conn, &filter, since_ms, now_ms, &world, limit, facts)
+            read::landed_feed(conn, &filter, &window, &world, limit, facts)
         })
         .await
     }

@@ -525,6 +525,9 @@ mod board_tests {
 
     fn landed(repo: &str, oid: char, at: i64, ci: Ci) -> LandedRow {
         LandedRow {
+            repo_db_id: 1,
+            mapped_seq: 1,
+            new: false,
             seq: None,
             released_after_ms: None,
             fetched_at_ms: 0,

@@ -94,7 +94,8 @@ pub struct Values {
     pub labels: Vec<String>,
 }
 
-/// `--since` presets with their help: `:activity` also takes `last`.
+/// `--since` presets with their help: `:activity` and `:landed` also
+/// take `last` (NEX-380).
 fn since_presets(command: &str) -> Vec<(&'static str, &'static str)> {
     let mut out = vec![
         ("30m", "30 minutes"),
@@ -103,7 +104,7 @@ fn since_presets(command: &str) -> Vec<(&'static str, &'static str)> {
         ("7d", "7 days"),
         ("30d", "30 days"),
     ];
-    if command == "activity" {
+    if matches!(command, "activity" | "landed") {
         out.push(("last", "since I last looked"));
     }
     out
@@ -880,7 +881,7 @@ mod tests {
         );
         assert_eq!(
             texts("landed --since ", &[]),
-            ["30m", "12h", "1d", "7d", "30d"]
+            ["30m", "12h", "1d", "7d", "30d", "last"]
         );
         let rows = with_values("activity --since l", None);
         assert_eq!(rows, [("last".into(), "since I last looked".into())]);

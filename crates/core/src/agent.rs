@@ -221,6 +221,7 @@ pub fn row_fields(command: &str) -> &'static [&'static str] {
             "ci_took_ms",
             "ci_queued_ms",
             "released_after_ms",
+            "new",
             "trust",
         ],
     }
@@ -374,6 +375,8 @@ pub fn landed_meta(
         ci_took_median_ms: feed.facts.as_ref().and_then(|w| w.took.median_ms),
         ci_took_p90_ms: feed.facts.as_ref().and_then(|w| w.took.p90_ms),
         red_streaks,
+        new_count: feed.new_count,
+        looked_at_ms: feed.looked_at_ms,
         red_ms: health.and_then(|h| h.red_ms(feed.since_ms, now_ms)),
         repo_in_world: repo.in_world,
         repo_not_found_at_ms: repo.not_found_at_ms,
@@ -504,6 +507,7 @@ pub fn landed(row: &LandedRow, now_ms: i64, vis: &Visibility) -> Value {
         ci_took_ms: row.timing.took_ms,
         ci_queued_ms: row.timing.queued_ms,
         released_after_ms: row.released_after_ms,
+        new: row.new,
         trust: Trust::host_text(vis.of_name(&row.repo)),
     })))
 }
@@ -1466,6 +1470,9 @@ mod tests {
     fn a_landed_row_has_every_field() {
         use crate::landed::Change;
         let row = LandedRow {
+            repo_db_id: 1,
+            mapped_seq: 1,
+            new: false,
             seq: None,
             released_after_ms: Some(7_380_000),
             fetched_at_ms: 0,
@@ -1556,6 +1563,7 @@ mod tests {
                 "no_pr": false, "passed_on_retry": ["Tests"],
                 "ci_took_ms": 600_000, "ci_queued_ms": 5_000,
                 "released_after_ms": 7_380_000,
+                "new": false,
                 "trust": { "integrity": "untrusted", "confidentiality": "private" },
             })
         );
@@ -4064,6 +4072,9 @@ mod golden {
 
     fn landed_row(pr: PrLink, release: Release, reverts: crate::landed::RevertLink) -> LandedRow {
         LandedRow {
+            repo_db_id: 1,
+            mapped_seq: 1,
+            new: false,
             seq: None,
             released_after_ms: None,
             fetched_at_ms: 0,

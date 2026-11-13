@@ -7,6 +7,17 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- Landed marks what is new since you looked (NEX-380), with Activity's
+  rules: one mark per repo, moved when you leave the view, never past a
+  landing that `/`, a tab or Health hid. New means ngt mapped the
+  landing after your last look, so a merge that ngt mapped late is new
+  too. The row has the tag `new`, and the header says `◉ 3 new since
+  you looked 2h ago`. `:landed --since last` and `/is:new` work.
+  `ngt landed` and the MCP `landed` tool read the same marks and never
+  move them: rows add `new`, and `meta` adds `new_count` and
+  `looked_at_ms`; `--since last` reads the TUI's window. Schema step
+  69 numbers each landed commit when ngt maps it; rows stored before
+  are never new.
 - Landed has a Health tab (NEX-316, `7`): one row per check of the
   default branches in the window, with red now or not, its red streaks,
   how long it was red, re-runs that passed and the landing that last

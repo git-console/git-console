@@ -408,7 +408,8 @@ pub struct LandedArgs {
     /// Only this repo (owner/name).
     #[arg(long, value_name = "OWNER/NAME", value_parser = repo_name)]
     pub repo: Option<String>,
-    /// How far back: 30m, 12h or 7d, at most 30d. Default: 1d.
+    /// How far back: 30m, 12h or 7d, at most 30d, or `last` (mapped
+    /// since I last looked). Default: 1d.
     #[arg(long, value_name = "WHEN")]
     pub since: Option<String>,
 }
