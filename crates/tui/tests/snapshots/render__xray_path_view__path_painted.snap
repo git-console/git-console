@@ -7,9 +7,9 @@ ccccc
 
   CONTEXT                       NAVIGATE              ACT             VIEW             GO TO           MORE
   account  torben@github.com    j/k   move                            r      sync      : command
-  path     file                 enter open                            m      older     A activity
-  open     2 PRs, 1 ?           {/}   sections                        ctrl-e header    L landed        S scope
-  merged   4 in 30d, cut        esc   back                                             ? all keys
+  path     file                 enter open                            /      filter    A activity
+  open     2 PRs, 1 ?           {/}   sections                        m      older     L landed        S scope
+  merged   4 in 30d, cut        esc   back                            ctrl-e header    ? all keys
 
  org/api-gateway src/session/refresh.rs
  a file on main · renames are not followed

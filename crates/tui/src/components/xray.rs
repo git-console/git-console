@@ -23,6 +23,7 @@ use std::sync::Arc;
 
 use crossterm::event::KeyCode;
 use ngt_core::cache::{PrSummary, ThreadRecord};
+use ngt_core::filter::{Query, Shown};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ngt_core::xray::compare::Step;
@@ -143,6 +144,25 @@ const KEYS: &[Entry] = &[
         group: Group::Navigate,
         short: "page",
     },
+    // NEX-389: the list's `/`, one literal text as the diff's. A match
+    // shows with the nodes above it and all below it, folded or not, as
+    // k9s's xray filter does.
+    Entry {
+        keys: &[Key::char('/')],
+        hint: "/",
+        label: "filter",
+        priority: 2,
+        group: Group::View,
+        short: "filter",
+    },
+    Entry {
+        keys: &[Key::plain(KeyCode::Esc)],
+        hint: "esc",
+        label: "clear filter",
+        priority: 0,
+        group: Group::Navigate,
+        short: "clear filter",
+    },
 ];
 
 const MOVE: usize = 0;
@@ -154,6 +174,8 @@ const BROWSE: usize = 5;
 const COMPARE: usize = 6;
 const PATH: usize = 7;
 const PAGE: usize = 9;
+const FILTER: usize = 10;
+const CLEAR: usize = 11;
 
 /// `c`: the other versions to compare with (NEX-233).
 #[derive(Debug, Clone)]
@@ -246,6 +268,53 @@ pub struct XrayView {
     /// read of the commits ends, and the compare view it opens then.
     comparing: Option<(Named, Named)>,
     then: Option<Action>,
+    /// The `/` filter (NEX-389): the nodes that match of all, and the
+    /// listed commits whose files are not read or cut, which it cannot
+    /// search whole.
+    query: Option<super::filter_line::Literal>,
+    passing: (usize, usize),
+    unsearched: usize,
+    /// What `/` reads, for the tree built now.
+    searched: Option<Searched>,
+}
+
+/// How many cells of a thread's first line `/` reads: wider than any
+/// row (NEX-389).
+const SEARCHED_CELLS: usize = 1_000;
+
+/// `text` as a row shows it: `clean` gives printable ASCII back as it
+/// is, and a tree holds thousands of paths.
+fn shown(text: &str) -> String {
+    if text.bytes().all(|b| (b' '..=b'~').contains(&b)) {
+        text.to_owned()
+    } else {
+        clean(text)
+    }
+}
+
+/// What `/` reads of each node of the tree (NEX-389): built when a
+/// filter first applies to a new tree, so a key only compares.
+#[derive(Debug)]
+struct Searched {
+    versions: Vec<super::filter_line::Searched>,
+    groups: Vec<super::filter_line::Searched>,
+    files: Vec<Vec<super::filter_line::Searched>>,
+    threads: Vec<super::filter_line::Searched>,
+}
+
+/// What the filtered tree counts (NEX-389).
+#[derive(Debug, Default)]
+struct Tally {
+    matched: usize,
+    all: usize,
+    unsearched: usize,
+}
+
+impl Tally {
+    fn count(&mut self, hit: bool) {
+        self.all += 1;
+        self.matched += usize::from(hit);
+    }
 }
 
 /// Versions whose `c` choice the view keeps: more than PRs have.
@@ -359,6 +428,10 @@ impl XrayView {
             compared: BTreeMap::new(),
             comparing: None,
             then: None,
+            query: None,
+            passing: (0, 0),
+            unsearched: 0,
+            searched: None,
         };
         if let Some(d) = detail {
             v.take_detail(d);
@@ -586,6 +659,7 @@ impl XrayView {
         );
         self.place_versions();
         self.widths = self.measure();
+        self.searched = None;
         self.lay_out();
         if let Some(key) = before
             && let Some(i) = (0..self.rows.len()).find(|&i| self.row_is(self.rows[i], &key))
@@ -685,9 +759,254 @@ impl XrayView {
         }
     }
 
+    /// The filter's input has the keys.
+    fn editing(&self) -> bool {
+        self.query
+            .as_ref()
+            .is_some_and(super::filter_line::FilterLine::editing)
+    }
+
+    /// A filter with text applies (NEX-389).
+    fn filtering(&self) -> bool {
+        self.query.as_ref().is_some_and(|q| !q.applied().is_empty())
+    }
+
+    /// What `/` reads of each node, cleaned and in lower case.
+    fn search_texts(&self) -> Searched {
+        let of = super::filter_line::Searched::new;
+        Searched {
+            versions: (0..self.versions().len())
+                .map(|v| of(self.version_texts(v)))
+                .collect(),
+            groups: (0..self.tree.groups.len())
+                .map(|g| of(self.group_texts(g)))
+                .collect(),
+            files: self
+                .tree
+                .groups
+                .iter()
+                .map(|g| g.files.iter().map(|f| of(vec![shown(&f.path)])).collect())
+                .collect(),
+            threads: (0..self.threads.len())
+                .map(|t| of(self.thread_texts(t)))
+                .collect(),
+        }
+    }
+
+    /// What `/` reads of version `v`, as its row shows it: its name, its
+    /// head, who pushed it and its head's headline.
+    fn version_texts(&self, v: usize) -> Vec<String> {
+        let ver = &self.versions()[v];
+        let mut out = vec![version_label(ver)];
+        out.extend(ver.head.as_deref().map(|h| h[..7.min(h.len())].to_owned()));
+        out.extend(ver.pusher.as_deref().map(clean));
+        out.extend(
+            ver.headline
+                .as_deref()
+                .filter(|_| ver.number.is_some())
+                .map(clean),
+        );
+        out
+    }
+
+    /// What `/` reads of group `g`: a commit's short ID, title and
+    /// author; a gone commit's short ID.
+    fn group_texts(&self, g: usize) -> Vec<String> {
+        let short = |oid: &str| oid[..7.min(oid.len())].to_owned();
+        match &self.tree.groups[g].kind {
+            Kind::Commit(i) => self.list().map_or_else(Vec::new, |l| {
+                let c = &l.commits[*i];
+                vec![short(&c.oid), clean(&c.headline), Self::author(c)]
+            }),
+            Kind::Gone(oid) => vec![short(oid)],
+            Kind::NotKnown(_) => Vec::new(),
+        }
+    }
+
+    /// What `/` reads of a thread, as its row shows it: who wrote its
+    /// first comment, and that comment's first line with words. Only
+    /// what a row can show is read: a line can be megabytes long.
+    fn thread_texts(&self, t: usize) -> Vec<String> {
+        let first = self.threads[t].comments.first();
+        let who = super::text::author(first.and_then(|c| c.author_login.as_deref()));
+        let words = match first {
+            Some(c) if c.minimized != Some(true) => c
+                .body
+                .lines()
+                .map(str::trim)
+                .find(|l| !l.is_empty() && !l.starts_with("```"))
+                .map_or_else(String::new, |l| clean(visible(l, 0, SEARCHED_CELLS))),
+            _ => String::new(),
+        };
+        vec![who, words]
+    }
+
+    /// The rows while `/` filters (NEX-389): each node that matches, with
+    /// the nodes above it and all below it, folded or not, as k9s's xray
+    /// filter shows a tree. It counts the nodes that match, and the
+    /// listed commits whose files are not read or GitHub cut: their
+    /// files past the cut cannot match.
+    fn lay_out_filtered(&mut self) {
+        if self.searched.is_none() {
+            self.searched = Some(self.search_texts());
+        }
+        let Some(texts) = self.searched.as_ref() else {
+            return;
+        };
+        let q = super::filter_line::literal(self.query.as_ref());
+        let q = q.as_ref();
+        let mut rows = Vec::new();
+        let mut n = Tally::default();
+        for v in 0..self.versions().len() {
+            let hit = texts.versions[v].passes(q);
+            n.count(hit);
+            let mut inner = Vec::new();
+            for &g in &self.version_groups[v] {
+                self.group_filtered(g, hit, (texts, q), &mut inner, &mut n);
+            }
+            if hit || !inner.is_empty() {
+                rows.push(Row::Version(v));
+                if hit && self.versions()[v].replaced() {
+                    rows.push(Row::Commits(v));
+                }
+                rows.extend(inner);
+            }
+        }
+        for g in 0..self.tree.groups.len() {
+            if !self.nested.get(g).copied().unwrap_or(false) {
+                self.group_filtered(g, false, (texts, q), &mut rows, &mut n);
+            }
+        }
+        self.rows = rows;
+        self.passing = (n.matched, n.all);
+        self.unsearched = n.unsearched;
+    }
+
+    /// Group `g`'s rows while `/` filters; `under`: a node above it
+    /// matches, so all of it shows.
+    fn group_filtered<'a>(
+        &self,
+        g: usize,
+        under: bool,
+        (texts, q): (&'a Searched, Option<&Query<Shown<'a>>>),
+        out: &mut Vec<Row>,
+        n: &mut Tally,
+    ) {
+        let group = &self.tree.groups[g];
+        let hit = texts.groups[g].passes(q);
+        n.count(hit);
+        let listed = matches!(group.kind, Kind::Commit(_));
+        let read = self.files_read(g);
+        // A list GitHub cut holds only some of the files (review of
+        // #557): `/` cannot search the rest either.
+        n.unsearched += usize::from(listed && (!read || self.files_cut(g).is_some()));
+        let whole = under || hit;
+        let mut inner = Vec::new();
+        if whole && listed && !read {
+            inner.push(Row::Files(g));
+        }
+        for (f, file) in group.files.iter().enumerate() {
+            let file_hit = texts.files[g][f].passes(q);
+            n.count(file_hit);
+            let all = whole || file_hit;
+            let mut threads = Vec::new();
+            for &t in &file.threads {
+                let thread_hit = texts.threads[t].passes(q);
+                n.count(thread_hit);
+                if all || thread_hit {
+                    threads.push(Row::Thread(g, f, t));
+                }
+            }
+            if all || !threads.is_empty() {
+                inner.push(Row::File(g, f));
+                inner.extend(threads);
+            }
+        }
+        if whole && listed && read && self.files_cut(g).is_some() {
+            inner.push(Row::Files(g));
+        }
+        if whole || !inner.is_empty() {
+            out.push(Row::Group(g));
+            out.extend(inner);
+        }
+    }
+
+    /// Lay the rows out again; the cursor stays on its node while it
+    /// shows, else it goes to the first row.
+    fn relay(&mut self) {
+        let before = self.rows.get(self.sel).map(|r| self.row_key(*r));
+        self.lay_out();
+        self.sel = before
+            .and_then(|key| (0..self.rows.len()).find(|&i| self.row_is(self.rows[i], &key)))
+            .unwrap_or(0);
+    }
+
+    /// A step of the `/` filter (NEX-389).
+    fn filter_step(&mut self, step: super::filter_line::Step) -> Action {
+        use super::filter_line::Step;
+        let last = self.rows.len().saturating_sub(1);
+        match step {
+            Step::Changed => self.relay(),
+            Step::Cleared => self.clear(),
+            Step::Move(KeyCode::Up) => self.sel = self.sel.saturating_sub(1),
+            Step::Move(_) => self.sel = (self.sel + 1).min(last),
+            Step::Kept => {}
+        }
+        Action::Consumed
+    }
+
+    /// No filter: the folds apply again, and those above the chosen node
+    /// open, so the cursor stays on it.
+    fn clear(&mut self) {
+        if let Some(r) = self.rows.get(self.sel).copied() {
+            self.reveal(r);
+        }
+        self.query = None;
+        self.relay();
+    }
+
+    /// Open the version, the group and the file that hold row `r`.
+    fn reveal(&mut self, r: Row) {
+        let (g, open_group, file) = match r {
+            Row::Version(_) => return,
+            Row::Commits(v) => {
+                self.show_version(v);
+                return;
+            }
+            Row::Group(g) => (g, false, None),
+            Row::Files(g) | Row::File(g, _) => (g, true, None),
+            Row::Thread(g, f, _) => (g, true, Some(f)),
+        };
+        if let Some(v) = self.version_groups.iter().position(|gs| gs.contains(&g)) {
+            self.show_version(v);
+        }
+        let key = self.key(g);
+        if let Some(f) = file {
+            let path = &self.tree.groups[g].files[f].path;
+            if let Some(folded) = self.folded.get_mut(&key) {
+                folded.remove(path);
+            }
+        }
+        if open_group {
+            self.open.insert(key);
+        }
+    }
+
+    fn show_version(&mut self, v: usize) {
+        if !self.version_open(v) {
+            let key = self.version_key(v);
+            self.closed.remove(&key);
+            self.opened.insert(key);
+        }
+    }
+
     /// The rows of the tree as folded now: each version with its groups,
     /// then the groups under no version.
     fn lay_out(&mut self) {
+        if self.filtering() {
+            self.lay_out_filtered();
+            return;
+        }
         let mut rows = Vec::new();
         for v in 0..self.versions().len() {
             rows.push(Row::Version(v));
@@ -1001,6 +1320,37 @@ impl XrayView {
             threads,
             self.stored.clone(),
         )))
+    }
+
+    /// The filter's row at the bottom, as the lists' (NEX-159): the input
+    /// while typing; else the text, how many nodes match of all, and the
+    /// commits whose files it could not search.
+    fn render_filter(
+        &self,
+        frame: &mut Frame,
+        area: Rect,
+        ctx: &Ctx<'_>,
+        q: &super::filter_line::Literal,
+    ) {
+        let t = ctx.theme;
+        let values = ngt_core::complete::Values::default();
+        if q.editing() {
+            q.render_input(frame, area, t, &values);
+            return;
+        }
+        let mut spans = vec![Span::raw(" ")];
+        spans.extend(q.chips(t, self.passing.0, self.passing.1));
+        if self.unsearched > 0 && self.filtering() {
+            spans.push(Span::styled(
+                format!(
+                    "· files of {} not read or cut ",
+                    plural(self.unsearched as u64, "commit", "commits")
+                ),
+                t.warn,
+            ));
+        }
+        spans.push(Span::styled("· esc clears", t.muted));
+        frame.render_widget(Line::from(spans), area);
     }
 
     fn render_picker(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>, p: &Picker) {
@@ -1405,7 +1755,8 @@ impl XrayView {
         let t = ctx.theme;
         let versions = self.versions();
         let ver = &versions[v];
-        let open = self.version_open(v);
+        // While `/` filters, every node shows what matches under it.
+        let open = self.filtering() || self.version_open(v);
         let mark = self.fold_mark(open, false, ctx);
         let groups = &self.version_groups[v];
         let threads = groups.iter().map(|&g| self.tree.groups[g].threads).sum();
@@ -1500,7 +1851,7 @@ impl XrayView {
             }
             Row::Group(g) => {
                 let group = &self.tree.groups[g];
-                let open = self.open.contains(&self.key(g));
+                let open = self.filtering() || self.open.contains(&self.key(g));
                 let mark = self.fold_mark(open, false, ctx);
                 let tail = Self::counts(group.threads, group.open, ctx);
                 let pad = self.pad(g);
@@ -1585,7 +1936,7 @@ impl XrayView {
             Row::File(g, f) => {
                 let key = self.key(g);
                 let node = &self.tree.groups[g].files[f];
-                let open = !self.is_folded(&key, &node.path);
+                let open = self.filtering() || !self.is_folded(&key, &node.path);
                 let mark = self.fold_mark(open, node.threads.is_empty(), ctx);
                 let tail = Self::counts(node.threads.len(), node.open, ctx);
                 let file = node.file.and_then(|i| {
@@ -1795,12 +2146,19 @@ impl Component for XrayView {
     /// The `c` picker takes every key (NEX-257): the header offers none
     /// of the view's or the global ones under it.
     fn typing(&self) -> bool {
-        self.picker.is_some()
+        self.picker.is_some() || self.editing()
     }
 
-    /// The picker is a menu: no input line.
+    /// The picker is a menu: no input line. The filter has one.
     fn has_input(&self) -> bool {
-        false
+        self.picker.is_none() && self.editing()
+    }
+
+    fn typing_hints(&self) -> Option<&'static [Entry]> {
+        self.query
+            .as_ref()
+            .filter(|q| q.editing() && self.picker.is_none())
+            .map(super::filter_line::FilterLine::typing_hints)
     }
 
     fn available(&self, index: usize) -> bool {
@@ -1808,7 +2166,19 @@ impl Component for XrayView {
             return false;
         }
         match index {
-            MOVE | ENTER | FOLD | ENDS => !self.rows.is_empty(),
+            MOVE | ENDS => !self.rows.is_empty(),
+            // While `/` filters, the folds wait (NEX-389): Enter opens a
+            // file or a thread, or reads a commit's files.
+            FOLD => !self.rows.is_empty() && !self.filtering(),
+            ENTER => {
+                !self.rows.is_empty()
+                    && !(self.filtering()
+                        && matches!(
+                            self.rows.get(self.sel),
+                            Some(Row::Version(_) | Row::Group(_) | Row::Commits(_))
+                        ))
+            }
+            CLEAR => self.query.is_some(),
             // A version with a known head and another to compare it
             // with (NEX-280).
             COMPARE => self.version_here().is_some_and(|v| {
@@ -1842,6 +2212,13 @@ impl Component for XrayView {
                 .rows
                 .iter()
                 .any(|r| matches!(r, Row::File(..) | Row::Thread(..))),
+            ENTER => {
+                self.filtering()
+                    && self
+                        .rows
+                        .iter()
+                        .any(|r| matches!(r, Row::File(..) | Row::Thread(..) | Row::Files(_)))
+            }
             _ => false,
         }
     }
@@ -1888,6 +2265,11 @@ impl Component for XrayView {
             }
             (BROWSE, _) => return Action::Send(Command::Browse(self.page())),
             (COMPARE, _) => self.open_picker(),
+            (FILTER, _) => self
+                .query
+                .get_or_insert_with(super::filter_line::FilterLine::new)
+                .edit(),
+            (CLEAR, _) => self.clear(),
             (PATH, _) => {
                 let Some(path) = self.path_here() else {
                     return Action::Consumed;
@@ -1906,14 +2288,25 @@ impl Component for XrayView {
         if self.picker.is_some() {
             return self.picker_key(key);
         }
-        crate::keys::dispatch(self, key)
+        match self.query.as_mut().filter(|q| q.editing()) {
+            Some(q) => {
+                let step = q.key(key, &ngt_core::complete::Values::default());
+                self.filter_step(step)
+            }
+            None => crate::keys::dispatch(self, key),
+        }
     }
 
-    fn handle_paste(&mut self, _text: &str) -> Action {
+    fn handle_paste(&mut self, text: &str) -> Action {
         if self.picker.is_some() {
-            Action::Consumed
-        } else {
-            Action::None
+            return Action::Consumed;
+        }
+        match self.query.as_mut().filter(|q| q.editing()) {
+            Some(q) => {
+                let step = q.paste(text);
+                self.filter_step(step)
+            }
+            None => Action::None,
         }
     }
 
@@ -2016,12 +2409,34 @@ impl Component for XrayView {
         let [top, body] =
             Layout::vertical([Constraint::Length(head_h), Constraint::Fill(1)]).areas(area);
         frame.render_widget(Paragraph::new(head), top);
+        let t = ctx.theme;
+        let body = match &self.query {
+            Some(q) if q.shown() => {
+                let [body, row] =
+                    Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(body);
+                self.render_filter(frame, row, ctx, q);
+                body
+            }
+            _ => body,
+        };
         let height = usize::from(body.height);
         self.page.set(height.saturating_sub(1).max(1));
+        if height > 0 && self.rows.is_empty() && self.filtering() {
+            let text = self.query.as_ref().map_or("", |q| q.text());
+            frame.render_widget(
+                Line::styled(
+                    format!(
+                        "   Nothing in the tree matches /{}. Esc clears the filter.",
+                        clean(text)
+                    ),
+                    t.muted,
+                ),
+                body,
+            );
+        }
         if height == 0 || self.rows.is_empty() {
             return;
         }
-        let t = ctx.theme;
         let sel = self.sel.min(self.rows.len() - 1);
         // No empty rows at the end while rows above are hidden.
         let mut top_row = self.top.get().min(self.rows.len().saturating_sub(height));

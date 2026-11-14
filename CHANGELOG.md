@@ -7,6 +7,20 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `/` filters the checks view, overlap, the path view and the x-ray
+  tree (NEX-389), with the keys of the lists' `/`: Esc puts back a
+  filter you refine, then clears it, and the cursor stays on its item.
+  Overlap takes the PR list's fields (`@`, `repo:`, `is:`, `ci:`, …),
+  and a plain word also finds a file a group shares. The other three
+  read the line as one literal text, as the diff's `/` does: the checks
+  view finds a check's name, workflow and state; the path view the
+  numbers, titles, people and paths of every section, a folded one too;
+  the x-ray tree each version, commit, file and thread that matches,
+  with the nodes above it and all below it. A section with no match
+  says how many rows it hides, and the tree counts the commits whose
+  files are not read or whose file list GitHub cut, which `/` cannot
+  search whole. Overlap counts PRs, not rows: a PR in two groups
+  counts once.
 - `:xray path` completes the path (NEX-352): after `:xray path
   owner/name `, the bar lists the folders and files the cache knows
   from that repo's PR and commit file lists, one folder at a time,

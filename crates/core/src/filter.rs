@@ -1200,6 +1200,93 @@ impl Fields for BoardItem<'_> {
     }
 }
 
+/// A row with no fields, as the checks view, the path view and the
+/// x-ray tree show it (NEX-389): the texts it shows, cleaned. `/` there
+/// is one literal text, as the diff's (NEX-296): a check's name holds
+/// `/`, `:` and `(`, a path `-`, which are no terms there.
+#[derive(Debug, Clone, Copy)]
+pub struct Shown<'a> {
+    texts: &'a [String],
+    /// Each text in lower case, made once by a view that tests many
+    /// rows on each key.
+    lower: Option<&'a [String]>,
+}
+
+impl<'a> Shown<'a> {
+    pub fn new(texts: &'a [String]) -> Self {
+        Self { texts, lower: None }
+    }
+
+    /// `lower` holds each of `texts` in lower case (`str::to_lowercase`).
+    pub fn lowered(texts: &'a [String], lower: &'a [String]) -> Self {
+        debug_assert_eq!(texts.len(), lower.len());
+        Self {
+            texts,
+            lower: Some(lower),
+        }
+    }
+}
+
+impl Fields for Shown<'_> {
+    const FIELDS: &'static [Field] = &[];
+    const AT: &'static str = "";
+    const LITERAL: bool = true;
+
+    fn plain(&self, n: &Needle) -> bool {
+        match self.lower {
+            Some(lower) => self.texts.iter().zip(lower).any(|(s, l)| n.has_lower(s, l)),
+            None => self.texts.iter().any(|s| n.has(s)),
+        }
+    }
+
+    fn text(&self, _: &str, _: &Needle) -> Option<bool> {
+        None
+    }
+
+    fn facet_texts<'b>(&'b self, _: &str, _: &mut Vec<Cow<'b, str>>) {}
+
+    fn value(&self, _: &str, _: &str, _: i64) -> Option<bool> {
+        None
+    }
+}
+
+/// An open PR of `:overlap` (NEX-389): the PR list's fields, and a plain
+/// term also finds a file its group shares, as the view shows them under
+/// the group. A PR whose files are not known shares none.
+#[derive(Debug, Clone, Copy)]
+pub struct OverlapPr<'a> {
+    pub pr: &'a PrSummary,
+    pub paths: &'a [String],
+    /// Each of `paths` in lower case, made once per map.
+    pub lower: &'a [String],
+}
+
+impl Fields for OverlapPr<'_> {
+    const FIELDS: &'static [Field] = PR_FIELDS;
+    const AT: &'static str = "author";
+
+    fn facet_texts<'a>(&'a self, field: &str, out: &mut Vec<Cow<'a, str>>) {
+        self.pr.facet_texts(field, out);
+    }
+
+    fn plain(&self, n: &Needle) -> bool {
+        self.pr.plain(n)
+            || self
+                .paths
+                .iter()
+                .zip(self.lower)
+                .any(|(p, l)| n.has_lower(p, l))
+    }
+
+    fn text(&self, field: &str, n: &Needle) -> Option<bool> {
+        self.pr.text(field, n)
+    }
+
+    fn value(&self, field: &str, value: &str, now_ms: i64) -> Option<bool> {
+        self.pr.value(field, value, now_ms)
+    }
+}
+
 /// One field's values among the rows shown, each with how many of them
 /// the word it writes would keep (NEX-159): the most first, then by name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1878,6 +1965,60 @@ mod tests {
 
     fn hits(line: &str) -> Vec<u64> {
         hits_in(&rows(), line)
+    }
+
+    /// NEX-389: a row with no fields is one literal text over each text
+    /// it shows; no text holds the line across two of them.
+    #[test]
+    fn a_shown_row_is_searched_text_by_text() {
+        let owned = |t: &[&str]| t.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let hit = |line: &str, texts: &[&str]| {
+            let texts = owned(texts);
+            let lower = texts.iter().map(|t| t.to_lowercase()).collect::<Vec<_>>();
+            let q = Query::<Shown<'_>>::parse(line).expect("no error");
+            let plain = q.matches(&Shown::new(&texts), 0);
+            assert_eq!(plain, q.matches(&Shown::lowered(&texts, &lower), 0));
+            plain
+        };
+        assert!(hit("ci / test", &["CI / test (linux)", "failed"]));
+        assert!(!hit("ci / test", &["CI /", "test"]));
+        assert!(hit("Lint:", &["Lint: rust"]));
+        assert!(!hit("Lint:", &["lint: rust"]), "smart case");
+    }
+
+    /// NEX-389: overlap takes the PR list's fields, and a plain term also
+    /// finds a file the group shares.
+    #[test]
+    fn an_overlap_pr_matches_its_fields_and_shared_files() {
+        let rows = rows();
+        let paths = vec!["src/Auth/token.rs".to_owned()];
+        let lower = vec!["src/auth/token.rs".to_owned()];
+        let row = OverlapPr {
+            pr: &rows[1],
+            paths: &paths,
+            lower: &lower,
+        };
+        let hit = |line: &str| {
+            Query::<OverlapPr<'_>>::parse(line)
+                .unwrap()
+                .matches(&row, NOW)
+        };
+        assert!(hit("auth/token"));
+        assert!(hit("Auth/") && !hit("AUTH"), "smart case");
+        assert!(hit("@mkoenig label:ui"));
+        assert!(!hit("-auth"));
+        assert!(!hit("repo:org/api"));
+        let none = OverlapPr {
+            pr: &rows[1],
+            paths: &[],
+            lower: &[],
+        };
+        assert!(
+            !Query::<OverlapPr<'_>>::parse("auth")
+                .unwrap()
+                .matches(&none, NOW)
+        );
+        assert!(Query::<OverlapPr<'_>>::parse("nope:x").is_err());
     }
 
     #[test]

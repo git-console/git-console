@@ -731,3 +731,12 @@ actionable.
   candidate has `goes_on`: Tab puts no space after it.
 - The frame-budget terminal writes to `io::sink`. To assert what a timed
   frame shows, draw once more into a `TestBackend` and read its text.
+- `/` in a view whose rows have no fields (checks, path, x-ray;
+  NEX-389) is `filter_line::Literal`, one literal text as the diff's.
+  Clean and lower the texts when the data comes
+  (`filter_line::Searched`), cast the query once per layout
+  (`filter_line::literal`), and only compare on a key: cleaning and
+  lowering 10,000 tree paths on each key took 11 ms median, and a
+  `Query::cast` per row allocates. A key relays the rows only; group or
+  count the data in `update`. `filter_budget` in `frame_budget.rs` times
+  a view's `/` at its limit.

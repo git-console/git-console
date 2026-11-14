@@ -10,6 +10,7 @@ use crossterm::event::KeyCode;
 use jiff::tz::TimeZone;
 use ngt_core::cache::{CheckKind, CheckMedian, CheckRecord, PrDetailView as Detail, PrSummary};
 use ngt_core::checks::Outcome;
+use ngt_core::complete::Values;
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
 use ratatui::Frame;
@@ -18,6 +19,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
 use super::checks;
+use super::filter_line::{self, FilterLine};
 use super::status::{Fresh, Message, NOT_KNOWN};
 use super::text::{clean, fit, right, width, wrap_indented};
 use super::{Component, Ctx, Fact};
@@ -98,6 +100,24 @@ const KEYS: &[Entry] = &[
         group: Group::Act,
         short: "re-run",
     },
+    // NEX-389: the list's `/`, one literal text as the diff's: a check's
+    // name holds `/`, `:` and `(`.
+    Entry {
+        keys: &[Key::char('/')],
+        hint: "/",
+        label: "filter",
+        priority: 2,
+        group: Group::View,
+        short: "filter",
+    },
+    Entry {
+        keys: &[Key::plain(KeyCode::Esc)],
+        hint: "esc",
+        label: "clear filter",
+        priority: 0,
+        group: Group::Navigate,
+        short: "clear filter",
+    },
     crate::keys::COPY,
     // NEX-271 (founder 2026-11-01): into the PR itself.
     Entry {
@@ -117,7 +137,9 @@ const ENDS: usize = 3;
 const SYNC: usize = 4;
 const BROWSE: usize = 5;
 const RERUN: usize = 6;
-const PR: usize = 8;
+const FILTER: usize = 7;
+const CLEAR: usize = 8;
+const PR: usize = 10;
 
 /// A row: a group's title, or a check (its index in `checks`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -152,6 +174,14 @@ pub struct CiView {
     reading: bool,
     /// The user's time zone, for the log's times.
     tz: TimeZone,
+    /// The `/` filter (NEX-389): the checks whose name, workflow or
+    /// state holds the text, under their workflow's title.
+    query: Option<filter_line::Literal>,
+    /// The checks shown of all.
+    passing: (usize, usize),
+    /// Per check in `checks`: its group's title, and what `/` reads.
+    groups: Vec<String>,
+    searched: Vec<filter_line::Searched>,
 }
 
 /// The fixed columns of a check row: its state, duration and when.
@@ -228,6 +258,10 @@ impl CiView {
             note: None,
             reading: false,
             tz,
+            query: None,
+            passing: (0, 0),
+            groups: Vec::new(),
+            searched: Vec::new(),
         }
     }
 
@@ -252,12 +286,19 @@ impl CiView {
         // The checks came worst first, so each group's first is its worst.
         groups.sort_by(|a, b| a.1[0].0.cmp(&b.1[0].0).then_with(|| a.0.cmp(&b.0)));
         self.checks.clear();
-        self.rows.clear();
+        self.groups.clear();
+        self.searched.clear();
         for (name, list) in groups {
-            self.rows.push(Row::Group(name));
-            for check in list {
-                self.rows.push(Row::Check(self.checks.len()));
-                self.checks.push(check);
+            for (o, c) in list {
+                // What `/` reads (NEX-389): the name, the workflow and the
+                // state, as the rows show them.
+                self.searched.push(filter_line::Searched::new(vec![
+                    clean(&c.name),
+                    name.clone(),
+                    checks::word(o, &c),
+                ]));
+                self.groups.push(name.clone());
+                self.checks.push((o, c));
             }
         }
         // NEX-263: each check's time and median, by its key.
@@ -289,6 +330,31 @@ impl CiView {
             .flatten()
             .max()
             .unwrap_or(0);
+        self.refilter(keep);
+    }
+
+    /// The rows: each group's title, then its checks that pass the `/`
+    /// filter; a group with none goes. The filter hides rows only: the
+    /// counts and facts stay on every check. The cursor stays on check
+    /// `keep` while it shows.
+    fn refilter(&mut self, keep: Option<String>) {
+        let q = filter_line::literal(self.query.as_ref());
+        self.rows.clear();
+        let mut shown = 0;
+        let mut last: Option<&String> = None;
+        for (i, texts) in self.searched.iter().enumerate() {
+            if !texts.passes(q.as_ref()) {
+                continue;
+            }
+            let group = &self.groups[i];
+            if last != Some(group) {
+                self.rows.push(Row::Group(group.clone()));
+                last = Some(group);
+            }
+            self.rows.push(Row::Check(i));
+            shown += 1;
+        }
+        self.passing = (shown, self.checks.len());
         let at = keep
             .and_then(|k| {
                 self.rows
@@ -308,6 +374,24 @@ impl CiView {
                 && other.workflow == c.workflow
                 && !matches!(o, Outcome::Passed | Outcome::Skipped)
         })
+    }
+
+    /// A step of the `/` filter (NEX-389): the cursor stays on its check
+    /// while it shows.
+    fn filter_step(&mut self, step: filter_line::Step) -> Action {
+        match step {
+            filter_line::Step::Changed => self.refilter(self.chosen().map(|c| c.key.clone())),
+            filter_line::Step::Cleared => {
+                self.query = None;
+                self.refilter(self.chosen().map(|c| c.key.clone()));
+            }
+            filter_line::Step::Move(KeyCode::Up) => {
+                self.select(self.sel.saturating_sub(1), false);
+            }
+            filter_line::Step::Move(_) => self.select(self.sel + 1, true),
+            filter_line::Step::Kept => {}
+        }
+        Action::Consumed
     }
 
     /// The check the cursor is on.
@@ -545,9 +629,11 @@ impl Component for CiView {
     fn available(&self, index: usize) -> bool {
         match index {
             BROWSE => self.pr.id.number > 0,
-            // No check yet (they load, or the PR has none): nothing to
-            // move to (NEX-280).
-            MOVE | PAGE | ENDS => !self.checks.is_empty(),
+            // No check yet (they load, or the PR has none), or none the
+            // filter shows: nothing to move to (NEX-280).
+            MOVE | PAGE | ENDS => self.passing.0 > 0,
+            FILTER => !self.checks.is_empty(),
+            CLEAR => self.query.is_some(),
             LOG => self.chosen().is_some_and(has_log),
             // A GitHub Actions job names the run to re-run; a run whose
             // jobs all passed has nothing to re-run (NEX-280).
@@ -640,6 +726,37 @@ impl Component for CiView {
         KEYS
     }
 
+    fn typing_hints(&self) -> Option<&'static [Entry]> {
+        self.query
+            .as_ref()
+            .filter(|q| q.editing())
+            .map(FilterLine::typing_hints)
+    }
+
+    fn typing(&self) -> bool {
+        self.query.as_ref().is_some_and(FilterLine::editing)
+    }
+
+    fn handle_key(&mut self, key: crossterm::event::KeyEvent) -> Action {
+        match self.query.as_mut().filter(|q| q.editing()) {
+            Some(q) => {
+                let step = q.key(key, &Values::default());
+                self.filter_step(step)
+            }
+            None => crate::keys::dispatch(self, key),
+        }
+    }
+
+    fn handle_paste(&mut self, text: &str) -> Action {
+        match self.query.as_mut().filter(|q| q.editing()) {
+            Some(q) => {
+                let step = q.paste(text);
+                self.filter_step(step)
+            }
+            None => Action::None,
+        }
+    }
+
     fn run(&mut self, index: usize, key: crossterm::event::KeyEvent) -> Action {
         let page = self.page.get().max(1);
         match (index, key.code) {
@@ -653,6 +770,11 @@ impl Component for CiView {
             (ENDS, KeyCode::Char('g') | KeyCode::Home) => self.select(0, true),
             (ENDS, _) => self.select(usize::MAX, false),
             (SYNC, _) => return Action::Send(Command::Refresh),
+            (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
+            (CLEAR, _) => {
+                self.query = None;
+                self.refilter(self.chosen().map(|c| c.key.clone()));
+            }
             // The run the chosen job belongs to; the app asks before sending.
             (RERUN, _) => {
                 if let Some(job_id) = self.chosen().and_then(check_run) {
@@ -735,11 +857,26 @@ impl Component for CiView {
             return;
         }
         let t = ctx.theme;
+        // The filter's row at the bottom, as the lists' (NEX-159): what it
+        // hides is always counted.
+        let body = match &self.query {
+            Some(q) if q.shown() => {
+                let [body, row] =
+                    Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(body);
+                q.render_row(frame, row, t, &Values::default(), self.passing);
+                body
+            }
+            _ => body,
+        };
         if self.rows.is_empty() {
-            frame.render_widget(
-                Line::styled("   No checks to list · r syncs the PR", t.muted),
-                body,
-            );
+            let text = match &self.query {
+                Some(q) if !self.checks.is_empty() => format!(
+                    "   No check matches /{}. Esc clears the filter.",
+                    clean(q.text())
+                ),
+                _ => "   No checks to list · r syncs the PR".to_owned(),
+            };
+            frame.render_widget(Line::styled(text, t.muted), body);
             return;
         }
         let names = self

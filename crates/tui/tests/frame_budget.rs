@@ -546,6 +546,62 @@ fn within_budget(what: &str, mut times: Vec<Duration>) {
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
 
+/// NEX-389: `/` in a view at its limit. Each key of `text` typed and
+/// deleted (`typed_filter`); then, with `text` applied, each move and
+/// each arrival of `arrive`: the rows are laid out again under it. The
+/// screen must show the filter and `shows`, or the gate times nothing.
+fn filter_budget(
+    what: &str,
+    app: &mut ngt_tui::app::App,
+    term: &mut queue::Sink,
+    (text, shows): (&str, &str),
+    arrive: &ngt_core::session::Update,
+) {
+    within_budget(
+        &format!("{what}: filter keys"),
+        typed_filter(app, term, text),
+    );
+    // `typed_filter` leaves a longer text applied: clear it, apply `text`.
+    app.handle_key(KeyEvent::from(KeyCode::Esc));
+    app.handle_key(KeyEvent::from(KeyCode::Char('/')));
+    for c in text.chars() {
+        app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+    }
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    let screen = check.backend().to_string();
+    assert!(
+        screen.contains(&format!("/{text} (")) && screen.contains(shows),
+        "{screen}"
+    );
+    let keys = [
+        KeyCode::Char('j'),
+        KeyCode::Char('G'),
+        KeyCode::Char('k'),
+        KeyCode::PageDown,
+        KeyCode::Char('g'),
+    ];
+    let moves: Vec<Duration> = (0..200)
+        .map(|i| {
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(keys[i % keys.len()]));
+            draw_synced(term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget(&format!("{what}: moves under the filter"), moves);
+    let arrivals: Vec<Duration> = (0..20)
+        .map(|_| {
+            let start = Instant::now();
+            app.update(arrive);
+            draw_synced(term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget(&format!("{what}: arrival under the filter"), arrivals);
+}
+
 /// The full list, with each row its own author (`author-1` is a part of
 /// `author-10`, so each facet's word keeps several rows) and three of 300
 /// labels: the most facets a list can have.
@@ -3037,6 +3093,15 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
     assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    // NEX-389: `/` at the same limit.
+    let arrive = ngt_core::session::Update::Pr(Box::new(view));
+    filter_budget(
+        "ci view",
+        &mut app,
+        &mut term,
+        ("job 1", "job 1 ("),
+        &arrive,
+    );
 }
 
 /// NEX-32: `:search` at its limit: 200 PR hits, each with a long snippet,
@@ -3867,6 +3932,15 @@ fn a_keystroke_in_a_full_overlap_map_repaints_within_budget() {
     assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    // NEX-389: `/` at the same limit.
+    let arrive = ngt_core::session::Update::Overlap(std::sync::Arc::new(map));
+    filter_budget(
+        "overlap",
+        &mut app,
+        &mut term,
+        ("area_1", "area_1"),
+        &arrive,
+    );
 }
 
 /// NEX-33: the tree at its limits: 250 commits (GitHub lists no more),
@@ -3941,6 +4015,8 @@ fn full_tree(with_versions: bool) {
     assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
     assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    // NEX-389: `/` at the same limit: a third of the files match.
+    filter_budget("tree", &mut app, &mut term, ("file_1", "file_1"), &arrive);
 }
 
 /// NEX-233: two versions of the tree above compared, at the limits: 300
@@ -4403,6 +4479,18 @@ fn a_keystroke_in_a_full_path_view_repaints_within_budget() {
     );
     assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
     within_budget("path view key to frame", times);
+    // NEX-389: `/` at the same limit: every merged PR matches.
+    let arrive = ngt_core::session::Update::XrayPath {
+        view: std::sync::Arc::new(view),
+        reading: false,
+    };
+    filter_budget(
+        "path view",
+        &mut app,
+        &mut term,
+        ("session", "Refresh the session"),
+        &arrive,
+    );
 }
 
 /// NEX-254: the list's preview at 200x50. Each `j` selects the next PR,

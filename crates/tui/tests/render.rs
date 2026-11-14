@@ -3035,6 +3035,20 @@ fn a_row_that_is_no_longer_open_says_so() {
     assert!(screen.contains("[closed]"), "{screen}");
 }
 
+/// The row drawn in reverse video (the selection without colour), if any.
+fn reversed_row(h: &Harness, w: u16, rows: u16) -> Option<String> {
+    let backend = h.drawn(w, rows);
+    let buf = backend.buffer();
+    (1..rows).find_map(|y| {
+        let reversed = (0..w).any(|x| {
+            buf[(x, y)]
+                .modifier
+                .contains(ratatui::style::Modifier::REVERSED)
+        });
+        reversed.then(|| (0..w).map(|x| buf[(x, y)].symbol()).collect())
+    })
+}
+
 fn type_text(h: &mut Harness, text: &str) {
     for c in text.chars() {
         h.press(KeyCode::Char(c));
@@ -16464,6 +16478,118 @@ mod ci_view {
         insta::assert_snapshot!(shown(IconSet::Ascii).screen(200, 50));
     }
 
+    /// The checks with `/test` applied (NEX-389).
+    fn filtered(icons: IconSet) -> Harness {
+        let mut h = shown(icons);
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "test");
+        h.press(KeyCode::Enter);
+        h
+    }
+
+    #[test]
+    fn ci_filtered_80x24() {
+        insta::assert_snapshot!(filtered(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn ci_filtered_200x50() {
+        insta::assert_snapshot!(filtered(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn ci_filtered_ascii_80x24() {
+        insta::assert_snapshot!(filtered(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// The row the cursor is on.
+    fn cursor_line(h: &Harness) -> String {
+        let screen = h.screen(120, 30);
+        screen
+            .lines()
+            .find(|l| l.starts_with("\"›"))
+            .unwrap_or_else(|| panic!("no cursor in\n{screen}"))
+            .to_owned()
+    }
+
+    /// NEX-389: `/` keeps the checks whose name, workflow or state holds
+    /// the text, as one literal text with smart case, under their
+    /// workflow's title; the counts above stay on every check. Esc clears
+    /// it, and the cursor stays on its check.
+    #[test]
+    fn slash_filters_the_checks_and_esc_keeps_the_chosen_one() {
+        let mut h = shown(IconSet::Unicode);
+        let before = h.screen(120, 30);
+        let counts = before.lines().find(|l| l.contains("CHECKS")).unwrap();
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "test (m");
+        let screen = h.screen(120, 30);
+        assert!(screen.contains("test (macos)"), "{screen}");
+        assert!(!screen.contains("test (linux)"), "{screen}");
+        assert!(!screen.contains("build"), "{screen}");
+        assert!(
+            !screen.contains("  Lint"),
+            "a group with no match goes\n{screen}"
+        );
+        assert!(screen.contains(counts), "{screen}");
+        h.press(KeyCode::Enter);
+        assert!(h.screen(120, 30).contains("/test (m (1 of 6)"));
+        assert!(cursor_line(&h).contains("test (macos)"));
+        // The workflow and the state are texts the row shows.
+        h.press(KeyCode::Char('/'));
+        for _ in 0.."test (m".len() {
+            h.press(KeyCode::Backspace);
+        }
+        type_text(&mut h, "lint");
+        let screen = h.screen(120, 30);
+        assert!(
+            screen.contains("  Lint") && screen.contains("skipped"),
+            "{screen}"
+        );
+        assert!(!screen.contains("build"), "{screen}");
+        // Smart case: an upper-case letter matches case.
+        type_text(&mut h, "X");
+        let screen = h.screen(120, 30);
+        assert!(
+            screen.contains("No check matches /lintX. Esc clears the filter."),
+            "{screen}"
+        );
+        // Esc puts back the filter being refined, a second Esc clears it.
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Esc);
+        let screen = h.screen(120, 30);
+        assert!(
+            screen.contains("build") && screen.contains("test (linux)"),
+            "{screen}"
+        );
+        assert!(cursor_line(&h).contains("test (macos)"), "{screen}");
+        // Esc in a new filter's input clears it, and keeps the cursor too.
+        h.press(KeyCode::Char('g'));
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "macos");
+        h.press(KeyCode::Esc);
+        assert!(h.screen(120, 30).contains("test (linux)"));
+        assert!(cursor_line(&h).contains("test (macos)"));
+        // Esc with no filter goes back.
+        h.press(KeyCode::Esc);
+        assert!(!h.screen(120, 30).contains("CHECKS"));
+    }
+
+    /// NEX-389: the filter matches the text a row shows, cleaned: a
+    /// hidden character in a query never finds a check (NEX-243).
+    #[test]
+    fn a_hidden_character_never_matches_a_check() {
+        let mut view = detail();
+        view.detail.as_mut().unwrap().checks[0].name = "bu\u{200b}ild".into();
+        let mut h = Harness::new(IconSet::Unicode).with(normal());
+        h.press(KeyCode::Char('C'));
+        h.app.update(&Update::Pr(Box::new(view)));
+        h.press(KeyCode::Char('/'));
+        h.app.handle_paste("bu\u{200b}ild");
+        let screen = h.screen(120, 30);
+        assert!(screen.contains("No check matches"), "{screen}");
+    }
+
     #[test]
     fn ci_before_the_checks_load() {
         let mut h = Harness::new(IconSet::Unicode).with(normal());
@@ -23559,6 +23685,132 @@ mod change_areas {
         insta::assert_snapshot!(shown(IconSet::Ascii).screen(80, 24));
     }
 
+    /// The map with `/refresh` applied (NEX-389): a word finds a title
+    /// and a file the group shares.
+    fn filtered(icons: IconSet) -> Harness {
+        let mut h = shown(icons);
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "refresh");
+        h.press(KeyCode::Enter);
+        h
+    }
+
+    #[test]
+    fn overlap_filtered_80x24() {
+        insta::assert_snapshot!(filtered(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn overlap_filtered_200x50() {
+        insta::assert_snapshot!(filtered(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn overlap_filtered_ascii_80x24() {
+        insta::assert_snapshot!(filtered(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// The row the cursor is on, with no preview beside it.
+    fn cursor_row(h: &Harness) -> String {
+        let screen = h.screen(100, 30);
+        screen
+            .lines()
+            .find(|l| l.starts_with("\"›"))
+            .unwrap_or_else(|| panic!("no cursor in\n{screen}"))
+            .to_owned()
+    }
+
+    /// Review of #557: the count is of PRs, not rows. #12 is in both
+    /// groups: one PR of the map's 6.
+    #[test]
+    fn the_filter_counts_prs_not_rows() {
+        let mut h = asked(IconSet::Unicode).no_preview();
+        h.app.update(&Update::Overlap(std::sync::Arc::new(map())));
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "redis");
+        h.press(KeyCode::Enter);
+        let screen = h.screen(100, 30);
+        assert!(screen.contains("/redis (1 of 6)"), "{screen}");
+    }
+
+    /// Review of #557: the cursor on the second group's copy of #12 stays
+    /// on that copy while the filter changes, not on the first group's.
+    #[test]
+    fn the_cursor_keeps_its_copy_of_a_pr_in_two_groups() {
+        let mut h = asked(IconSet::Unicode).no_preview();
+        h.app.update(&Update::Overlap(std::sync::Arc::new(map())));
+        // #11, #12, #13 in the first group, then #12 in the second.
+        for _ in 0..3 {
+            h.press(KeyCode::Char('j'));
+        }
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "#12");
+        let screen = h.screen(100, 30);
+        let lines: Vec<&str> = screen.lines().collect();
+        let second = lines
+            .iter()
+            .position(|l| l.contains("change the same file "))
+            .unwrap_or_else(|| panic!("no second group in\n{screen}"));
+        let cursor = lines
+            .iter()
+            .position(|l| l.starts_with("\"›"))
+            .unwrap_or_else(|| panic!("no cursor in\n{screen}"));
+        assert!(cursor > second, "{screen}");
+    }
+
+    /// NEX-389: `/` takes the PR list's fields; a group or the NOT KNOWN
+    /// heading shows only with a PR that passes, and the header still
+    /// counts the whole map. Esc clears it, and the cursor stays on its
+    /// PR.
+    #[test]
+    fn slash_filters_the_prs_and_esc_keeps_the_chosen_one() {
+        let mut h = asked(IconSet::Unicode).no_preview();
+        h.app.update(&Update::Overlap(std::sync::Arc::new(map())));
+        let header = h.screen(100, 30).lines().nth(1).unwrap().to_owned();
+        // #14, the draft, is the fifth PR row.
+        for _ in 0..4 {
+            h.press(KeyCode::Char('j'));
+        }
+        assert!(cursor_row(&h).contains("#14"));
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "is:draft");
+        h.press(KeyCode::Enter);
+        let screen = h.screen(100, 30);
+        assert!(screen.contains(&header), "{screen}");
+        assert!(
+            screen.contains("Cargo.lock") && screen.contains("#14"),
+            "{screen}"
+        );
+        for gone in ["#11", "#12", "#13", "#15", "NOT KNOWN", "middleware.rs"] {
+            assert!(!screen.contains(gone), "{gone}\n{screen}");
+        }
+        assert!(screen.contains("/[is:draft] (1 of 6)"), "{screen}");
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, " zzz");
+        assert!(
+            h.screen(100, 30)
+                .contains("No PR matches /is:draft zzz. Esc clears the filter.")
+        );
+        // An unknown field says so, and the last good filter stays.
+        for _ in 0.." zzz".len() {
+            h.press(KeyCode::Backspace);
+        }
+        h.app.handle_paste(" nope:x");
+        let screen = h.screen(100, 30);
+        assert!(screen.contains("unknown filter `nope:`"), "{screen}");
+        assert!(screen.contains("#14"), "{screen}");
+        h.press(KeyCode::Esc);
+        h.press(KeyCode::Esc);
+        let screen = h.screen(100, 30);
+        assert!(
+            screen.contains("#11") && screen.contains("NOT KNOWN"),
+            "{screen}"
+        );
+        assert!(cursor_row(&h).contains("#14"), "{screen}");
+        h.press(KeyCode::Esc);
+        assert!(!h.screen(100, 30).contains("NOT KNOWN"), "Esc goes back");
+    }
+
     /// `:overlap` (the built-in alias) and `:pr overlap --repo` open the
     /// view and ask for its map; nothing in groups says so, never "no
     /// overlap" while PRs are not known.
@@ -24587,6 +24839,100 @@ mod xray_view {
     #[test]
     fn tree_ascii_80x24() {
         insta::assert_snapshot!(unfolded(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// The folded tree with `/lock` applied (NEX-389).
+    fn filtered(icons: IconSet) -> Harness {
+        let mut h = tree(icons);
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "lock");
+        h.press(KeyCode::Enter);
+        h
+    }
+
+    #[test]
+    fn tree_filtered_80x24() {
+        insta::assert_snapshot!(filtered(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn tree_filtered_200x50() {
+        insta::assert_snapshot!(filtered(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn tree_filtered_ascii_80x24() {
+        insta::assert_snapshot!(filtered(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// Review of #557: `/` cannot search the files past a list GitHub
+    /// cut either: the note counts that commit with those not read.
+    #[test]
+    fn the_filter_counts_commits_whose_files_github_cut() {
+        let mut s = stored();
+        let b = s.files.get_mut(&oid('b')).unwrap();
+        b.complete = false;
+        let mut h = tree(IconSet::Unicode);
+        h.app.update(&Update::Xray {
+            id: pr().summary.id,
+            stored: std::sync::Arc::new(s),
+            reading: false,
+            files_of: None,
+        });
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "past/the/cut.rs");
+        h.press(KeyCode::Enter);
+        let screen = h.screen(120, 30);
+        assert!(
+            screen.contains("· files of 3 commits not read or cut ·"),
+            "{screen}"
+        );
+    }
+
+    /// NEX-389: `/` shows each node that matches with the nodes above it
+    /// and all below it, folds or not; it counts the commits whose files
+    /// it could not search. While it filters, `l` and `h` wait. Esc clears
+    /// it: the folds come back, the nodes above the chosen one open, and
+    /// the cursor stays on it.
+    #[test]
+    fn slash_finds_nodes_in_folds_and_esc_keeps_the_chosen_one() {
+        let mut h = tree(IconSet::Unicode);
+        assert!(!h.screen(120, 30).contains("This lock is held"));
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "held across");
+        h.press(KeyCode::Enter);
+        let screen = h.screen(120, 30);
+        for shown in ["Hold the lock", "src/session.rs", "This lock is held"] {
+            assert!(screen.contains(shown), "{shown}\n{screen}");
+        }
+        for gone in [
+            "Add the session lock",
+            "src/lock.rs",
+            "src/client.rs",
+            "src/old.rs",
+        ] {
+            assert!(!screen.contains(gone), "{gone}\n{screen}");
+        }
+        assert!(
+            screen.contains("/held across (1 of 12) · files of 2 commits not read or cut"),
+            "{screen}"
+        );
+        // To the thread; `h` folds nothing while it filters.
+        h.press(KeyCode::Char('G'));
+        h.press(KeyCode::Char('h'));
+        assert!(h.screen(120, 30).contains("This lock is held"));
+        h.press(KeyCode::Esc);
+        let screen = h.screen(120, 30);
+        assert!(screen.contains("Add the session lock"), "{screen}");
+        let chosen = reversed_row(&h, 120, 30).unwrap_or_default();
+        assert!(chosen.contains("This lock is held"), "{chosen}\n{screen}");
+        // Smart case: an upper-case letter matches case.
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "Lock");
+        assert!(
+            h.screen(120, 30)
+                .contains("Nothing in the tree matches /Lock. Esc clears the filter."),
+        );
     }
 
     /// Folded, each commit counts its open threads; the gone commit and
@@ -28035,6 +28381,69 @@ mod xray_path_view {
     #[test]
     fn path_ascii_80x24() {
         insta::assert_snapshot!(shown(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// The path view with `/session` applied (NEX-389).
+    fn filtered(icons: IconSet) -> Harness {
+        let mut h = shown(icons);
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "session");
+        h.press(KeyCode::Enter);
+        h
+    }
+
+    #[test]
+    fn path_filtered_80x24() {
+        insta::assert_snapshot!(filtered(IconSet::Unicode).screen(80, 24));
+    }
+
+    #[test]
+    fn path_filtered_200x50() {
+        insta::assert_snapshot!(filtered(IconSet::Unicode).screen(200, 50));
+    }
+
+    #[test]
+    fn path_filtered_ascii_80x24() {
+        insta::assert_snapshot!(filtered(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-389: `/` keeps the rows whose number, title, person or path
+    /// holds the text in every section, a folded one too; a section with
+    /// none says how many it hides. Enter does not fold while it filters.
+    /// Esc clears it: the folds come back, except the one that would hide
+    /// the chosen row, and the cursor stays on that row.
+    #[test]
+    fn slash_filters_every_section_and_esc_keeps_the_chosen_row() {
+        let mut h = shown(IconSet::Unicode);
+        // Fold the merged PRs: the cursor on their heading, Enter.
+        h.press(KeyCode::Char('}'));
+        h.press(KeyCode::Enter);
+        assert!(!h.screen(200, 50).contains("Session change 33"));
+        h.press(KeyCode::Char('/'));
+        type_text(&mut h, "33");
+        h.press(KeyCode::Enter);
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("#33  Session change 33"), "{screen}");
+        // Its rows show, so its mark is open (review of #557).
+        assert!(screen.contains(" ▾ Merged PRs on it"), "{screen}");
+        assert!(!screen.contains("Session change 31"), "{screen}");
+        assert!(screen.contains("3 rows hidden by the filter"), "{screen}");
+        assert!(
+            screen.contains("1 PR with more than 100 files may touch it too"),
+            "{screen}"
+        );
+        assert!(screen.contains("/33 (1 of"), "{screen}");
+        // The cursor on the merged heading: Enter folds nothing now.
+        h.press(KeyCode::Char('g'));
+        h.press(KeyCode::Char('}'));
+        h.press(KeyCode::Enter);
+        assert!(h.screen(200, 50).contains("#33  Session change 33"));
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Esc);
+        let screen = h.screen(200, 50);
+        assert!(screen.contains("Session change 31"), "unfolded\n{screen}");
+        let chosen = reversed_row(&h, 200, 50).unwrap_or_default();
+        assert!(chosen.contains("#33"), "{chosen}\n{screen}");
     }
 
     /// NEX-259: the path view in colour: its section heads, the cursor

@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use crossterm::event::KeyCode;
 use ngt_core::cache::PrSummary;
+use ngt_core::complete::Values;
 use ngt_core::grammar::PrTarget;
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
@@ -20,6 +21,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::filter_line::{self, FilterLine};
 use super::landed::{TITLE_MIN, share_title};
 use super::status::{Fresh, Message, NOT_KNOWN, count as plural};
 use super::text::{clean, fit, fit_middle, width, wrap_line};
@@ -116,6 +118,24 @@ const KEYS: &[Entry] = &[
         group: Group::View,
         short: "older",
     },
+    // NEX-389: the list's `/`, one literal text as the diff's: a path
+    // holds `-` and `/`. Every section shows its matches, folded or not.
+    Entry {
+        keys: &[Key::char('/')],
+        hint: "/",
+        label: "filter",
+        priority: 2,
+        group: Group::View,
+        short: "filter",
+    },
+    Entry {
+        keys: &[Key::plain(KeyCode::Esc)],
+        hint: "esc",
+        label: "clear filter",
+        priority: 0,
+        group: Group::Navigate,
+        short: "clear filter",
+    },
 ];
 
 const MOVE: usize = 0;
@@ -128,6 +148,8 @@ const BROWSE: usize = 6;
 const DIFF: usize = 8;
 const CHECKS: usize = 9;
 const OLDER: usize = 10;
+const FILTER: usize = 11;
+const CLEAR: usize = 12;
 
 /// The author's cells in a PR row at most.
 const AUTHOR_CELLS: usize = 18;
@@ -184,6 +206,14 @@ enum Sec {
 
 const SECTIONS: [Sec; 5] = [Sec::Open, Sec::Merged, Sec::Owners, Sec::Hands, Sec::Co];
 
+/// How the owners row reads.
+#[derive(Debug, Clone, Copy)]
+enum Tone {
+    Body,
+    Muted,
+    Warn,
+}
+
 /// A chosen row by what it shows (`PathView::pick_of`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Pick {
@@ -207,6 +237,8 @@ enum Row {
     Co(usize),
     /// Nothing in a section, and why.
     Empty(Sec),
+    /// The filter hides this many rows of a section (NEX-389).
+    Hidden(usize),
     Blank,
 }
 
@@ -243,6 +275,11 @@ pub struct PathView {
     finding: Option<PrTarget>,
     note: Option<Message>,
     widest: Widest,
+    /// The `/` filter (NEX-389), and the rows that pass it of all.
+    query: Option<filter_line::Literal>,
+    passing: (usize, usize),
+    /// Per section: its rows and the texts `/` reads of each (`prepare`).
+    searched: Vec<Vec<(Row, filter_line::Searched)>>,
 }
 
 impl PathView {
@@ -262,7 +299,76 @@ impl PathView {
             finding: None,
             note: None,
             widest: Widest::default(),
+            query: None,
+            passing: (0, 0),
+            searched: Vec::new(),
         }
+    }
+
+    /// A filter with text applies: every section shows its matches,
+    /// folded or not, as the diff's files pane shows a folded file.
+    fn filtering(&self) -> bool {
+        self.query.as_ref().is_some_and(|q| !q.applied().is_empty())
+    }
+
+    /// The texts row `row` shows, cleaned, for the filter: numbers,
+    /// titles, people and paths.
+    fn texts(v: &View, row: Row) -> Vec<String> {
+        let author = |a: Option<&str>| super::text::author(a);
+        let pr = |p: &PrSummary| {
+            vec![
+                format!("#{}", p.pr_ref.number),
+                clean(&p.title),
+                author(p.author_login.as_deref()),
+            ]
+        };
+        match row {
+            Row::Open(i) => pr(&v.open.prs[i].pr),
+            Row::NotKnown(i) => pr(&v.open.not_known[i].pr),
+            Row::Merged(i) => {
+                let r = &v.merged.rows[i];
+                vec![
+                    format!("#{}", r.pr.number),
+                    clean(&r.pr.title),
+                    author(r.pr.author.as_deref()),
+                ]
+            }
+            Row::Owners => vec![Self::owners_text(&v.owners).0],
+            Row::Hand(i) => vec![clean(&v.hands[i].login)],
+            Row::Co(i) => vec![clean(&v.co_change.rows[i].path)],
+            _ => Vec::new(),
+        }
+    }
+
+    /// A step of the `/` filter (NEX-389): the cursor stays on its row
+    /// while it shows.
+    fn filter_step(&mut self, step: filter_line::Step) -> Action {
+        let last = self.items.len().saturating_sub(1);
+        match step {
+            filter_line::Step::Changed => self.build(self.chosen_pick()),
+            filter_line::Step::Cleared => self.clear(),
+            filter_line::Step::Move(KeyCode::Up) => self.sel = self.sel.saturating_sub(1),
+            filter_line::Step::Move(_) => self.sel = (self.sel + 1).min(last),
+            filter_line::Step::Kept => {}
+        }
+        Action::Consumed
+    }
+
+    /// No filter: the folds apply again, except the one that would hide
+    /// the chosen row, so the cursor stays on it.
+    fn clear(&mut self) {
+        let before = self.chosen_pick();
+        let sec = match self.chosen_row() {
+            Some(Row::Open(_) | Row::NotKnown(_)) => Some(Sec::Open),
+            Some(Row::Merged(_)) => Some(Sec::Merged),
+            Some(Row::Co(_)) => Some(Sec::Co),
+            _ => None,
+        };
+        if let Some(sec) = sec {
+            self.folded[Self::sec_index(sec)] = false;
+        }
+        self.query = None;
+        self.build(before);
     }
 
     fn read(&self, refresh: bool) -> Command {
@@ -336,6 +442,34 @@ impl PathView {
         self.chosen_row().and_then(|r| self.pick_of(r))
     }
 
+    /// What a new view gives every layout: each section's rows with the
+    /// texts `/` reads, and the columns' widest values. Made once per
+    /// view, never on a key (review of #557).
+    fn prepare(&mut self) {
+        let Some(v) = self.view.clone() else {
+            return;
+        };
+        self.searched = SECTIONS
+            .iter()
+            .map(|sec| {
+                let rows: Vec<Row> = match sec {
+                    Sec::Open => (0..v.open.prs.len())
+                        .map(Row::Open)
+                        .chain((0..v.open.not_known.len()).map(Row::NotKnown))
+                        .collect(),
+                    Sec::Merged => (0..v.merged.rows.len()).map(Row::Merged).collect(),
+                    Sec::Owners => vec![Row::Owners],
+                    Sec::Hands => (0..v.hands.len()).map(Row::Hand).collect(),
+                    Sec::Co => (0..v.co_change.rows.len()).map(Row::Co).collect(),
+                };
+                rows.into_iter()
+                    .map(|r| (r, filter_line::Searched::new(Self::texts(&v, r))))
+                    .collect()
+            })
+            .collect();
+        self.widest = Self::widest(&v);
+    }
+
     /// Lay out the rows; keep the cursor on `before` when it still shows.
     fn build(&mut self, before: Option<Pick>) {
         self.rows.clear();
@@ -343,41 +477,44 @@ impl PathView {
         let Some(v) = self.view.clone() else {
             return;
         };
+        let filtering = self.filtering();
+        let (mut shown, mut all) = (0, 0);
         for (n, sec) in SECTIONS.iter().enumerate() {
             if n > 0 {
                 self.rows.push(Row::Blank);
             }
             self.rows.push(Row::Head(*sec));
-            if self.folded[n] {
+            if self.folded[n] && !filtering {
                 continue;
             }
+            let rows = self.searched.get(n).map_or(&[][..], Vec::as_slice);
+            let total = rows.len();
             let start = self.rows.len();
-            match sec {
-                Sec::Open => {
-                    self.rows.extend((0..v.open.prs.len()).map(Row::Open));
-                    self.rows
-                        .extend((0..v.open.not_known.len()).map(Row::NotKnown));
-                }
-                Sec::Merged => {
-                    self.rows.extend((0..v.merged.rows.len()).map(Row::Merged));
-                    if !v.merged.cut.is_empty() {
-                        self.rows.push(Row::Cut);
-                    }
-                }
-                Sec::Owners => self.rows.push(Row::Owners),
-                Sec::Hands => self.rows.extend((0..v.hands.len()).map(Row::Hand)),
-                Sec::Co => self.rows.extend((0..v.co_change.rows.len()).map(Row::Co)),
-            }
-            if self.rows.len() == start {
+            let q = filter_line::literal(self.query.as_ref());
+            self.rows.extend(
+                rows.iter()
+                    .filter(|(_, t)| t.passes(q.as_ref()))
+                    .map(|(r, _)| *r),
+            );
+            let kept = self.rows.len() - start;
+            (shown, all) = (shown + kept, all + total);
+            // Merged PRs whose cut file list may hold the path stay said.
+            let cut = *sec == Sec::Merged && !v.merged.cut.is_empty();
+            if kept == 0 && total > 0 {
+                self.rows.push(Row::Hidden(total));
+            } else if total == 0 && !cut {
                 self.rows.push(Row::Empty(*sec));
             }
+            if cut {
+                self.rows.push(Row::Cut);
+            }
         }
+        self.passing = (shown, all);
         for (i, r) in self.rows.iter().enumerate() {
             if r.chosen() {
                 self.items.push(i);
             }
         }
-        self.widest = Self::widest(&v);
         self.sel = before
             .and_then(|b| {
                 self.items
@@ -447,7 +584,8 @@ impl PathView {
 
     fn head(&self, sec: Sec, v: &View, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
-        let fold = if self.folded[Self::sec_index(sec)] {
+        // While `/` filters, every section shows its matches: open.
+        let fold = if self.folded[Self::sec_index(sec)] && !self.filtering() {
             t.icons.folded
         } else {
             t.icons.unfolded
@@ -691,6 +829,89 @@ impl PathView {
         )
     }
 
+    /// The owners row's words and tone: also what `/` reads of it.
+    fn owners_text(owners: &Verdict) -> (String, Tone) {
+        let place = |p: &str| clean(p);
+        match owners {
+            Verdict::Rule {
+                place: p,
+                line,
+                pattern,
+                owners,
+            } => (
+                format!(
+                    "{}:{line}  {}  owners: {}",
+                    place(p),
+                    clean(pattern),
+                    if owners.is_empty() {
+                        "none (the rule leaves it without one)".to_owned()
+                    } else {
+                        owners
+                            .iter()
+                            .map(|o| clean(o))
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                    }
+                ),
+                Tone::Body,
+            ),
+            Verdict::NoRule { place: p } => (
+                format!("no owner: no rule in {} matches", place(p)),
+                Tone::Muted,
+            ),
+            Verdict::NoFile => (
+                "no owner: the repo has no CODEOWNERS file".into(),
+                Tone::Muted,
+            ),
+            Verdict::Errors { place: p, lines } => (
+                format!(
+                    "unknown: GitHub reports errors in {} (line {})",
+                    place(p),
+                    lines
+                        .iter()
+                        .map(u32::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+                Tone::Warn,
+            ),
+            Verdict::ErrorsNotRead { place: p } => (
+                format!("unknown: GitHub gave no error list for {}", place(p)),
+                Tone::Warn,
+            ),
+            Verdict::Skipped { place: p, lines } => (
+                format!(
+                    "unknown: ngt cannot read line {} of {} as GitHub does",
+                    lines
+                        .iter()
+                        .map(usize::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", "),
+                    place(p)
+                ),
+                Tone::Warn,
+            ),
+            Verdict::Unreadable { place: p, why } => (
+                format!("unknown: {} is {}", place(p), why.replace('_', " ")),
+                Tone::Warn,
+            ),
+            Verdict::Folder { .. } => (
+                "rules apply to files: open a file to see its owners".into(),
+                Tone::Muted,
+            ),
+            Verdict::NotAFile { kind, .. } => (
+                match kind {
+                    PathKind::Missing => {
+                        "unknown: the path is not on the default branch now".into()
+                    }
+                    _ => "unknown: the path is a submodule or a link".into(),
+                },
+                Tone::Warn,
+            ),
+            Verdict::NotRead => ("not read: r reads it".into(), Tone::Warn),
+        }
+    }
+
     fn line(&self, row: Row, cols: usize, ctx: &Ctx<'_>) -> Line<'static> {
         let t = ctx.theme;
         let Some(v) = &self.view else {
@@ -730,83 +951,11 @@ impl PathView {
                 t.warn,
             ),
             Row::Owners => {
-                let place = |p: &str| clean(p);
-                let (text, style) = match &v.owners {
-                    Verdict::Rule {
-                        place: p,
-                        line,
-                        pattern,
-                        owners,
-                    } => (
-                        format!(
-                            "{}:{line}  {}  owners: {}",
-                            place(p),
-                            clean(pattern),
-                            if owners.is_empty() {
-                                "none (the rule leaves it without one)".to_owned()
-                            } else {
-                                owners
-                                    .iter()
-                                    .map(|o| clean(o))
-                                    .collect::<Vec<_>>()
-                                    .join(" ")
-                            }
-                        ),
-                        t.body,
-                    ),
-                    Verdict::NoRule { place: p } => (
-                        format!("no owner: no rule in {} matches", place(p)),
-                        t.muted,
-                    ),
-                    Verdict::NoFile => {
-                        ("no owner: the repo has no CODEOWNERS file".into(), t.muted)
-                    }
-                    Verdict::Errors { place: p, lines } => (
-                        format!(
-                            "unknown: GitHub reports errors in {} (line {})",
-                            place(p),
-                            lines
-                                .iter()
-                                .map(u32::to_string)
-                                .collect::<Vec<_>>()
-                                .join(", ")
-                        ),
-                        t.warn,
-                    ),
-                    Verdict::ErrorsNotRead { place: p } => (
-                        format!("unknown: GitHub gave no error list for {}", place(p)),
-                        t.warn,
-                    ),
-                    Verdict::Skipped { place: p, lines } => (
-                        format!(
-                            "unknown: ngt cannot read line {} of {} as GitHub does",
-                            lines
-                                .iter()
-                                .map(usize::to_string)
-                                .collect::<Vec<_>>()
-                                .join(", "),
-                            place(p)
-                        ),
-                        t.warn,
-                    ),
-                    Verdict::Unreadable { place: p, why } => (
-                        format!("unknown: {} is {}", place(p), why.replace('_', " ")),
-                        t.warn,
-                    ),
-                    Verdict::Folder { .. } => (
-                        "rules apply to files: open a file to see its owners".into(),
-                        t.muted,
-                    ),
-                    Verdict::NotAFile { kind, .. } => (
-                        match kind {
-                            PathKind::Missing => {
-                                "unknown: the path is not on the default branch now".into()
-                            }
-                            _ => "unknown: the path is a submodule or a link".into(),
-                        },
-                        t.warn,
-                    ),
-                    Verdict::NotRead => ("not read: r reads it".into(), t.warn),
+                let (text, tone) = Self::owners_text(&v.owners);
+                let style = match tone {
+                    Tone::Body => t.body,
+                    Tone::Muted => t.muted,
+                    Tone::Warn => t.warn,
                 };
                 Line::styled(fit(&format!("     {text}"), cols, t.icons.ellipsis), style)
             }
@@ -874,6 +1023,13 @@ impl PathView {
                     )),
                 ])
             }
+            Row::Hidden(n) => Line::styled(
+                format!(
+                    "     {} hidden by the filter",
+                    plural(n as u64, "row", "rows")
+                ),
+                t.muted,
+            ),
             Row::Empty(sec) => {
                 let words = match sec {
                     Sec::Open if v.open.looked_at == 0 => {
@@ -998,6 +1154,10 @@ impl Component for PathView {
             READ => true,
             BROWSE | DIFF | CHECKS => self.chosen_row().is_some_and(Row::pr),
             OLDER => self.ask.since_ms < ngt_core::xray::path::MAX_SINCE_MS,
+            FILTER => self.view.is_some(),
+            CLEAR => self.query.is_some(),
+            // While `/` filters, the folds wait (NEX-389).
+            OPEN if self.filtering() => !matches!(self.chosen_row(), None | Some(Row::Head(_))),
             _ => !self.items.is_empty(),
         }
     }
@@ -1010,7 +1170,48 @@ impl Component for PathView {
     /// `o`, `d` and `C` keep their cells on a heading or a file while a
     /// PR's row is shown (NEX-289): else the keys after `o` move.
     fn reserved(&self, index: usize) -> bool {
-        matches!(index, BROWSE | DIFF | CHECKS) && self.items.iter().any(|i| self.rows[*i].pr())
+        match index {
+            BROWSE | DIFF | CHECKS => self.items.iter().any(|i| self.rows[*i].pr()),
+            OPEN => {
+                self.filtering()
+                    && self
+                        .items
+                        .iter()
+                        .any(|i| !matches!(self.rows[*i], Row::Head(_)))
+            }
+            _ => false,
+        }
+    }
+
+    fn typing_hints(&self) -> Option<&'static [Entry]> {
+        self.query
+            .as_ref()
+            .filter(|q| q.editing())
+            .map(FilterLine::typing_hints)
+    }
+
+    fn typing(&self) -> bool {
+        self.query.as_ref().is_some_and(FilterLine::editing)
+    }
+
+    fn handle_key(&mut self, key: crossterm::event::KeyEvent) -> Action {
+        match self.query.as_mut().filter(|q| q.editing()) {
+            Some(q) => {
+                let step = q.key(key, &Values::default());
+                self.filter_step(step)
+            }
+            None => crate::keys::dispatch(self, key),
+        }
+    }
+
+    fn handle_paste(&mut self, text: &str) -> Action {
+        match self.query.as_mut().filter(|q| q.editing()) {
+            Some(q) => {
+                let step = q.paste(text);
+                self.filter_step(step)
+            }
+            None => Action::None,
+        }
     }
 
     fn take_message(&mut self) -> Option<Message> {
@@ -1083,6 +1284,8 @@ impl Component for PathView {
             (DIFF, _) => return self.open_pr(Goal::Diff),
             (CHECKS, _) => return self.open_pr(Goal::Checks),
             (READ, _) => return Action::Send(self.read(true)),
+            (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
+            (CLEAR, _) => self.clear(),
             // Twice the window, up to the longest (NEX-349). The rows
             // shown keep their own window, in their heading, until the
             // answer comes; the session reads from the host what the
@@ -1127,6 +1330,7 @@ impl Component for PathView {
             Update::XrayPath { view, reading } if view.ask == self.ask => {
                 let before = self.chosen_pick();
                 self.view = Some(Arc::clone(view));
+                self.prepare();
                 self.reading = *reading;
                 if !*reading {
                     self.error = None;
@@ -1162,6 +1366,17 @@ impl Component for PathView {
             Layout::vertical([Constraint::Length(head_h), Constraint::Fill(1)]).areas(area);
         frame.render_widget(Paragraph::new(head), top);
         let t = ctx.theme;
+        // The filter's row at the bottom, as the lists' (NEX-159): what it
+        // hides is always counted.
+        let body = match &self.query {
+            Some(q) if q.shown() && self.view.is_some() => {
+                let [body, row] =
+                    Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(body);
+                q.render_row(frame, row, t, &Values::default(), self.passing);
+                body
+            }
+            _ => body,
+        };
         let height = usize::from(body.height);
         self.page.set(height.saturating_sub(1).max(1));
         if height == 0 || self.rows.is_empty() {
@@ -1192,5 +1407,31 @@ impl Component for PathView {
         if let Some(c) = chosen {
             ctx.select_row(body, c - top_row);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::KeyEvent;
+
+    /// Review of #557: the texts `/` reads are made when the view comes,
+    /// never on a key.
+    #[test]
+    fn a_filter_key_makes_no_search_texts() {
+        let ask = Ask::new("org/repo", "src/a.rs", None).unwrap();
+        let view = ngt_core::xray::path::build(&ask, &ngt_core::xray::path::Stored::default(), 0);
+        let mut p = PathView::new(ask);
+        p.update(&Update::XrayPath {
+            view: Arc::new(view),
+            reading: false,
+        });
+        let made = filter_line::made();
+        assert!(made > 0, "the view's texts");
+        for c in ['/', 'o', 'w'] {
+            p.handle_key(KeyEvent::from(KeyCode::Char(c)));
+        }
+        p.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(filter_line::made(), made, "a key made texts");
     }
 }

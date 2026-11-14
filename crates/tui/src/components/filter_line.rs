@@ -78,6 +78,70 @@ pub struct FilterLine<R: ?Sized> {
     before_edit: Option<String>,
 }
 
+/// The `/` of a view whose rows have no fields (NEX-389): the checks, the
+/// path view and the x-ray tree.
+pub type Literal = FilterLine<ngt_core::filter::Shown<'static>>;
+
+/// The literal filter `line` applies, for rows that borrow `'a`; `None`
+/// with no text, when every row passes. Cast once per layout, not per
+/// row. A view tests the texts it shows, cleaned, so hidden characters
+/// never match (NEX-243).
+pub fn literal<'a>(line: Option<&Literal>) -> Option<Query<ngt_core::filter::Shown<'a>>> {
+    line.map(FilterLine::applied)
+        .filter(|q| !q.is_empty())
+        .map(Query::cast)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many `Searched` this thread made: a test checks that a key
+    /// makes none (review of #557).
+    static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many `Searched` this thread made.
+#[cfg(test)]
+pub(crate) fn made() -> usize {
+    MADE.with(std::cell::Cell::get)
+}
+
+/// Texts cleaned as a view shows them, and in lower case, made when the
+/// rows change: a key then only compares (NEX-389).
+#[derive(Debug, Clone, Default)]
+pub struct Searched {
+    texts: Vec<String>,
+    lower: Vec<String>,
+}
+
+impl Searched {
+    /// `texts` as shown (cleaned by the caller).
+    pub fn new(texts: Vec<String>) -> Self {
+        #[cfg(test)]
+        MADE.with(|m| m.set(m.get() + 1));
+        let lower = texts
+            .iter()
+            .map(|t| {
+                if t.is_ascii() {
+                    t.to_ascii_lowercase()
+                } else {
+                    t.to_lowercase()
+                }
+            })
+            .collect();
+        Self { texts, lower }
+    }
+
+    /// Whether `q` (from `literal`) keeps the row; with no filter, yes.
+    pub fn passes<'a>(&'a self, q: Option<&Query<ngt_core::filter::Shown<'a>>>) -> bool {
+        q.is_none_or(|q| {
+            q.matches(
+                &ngt_core::filter::Shown::lowered(&self.texts, &self.lower),
+                0,
+            )
+        })
+    }
+}
+
 /// Add or remove a facet in the same input that `/` edits.
 pub fn toggle<R: Fields + ?Sized>(line: &mut Option<FilterLine<R>>, word: &str) -> Step {
     let filter = line.get_or_insert_with(FilterLine::new);

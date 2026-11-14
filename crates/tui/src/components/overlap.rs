@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use crossterm::event::KeyCode;
 use ngt_core::cache::PrSummary;
+use ngt_core::filter::{OverlapPr, Query};
 use ngt_core::overlap::{Map, Why};
 use ngt_core::session::{Command, Update};
 use ngt_core::web::Page;
@@ -18,6 +19,7 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
+use super::filter_line::{self, FilterLine};
 use super::landed::{TITLE_CAP, row_cells, title_before_note};
 use super::status::{Fresh, NOT_KNOWN, count as plural};
 use super::text::{clean, fit, fit_middle, width, wrap_indented};
@@ -101,6 +103,24 @@ const KEYS: &[Entry] = &[
     // The preview, as the list's (founder, 2026-11-05).
     crate::keys::PREVIEW,
     crate::keys::SCROLL_PREVIEW,
+    // NEX-389: the list's `/`, with the PR fields; a plain word also finds
+    // a shared file.
+    Entry {
+        keys: &[Key::char('/')],
+        hint: "/",
+        label: "filter",
+        priority: 2,
+        group: Group::View,
+        short: "filter",
+    },
+    Entry {
+        keys: &[Key::plain(KeyCode::Esc)],
+        hint: "esc",
+        label: "clear filter",
+        priority: 0,
+        group: Group::Navigate,
+        short: "clear filter",
+    },
 ];
 
 const MOVE: usize = 0;
@@ -113,6 +133,8 @@ const DIFF: usize = 7;
 const CHECKS: usize = 8;
 const PREVIEW: usize = 9;
 const SCROLL_PREVIEW: usize = 10;
+const FILTER: usize = 11;
+const CLEAR: usize = 12;
 
 /// The author's cells in a PR row.
 const AUTHOR_CELLS: usize = 16;
@@ -138,6 +160,8 @@ enum Row {
     Blank,
     /// No group: why.
     NoGroup,
+    /// The filter hides every PR.
+    NoMatch,
     /// The heading of the PRs whose files are not known.
     NotKnownHead,
     NotKnown(usize),
@@ -161,6 +185,9 @@ pub struct OverlapView {
     top: Cell<usize>,
     /// Rows on screen less one, from the last draw: a page (NEX-231).
     page: Cell<usize>,
+    /// The time of the last frame: `ci:` and `review:` read the state
+    /// as of it (NEX-75).
+    now_ms: Cell<i64>,
     /// The first read on its way (NEX-259).
     wait: super::status::Wait,
     /// The map's PRs in some group, and the files its groups share
@@ -169,6 +196,14 @@ pub struct OverlapView {
     /// The chosen PR's preview beside the rows, from 120x30 (founder,
     /// 2026-11-05).
     pane: super::preview::Pane,
+    /// The `/` filter (NEX-389), and the PRs that pass it of all.
+    query: Option<FilterLine<OverlapPr<'static>>>,
+    passing: (usize, usize),
+    /// Each group's shared files in lower case, for `/`: made once per
+    /// map.
+    lower: Vec<Vec<String>>,
+    /// The values the session sent, for the filter's popup (NEX-179).
+    values: Arc<ngt_core::complete::Values>,
 }
 
 impl OverlapView {
@@ -184,9 +219,14 @@ impl OverlapView {
             sel: 0,
             top: Cell::new(0),
             page: Cell::new(20),
+            now_ms: Cell::new(0),
             wait: super::status::Wait::default(),
             counts: (0, 0),
             pane: super::preview::Pane::default(),
+            query: None,
+            passing: (0, 0),
+            lower: Vec::new(),
+            values: Arc::default(),
         }
     }
 
@@ -337,6 +377,23 @@ impl OverlapView {
         Command::Overlap(self.repo.clone())
     }
 
+    /// A step of the `/` filter (NEX-389): the cursor stays on its PR
+    /// while it shows.
+    fn filter_step(&mut self, step: filter_line::Step) -> Action {
+        let last = self.items.len().saturating_sub(1);
+        match step {
+            filter_line::Step::Changed => self.build(true),
+            filter_line::Step::Cleared => {
+                self.query = None;
+                self.build(true);
+            }
+            filter_line::Step::Move(KeyCode::Up) => self.sel = self.sel.saturating_sub(1),
+            filter_line::Step::Move(_) => self.sel = (self.sel + 1).min(last),
+            filter_line::Step::Kept => {}
+        }
+        Action::Consumed
+    }
+
     fn pr_at(&self, row: usize) -> Option<&PrSummary> {
         let map = self.map.as_ref()?;
         match self.rows.get(row)? {
@@ -350,44 +407,95 @@ impl OverlapView {
         self.items.get(self.sel).and_then(|r| self.pr_at(*r))
     }
 
-    /// Lay out the rows of a new map; keep the cursor on the same PR.
-    fn build(&mut self) {
+    /// Lay out the rows; keep the cursor on the same PR. `same_map`: the
+    /// map did not change, so the cursor also keeps its group: a PR can
+    /// be in two (review of #557).
+    fn build(&mut self, same_map: bool) {
         let before = self.chosen().map(|p| p.id.clone());
+        let group = match self.chosen_row() {
+            Some(Row::Member(g, _)) if same_map => Some(g),
+            _ => None,
+        };
         self.rows.clear();
         self.items.clear();
         let Some(map) = self.map.clone() else {
             return;
         };
-        let files: std::collections::HashSet<(&str, &str)> = map
-            .groups
-            .iter()
-            .flat_map(|g| g.paths.iter().map(|p| (g.repo.as_str(), p.as_str())))
-            .collect();
-        self.counts = (map.overlapping(), files.len());
         if map.groups.is_empty() {
             self.rows.extend([Row::NoGroup, Row::Blank]);
         }
+        // The filter hides rows only: the header and the facts count the
+        // whole map. A group or the heading shows with a PR that passes.
+        let filter: Option<Query<OverlapPr<'_>>> = self
+            .query
+            .as_ref()
+            .map(|q| q.applied().cast())
+            .filter(|q| !q.is_empty());
+        let now = self.now_ms.get();
+        fn pass<'a>(f: Option<&Query<OverlapPr<'a>>>, row: &OverlapPr<'a>, now: i64) -> bool {
+            f.is_none_or(|f| f.matches(row, now))
+        }
+        // One PR can be in two groups: count PRs, not rows.
+        let mut shown = std::collections::HashSet::new();
         for (g, group) in map.groups.iter().enumerate() {
+            let members: Vec<usize> = (0..group.prs.len())
+                .filter(|&m| {
+                    let row = OverlapPr {
+                        pr: &group.prs[m].pr,
+                        paths: &group.paths,
+                        lower: &self.lower[g],
+                    };
+                    pass(filter.as_ref(), &row, now)
+                })
+                .collect();
+            if members.is_empty() {
+                continue;
+            }
+            shown.extend(members.iter().map(|&m| &group.prs[m].pr.id));
             self.rows.push(Row::Group(g));
-            for m in 0..group.prs.len() {
+            for m in members {
                 self.items.push(self.rows.len());
                 self.rows.push(Row::Member(g, m));
             }
             self.rows.push(Row::Paths(g));
             self.rows.push(Row::Blank);
         }
-        if !map.not_known.is_empty() {
+        let not_known: Vec<usize> = (0..map.not_known.len())
+            .filter(|&i| {
+                let row = OverlapPr {
+                    pr: &map.not_known[i].pr,
+                    paths: &[],
+                    lower: &[],
+                };
+                pass(filter.as_ref(), &row, now)
+            })
+            .collect();
+        if !not_known.is_empty() {
+            shown.extend(not_known.iter().map(|&i| &map.not_known[i].pr.id));
             self.rows.push(Row::NotKnownHead);
-            for i in 0..map.not_known.len() {
+            for i in not_known {
                 self.items.push(self.rows.len());
                 self.rows.push(Row::NotKnown(i));
             }
         }
+        // A PR whose files are not known is in no group.
+        let all = self.counts.0 + map.not_known.len();
+        let shown = shown.len();
+        self.passing = (shown, all);
+        if shown == 0 && all > 0 {
+            self.rows.push(Row::NoMatch);
+        }
+        let at = |id: &ngt_proto::PrId, group: Option<usize>| {
+            self.items.iter().position(|&r| {
+                group.is_none_or(|g| matches!(self.rows[r], Row::Member(x, _) if x == g))
+                    && self.pr_at(r).is_some_and(|p| p.id == *id)
+            })
+        };
         self.sel = before
             .and_then(|id| {
-                self.items
-                    .iter()
-                    .position(|r| self.pr_at(*r).is_some_and(|p| p.id == id))
+                group
+                    .and_then(|g| at(&id, Some(g)))
+                    .or_else(|| at(&id, None))
             })
             // A PR that is gone leaves the cursor in its place (NEX-257).
             .unwrap_or(self.sel)
@@ -545,6 +653,13 @@ impl OverlapView {
                 Line::styled(fit(&text, cols, t.icons.ellipsis), t.muted)
             }
             Row::Blank => Line::default(),
+            Row::NoMatch => Line::styled(
+                format!(
+                    "   No PR matches /{}. Esc clears the filter.",
+                    clean(self.query.as_ref().map_or("", FilterLine::text))
+                ),
+                t.muted,
+            ),
             Row::NoGroup => Line::styled(
                 match (map.prs, map.not_known.len()) {
                     (0, _) => "   No open PR in your sections. r reads again.",
@@ -679,9 +794,52 @@ impl Component for OverlapView {
         KEYS
     }
 
+    fn typing_hints(&self) -> Option<&'static [Entry]> {
+        self.query
+            .as_ref()
+            .filter(|q| q.editing())
+            .map(FilterLine::typing_hints)
+    }
+
+    fn typing(&self) -> bool {
+        self.query.as_ref().is_some_and(FilterLine::editing)
+    }
+
+    fn handle_key(&mut self, key: crossterm::event::KeyEvent) -> Action {
+        match self.query.as_mut().filter(|q| q.editing()) {
+            Some(q) => {
+                let step = q.key(key, &self.values);
+                self.filter_step(step)
+            }
+            None => crate::keys::dispatch(self, key),
+        }
+    }
+
+    fn handle_paste(&mut self, text: &str) -> Action {
+        match self.query.as_mut().filter(|q| q.editing()) {
+            Some(q) => {
+                let step = q.paste(text);
+                self.filter_step(step)
+            }
+            None => Action::None,
+        }
+    }
+
+    fn render_over(&self, frame: &mut Frame, area: Rect, ctx: &Ctx<'_>) {
+        if let Some(q) = self.query.as_ref().filter(|_| self.map.is_some()) {
+            let above = Rect {
+                height: area.height.saturating_sub(1),
+                ..area
+            };
+            q.render_popup(frame, above, ctx.theme, &self.values);
+        }
+    }
+
     fn available(&self, index: usize) -> bool {
         match index {
             SYNC => true,
+            FILTER => self.map.is_some(),
+            CLEAR => self.query.is_some(),
             // Only where the preview fits (NEX-44, as the list's).
             PREVIEW => self.pane.room(),
             SCROLL_PREVIEW => self.pane.on() && self.chosen().is_some(),
@@ -737,6 +895,11 @@ impl Component for OverlapView {
                     .map_or(Action::Consumed, |p| Action::Ci(Box::new(p.clone())));
             }
             (SYNC, _) => return Action::Send(Command::SyncSections),
+            (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
+            (CLEAR, _) => {
+                self.query = None;
+                self.build(true);
+            }
             (PREVIEW, _) => return Action::Send(self.pane.toggle('p')),
             (SCROLL_PREVIEW, code) => self.pane.scroll(code == KeyCode::Char('J')),
             (BROWSE, _) => {
@@ -754,11 +917,26 @@ impl Component for OverlapView {
     }
 
     fn update(&mut self, event: &AppEvent) {
+        if let Update::Values(values) = event {
+            self.values = values.clone();
+        }
         match event {
             Update::Overlap(map) => {
                 self.map = Some(Arc::clone(map));
                 self.error = None;
-                self.build();
+                // Once per map, not on each key of `/` (NEX-389).
+                let files: std::collections::HashSet<(&str, &str)> = map
+                    .groups
+                    .iter()
+                    .flat_map(|g| g.paths.iter().map(|p| (g.repo.as_str(), p.as_str())))
+                    .collect();
+                self.counts = (map.overlapping(), files.len());
+                self.lower = map
+                    .groups
+                    .iter()
+                    .map(|g| g.paths.iter().map(|p| p.to_lowercase()).collect())
+                    .collect();
+                self.build(false);
             }
             Update::OverlapFailed(e) => self.error = Some(e.clone()),
             Update::Syncing(on) => self.syncing = *on,
@@ -783,6 +961,18 @@ impl Component for OverlapView {
             return;
         }
         let t = ctx.theme;
+        self.now_ms.set(ctx.now_ms);
+        // The filter's row at the bottom, as the lists' (NEX-159): what it
+        // hides is always counted.
+        let body = match &self.query {
+            Some(q) if q.shown() => {
+                let [body, row] =
+                    Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(body);
+                q.render_row(frame, row, t, &self.values, self.passing);
+                body
+            }
+            _ => body,
+        };
         // The preview beside the rows (founder, 2026-11-05).
         let body = match (self.chosen_row(), self.chosen()) {
             (Some(row), Some(pr)) if self.pane.on() => self.pane.render(
