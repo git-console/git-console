@@ -1,0 +1,89 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>PR journey mockup</title>
+<style>
+  .tabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
+  .tabs button{font:inherit;font-size:13px;padding:6px 12px;border-radius:var(--radius);border:1px solid var(--border);background:var(--secondary);color:var(--secondary-foreground);cursor:pointer}
+  .tabs button.on{background:var(--primary);color:var(--primary-foreground);border-color:var(--primary)}
+  .term{background:var(--code-background);border-radius:var(--radius);padding:16px;overflow-x:auto;margin:0 0 12px}
+  pre{margin:0;font-family:var(--font-mono);font-size:12.5px;line-height:1.45;color:var(--foreground)}
+  .f{color:var(--muted-foreground)} .ok{color:var(--success)} .bad{color:var(--destructive)}
+  .w{color:var(--warning)} .a{color:var(--info)} .b{font-weight:600}
+  h3{font-size:14px;margin:14px 0 6px} p{margin:4px 0 10px;font-size:13.5px;color:var(--muted-foreground)}
+  .pane{display:none} .pane.on{display:block}
+</style></head><body>
+<div class="tabs" id="tabs">
+  <button data-p="A" class="on">A · Journey line (recommended)</button>
+  <button data-p="B">B · Stage ladder</button>
+  <button data-p="C">C · Life + Waits</button>
+  <button data-p="L">Base-moved list (B key)</button>
+</div>
+
+<div class="pane on" id="A">
+<p>The Life line grows into the Journey line. Same place, same height plus one row. Facts column is 72 cells wide from 160 columns.</p>
+<h3>Open PR, approved and queued</h3>
+<div class="term"><pre><span class="f"> Base   </span> <span class="ok">✓</span> no conflicts with main <span class="f">(as of 2m ago)</span>
+         <span class="w">moved</span> 34 commits, 12 PRs since your merge base · <span class="w b">2 touch your</span>
+         <span class="w b">files</span> <span class="f">· B list</span>
+<span class="f"> Review </span> <span class="ok">☑</span> approved <span class="f">(as of 2m ago)</span>
+<span class="f"> CI     </span> <span class="ok">✓</span> passing <span class="f">(as of 1m ago)</span>
+<span class="f"> Journey</span> <span class="f">◦─◦──</span><span class="a">◉</span><span class="f">───────────</span><span class="ok">☑</span><span class="f">─</span><span class="a">◉</span>
+         <span class="f">ready</span> +5h · <span class="f">first review</span> +2d <span class="f">(bot +9h)</span> · <span class="f">approved</span> +1d · <span class="f">queued</span>
+         +20m · <span class="a">in queue 18m</span></pre></div>
+<h3>Merged and released</h3>
+<div class="term"><pre><span class="f"> Journey</span> <span class="f">◦─◦──</span><span class="a">◉</span><span class="f">──────</span><span class="ok">☑</span><span class="f">─</span><span class="a">◉</span><span class="f">─</span><span class="ok">✓</span><span class="f">──</span><span class="ok">✓</span><span class="f">──────────</span><span class="ok">✓</span>
+         <span class="f">ready</span> +5h · <span class="f">first review</span> +2d <span class="f">(bot +9h)</span> · <span class="f">approved</span> +1d · <span class="f">queued</span>
+         +20m · <span class="f">merged</span> +42m <span class="f">by alice</span> · <span class="f">CI on main</span> <span class="ok">✓</span> +18m · <span class="ok">v2.102.0</span> +3d</pre></div>
+<h3>Merged, CI on main red, not released yet</h3>
+<div class="term"><pre><span class="f"> Journey</span> <span class="f">◦──</span><span class="a">◉</span><span class="f">────</span><span class="ok">☑</span><span class="f">─</span><span class="ok">✓</span><span class="f">──</span><span class="bad">✗</span><span class="f">┄┄┄┄┄┄┄┄</span><span class="w">?</span>
+         <span class="f">first review</span> +1d · <span class="f">approved</span> +3h · <span class="f">merged</span> +10m · <span class="f">CI on main</span> <span class="bad">✗ +22m</span>
+         · <span class="w">not released (3 commits since v2.101.4)</span></pre></div>
+<h3>kubernetes style (prow labels, no checks on master), ascii icons</h3>
+<div class="term"><pre><span class="f"> Base   </span> + no conflicts with master <span class="f">(as of 2m ago)</span>
+         <span class="w">moved</span> 41 commits since your merge base · <span class="f">PRs not known (base</span>
+         <span class="f">older than 30 days)</span>
+<span class="f"> Journey</span> <span class="f">o-----</span><span class="a">*</span><span class="f">----------------------------------</span>
+         <span class="f">first review</span> +1d · <span class="w">no GitHub approval</span> · <span class="f">not queued</span> · open 6d</pre></div>
+</div>
+
+<div class="pane" id="B">
+<p>One row per stage. Clear, but 9 rows: too tall at 80x24, so it folds under <b>b</b> (closed by default).</p>
+<div class="term"><pre><span class="f"> Journey stage          when        wait</span>
+         <span class="f">◦</span> opened       5d ago
+         <span class="a">◉</span> first review 3d ago      2d     <span class="f">bot 9h before</span>
+         <span class="ok">☑</span> approved     2d ago      1d
+         <span class="a">◉</span> queued       3h ago      20m    <span class="w">removed 1×: CI failed</span>
+         <span class="ok">✓</span> merged       3h ago      42m    <span class="f">by alice</span>
+         <span class="ok">✓</span> CI on main   3h ago      18m
+         <span class="w">?</span> v2.102.0     <span class="w">not yet</span>            <span class="f">3 commits wait to ship</span></pre></div>
+<p>Folded (default):</p>
+<div class="term"><pre><span class="f"> Journey</span> merged 3h ago <span class="f">· 7 stages · b open</span></pre></div>
+</div>
+
+<div class="pane" id="C">
+<p>Smallest change: Life stays, a Waits line is added. The story stays split over Life, Waits and Landed.</p>
+<div class="term"><pre><span class="f"> Life   </span> <span class="f">◦───</span><span class="a">◉</span><span class="f">──────────────────────────────</span><span class="ok">☑</span><span class="f">─</span><span class="ok">✓</span>
+         <span class="a">◉</span> first review after 2d  <span class="ok">☑</span> approved 1d  <span class="ok">✓</span> merged 42m
+<span class="f"> Waits  </span> draft 5h · to review 2d · to approval 1d · queue 42m · to CI 18m
+         · to release 3d
+<span class="f"> Landed </span> <span class="ok">✓</span> CI on main · <span class="ok">v2.102.0</span></pre></div>
+</div>
+
+<div class="pane" id="L">
+<p>The list behind the base-moved line. PRs that touch your files come first, marked. Opens over the PR view.</p>
+<div class="term"><pre><span class="b"> Base moved</span> <span class="f">main since 3f2a91c (4d ago) · 34 commits · 12 PRs ·</span> <span class="w b">2 touch your files</span>
+ <span class="w">✦</span> #4821  2h ago  lena-s   Rework session store            <span class="w">src/session.rs</span>
+ <span class="w">✦</span> #4809  1d ago  ana-p    Split the token cache           <span class="w">src/client.rs</span>
+   #4818  5h ago  ana-p    Bump tokio
+   #4815  9h ago  <span class="f">bot</span> renovate  Update actions/checkout
+   <span class="f">… 8 more · 22 commits without a PR</span>
+<span class="f"> enter open · d diff · esc close</span></pre></div>
+</div>
+
+<script>
+document.getElementById('tabs').addEventListener('click',e=>{
+  const p=e.target.dataset&&e.target.dataset.p; if(!p) return;
+  document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.p===p));
+  document.querySelectorAll('.pane').forEach(d=>d.classList.toggle('on',d.id===p));
+});
+</script>
+</body></html>

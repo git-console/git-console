@@ -57,6 +57,7 @@ the founder are tracked in Linear, not here.
 | `55-delta-walks.md` | Delta walks for large sections: what only the full walk reads (CI, read mark, stack), a design with a margin, a count check and by-ID reads for running CI, a cost model, the simpler choice of slowing the walk by size, and the decisions and evidence needed first | #461 |
 | `56-recovery-soak.md` | A 30-minute soak with the CLI on the TUI's cache: 60 CLI runs and the integrity checks pass; `doctor --verify` warns about a right landed link when GitHub lists no PR for a merge commit; one 43 s doctor run; RSS not settled on a new cache | #413 |
 | `57-preview-facts-and-cost.md` | Preserve force-push PR links, fix the shared sync hint, narrow preview reads and reuse unchanged render data; regression probes and latency measurements | Founder-requested follow-up |
+| `59-pr-journey-and-base-drift.md` | PR journey and base drift: what the cache holds per stage, the missing timeline fields (1 point on the detail query), merge base by REST compare page 2, matching failed jobs on the base, how Graphite, LinearB, Swarmia, GitLab and release bots show it; the Life line's author-review bug; layout mockup in `59-mockups/`; founder decisions | NEX-235 |
 
 ## Corrections to the handoff brief found by this research
 - Synchronized output is not automatic in ratatui 0.30. We wrap every draw in
