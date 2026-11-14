@@ -1477,11 +1477,12 @@ impl Component for CiBoardView {
     /// The chosen row and the rows ahead of it, PRs only (NEX-94, #460):
     /// a branch row has no PR to read.
     fn wants_prefetch(&mut self) -> Option<Command> {
+        use ngt_core::cache::PrefetchWant;
         let ahead = self.prefetch.rows(Some(self.sel), self.rows.len());
-        let want: Vec<ngt_proto::PrId> = ahead
+        let want: Vec<PrefetchWant> = ahead
             .into_iter()
             .filter_map(|k| self.rows.get(k).and_then(|&r| self.pr_of(r)))
-            .map(|p| p.id.clone())
+            .map(|p| PrefetchWant::Id(p.id.clone()))
             .collect();
         self.prefetch.ask(want)
     }

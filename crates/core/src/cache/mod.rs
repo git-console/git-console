@@ -20,7 +20,7 @@ pub use read::Window;
 pub use read::bodies_code;
 pub use read::{
     CheckMedian, MEDIAN_FROM, PrDetailView, PrDetailsView, PrPreview, PrSummary, PrView,
-    ScheduleState, SectionView, SyncError, SyncStatus,
+    PrefetchRead, PrefetchWant, ScheduleState, SectionView, SyncError, SyncStatus,
 };
 pub use write::{
     CheckKind, CheckRecord, CommentRecord, CommitMessage, Conversation, ConversationComment,
@@ -1388,21 +1388,33 @@ impl Cache {
         .await
     }
 
-    /// The first of `ids` whose stored detail is missing or older than
-    /// its list row, with its node ID: the prefetch's next PR (NEX-94).
-    pub async fn prefetch_pick(&self, ids: Vec<PrId>) -> Result<Option<(PrId, String)>> {
+    /// The first of `wants` whose stored detail is missing or older than
+    /// its list row, or wanted by number and not stored at all, and how
+    /// to read it: the prefetch's next PR (NEX-94, NEX-381). PRs in `skip`
+    /// are passed over: another fetch reads them.
+    pub async fn prefetch_pick(
+        &self,
+        wants: Vec<PrefetchWant>,
+        skip: Vec<PrId>,
+    ) -> Result<Option<(PrefetchWant, PrefetchRead)>> {
         let host = self.account.host.clone();
         self.read(move |conn| {
-            read::prefetch_pick(conn, &host, &ids).map(|rows| rows.into_iter().next())
+            read::prefetch_pick(conn, &host, &wants, &skip).map(|rows| rows.into_iter().next())
         })
         .await
     }
 
-    /// At most three missing or old details, in wanted order. One narrow
-    /// cache read; duplicate and foreign-host IDs are skipped.
-    pub async fn prefetch_picks(&self, ids: Vec<PrId>) -> Result<Vec<(PrId, String)>> {
+    /// At most three missing or old details, in wanted order, or one PR
+    /// to read by number (NEX-381): it ends a batch. One narrow cache
+    /// read; duplicate and foreign-host IDs, and those in `skip`, are
+    /// passed over.
+    pub async fn prefetch_picks(
+        &self,
+        wants: Vec<PrefetchWant>,
+        skip: Vec<PrId>,
+    ) -> Result<Vec<(PrefetchWant, PrefetchRead)>> {
         let host = self.account.host.clone();
-        self.read(move |conn| read::prefetch_pick(conn, &host, &ids))
+        self.read(move |conn| read::prefetch_pick(conn, &host, &wants, &skip))
             .await
     }
 

@@ -538,6 +538,14 @@ impl Preview {
             })
     }
 
+    /// The cache's last answer for `key` was that it holds the PR. Until
+    /// that answer, and when the cache lacks the PR, the pane reads a
+    /// landed or activity row's PR from the host itself
+    /// (`FetchPreview`): a prefetch of it would read it twice (NEX-381).
+    pub fn holds(&self, key: &Key) -> bool {
+        matches!(self.stored(key), Some(Read::Stored(_)))
+    }
+
     /// The cache's last answer for `key` was that it holds no such PR.
     fn missing(&self, key: &Key) -> bool {
         matches!(self.stored(key), Some(Read::Missing | Read::HostFailed(_)))

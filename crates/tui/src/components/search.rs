@@ -749,6 +749,7 @@ impl Component for SearchView {
     /// While the input has the keys, only once the chosen hit stayed for
     /// the preview's dwell, as `wants_preview`: each key gives new hits.
     fn wants_prefetch(&mut self) -> Option<Command> {
+        use ngt_core::cache::PrefetchWant;
         let settled = self
             .chosen()
             .is_some_and(|i| self.pane.settled(&Self::below(&i).want()));
@@ -760,10 +761,10 @@ impl Component for SearchView {
             .as_deref()
             .map_or(0, |f| f.hits.len() + f.commits.len());
         let ahead = self.prefetch.rows(Some(self.sel), len);
-        let want: Vec<ngt_proto::PrId> = ahead
+        let want: Vec<PrefetchWant> = ahead
             .into_iter()
             .filter_map(|i| match self.item(i) {
-                Some(Item::Pr(h)) => Some(h.pr.id.clone()),
+                Some(Item::Pr(h)) => Some(PrefetchWant::Id(h.pr.id.clone())),
                 _ => None,
             })
             .collect();

@@ -248,6 +248,8 @@ pub struct ActivityView {
     /// (founder, 2026-11-05); `p` hides it for the account.
     preview: super::preview::Preview,
     pane: super::preview::Shared,
+    /// The PRs the session was last asked to prefetch (NEX-381).
+    prefetch: super::prefetch::Prefetch,
     /// The tab on screen (NEX-314), and the events that pass `/` grouped
     /// by PR, with each group's words and how many groups all events
     /// make. Built with the rows, never in a frame.
@@ -480,6 +482,7 @@ impl ActivityView {
             heat: None,
             preview: super::preview::Preview::default(),
             pane: super::preview::Shared::default(),
+            prefetch: super::prefetch::Prefetch::default(),
             tab: 0,
             groups: Vec::new(),
             said: Vec::new(),
@@ -659,7 +662,12 @@ impl ActivityView {
     /// The event the cursor is on; on a group (NEX-314), its newest
     /// event: Enter, `d`, `C` and `o` act on it as on that event's row.
     fn chosen(&self) -> Option<&FeedRow> {
-        match self.rows.get(self.sel)? {
+        self.event_at(self.sel)
+    }
+
+    /// The event at row `at`; on a group, its newest event, as `chosen`.
+    fn event_at(&self, at: usize) -> Option<&FeedRow> {
+        match self.rows.get(at)? {
             Row::Event(i) => self.feed.as_ref()?.rows.get(*i),
             Row::Group(g) => self
                 .feed
@@ -2002,10 +2010,37 @@ impl Component for ActivityView {
         self.preview.wants(key, 0)
     }
 
+    /// The chosen event's PR and the PRs of the rows ahead of it, by
+    /// repo and number, as the list does (NEX-94, NEX-381): an event or
+    /// a branch with no known PR asks for nothing. While the pane shows,
+    /// it reads the chosen PR from the host itself when the cache lacks
+    /// it.
+    fn wants_prefetch(&mut self) -> Option<Command> {
+        let ahead = self.prefetch.rows(Some(self.sel), self.rows.len());
+        // The pane's own PR, while the pane reads it: on any row.
+        let skip = self
+            .chosen()
+            .and_then(Self::preview_key)
+            .filter(|key| self.preview_on() && !self.preview.holds(key));
+        let want: Vec<ngt_core::cache::PrefetchWant> = ahead
+            .into_iter()
+            .filter_map(|at| {
+                let row = self.event_at(at)?;
+                let number = row.pr?;
+                (Self::preview_key(row) != skip).then(|| ngt_core::cache::PrefetchWant::Number {
+                    repo: row.repo.clone(),
+                    number,
+                })
+            })
+            .collect();
+        self.prefetch.ask(want)
+    }
+
     /// On top again, or a read was lost (NEX-145): the preview reads
-    /// again.
+    /// again, and the prefetch asks again.
     fn came_back(&mut self) {
         self.preview.came_back();
+        self.prefetch.came_back();
         // A compare found while another view was on top must not open
         // over this one later (NEX-289).
         self.comparing = None;

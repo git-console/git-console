@@ -105,6 +105,9 @@ struct State {
     /// Answers for `pr_by_number`, and what each call asked for.
     by_number: Mutex<VecDeque<Result<PrDetailRecord>>>,
     by_number_calls: Mutex<Vec<(String, u64)>>,
+    /// Holds the next `pr_by_number` call, after it counts, until the
+    /// sender fires or drops.
+    by_number_gate: Mutex<Option<oneshot::Receiver<()>>>,
     /// Answers for `repo_activity`, and what each call asked for.
     activity: Mutex<VecDeque<Result<crate::events::ActivityPage>>>,
     activity_calls: Mutex<Vec<ActivityCall>>,
@@ -756,6 +759,10 @@ impl Provider for Fake {
             .lock()
             .unwrap()
             .push((full_name.to_owned(), number));
+        let gate = self.0.by_number_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
         let next = self.0.by_number.lock().unwrap().pop_front();
         next.unwrap_or_else(|| Err(Error::Internal("no by-number answer".into())))
     }
@@ -3257,6 +3264,11 @@ async fn prefetch_session(name: &str, n: u64) -> (Run, Arc<State>, Dir) {
     (run, state, dir)
 }
 
+/// A prefetch wish of list rows, by stable ID.
+fn by_id<const N: usize>(ids: [PrId; N]) -> Vec<PrefetchWant> {
+    ids.into_iter().map(PrefetchWant::Id).collect()
+}
+
 /// Let the session work until `pr_detail` was called `n` times, at most
 /// `within` of paused time. Prefetch sends no update to wait on.
 async fn detail_calls_reach(state: &State, n: usize, within: Duration) {
@@ -3277,7 +3289,8 @@ async fn detail_calls_reach(state: &State, n: usize, within: Duration) {
 async fn a_prefetched_pr_opens_without_a_fetch() {
     fresh_clock();
     let (mut run, state, _dir) = prefetch_session("prefetch-open", 3).await;
-    run.send(Command::Prefetch(vec![pr_id(2), pr_id(3)])).await;
+    run.send(Command::Prefetch(by_id([pr_id(2), pr_id(3)])))
+        .await;
     detail_calls_reach(&state, 2, Duration::from_secs(5)).await;
     let mut asked = state.detail_nodes.lock().unwrap().clone();
     asked.sort();
@@ -3299,7 +3312,8 @@ async fn a_prefetched_pr_opens_without_a_fetch() {
     // Closed (an open PR refreshes every 15 s), the same wish again, and
     // a sync: nothing changed, so nothing is read.
     run.send(Command::Close).await;
-    run.send(Command::Prefetch(vec![pr_id(3), pr_id(2)])).await;
+    run.send(Command::Prefetch(by_id([pr_id(3), pr_id(2)])))
+        .await;
     run.sync_done().await;
     assert_eq!(state.detail_calls.lock().unwrap().len(), 2);
 }
@@ -3335,7 +3349,7 @@ async fn the_preview_reads_the_cache_and_follows_its_prefetch() {
     run.send(Command::Preview(pr_id(3))).await;
     run.until(|u| matches!(u, Update::Preview { .. })).await;
     let before = run.seen.len();
-    run.send(Command::Prefetch(vec![pr_id(3)])).await;
+    run.send(Command::Prefetch(by_id([pr_id(3)]))).await;
     let u = run
         .until(|u| matches!(u, Update::Preview { pr: Some(p), .. } if p.detail.is_some()))
         .await;
@@ -3360,7 +3374,7 @@ async fn a_prefetch_waits_until_the_cursor_rests() {
     fresh_clock();
     let (run, state, _dir) = prefetch_session("prefetch-dwell", 6).await;
     for n in 1..=5 {
-        run.send(Command::Prefetch(vec![pr_id(n)])).await;
+        run.send(Command::Prefetch(by_id([pr_id(n)]))).await;
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     assert!(
@@ -3389,7 +3403,7 @@ async fn prefetch_waits_for_the_budget_but_the_user_does_not() {
         limit: 5_000,
         reset_ms,
     });
-    run.send(Command::Prefetch(vec![pr_id(1)])).await;
+    run.send(Command::Prefetch(by_id([pr_id(1)]))).await;
     tokio::time::sleep(Duration::from_secs(5)).await;
     assert!(
         state.detail_calls.lock().unwrap().is_empty(),
@@ -3419,16 +3433,18 @@ async fn a_prefetch_the_cursor_left_is_dropped() {
     let (run, state, _dir) = prefetch_session("prefetch-left", 3).await;
     let (_hold, gate) = oneshot::channel();
     *state.detail_gate.lock().unwrap() = Some(gate);
-    run.send(Command::Prefetch(vec![pr_id(1), pr_id(2)])).await;
+    run.send(Command::Prefetch(by_id([pr_id(1), pr_id(2)])))
+        .await;
     detail_calls_reach(&state, 1, Duration::from_secs(5)).await;
-    run.send(Command::Prefetch(vec![pr_id(2), pr_id(1)])).await;
+    run.send(Command::Prefetch(by_id([pr_id(2), pr_id(1)])))
+        .await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(
         state.detail_calls.lock().unwrap().len(),
         1,
         "still wanted: runs on"
     );
-    run.send(Command::Prefetch(vec![pr_id(3)])).await;
+    run.send(Command::Prefetch(by_id([pr_id(3)]))).await;
     detail_calls_reach(&state, 2, Duration::from_secs(5)).await;
     assert_eq!(*state.detail_nodes.lock().unwrap(), ["PR_1", "PR_3"]);
 }
@@ -3441,7 +3457,8 @@ async fn opening_a_pr_drops_its_own_prefetch() {
     let (mut run, state, _dir) = prefetch_session("prefetch-open-own", 2).await;
     let (_hold, gate) = oneshot::channel();
     *state.detail_gate.lock().unwrap() = Some(gate);
-    run.send(Command::Prefetch(vec![pr_id(1), pr_id(2)])).await;
+    run.send(Command::Prefetch(by_id([pr_id(1), pr_id(2)])))
+        .await;
     detail_calls_reach(&state, 1, Duration::from_secs(5)).await;
     run.send(Command::Open(pr_id(1))).await;
     run.until(|u| matches!(u, Update::Pr(p) if p.detail.is_some()))
@@ -3456,6 +3473,395 @@ async fn opening_a_pr_drops_its_own_prefetch() {
         nodes,
         ["PR_1", "PR_1", "PR_2"],
         "the held prefetch, then the open's read and the next prefetch"
+    );
+}
+
+/// A landed or activity row's PR in a prefetch wish (NEX-381).
+fn by_number(repo: &str, number: u64) -> PrefetchWant {
+    PrefetchWant::Number {
+        repo: repo.into(),
+        number,
+    }
+}
+
+/// Let the session work until `pr_by_number` was called `n` times, at
+/// most `within` of paused time.
+async fn by_number_calls_reach(state: &State, n: usize, within: Duration) {
+    let end = tokio::time::Instant::now() + within;
+    while state.by_number_calls.lock().unwrap().len() < n {
+        assert!(
+            tokio::time::Instant::now() < end,
+            "fewer than {n} by-number calls"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// NEX-381: landed and activity want PRs by repo and number. One the
+/// cache does not hold is read by number in the background lane and
+/// stored; one it holds, in any case of its repo's name, has its detail
+/// read as the list's does. The pane that shows it reads it again, and
+/// Enter then finds it in the cache.
+#[tokio::test(start_paused = true)]
+async fn a_pr_wanted_by_number_is_prefetched_and_found_in_the_cache() {
+    fresh_clock();
+    let (mut run, state, _dir) = prefetch_session("prefetch-number", 2).await;
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .push_back(Ok(detail_of(5, "SUCCESS")));
+    run.send(Command::PreviewNumber(numbered(5))).await;
+    let u = run
+        .until(|u| matches!(u, Update::PreviewNumber { .. }))
+        .await;
+    assert_eq!(previewed_number(&u), Some((5, None)), "not cached yet");
+    run.send(Command::Prefetch(vec![
+        by_number("org/app", 5),
+        by_number("ORG/app", 1),
+    ]))
+    .await;
+    let u = run
+        .until(|u| matches!(u, Update::PreviewNumber { view: Some(_), .. }))
+        .await;
+    assert_eq!(
+        previewed_number(&u),
+        Some((5, Some(5))),
+        "the pane reads it"
+    );
+    detail_calls_reach(&state, 1, Duration::from_secs(5)).await;
+    assert_eq!(
+        *state.by_number_calls.lock().unwrap(),
+        [("org/app".to_owned(), 5)]
+    );
+    assert_eq!(
+        state.lanes_of("pr_by_number"),
+        [crate::provider::Lane::Background]
+    );
+    assert_eq!(
+        *state.detail_nodes.lock().unwrap(),
+        ["PR_1"],
+        "stored, no detail"
+    );
+
+    run.send(Command::Find(target("org/app", 5))).await;
+    let u = run
+        .until(|u| matches!(u, Update::Found { .. } | Update::FindFailed { .. }))
+        .await;
+    assert_eq!(found_number(&u), Some(5), "{u:?}");
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(
+        state.by_number_calls.lock().unwrap().len(),
+        1,
+        "from the cache"
+    );
+    assert_eq!(state.detail_calls.lock().unwrap().len(), 1);
+}
+
+/// Review of #550: a wish by number names the open PR, whose detail the
+/// open reads now. The prefetch passes it over and reads the next row at
+/// once, as for a wish by ID; it does not wait a minute.
+#[tokio::test(start_paused = true)]
+async fn a_prefetch_by_number_passes_over_the_open_pr() {
+    fresh_clock();
+    let (run, state, _dir) = prefetch_session("prefetch-number-open", 2).await;
+    let (_hold, gate) = oneshot::channel();
+    *state.detail_gate.lock().unwrap() = Some(gate);
+    run.send(Command::Open(pr_id(1))).await;
+    detail_calls_reach(&state, 1, Duration::from_secs(5)).await;
+    run.send(Command::Prefetch(vec![
+        by_number("org/app", 1),
+        by_number("org/app", 2),
+    ]))
+    .await;
+    detail_calls_reach(&state, 2, Duration::from_secs(5)).await;
+    assert_eq!(
+        *state.detail_nodes.lock().unwrap(),
+        ["PR_1", "PR_2"],
+        "the held open, then the next row"
+    );
+}
+
+/// Review of #550: the cursor moves onto the row its prefetch reads, with
+/// the pane on. The pane names that PR, so the wish leaves it out, and
+/// the pane asks for it from the host. The running read is kept and
+/// answers the pane: the PR is read once, and the next row after it.
+#[tokio::test(start_paused = true)]
+async fn the_pane_takes_the_prefetch_of_its_pr() {
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("prefetch-number-pane").await;
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .extend([Ok(detail_of(5, "SUCCESS")), Ok(detail_of(6, "SUCCESS"))]);
+    let (hold, gate) = oneshot::channel();
+    *state.by_number_gate.lock().unwrap() = Some(gate);
+    run.send(Command::Prefetch(vec![
+        by_number("org/app", 5),
+        by_number("org/app", 6),
+    ]))
+    .await;
+    by_number_calls_reach(&state, 1, Duration::from_secs(5)).await;
+    // The cursor on #5: the pane's read first, then the wish without it,
+    // then the pane's host read after its dwell.
+    run.send(Command::PreviewNumber(numbered(5))).await;
+    let u = run
+        .until(|u| matches!(u, Update::PreviewNumber { .. }))
+        .await;
+    assert_eq!(previewed_number(&u), Some((5, None)), "not stored yet");
+    run.send(Command::Prefetch(vec![by_number("org/app", 6)]))
+        .await;
+    run.send(Command::FetchPreview(numbered(5))).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(
+        state.by_number_calls.lock().unwrap().len(),
+        1,
+        "#5 is read once, and #6 waits for it"
+    );
+    hold.send(()).unwrap();
+    let u = run
+        .until(|u| matches!(u, Update::PreviewNumber { view: Some(_), .. }))
+        .await;
+    assert_eq!(previewed_number(&u), Some((5, Some(5))), "the pane has it");
+    by_number_calls_reach(&state, 2, Duration::from_secs(5)).await;
+    let calls: Vec<u64> = state
+        .by_number_calls
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, n)| *n)
+        .collect();
+    assert_eq!(calls, [5, 6]);
+    assert_eq!(
+        state.lanes_of("pr_by_number"),
+        [
+            crate::provider::Lane::Background,
+            crate::provider::Lane::Background
+        ]
+    );
+}
+
+/// Review of #550: when the prefetch the pane waits for fails, the pane
+/// reads its PR itself, in the user lane.
+#[tokio::test(start_paused = true)]
+async fn the_pane_reads_its_pr_when_the_prefetch_it_waits_for_fails() {
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("prefetch-number-pane-fails").await;
+    state.by_number.lock().unwrap().extend([
+        Err(Error::Internal("the host failed".into())),
+        Ok(detail_of(5, "SUCCESS")),
+    ]);
+    // The pane shows #5 first: nothing waits while the read is held, or
+    // the paused clock runs to the read's timeout.
+    run.send(Command::PreviewNumber(numbered(5))).await;
+    run.until(|u| matches!(u, Update::PreviewNumber { .. }))
+        .await;
+    let (hold, gate) = oneshot::channel();
+    *state.by_number_gate.lock().unwrap() = Some(gate);
+    run.send(Command::Prefetch(vec![by_number("org/app", 5)]))
+        .await;
+    by_number_calls_reach(&state, 1, Duration::from_secs(5)).await;
+    run.send(Command::Prefetch(vec![])).await;
+    run.send(Command::FetchPreview(numbered(5))).await;
+    // The session takes both commands before the read ends.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        state.lanes_of("pr_by_number"),
+        [crate::provider::Lane::Background],
+        "the pane waits for the prefetch"
+    );
+    hold.send(()).unwrap();
+    let u = run
+        .until(|u| matches!(u, Update::PreviewNumber { view: Some(_), .. }))
+        .await;
+    assert_eq!(previewed_number(&u), Some((5, Some(5))), "{u:?}");
+    assert_eq!(
+        state.lanes_of("pr_by_number"),
+        [
+            crate::provider::Lane::Background,
+            crate::provider::Lane::User
+        ]
+    );
+}
+
+/// Re-review of #550: Landed's batch reads PR 2 by number. The list comes
+/// back on top and wishes the same PR by its ID: the read goes on, so the
+/// PR is read and counted once, and the next row after it.
+#[tokio::test(start_paused = true)]
+async fn a_read_by_number_goes_on_when_a_wish_names_it_by_id() {
+    fresh_clock();
+    let (run, state, _dir) = prefetch_session("prefetch-number-then-id", 3).await;
+    let (hold, gate) = oneshot::channel();
+    *state.detail_gate.lock().unwrap() = Some(gate);
+    run.send(Command::Prefetch(vec![
+        by_number("org/app", 2),
+        by_number("org/app", 3),
+    ]))
+    .await;
+    detail_calls_reach(&state, 1, Duration::from_secs(5)).await;
+    run.send(Command::Prefetch(by_id([pr_id(2), pr_id(3)])))
+        .await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(
+        *state.detail_nodes.lock().unwrap(),
+        ["PR_2"],
+        "PR 2 is read once"
+    );
+    hold.send(()).unwrap();
+    detail_calls_reach(&state, 2, Duration::from_secs(5)).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(*state.detail_nodes.lock().unwrap(), ["PR_2", "PR_3"]);
+}
+
+/// Re-review of #550: the account changes while the old account's
+/// prefetch reads a PR by number. The new account's pane wants the same
+/// repo and number: it reads it itself, never waits for the old read.
+#[tokio::test(start_paused = true)]
+async fn a_pane_never_waits_for_the_old_accounts_prefetch() {
+    fresh_clock();
+    let dir = Dir::new("prefetch-switch");
+    let alice = Cache::open(&dir.0, &owner_of(1, "alice")).unwrap();
+    seed(&alice, vec![pr(1)], 10 * MIN).await;
+    let bob = Cache::open(&dir.0, &owner_of(2, "bob")).unwrap();
+    seed(&bob, vec![pr(1)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    let revoked = || {
+        Err(Error::Auth {
+            message: "the token was revoked".into(),
+            remediation: "Run `gh auth login` again.".into(),
+        })
+    };
+    // Alice's sync, then a refused token: the session reads the token
+    // again (NEX-76) and gets bob's.
+    state
+        .answers
+        .lock()
+        .unwrap()
+        .extend([found(vec![pr(1)]), revoked(), found(vec![pr(1)])]);
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .extend([Ok(detail_of(5, "SUCCESS")), Ok(detail_of(5, "SUCCESS"))]);
+    let (connect, _) = connects(vec![
+        ok(&state, &alice, "alice@github.com"),
+        ok(&state, &bob, "bob@github.com"),
+    ]);
+    let mut run = Run::start(Some((alice.clone(), "alice@github.com".into())), connect);
+    run.sync_done().await;
+    let (hold, gate) = oneshot::channel();
+    *state.by_number_gate.lock().unwrap() = Some(gate);
+    run.send(Command::Prefetch(vec![by_number("org/app", 5)]))
+        .await;
+    by_number_calls_reach(&state, 1, Duration::from_secs(5)).await;
+    run.until(|u| matches!(u, Update::Account { label, .. } if label == "bob@github.com"))
+        .await;
+    run.send(Command::PreviewNumber(numbered(5))).await;
+    let u = run
+        .until(|u| matches!(u, Update::PreviewNumber { .. }))
+        .await;
+    assert_eq!(previewed_number(&u), Some((5, None)), "not in bob's cache");
+    // Bob's view leaves the pane's PR out of its wish, as Landed does.
+    run.send(Command::Prefetch(vec![])).await;
+    run.send(Command::FetchPreview(numbered(5))).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    // Alice's read ends, for her cache.
+    hold.send(()).unwrap();
+    let u = tokio::time::timeout(
+        Duration::from_secs(30),
+        run.until(|u| matches!(u, Update::PreviewNumber { view: Some(_), .. })),
+    )
+    .await
+    .expect("the pane waited for the old account's read");
+    assert_eq!(previewed_number(&u), Some((5, Some(5))));
+    assert!(
+        bob.get_pr(pr_id(5)).await.unwrap().is_some(),
+        "in bob's cache"
+    );
+    assert_eq!(
+        state.lanes_of("pr_by_number"),
+        [
+            crate::provider::Lane::Background,
+            crate::provider::Lane::User
+        ]
+    );
+}
+
+/// NEX-381: a wish by number waits until the cursor rests, as one by ID
+/// does: a held key reads nothing; the row it stops on reads.
+#[tokio::test(start_paused = true)]
+async fn a_prefetch_by_number_waits_until_the_cursor_rests() {
+    fresh_clock();
+    let (run, state, _dir) = open_session("prefetch-number-dwell").await;
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .push_back(Ok(detail_of(9, "SUCCESS")));
+    for n in 5..=9 {
+        run.send(Command::Prefetch(vec![by_number("org/app", n)]))
+            .await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(
+        state.by_number_calls.lock().unwrap().is_empty(),
+        "nothing while it moves"
+    );
+    by_number_calls_reach(&state, 1, Duration::from_secs(5)).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(
+        *state.by_number_calls.lock().unwrap(),
+        [("org/app".to_owned(), 9)],
+        "only where it stopped"
+    );
+}
+
+/// NEX-381: Enter finds the PR its prefetch reads by number in the user
+/// lane, and drops that prefetch, as an open drops its own; the next
+/// prefetch need not wait for the dropped one.
+#[tokio::test(start_paused = true)]
+async fn finding_a_pr_drops_its_own_prefetch_by_number() {
+    fresh_clock();
+    let (mut run, state, _dir) = open_session("prefetch-number-find").await;
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .extend([Ok(detail_of(5, "SUCCESS")), Ok(detail_of(6, "SUCCESS"))]);
+    let (_hold, gate) = oneshot::channel();
+    *state.by_number_gate.lock().unwrap() = Some(gate);
+    run.send(Command::Prefetch(vec![
+        by_number("org/app", 5),
+        by_number("org/app", 6),
+    ]))
+    .await;
+    by_number_calls_reach(&state, 1, Duration::from_secs(5)).await;
+    run.send(Command::Find(target("org/app", 5))).await;
+    let u = run
+        .until(|u| matches!(u, Update::Found { .. } | Update::FindFailed { .. }))
+        .await;
+    assert_eq!(found_number(&u), Some(5), "{u:?}");
+    by_number_calls_reach(&state, 3, Duration::from_secs(5)).await;
+    let calls: Vec<u64> = state
+        .by_number_calls
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(_, n)| *n)
+        .collect();
+    assert_eq!(
+        calls,
+        [5, 5, 6],
+        "the held prefetch, the find's read, then the next prefetch"
+    );
+    assert_eq!(
+        state.lanes_of("pr_by_number"),
+        [
+            crate::provider::Lane::Background,
+            crate::provider::Lane::User,
+            crate::provider::Lane::Background
+        ]
     );
 }
 
@@ -3577,8 +3983,10 @@ async fn prefetch_keeps_to_its_hourly_budget() {
     fresh_clock();
     let n = PREFETCH_PER_HOUR as u64 + 10;
     let (mut run, state, _dir) = prefetch_session("prefetch-budget", n).await;
-    run.send(Command::Prefetch((1..=n).map(pr_id).collect()))
-        .await;
+    run.send(Command::Prefetch(
+        (1..=n).map(|n| PrefetchWant::Id(pr_id(n))).collect(),
+    ))
+    .await;
     detail_calls_reach(&state, PREFETCH_PER_HOUR, Duration::from_secs(60)).await;
     // The hour passes with the user here (active every 4 minutes).
     for _ in 0..16 {
@@ -7105,8 +7513,10 @@ mod diffs {
         state.walk_pages.store(10, Ordering::SeqCst);
         let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
         let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
-        run.send(Command::Prefetch((2..=6).map(pr_id).collect()))
-            .await;
+        run.send(Command::Prefetch(
+            (2..=6).map(|n| PrefetchWant::Id(pr_id(n))).collect(),
+        ))
+        .await;
         tokio::time::sleep(Duration::from_millis(2_500)).await;
         let asked = clock();
         run.send(Command::OpenDiff(pr_id(1))).await;
@@ -18743,8 +19153,10 @@ async fn warming_skips_a_section_already_known_to_be_empty() {
 async fn prefetch_batches_neighbours_after_the_selected_row() {
     fresh_clock();
     let (mut run, state, _dir) = prefetch_session("prefetch-batches", 5).await;
-    run.send(Command::Prefetch((1..=5).map(pr_id).collect()))
-        .await;
+    run.send(Command::Prefetch(
+        (1..=5).map(|n| PrefetchWant::Id(pr_id(n))).collect(),
+    ))
+    .await;
     detail_calls_reach(&state, 5, Duration::from_secs(5)).await;
     assert_eq!(
         *state.detail_batches.lock().unwrap(),
@@ -18769,8 +19181,10 @@ async fn prefetch_keeps_good_neighbours_when_one_detail_is_missing() {
         Ok(detail_of(3, "FAILURE")),
         Ok(detail_of(4, "SUCCESS")),
     ]);
-    run.send(Command::Prefetch((1..=4).map(pr_id).collect()))
-        .await;
+    run.send(Command::Prefetch(
+        (1..=4).map(|n| PrefetchWant::Id(pr_id(n))).collect(),
+    ))
+    .await;
     detail_calls_reach(&state, 4, Duration::from_secs(5)).await;
     run.send(Command::Open(pr_id(3))).await;
     let shown = run

@@ -23,7 +23,8 @@ use ngt_proto::PrId;
 use tokio::sync::mpsc;
 
 use crate::cache::{
-    Cache, PrPreview, PrRecord, PrSummary, PrView, ScheduleState, SectionFetch, SectionView,
+    Cache, PrPreview, PrRecord, PrSummary, PrView, PrefetchRead, PrefetchWant, ScheduleState,
+    SectionFetch, SectionView,
 };
 use crate::grammar::PrTarget;
 use crate::history;
@@ -777,11 +778,13 @@ pub enum Command {
     /// repo at a time (NEX-92). `Some`: only this repo (`owner/name`).
     /// The feeds say how it went.
     Resync(Option<String>),
-    /// The PRs the list would open next (NEX-94): the selected row, the 5
-    /// below it and the top 5 of the section. Their detail is fetched in
-    /// the background when it is older than their list row. Replaces the
-    /// last such list.
-    Prefetch(Vec<PrId>),
+    /// The PRs the view on top would open next (NEX-94): on the list the
+    /// selected row, the 5 below it and the top 5 of the section; landed
+    /// and activity name theirs by repo and number (NEX-381). Their
+    /// detail is fetched in the background when it is older than their
+    /// list row, or, for a PR named by number, when the cache does not
+    /// hold it. Replaces the last such list.
+    Prefetch(Vec<PrefetchWant>),
     /// Show the section at this index (in the order the session got them).
     Show(usize),
     /// The user left the PR view: stop refreshing its detail.
@@ -1881,6 +1884,28 @@ fn sane(mut s: ScheduleState, now: i64) -> ScheduleState {
     s
 }
 
+/// The PR a prefetch reads (NEX-94): the wish it serves, and the stored
+/// PR's ID; `None` while a PR not stored is read by number (NEX-381).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Prefetching {
+    want: PrefetchWant,
+    id: Option<PrId>,
+}
+
+impl Prefetching {
+    /// It reads `id`.
+    fn reads(&self, id: &PrId) -> bool {
+        self.id.as_ref() == Some(id)
+    }
+
+    /// It reads the PR `full_name` and `number` name (any case, as
+    /// `find_pr` resolves them).
+    fn reads_number(&self, full_name: &str, number: u64) -> bool {
+        matches!(&self.want, PrefetchWant::Number { repo, number: n }
+            if *n == number && repo.eq_ignore_ascii_case(full_name))
+    }
+}
+
 /// What a preview pane shows: a PR by ID (the list), a PR by repo and
 /// number, or a commit with no PR (landed and activity).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1950,9 +1975,13 @@ enum Done<P> {
         PathBuf,
         Result<Vec<(String, std::result::Result<(), String>)>>,
     ),
-    /// A prefetch (NEX-94): the PRs, the cache they were written to, and the
-    /// result.
-    Prefetched(Vec<PrId>, std::path::PathBuf, Result<Vec<Result<()>>>),
+    /// A prefetch (NEX-94): what it read, the cache it was written to,
+    /// and each PR's result with its stable ID.
+    Prefetched(
+        Vec<Prefetching>,
+        std::path::PathBuf,
+        Result<Vec<Result<PrId>>>,
+    ),
     /// A `Find` that went to the host, the cache it wrote to, and the PR.
     Found(PrTarget, std::path::PathBuf, Box<Result<PrSummary>>),
     /// An event sync of my world, and the cache it wrote to.
@@ -2357,10 +2386,10 @@ struct Session<P> {
     /// The PRs to prefetch (NEX-94), from the last `Prefetch`, and when
     /// that list last changed: a prefetch waits until it held still for
     /// `PREFETCH_DWELL`.
-    prefetch_wanted: Vec<PrId>,
+    prefetch_wanted: Vec<PrefetchWant>,
     prefetch_wanted_at: i64,
     /// The PRs the running prefetch reads.
-    prefetching: Vec<PrId>,
+    prefetching: Vec<Prefetching>,
     /// What the preview shows (NEX-254), from the last `Preview`,
     /// `PreviewNumber` or `PreviewCommit`.
     preview: Option<Previewing>,
@@ -2368,6 +2397,9 @@ struct Session<P> {
     /// (founder, 2026-11-05).
     preview_fetching: Option<PrNumber>,
     preview_fetch_next: Option<PrNumber>,
+    /// The preview's host read waits for the prefetch, which reads the
+    /// same PR now (review of #550): its end answers the pane.
+    preview_after_prefetch: Option<PrNumber>,
     /// When the next prefetch may look for work; `None` while one runs.
     prefetch_next_ms: Option<i64>,
     /// When each prefetch of the last hour started: the budget.
@@ -2789,6 +2821,11 @@ impl<P: Provider + Send + Sync> Session<P> {
             self.round.clear();
             // A host read that waits is the old account's (review of #424).
             self.preview_fetch_next = None;
+            // So is a running prefetch: it ends for the old cache, and a
+            // pane of this account must not wait for it (re-review of
+            // #550).
+            self.prefetching.clear();
+            self.preview_after_prefetch = None;
             self.others_wanted.clear();
         }
         // Alerts read `:next`'s searches on their own: the first read is
@@ -5958,6 +5995,11 @@ impl<P: Provider + Send + Sync> Session<P> {
         Some(at)
     }
 
+    /// The preview pane shows the PR `job` reads by number.
+    fn preview_shows(&self, job: &Prefetching) -> bool {
+        matches!(&self.preview, Some(Previewing::Number(n)) if job.reads_number(&n.repo, n.number))
+    }
+
     /// One first page, only for a section with no rows and no prior
     /// sync attempt. A warm page never prunes or claims freshness.
     fn start_warm<'a>(&mut self) -> Option<(PathBuf, String, Pending<'a, P>)>
@@ -6023,9 +6065,15 @@ impl<P: Provider + Send + Sync> Session<P> {
     }
 
     /// Start a bounded prefetch of wanted PRs whose stored detail is
-    /// missing or older than their list rows, excluding other fetches.
-    /// `busy`: the PR the open detail fetch reads now.
-    async fn start_prefetch<'a>(&mut self, busy: Option<&PrId>) -> Option<Pending<'a, P>>
+    /// missing or older than their list rows, excluding other fetches,
+    /// or of one PR the cache does not hold, by number (NEX-381).
+    /// `busy`: the PR the open detail fetch reads now; `finding`: the PR
+    /// a `Find` reads from the host now.
+    async fn start_prefetch<'a>(
+        &mut self,
+        busy: Option<&PrId>,
+        finding: Option<&PrNumber>,
+    ) -> Option<Pending<'a, P>>
     where
         P: 'a,
     {
@@ -6047,18 +6095,40 @@ impl<P: Provider + Send + Sync> Session<P> {
             self.prefetch_next_ms = Some(now + ms(PREFETCH_RECHECK));
             return None;
         };
-        let open = self.open_pr.as_ref().map(|(id, _)| id);
+        // The open PR and the one its detail fetch reads: the cache passes
+        // them over, also when they are wanted by number (NEX-381), so the
+        // rows behind them are read now.
+        let skip = self
+            .open_pr
+            .as_ref()
+            .map(|(id, _)| id)
+            .into_iter()
+            .chain(busy)
+            .cloned()
+            .collect();
         let wanted = self
             .prefetch_wanted
             .iter()
-            .filter(|id| Some(*id) != open && Some(*id) != busy)
+            .filter(|w| match w {
+                PrefetchWant::Id(_) => true,
+                // The user's own read of it, by number, runs.
+                PrefetchWant::Number { repo, number } => {
+                    let user_reads =
+                        |n: &PrNumber| n.number == *number && n.repo.eq_ignore_ascii_case(repo);
+                    !finding.is_some_and(user_reads)
+                        && !self.preview_fetching.as_ref().is_some_and(user_reads)
+                }
+            })
             .cloned()
             .collect();
         // One read of a few columns: the loop waits for it.
-        let picks = cache.prefetch_picks(wanted).await.unwrap_or_else(|e| {
-            tracing::warn!("cannot read a PR to prefetch: {}", e.log_text());
-            Vec::new()
-        });
+        let picks = cache
+            .prefetch_picks(wanted, skip)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!("cannot read a PR to prefetch: {}", e.log_text());
+                Vec::new()
+            });
         if picks.is_empty() {
             self.prefetch_next_ms = Some(now + ms(PREFETCH_RECHECK));
             return None;
@@ -6075,40 +6145,72 @@ impl<P: Provider + Send + Sync> Session<P> {
             crate::provider::DETAIL_BATCH
         };
         let picks: Vec<_> = picks.into_iter().take(room.min(take)).collect();
-        let ids: Vec<_> = picks.iter().map(|(id, _)| id.clone()).collect();
-        let nodes: Vec<_> = picks.into_iter().map(|(_, node)| node).collect();
         self.prefetch_starts
-            .extend(std::iter::repeat_n(now, ids.len()));
+            .extend(std::iter::repeat_n(now, picks.len()));
         self.prefetch_next_ms = None;
-        self.prefetching = ids.clone();
+        let jobs: Vec<Prefetching> = picks
+            .iter()
+            .map(|(want, read)| Prefetching {
+                want: want.clone(),
+                id: match read {
+                    PrefetchRead::Detail { id, .. } => Some(id.clone()),
+                    PrefetchRead::Number => None,
+                },
+            })
+            .collect();
+        self.prefetching = jobs.clone();
+        // A PR the cache does not hold goes alone, by number.
+        let by_number = match picks.as_slice() {
+            [(PrefetchWant::Number { repo, number }, PrefetchRead::Number)] => {
+                Some((repo.clone(), *number))
+            }
+            _ => None,
+        };
+        let (ids, nodes): (Vec<PrId>, Vec<String>) = picks
+            .into_iter()
+            .filter_map(|(_, read)| match read {
+                PrefetchRead::Detail { id, node_id } => Some((id, node_id)),
+                PrefetchRead::Number => None,
+            })
+            .unzip();
         let clock = self.clock;
         Some(Box::pin(async move {
             let started = clock();
-            let result = match provider.pr_details(&nodes).await {
-                Ok(details) if details.len() == ids.len() => {
-                    let mut results = Vec::with_capacity(ids.len());
-                    for (id, detail) in ids.iter().zip(details) {
-                        let result = match detail {
-                            Ok(d)
-                                if d.pr.repo.db_id == id.repo_db_id && d.pr.number == id.number =>
-                            {
-                                cache.record_pr_detail(started, d).await
-                            }
-                            Ok(_) => {
-                                Err(Error::Internal("detail batch returned another PR".into()))
-                            }
-                            Err(e) => Err(e),
-                        };
-                        results.push(result);
+            let result = match by_number {
+                // In the background lane: never `as_user`.
+                Some((repo, number)) => Ok(vec![
+                    fetch_by_number(provider.as_ref(), &cache, clock, &repo, number).await,
+                ]),
+                None => match provider.pr_details(&nodes).await {
+                    Ok(details) if details.len() == ids.len() => {
+                        let mut results = Vec::with_capacity(ids.len());
+                        for (id, detail) in ids.iter().zip(details) {
+                            let result = match detail {
+                                Ok(d)
+                                    if d.pr.repo.db_id == id.repo_db_id
+                                        && d.pr.number == id.number =>
+                                {
+                                    cache
+                                        .record_pr_detail(started, d)
+                                        .await
+                                        .map(|()| id.clone())
+                                }
+                                Ok(_) => {
+                                    Err(Error::Internal("detail batch returned another PR".into()))
+                                }
+                                Err(e) => Err(e),
+                            };
+                            results.push(result);
+                        }
+                        Ok(results)
                     }
-                    Ok(results)
-                }
-                Ok(_) => Err(Error::Internal(
-                    "detail batch returned another row count".into(),
-                )),
-                Err(e) => Err(e),
+                    Ok(_) => Err(Error::Internal(
+                        "detail batch returned another row count".into(),
+                    )),
+                    Err(e) => Err(e),
+                },
             };
-            Done::Prefetched(ids, cache.path().to_owned(), result)
+            Done::Prefetched(jobs, cache.path().to_owned(), result)
         }))
     }
 
@@ -6327,10 +6429,10 @@ impl<P: Provider + Send + Sync> Session<P> {
 
     /// A prefetch ended: look for the next at once, or after a pause when
     /// it failed. A rate limit binds the account (NEX-52).
-    fn prefetched(&mut self, result: &Result<()>) {
+    fn prefetched<T>(&mut self, result: &Result<T>) {
         let now = (self.clock)();
         match result {
-            Ok(()) => self.prefetch_next_ms = Some(now),
+            Ok(_) => self.prefetch_next_ms = Some(now),
             Err(e) => {
                 tracing::warn!(
                     code = e.code().as_str(),
@@ -6683,6 +6785,7 @@ pub async fn run<P, C, F>(
         preview: None,
         preview_fetching: None,
         preview_fetch_next: None,
+        preview_after_prefetch: None,
         detail_next_ms: None,
         detail_user: None,
         diff_turn: 0,
@@ -6742,6 +6845,9 @@ pub async fn run<P, C, F>(
     // One resync at a time (NEX-92).
     let mut resync_pending: Option<Pending<'_, P>> = None;
     let mut find_pending: Option<Pending<'_, P>> = None;
+    // The PR that find reads from the host, by repo and number: no
+    // prefetch reads it too (NEX-381).
+    let mut find_for: Option<PrNumber> = None;
     let mut write_pending: Option<Pending<'_, P>> = None;
     let mut diff_pending: Option<Pending<'_, P>> = None;
     // The open PR's diff, fetched ahead in the background (NEX-217).
@@ -6836,7 +6942,7 @@ pub async fn run<P, C, F>(
             }
             // Its own prefetch would read it a second time: the open's
             // fetch, in the user lane, reads it now.
-            if s.prefetching.contains(&id) {
+            if s.prefetching.iter().any(|p| p.reads(&id)) {
                 prefetch_pending = None;
                 s.prefetching.clear();
                 s.prefetch_next_ms = Some(clock());
@@ -7040,10 +7146,23 @@ pub async fn run<P, C, F>(
                         s.prefetch_wanted_at = clock();
                         // The cursor left the PR the prefetch reads: drop
                         // it, the rows it moved to read next. Its write
-                        // is one transaction, done or not done.
-                        if !s.prefetching.is_empty() && !s.prefetching.iter().any(|p| ids.contains(p)) {
+                        // is one transaction, done or not done. The
+                        // cursor on it, with the pane on, leaves it out of
+                        // the wish, as the pane reads its own PR: keep it
+                        // then, so it is not read twice (review of #550).
+                        // A wish by ID for a PR read by number (the list
+                        // after landed) keeps it too: it was counted once.
+                        let wanted = |p: &Prefetching| {
+                            ids.iter().any(|w| {
+                                *w == p.want || matches!(w, PrefetchWant::Id(i) if p.reads(i))
+                            })
+                        };
+                        if !s.prefetching.is_empty()
+                            && !s.prefetching.iter().any(|p| wanted(p) || s.preview_shows(p))
+                        {
                             prefetch_pending = None;
                             s.prefetching.clear();
+                            s.preview_after_prefetch = None;
                         }
                         s.prefetch_wanted = ids;
                         if prefetch_pending.is_none() {
@@ -7093,8 +7212,27 @@ pub async fn run<P, C, F>(
                 Some(Command::Focus(on)) => s.activity(Some(on)).await,
                 Some(Command::Active) => s.activity(None).await,
                 Some(Command::Find(target)) => {
+                    // A PR its prefetch reads by number (NEX-381): the
+                    // find reads it now in the user lane, as an open
+                    // does for its own prefetch.
+                    if let PrTarget::Ref { full_name, number, .. } = &target
+                        && s.prefetching.iter().any(|p| p.reads_number(full_name, *number))
+                    {
+                        prefetch_pending = None;
+                        s.prefetching.clear();
+                        s.preview_after_prefetch = None;
+                        s.prefetch_next_ms = Some(clock());
+                    }
+                    let number = match &target {
+                        PrTarget::Ref { full_name, number, .. } => Some(PrNumber {
+                            repo: full_name.clone(),
+                            number: *number,
+                        }),
+                        PrTarget::Id(_) => None,
+                    };
                     let (alive, fetch) = s.find(target).await;
                     // A newer find replaces one still running.
+                    find_for = fetch.as_ref().and(number);
                     find_pending = fetch;
                     alive && s.activity(None).await
                 }
@@ -7188,7 +7326,11 @@ pub async fn run<P, C, F>(
                 // One host read at a time: a newer one waits, and
                 // replaces one that waits (founder, 2026-11-05).
                 Some(Command::FetchPreview(pr)) => {
-                    if preview_fetch_pending.is_none() {
+                    // The prefetch reads it now (review of #550): its end
+                    // answers the pane, and a failure reads it here.
+                    if s.prefetching.iter().any(|p| p.reads_number(&pr.repo, pr.number)) {
+                        s.preview_after_prefetch = Some(pr);
+                    } else if preview_fetch_pending.is_none() {
                         preview_fetch_pending = s.fetch_preview(pr).await;
                     } else if s.preview_fetching.as_ref() != Some(&pr) {
                         s.preview_fetch_next = Some(pr);
@@ -8013,6 +8155,7 @@ pub async fn run<P, C, F>(
             },
             done = async { find_pending.as_mut().expect("guarded").await }, if find_pending.is_some() => {
                 find_pending = None;
+                find_for = None;
                 match done {
                     Done::Found(target, cache, result) => s.found(target, cache, *result).await,
                     _ => unreachable!("only finds run here"),
@@ -8086,26 +8229,66 @@ pub async fn run<P, C, F>(
                         if s.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) =>
                     {
                         s.prefetch_next_ms = Some(clock());
+                        s.preview_after_prefetch = None;
                     }
-                    Done::Prefetched(ids, _, result) => {
+                    Done::Prefetched(jobs, _, result) => {
+                        // The pane waited for one of them (review of #550).
+                        let awaited = s.preview_after_prefetch.take();
+                        let mut awaited_read = false;
                         let results = match result {
                             Ok(results) => results,
-                            Err(e) => { s.prefetched(&Err(e)); Vec::new() }
+                            Err(e) => {
+                                s.prefetched(&Err::<(), _>(e));
+                                Vec::new()
+                            }
                         };
                         // Keep each complete success even if a neighbour failed.
                         // Process errors last so success cannot clear their delay.
-                        if !results.is_empty() { s.prefetched(&Ok(())); }
+                        if !results.is_empty() {
+                            s.prefetched(&Ok::<(), Error>(()));
+                        }
                         let mut open_changed = false;
                         let mut preview_changed = false;
-                        for (id, result) in ids.into_iter().zip(results) {
-                            if result.is_err() { s.prefetched(&result); continue; }
+                        let mut pane_changed = false;
+                        let mut failed = Vec::new();
+                        for (job, result) in jobs.into_iter().zip(results) {
+                            let id = match result {
+                                Ok(id) => id,
+                                Err(e) => {
+                                    failed.push(e);
+                                    continue;
+                                }
+                            };
                             open_changed |= s.open_pr.as_ref().is_some_and(|(o, _)| *o == id);
                             preview_changed |= s.preview == Some(Previewing::Id(id));
+                            // A landed or activity row's pane (NEX-381).
+                            pane_changed |= s.preview_shows(&job);
+                            awaited_read |= awaited
+                                .as_ref()
+                                .is_some_and(|n| job.reads_number(&n.repo, n.number));
                         }
-                        if open_changed { s.show_open_pr().await; }
+                        for e in failed {
+                            s.prefetched(&Err::<(), _>(e));
+                        }
+                        if open_changed {
+                            s.show_open_pr().await;
+                        }
+                        // The preview shows it: its row first, so the list
+                        // and the pane agree on the head (NEX-254).
                         if preview_changed {
                             s.show_section().await;
                             preview_pending = s.read_preview();
+                        } else if pane_changed {
+                            preview_pending = s.read_preview();
+                        }
+                        // The pane waited for it, and it failed: the pane
+                        // reads it itself now, in the user lane.
+                        if let Some(pr) = awaited.filter(|_| !awaited_read) {
+                            if preview_fetch_pending.is_none() {
+                                preview_fetch_pending = s.fetch_preview(pr).await;
+                            } else if s.preview_fetching.as_ref() != Some(&pr) {
+                                s.preview_fetch_next = Some(pr);
+                            }
                         }
                     }
                     _ => unreachable!("only prefetches run here"),
@@ -8125,7 +8308,9 @@ pub async fn run<P, C, F>(
                         .and_then(|_| s.open_pr.as_ref().map(|(id, _)| id.clone()));
                 }
                 if prefetch_wake.is_some_and(|w| w <= now) {
-                    prefetch_pending = s.start_prefetch(detail_for.as_ref()).await;
+                    prefetch_pending = s
+                        .start_prefetch(detail_for.as_ref(), find_for.as_ref())
+                        .await;
                 }
                 // The world sync is held (another process, or this one's
                 // own claim after `r`): what is stored reaches the feed only

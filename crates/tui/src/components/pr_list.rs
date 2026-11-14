@@ -1432,11 +1432,12 @@ impl Component for PrListView {
     /// (founder, NEX-94). Below unless the last move was up: reading up a
     /// list reads ahead too (report 52).
     fn wants_prefetch(&mut self) -> Option<Command> {
+        use ngt_core::cache::PrefetchWant;
         let ahead = self.prefetch.rows(self.cursor.selected(), self.shown.len());
-        let want: Vec<PrId> = ahead
+        let want: Vec<PrefetchWant> = ahead
             .into_iter()
             .chain(0..PREFETCH_TOP)
-            .filter_map(|pos| self.shown_pr(pos).map(|p| p.id.clone()))
+            .filter_map(|pos| self.shown_pr(pos).map(|p| PrefetchWant::Id(p.id.clone())))
             .collect();
         self.prefetch.ask(want)
     }

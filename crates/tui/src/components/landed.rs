@@ -452,6 +452,8 @@ pub struct LandedView {
     /// (founder, 2026-11-05); `p` hides it for the account.
     preview: super::preview::Preview,
     pane: super::preview::Shared,
+    /// The PRs the session was last asked to prefetch (NEX-381).
+    prefetch: super::prefetch::Prefetch,
     /// The Health tab (NEX-316): the chosen check and the first on
     /// screen, by place in the feed's checks, and the widest names.
     health_sel: usize,
@@ -734,6 +736,7 @@ impl LandedView {
             now_ms: std::cell::Cell::new(0),
             preview: super::preview::Preview::default(),
             pane: super::preview::Shared::default(),
+            prefetch: super::prefetch::Prefetch::default(),
             health_sel: 0,
             health_top: 0,
             health_widest: health::Widest::default(),
@@ -983,10 +986,15 @@ impl LandedView {
 
     /// The commit the cursor is on; none on the Health tab.
     fn chosen(&self) -> Option<&LandedRow> {
+        self.commit_at(self.sel)
+    }
+
+    /// The commit at row `at`; none on the Health tab.
+    fn commit_at(&self, at: usize) -> Option<&LandedRow> {
         if self.on_health() {
             return None;
         }
-        match self.rows.get(self.sel)? {
+        match self.rows.get(at)? {
             Row::Commit(i) => self.feed.as_ref()?.rows.get(*i),
             Row::Day(_) | Row::Release(..) => None,
         }
@@ -2716,10 +2724,39 @@ impl Component for LandedView {
         self.preview.wants(key, 0)
     }
 
+    /// The chosen landing's PR and the PRs of the rows ahead of it, by
+    /// repo and number, as the list does (NEX-94, NEX-381): a commit
+    /// with no known PR asks for nothing. While the pane shows, it reads
+    /// the chosen PR from the host itself when the cache lacks it.
+    fn wants_prefetch(&mut self) -> Option<Command> {
+        let selected = (!self.on_health()).then_some(self.sel);
+        let ahead = self.prefetch.rows(selected, self.rows.len());
+        // The pane's own PR, while the pane reads it: on any row.
+        let skip = self
+            .chosen()
+            .and_then(Self::preview_key)
+            .filter(|key| self.preview_on() && !self.preview.holds(key));
+        let want: Vec<ngt_core::cache::PrefetchWant> = ahead
+            .into_iter()
+            .filter_map(|at| {
+                let row = self.commit_at(at)?;
+                let PrLink::Pr(number) = row.pr else {
+                    return None;
+                };
+                (Self::preview_key(row) != skip).then(|| ngt_core::cache::PrefetchWant::Number {
+                    repo: row.repo.clone(),
+                    number,
+                })
+            })
+            .collect();
+        self.prefetch.ask(want)
+    }
+
     /// On top again, or a read was lost (NEX-145): the preview reads
-    /// again.
+    /// again, and the prefetch asks again.
     fn came_back(&mut self) {
         self.preview.came_back();
+        self.prefetch.came_back();
     }
 
     fn share_preview(&mut self, pane: &super::preview::Shared) {

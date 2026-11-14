@@ -13,7 +13,7 @@ use std::rc::Rc;
 use crossterm::event::{KeyCode, KeyEvent};
 use ngt_core::cache::{
     CheckKind, CheckRecord, CommentRecord, Label, PrDetailView, PrDetailsView, PrSummary, PrView,
-    ReviewRecord, SectionView, SyncError, SyncStatus, ThreadRecord,
+    PrefetchWant, ReviewRecord, SectionView, SyncError, SyncStatus, ThreadRecord,
 };
 use ngt_core::config::{IconSet, Palette};
 use ngt_core::session::{Command, LIST_LIMIT, Update};
@@ -2861,7 +2861,35 @@ fn prefetched_numbers(h: &mut Harness) -> Vec<Vec<u64>> {
     commands_of(h)
         .into_iter()
         .filter_map(|c| match c {
-            Command::Prefetch(ids) => Some(ids.iter().map(|i| i.number).collect()),
+            Command::Prefetch(wants) => Some(
+                wants
+                    .iter()
+                    .map(|w| match w {
+                        PrefetchWant::Id(id) => id.number,
+                        PrefetchWant::Number { number, .. } => *number,
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The PRs by repo and number each `Prefetch` asked for since the last
+/// look (NEX-381): landed and activity name their PRs so.
+fn prefetched_by_number(h: &mut Harness) -> Vec<Vec<(String, u64)>> {
+    commands_of(h)
+        .into_iter()
+        .filter_map(|c| match c {
+            Command::Prefetch(wants) => Some(
+                wants
+                    .into_iter()
+                    .map(|w| match w {
+                        PrefetchWant::Number { repo, number } => (repo, number),
+                        PrefetchWant::Id(id) => panic!("by ID: {id:?}"),
+                    })
+                    .collect(),
+            ),
             _ => None,
         })
         .collect()
@@ -10122,6 +10150,65 @@ mod activity_view {
         h
     }
 
+    /// NEX-381: Activity asks to prefetch the chosen event's PR and the
+    /// PRs of the rows ahead, by repo and number, nearest first, as the
+    /// list does. An event with no known PR asks for nothing; after a
+    /// move up the rows ahead are above. "By PR" asks for its groups'
+    /// PRs; back on top it asks again.
+    #[test]
+    fn activity_prefetches_the_prs_of_the_rows_ahead() {
+        let mut h = opened(IconSet::Unicode).no_preview();
+        let ask = |h: &mut Harness| {
+            h.screen(200, 50);
+            h.app.ask_prefetch();
+            prefetched_by_number(h)
+        };
+        let pr = |repo: &str, n| (repo.to_owned(), n);
+        let (merge, force, push) = (
+            pr("cli/cli", 14437),
+            pr("org/api-gateway", 4812),
+            pr("org/api-gateway", 4790),
+        );
+        assert_eq!(
+            ask(&mut h),
+            [vec![merge.clone(), force.clone(), push.clone()]]
+        );
+        assert!(ask(&mut h).is_empty(), "no change, no command");
+        for _ in 0..4 {
+            h.press(KeyCode::Char('j'));
+        }
+        assert_eq!(ask(&mut h), [vec![]], "no PR on this row or ahead");
+        h.press(KeyCode::Char('k'));
+        assert_eq!(
+            ask(&mut h),
+            [vec![push.clone(), force.clone(), merge.clone()]],
+            "up"
+        );
+        // Enter opens #4790 over the feed: back on top, the feed asks
+        // again, since the session holds another view's rows.
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Found {
+            target: ngt_core::grammar::PrTarget::Ref {
+                host: None,
+                full_name: "org/api-gateway".into(),
+                number: 4790,
+            },
+            pr: Box::new(queue()[0].clone()),
+        });
+        let depth = h.app.depth();
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.depth(), depth - 1, "back on the feed");
+        assert_eq!(
+            ask(&mut h),
+            [vec![push.clone(), force.clone(), merge.clone()]],
+            "back on top"
+        );
+        // A branch with no known PR heads "By PR".
+        let mut h = by_pr(IconSet::Unicode).no_preview();
+        assert_eq!(ask(&mut h), [vec![merge, force, push]], "By PR");
+    }
+
     /// NEX-283: from 160 columns REF is as wide as its widest value, at
     /// most 72 cells, and WHO takes what it leaves. Below 160 REF takes
     /// the rest of the row and WHO stays 16.
@@ -13187,6 +13274,70 @@ mod landed_view {
         h
     }
 
+    /// NEX-381: Landed asks to prefetch the chosen landing's PR and the
+    /// PRs of the rows ahead, by repo and number, as the list does. A
+    /// direct push asks for nothing; the Health tab, no rows of PRs,
+    /// asks for none.
+    #[test]
+    fn landed_prefetches_the_prs_of_the_rows_ahead() {
+        let mut h = opened(IconSet::Unicode).no_preview();
+        let ask = |h: &mut Harness| {
+            h.screen(200, 50);
+            h.app.ask_prefetch();
+            prefetched_by_number(h)
+        };
+        let first = vec![
+            ("cli/cli".to_owned(), 14437),
+            ("org/api-gateway".to_owned(), 4812),
+        ];
+        assert_eq!(ask(&mut h), std::slice::from_ref(&first));
+        assert!(ask(&mut h).is_empty(), "no change, no command");
+        // The direct push, then a PR not known and another direct push.
+        h.press(KeyCode::Char('j'));
+        h.press(KeyCode::Char('j'));
+        assert_eq!(ask(&mut h), [vec![]], "no PR on this row or ahead");
+        h.press(KeyCode::Char('k'));
+        let up: Vec<_> = first.into_iter().rev().collect();
+        assert_eq!(ask(&mut h), std::slice::from_ref(&up), "up: the rows above");
+        // Enter opens #4812 over the feed: back on top, it asks again.
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Found {
+            target: ngt_core::grammar::PrTarget::Ref {
+                host: None,
+                full_name: "org/api-gateway".into(),
+                number: 4812,
+            },
+            pr: Box::new(queue()[0].clone()),
+        });
+        let depth = h.app.depth();
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.depth(), depth - 1, "back on the feed");
+        assert_eq!(ask(&mut h), [up], "back on top");
+        h.press(KeyCode::Char('7'));
+        assert_eq!(ask(&mut h), [vec![]], "Health");
+        // Review of #550: a PR opened over Health; back on top, Health
+        // says it wants nothing, or the session reads the old rows on.
+        let target = ngt_core::grammar::PrTarget::Ref {
+            host: None,
+            full_name: "cli/cli".into(),
+            number: 14437,
+        };
+        h.app.handle_action(ngt_tui::action::Action::Find(
+            target.clone(),
+            ngt_tui::action::Goal::Pr,
+        ));
+        h.app.update(&Update::Found {
+            target,
+            pr: Box::new(queue()[0].clone()),
+        });
+        let depth = h.app.depth();
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Esc);
+        assert_eq!(h.app.depth(), depth - 1, "back on Health");
+        assert_eq!(ask(&mut h), [vec![]], "back on top, Health wants nothing");
+    }
+
     /// NEX-380: two landings mapped since the last look (the first and
     /// the running push), seen 2h ago. Mapping numbers 1 to 5 by row.
     fn looked_feed() -> Feed {
@@ -16224,8 +16375,12 @@ fn the_list_asks_to_prefetch_the_rows_it_would_open_next() {
         sync: Some(synced(MIN, None)),
         prs: prs.clone(),
     });
-    let ids = |rows: &[usize]| -> Vec<PrId> { rows.iter().map(|&i| prs[i].id.clone()).collect() };
-    let prefetched = |h: &mut Harness| -> Vec<Vec<PrId>> {
+    let ids = |rows: &[usize]| -> Vec<PrefetchWant> {
+        rows.iter()
+            .map(|&i| PrefetchWant::Id(prs[i].id.clone()))
+            .collect()
+    };
+    let prefetched = |h: &mut Harness| -> Vec<Vec<PrefetchWant>> {
         commands_of(h)
             .into_iter()
             .filter_map(|c| match c {
@@ -31117,6 +31272,68 @@ mod feed_preview {
         );
         answer(&mut h, number("cli/cli", 14437), Some(merged()));
         h
+    }
+
+    /// NEX-381: while the pane shows, it reads the chosen row's PR from
+    /// GitHub itself when the cache lacks it (`FetchPreview`). So the
+    /// prefetch leaves that PR out, on every row, until the cache says it
+    /// holds it, and asks for the rows ahead at once; a stored PR it
+    /// refreshes, as the list does.
+    #[test]
+    fn the_pane_reads_its_own_pr_and_the_prefetch_the_rest() {
+        let merge = ("cli/cli".to_owned(), 14437);
+        let ask = |h: &mut Harness| {
+            h.screen(200, 50);
+            h.app.ask_prefetch();
+            prefetched_by_number(h)
+        };
+        // Activity's first event links no PR: its merge is one row down.
+        type Open = fn(IconSet) -> Harness;
+        let views: [(Open, usize); 2] = [(landed_view::opened, 0), (activity_view::opened, 1)];
+        for (opened, down) in views {
+            let open = || {
+                let mut h = opened(IconSet::Unicode);
+                for _ in 0..down {
+                    h.press(KeyCode::Char('j'));
+                }
+                h
+            };
+            let all = ask(&mut open().no_preview()).concat();
+            assert_eq!(all.first(), Some(&merge), "{all:?}");
+            assert!(all.len() > 1, "{all:?}");
+            let rest: Vec<_> = all.iter().filter(|w| **w != merge).cloned().collect();
+
+            let mut h = open();
+            assert_eq!(ask(&mut h), [rest], "before the cache answers");
+            answer(&mut h, number("cli/cli", 14437), None);
+            assert!(ask(&mut h).is_empty(), "not stored: the pane reads it");
+            answer(&mut h, number("cli/cli", 14437), Some(merged()));
+            assert_eq!(ask(&mut h), [all], "stored: the prefetch refreshes it");
+        }
+    }
+
+    /// Review of #550: on a move, the pane's read goes to the session
+    /// before the prefetch wish that leaves the pane's PR out. So the
+    /// session knows the pane shows that PR and keeps a running prefetch
+    /// of it.
+    #[test]
+    fn the_panes_read_goes_before_the_prefetch_wish() {
+        let mut h = landed_view::opened(IconSet::Unicode);
+        h.screen(200, 50);
+        h.app.ask_prefetch();
+        let _ = commands_of(&mut h);
+        h.press(KeyCode::Char('j'));
+        h.screen(200, 50);
+        h.app.ask_prefetch();
+        let order: Vec<&str> = commands_of(&mut h)
+            .iter()
+            .filter_map(|c| match c {
+                Command::PreviewNumber(_) => Some("preview"),
+                Command::Prefetch(_) => Some("prefetch"),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(order, ["preview", "prefetch"]);
     }
 
     /// Landed on the direct push, its commit's runs answered.

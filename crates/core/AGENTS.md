@@ -42,7 +42,22 @@ actionable.
   selection of any kind replaces a waiting one. The preview's host read
   (`FetchPreview`) has its own slot: one runs, one waits. It reads and
   stores through `fetch_by_number`, the `find` path; never add a second
-  way to fetch a PR by number.
+  way to fetch a PR by number. Prefetch by number (NEX-381) uses it too,
+  in the background lane. Keep a running find's PR (`find_for`) and
+  `preview_fetching` out of the prefetch: an open by ID has its own
+  guard (`busy`), but a read by number has no ID until it ends. Pass
+  the open and busy IDs into `prefetch_picks`, which resolves numbers:
+  dropping a pick after it stalls the rows behind it for a minute.
+  A read by number is a batch of one: it cannot join `pr_details`.
+  A running prefetch is kept while any wish names it, also by the ID it
+  resolved to; an account change forgets it (`connected`, `!same`), so
+  a pane of the new account never waits for the old account's read.
+  A `FetchPreview` of the PR the prefetch reads waits for that read
+  (`preview_after_prefetch`); the TUI sends the preview read before
+  the prefetch wish, so the session keeps that read (review of #550).
+  A session test that holds a fake read must not wait for an update
+  while it holds it: the paused clock runs to the read's timeout. And
+  `run.send` only queues: sleep a little before releasing a gate.
 - Doctor drift checks must exclude native stack membership, as they exclude
   CI: both can change without moving the PR `updatedAt`.
 - Keep a section timer until it runs. Recomputing it after a feed update

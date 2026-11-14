@@ -1081,6 +1081,16 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- Landed and Activity prefetch the PRs of the chosen row and the 5 rows
+  ahead (NEX-381), as the PR list, `:next`, search and the CI board do,
+  so Enter on a landing or a push opens without a wait. The rules are
+  the same: the cursor rests 150 ms first, at most 300 reads an hour,
+  never below a tenth of the GraphQL budget, and never while the host
+  holds the account. A PR the cache does not hold is read by number,
+  in the background lane. A direct push or a PR not known asks for
+  nothing. While the preview shows, it reads the chosen PR from GitHub
+  itself; the prefetch reads the rows ahead. A PR the prefetch reads
+  when the cursor reaches it is read once: the preview waits for it.
 - After the visible section loads, the TUI can warm one page of each of
   two other empty sections. Cached rows then appear at once on a visit.
   Warm pages stay not synced until a normal full read completes.

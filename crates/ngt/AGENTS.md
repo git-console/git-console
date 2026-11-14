@@ -149,6 +149,11 @@ actionable.
   bytes after NEX-233 (ADR 0028; record types in an output schema
   count too): a new argument must trim text
   elsewhere. A tool's `title` may change, its hints may not.
+- `NGT_LOG=ngt_github=debug` logs each request's lane and time, not
+  which PR it read, and logs it when the answer ends. To prove which PRs
+  a prefetch read, read `pr_detail_state.fetched_at_ms` (the start of
+  the read) for the public repo, and match it with the log's end times
+  (NEX-381).
 - A live check moves between public views with `:` only: `q` or `Esc`
   can return to the private PR list. To see a compare's result in the
   x-ray tree, run `:xray pr OWNER/NAME#N` again; the new tree reads the

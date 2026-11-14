@@ -1706,12 +1706,13 @@ impl Component for NextView {
     /// The chosen row and the rows ahead of it (NEX-94, #460): `:next`
     /// is where the user picks the PR they open next.
     fn wants_prefetch(&mut self) -> Option<Command> {
+        use ngt_core::cache::PrefetchWant;
         let ahead = self.prefetch.rows(Some(self.sel), self.passing.len());
         let rows = self.tab_rows();
-        let want: Vec<ngt_proto::PrId> = ahead
+        let want: Vec<PrefetchWant> = ahead
             .into_iter()
             .filter_map(|k| self.passing.get(k).and_then(|&i| rows.get(i)))
-            .map(|r| r.pr.id.clone())
+            .map(|r| PrefetchWant::Id(r.pr.id.clone()))
             .collect();
         self.prefetch.ask(want)
     }

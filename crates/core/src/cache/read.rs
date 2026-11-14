@@ -1599,8 +1599,35 @@ pub(super) fn find_pr(
     }))
 }
 
-/// The first of `ids` stored with no detail, or with a detail older than
-/// its list row, and its node ID: what the prefetch fetches next (NEX-94).
+/// A PR the prefetch may read (NEX-94): a list row's PR by stable ID,
+/// or a landed or activity row's PR by repo and number (NEX-381).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum PrefetchWant {
+    Id(PrId),
+    /// `repo` is `owner/name`, as the row shows it.
+    Number {
+        repo: String,
+        number: u64,
+    },
+}
+
+/// How the prefetch reads the PR it picked (NEX-94).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrefetchRead {
+    /// The stored PR's detail, by its node ID.
+    Detail { id: PrId, node_id: String },
+    /// The cache does not hold the PR: read it by repo and number, as
+    /// `find` does (NEX-381).
+    Number,
+}
+
+/// Up to `DETAIL_BATCH` of `wants` stored with no detail, or with a
+/// detail older than its list row, in wanted order, and how to read each:
+/// what the prefetch fetches next (NEX-94, #551). A PR wanted by number
+/// that the cache does not hold is fetched by number (NEX-381), alone: it
+/// ends a batch. One by ID that it does not hold is passed over: a list
+/// row is always stored. A PR in `skip` (another fetch reads it) is
+/// passed over too, also one wanted by number, whose ID shows only here.
 /// Both times are the host's, so the local clock does not count. Older
 /// also means for another head, or read with another CI state than the
 /// row shows: a finished check does not move `updatedAt`, and the preview
@@ -1610,9 +1637,10 @@ pub(super) fn find_pr(
 pub(super) fn prefetch_pick(
     conn: &Connection,
     host: &Host,
-    ids: &[PrId],
-) -> Result<Vec<(PrId, String)>> {
-    let mut picks = Vec::new();
+    wants: &[PrefetchWant],
+    skip: &[PrId],
+) -> Result<Vec<(PrefetchWant, PrefetchRead)>> {
+    let mut picks: Vec<(PrefetchWant, PrefetchRead)> = Vec::new();
     let err = |e| Error::cache("read a PR to prefetch", e);
     let mut stmt = conn
         .prepare_cached(
@@ -1627,7 +1655,24 @@ pub(super) fn prefetch_pick(
              WHERE p.repo_db_id = ?1 AND p.number = ?2",
         )
         .map_err(err)?;
-    for id in ids.iter().filter(|id| &id.host == host) {
+    for want in wants {
+        let id = match want {
+            PrefetchWant::Id(id) if &id.host == host => id.clone(),
+            PrefetchWant::Id(_) => continue,
+            PrefetchWant::Number { repo, number } => match find_pr(conn, host, repo, *number)? {
+                Some(id) => id,
+                // A read by number goes alone, and ends a batch of
+                // details: the rows keep their order (NEX-381).
+                None if picks.is_empty() => {
+                    picks.push((want.clone(), PrefetchRead::Number));
+                    break;
+                }
+                None => break,
+            },
+        };
+        if skip.contains(&id) {
+            continue;
+        }
         let row = stmt
             .query_row(
                 params![
@@ -1648,8 +1693,9 @@ pub(super) fn prefetch_pick(
         if let Some((node_id, updated, seen, other)) = row
             && (other || seen.is_none_or(|seen| updated > seen))
         {
-            if !picks.iter().any(|(picked, _)| picked == id) {
-                picks.push((id.clone(), node_id));
+            let picked = |(_, read): &(PrefetchWant, PrefetchRead)| matches!(read, PrefetchRead::Detail { id: p, .. } if *p == id);
+            if !picks.iter().any(picked) {
+                picks.push((want.clone(), PrefetchRead::Detail { id, node_id }));
             }
             if picks.len() == crate::provider::DETAIL_BATCH {
                 break;

@@ -2387,7 +2387,17 @@ async fn the_prefetch_picks_the_first_pr_whose_detail_is_missing_or_old() {
         .record_section_fetch(fetch("s", 300, true, vec![pr(1, 3, "a", 20)]))
         .await
         .unwrap();
-    let pick = async |ids: &[PrId]| cache.prefetch_pick(ids.to_vec()).await.unwrap();
+    let pick = async |ids: &[PrId]| {
+        let wants = ids.iter().cloned().map(PrefetchWant::Id).collect();
+        cache
+            .prefetch_pick(wants, vec![])
+            .await
+            .unwrap()
+            .map(|(_, read)| match read {
+                PrefetchRead::Detail { id, node_id } => (id, node_id),
+                PrefetchRead::Number => panic!("wanted by ID"),
+            })
+    };
     assert_eq!(pick(&[id(1, 2), id(1, 4)]).await, None, "both current");
     assert_eq!(
         pick(&[id(1, 2), id(1, 3), id(1, 1)]).await,
@@ -2407,6 +2417,94 @@ async fn the_prefetch_picks_the_first_pr_whose_detail_is_missing_or_old() {
         pick(&[id(9, 9), other_host, id(1, 4)]).await,
         None,
         "not stored; another host's"
+    );
+}
+
+/// NEX-381: a PR wanted by repo and number, as landed and activity name
+/// it. One stored is found by its name in any case and read as one by
+/// ID is; one not stored is read by number, in the order asked.
+#[tokio::test]
+async fn the_prefetch_picks_a_pr_by_number() {
+    let dir = Dir::new("prefetch-pick-number");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let prs = (1..=3).map(|n| pr(1, n, "a", 10)).collect();
+    cache
+        .record_section_fetch(fetch("s", 100, true, prs))
+        .await
+        .unwrap();
+    let mut d = detail(vec![], vec![]);
+    d.pr = pr(1, 2, "a", 10);
+    cache.record_pr_detail(200, d).await.unwrap();
+    let name = cache
+        .get_pr(id(1, 1))
+        .await
+        .unwrap()
+        .unwrap()
+        .summary
+        .pr_ref
+        .full_name;
+    let want = |repo: &str, number| PrefetchWant::Number {
+        repo: repo.to_owned(),
+        number,
+    };
+    let pick = async |wants: Vec<PrefetchWant>| cache.prefetch_pick(wants, vec![]).await.unwrap();
+    assert_eq!(
+        pick(vec![want(&name.to_uppercase(), 2)]).await,
+        None,
+        "stored and current"
+    );
+    assert_eq!(
+        pick(vec![
+            want(&name, 2),
+            want(&name.to_uppercase(), 1),
+            want(&name, 9)
+        ])
+        .await,
+        Some((
+            want(&name.to_uppercase(), 1),
+            PrefetchRead::Detail {
+                id: id(1, 1),
+                node_id: "PR_1_1".into()
+            }
+        )),
+        "stored with no detail, and first"
+    );
+    assert_eq!(
+        pick(vec![want(&name, 2), want(&name, 9), want(&name, 1)]).await,
+        Some((want(&name, 9), PrefetchRead::Number)),
+        "not stored, and first"
+    );
+    // Review of #550: a PR another fetch reads is passed over, also when
+    // it is wanted by number, so the next one is read.
+    assert_eq!(
+        cache
+            .prefetch_pick(vec![want(&name, 1), want(&name, 9)], vec![id(1, 1)])
+            .await
+            .unwrap(),
+        Some((want(&name, 9), PrefetchRead::Number)),
+        "the open PR passed over"
+    );
+    // With batches (#551): a read by number goes alone, and ends a batch
+    // of details, so the rows keep their order.
+    let detail = |n| PrefetchRead::Detail {
+        id: id(1, n),
+        node_id: format!("PR_1_{n}"),
+    };
+    let picks = async |wants: Vec<PrefetchWant>| cache.prefetch_picks(wants, vec![]).await.unwrap();
+    assert_eq!(
+        picks(vec![want(&name, 9), want(&name, 1)]).await,
+        [(want(&name, 9), PrefetchRead::Number)],
+        "alone"
+    );
+    assert_eq!(
+        picks(vec![
+            want(&name, 1),
+            want(&name, 9),
+            PrefetchWant::Id(id(1, 3))
+        ])
+        .await,
+        [(want(&name, 1), detail(1))],
+        "a batch ends at a read by number"
     );
 }
 
@@ -2432,10 +2530,16 @@ async fn a_detail_keeps_the_ci_state_of_its_checks() {
     }
     let pick = async || {
         cache
-            .prefetch_pick(vec![id(1, 1), id(1, 2)])
+            .prefetch_pick(
+                vec![PrefetchWant::Id(id(1, 1)), PrefetchWant::Id(id(1, 2))],
+                vec![],
+            )
             .await
             .unwrap()
-            .map(|(id, _)| id.number)
+            .map(|(want, _)| match want {
+                PrefetchWant::Id(id) => id.number,
+                PrefetchWant::Number { .. } => panic!("wanted by ID"),
+            })
     };
     let state = async |n| cache.get_pr(id(1, n)).await.unwrap().unwrap();
     assert_eq!(

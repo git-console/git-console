@@ -779,7 +779,9 @@ only when the stored field of its own direction is 0.
     only when its list row is newer, or the column is NULL (stored before):
     both times are the host's, so a wrong local clock cannot loop it. It
     also reads it again for another head or CI state than the row shows
-    (rule 60).
+    (rule 60). A PR wanted by repo and number (landed and activity,
+    NEX-381) is found by name as `find` finds it; with no row it is
+    read by number, which stores its row and its snapshot at once.
     The snapshot also holds the host's merge commit (`merge_oid`, schema
     step 12, NEX-51). `merge_known = 0` marks snapshots from before that
     step: not asked, which is not "no merge commit". The PR view of a

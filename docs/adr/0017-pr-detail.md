@@ -68,5 +68,16 @@ ADR was not updated then. The rule as built
   the cursor. It waits until the cursor rests, and it leaves a tenth of
   the token's GraphQL budget (report 52; ADR 0008's amendment for
   #459). A prefetched detail younger than 15 s opens without a read.
+  Landed and Activity name their PRs by repo and number (NEX-381): a
+  PR the cache does not hold is read by number, with its detail, in
+  the same query `find` uses, in the background lane. It goes alone and
+  ends a batch of stored details (#551), so the rows keep their order.
+  Enter on a PR the
+  prefetch reads drops that read and reads it in the user lane; the
+  prefetch skips a PR that Enter or the preview reads, and passes over
+  the open PR, also when it is wanted by number. When the cursor moves
+  onto a PR the prefetch reads, with the preview on, the read goes on and
+  answers the preview; the preview reads the PR itself only if that read
+  fails.
 
 The other rules above stand.

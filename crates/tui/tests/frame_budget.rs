@@ -2070,6 +2070,9 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
             draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            // The main loop asks after each frame: the PRs ahead
+            // (NEX-381).
+            app.ask_prefetch();
             start.elapsed()
         })
         .collect();
@@ -2309,6 +2312,9 @@ fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
             draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            // The main loop asks after each frame: the PRs ahead
+            // (NEX-381).
+            app.ask_prefetch();
             start.elapsed()
         })
         .collect();

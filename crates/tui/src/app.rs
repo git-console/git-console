@@ -1036,19 +1036,18 @@ impl App {
         self.ask_colour();
     }
 
-    /// Send the PRs the top view would open next, when they changed
-    /// (NEX-94), its preview's read, the diff's search (NEX-296) and the
-    /// whole compare's file to read next (NEX-370). The main loop asks
-    /// after each frame, so a burst of keys sends one command, not one
-    /// per key.
+    /// Send the top view's preview read, the PRs it would open next, when
+    /// they changed (NEX-94), the diff's search (NEX-296) and the whole
+    /// compare's file to read next (NEX-370). The main loop asks after
+    /// each frame, so a burst of keys sends one command, not one per key.
+    /// The preview goes first: landed and activity leave the pane's PR out
+    /// of the prefetch, and the session keeps a prefetch of it only once
+    /// it knows the pane shows it (review of #550).
     pub fn ask_prefetch(&mut self) {
         let feed = self.top().feed_on_screen();
         if self.feed_told.as_ref() != Some(&feed) {
             self.feed_told = Some(feed.clone());
             self.send(Command::FeedOnScreen(feed));
-        }
-        if let Some(cmd) = self.top_mut().wants_prefetch() {
-            self.send(cmd);
         }
         if let Some(cmd) = self.top_mut().wants_preview() {
             // A new row: its answer is awaited. The same row read again
@@ -1058,6 +1057,9 @@ impl App {
                 self.awaited.clone_from(&key);
             }
             self.preview_read = key;
+            self.send(cmd);
+        }
+        if let Some(cmd) = self.top_mut().wants_prefetch() {
             self.send(cmd);
         }
         if let Some(cmd) = self.top_mut().wants_search() {
