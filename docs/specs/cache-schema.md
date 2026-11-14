@@ -658,6 +658,12 @@ only when the stored field of its own direction is 0.
    = 0, schema step 17, NEX-90; `ci_known` = 0, step 16), never as "none".
 4. Write rows only with `INSERT … ON CONFLICT DO UPDATE`. Never `INSERT OR REPLACE`:
    external-content FTS does not support REPLACE.
+   A stored search page and its final result can have equal values and
+   read times. Skip updates whose assigned values already match, with
+   null-safe comparisons. Compare effective retained facts too, such as
+   known CI when a later answer has none. Equal timestamps alone never
+   skip changed facts. A new read time still advances freshness, and
+   only final successful completion changes sync state and prunes members.
 5. A PR leaves a section by losing its `section_members` row. The PR row stays.
 6. Prune a section's members only after a complete fetch, by set difference:
    members this fetch did not see. Never by comparing clocks (NEX-25).

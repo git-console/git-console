@@ -20,6 +20,10 @@ actionable.
   A prefetch reader-stall test first finishes the initial feed sync,
   which also uses that reader. Hold a clone of the session's Cache:
   opening the same file again starts a separate reader.
+- Search-row UPDATE guards compare the values the SET would store,
+  including retained CI. Put the read-time check first, so a new read
+  need not compare all retained values.
+  Equal fetch times alone cannot prove equal host facts.
 - First-run section warming uses `Paging.pages = Some(1)` and
   `record_section_page`. It never claims a full sync. Keep it behind
   account verification, visible work, focus, budget reserve and backoff.

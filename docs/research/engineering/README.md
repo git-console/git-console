@@ -59,6 +59,8 @@ the founder are tracked in Linear, not here.
 | `57-preview-facts-and-cost.md` | Preserve force-push PR links, fix the shared sync hint, narrow preview reads and reuse unchanged render data; regression probes and latency measurements | Founder-requested follow-up |
 | `59-pr-journey-and-base-drift.md` | PR journey and base drift: what the cache holds per stage, the missing timeline fields (1 point on the detail query), merge base by REST compare page 2, matching failed jobs on the base, how Graphite, LinearB, Swarmia, GitLab and release bots show it; the Life line's author-review bug; layout mockup in `59-mockups/`; founder decisions | NEX-235 |
 
+| `63-section-cache-writes.md` | Skip equal page/final row updates; optimized 2,000-PR measurements and accuracy proofs; full reads keep the 30-second target | Founder request; no issue |
+
 ## Corrections to the handoff brief found by this research
 - Synchronized output is not automatic in ratatui 0.30. We wrap every draw in
   crossterm's `sync_update` ourselves (as Codex CLI does).

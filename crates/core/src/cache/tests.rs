@@ -16402,3 +16402,120 @@ async fn new_sections_inherit_account_holds_without_claiming_a_sync() {
         "the hold belongs to one account"
     );
 }
+
+/// Facts a normal search can carry. The body and optional fields make
+/// repeated final storage exercise the same tables as a real page.
+fn page_write_pr(n: u64) -> PrRecord {
+    let mut p = with_ci(
+        pr(1, n, "Update the parser", 10),
+        Some(CiState::Failure),
+        None,
+    );
+    p.body = "A stored description.\n".repeat(100);
+    let d = p.details.as_mut().unwrap();
+    d.base_ref = Some("main".into());
+    d.head_ref = Some(format!("feature-{n}"));
+    d.stack = Some(None);
+    d.read_by_viewer = Some(Some(false));
+    d.size = Some(Some(SIZE));
+    d.mergeable = Some(Some(Mergeable::Mergeable));
+    p
+}
+
+#[tokio::test]
+async fn finishing_stored_pages_keeps_rows_and_completes_the_sync_without_rewrites() {
+    let dir = Dir::new("page-final-writes");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    cache
+        .record_section_fetch(fetch("s", 50, true, vec![page_write_pr(3)]))
+        .await
+        .unwrap();
+    let rows = vec![page_write_pr(1), page_write_pr(2)];
+    cache
+        .record_section_page("s".into(), 100, rows.clone())
+        .await
+        .unwrap();
+    let conn = Connection::open(cache.path()).unwrap();
+    conn.execute_batch("CREATE TABLE repeated_updates (name TEXT NOT NULL);")
+        .unwrap();
+    for table in [
+        "repos",
+        "repo_names",
+        "pull_requests",
+        "pr_bodies",
+        "section_members",
+    ] {
+        conn.execute_batch(&format!("CREATE TRIGGER count_{table}_update AFTER UPDATE ON {table} BEGIN INSERT INTO repeated_updates VALUES ('{table}'); END;")).unwrap();
+    }
+    // A final answer can omit CI that the page already knew. Its retained
+    // state is unchanged too; compare effective values, not raw inputs.
+    let mut final_rows = rows.clone();
+    for p in &mut final_rows {
+        let d = p.details.as_mut().unwrap();
+        d.ci_state = None;
+        d.ci_known = false;
+    }
+    let result = cache
+        .record_section_fetch(fetch("s", 100, true, final_rows))
+        .await
+        .unwrap();
+    let writes: i64 = conn
+        .query_row("SELECT count(*) FROM repeated_updates", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(
+        writes, 0,
+        "completing pages must not repeat unchanged row updates"
+    );
+    assert_eq!(result.members_removed, 1);
+    let view = cache.section("s".into(), 10).await.unwrap();
+    assert_eq!(view.prs.len(), 2);
+    let sync = view.sync.unwrap();
+    assert_eq!(sync.last_synced_at_ms, Some(100));
+    assert_eq!(sync.complete, Some(true));
+    for n in [1, 2] {
+        let stored = cache.get_pr(id(1, n)).await.unwrap().unwrap();
+        assert_eq!(stored.body, rows[0].body);
+        assert_eq!(
+            stored.summary.details.unwrap().ci_state,
+            Some(CiState::Failure)
+        );
+    }
+    // A later full read must still move the ages, even with equal facts.
+    cache
+        .record_section_fetch(fetch("s", 200, true, rows))
+        .await
+        .unwrap();
+    let times: (i64, i64, i64) = conn.query_row("SELECT p.fetched_at_ms, p.ci_at_ms, m.last_seen_ms FROM pull_requests p JOIN section_members m ON m.pr_pk=p.pk WHERE p.number=1", [], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();
+    assert_eq!(times, (200, 200, 200));
+}
+
+#[tokio::test]
+async fn equal_fetch_times_still_store_changed_page_facts() {
+    let dir = Dir::new("page-equal-time-facts");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    let original = page_write_pr(1);
+    cache
+        .record_section_page("s".into(), 100, vec![original.clone()])
+        .await
+        .unwrap();
+    let mut changed = original;
+    changed.title = "Fix the parser".into();
+    changed.body = "New description".into();
+    let d = changed.details.as_mut().unwrap();
+    d.ci_state = Some(CiState::Success);
+    d.size.as_mut().unwrap().as_mut().unwrap().additions += 1;
+    d.read_by_viewer = Some(Some(true));
+    d.mergeable = Some(Some(Mergeable::Conflicting));
+    cache
+        .record_section_fetch(fetch("s", 100, true, vec![changed]))
+        .await
+        .unwrap();
+    let stored = cache.get_pr(id(1, 1)).await.unwrap().unwrap();
+    assert_eq!(stored.summary.title, "Fix the parser");
+    assert_eq!(stored.body, "New description");
+    let details = stored.summary.details.unwrap();
+    assert_eq!(details.ci_state, Some(CiState::Success));
+    assert_eq!(details.size.unwrap().additions, SIZE.additions + 1);
+    assert_eq!(details.read_by_viewer, Some(true));
+    assert_eq!(details.mergeable.unwrap().0, Mergeable::Conflicting);
+}

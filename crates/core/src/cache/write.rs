@@ -552,7 +552,8 @@ fn add_member(tx: &Connection, section_key: &str, pk: i64, started: i64) -> Resu
         "INSERT INTO section_members (section_key, pr_pk, first_seen_ms, last_seen_ms)
          VALUES (?1, ?2, ?3, ?3)
          ON CONFLICT (section_key, pr_pk) DO UPDATE SET
-           last_seen_ms = max(last_seen_ms, excluded.last_seen_ms)",
+           last_seen_ms = max(last_seen_ms, excluded.last_seen_ms)
+         WHERE excluded.last_seen_ms > last_seen_ms",
         params![section_key, pk, started],
     )
     .map_err(|e| Error::cache("record section member", e))?;
@@ -1301,6 +1302,10 @@ struct Outcome {
     change: Change,
 }
 
+// A page and its final result share a start time. Compare assigned values
+// too, so completion skips repeated writes while changed facts at the same
+// time still store. A new read time skips the value comparison. Keep each
+// UPDATE's comparison with its SET values.
 fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Result<Outcome> {
     let repo_id = to_i64(pr.repo.db_id, "repo ID")?;
     let number = to_i64(pr.number, "PR number")?;
@@ -1315,8 +1320,11 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
          ON CONFLICT (repo_db_id) DO UPDATE SET
            node_id = excluded.node_id, full_name = excluded.full_name,
            is_private = excluded.is_private, fetched_at_ms = excluded.fetched_at_ms
-         WHERE excluded.fetched_at_ms >= repos.fetched_at_ms
-            OR repos.fetched_at_ms > excluded.fetched_at_ms + ?6",
+         WHERE (excluded.fetched_at_ms >= repos.fetched_at_ms
+                OR repos.fetched_at_ms > excluded.fetched_at_ms + ?6)
+           AND (repos.fetched_at_ms IS NOT excluded.fetched_at_ms
+                OR (repos.node_id, repos.full_name, repos.is_private)
+                   IS NOT (excluded.node_id, excluded.full_name, excluded.is_private))",
         params![
             repo_id,
             pr.repo.node_id,
@@ -1333,7 +1341,9 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
          VALUES (?1, ?2, ?3, ?3)
          ON CONFLICT (full_name, repo_db_id) DO UPDATE SET
            first_seen_ms = min(first_seen_ms, excluded.first_seen_ms),
-           last_seen_ms = max(last_seen_ms, excluded.last_seen_ms)",
+           last_seen_ms = max(last_seen_ms, excluded.last_seen_ms)
+         WHERE excluded.first_seen_ms < first_seen_ms
+            OR excluded.last_seen_ms > last_seen_ms",
         params![pr.repo.full_name, repo_id, started],
     )
     .map_err(|e| Error::cache(format!("store repo name of {}", what()), e))?;
@@ -1428,7 +1438,12 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                state = ?6, is_draft = ?7, labels_json = ?8, comments_count = ?9,
                created_at_ms = ?10, updated_at_ms = ?11, host_updated_at = ?12,
                fetched_at_ms = ?13
-             WHERE pk = ?1",
+             WHERE pk = ?1
+               AND (fetched_at_ms IS NOT ?13
+                    OR (node_id, title, author_login, author_kind, state,
+                        is_draft, labels_json, comments_count, created_at_ms,
+                        updated_at_ms, host_updated_at)
+                       IS NOT (?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12))",
             params![
                 pk,
                 pr.node_id,
@@ -1483,7 +1498,32 @@ fn upsert_pr(tx: &Connection, host: &Host, pr: &PrRecord, started: i64) -> Resul
                changes_requested = CASE WHEN ?13 THEN ?15 ELSE changes_requested END,
                bot_approvals = CASE WHEN ?13 THEN ?17 ELSE bot_approvals END,
                bot_changes_requested = CASE WHEN ?13 THEN ?18 ELSE bot_changes_requested END
-             WHERE pk = ?1",
+             WHERE pk = ?1
+               AND (detail_fetched_at_ms IS NOT ?5
+                    OR (review_decision, review_known, ci_state, ci_at_ms,
+                        ci_known, head_at_ms, head_sha, my_review_oid,
+                        my_review_at_ms, my_review_known, base_ref, head_ref,
+                        approvals, changes_requested, bot_approvals,
+                        bot_changes_requested)
+                       IS NOT (?2,
+                           ?12,
+                           CASE WHEN ?3 IS NULL AND ci_state IS NOT NULL AND head_sha IS ?4
+                               THEN ci_state ELSE ?3 END,
+                           CASE WHEN ?3 IS NULL AND ci_state IS NOT NULL AND head_sha IS ?4
+                               THEN coalesce(ci_at_ms, detail_fetched_at_ms) ELSE ?5 END,
+                           CASE WHEN ?3 IS NULL AND ci_state IS NOT NULL AND head_sha IS ?4
+                               THEN 1 ELSE ?10 END,
+                           CASE WHEN head_sha IS ?4 THEN coalesce(?11, head_at_ms) ELSE ?11 END,
+                           ?4,
+                           CASE WHEN ?6 THEN ?7 ELSE my_review_oid END,
+                           CASE WHEN ?6 THEN ?8 ELSE my_review_at_ms END,
+                           CASE WHEN ?6 THEN ?6 ELSE my_review_known END,
+                           coalesce(?9, base_ref),
+                           coalesce(?16, head_ref),
+                           CASE WHEN ?13 THEN ?14 ELSE approvals END,
+                           CASE WHEN ?13 THEN ?15 ELSE changes_requested END,
+                           CASE WHEN ?13 THEN ?17 ELSE bot_approvals END,
+                           CASE WHEN ?13 THEN ?18 ELSE bot_changes_requested END))",
             params![
                 pk,
                 review,
@@ -1580,7 +1620,9 @@ fn record_stack(tx: &Connection, pk: i64, details: Option<&PrDetails>) -> Result
         tx,
         "UPDATE pull_requests SET stack_known = 1, stack_number = ?2, stack_size = ?3,
                                   stack_position = ?4, stack_base = ?5
-         WHERE pk = ?1",
+         WHERE pk = ?1
+               AND (stack_known, stack_number, stack_size, stack_position, stack_base)
+                   IS NOT (1, ?2, ?3, ?4, ?5)",
         params![
             pk,
             place
@@ -1615,7 +1657,10 @@ fn record_size(tx: &Connection, pk: i64, details: Option<&PrDetails>, started: i
             tx,
             "UPDATE pull_requests SET additions = ?2, deletions = ?3, changed_files = ?4,
                                       size_head = ?5, size_at_ms = ?6
-             WHERE pk = ?1",
+             WHERE pk = ?1
+               AND (size_at_ms IS NOT ?6
+                    OR (additions, deletions, changed_files, size_head)
+                       IS NOT (?2, ?3, ?4, ?5))",
             params![
                 pk,
                 size.map(|s| n(s.additions, "additions")).transpose()?,
@@ -1632,7 +1677,9 @@ fn record_size(tx: &Connection, pk: i64, details: Option<&PrDetails>, started: i
         execute_cached(
             tx,
             "UPDATE pull_requests SET mergeable = ?2, mergeable_head = ?3, mergeable_at_ms = ?4
-             WHERE pk = ?1",
+             WHERE pk = ?1
+               AND (mergeable_at_ms IS NOT ?4
+                    OR (mergeable, mergeable_head) IS NOT (?2, ?3))",
             params![
                 pk,
                 mergeable.map(ngt_proto::Mergeable::as_str),
@@ -1654,6 +1701,7 @@ fn record_read(tx: &Connection, pk: i64, details: Option<&PrDetails>, started: i
         tx,
         "UPDATE pull_requests SET read_by_viewer = ?2, read_by_viewer_at_ms = ?3
          WHERE pk = ?1
+               AND (read_by_viewer_at_ms IS NOT ?3 OR read_by_viewer IS NOT ?2)
            AND (read_by_viewer_at_ms IS NULL OR ?3 >= read_by_viewer_at_ms
                 OR read_by_viewer_at_ms - ?3 > ?4)",
         params![pk, read, started, CLOCK_STEP_MS],

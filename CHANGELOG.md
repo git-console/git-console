@@ -1095,6 +1095,10 @@ tool copies the matching section into the GitHub release notes.
   nothing. While the preview shows, it reads the chosen PR from GitHub
   itself; the prefetch reads the rows ahead. A PR the prefetch reads
   when the cursor reaches it is read once: the preview waits for it.
+- Section syncs skip repeated writes when a stored page and its final
+  result have the same values. Changed facts at the same timestamp still
+  store, and a later full read still moves freshness. Full reads keep the
+  current 30-second target and completion rules.
 - After the visible section loads, the TUI can warm one page of each of
   two other empty sections. Cached rows then appear at once on a visit.
   Warm pages stay not synced until a normal full read completes.

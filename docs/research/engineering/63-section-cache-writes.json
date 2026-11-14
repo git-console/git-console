@@ -1,0 +1,772 @@
+{
+  "binaries": {
+    "before": {
+      "sha256": "86086071e24b5241edf5a07e4e1441e4b5e10142ccbe7bbcf63deeda86b39e5d"
+    },
+    "after": {
+      "sha256": "304aafcf463ab143102e69ac298ccd8804f77a20b56f541d46f7f06f1ef1e67a"
+    }
+  },
+  "samples": [
+    {
+      "build": "before",
+      "rep": 1,
+      "round": 1,
+      "pages_us": 134490,
+      "final_us": 219876,
+      "total_us": 354366
+    },
+    {
+      "build": "before",
+      "rep": 1,
+      "round": 2,
+      "pages_us": 143781,
+      "final_us": 133408,
+      "total_us": 277189
+    },
+    {
+      "build": "before",
+      "rep": 1,
+      "round": 3,
+      "pages_us": 142596,
+      "final_us": 233410,
+      "total_us": 376006
+    },
+    {
+      "build": "before",
+      "rep": 1,
+      "round": 4,
+      "pages_us": 211230,
+      "final_us": 125474,
+      "total_us": 336704
+    },
+    {
+      "build": "before",
+      "rep": 1,
+      "round": 5,
+      "pages_us": 148922,
+      "final_us": 273831,
+      "total_us": 422753
+    },
+    {
+      "build": "before",
+      "rep": 1,
+      "round": 6,
+      "pages_us": 150279,
+      "final_us": 197330,
+      "total_us": 347610
+    },
+    {
+      "build": "before",
+      "rep": 1,
+      "round": 7,
+      "pages_us": 136910,
+      "final_us": 159362,
+      "total_us": 296273
+    },
+    {
+      "build": "after",
+      "rep": 1,
+      "round": 1,
+      "pages_us": 131389,
+      "final_us": 56638,
+      "total_us": 188028
+    },
+    {
+      "build": "after",
+      "rep": 1,
+      "round": 2,
+      "pages_us": 107527,
+      "final_us": 46766,
+      "total_us": 154294
+    },
+    {
+      "build": "after",
+      "rep": 1,
+      "round": 3,
+      "pages_us": 109662,
+      "final_us": 47970,
+      "total_us": 157633
+    },
+    {
+      "build": "after",
+      "rep": 1,
+      "round": 4,
+      "pages_us": 105358,
+      "final_us": 33531,
+      "total_us": 138889
+    },
+    {
+      "build": "after",
+      "rep": 1,
+      "round": 5,
+      "pages_us": 114585,
+      "final_us": 34908,
+      "total_us": 149493
+    },
+    {
+      "build": "after",
+      "rep": 1,
+      "round": 6,
+      "pages_us": 74422,
+      "final_us": 30022,
+      "total_us": 104445
+    },
+    {
+      "build": "after",
+      "rep": 1,
+      "round": 7,
+      "pages_us": 71918,
+      "final_us": 25011,
+      "total_us": 96929
+    },
+    {
+      "build": "after",
+      "rep": 2,
+      "round": 1,
+      "pages_us": 50679,
+      "final_us": 23303,
+      "total_us": 73982
+    },
+    {
+      "build": "after",
+      "rep": 2,
+      "round": 2,
+      "pages_us": 50348,
+      "final_us": 23620,
+      "total_us": 73969
+    },
+    {
+      "build": "after",
+      "rep": 2,
+      "round": 3,
+      "pages_us": 50464,
+      "final_us": 25133,
+      "total_us": 75598
+    },
+    {
+      "build": "after",
+      "rep": 2,
+      "round": 4,
+      "pages_us": 51171,
+      "final_us": 25629,
+      "total_us": 76800
+    },
+    {
+      "build": "after",
+      "rep": 2,
+      "round": 5,
+      "pages_us": 50606,
+      "final_us": 31212,
+      "total_us": 81818
+    },
+    {
+      "build": "after",
+      "rep": 2,
+      "round": 6,
+      "pages_us": 56940,
+      "final_us": 25625,
+      "total_us": 82565
+    },
+    {
+      "build": "after",
+      "rep": 2,
+      "round": 7,
+      "pages_us": 50259,
+      "final_us": 23947,
+      "total_us": 74207
+    },
+    {
+      "build": "before",
+      "rep": 2,
+      "round": 1,
+      "pages_us": 52733,
+      "final_us": 51178,
+      "total_us": 103912
+    },
+    {
+      "build": "before",
+      "rep": 2,
+      "round": 2,
+      "pages_us": 51448,
+      "final_us": 51302,
+      "total_us": 102750
+    },
+    {
+      "build": "before",
+      "rep": 2,
+      "round": 3,
+      "pages_us": 52378,
+      "final_us": 51911,
+      "total_us": 104289
+    },
+    {
+      "build": "before",
+      "rep": 2,
+      "round": 4,
+      "pages_us": 51495,
+      "final_us": 52925,
+      "total_us": 104420
+    },
+    {
+      "build": "before",
+      "rep": 2,
+      "round": 5,
+      "pages_us": 52011,
+      "final_us": 54648,
+      "total_us": 106660
+    },
+    {
+      "build": "before",
+      "rep": 2,
+      "round": 6,
+      "pages_us": 65042,
+      "final_us": 50599,
+      "total_us": 115642
+    },
+    {
+      "build": "before",
+      "rep": 2,
+      "round": 7,
+      "pages_us": 51835,
+      "final_us": 50700,
+      "total_us": 102535
+    },
+    {
+      "build": "before",
+      "rep": 3,
+      "round": 1,
+      "pages_us": 53183,
+      "final_us": 60520,
+      "total_us": 113704
+    },
+    {
+      "build": "before",
+      "rep": 3,
+      "round": 2,
+      "pages_us": 54337,
+      "final_us": 52732,
+      "total_us": 107070
+    },
+    {
+      "build": "before",
+      "rep": 3,
+      "round": 3,
+      "pages_us": 53064,
+      "final_us": 54459,
+      "total_us": 107523
+    },
+    {
+      "build": "before",
+      "rep": 3,
+      "round": 4,
+      "pages_us": 65277,
+      "final_us": 52197,
+      "total_us": 117474
+    },
+    {
+      "build": "before",
+      "rep": 3,
+      "round": 5,
+      "pages_us": 53274,
+      "final_us": 52193,
+      "total_us": 105467
+    },
+    {
+      "build": "before",
+      "rep": 3,
+      "round": 6,
+      "pages_us": 51523,
+      "final_us": 52950,
+      "total_us": 104473
+    },
+    {
+      "build": "before",
+      "rep": 3,
+      "round": 7,
+      "pages_us": 51936,
+      "final_us": 52612,
+      "total_us": 104549
+    },
+    {
+      "build": "after",
+      "rep": 3,
+      "round": 1,
+      "pages_us": 53612,
+      "final_us": 35017,
+      "total_us": 88629
+    },
+    {
+      "build": "after",
+      "rep": 3,
+      "round": 2,
+      "pages_us": 55744,
+      "final_us": 31698,
+      "total_us": 87442
+    },
+    {
+      "build": "after",
+      "rep": 3,
+      "round": 3,
+      "pages_us": 50997,
+      "final_us": 22605,
+      "total_us": 73603
+    },
+    {
+      "build": "after",
+      "rep": 3,
+      "round": 4,
+      "pages_us": 51858,
+      "final_us": 23146,
+      "total_us": 75004
+    },
+    {
+      "build": "after",
+      "rep": 3,
+      "round": 5,
+      "pages_us": 51722,
+      "final_us": 22908,
+      "total_us": 74630
+    },
+    {
+      "build": "after",
+      "rep": 3,
+      "round": 6,
+      "pages_us": 51656,
+      "final_us": 22810,
+      "total_us": 74467
+    },
+    {
+      "build": "after",
+      "rep": 3,
+      "round": 7,
+      "pages_us": 50685,
+      "final_us": 22495,
+      "total_us": 73181
+    },
+    {
+      "build": "after",
+      "rep": 4,
+      "round": 1,
+      "pages_us": 66438,
+      "final_us": 23837,
+      "total_us": 90275
+    },
+    {
+      "build": "after",
+      "rep": 4,
+      "round": 2,
+      "pages_us": 72609,
+      "final_us": 23377,
+      "total_us": 95986
+    },
+    {
+      "build": "after",
+      "rep": 4,
+      "round": 3,
+      "pages_us": 79222,
+      "final_us": 25133,
+      "total_us": 104356
+    },
+    {
+      "build": "after",
+      "rep": 4,
+      "round": 4,
+      "pages_us": 66552,
+      "final_us": 23265,
+      "total_us": 89817
+    },
+    {
+      "build": "after",
+      "rep": 4,
+      "round": 5,
+      "pages_us": 60898,
+      "final_us": 23085,
+      "total_us": 83983
+    },
+    {
+      "build": "after",
+      "rep": 4,
+      "round": 6,
+      "pages_us": 62849,
+      "final_us": 26466,
+      "total_us": 89316
+    },
+    {
+      "build": "after",
+      "rep": 4,
+      "round": 7,
+      "pages_us": 65340,
+      "final_us": 30167,
+      "total_us": 95508
+    },
+    {
+      "build": "before",
+      "rep": 4,
+      "round": 1,
+      "pages_us": 74702,
+      "final_us": 67402,
+      "total_us": 142104
+    },
+    {
+      "build": "before",
+      "rep": 4,
+      "round": 2,
+      "pages_us": 63562,
+      "final_us": 56479,
+      "total_us": 120042
+    },
+    {
+      "build": "before",
+      "rep": 4,
+      "round": 3,
+      "pages_us": 56305,
+      "final_us": 51990,
+      "total_us": 108296
+    },
+    {
+      "build": "before",
+      "rep": 4,
+      "round": 4,
+      "pages_us": 57080,
+      "final_us": 52577,
+      "total_us": 109657
+    },
+    {
+      "build": "before",
+      "rep": 4,
+      "round": 5,
+      "pages_us": 57285,
+      "final_us": 51810,
+      "total_us": 109096
+    },
+    {
+      "build": "before",
+      "rep": 4,
+      "round": 6,
+      "pages_us": 53865,
+      "final_us": 52009,
+      "total_us": 105874
+    },
+    {
+      "build": "before",
+      "rep": 4,
+      "round": 7,
+      "pages_us": 54048,
+      "final_us": 51591,
+      "total_us": 105640
+    },
+    {
+      "build": "before",
+      "rep": 5,
+      "round": 1,
+      "pages_us": 61854,
+      "final_us": 56028,
+      "total_us": 117882
+    },
+    {
+      "build": "before",
+      "rep": 5,
+      "round": 2,
+      "pages_us": 51278,
+      "final_us": 50991,
+      "total_us": 102270
+    },
+    {
+      "build": "before",
+      "rep": 5,
+      "round": 3,
+      "pages_us": 51577,
+      "final_us": 51306,
+      "total_us": 102883
+    },
+    {
+      "build": "before",
+      "rep": 5,
+      "round": 4,
+      "pages_us": 58666,
+      "final_us": 51472,
+      "total_us": 110139
+    },
+    {
+      "build": "before",
+      "rep": 5,
+      "round": 5,
+      "pages_us": 53902,
+      "final_us": 52451,
+      "total_us": 106353
+    },
+    {
+      "build": "before",
+      "rep": 5,
+      "round": 6,
+      "pages_us": 62056,
+      "final_us": 53121,
+      "total_us": 115178
+    },
+    {
+      "build": "before",
+      "rep": 5,
+      "round": 7,
+      "pages_us": 50831,
+      "final_us": 52133,
+      "total_us": 102964
+    },
+    {
+      "build": "after",
+      "rep": 5,
+      "round": 1,
+      "pages_us": 50066,
+      "final_us": 27703,
+      "total_us": 77770
+    },
+    {
+      "build": "after",
+      "rep": 5,
+      "round": 2,
+      "pages_us": 49785,
+      "final_us": 23787,
+      "total_us": 73573
+    },
+    {
+      "build": "after",
+      "rep": 5,
+      "round": 3,
+      "pages_us": 51100,
+      "final_us": 23094,
+      "total_us": 74195
+    },
+    {
+      "build": "after",
+      "rep": 5,
+      "round": 4,
+      "pages_us": 49803,
+      "final_us": 22836,
+      "total_us": 72639
+    },
+    {
+      "build": "after",
+      "rep": 5,
+      "round": 5,
+      "pages_us": 50122,
+      "final_us": 22621,
+      "total_us": 72743
+    },
+    {
+      "build": "after",
+      "rep": 5,
+      "round": 6,
+      "pages_us": 61679,
+      "final_us": 22653,
+      "total_us": 84333
+    },
+    {
+      "build": "after",
+      "rep": 5,
+      "round": 7,
+      "pages_us": 49720,
+      "final_us": 22073,
+      "total_us": 71794
+    },
+    {
+      "build": "after",
+      "rep": 6,
+      "round": 1,
+      "pages_us": 76734,
+      "final_us": 24190,
+      "total_us": 100924
+    },
+    {
+      "build": "after",
+      "rep": 6,
+      "round": 2,
+      "pages_us": 76563,
+      "final_us": 23077,
+      "total_us": 99641
+    },
+    {
+      "build": "after",
+      "rep": 6,
+      "round": 3,
+      "pages_us": 59346,
+      "final_us": 22928,
+      "total_us": 82274
+    },
+    {
+      "build": "after",
+      "rep": 6,
+      "round": 4,
+      "pages_us": 50375,
+      "final_us": 23691,
+      "total_us": 74067
+    },
+    {
+      "build": "after",
+      "rep": 6,
+      "round": 5,
+      "pages_us": 51806,
+      "final_us": 26861,
+      "total_us": 78667
+    },
+    {
+      "build": "after",
+      "rep": 6,
+      "round": 6,
+      "pages_us": 49626,
+      "final_us": 23065,
+      "total_us": 72691
+    },
+    {
+      "build": "after",
+      "rep": 6,
+      "round": 7,
+      "pages_us": 50474,
+      "final_us": 41988,
+      "total_us": 92462
+    },
+    {
+      "build": "before",
+      "rep": 6,
+      "round": 1,
+      "pages_us": 51387,
+      "final_us": 54922,
+      "total_us": 106310
+    },
+    {
+      "build": "before",
+      "rep": 6,
+      "round": 2,
+      "pages_us": 51216,
+      "final_us": 51392,
+      "total_us": 102608
+    },
+    {
+      "build": "before",
+      "rep": 6,
+      "round": 3,
+      "pages_us": 51093,
+      "final_us": 53281,
+      "total_us": 104374
+    },
+    {
+      "build": "before",
+      "rep": 6,
+      "round": 4,
+      "pages_us": 62436,
+      "final_us": 54904,
+      "total_us": 117340
+    },
+    {
+      "build": "before",
+      "rep": 6,
+      "round": 5,
+      "pages_us": 51880,
+      "final_us": 53825,
+      "total_us": 105706
+    },
+    {
+      "build": "before",
+      "rep": 6,
+      "round": 6,
+      "pages_us": 53570,
+      "final_us": 58395,
+      "total_us": 111965
+    },
+    {
+      "build": "before",
+      "rep": 6,
+      "round": 7,
+      "pages_us": 61093,
+      "final_us": 51741,
+      "total_us": 112834
+    }
+  ],
+  "medians_us": {
+    "before": {
+      "pages_us": 53975,
+      "final_us": 52828,
+      "total_us": 107910
+    },
+    "after": {
+      "pages_us": 52735,
+      "final_us": 23892,
+      "total_us": 82420
+    }
+  },
+  "process_cpu": [
+    {
+      "build": "before",
+      "rep": 1,
+      "cpu_us": 1624893
+    },
+    {
+      "build": "after",
+      "rep": 1,
+      "cpu_us": 1322630
+    },
+    {
+      "build": "after",
+      "rep": 2,
+      "cpu_us": 960957
+    },
+    {
+      "build": "before",
+      "rep": 2,
+      "cpu_us": 1089416
+    },
+    {
+      "build": "before",
+      "rep": 3,
+      "cpu_us": 1120625
+    },
+    {
+      "build": "after",
+      "rep": 3,
+      "cpu_us": 900993
+    },
+    {
+      "build": "after",
+      "rep": 4,
+      "cpu_us": 934986
+    },
+    {
+      "build": "before",
+      "rep": 4,
+      "cpu_us": 1119402
+    },
+    {
+      "build": "before",
+      "rep": 5,
+      "cpu_us": 1115052
+    },
+    {
+      "build": "after",
+      "rep": 5,
+      "cpu_us": 868740
+    },
+    {
+      "build": "after",
+      "rep": 6,
+      "cpu_us": 890136
+    },
+    {
+      "build": "before",
+      "rep": 6,
+      "cpu_us": 1099208
+    }
+  ],
+  "baseline_commit": "95144ade",
+  "profile": "bench (optimized)",
+  "fixture": {
+    "prs": 2000,
+    "page_size": 100,
+    "rounds_per_process": 7,
+    "processes_per_build": 6,
+    "alternating_order": true,
+    "host_reads": 0
+  },
+  "median_process_cpu_us": {
+    "before": 1117227,
+    "after": 917990
+  }
+}
