@@ -205,7 +205,7 @@ actionable.
   NEX-130). A fixture cut to a few fields cannot replay the full query:
   the replay reports each live key the fixture lacks. Put it in
   `SKIPPED` and name the full fixture that replays its shape (NEX-383).
-  The life line compares a review's login with the PR author's login
+  The first review compares a review's login with the PR author's login
   from the same GraphQL answer: both are GraphQL logins.
 - A job's log (NEX-31): `GET /actions/jobs/{id}/logs` needs the token
   even on a public repo and answers 302 to a signed Azure blob link

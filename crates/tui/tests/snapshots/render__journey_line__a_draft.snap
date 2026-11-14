@@ -1,0 +1,18 @@
+---
+source: crates/tui/tests/render.rs
+expression: journey(&draft())
+---
+80x24:
+ Journey ◦───────────────────────────────────────────────
+         draft · no review yet · no GitHub approval · not queued
+         · last commit 2m ago
+
+200x50:
+ Journey ◦───────────────────────────────────────────────
+         draft · no review yet · no GitHub approval · not queued
+         · last commit 2m ago
+
+ascii 80x24:
+ Journey o-----------------------------------------------
+         draft · no review yet · no GitHub approval · not queued
+         · last commit 2m ago

@@ -35,7 +35,7 @@ contract where the two differ; the table says where.
 | `round3.html` | 1 Built-in themes, dark and light | NEX-256 | built: the palettes, `[ui] theme`, `[ui] transparent` and the `:theme` picker. The founder chose from `themes.html` (real frames in each palette; switches for theme, variant, background, contrast and the picker's place) |
 | `round3.html` | 2 Review queue for the agent era (`:next`) | NEX-261 | built: lanes, column heads, CI and review glyphs, who, waits, the gates (workflows wait, approved by bots only, dismissed reviews, re-review asked, commits and force pushes since your review), duplicates (`≃`, not `≈`: East Asian Ambiguous; Enter lists the PRs, as `o` already opens the browser), "since you looked" (`i`) |
 | `round3.html` | 3 Effects that earn their place | NEX-255, NEX-268 | built: the ✓ tint after a write, the wait label and the static main red badge (NEX-292); the badge pulse, count marks and the OS motion setting are NEX-268 |
-| `round3.html` | 4 Calm data views | NEX-262 (landed per hour: built), NEX-263 (the others) | built: people and bots apart under the PR view's Review line, the activity heatmap, CI bars against a 30-day median, the PR life line |
+| `round3.html` | 4 Calm data views | NEX-262 (landed per hour: built), NEX-263 (the others) | built: people and bots apart under the PR view's Review line, the activity heatmap, CI bars against a 30-day median, the PR life line (since NEX-385 the Journey line) |
 | `themes.html` | Themes and the `:theme` picker | NEX-256 | built: palettes and picker A (docked); its variant and background rows name the config keys instead of `tab` and `b` keys |
 | `cendre.html` | Cendre in real frames: hard, medium, soft, and light hard, medium, soft | NEX-306 | built: written by the shots test (`NGT_SHOTS_THEME`), not by hand. The founder checks it, then the theme in a real terminal |
 | `landed.html` | Landed at 120x35 | NEX-262, NEX-255 | built: strip, hourly bar, red line, tabs, rows, `n`/`N`, change marks |
@@ -1187,7 +1187,7 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   age, size and files, then the thread counts at the right end.
 - The PR view and the path view (NEX-259, part 4): the PR view's fact
   labels (Size, Areas, Merge, Base, Shared, Review, CI, Stack, Labels,
-  Updated, Looked, Life, Landed) are faint, as the preview's; the size line
+  Updated, Looked, Journey, Landed) are faint, as the preview's; the size line
   has its label too. A value
   ngt does not know says "not known", with why in brackets, in every
   fact, also the preview's and the Merge line's (`not known (not read
@@ -1214,7 +1214,7 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
      ✗ lena-s  changes requested  1h ago │
   ```
   The title and the PR's line stay over both columns and do not
-  scroll. The left column holds the facts (Size to Life), then CHECKS
+  scroll. The left column holds the facts (Size to Journey), then CHECKS
   and REVIEWS. The right column holds the description, SINCE YOUR
   REVIEW, THREADS and the conversation, in the order one column shows
   them. The right column is 100 cells and its lead space. The left
@@ -1438,38 +1438,65 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   `+N`, and the counts in words for screen readers and no colour. No
   such line when no one gave an opinion, or when the kinds are not
   known: a guess would split them wrong.
-- The PR view's life line (NEX-263, part 4, round 3 mockup 4; founder
-  2026-11-02: under the facts, bots' reviews too). It is under the
-  Updated line: `Life`, then a faint track from when the PR opened to
-  when it merged or closed, or to now. A mark sits at each event's
-  place in time, at least one cell after the one before: `◦` opened
-  (muted), `◉` the first review (accent), `✗` the latest change request
-  (alert), `☑` the latest approval (good: one review, not GitHub's
-  decision), `↻` the last commit (pending), `✓` merged (good), `✗`
-  closed (muted). The track is at most 48 cells. The line under it
-  says the events in words, each after its mark, so the words are the
-  legend: `◉ first review after 2d (bot after 9h)  ✗ changes requested
-  1h  ↻ last commit 2m`. The first review is the first review by a
-  person who is not the PR's author (NEX-383, founder 2026-11-14): the
-  author's replies in threads are reviews too, and they often come
-  first. A bot's review before it is a note: `(bot after 9h)`. When
-  the author is a deleted account (`ghost`), no review is the
-  author's: every deleted account has that login (NEX-393). With
-  only a bot's review it says `no review by a person yet (bot after
-  9h)`; when GitHub holds more than the 50 reviews read and none of
-  them is a person's, `? first review not known (more than 50
-  reviews)`. "Yet" is only for an open PR: an ended PR says it on
-  its merge or close, so "merged" shows once: `✓ merged after 3d with
-  no review by a person (bot after 9h)`, `✗ closed after 3d with no
-  review by a person` (NEX-393). An open PR's events say their age,
-  which a reviewer acts on. An ended PR's ages would all be about the same, so its
-  events say how long after it opened: `☑ approved after 1h  ✓ merged
-  after 1h`. A bot's change request or approval says `(bot)`. Only
-  stored facts are drawn: a review with no time is left out, and when
-  GitHub holds more than the 50 reviews read, the latest change
-  request and approval are not drawn. With no review at all it says
-  `no review yet` (merged: `✓ merged after 3d with no review`). A detail read before ngt read these facts says
-  `? not read yet`.
+- The PR view's Journey line (NEX-385; founder 2026-11-14: layout A of
+  doc 59's mockup, `docs/research/engineering/59-mockups/journey.html`).
+  It took the place of the life line (NEX-263), under the Updated line:
+  `Journey`, then a faint track from when the PR opened to when it
+  ended or now, and under it the stages in words. The stages and their
+  waits are core's (`journey::of`), the same as `pr status`'s
+  `journey`. A mark sits at each stage's place in time, at least one
+  cell after the one before: `◦` opened and ready (muted), `◉` the first
+  review and the merge queue (accent), `☑` the first approval (good),
+  `✓` merged and the release (good), `✓`/`✗` CI on the default branch
+  (good/alert; cancelled `-` muted), `✗` closed (muted). The track is at
+  most 48 cells. An open PR's track runs to now. A merged PR whose
+  release has not come runs to now in `╌` (not the mockup's `┄`, which
+  is East Asian Ambiguous) and ends in `◦` (pending): it waits.
+  ```
+   Journey ◦─◦──────◉──────☑◉✓✓──────────────────✓
+           ready +5h · first review +2d (bot +9h) · approved +1d · queued +20m
+           · merged +42m by alice · CI on main ✓ +18m · v2.102.0 +3d
+  ```
+  Each stage says its wait since the stage before it with a time no
+  later (`+5h`); a release counts from the merge. The stage names are
+  muted, the waits body text. Rows break between stages, and the next
+  row starts with the dot, so a stage stays with its wait. The first
+  review is the first review by a person who is not the PR's author
+  (NEX-383); a bot's earlier review or approval is a note with its own
+  wait by the same rule: `(bot +9h)`. Words for what did not happen: an
+  open PR says `no review yet` (with only a bot's: `no review by a
+  person yet (bot +9h)`), `no GitHub approval` (muted; with only a
+  bot's: `no approval by a person (bot +2h)`), `not queued`, and
+  `draft` for a draft. A repo can approve by labels, so it is never
+  "not approved". It ends with `in queue 18m` (pending) while it is in
+  the merge queue (the current entry's time; `pr status` gives the sum
+  of every entry), then `last commit 2m ago` from the stored head
+  commit's date, left out when that is not known; the Updated line says
+  when it opened (founder 2026-11-14). The founder asked for the last
+  push; GitHub's search answer gives the commit's date, which can be
+  days before its push, so the words say "commit" (review of #577). A merged PR with no GitHub approval says
+  so in warn: a merge without one is a signal. "Yet"
+  is only for an open PR: an ended PR says it on its merge or close,
+  so "merged" shows once: `merged +3d by alice with no review by a
+  person (bot +9h)`, `closed +3d with no review` (NEX-393). A merged
+  PR adds who merged it (a bot as `(name)`), `CI on <default branch>`
+  with its mark and wait (`◉ running` in pending, `no CI on master`;
+  the ascii set says `passed`, `failed` and `running` in words, as its
+  `+` reads as a wait); only a Landed sync knows the default branch,
+  and until then it is `CI on the default branch`, never the base,
+  and the release (`v2.102.0 +3d` in good, `not released yet` in
+  pending, `no releases`). A PR merged into another branch says
+  `merged into <base>, not <default branch>`. A stage ngt does not know
+  says so with why, once per reason, where its last stage is, so the
+  words keep the track's order: `first review +1d · ? ready,
+  approved, queued not known (not read yet)`, `? first review not
+  known (more than 50 reviews)`, `? CI on main, release not known (not
+  in :landed, which holds 30 days)`, `? CI on main not known (:landed
+  has not read it yet)`. A detail read before ngt read these facts says
+  `? not read yet`. The help (`?`) names the stages. Not in the line
+  (the mockup's own words): how many commits wait since the last
+  release (`not released (3 commits since v2.101.4)`): the landed store
+  does not count them per PR yet.
 - The diff's seen marks (NEX-258, part 3, round 2 mockup 5; founder
   2026-11-01: `U`): local only, never sent to GitHub. A hunk is seen once
   its lines have been on screen from its first to its last without a gap,

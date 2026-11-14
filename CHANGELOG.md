@@ -1123,6 +1123,20 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- The PR view's Life line is now the Journey line (NEX-385, layout A
+  of the mockup the founder chose). A track marks each stage of the PR
+  at its time, and under it each stage says its wait since the stage
+  before: `ready +5h · first review +2d (bot +9h) · approved +1d ·
+  queued +20m · merged +42m by alice · CI on main ✓ +18m · v2.102.0
+  +3d`. An open PR says what it waits for (`no GitHub approval`, `not
+  queued`, `in queue 18m` for its current entry) and ends with its last
+  commit (`last commit 2m ago`); a merged PR says CI on the default branch (red in alert) and
+  its release, or `not released yet`, and a merge with no GitHub
+  approval in warn.
+  A stage ngt does not know says so, with why. The stages are the ones
+  `pr status` prints. As in the mockup, the line no longer marks the
+  latest change request (the Review line shows each reviewer's latest
+  opinion). The help names the stages.
 - `f` in every view offers only values that narrow the rows
   (NEX-399). A value that every row has (`is:open` in a list of open
   PRs, the one actor of a feed) is not offered, unless its term is in

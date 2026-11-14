@@ -2673,21 +2673,19 @@ mod conversation_tests {
                 complete: true,
             }
         );
-        let (events, _) = ngt_core::life::events(
-            opened,
-            ngt_proto::PrState::Merged,
-            author.as_deref(),
-            None,
-            &life,
-            at("2026-11-14T00:00:00Z"),
-        );
-        let reviewed = events
-            .iter()
-            .find(|e| e.mark == ngt_core::life::Mark::FirstReview)
-            .expect("a first review");
+        // The Journey line's first review (NEX-385) is the same one.
+        let journey = ngt_core::journey::of(&ngt_core::journey::Input {
+            created_at_ms: opened,
+            state: ngt_proto::PrState::Merged,
+            author: author.as_deref(),
+            life: Some(&life),
+            landing: None,
+            base: None,
+            now_ms: at("2026-11-14T00:00:00Z"),
+        });
         assert_eq!(
-            reviewed.at_ms,
-            at("2026-10-13T17:41:24Z"),
+            journey.stage(ngt_core::journey::Kind::FirstReview).at_ms,
+            Some(at("2026-10-13T17:41:24Z")),
             "not the author's"
         );
     }

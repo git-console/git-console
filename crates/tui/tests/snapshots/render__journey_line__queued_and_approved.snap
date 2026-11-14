@@ -1,0 +1,18 @@
+---
+source: crates/tui/tests/render.rs
+expression: journey(&queued())
+---
+80x24:
+ Journey ◦──◦────────────────────────────◉─────────────☑◉
+         ready +5h · first review +2d (bot +9h) · approved +1d · queued +20m
+         · in queue 18m · last commit 2m ago
+
+200x50:
+ Journey ◦──◦────────────────────────────◉─────────────☑◉
+         ready +5h · first review +2d (bot +9h) · approved +1d
+         · queued +20m · in queue 18m · last commit 2m ago
+
+ascii 80x24:
+ Journey o--o----------------------------*-------------a*
+         ready +5h · first review +2d (bot +9h) · approved +1d · queued +20m
+         · in queue 18m · last commit 2m ago

@@ -433,7 +433,17 @@ fn symbols(t: &Theme) -> Vec<(String, &'static str)> {
         // them, faint or warn (NEX-285).
         (i.viewed.into(), "viewed on GitHub (diff files pane)"),
         (i.viewed.into(), "in warning colour: changed since viewed"),
-        (i.changed.into(), "last commit (PR view's Life line)"),
+        // NEX-385: the PR view's Journey line names its stages.
+        ("Journey".into(), "ready, first review, approved, queued"),
+        (
+            "Journey".into(),
+            "merged, CI on the default branch, release",
+        ),
+        ("+5h".into(), "Journey: the wait since the stage before"),
+        (
+            format!("{}{}{}", i.ok, i.not_yet, i.expected),
+            "Journey: merged, release not yet",
+        ),
         // NEX-258: the diff's seen marks, on this machine only.
         (
             format!("{} {} {}", i.ok, i.partly, i.expected),

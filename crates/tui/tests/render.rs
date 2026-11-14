@@ -1261,6 +1261,8 @@ fn with_detail(fetched_ago: i64) -> PrView {
                     },
                 ],
                 reviews_total: 2,
+                // NEX-384: opened ready, no approval, no merge queue.
+                journey: Some(Default::default()),
                 ..Default::default()
             }),
         }),
@@ -1288,7 +1290,7 @@ mod merged_pr {
     use super::*;
     use ngt_core::landed::{Ci, LandedRow, PrLanding, PrLink, Release};
 
-    fn landed(oid: char, ci: Ci, release: Release) -> LandedRow {
+    pub(super) fn landed(oid: char, ci: Ci, release: Release) -> LandedRow {
         LandedRow {
             repo_db_id: 1,
             mapped_seq: 1,
@@ -1550,24 +1552,237 @@ fn checks_of_an_older_head_say_so() {
     );
 }
 
-/// NEX-263: the PR's life under its facts. A mark per stored event, in
-/// time order; the words start with the same marks.
-mod life_line {
+/// NEX-385 (founder 2026-11-14, layout A of doc 59's mockup): the PR's
+/// journey under its facts, where the Life line was (NEX-263). A track
+/// with a mark per stage, then the stages and their waits in words.
+mod journey_line {
     use super::*;
+    use ngt_core::landed::{Ci, PrLanding, Release};
+    use ngt_core::life::{Actor, Item, ItemKind, JourneyFacts, Life};
 
-    fn row<'a>(screen: &'a str, starts: &str) -> &'a str {
-        screen
-            .lines()
-            .find(|l| l.trim_start_matches('"').starts_with(starts))
-            .unwrap_or_else(|| panic!("no `{starts}` row\n{screen}"))
+    fn reviewed(login: &str, kind: ngt_proto::AuthorKind, state: &str, at: i64) -> ReviewRecord {
+        ReviewRecord {
+            author_login: Some(login.into()),
+            author_kind: kind,
+            state: state.into(),
+            submitted_at_ms: Some(at),
+            body: None,
+        }
     }
 
-    /// The screen's rows as one text, each run of spaces as one: a
-    /// wrapped line reads whole.
-    fn joined(screen: &str) -> String {
-        screen
+    fn person(state: &str, at: i64) -> ReviewRecord {
+        reviewed("lena-s", ngt_proto::AuthorKind::User, state, at)
+    }
+
+    fn bot(at: i64) -> ReviewRecord {
+        reviewed("coderabbitai", ngt_proto::AuthorKind::Bot, "COMMENTED", at)
+    }
+
+    fn item(kind: ItemKind, at_ms: i64) -> Item {
+        Item { kind, at_ms }
+    }
+
+    /// `with_detail` with its life facts: opened `ago` before now, onto
+    /// `base`.
+    fn view(ago: i64, base: &str, life: Life) -> PrView {
+        let mut v = with_detail(MIN);
+        v.summary.created_at_ms = NOW - ago;
+        v.summary.details.as_mut().unwrap().base_ref = Some(base.into());
+        v.detail.as_mut().unwrap().life = Some(life);
+        v
+    }
+
+    /// Mockup A, first state: opened as a draft, ready after 5h, a bot's
+    /// review 9h after that, a person's after 2d, approved a day later,
+    /// queued 20m later; 18m in the queue now.
+    fn queued() -> PrView {
+        let c = NOW - (3 * DAY + 5 * HOUR + 38 * MIN);
+        let ready = c + 5 * HOUR;
+        let approved = ready + 3 * DAY;
+        let life = Life {
+            reviews: vec![bot(ready + 9 * HOUR), person("COMMENTED", ready + 2 * DAY)],
+            reviews_total: 2,
+            journey: Some(JourneyFacts {
+                draft: false,
+                items: vec![
+                    item(ItemKind::Ready, ready),
+                    item(ItemKind::Queued, approved + 20 * MIN),
+                ],
+                items_total: 2,
+                approvals: vec![person("APPROVED", approved)],
+                approvals_total: 1,
+                merged_by: None,
+            }),
+            ..Life::default()
+        };
+        view(NOW - c, "main", life)
+    }
+
+    /// Mockup A, second state: as `queued`, then merged 42m after it was
+    /// queued, by alice; CI on main passed 18m later; v2.102.0 3d after
+    /// the merge.
+    fn released() -> PrView {
+        let c = NOW - 7 * DAY;
+        let ready = c + 5 * HOUR;
+        let approved = ready + 3 * DAY;
+        let queued = approved + 20 * MIN;
+        let merged = queued + 42 * MIN;
+        let life = Life {
+            merged_at_ms: Some(merged),
+            closed_at_ms: Some(merged),
+            reviews: vec![bot(ready + 9 * HOUR), person("COMMENTED", ready + 2 * DAY)],
+            reviews_total: 2,
+            journey: Some(JourneyFacts {
+                draft: false,
+                items: vec![
+                    item(ItemKind::Ready, ready),
+                    item(ItemKind::Queued, queued),
+                    item(
+                        ItemKind::Unqueued {
+                            reason: Some("MERGED".into()),
+                        },
+                        merged,
+                    ),
+                ],
+                items_total: 3,
+                approvals: vec![person("APPROVED", approved)],
+                approvals_total: 1,
+                merged_by: Some(Actor {
+                    login: "alice".into(),
+                    kind: ngt_proto::AuthorKind::User,
+                }),
+            }),
+        };
+        let mut v = view(NOW - c, "main", life);
+        v.summary.state = PrState::Merged;
+        let mut tip = merged_pr::landed(
+            'a',
+            Ci::Pass,
+            Release::Tag {
+                name: "v2.102.0".into(),
+                prerelease: false,
+            },
+        );
+        tip.landed_at_ms = merged;
+        tip.timing.ended_at_ms = Some(merged + 18 * MIN);
+        tip.released_after_ms = Some(3 * DAY);
+        v.landing = Some(PrLanding {
+            commits: vec![tip],
+            branch: Some("main".into()),
+            synced: true,
+        });
+        v
+    }
+
+    /// Mockup A, third state: opened ready, reviewed after 1d, approved
+    /// 3h later, merged 10m later; CI on main failed 22m after the merge;
+    /// not released yet.
+    fn merged_red() -> PrView {
+        let c = NOW - 5 * DAY;
+        let approved = c + DAY + 3 * HOUR;
+        let merged = approved + 10 * MIN;
+        let life = Life {
+            merged_at_ms: Some(merged),
+            closed_at_ms: Some(merged),
+            reviews: vec![person("COMMENTED", c + DAY)],
+            reviews_total: 1,
+            journey: Some(JourneyFacts {
+                draft: false,
+                items: vec![],
+                items_total: 0,
+                approvals: vec![person("APPROVED", approved)],
+                approvals_total: 1,
+                merged_by: Some(Actor {
+                    login: "lena-s".into(),
+                    kind: ngt_proto::AuthorKind::User,
+                }),
+            }),
+        };
+        let mut v = view(NOW - c, "main", life);
+        v.summary.state = PrState::Merged;
+        let mut tip = merged_pr::landed('b', Ci::Fail, Release::NotYet);
+        tip.landed_at_ms = merged;
+        tip.timing.ended_at_ms = Some(merged + 22 * MIN);
+        v.landing = Some(PrLanding {
+            commits: vec![tip],
+            branch: Some("main".into()),
+            synced: true,
+        });
+        v
+    }
+
+    /// Mockup A, fourth state: kubernetes style. Approvals are labels
+    /// (prow `lgtm`), so GitHub holds none; no merge queue; open 6d.
+    fn kubernetes() -> PrView {
+        let c = NOW - 6 * DAY;
+        let life = Life {
+            reviews: vec![person("COMMENTED", c + DAY)],
+            reviews_total: 1,
+            journey: Some(JourneyFacts::default()),
+            ..Life::default()
+        };
+        view(NOW - c, "master", life)
+    }
+
+    /// An open draft, opened as one, with no review.
+    fn draft() -> PrView {
+        let life = Life {
+            journey: Some(JourneyFacts {
+                draft: true,
+                ..JourneyFacts::default()
+            }),
+            ..Life::default()
+        };
+        let mut v = view(2 * DAY, "main", life);
+        v.summary.is_draft = true;
+        v
+    }
+
+    /// The Journey rows of a screen: its label row and the rows under it,
+    /// up to the next label or a blank row.
+    fn rows(screen: &[String]) -> String {
+        let at = screen
+            .iter()
+            .position(|l| l.starts_with(" Journey "))
+            .unwrap_or_else(|| panic!("no Journey row\n{}", screen.join("\n")));
+        let mut out = vec![screen[at].clone()];
+        out.extend(
+            screen[at + 1..]
+                .iter()
+                .take_while(|l| l.len() > 9 && l.starts_with("         "))
+                .cloned(),
+        );
+        out.join("\n")
+    }
+
+    fn screen_of(icons: IconSet, v: &PrView, w: u16, h: u16) -> Vec<String> {
+        let mut harness = Harness::new(icons).with(normal());
+        harness.press(KeyCode::Enter);
+        harness.app.update(&Update::Pr(Box::new(v.clone())));
+        facts_column(&harness.screen(w, h))
+    }
+
+    /// The Journey rows at 80x24, in the facts column at 200x50 (72
+    /// cells), and with the ascii icon set.
+    fn journey(v: &PrView) -> String {
+        format!(
+            "80x24:\n{}\n\n200x50:\n{}\n\nascii 80x24:\n{}\n",
+            rows(&screen_of(IconSet::Unicode, v, 80, 24)),
+            rows(&screen_of(IconSet::Unicode, v, 200, 50)),
+            rows(&screen_of(IconSet::Ascii, v, 80, 24)),
+        )
+    }
+
+    /// The Journey's words as one text: a wrapped line reads whole.
+    fn words(v: &PrView, w: u16) -> String {
+        words_in(IconSet::Unicode, v, w)
+    }
+
+    fn words_in(icons: IconSet, v: &PrView, w: u16) -> String {
+        let screen = screen_of(icons, v, w, 50);
+        rows(&screen)
             .lines()
-            .map(|l| l.trim_matches('"'))
+            .skip(1)
             .collect::<Vec<_>>()
             .join(" ")
             .split_whitespace()
@@ -1575,172 +1790,323 @@ mod life_line {
             .join(" ")
     }
 
-    fn marks(row: &str) -> String {
-        row.chars().filter(|c| "◦◉✗↻☑✓".contains(*c)).collect()
+    #[test]
+    fn merged_and_released() {
+        insta::assert_snapshot!(journey(&released()));
     }
 
     #[test]
-    fn marks_and_words_follow_the_stored_events() {
-        let screen = opened_with(with_detail(MIN)).screen(80, 24);
-        let life = row(&screen, " Life");
-        assert_eq!(marks(life), "◦◉✗↻", "{screen}");
-        let words = row(&screen, "         ◉");
-        // NEX-383: the bot's earlier review is a note on the person's.
-        assert!(
-            words.contains("◉ first review after 4d (bot after 9h)  ✗ changes requested 1h"),
-            "{screen}"
-        );
+    fn queued_and_approved() {
+        insta::assert_snapshot!(journey(&queued()));
+    }
+
+    #[test]
+    fn a_draft() {
+        insta::assert_snapshot!(journey(&draft()));
+    }
+
+    #[test]
+    fn kubernetes_style() {
+        insta::assert_snapshot!(journey(&kubernetes()));
+    }
+
+    #[test]
+    fn merged_with_red_ci_on_main() {
+        insta::assert_snapshot!(journey(&merged_red()));
+    }
+
+    /// The colour roles: failed CI on main in alert, the release that
+    /// waits in pending, the release in good.
+    #[test]
+    fn painted() {
+        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+        h.press(KeyCode::Enter);
+        h.app.update(&Update::Pr(Box::new(merged_red())));
+        insta::assert_snapshot!(diff_view::painted(&h, 80, 24));
+    }
+
+    /// Every stage keeps its row inside the 72-cell facts column and the
+    /// 80-column screen: no row is cut.
+    #[test]
+    fn rows_fit_their_column() {
+        for v in [queued(), released(), merged_red(), kubernetes(), draft()] {
+            for (w, room) in [(80u16, 80usize), (160, 58), (200, 72)] {
+                let screen = screen_of(IconSet::Unicode, &v, w, 50);
+                for row in rows(&screen).lines() {
+                    // Every glyph on these rows is one cell.
+                    assert!(row.chars().count() <= room, "{w}: {row}");
+                    assert!(!row.contains('⋯'), "{w}: cut: {row}");
+                }
+            }
+        }
     }
 
     /// NEX-383: the author's own review never counts, and a bot's alone
-    /// is no person's review.
+    /// is no person's review: a note on what an open PR waits for.
     #[test]
     fn the_author_and_a_bot_give_no_first_review() {
-        let mut v = with_detail(MIN);
+        let mut v = kubernetes();
         let author = v.summary.author_login.clone();
         let life = v.detail.as_mut().unwrap().life.as_mut().unwrap();
-        life.reviews[1].author_login = author;
-        let screen = opened_with(v).screen(120, 24);
-        assert_eq!(marks(row(&screen, " Life")), "◦✗↻", "{screen}");
+        life.reviews[0].author_login = author;
+        life.reviews
+            .insert(0, bot(v.summary.created_at_ms + 9 * HOUR));
+        life.reviews_total = 2;
+        let words = words(&v, 120);
         assert!(
-            screen.contains("no review by a person yet (bot after 9h)"),
-            "{screen}"
+            words.contains("no review by a person yet (bot +9h) · no GitHub approval"),
+            "{words}"
         );
     }
 
     /// NEX-393: "yet" only for an open PR. A merge or a close without a
-    /// person's review says so on its own mark, with "merged" once.
+    /// person's review says so on its own words, with "merged" once.
     #[test]
     fn an_ended_pr_has_no_review_yet() {
         let only_bot = |state: PrState| {
-            let mut v = merged_pr_view();
+            let mut v = merged_red();
             v.summary.state = state;
-            let author = v.summary.author_login.clone();
+            let c = v.summary.created_at_ms;
             let life = v.detail.as_mut().unwrap().life.as_mut().unwrap();
-            life.reviews[1].author_login = author;
-            life.closed_at_ms = Some(NOW - MIN);
-            joined(&opened_with(v).screen(120, 24))
+            life.reviews = vec![bot(c + 9 * HOUR)];
+            words(&v, 120)
         };
-        let screen = only_bot(PrState::Merged);
+        let words = only_bot(PrState::Merged);
         assert!(
-            screen.contains("✓ merged after 4d with no review by a person (bot after 9h)"),
-            "{screen}"
+            words.contains("merged +10m by lena-s with no review by a person (bot +9h)"),
+            "{words}"
         );
-        assert_eq!(screen.matches("merged").count(), 2, "{screen}");
-        let screen = only_bot(PrState::Closed);
+        assert_eq!(words.matches("merged").count(), 1, "{words}");
+        let words = only_bot(PrState::Closed);
         assert!(
-            screen.contains("✗ closed after 4d with no review by a person (bot after 9h)"),
-            "{screen}"
+            words.contains("closed +10m with no review by a person (bot +9h)"),
+            "{words}"
         );
-        assert!(!screen.contains("person yet"), "{screen}");
-        let mut v = merged_pr_view();
-        v.detail.as_mut().unwrap().life = Some(ngt_core::life::Life {
-            merged_at_ms: Some(NOW - MIN),
-            ..Default::default()
-        });
-        let screen = joined(&opened_with(v).screen(120, 24));
+        assert!(!words.contains("yet"), "{words}");
         assert!(
-            screen.contains("✓ merged after 4d with no review "),
-            "{screen}"
+            !words.contains("CI on"),
+            "a closed PR did not land: {words}"
         );
-        assert!(!screen.contains("with no review by"), "{screen}");
-        assert!(!screen.contains("review yet"), "{screen}");
     }
 
-    /// NEX-393: a bot's review after the person's first review is no
-    /// note.
+    /// NEX-393: a bot's review after the person's first review is no note.
     #[test]
     fn a_later_bot_review_is_no_note() {
-        let mut v = with_detail(MIN);
+        let mut v = kubernetes();
+        let c = v.summary.created_at_ms;
         let life = v.detail.as_mut().unwrap().life.as_mut().unwrap();
-        life.reviews[0].submitted_at_ms = Some(NOW - 30 * MIN);
-        let screen = opened_with(v).screen(120, 24);
-        assert!(screen.contains("◉ first review after 4d"), "{screen}");
-        assert!(!screen.contains("bot after"), "{screen}");
+        life.reviews.push(bot(c + 2 * DAY));
+        life.reviews_total = 2;
+        let words = words(&v, 120);
+        assert!(words.contains("first review +1d · "), "{words}");
+        assert!(!words.contains("bot"), "{words}");
     }
 
-    /// A cut read with no person's review in it: the first one is not known.
+    /// A cut read with no person's review in it: the first one is not
+    /// known. A detail from before the journey's facts says which stages
+    /// it does not hold, once.
     #[test]
-    fn a_first_review_past_the_read_is_not_known() {
-        let mut v = with_detail(MIN);
+    fn what_is_not_read_is_not_known() {
+        let mut v = kubernetes();
         let author = v.summary.author_login.clone();
         let life = v.detail.as_mut().unwrap().life.as_mut().unwrap();
-        // The bot's review, then 49 replies by the author: the read's 50.
-        life.reviews[1].author_login = author;
-        life.reviews[1].state = "COMMENTED".into();
-        let reply = life.reviews[1].clone();
+        life.reviews[0].author_login = author;
+        let reply = life.reviews[0].clone();
         life.reviews.resize(50, reply);
         life.reviews_total = 51;
-        let screen = opened_with(v).screen(120, 24);
+        life.journey = None;
+        let words = words(&v, 120);
         assert!(
-            screen.contains("? first review not known (more than 50 reviews) (bot after 9h)"),
-            "{screen}"
+            words.starts_with(
+                "? first review not known (more than 50 reviews) · \
+                 ? ready, approved, queued not known (not read yet) · last commit 2m ago"
+            ),
+            "{words}"
+        );
+        // Review of #577: the words keep the track's order; a reason said
+        // once sits where its last stage would be.
+        let mut v = kubernetes();
+        v.detail.as_mut().unwrap().life.as_mut().unwrap().journey = None;
+        let words = self::words(&v, 120);
+        assert_eq!(
+            words,
+            "first review +1d · ? ready, approved, queued not known (not read yet) \
+             · last commit 2m ago"
         );
     }
 
-    /// More reviews than the read holds: the latest change request is not
-    /// known, so it is not marked. A merge ends the line, and its words
-    /// count from when the PR opened.
+    /// Review of #577: "in queue" is the current entry's time, not the
+    /// sum of every entry (`pr status` keeps the sum).
     #[test]
-    fn what_is_not_known_is_not_drawn() {
-        let mut v = merged_pr_view();
-        v.detail
+    fn in_queue_counts_the_current_entry() {
+        let mut v = queued();
+        let facts = v
+            .detail
             .as_mut()
             .unwrap()
             .life
             .as_mut()
             .unwrap()
-            .reviews_total = 51;
-        let screen = opened_with(v).screen(120, 24);
-        assert_eq!(marks(row(&screen, " Life")), "◦◉↻✓", "{screen}");
-        let words = row(&screen, "         ◉");
-        assert!(!words.contains("changes requested"), "{screen}");
-        // An ended PR's ages would all be about the same: its words say
-        // how long after it opened.
+            .journey
+            .as_mut()
+            .unwrap();
+        facts.items.truncate(1);
+        facts.items.extend([
+            item(ItemKind::Queued, NOW - 5 * HOUR),
+            item(
+                ItemKind::Unqueued {
+                    reason: Some("CI_FAILED".into()),
+                },
+                NOW - 2 * HOUR,
+            ),
+            item(ItemKind::Queued, NOW - 10 * MIN),
+        ]);
+        facts.items_total = 4;
+        let words = words(&v, 120);
         assert!(
-            words.contains("↻ last commit after 4d  ✓ merged after"),
-            "{screen}"
+            words.ends_with("· queued +28m · in queue 10m · last commit 2m ago"),
+            "{words}"
         );
+    }
+
+    /// Review of #577: a repo Landed has not synced has no known default
+    /// branch; the base branch is not it.
+    #[test]
+    fn an_unsynced_repo_names_no_branch() {
+        let mut v = merged_red();
+        v.summary.details.as_mut().unwrap().base_ref = Some("release-1.0".into());
+        v.landing = Some(PrLanding {
+            commits: vec![],
+            branch: None,
+            synced: false,
+        });
+        let words = words(&v, 120);
+        assert!(
+            words.ends_with(
+                "· ? CI on the default branch, release not known \
+                 (its default branch is not synced)"
+            ),
+            "{words}"
+        );
+        assert!(!words.contains("release-1.0"), "{words}");
+    }
+
+    /// Review of #577: the ascii set's pass mark is `+`, which reads as a
+    /// wait (`+ +18m`): there CI on the default branch says it in words.
+    #[test]
+    fn ascii_says_ci_on_main_in_words() {
+        let words = words_in(IconSet::Ascii, &released(), 120);
+        assert!(words.contains("· CI on main passed +18m ·"), "{words}");
+        let words = words_in(IconSet::Ascii, &merged_red(), 120);
+        assert!(words.contains("· CI on main failed +22m ·"), "{words}");
+        let words = self::words(&released(), 120);
+        assert!(words.contains("· CI on main ✓ +18m ·"), "{words}");
     }
 
     #[test]
     fn a_detail_read_before_the_life_says_so() {
         let mut v = with_detail(MIN);
         v.detail.as_mut().unwrap().life = None;
-        let screen = opened_with(v).screen(80, 24);
-        assert!(row(&screen, " Life").contains("? not read yet"), "{screen}");
+        let screen = screen_of(IconSet::Unicode, &v, 80, 24);
+        assert_eq!(rows(&screen), " Journey ? not read yet");
     }
 
+    /// Founder 2026-11-14: an open PR's row ends with what it waits for
+    /// and its last change, from the stored head time; never "open 6d"
+    /// (the Updated line says it). No stored time: none. An ended PR has
+    /// none. The time is the head commit's date, not a push: the words
+    /// say "last commit" (review of #577).
     #[test]
-    fn no_review_is_said() {
-        let mut v = with_detail(MIN);
-        v.detail.as_mut().unwrap().life = Some(ngt_core::life::Life::default());
-        let screen = opened_with(v).screen(80, 24);
+    fn an_open_pr_ends_with_its_last_commit() {
+        let mut v = kubernetes();
+        let words = words(&v, 120);
         assert!(
-            screen.contains("↻ last commit 2m  no review yet"),
-            "{screen}"
+            words.ends_with("· no GitHub approval · not queued · last commit 2m ago"),
+            "{words}"
         );
+        assert!(!words.contains("open "), "{words}");
+        v.summary.details.as_mut().unwrap().head_at_ms = None;
+        let words = self::words(&v, 120);
+        assert!(words.ends_with("· not queued"), "{words}");
+        let mut queued = queued();
+        queued.summary.details.as_mut().unwrap().head_at_ms = Some(NOW - 3 * HOUR);
+        let words = self::words(&queued, 120);
+        assert!(
+            words.ends_with("· queued +20m · in queue 18m · last commit 3h ago"),
+            "{words}"
+        );
+        for v in [merged_red(), released()] {
+            let words = self::words(&v, 120);
+            assert!(!words.contains("last "), "{words}");
+        }
     }
 
-    fn merged_pr_view() -> PrView {
-        let mut v = with_detail(MIN);
-        v.summary.state = PrState::Merged;
-        v.detail
-            .as_mut()
-            .unwrap()
-            .life
-            .as_mut()
-            .unwrap()
-            .merged_at_ms = Some(NOW - MIN);
-        v
-    }
-
+    /// Founder 2026-11-14: "no GitHub approval" is muted while the PR is
+    /// open, and in warn on a merged PR: a merge without one is a signal.
     #[test]
-    fn painted() {
-        let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
-        h.press(KeyCode::Enter);
-        h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
-        insta::assert_snapshot!(diff_view::painted(&h, 80, 24));
+    fn no_github_approval_warns_only_after_a_merge() {
+        let colour = |v: PrView| {
+            let mut h = Harness::themed(Theme::new(IconSet::Unicode, true)).with(normal());
+            h.press(KeyCode::Enter);
+            h.app.update(&Update::Pr(Box::new(v)));
+            let painted = diff_view::painted(&h, 120, 30);
+            let rows: Vec<&str> = painted.lines().collect();
+            let at = rows
+                .iter()
+                .position(|r| r.contains("no GitHub approval"))
+                .unwrap_or_else(|| panic!("no approval words\n{painted}"));
+            // The colour row under it; none when the row has no colour.
+            let x = rows[at][..rows[at].find("no GitHub approval").unwrap()]
+                .chars()
+                .count();
+            let marks = rows.get(at + 1).filter(|m| {
+                m.chars()
+                    .all(|c| c.is_ascii_alphabetic() || c == '.' || c == '*')
+            });
+            marks.and_then(|m| m.chars().nth(x)).unwrap_or('.')
+        };
+        assert_eq!(colour(kubernetes()), '.', "open: muted, not warn");
+        let mut merged = merged_red();
+        let life = merged.detail.as_mut().unwrap().life.as_mut().unwrap();
+        let facts = life.journey.as_mut().unwrap();
+        facts.approvals.clear();
+        facts.approvals_total = 0;
+        assert_eq!(colour(merged), 'y', "merged without approval: warn");
+    }
+
+    /// A merged PR's CI on the default branch with no run, and a landing
+    /// the store does not hold: the words say so (NEX-51).
+    #[test]
+    fn ci_on_main_says_what_landed_holds() {
+        let mut v = merged_red();
+        v.summary.details.as_mut().unwrap().base_ref = Some("master".into());
+        let l = v.landing.as_mut().unwrap();
+        l.branch = Some("master".into());
+        l.commits[0].ci = Ci::NoRuns;
+        l.commits[0].retention = ngt_core::ci::Retention { days: Some(90) };
+        let words = words(&v, 120);
+        assert!(
+            words.ends_with("· no CI on master · not released yet"),
+            "{words}"
+        );
+        // Review of #577: no "not known" twice. No run on a commit older
+        // than the repo keeps CI history is not known.
+        v.landing.as_mut().unwrap().commits[0].retention = Default::default();
+        let words = self::words(&v, 120);
+        assert!(
+            words.ends_with(
+                "· ? CI on master not known (:landed has not read it yet) · not released yet"
+            ),
+            "{words}"
+        );
+        v.landing.as_mut().unwrap().commits.clear();
+        let words = self::words(&v, 120);
+        assert!(
+            words.ends_with(
+                "· ? CI on master, release not known (not in :landed, which holds 30 days)"
+            ),
+            "{words}"
+        );
     }
 }
 
@@ -2876,11 +3242,12 @@ fn the_help_explains_the_symbols() {
 }
 
 /// NEX-285: the legend names the marks the diff's files pane draws (`V`
-/// in both icon sets), and the glyph the Life line draws for the last
-/// commit.
+/// in both icon sets). NEX-385: it names the Journey line's stages, and
+/// its mark for a release that waits.
 #[test]
 fn the_help_names_the_marks_the_files_pane_draws() {
-    for (icons, viewed, last) in [(IconSet::Unicode, "✓", "↻"), (IconSet::Ascii, "v", "c")] {
+    for (icons, viewed, last) in [(IconSet::Unicode, "✓", "✓╌◦"), (IconSet::Ascii, "v", "+.o")]
+    {
         let mut h = Harness::new(icons).with(normal());
         h.press(KeyCode::Char('?'));
         type_text(&mut h, "viewed");
@@ -2897,21 +3264,19 @@ fn the_help_names_the_marks_the_files_pane_draws() {
             !screen.contains(&format!("{viewed}          viewed")),
             "{screen}"
         );
-        assert!(
-            !screen.contains(&format!("{last}          changed")),
-            "{screen}"
-        );
         h.press(KeyCode::Esc);
         h.press(KeyCode::Esc);
         h.press(KeyCode::Char('?'));
-        type_text(&mut h, "last commit");
+        type_text(&mut h, "journey");
         let screen = h.screen(80, 24);
-        assert!(
-            screen.contains(&format!(
-                "{last}          last commit (PR view's Life line)"
-            )),
-            "{screen}"
-        );
+        for row in [
+            "Journey    ready, first review, approved, queued".to_owned(),
+            "Journey    merged, CI on the default branch, release".to_owned(),
+            "+5h        Journey: the wait since the stage before".to_owned(),
+            format!("{last}        Journey: merged, release not yet"),
+        ] {
+            assert!(screen.contains(&row), "{row}\n{screen}");
+        }
     }
 }
 
@@ -20288,7 +20653,12 @@ mod stacked {
         // Never "not in a stack", and never "not read yet": on GitHub
         // Enterprise Server it is never read (NEX-193).
         assert!(screen.contains("Stack   not known"), "{screen}");
-        assert!(!screen.contains("not read yet"), "{screen}");
+        assert!(
+            !screen
+                .lines()
+                .any(|l| l.contains(" Stack ") && l.contains("not read yet")),
+            "{screen}"
+        );
         assert!(
             !harness(IconSet::Unicode)
                 .screen(120, 30)
@@ -22823,7 +23193,7 @@ mod two_columns {
             for row in screen.lines().map(|l| l.trim_matches('"')) {
                 let label = [
                     "Size", "Areas", "Merge", "Base", "Shared", "Review", "CI", "Stack", "Labels",
-                    "Updated", "Life",
+                    "Updated", "Journey",
                 ]
                 .into_iter()
                 .find(|l| row.starts_with(&format!(" {l} ")));

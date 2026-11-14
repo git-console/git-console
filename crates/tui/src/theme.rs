@@ -66,8 +66,10 @@ pub struct Icons {
     /// A file marked viewed on GitHub (NEX-156): `V` in both sets, faint;
     /// in warn when the file changed since (NEX-285).
     pub viewed: &'static str,
-    /// The last commit in the PR view's Life line.
-    pub changed: &'static str,
+    /// The PR view's Journey line from its last stage to now, while its
+    /// release waits (NEX-385). `╌`, not the mockup's `┄`, which is East
+    /// Asian Ambiguous.
+    pub not_yet: &'static str,
     /// Before a fold that hides lines, and one that shows them (NEX-161).
     pub folded: &'static str,
     pub unfolded: &'static str,
@@ -107,6 +109,9 @@ pub struct Icons {
     /// Around the chosen one of a row of choices (the `:theme` picker's
     /// depths and modes, founder 2026-11-05): `‹hard›`.
     pub chosen: [&'static str; 2],
+    /// The ascii set: its pass mark `+` reads as a wait beside `+18m`, so
+    /// the PR view's Journey line says CI in words (NEX-385).
+    pub ascii: bool,
 }
 
 impl Icons {
@@ -132,7 +137,7 @@ impl Icons {
             crumb: "›",
             pre: "ᵖ",
             viewed: "V",
-            changed: "↻",
+            not_yet: "╌",
             folded: "▸",
             unfolded: "▾",
             wrapped: "↪",
@@ -150,6 +155,7 @@ impl Icons {
             hunk_here: "▌",
             hunk_track: "╎",
             chosen: ["‹", "›"],
+            ascii: false,
         };
         match set {
             IconSet::Unicode => unicode,
@@ -180,7 +186,7 @@ impl Icons {
                 crumb: ">",
                 pre: "+pre",
                 viewed: "V",
-                changed: "c",
+                not_yet: ".",
                 folded: ">",
                 unfolded: "v",
                 wrapped: ">",
@@ -197,6 +203,7 @@ impl Icons {
                 hunk_here: "|",
                 hunk_track: ":",
                 chosen: ["<", ">"],
+                ascii: true,
             },
         }
     }
@@ -1286,7 +1293,7 @@ mod tests {
                 i.sort_asc,
                 i.ellipsis,
                 i.viewed,
-                i.changed,
+                i.not_yet,
                 i.folded,
                 i.unfolded,
                 i.hidden,
@@ -1520,7 +1527,7 @@ mod tests {
                 i.crumb,
                 i.pre,
                 i.viewed,
-                i.changed,
+                i.not_yet,
                 i.folded,
                 i.unfolded,
                 i.hidden,

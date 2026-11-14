@@ -1,0 +1,16 @@
+---
+source: crates/tui/tests/render.rs
+expression: journey(&kubernetes())
+---
+80x24:
+ Journey ◦───────◉───────────────────────────────────────
+         first review +1d · no GitHub approval · not queued · last commit 2m ago
+
+200x50:
+ Journey ◦───────◉───────────────────────────────────────
+         first review +1d · no GitHub approval · not queued
+         · last commit 2m ago
+
+ascii 80x24:
+ Journey o-------*---------------------------------------
+         first review +1d · no GitHub approval · not queued · last commit 2m ago

@@ -2190,15 +2190,13 @@ only when the stored field of its own direction is 0.
       them: `{ "merged", "closed", "total", "reviews": [...] }`, each
       review as in `reviews_json`. The schema rejects a total under the
       reviews held.
-    - `life::events` (core) makes the line: opened, the first review
-      that is not pending by a person who is not the PR's author
-      (NEX-383: `life::first_reviews` compares the review's login with
-      the PR author's, from the same host; a bot's review is a note),
-      the latest change request and approval only
-      when every review was read (`total` at most 50), the head
-      commit's date, and the merge or close. A time before the PR
-      opened counts as when it opened. NULL (a detail stored before
-      step 52) is "not read yet" until the next detail read.
+    - `life::first_reviews` (core) finds the first review that is not
+      pending by a person who is not the PR's author (NEX-383: it
+      compares the review's login with the PR author's, from the same
+      host; a bot's review is a note). `journey::of` makes the PR
+      view's Journey line from it (NEX-385; it replaced the life line).
+      NULL (a detail stored before step 52) is "not read yet" until the
+      next detail read.
     - The journey's facts are in `life_json.journey` (rule 70).
 50. Check history (schema step 50, NEX-263; founder 2026-11-01).
     - Each PR detail write stores its finished check runs: a run with a

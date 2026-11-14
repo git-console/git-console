@@ -1473,8 +1473,9 @@ impl PrDetailView {
         ]));
         // NEX-315: what is new since the last visit, under its age.
         lines.extend(self.looked_line(ctx));
-        // NEX-263 (founder 2026-11-02): the PR's life, under its facts.
-        lines.extend(self.life_lines(ctx, cols));
+        // NEX-385 (founder 2026-11-14, layout A): the PR's journey, under
+        // its facts, where the Life line was (NEX-263).
+        lines.extend(self.journey_lines(ctx, cols));
         // Each fact wraps under its text, not under its label.
         let lines: Vec<Line<'static>> = lines.into_iter().flat_map(|l| hang(l, cols)).collect();
         let rule = Line::styled(
@@ -1680,13 +1681,19 @@ impl PrDetailView {
         Some(Line::from(vec![label("Stack", t), words]))
     }
 
-    /// The PR's life on a time scale (NEX-263, round 3 mockup): a track
-    /// from when it opened to when it ended or now, a mark per event, and
-    /// the events in words under it. Not read yet: says so.
-    fn life_lines(&self, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
-        use ngt_core::life::Mark;
+    /// The PR's journey (NEX-385, founder 2026-11-14: layout A of doc
+    /// 59's mockup): a track from when the PR opened to its end or now,
+    /// a mark per stage at its place in time, and under it the stages in
+    /// words, each with its wait since the stage before (`journey::Wait`):
+    /// `ready +5h · first review +2d (bot +9h) · approved +1d`. The stages
+    /// and waits are core's (`journey::of`, as `pr status` prints them).
+    /// A stage ngt does not know says so; one that did not happen says
+    /// what an open PR waits for. Not read yet: says so.
+    fn journey_lines(&self, ctx: &Ctx<'_>, cols: usize) -> Vec<Line<'static>> {
+        use ngt_core::journey::{self, Kind, State, Why};
+        use ngt_core::landed::{Ci, Release};
         let t = ctx.theme;
-        let label = label("Life", t);
+        let label = label("Journey", t);
         let Some(life) = self.detail.as_ref().and_then(|d| d.life.as_ref()) else {
             return vec![Line::from(vec![
                 label,
@@ -1695,133 +1702,380 @@ impl PrDetailView {
             ])];
         };
         let p = &self.pr;
-        let head_at = p.details.as_ref().and_then(|d| d.head_at_ms);
-        let author = p.author_login.as_deref();
-        let (events, until) =
-            ngt_core::life::events(p.created_at_ms, p.state, author, head_at, life, ctx.now_ms);
-        let first = ngt_core::life::first_reviews(life, author);
-        let cells = cols.saturating_sub(10).clamp(8, 48);
-        let at = ngt_core::life::places(&events, p.created_at_ms, until, cells);
-        let glyph = |m: Mark| match m {
-            Mark::Opened => (t.icons.expected, t.muted),
-            Mark::FirstReview => (t.icons.pending, t.accent),
-            Mark::ChangesRequested { .. } => (t.icons.bad, t.alert),
-            Mark::Approved { .. } => (t.icons.approved, t.good),
-            Mark::LastCommit => (t.icons.changed, t.pending),
-            Mark::Merged => (t.icons.ok, t.good),
-            Mark::Closed => (t.icons.bad, t.muted),
+        let base = p.details.as_ref().and_then(|d| d.base_ref.as_deref());
+        let j = journey::of(&journey::Input {
+            created_at_ms: p.created_at_ms,
+            state: p.state,
+            author: p.author_login.as_deref(),
+            life: Some(life),
+            landing: self.landing.as_ref(),
+            base,
+            now_ms: ctx.now_ms,
+        });
+        let open = p.state == PrState::Open;
+        let merged_pr = p.state == PrState::Merged;
+        let closed_at = match p.state {
+            PrState::Closed => life.closed_at_ms,
+            _ => None,
         };
+        let release = j.stage(Kind::Release);
+        // Merged, and its release waits: the track runs on to now.
+        let waits = merged_pr && release.state == State::None;
+
+        // The track: a mark per stage that happened at a known time.
+        let ci_mark = match j.ci {
+            Some(Ci::Fail) => (t.icons.bad, t.alert),
+            Some(Ci::Cancelled) => (t.icons.none, t.muted),
+            _ => (t.icons.ok, t.good),
+        };
+        let mark = |k: Kind| match k {
+            Kind::Opened | Kind::Ready => (t.icons.expected, t.muted),
+            Kind::FirstReview | Kind::Queued => (t.icons.pending, t.accent),
+            Kind::Approved => (t.icons.approved, t.good),
+            Kind::Merged | Kind::Release => (t.icons.ok, t.good),
+            Kind::CiOnBase => ci_mark,
+        };
+        let start = p.created_at_ms;
+        let mut marks: Vec<(i64, (&'static str, ratatui::style::Style))> = j
+            .stages
+            .iter()
+            .filter(|s| s.state == State::Done)
+            .filter_map(|s| Some((s.at_ms?.max(start), mark(s.kind))))
+            .collect();
+        if let Some(at) = closed_at {
+            marks.push((at.max(start), (t.icons.bad, t.muted)));
+        }
+        // Stable: a stage keeps its place before a later one at one time.
+        marks.sort_by_key(|(at, _)| *at);
+        let last = marks.last().map_or(start, |(at, _)| *at);
+        if waits {
+            marks.push((ctx.now_ms.max(last), (t.icons.expected, t.pending)));
+        }
+        let until = match p.state {
+            PrState::Open => ctx.now_ms.max(last),
+            _ => marks.last().map_or(start, |(at, _)| *at),
+        };
+        let cells = cols.saturating_sub(10).clamp(8, 48);
+        let times: Vec<i64> = marks.iter().map(|(at, _)| *at).collect();
+        let at = ngt_core::life::places(&times, start, until, cells);
         let mut track = vec![label];
         let mut x = 0;
-        for (e, &place) in events.iter().zip(&at) {
+        let n = marks.len();
+        for (i, ((_, (g, style)), &place)) in marks.iter().zip(&at).enumerate() {
             if place > x {
-                track.push(Span::styled(t.icons.rule.repeat(place - x), t.faint));
+                let rule = if waits && i + 1 == n {
+                    t.icons.not_yet
+                } else {
+                    t.icons.rule
+                };
+                track.push(Span::styled(rule.repeat(place - x), t.faint));
             }
-            let (g, style) = glyph(e.mark);
-            track.push(Span::styled(g, style));
+            track.push(Span::styled(*g, *style));
             x = place + 1;
         }
-        let bot = |b: bool| if b { " (bot)" } else { "" };
-        // A wait in its largest unit, as ages are; under a minute in seconds.
-        let wait = |ms: i64| match ms {
+        // An open PR's track runs on to now.
+        if open && cells > x {
+            track.push(Span::styled(t.icons.rule.repeat(cells - x), t.faint));
+        }
+
+        // The words. A wait in its largest unit, as ages are; under a
+        // minute in seconds.
+        let span = |ms: i64| match ms {
             ms if ms < 60_000 => crate::format::duration(ms),
             ms => crate::format::age(ms, 0),
         };
-        // A bot's review before the first person's is a note (NEX-383).
-        let bot_note = first
-            .bot_at_ms
-            .filter(|b| first.person_at_ms.is_none_or(|p| *b < p))
-            .map(|b| format!(" (bot after {})", wait((b - p.created_at_ms).max(0))))
-            .unwrap_or_default();
-        // An open PR's events by age: what a reviewer acts on. An ended
-        // PR's ages are all about the same: its events say how long after
-        // it opened.
-        let ended = events
-            .last()
-            .is_some_and(|e| matches!(e.mark, Mark::Merged | Mark::Closed));
-        let age = |at: i64| match ended {
-            true => format!("after {}", wait(at - p.created_at_ms)),
-            false => crate::format::age(ctx.now_ms, at),
+        let plus =
+            |w: Option<journey::Wait>| w.map_or(String::new(), |w| format!(" +{}", span(w.ms)));
+        // A bot's review or approval before the person's is a note, its
+        // wait by the stage's own rule (NEX-383).
+        let note = |kind: Kind, at: Option<i64>| {
+            at.map_or(String::new(), |at| {
+                let wait = j.wait_before(kind, at);
+                format!(" (bot{})", plus(wait))
+            })
         };
-        // No person's review, when every review was read (NEX-383). An
-        // ended PR says it on its merge or close (NEX-393).
-        let no_person = (first.person_at_ms.is_none() && first.complete).then(|| {
-            if first.bot_at_ms.is_some() {
+        enum Part {
+            Said(Vec<Span<'static>>),
+            /// Stages ngt does not know, for one reason: said once.
+            NotKnown(Vec<String>, Why, String),
+        }
+        let mut parts: Vec<Part> = Vec::new();
+        let not_known = |parts: &mut Vec<Part>, name: &str, why: Why, note: String| {
+            // One reason is said once: a detail from before the journey's
+            // facts lacks ready, approved and queued. It sits where its
+            // last stage is, so the words keep the track's order (review
+            // of #577).
+            let same = parts.iter().position(|p| {
+                matches!(p, Part::NotKnown(_, w, n) if *w == why && n.is_empty() && note.is_empty())
+            });
+            if let Some(at) = same {
+                let mut part = parts.remove(at);
+                if let Part::NotKnown(names, ..) = &mut part {
+                    names.push(name.to_owned());
+                }
+                parts.push(part);
+            } else {
+                parts.push(Part::NotKnown(vec![name.to_owned()], why, note));
+            }
+        };
+        let stage = |name: &str, wait: Option<journey::Wait>| {
+            vec![
+                Span::styled(name.to_owned(), t.muted),
+                Span::raw(plus(wait)),
+            ]
+        };
+
+        // Ready, or a draft now.
+        let ready = j.stage(Kind::Ready);
+        match ready.state {
+            _ if open && p.is_draft => parts.push(Part::Said(vec![Span::styled("draft", t.muted)])),
+            State::Done => parts.push(Part::Said(stage("ready", ready.wait))),
+            State::Unknown(why) => not_known(&mut parts, "ready", why, String::new()),
+            _ => {}
+        }
+
+        // The first review by a person (NEX-383). None on an ended PR: its
+        // merge or close says so, without "yet" (NEX-393).
+        let review = j.stage(Kind::FirstReview);
+        let bot_review = note(Kind::FirstReview, j.bot_review_at_ms);
+        let no_person = (review.state == State::None).then(|| {
+            if j.bot_review_at_ms.is_some() {
                 "no review by a person"
             } else {
                 "no review"
             }
         });
-        let mut said = false;
-        // Each word starts with its mark: the words are the line's legend.
-        // The Updated line says when it opened.
-        let mut words: Vec<Span<'static>> = Vec::new();
-        for e in &events {
-            let text = match e.mark {
-                Mark::Opened => continue,
-                Mark::FirstReview => format!(
-                    "first review after {}{bot_note}",
-                    wait(e.at_ms - p.created_at_ms),
+        match review.state {
+            State::Done => {
+                let mut s = stage("first review", review.wait);
+                s.push(Span::styled(bot_review.clone(), t.muted));
+                parts.push(Part::Said(s));
+            }
+            State::None if open => parts.push(Part::Said(vec![Span::styled(
+                format!("{} yet{bot_review}", no_person.unwrap_or("no review")),
+                t.muted,
+            )])),
+            State::Unknown(Why::Cut) => parts.push(Part::Said(vec![
+                Span::styled(t.icons.unknown, t.muted),
+                Span::styled(
+                    format!(
+                        " first review not known (more than {} reviews){bot_review}",
+                        life.reviews.len()
+                    ),
+                    t.muted,
                 ),
-                Mark::ChangesRequested { bot: b } => {
-                    format!("changes requested {}{}", age(e.at_ms), bot(b))
-                }
-                Mark::Approved { bot: b } => format!("approved {}{}", age(e.at_ms), bot(b)),
-                Mark::LastCommit => format!("last commit {}", age(e.at_ms)),
-                Mark::Merged | Mark::Closed => {
-                    let what = if e.mark == Mark::Merged {
-                        "merged"
-                    } else {
-                        "closed"
-                    };
-                    match no_person {
-                        Some(none) => {
-                            said = true;
-                            format!("{what} {} with {none}{bot_note}", age(e.at_ms))
-                        }
-                        None => format!("{what} {}", age(e.at_ms)),
-                    }
-                }
-            };
-            if !words.is_empty() {
-                words.push(Span::raw("  "));
-            }
-            let (g, style) = glyph(e.mark);
-            words.push(Span::styled(g, style));
-            words.push(Span::styled(format!(" {text}"), t.muted));
+            ])),
+            State::Unknown(why) => not_known(&mut parts, "first review", why, bot_review.clone()),
+            _ => {}
         }
-        // Else the first review is not known (NEX-383), or there is none:
-        // "yet" only while the PR is open (NEX-393).
-        if first.person_at_ms.is_none() && !said {
-            if !words.is_empty() {
-                words.push(Span::raw("  "));
+
+        // The first approval by a person. None is no GitHub approval, not
+        // "not approved": some repos approve by labels (doc 59).
+        let approved = j.stage(Kind::Approved);
+        let bot_approval = note(Kind::Approved, j.bot_approval_at_ms);
+        match approved.state {
+            State::Done => {
+                let mut s = stage("approved", approved.wait);
+                s.push(Span::styled(bot_approval, t.muted));
+                parts.push(Part::Said(s));
             }
-            match no_person {
-                None => {
-                    words.push(Span::styled(t.icons.unknown, t.muted));
-                    words.push(Span::styled(
-                        format!(
-                            " first review not known (more than {} reviews){bot_note}",
-                            life.reviews.len()
-                        ),
+            State::None if p.state != PrState::Closed => {
+                let words = match j.bot_approval_at_ms {
+                    Some(_) => format!("no approval by a person{bot_approval}"),
+                    None => "no GitHub approval".to_owned(),
+                };
+                // Founder 2026-11-14: an open PR waits for approval, which
+                // is normal; a merge without one is a signal.
+                let style = if merged_pr { t.warn } else { t.muted };
+                parts.push(Part::Said(vec![Span::styled(words, style)]));
+            }
+            State::Unknown(why) => not_known(&mut parts, "approved", why, bot_approval),
+            _ => {}
+        }
+
+        // The merge queue: an open PR says it is not in one.
+        let queued = j.stage(Kind::Queued);
+        match queued.state {
+            State::Done => parts.push(Part::Said(stage("queued", queued.wait))),
+            State::None if open => {
+                parts.push(Part::Said(vec![Span::styled("not queued", t.muted)]))
+            }
+            State::Unknown(why) => not_known(&mut parts, "queued", why, String::new()),
+            _ => {}
+        }
+
+        // The end: merged and by whom, or closed.
+        let unreviewed = |s: &mut Vec<Span<'static>>| {
+            if let Some(none) = no_person {
+                s.push(Span::styled(format!(" with {none}{bot_review}"), t.muted));
+            }
+        };
+        let merged = j.stage(Kind::Merged);
+        match (p.state, closed_at) {
+            (PrState::Merged, _) => {
+                let mut s = stage("merged", merged.wait);
+                if let Some(by) = &j.merged_by {
+                    let who = match by.kind {
+                        ngt_proto::AuthorKind::Bot => format!("({})", clean(&by.login)),
+                        _ => clean(&by.login),
+                    };
+                    s.push(Span::styled(format!(" by {who}"), t.muted));
+                }
+                unreviewed(&mut s);
+                parts.push(Part::Said(s));
+            }
+            (PrState::Closed, at) => {
+                let wait = at.and_then(|at| j.wait_before(Kind::Merged, at));
+                let mut s = stage("closed", wait);
+                unreviewed(&mut s);
+                parts.push(Part::Said(s));
+            }
+            _ => {}
+        }
+
+        // CI on the default branch and the first release (NEX-51): only
+        // a merged PR landed.
+        // Only a Landed sync knows the default branch; the base branch is
+        // not it (review of #577).
+        let branch = self
+            .landing
+            .as_ref()
+            .and_then(|l| l.branch.as_deref())
+            .map_or("the default branch".to_owned(), clean);
+        // The ascii pass mark `+` reads as a wait (`+ +18m`): there CI
+        // says it in words (review of #577).
+        let words = t.icons.ascii;
+        let ci_name = format!("CI on {branch}");
+        let ci = j.stage(Kind::CiOnBase);
+        match (ci.state, j.ci) {
+            _ if !merged_pr => {}
+            (State::Done, Some(Ci::Fail)) => parts.push(Part::Said(vec![
+                Span::styled(format!("{ci_name} "), t.muted),
+                Span::styled(
+                    format!(
+                        "{}{}",
+                        if words { "failed" } else { t.icons.bad },
+                        plus(ci.wait)
+                    ),
+                    t.alert,
+                ),
+            ])),
+            (State::Done, Some(Ci::Cancelled)) => parts.push(Part::Said(vec![
+                Span::styled(format!("{ci_name} cancelled"), t.muted),
+                Span::raw(plus(ci.wait)),
+            ])),
+            (State::Done, _) => parts.push(Part::Said(vec![
+                Span::styled(format!("{ci_name} "), t.muted),
+                Span::styled(if words { "passed" } else { t.icons.ok }, t.good),
+                Span::raw(plus(ci.wait)),
+            ])),
+            (State::None, Some(Ci::Running)) => parts.push(Part::Said(vec![
+                Span::styled(format!("{ci_name} "), t.muted),
+                Span::styled(
+                    if words {
+                        "running".to_owned()
+                    } else {
+                        format!("{} running", t.icons.pending)
+                    },
+                    t.pending,
+                ),
+            ])),
+            (State::None, _) => parts.push(Part::Said(vec![Span::styled(
+                format!("no {ci_name}"),
+                t.muted,
+            )])),
+            (State::NotOnDefaultBranch, _) => parts.push(Part::Said(vec![Span::styled(
+                format!(
+                    "merged into {}, not {branch}",
+                    base.map_or("another branch".to_owned(), clean)
+                ),
+                t.muted,
+            )])),
+            (State::Unknown(why), _) => not_known(&mut parts, &ci_name, why, String::new()),
+            _ => {}
+        }
+        match release.state {
+            _ if !merged_pr => {}
+            State::Done => {
+                let r = j
+                    .release
+                    .as_ref()
+                    .map_or(Release::Unknown, |(name, pre)| Release::Tag {
+                        name: name.clone(),
+                        prerelease: *pre,
+                    });
+                let (name, style) = super::landed::release_label(&r, 40, t);
+                parts.push(Part::Said(vec![
+                    Span::styled(name, style),
+                    Span::raw(plus(release.wait)),
+                ]));
+            }
+            State::None => parts.push(Part::Said(vec![Span::styled(
+                "not released yet",
+                t.pending,
+            )])),
+            State::NoReleases => parts.push(Part::Said(vec![Span::styled("no releases", t.muted)])),
+            State::Unknown(why) => not_known(&mut parts, "release", why, String::new()),
+            State::NotOnDefaultBranch => {}
+        }
+
+        // An open PR: how long its current entry is in the queue (not the
+        // sum, which `pr status` gives), then its last commit (founder
+        // 2026-11-14). The Updated line says when it opened. The stored
+        // head time is the commit's date, not a push: the words say so
+        // (review of #577). None stored: none said.
+        if open {
+            if let Some(Some(since)) = j.in_queue_since_ms {
+                parts.push(Part::Said(vec![Span::styled(
+                    format!("in queue {}", span(ctx.now_ms - since)),
+                    t.pending,
+                )]));
+            }
+            if let Some(at) = p.details.as_ref().and_then(|d| d.head_at_ms) {
+                parts.push(Part::Said(vec![
+                    Span::styled("last commit ", t.muted),
+                    Span::raw(ago(ctx.now_ms, at)),
+                ]));
+            }
+        }
+
+        // Rows break between stages, so a stage stays with its wait, and
+        // the next row starts with the dot, as in the mockup; a stage
+        // longer than a row wraps by words.
+        let room = cols.saturating_sub(LABEL_W).max(10);
+        let mut rows: Vec<Vec<Span<'static>>> = vec![Vec::new()];
+        let mut used = 0;
+        for part in parts {
+            let spans = match part {
+                Part::Said(spans) => spans,
+                Part::NotKnown(names, why, note) => vec![
+                    Span::styled(t.icons.unknown, t.muted),
+                    Span::styled(
+                        format!(" {} not known ({}){note}", names.join(", "), why.words()),
                         t.muted,
-                    ));
-                }
-                Some(none) => {
-                    let yet = if p.state == PrState::Open { " yet" } else { "" };
-                    words.push(Span::styled(format!("{none}{yet}{bot_note}"), t.muted));
-                }
+                    ),
+                ],
+            };
+            let w: usize = spans.iter().map(|s| width(&s.content)).sum();
+            if used > 0 && used + 3 + w > room {
+                rows.push(vec![Span::raw("· ")]);
+                used = 2;
+            } else if used > 0 {
+                rows.last_mut()
+                    .expect("one row at least")
+                    .push(Span::raw(" · "));
+                used += 3;
             }
+            rows.last_mut().expect("one row at least").extend(spans);
+            used += w;
         }
         let mut out = vec![Line::from(track)];
-        out.extend(
-            wrap_line(&Line::from(words), cols.saturating_sub(LABEL_W).max(10))
-                .into_iter()
-                .map(|mut l| {
-                    l.spans.insert(0, Span::raw(" ".repeat(LABEL_W)));
-                    l
-                }),
-        );
+        for row in rows.into_iter().filter(|r| !r.is_empty()) {
+            out.extend(wrap_line(&Line::from(row), room).into_iter().map(|mut l| {
+                l.spans.insert(0, Span::raw(" ".repeat(LABEL_W)));
+                l
+            }));
+        }
         out
     }
 

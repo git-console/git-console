@@ -1,0 +1,19 @@
+---
+source: crates/tui/tests/render.rs
+expression: journey(&released())
+---
+80x24:
+ Journey ◦─◦──────────────◉──────☑◉✓✓───────────────────✓
+         ready +5h · first review +2d (bot +9h) · approved +1d · queued +20m
+         · merged +42m by alice · CI on main ✓ +18m · v2.102.0 +3d
+
+200x50:
+ Journey ◦─◦──────────────◉──────☑◉✓✓───────────────────✓
+         ready +5h · first review +2d (bot +9h) · approved +1d
+         · queued +20m · merged +42m by alice · CI on main ✓ +18m
+         · v2.102.0 +3d
+
+ascii 80x24:
+ Journey o-o--------------*------a*++-------------------+
+         ready +5h · first review +2d (bot +9h) · approved +1d · queued +20m
+         · merged +42m by alice · CI on main passed +18m · v2.102.0 +3d

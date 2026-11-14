@@ -38,7 +38,7 @@ use crate::landed::{Ci, PrLanding, Release};
 use crate::life::{self, ItemKind, Life};
 
 /// The stages, in order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
     Opened,
     Ready,
@@ -124,6 +124,18 @@ impl Why {
             Self::LandedUnknown => "landed_unknown",
         }
     }
+
+    /// The reason in words, for the PR view's Journey line (NEX-385).
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::NotRead => "not read yet",
+            Self::Cut => "GitHub holds more than ngt read",
+            Self::NoTime => "GitHub gave no time",
+            Self::NotSynced => "its default branch is not synced",
+            Self::NotLanded => "not in :landed, which holds 30 days",
+            Self::LandedUnknown => ":landed has not read it yet",
+        }
+    }
 }
 
 /// The time since an earlier stage.
@@ -188,6 +200,11 @@ pub struct Journey {
     /// Its time in the queue over every entry, up to each removal, else
     /// to the merge, the close or now. `None`: not known.
     pub in_queue_ms: Option<i64>,
+    /// When the open PR's current entry into the merge queue began: its
+    /// newest entry with no removal after it (NEX-385, review of #577:
+    /// the PR view's "in queue" is this wait, not the sum). `Some(None)`:
+    /// not in the queue now, or not open; `None`: not known.
+    pub in_queue_since_ms: Option<Option<i64>>,
     /// Who merged it. `None`: not merged, or not known.
     pub merged_by: Option<life::Actor>,
     /// The landed commit's CI on the default branch. `None`: not merged,
@@ -204,6 +221,27 @@ impl Journey {
             .find(|s| s.kind == kind)
             .expect("every kind has a stage")
     }
+
+    /// The wait to `at_ms` by the rule of the stage `kind`: from the
+    /// nearest stage before it, in order, with a time no later. For what
+    /// is not a stage but sits in its place: a bot's earlier review or
+    /// approval, a close in the place of the merge (NEX-385).
+    pub fn wait_before(&self, kind: Kind, at_ms: i64) -> Option<Wait> {
+        wait_to(&self.stages, kind, at_ms)
+    }
+}
+
+/// The wait of a stage `kind` at `at`: from the nearest stage before it
+/// in `stages`, in order, with a time no later. A release counts from the
+/// merge, as DORA's lead time and the "released in" bots do: never from
+/// CI's end.
+fn wait_to(stages: &[Stage], kind: Kind, at: i64) -> Option<Wait> {
+    stages
+        .iter()
+        .rev()
+        .filter(|s| s.kind < kind && (kind != Kind::Release || s.kind == Kind::Merged))
+        .find_map(|s| s.at_ms.filter(|t| *t <= at).map(|t| (s.kind, t)))
+        .map(|(from, t)| Wait { from, ms: at - t })
 }
 
 /// The facts the journey is made of.
@@ -362,6 +400,7 @@ pub fn of(input: &Input<'_>) -> Journey {
     // The merge queue.
     let (mut queue_entries, mut removals) = (None, None);
     let (mut queue_first_at_ms, mut in_queue_ms) = (None, None);
+    let mut in_queue_since_ms = None;
     let queued = match facts {
         None => NOT_READ,
         Some(f) if f.items_total > f.items.len() as u64 => CUT,
@@ -393,6 +432,7 @@ pub fn of(input: &Input<'_>) -> Journey {
                     })
                     .collect(),
             );
+            in_queue_since_ms = Some(queue_entry(f).filter(|_| input.state == PrState::Open));
             match entries.last() {
                 Some(at) => done(Some(*at)),
                 None => NONE,
@@ -466,17 +506,7 @@ pub fn of(input: &Input<'_>) -> Journey {
     ];
     let mut stages: Vec<Stage> = Vec::with_capacity(parts.len());
     for (kind, (state, at_ms)) in parts {
-        // A release counts from the merge, as DORA's lead time and the
-        // "released in" bots do: never from CI's end.
-        let from = |s: &Stage| kind != Kind::Release || s.kind == Kind::Merged;
-        let wait = at_ms.and_then(|at| {
-            stages
-                .iter()
-                .rev()
-                .filter(|s| from(s))
-                .find_map(|s| s.at_ms.filter(|t| *t <= at).map(|t| (s.kind, t)))
-                .map(|(from, t)| Wait { from, ms: at - t })
-        });
+        let wait = at_ms.and_then(|at| wait_to(&stages, kind, at));
         stages.push(Stage {
             kind,
             state,
@@ -493,6 +523,7 @@ pub fn of(input: &Input<'_>) -> Journey {
         removals,
         queue_first_at_ms,
         in_queue_ms,
+        in_queue_since_ms,
         merged_by,
         ci,
         release,
@@ -520,6 +551,21 @@ fn queue_time(f: &life::JourneyFacts, until: i64) -> i64 {
         total += (until - s).max(0);
     }
     total
+}
+
+/// When the current entry into the merge queue began, from a complete
+/// list of events: the first entry after the last removal, by the rule of
+/// `queue_time`. `None`: not in the queue at the end of the list.
+fn queue_entry(f: &life::JourneyFacts) -> Option<i64> {
+    let mut since = None;
+    for i in &f.items {
+        match i.kind {
+            ItemKind::Queued => since = since.or(Some(i.at_ms)),
+            ItemKind::Unqueued { .. } => since = None,
+            _ => {}
+        }
+    }
+    since
 }
 
 /// The draft periods from a complete list of events: a draft from the
@@ -748,6 +794,66 @@ mod tests {
             }])
         );
         assert_eq!(j.merged_by.unwrap().kind, AuthorKind::User);
+    }
+
+    /// NEX-385: a merged PR is in no queue; an open one is while its last
+    /// entry has no removal after it. A note in a stage's place waits by
+    /// that stage's rule.
+    #[test]
+    fn the_queue_now_and_a_notes_wait() {
+        let life = |items: Vec<Item>| Life {
+            reviews: vec![review("coderabbitai", AuthorKind::Bot, "COMMENTED", 9 * H)],
+            reviews_total: 1,
+            journey: Some(JourneyFacts {
+                items_total: items.len() as u64,
+                items,
+                ..JourneyFacts::default()
+            }),
+            ..Life::default()
+        };
+        let queued = life(vec![item(ItemKind::Ready, 5), item(ItemKind::Queued, 30)]);
+        let j = of(&input(PrState::Open, Some(&queued)));
+        assert_eq!(j.in_queue_since_ms, Some(Some(30 * H)));
+        assert_eq!(j.in_queue_ms, Some(70 * H), "30 to now");
+        let wait = j.wait_before(Kind::FirstReview, j.bot_review_at_ms.unwrap());
+        assert_eq!(
+            wait.map(|w| (w.from, w.ms)),
+            Some((Kind::Ready, 4 * H)),
+            "the bot came 4h after ready"
+        );
+        assert_eq!(
+            j.wait_before(Kind::Release, 50 * H),
+            None,
+            "a release waits from the merge only"
+        );
+        let removed = life(vec![
+            item(ItemKind::Queued, 30),
+            item(
+                ItemKind::Unqueued {
+                    reason: Some("CI_FAILED".into()),
+                },
+                31,
+            ),
+        ]);
+        let j = of(&input(PrState::Open, Some(&removed)));
+        assert_eq!(j.in_queue_since_ms, Some(None));
+        // Review of #577: back in the queue, the current entry counts;
+        // the sum stays in `in_queue_ms`.
+        let mut back = removed.clone();
+        let facts = back.journey.as_mut().unwrap();
+        facts.items.push(item(ItemKind::Queued, 90));
+        facts.items_total = 3;
+        let j = of(&input(PrState::Open, Some(&back)));
+        assert_eq!(j.in_queue_since_ms, Some(Some(90 * H)));
+        assert_eq!(j.in_queue_ms, Some(11 * H), "30 to 31, then 90 to 100");
+        let j = of(&input(PrState::Merged, Some(&queued)));
+        assert_eq!(
+            j.in_queue_since_ms,
+            Some(None),
+            "a merged PR is in no queue"
+        );
+        let j = of(&input(PrState::Open, None));
+        assert_eq!(j.in_queue_since_ms, None, "not read: not known");
     }
 
     /// Cut lists: a stage the rest may hold is not known; an open draft

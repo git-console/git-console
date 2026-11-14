@@ -5,22 +5,19 @@ expression: "diff_view::painted(&h, 80, 24)"
  ngt · Needs my review › #4812                                   STALE · 1m ago
 ccccc...........................................................yyyyyyyyyyyyyyy
  Fix token refresh race in session middleware
- org/api-gateway#4812 · open · by mkoenig · head abc
+ org/api-gateway#4812 · merged · by mkoenig · head abc
  Size    ? not known (not read for this head yet)
  Areas   ? not known (files not read for this head yet)
 
- Merge   ? not known (not read for this head yet)
- Base    ? not known (not read for this head yet)
- Shared  ? not known (files not read for this head yet)
  Review  ◦ review required (as of 2m ago)
  CI      ✗ failing (as of 2m ago)
 .........r
  Updated 12m ago · opened 5d ago · 3 comments · data from 2m ago
- Life    ◦────────────────────────────────────────────◉✗↻
-......................................................crc
-         ◉ first review after 4d (bot after 9h)  ✗ changes requested 1h  ↻ last
-.........c.......................................r.......................c
-         commit 2m
+ Journey ◦────────◉─☑✓✗╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌◦
+..................c.ggr.................................c
+         first review +1d · approved +3h · merged +10m by lena-s
+         · CI on main ✗ +22m · not released yet
+......................rrrrrr...cccccccccccccccc
  ──────────────────────────────────────────────────────────────────────────────
  DESCRIPTION
  Adds a mutex around the refresh.
@@ -31,4 +28,8 @@ ccccc...........................................................yyyyyyyyyyyyyyy
    ◉ test (macos)    running    CI  started 2m ago
 ...c.................ccccccccc
    ? deploy-preview  not known  CI  1m ago          (COMPLETED/SOMETHING_NEW)
+ Landed  into main 3d ago as bbbbbbb · CI ✗ failing (Lint) · unreleased
+..........................................rrrrrrrrrrrrrrrr
+
+ REVIEWS
  j/k scroll · : command · r sync · d diff · A activity · esc back · ? all keys

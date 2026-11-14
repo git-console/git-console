@@ -755,3 +755,11 @@ actionable.
   `Query::cast` per row allocates. A key relays the rows only; group or
   count the data in `update`. `filter_budget` in `frame_budget.rs` times
   a view's `/` at its limit.
+
+- The PR view's Journey line (NEX-385) draws core's `journey::of`, the
+  same stages `pr status` prints. A new stage or wait goes into core;
+  the view only words it. A note in a stage's place (a bot's review, a
+  close) takes its wait from `Journey::wait_before`, never from a time
+  the view picks. Most PR view snapshots show this line: the shared
+  `with_detail` fixture has journey facts (opened ready, no approval,
+  no queue); `life.journey = None` is the "not read yet" state.
