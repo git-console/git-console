@@ -2296,6 +2296,13 @@ transaction. A missing neighbour does not discard a good result. A row
 with another stable identity is rejected before storage. Cancelled reads
 can leave complete rows already committed; they cannot leave half a row.
 
+The session keeps the cache lookup pending so commands can run while the
+reader is busy. A changed selection replaces a pending lookup. Before a
+host read starts, its account, wanted rows, preview and competing reads
+must still match. This includes a find or preview read by repo and number.
+Focus, dwell, backoff and the current budget must still permit the read.
+The lookup itself uses no hourly slot.
+
 An active selected PR preview also reads again 30 seconds after its
 stored complete detail read, even if the PR's timestamp, head and CI state
 stay the same. For example, a different check can fail while CI stays red.
@@ -2307,9 +2314,8 @@ The 300-per-hour prefetch cap counts PRs, including starts later cancelled,
 not HTTP batches. Dwell, presence, account scope, rate reserve and backoff
 still apply, including stored account holds from other processes. A failed
 refresh keeps the detail and its read time. A host that stops a costly batch
-uses single reads for the
-rest of the connection. An auth, rate or network failure stops the batch;
-it does not start a round of smaller requests.
+uses single reads for the rest of the connection. An auth, rate or network
+failure stops the batch; it does not start a round of smaller requests.
 
 ### First-run section warming
 

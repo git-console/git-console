@@ -1964,6 +1964,19 @@ fn next_compare_colour<'a, P: 'a>(queue: &mut CompareColours) -> Option<Pending<
     }))
 }
 
+/// Local state used by a pending prefetch lookup. A result can start a
+/// host read only while this state still matches the session.
+#[derive(Debug, PartialEq, Eq)]
+struct PrefetchContext {
+    cache: PathBuf,
+    wanted: Vec<PrefetchWant>,
+    preview: Option<Previewing>,
+    open: Option<PrId>,
+    busy: Option<PrId>,
+    finding: Option<PrNumber>,
+    preview_fetching: Option<PrNumber>,
+}
+
 enum Done<P> {
     Connected(Result<Connected<P>>),
     Warmed(String, Result<()>),
@@ -1983,6 +1996,7 @@ enum Done<P> {
         std::path::PathBuf,
         Result<Vec<Result<PrId>>>,
     ),
+    PrefetchPlanned(PrefetchContext, Result<crate::cache::PrefetchPlan>),
     /// A `Find` that went to the host, the cache it wrote to, and the PR.
     Found(PrTarget, std::path::PathBuf, Box<Result<PrSummary>>),
     /// An event sync of my world, and the cache it wrote to.
@@ -6095,12 +6109,49 @@ impl<P: Provider + Send + Sync> Session<P> {
         Some((path, key, job))
     }
 
-    /// Start a bounded prefetch of wanted PRs whose stored detail is
-    /// missing or older than their list rows, excluding other fetches,
-    /// or of one PR the cache does not hold, by number (NEX-381).
-    /// `busy`: the PR the open detail fetch reads now; `finding`: the PR
-    /// a `Find` reads from the host now.
-    async fn start_prefetch<'a>(
+    /// The account, selection and competing detail reads for this lookup.
+    fn prefetch_context(
+        &self,
+        busy: Option<&PrId>,
+        finding: Option<&PrNumber>,
+    ) -> Option<PrefetchContext> {
+        Some(PrefetchContext {
+            cache: self.shown.as_ref()?.0.path().to_owned(),
+            wanted: self.prefetch_wanted.clone(),
+            preview: self.preview.clone(),
+            open: self.open_pr.as_ref().map(|(id, _)| id.clone()),
+            busy: busy.cloned(),
+            finding: finding.cloned(),
+            preview_fetching: self.preview_fetching.clone(),
+        })
+    }
+
+    fn prune_prefetch_starts(&mut self, now: i64) {
+        while self
+            .prefetch_starts
+            .front()
+            .is_some_and(|t| *t <= now - ms(HOUR))
+        {
+            self.prefetch_starts.pop_front();
+        }
+    }
+
+    fn selected_prefetch(&self, busy: Option<&PrId>) -> Option<PrId> {
+        match &self.preview {
+            Some(Previewing::Id(id))
+                if matches!(self.prefetch_wanted.first(), Some(PrefetchWant::Id(wanted)) if wanted == id)
+                    && self.open_pr.as_ref().is_none_or(|(open, _)| open != id)
+                    && Some(id) != busy =>
+            {
+                Some(id.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// Read scheduling facts without holding command dispatch. This
+    /// lookup consumes no host request or hourly slot.
+    fn plan_prefetch<'a>(
         &mut self,
         busy: Option<&PrId>,
         finding: Option<&PrNumber>,
@@ -6109,74 +6160,86 @@ impl<P: Provider + Send + Sync> Session<P> {
         P: 'a,
     {
         let now = (self.clock)();
-        while self
-            .prefetch_starts
-            .front()
-            .is_some_and(|t| *t <= now - ms(HOUR))
-        {
-            self.prefetch_starts.pop_front();
-        }
-        // A full hour: `prefetch_wake_ms` waits for the oldest to age out.
+        self.prune_prefetch_starts(now);
         if self.prefetch_starts.len() >= PREFETCH_PER_HOUR {
             return None;
         }
-        // Every other way out moves the next look on, so the loop never
-        // wakes at once again for nothing.
-        let (Some(provider), Some((cache, _))) = (self.provider.clone(), self.shown.clone()) else {
+        let Some((cache, _)) = self.shown.clone() else {
             self.prefetch_next_ms = Some(now + ms(PREFETCH_RECHECK));
             return None;
         };
-        // The open PR and the one its detail fetch reads: the cache passes
-        // them over, also when they are wanted by number (NEX-381), so the
-        // rows behind them are read now.
-        let skip: Vec<PrId> = self
-            .open_pr
-            .as_ref()
-            .map(|(id, _)| id)
-            .into_iter()
-            .chain(busy)
+        let context = self.prefetch_context(busy, finding)?;
+        // Resolve ID and number wishes in the cache so an excluded PR
+        // does not hold up the rows behind it (NEX-381).
+        let skip = context
+            .open
+            .iter()
+            .chain(context.busy.iter())
             .cloned()
             .collect();
-        let wanted = self
-            .prefetch_wanted
+        let wanted = context
+            .wanted
             .iter()
             .filter(|w| match w {
                 PrefetchWant::Id(_) => true,
-                // The user's own read of it, by number, runs.
                 PrefetchWant::Number { repo, number } => {
                     let user_reads =
                         |n: &PrNumber| n.number == *number && n.repo.eq_ignore_ascii_case(repo);
-                    !finding.is_some_and(user_reads)
-                        && !self.preview_fetching.as_ref().is_some_and(user_reads)
+                    !context.finding.as_ref().is_some_and(user_reads)
+                        && !context.preview_fetching.as_ref().is_some_and(user_reads)
                 }
             })
             .cloned()
             .collect();
-        // Optional detail reads share the account hold across processes.
-        match crate::events::rate_limit_held(&cache, self.clock).await {
-            Ok(None) => {}
-            Ok(Some(e)) | Err(e) => {
-                self.prefetched(&Err::<(), _>(e));
-                return None;
+        let selected = self.selected_prefetch(busy);
+        let clock = self.clock;
+        Some(Box::pin(async move {
+            let result = async {
+                let plan = cache.prefetch_plan(wanted, skip, selected).await?;
+                // Check after the lookup: it may have waited for the reader.
+                if let Some(e) = crate::events::rate_limit_held(&cache, clock).await? {
+                    return Err(e);
+                }
+                Ok(plan)
             }
+            .await;
+            Done::PrefetchPlanned(context, result)
+        }))
+    }
+
+    /// Accept a lookup only for the current account and selection. Focus,
+    /// dwell, backoff and budget can have changed while the cache worked.
+    fn start_prefetch<'a>(
+        &mut self,
+        context: PrefetchContext,
+        result: Result<crate::cache::PrefetchPlan>,
+        busy: Option<&PrId>,
+        finding: Option<&PrNumber>,
+    ) -> Option<Pending<'a, P>>
+    where
+        P: 'a,
+    {
+        let now = (self.clock)();
+        if self.prefetch_context(busy, finding).as_ref() != Some(&context) {
+            self.prefetch_next_ms = Some(now);
+            return None;
         }
-        let selected = match &self.preview {
-            Some(Previewing::Id(id))
-                if matches!(self.prefetch_wanted.first(), Some(PrefetchWant::Id(wanted)) if wanted == id)
-                    && !skip.contains(id) =>
-            {
-                Some(id.clone())
-            }
-            _ => None,
+        if self.prefetch_wake_ms().is_none_or(|at| at > now) {
+            return None;
+        }
+        let (Some(provider), Some((cache, _))) = (self.provider.clone(), self.shown.clone()) else {
+            self.prefetch_next_ms = Some(now + ms(PREFETCH_RECHECK));
+            return None;
         };
-        // One read of a few columns: the loop waits for it.
-        let plan = match cache.prefetch_plan(wanted, skip, selected.clone()).await {
+        let plan = match result {
             Ok(plan) => plan,
             Err(e) => {
                 self.prefetched(&Err::<(), _>(e));
                 return None;
             }
         };
+        self.prune_prefetch_starts(now);
+        let selected = self.selected_prefetch(busy);
         let mut picks = plan.picks;
         let mut next = now + ms(PREFETCH_RECHECK);
         if let (Some(id), Some((node, fetched))) = (selected, plan.selected) {
@@ -6903,6 +6966,7 @@ pub async fn run<P, C, F>(
     let mut detail_for_user = false;
     // One prefetch at a time, apart from the open PR's fetch (NEX-94).
     let mut prefetch_pending: Option<Pending<'_, P>> = None;
+    let mut prefetch_planning = false;
     // One resync at a time (NEX-92).
     let mut resync_pending: Option<Pending<'_, P>> = None;
     let mut find_pending: Option<Pending<'_, P>> = None;
@@ -7005,6 +7069,7 @@ pub async fn run<P, C, F>(
             // fetch, in the user lane, reads it now.
             if s.prefetching.iter().any(|p| p.reads(&id)) {
                 prefetch_pending = None;
+                prefetch_planning = false;
                 s.prefetching.clear();
                 s.prefetch_next_ms = Some(clock());
             }
@@ -7218,10 +7283,11 @@ pub async fn run<P, C, F>(
                                 *w == p.want || matches!(w, PrefetchWant::Id(i) if p.reads(i))
                             })
                         };
-                        if !s.prefetching.is_empty()
-                            && !s.prefetching.iter().any(|p| wanted(p) || s.preview_shows(p))
+                        if prefetch_planning || (!s.prefetching.is_empty()
+                            && !s.prefetching.iter().any(|p| wanted(p) || s.preview_shows(p)))
                         {
                             prefetch_pending = None;
+                            prefetch_planning = false;
                             s.prefetching.clear();
                             s.preview_after_prefetch = None;
                         }
@@ -7346,6 +7412,10 @@ pub async fn run<P, C, F>(
                 }
                 Some(Command::Preview(id)) => {
                     s.want_preview(Previewing::Id(id.clone()));
+                    if prefetch_planning {
+                        prefetch_pending = None;
+                        prefetch_planning = false;
+                    }
                     // A fresh selected detail still needs an age deadline.
                     if prefetch_pending.is_none() && matches!(s.prefetch_wanted.first(), Some(PrefetchWant::Id(wanted)) if *wanted == id) {
                         s.prefetch_next_ms = Some(clock());
@@ -7897,6 +7967,7 @@ pub async fn run<P, C, F>(
                     | Done::Rerun(..)
                     | Done::Warmed(..)
                     | Done::Prefetched(..)
+                    | Done::PrefetchPlanned(..)
                     | Done::Resynced(..)
                     | Done::Events(..) => {
                         unreachable!("finds and writes run in their own slots")
@@ -8296,8 +8367,12 @@ pub async fn run<P, C, F>(
             },
             done = async { prefetch_pending.as_mut().expect("guarded").await }, if prefetch_pending.is_some() => {
                 prefetch_pending = None;
+                prefetch_planning = false;
                 s.prefetching.clear();
                 match done {
+                    Done::PrefetchPlanned(context, result) => {
+                        prefetch_pending = s.start_prefetch(context, result, detail_for.as_ref(), find_for.as_ref());
+                    }
                     // A result for another account's cache: this account
                     // looks for work at once.
                     Done::Prefetched(_, cache, _)
@@ -8383,9 +8458,8 @@ pub async fn run<P, C, F>(
                         .and_then(|_| s.open_pr.as_ref().map(|(id, _)| id.clone()));
                 }
                 if prefetch_wake.is_some_and(|w| w <= now) {
-                    prefetch_pending = s
-                        .start_prefetch(detail_for.as_ref(), find_for.as_ref())
-                        .await;
+                    prefetch_pending = s.plan_prefetch(detail_for.as_ref(), find_for.as_ref());
+                    prefetch_planning = prefetch_pending.is_some();
                 }
                 // The world sync is held (another process, or this one's
                 // own claim after `r`): what is stored reaches the feed only

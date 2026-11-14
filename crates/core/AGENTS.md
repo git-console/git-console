@@ -14,6 +14,12 @@ actionable.
 - A selected PR preview uses the complete detail's read time for its
   30-second refresh deadline. Nearby rows stay change-based. Keep this
   optional work behind dwell, focus, account holds and the hourly cap.
+- Prefetch scheduling reads must stay pending, as preview and schedule
+  reads do. Recheck account, selection, ID and number reads, and background
+  limits before starting the host read. Charge the hourly cap only then.
+  A prefetch reader-stall test first finishes the initial feed sync,
+  which also uses that reader. Hold a clone of the session's Cache:
+  opening the same file again starts a separate reader.
 - First-run section warming uses `Paging.pages = Some(1)` and
   `record_section_page`. It never claims a full sync. Keep it behind
   account verification, visible work, focus, budget reserve and backoff.

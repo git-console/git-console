@@ -19872,3 +19872,183 @@ async fn a_failed_selected_preview_refresh_keeps_the_stored_detail() {
     );
     run.quit().await;
 }
+
+/// A prefetch lookup waits behind real cache work. Commands still run,
+/// and replacing its selection cannot start a host read for the old row.
+#[tokio::test]
+async fn prefetch_lookup_does_not_hold_commands_or_fetch_an_old_selection() {
+    for numbered_wish in [false, true] {
+        fresh_clock();
+        let dir = Dir::new(if numbered_wish {
+            "prefetch-dispatch-number-reader"
+        } else {
+            "prefetch-dispatch-reader"
+        });
+        let wish = |n| {
+            if numbered_wish {
+                vec![by_number("org/app", n)]
+            } else {
+                by_id([pr_id(n)])
+            }
+        };
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        let prs = vec![pr(1), pr(2)];
+        seed(&cache, prs.clone(), 10 * MIN).await;
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(prs);
+        state.auto_details.store(true, Ordering::SeqCst);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        run.sync_done().await;
+        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        run.until(|u| matches!(u, Update::Reading(r) if !r.feeds))
+            .await;
+        let (release, gate) = std::sync::mpsc::channel();
+        let (started, ready) = oneshot::channel();
+        let reader = tokio::spawn(async move { cache.hold_reader(started, gate).await });
+        ready.await.unwrap();
+        run.send(Command::Prefetch(wish(1))).await;
+        tokio::time::sleep(PREFETCH_DWELL + Duration::from_millis(100)).await;
+        run.send(Command::Prefetch(wish(2))).await;
+        run.send(Command::Doctor(crate::grammar::DoctorArgs {
+            online: false,
+            full: false,
+            verify: false,
+        }))
+        .await;
+        let handled =
+            tokio::time::timeout(SEC, run.until(|u| matches!(u, Update::DoctorFailed(_)))).await;
+        release.send(()).unwrap();
+        reader.await.unwrap().unwrap();
+        assert!(
+            handled.is_ok(),
+            "the prefetch lookup held command dispatch: {:?}",
+            kinds(&run.seen)
+        );
+        detail_calls_reach(&state, 1, 5 * SEC).await;
+        assert_eq!(*state.detail_nodes.lock().unwrap(), ["PR_2"]);
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        assert!(
+            cache
+                .get_pr_preview(pr_id(1))
+                .await
+                .unwrap()
+                .unwrap()
+                .detail
+                .is_none()
+        );
+        run.quit().await;
+    }
+}
+
+#[tokio::test]
+async fn prefetch_lookup_rechecks_focus_and_budget_before_starting_a_read() {
+    for reserve in [false, true] {
+        fresh_clock();
+        let dir = Dir::new(if reserve {
+            "prefetch-lookup-reserve"
+        } else {
+            "prefetch-lookup-away"
+        });
+        let cache = Cache::open(&dir.0, &owner()).unwrap();
+        seed(&cache, vec![pr(1)], 10 * MIN).await;
+        let state = Arc::new(State::default());
+        *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+        state.auto_details.store(true, Ordering::SeqCst);
+        let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+        let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+        run.sync_done().await;
+        run.until(|u| matches!(u, Update::EventsChanged)).await;
+        run.until(|u| matches!(u, Update::Reading(r) if !r.feeds))
+            .await;
+        let (release, gate) = std::sync::mpsc::channel();
+        let (started, ready) = oneshot::channel();
+        let reader = tokio::spawn(async move { cache.hold_reader(started, gate).await });
+        ready.await.unwrap();
+        run.send(Command::Prefetch(by_id([pr_id(1)]))).await;
+        tokio::time::sleep(PREFETCH_DWELL + Duration::from_millis(100)).await;
+        if reserve {
+            *state.budget.lock().unwrap() = Some(crate::provider::Budget {
+                remaining: 0,
+                limit: 5000,
+                reset_ms: clock() + 120_000,
+            });
+        } else {
+            run.send(Command::Focus(false)).await;
+        }
+        run.send(Command::Doctor(crate::grammar::DoctorArgs {
+            online: false,
+            full: false,
+            verify: false,
+        }))
+        .await;
+        let handled =
+            tokio::time::timeout(SEC, run.until(|u| matches!(u, Update::DoctorFailed(_)))).await;
+        release.send(()).unwrap();
+        reader.await.unwrap().unwrap();
+        assert!(
+            handled.is_ok(),
+            "commands wait for the lookup: {:?}",
+            kinds(&run.seen)
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        assert!(
+            state.detail_calls.lock().unwrap().is_empty(),
+            "a lookup started a read after its background permission changed"
+        );
+        *state.budget.lock().unwrap() = None;
+        run.send(Command::Focus(true)).await;
+        detail_calls_reach(&state, 1, 5 * SEC).await;
+        assert_eq!(*state.detail_nodes.lock().unwrap(), ["PR_1"]);
+        run.quit().await;
+    }
+}
+
+/// The pane can start its own read while a number lookup waits. The
+/// queued plan must not start a second read of that same PR.
+#[tokio::test]
+async fn prefetch_lookup_rechecks_a_competing_preview_read_by_number() {
+    fresh_clock();
+    let dir = Dir::new("prefetch-lookup-preview-number");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed(&cache, vec![pr(1)], 10 * MIN).await;
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    state.auto_details.store(true, Ordering::SeqCst);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
+    run.sync_done().await;
+    run.until(|u| matches!(u, Update::EventsChanged)).await;
+    run.until(|u| matches!(u, Update::Reading(r) if !r.feeds))
+        .await;
+    let (release, gate) = std::sync::mpsc::channel();
+    let (started, ready) = oneshot::channel();
+    let reader = tokio::spawn(async move { cache.hold_reader(started, gate).await });
+    ready.await.unwrap();
+    let (host_release, host_gate) = oneshot::channel();
+    *state.by_number_gate.lock().unwrap() = Some(host_gate);
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .push_back(Ok(detail_of(5, "SUCCESS")));
+    run.send(Command::Prefetch(vec![by_number("org/app", 5)]))
+        .await;
+    tokio::time::sleep(PREFETCH_DWELL + Duration::from_millis(100)).await;
+    run.send(Command::FetchPreview(numbered(5))).await;
+    by_number_calls_reach(&state, 1, 5 * SEC).await;
+    release.send(()).unwrap();
+    reader.await.unwrap().unwrap();
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert_eq!(
+        state.lanes_of("pr_by_number"),
+        [crate::provider::Lane::User],
+        "a queued plan must recheck the pane's own read"
+    );
+    host_release.send(()).unwrap();
+    let u = run
+        .until(|u| matches!(u, Update::PreviewNumber { view: Some(_), .. }))
+        .await;
+    assert_eq!(previewed_number(&u), Some((5, Some(5))));
+    run.quit().await;
+}
