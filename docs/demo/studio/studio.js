@@ -30,12 +30,14 @@ const LOOKS = {
 };
 
 // Canvas sizes. `pad` is the margin around the window, `band` the room
-// under it for the caption and keys.
+// under it for the caption and keys. Vertical keeps window, caption and
+// keys in the middle of the part TikTok and Reels leave free (about
+// 200 px at the top and 420 px at the bottom hold their buttons).
 const FORMATS = {
   readme: { w: 1200, h: 760, pad: 34, band: 58, gap: 12, bar: 30, inner: 12, cap: 21, key: 15 },
   film: { w: 1920, h: 1080, pad: 40, band: 92, gap: 14, bar: 40, inner: 18, cap: 36, key: 24, card: 76, word: 168 },
   square: { w: 1080, h: 1080, pad: 44, band: 250, gap: 22, bar: 34, inner: 14, cap: 46, key: 26, stack: true, card: 74, word: 150 },
-  vertical: { w: 1080, h: 1920, pad: 44, band: 520, gap: 30, bar: 34, inner: 14, cap: 58, key: 30, stack: true, card: 86, word: 170, top: 500 },
+  vertical: { w: 1080, h: 1920, pad: 44, band: 520, gap: 30, bar: 34, inner: 14, cap: 58, key: 30, stack: true, card: 86, word: 170, top: 370 },
 };
 
 const params = new URLSearchParams(location.search);

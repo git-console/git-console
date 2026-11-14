@@ -17,18 +17,19 @@
 
 ngt shows the part of code review that happens on GitHub: the PRs that
 wait on you and why, the CI that is red, and what merged on the default
-branches. It draws its views at once from a local cache, and keeps
-working while GitHub is slow or down. When ngt does not know something,
+branches. It draws each view from a local cache, so a view opens in
+milliseconds and keeps working while GitHub is slow or down. When ngt does not know something,
 it says "unknown". It never guesses.
 
 - **One queue, with reasons.** Every PR that needs you, across all
   your repos, with the reason: a review request, a reply in your thread,
   three new commits since your review, a red check on your PR.
-- **Past the merge.** What landed on main, with its CI and the first
-  release that holds it. When main is red: since when, and the first
-  landing that failed after the last green run.
+- **Past the merge.** What landed on main in the repos you work in,
+  with its CI and the first release that holds it. When main is red:
+  since when, and the first landing that failed after the last green
+  run.
 - **Fast and true.** From a warm cache the first frame is on screen
-  about 15 ms after start, and a key reaches the screen in under 5 ms
+  15 to 20 ms after start, and a key reaches the screen in under 5 ms
   at p95 (release build, Apple silicon, October 2026;
   [measurements](docs/research/engineering/32-system-performance-and-reliability-review.md)).
   Old data says how old it is.
@@ -52,17 +53,21 @@ gh auth login   # once: ngt takes the token from gh
 ngt
 ```
 
-ngt needs no config file and no Nerd Font. `?` shows every key in the
-view you are in, and `ngt doctor` checks the setup.
+`ngt` opens your PR sections: GitHub searches such as "Needs my
+review" and "My PRs". `:next` is the queue of what waits on you. `?`
+shows every key in the view you are in, `q` goes back (and quits at
+the list), and `ngt doctor` checks the setup. ngt needs no config file
+and no Nerd Font.
 
 ## What waits on you
 
-`:next` lists the PRs that need you, in lanes: waiting on me, your move,
-returned to you, working, merging, ready to merge. Each row says why it
-is there. `z` snoozes a PR until it changes. Open one to see its checks,
-reviews and threads, and what is new since you last looked, also after a
-force push. `T` shows each version of the PR and where each thread was
-written.
+`:next` lists the PRs that need you, in lanes: waiting on me (your
+review), your move (your PR needs you), returned to you (a reply waits
+on you), working (your drafts), merging, and ready to merge. Each row
+says why it is there. `z` snoozes a PR until it changes. Open a PR to
+see its checks, reviews and threads, and what is new since you last
+looked. This works after a force push too. `T` shows each version of
+the PR and where each thread was written.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/demo/media/next-dark.gif">
@@ -71,10 +76,13 @@ written.
 
 ## What landed, and when main turned red
 
-`:landed` (`L`) lists the commits on the default branches of your repos.
-Each row has its PR, its CI and the first release that holds it. When
-main is red, ngt says since when, and names the first landing that
-failed after the last green run and the changes between them. `n` goes
+`:landed` (`L`) lists the landings: the commits that landed on the
+default branches of the repos ngt knows. These are the repos of the PRs
+in your sections and in `:next`, and the repos you add under
+`[changes] repos` in the [config](docs/specs/config.md). Each row has
+its PR, its CI and the first release that holds it. When main is red,
+ngt says since when. It names the first landing that failed after the
+last green run, and the changes between them. `n` goes
 to the next landing whose CI failed. `C` opens its workflow runs, and
 Enter opens the failed job's log at its first error. `:ci` shows
 everything that is red in your work.
@@ -88,8 +96,8 @@ everything that is red in your work.
 
 The diff shows word changes and syntax colour, and each review thread
 under its line. `n` and `N` go to the open threads. From 160 columns the
-diff is side by side. Approve, comment, reply, resolve, merge and re-run:
-ngt shows each write and asks before it sends it, and sends it once.
+diff is side by side. You can approve, comment, reply, resolve, merge
+and re-run. ngt shows each write and sends it only after you confirm.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/demo/media/review-dark.gif">
@@ -98,13 +106,15 @@ ngt shows each write and asks before it sends it, and sends it once.
 
 ## Ask from your agent
 
-The CLI uses the grammar of the TUI's `:` bar. It prints JSON when
-piped, with stable IDs, and `ngt schema` prints the JSON Schema of every
+The CLI takes the same commands as the TUI's `:` bar. It prints JSON
+when piped, with stable IDs, and `ngt schema` prints the JSON Schema of every
 record. `ngt mcp` serves the same commands to coding agents as MCP
-tools, read-only unless you allow writes. Host text is tagged untrusted.
+tools, read-only unless you allow writes. Text from GitHub (titles,
+comments, logs) is tagged untrusted.
 
-The CLI reads the local cache and spends no API calls. Open `ngt` once
-first, or add `--sync` to read GitHub.
+Most commands read the local cache and spend no API calls: open `ngt`
+once, or run `ngt sync`, first. `ci failures`, `watch pr` and the writes
+read GitHub.
 
 ```sh
 # What waits on me, and why
@@ -113,7 +123,8 @@ ngt next | jq -r '.items[] | "\(.repo)#\(.number)  \(.lane)  \([.reasons[].code]
 # What landed in the last day, with its CI (red streaks in meta.red_streaks)
 ngt landed
 
-# Add the MCP server to Claude Code (read-only), or the skill to your agents
+# Add the MCP server to Claude Code (read-only), or the skill to your agents.
+# -e PATH gives the server your PATH, so ngt finds gh.
 claude mcp add --transport stdio --scope user -e PATH="$PATH" ngt -- "$(command -v ngt)" mcp
 ngt skill install
 ```
@@ -125,15 +136,27 @@ line each time a PR's checks or reviews change, and stops at the state
 you ask for, so an agent waits on one command. See
 [docs/specs/cli.md](docs/specs/cli.md).
 
-## Accounts and keys
+## Good to know
 
-ngt takes the token from the GitHub CLI (or `GH_TOKEN`). It never
-stores the token, and sends it only to the account's GitHub host. With
-several accounts, pick one with `--account login@host`.
+- **Accounts.** ngt takes the token from the GitHub CLI (or
+  `GH_TOKEN`). It never stores the token, and sends it only to the
+  account's GitHub host. With several accounts, pick one with
+  `--account login@host`.
+- **Terminals.** ngt works from 80×24, without a Nerd Font, and without
+  colour (`NO_COLOR`). Source builds run on macOS and Linux; the Windows
+  tests run each week.
+- **Data.** The config is in `~/.config/ngt`, the cache in
+  `~/.cache/ngt`, and logs in `~/.local/state/ngt`. `ngt --help` names
+  the variables that move them.
+- **Uninstall.** `cargo uninstall ngt`, then delete those three folders.
+- **Problems.** `ngt doctor` checks the setup and says what is wrong.
+  Report a bug in a GitHub issue.
+
+The keys to start with:
 
 | Key | Does |
 |---|---|
-| `:` | the command bar, with completion: `:next`, `:landed`, `:ci`, `:search`, `:activity`, `:theme` |
+| `:` | the command bar and palette, with completion: `:next`, `:landed`, `:ci`, `:search`, `:activity`, `:theme` |
 | `/` | filter the list (`author:lena ci:fail fix`) |
 | `⏎` `esc` | open, back |
 | `d` `C` `T` | the diff, the checks, the x-ray of a PR |
@@ -149,7 +172,7 @@ installing it, see [Test a checkout](CONTRIBUTING.md#test-a-checkout).
 |---|---|---|---|---|
 | PRs across all your repos | ✓ in lanes | ✓ sections | ✓ sections | through search tools |
 | A reason per PR | ✓ | – (the section only) | – (the section only) | – |
-| What landed on main, its CI and release | ✓ all repos | – | per repo | per repo, through list tools |
+| What landed on main, its CI and release | ✓ the repos you work in | – | per repo | per repo, through list tools |
 | Local cache: views draw at once, also offline | ✓ SQLite (job logs read live) | – (in memory) | – | – |
 | Search | ✓ PRs, comments, commits in the cache | GitHub search: PRs, issues | GitHub search | GitHub search |
 | Output for scripts and agents | ✓ JSON CLI and MCP | – | – (gh CLI: `--json`) | ✓ MCP |
@@ -170,8 +193,8 @@ not touch it.
 
 - **No telemetry.** ngt sends no usage data, crash reports or analytics.
   It runs gh with telemetry off.
-- **One daily check for a new version**, from the TUI only: one GET with
-  no token and no identifiers. Off with `NGT_NO_UPDATE_NOTIFIER` or
+- **One daily check for a new version**, from the TUI only: one GET to
+  api.github.com with no token and no identifiers. Off with `NGT_NO_UPDATE_NOTIFIER` or
   `DO_NOT_TRACK`; never in the CLI or CI.
 - **Reads change nothing.** Every write is shown and confirmed first.
   `NGT_READ_ONLY=1` turns all writes off.
@@ -188,8 +211,8 @@ not touch it.
 github.com, GHE.com and GitHub Enterprise Server, through the accounts
 `gh auth` knows. Each week CI checks every GraphQL query ngt sends
 against the schemas of github.com, GHE.com and each supported GitHub
-Enterprise Server. Other code hosts come later through a provider
-protocol.
+Enterprise Server. ngt is not yet tested on a live GitHub Enterprise
+Server. Other code hosts come later through a provider protocol.
 
 Not in scope: local git (lazygit and gitui do that well), deployment
 control, AI review, and a paid tier.

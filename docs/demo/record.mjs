@@ -14,6 +14,7 @@ import { readFile, mkdir, rm, copyFile, readdir } from "node:fs/promises";
 import { execFileSync, spawnSync } from "node:child_process";
 import { extname, join, normalize, dirname, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, "out");
@@ -66,6 +67,10 @@ async function record(page, base, film, mode, fps, extra) {
   const info = await page.evaluate(() => (window.studio.error ? { error: window.studio.error } : { total: window.studio.total, size: window.studio.size, poster: window.studio.poster }));
   if (info.error) throw new Error(info.error);
   await page.setViewportSize({ width: info.size.w, height: info.size.h });
+  // Let Chrome draw at the new size: the first picture after a resize
+  // was once a tiled frame. Take one picture and drop it.
+  await page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
+  await page.screenshot({ clip: { x: 0, y: 0, width: info.size.w, height: info.size.h } });
   const tag = `${film}-${mode}${extra ? "-" + extra.replace(/[^a-z0-9]+/gi, "") : ""}`;
   const dir = join(OUT, "frames", tag);
   await rm(dir, { recursive: true, force: true });
@@ -104,8 +109,12 @@ async function check() {
   }
   const names = deny.map((s) => s.trim().toLowerCase()).filter((s) => s.length >= 4);
   const dir = join(OUT, "takes");
+  const files = await readdir(dir).catch(() => {
+    throw new Error("no takes in out/takes: run `node record.mjs --takes` first");
+  });
+  await labels(files);
   const texts = [["films.js", await readFile(join(HERE, "films.js"), "utf8")]];
-  for (const f of (await readdir(dir)).filter((f) => f.endsWith(".json"))) {
+  for (const f of files.filter((f) => f.endsWith(".json"))) {
     const take = JSON.parse(await readFile(join(dir, f), "utf8"));
     texts.push([f, take.frames.flatMap((fr) => fr.rows.map((r) => r.map((x) => x[1]).join(""))).join("\n")]);
   }
@@ -121,6 +130,30 @@ async function check() {
     for (const m of text.matchAll(/(?<![\w./-])([a-z][\w.-]*)#\d+/gi)) if (![...repos].some((r) => r.endsWith(m[1]))) bad.push(`${f}: ${m[0]}`);
   }
   if (bad.length) throw new Error(`takes show names that are not demo data:\n  ${[...new Set(bad)].slice(0, 20).join("\n  ")}`);
+}
+
+// Every frame label films.js names is in its take, so a changed take
+// fails here, not halfway through a recording.
+async function labels(files) {
+  const sandbox = {};
+  vm.runInNewContext(await readFile(join(HERE, "films.js"), "utf8") + "\nthis.FILMS = FILMS;", sandbox);
+  const takes = {};
+  for (const f of files.filter((f) => f.endsWith(".cendre-dark.json"))) {
+    const take = JSON.parse(await readFile(join(OUT, "takes", f), "utf8"));
+    takes[f.split(".")[0]] = new Set(take.frames.map((fr) => fr.label).filter(Boolean));
+  }
+  const missing = [];
+  for (const [name, film] of Object.entries(sandbox.FILMS)) {
+    for (const b of film.beats) {
+      if (b.card || b.end || b.hand) continue;
+      const take = b.take || film.take;
+      for (const label of [b.at, b.from].filter(Boolean)) {
+        if (!takes[take]) missing.push(`${name}: no take ${take}`);
+        else if (!takes[take].has(label)) missing.push(`${name}: no frame ${label} in take ${take}`);
+      }
+    }
+  }
+  if (missing.length) throw new Error(`films.js names frames the takes do not have:\n  ${[...new Set(missing)].join("\n  ")}`);
 }
 
 async function main() {

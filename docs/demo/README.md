@@ -5,7 +5,7 @@ with demo data (NEX-390). No frame shows a real account, repo or person.
 
 ## How it works
 
-1. **Takes.** `shots::demo` in `crates/tui/tests/render.rs` drives the
+1. **Takes.** `shots::demo` (`crates/tui/tests/shots/demo.rs`) drives the
    real `App` with keys, at a fixed time. A scripted session answers
    each request from a demo world in the org `ochre-labs`. Each key
    press writes a frame as JSON cells, in the Cendre theme, dark and
@@ -31,13 +31,14 @@ with demo data (NEX-390). No frame shows a real account, repo or person.
 
 ## Record
 
-You need Google Chrome (or `CHROME=<path to a Chromium>`), Node 20 or
-later, ffmpeg and gifski (`brew install ffmpeg gifski`).
+You need Rust (for the takes), Google Chrome (or
+`CHROME=<path to a Chromium>`), Node 20 or later, ffmpeg and gifski
+(`brew install ffmpeg gifski`).
 
 ```sh
 cd docs/demo
 npm install                        # playwright-core, pinned
-node record.mjs --takes            # the takes, then the privacy check
+node record.mjs --takes            # the takes, then the label and privacy checks
 node record.mjs hero next landed review --gif --publish
 node record.mjs film --mp4 --mode dark
 node record.mjs social --mp4 --mode dark

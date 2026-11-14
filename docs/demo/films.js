@@ -12,15 +12,15 @@
 // The words are drafts: the founder writes the final ones.
 
 var FILMS = {
-  // README hero: a loop of the main jobs. It opens on the queue, already
-  // drawn from the cache, and ends on the same frame, so the loop has
+  // README hero: a loop of the main jobs. It opens on the PR sections
+  // (what `ngt` opens), already drawn from the cache, and ends on the same frame, so the loop has
   // no jump.
   hero: {
     format: "readme",
     take: "hero",
     poster: "next",
     beats: [
-      { at: "start", hold: 2.4, cap: "Your review queue, drawn at once from the local cache" },
+      { at: "start", hold: 2.4, cap: "Your PR sections, drawn in milliseconds from the local cache" },
       { at: "next", hold: 3.4, cap: "<em>:next</em>  what waits on you, and why" },
       { at: "pr", hold: 3.0, cap: "One PR: checks, reviews, threads, what is new" },
       { at: "diff", hold: 3.0, cap: "The diff, with each thread under its line" },
@@ -37,7 +37,7 @@ var FILMS = {
     take: "next",
     poster: "next",
     beats: [
-      { at: "start", hold: 1.4, cap: "Your review queue" },
+      { at: "start", hold: 1.4, cap: "Your PR sections" },
       { at: "next", hold: 3.4, cap: "<em>:next</em>  every PR that needs you, with the reason" },
       { at: "pr", hold: 3.0, cap: "Open one: CI, reviews, threads, what is new since you looked" },
       { at: "xray", hold: 2.2, cap: "<em>T</em>  the x-ray: every version of the PR" },
@@ -81,7 +81,7 @@ var FILMS = {
     beats: [
       { card: ["Agents open more pull requests", "than people can <em>review</em>."], hold: 2.8 },
       { card: ["What waits on <em>you</em>?", "What turned <em>main</em> red?"], hold: 2.6 },
-      { take: "hero", at: "start", hold: 2.8, cap: "One queue across all your repos, drawn at once from a local cache" },
+      { take: "hero", at: "start", hold: 2.8, cap: "Your PR sections, drawn in milliseconds from a local cache" },
       { take: "hero", at: "next", hold: 3.6, cap: "<em>:next</em>  every PR that needs you, with the reason" },
       { take: "hero", at: "pr", hold: 3.2, cap: "CI, reviews, threads, and what is new since you looked" },
       { take: "next", from: "pr", at: "xray2", hold: 3.2, cap: "<em>T</em>  every version of a force-pushed PR" },
