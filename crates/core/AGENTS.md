@@ -765,3 +765,13 @@ actionable.
   runs of each job there, and the green push run can hide a red
   `pull_request` run. `origin` reads such jobs from the heads' contexts,
   which carry the event (review of #560).
+
+- `:xray path` completion (NEX-393): the bar shows `reading paths`
+  until `Update::RepoPaths` names its repo. Every answer path must
+  send one, a failed read too (`RepoPaths::failed`) and no open cache
+  (`known: false`), or the row stays for good. Two cases send none:
+  the cache changed while it read (`CacheReplaced`, or another
+  account's cache on screen); both are rare, and a new bar asks again.
+  Help in the bar names only what the bar takes: it has no `--sync`.
+  GitHub gives every deleted account the login `ghost`: never
+  match a PR author with a reviewer by that login (`life::first_reviews`).

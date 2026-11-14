@@ -14505,7 +14505,7 @@ mod xray {
         let all = crate::complete::PATHS_KEPT;
         assert_eq!(
             cache.repo_paths("ORG/Repo1".into(), all).await.unwrap(),
-            (
+            Some((
                 vec![
                     "README.md".to_owned(),
                     "docs/a b.md".into(),
@@ -14513,25 +14513,26 @@ mod xray {
                     "src/main.rs".into()
                 ],
                 false
-            )
+            ))
         );
         // A cut keeps the path in the most stored file lists (`src/lib.rs`
         // is in an open PR's and a merged PR's list), and says it cut.
         assert_eq!(
             cache.repo_paths("org/repo1".into(), 1).await.unwrap(),
-            (vec!["src/lib.rs".to_owned()], true)
+            Some((vec!["src/lib.rs".to_owned()], true))
         );
         assert_eq!(
             cache.repo_paths("org/repo2".into(), all).await.unwrap(),
-            (vec!["other/repo.rs".to_owned()], false)
+            Some((vec!["other/repo.rs".to_owned()], false))
         );
         assert_eq!(
             cache.repo_paths("org/repo2".into(), 1).await.unwrap(),
-            (vec!["other/repo.rs".to_owned()], false)
+            Some((vec!["other/repo.rs".to_owned()], false))
         );
         assert_eq!(
             cache.repo_paths("org/none".into(), all).await.unwrap(),
-            (Vec::new(), false)
+            None,
+            "the cache does not hold the repo (NEX-393)"
         );
     }
 

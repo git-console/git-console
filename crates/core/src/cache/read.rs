@@ -2247,22 +2247,23 @@ pub(super) fn completion_values(conn: &Connection, now_ms: i64) -> Result<crate:
 }
 
 /// The paths the cache holds for `repo` (any case; NEX-352): from the
-/// file lists of its open PRs, its merged PRs and its commits, each once,
+/// file lists of its stored PRs (open, closed or merged), its merged PRs
+/// (`merged_pr_files`) and its commits, each once,
 /// in byte order, at most `keep`: the ones in the most stored file lists
 /// first. `true` with them when the repo has more, so the bar can say
 /// that it shows only part. A path with a character `text::clean`
-/// changes is left out: the bar shows a line as it is. No repo: no
-/// paths.
+/// changes is left out: the bar shows a line as it is. `None`: the
+/// cache does not hold the repo (NEX-393).
 pub(super) fn repo_paths(
     conn: &Connection,
     repo: &str,
     keep: usize,
-) -> Result<(Vec<String>, bool)> {
+) -> Result<Option<(Vec<String>, bool)>> {
     let tx = conn
         .unchecked_transaction()
         .map_err(|e| Error::cache("begin read", e))?;
     let Some(id) = repo_id(&tx, repo)? else {
-        return Ok((Vec::new(), false));
+        return Ok(None);
     };
     let mut stmt = tx
         .prepare_cached(
@@ -2295,7 +2296,7 @@ pub(super) fn repo_paths(
     paths.truncate(keep);
     paths.retain(|p| crate::text::clean(p) == *p);
     paths.sort_unstable();
-    Ok((paths, cut))
+    Ok(Some((paths, cut)))
 }
 
 pub(super) fn section_repos(conn: &Connection) -> Result<Vec<u64>> {

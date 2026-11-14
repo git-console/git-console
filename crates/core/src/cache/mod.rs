@@ -1287,7 +1287,11 @@ impl Cache {
 
     /// The paths the cache holds for a repo, for `:xray path` completion
     /// (NEX-352): [`read::repo_paths`].
-    pub async fn repo_paths(&self, repo: String, keep: usize) -> Result<(Vec<String>, bool)> {
+    pub async fn repo_paths(
+        &self,
+        repo: String,
+        keep: usize,
+    ) -> Result<Option<(Vec<String>, bool)>> {
         self.read(move |conn| read::repo_paths(conn, &repo, keep))
             .await
     }

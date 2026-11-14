@@ -40,6 +40,10 @@ tool copies the matching section into the GitHub release notes.
   folders first. Tab on a folder adds no space, so the next list shows
   what it holds. The `<repo>` argument completes from the cache's repos.
   A repo with more than 20,000 stored paths says that the list is cut.
+  Dim rows say why no path shows: `reading paths`, `org/x is not in
+  the cache`, `no stored paths` (the path view reads the merged PRs on
+  `r`), or `paths not read`; and a folder with more than 200 children
+  says `N more` (NEX-393).
 - Landed marks what is new since you looked (NEX-380), with Activity's
   rules: one mark per repo, moved when you leave the view, never past a
   landing that `/`, a tab or Health hid. New means ngt mapped the
@@ -1100,8 +1104,9 @@ tool copies the matching section into the GitHub release notes.
 - A cut conversation or review thread names the key that opens the
   PR on GitHub, where the rest is (NEX-332). The PR view says `the
   last 50 of 120 comments · o opens the PR on GitHub` under
-  CONVERSATION, and `showing 50 of 80 comments · o opens the PR on
-  GitHub` under a thread; an unfolded thread in the diff says the same.
+  CONVERSATION, and `the first 50 of 80 comments · o opens the PR on
+  GitHub` under a thread, under its comments (NEX-393): a thread reads
+  its first comments. An unfolded thread in the diff says the same.
   On a narrow screen the line wraps between words.
 - Find reads only a stored PR summary. A preview fetched from the host
   reads only preview facts after storage. Both skip unused full PR view
@@ -1791,8 +1796,11 @@ tool copies the matching section into the GitHub release notes.
   almost 10 days early. The first review is now the first review by a
   person who is not the author. A bot's earlier review is a note:
   `first review after 2d (bot after 9h)`. With only a bot's review it
-  says `no review by a person yet`; when the 50 reviews read hold no
-  person's review, it says the first review is not known.
+  says `no review by a person yet`, and a merged PR `✓ merged after 3d
+  with no review by a person` (NEX-393); when the 50 reviews read hold no
+  person's review, it says the first review is not known. A deleted
+  author (`ghost`) excludes no review: every deleted account has that
+  login.
 - A search result whose rows do not reach the host's count stays
   incomplete. A terminal cursor alone no longer lets it remove missing
   cached members. Explicit access-error paths account for hidden rows.

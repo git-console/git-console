@@ -1561,6 +1561,19 @@ mod life_line {
             .unwrap_or_else(|| panic!("no `{starts}` row\n{screen}"))
     }
 
+    /// The screen's rows as one text, each run of spaces as one: a
+    /// wrapped line reads whole.
+    fn joined(screen: &str) -> String {
+        screen
+            .lines()
+            .map(|l| l.trim_matches('"'))
+            .collect::<Vec<_>>()
+            .join(" ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     fn marks(row: &str) -> String {
         row.chars().filter(|c| "◦◉✗↻☑✓".contains(*c)).collect()
     }
@@ -1592,6 +1605,57 @@ mod life_line {
             screen.contains("no review by a person yet (bot after 9h)"),
             "{screen}"
         );
+    }
+
+    /// NEX-393: "yet" only for an open PR. A merge or a close without a
+    /// person's review says so on its own mark, with "merged" once.
+    #[test]
+    fn an_ended_pr_has_no_review_yet() {
+        let only_bot = |state: PrState| {
+            let mut v = merged_pr_view();
+            v.summary.state = state;
+            let author = v.summary.author_login.clone();
+            let life = v.detail.as_mut().unwrap().life.as_mut().unwrap();
+            life.reviews[1].author_login = author;
+            life.closed_at_ms = Some(NOW - MIN);
+            joined(&opened_with(v).screen(120, 24))
+        };
+        let screen = only_bot(PrState::Merged);
+        assert!(
+            screen.contains("✓ merged after 4d with no review by a person (bot after 9h)"),
+            "{screen}"
+        );
+        assert_eq!(screen.matches("merged").count(), 2, "{screen}");
+        let screen = only_bot(PrState::Closed);
+        assert!(
+            screen.contains("✗ closed after 4d with no review by a person (bot after 9h)"),
+            "{screen}"
+        );
+        assert!(!screen.contains("person yet"), "{screen}");
+        let mut v = merged_pr_view();
+        v.detail.as_mut().unwrap().life = Some(ngt_core::life::Life {
+            merged_at_ms: Some(NOW - MIN),
+            ..Default::default()
+        });
+        let screen = joined(&opened_with(v).screen(120, 24));
+        assert!(
+            screen.contains("✓ merged after 4d with no review "),
+            "{screen}"
+        );
+        assert!(!screen.contains("with no review by"), "{screen}");
+        assert!(!screen.contains("review yet"), "{screen}");
+    }
+
+    /// NEX-393: a bot's review after the person's first review is no
+    /// note.
+    #[test]
+    fn a_later_bot_review_is_no_note() {
+        let mut v = with_detail(MIN);
+        let life = v.detail.as_mut().unwrap().life.as_mut().unwrap();
+        life.reviews[0].submitted_at_ms = Some(NOW - 30 * MIN);
+        let screen = opened_with(v).screen(120, 24);
+        assert!(screen.contains("◉ first review after 4d"), "{screen}");
+        assert!(!screen.contains("bot after"), "{screen}");
     }
 
     /// A cut read with no person's review in it: the first one is not known.
@@ -4475,6 +4539,8 @@ fn billing_paths() -> Update {
         repo: "org/billing".into(),
         paths,
         cut: false,
+        failed: false,
+        known: true,
     }))
 }
 
@@ -4500,6 +4566,86 @@ fn bar_paths_200x50() {
 #[test]
 fn bar_paths_ascii_80x24() {
     insta::assert_snapshot!(bar_paths_popup(IconSet::Ascii).screen(80, 24));
+}
+
+/// NEX-393: until the paths come, the popup says it reads them; a repo
+/// with no stored paths says so, with the command that reads them; a
+/// failed read says so. A dim row, never put in the line.
+fn bar_paths_waiting() -> Harness {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.app.update(&bar_values());
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "xray path org/billing ");
+    h
+}
+
+fn no_paths(failed: bool) -> Update {
+    Update::RepoPaths(std::sync::Arc::new(ngt_core::complete::RepoPaths {
+        repo: "org/billing".into(),
+        failed,
+        known: true,
+        ..Default::default()
+    }))
+}
+
+#[test]
+fn bar_paths_reading_80x24() {
+    let screen = bar_paths_waiting().screen(80, 24);
+    assert!(screen.contains("│   reading paths "), "{screen}");
+    insta::assert_snapshot!(screen);
+}
+
+#[test]
+fn bar_paths_none_stored_200x50() {
+    let mut h = bar_paths_waiting();
+    h.app.update(&no_paths(false));
+    let screen = h.screen(200, 50);
+    assert!(
+        screen.contains("no stored paths  type a path and Enter · r there reads the merged PRs"),
+        "{screen}"
+    );
+    assert!(!screen.contains("reading paths"), "{screen}");
+    insta::assert_snapshot!(screen);
+    // The help fits the popup at 80 columns too.
+    let narrow = h.screen(80, 24);
+    assert!(
+        narrow.contains("type a path and Enter · r there reads the merged PRs"),
+        "{narrow}"
+    );
+}
+
+/// NEX-393: a repo the cache does not hold says so: a typo shows.
+#[test]
+fn bar_paths_of_a_repo_not_in_the_cache() {
+    let mut h = bar_paths_waiting();
+    h.app.update(&Update::RepoPaths(std::sync::Arc::new(
+        ngt_core::complete::RepoPaths {
+            repo: "org/billing".into(),
+            ..Default::default()
+        },
+    )));
+    let screen = h.screen(80, 24);
+    assert!(
+        screen.contains("│   org/billing is not in the cache"),
+        "{screen}"
+    );
+    assert!(!screen.contains("no stored paths"), "{screen}");
+}
+
+#[test]
+fn bar_paths_read_failed() {
+    let mut h = bar_paths_waiting();
+    h.app.update(&no_paths(true));
+    let screen = h.screen(120, 24);
+    assert!(
+        screen.contains("paths not read  the cache read failed; the log says why"),
+        "{screen}"
+    );
+    // Tab puts no row in the line.
+    h.press(KeyCode::Tab);
+    let screen = h.screen(120, 24);
+    assert!(screen.contains(":xray path org/billing "), "{screen}");
+    assert!(!screen.contains(":xray path org/billing paths"), "{screen}");
 }
 
 /// NEX-352: after `:xray path <repo> ` the bar asks the session once for
@@ -4535,6 +4681,8 @@ fn the_bar_completes_a_path_one_folder_at_a_time() {
             repo: "org/api-gateway".into(),
             paths: vec!["gateway.rs".into()],
             cut: false,
+            failed: false,
+            known: true,
         },
     )));
     let screen = h.screen(80, 24);
@@ -6270,7 +6418,7 @@ mod diff_view {
     fn diff_cut_thread_names_the_browser_key_80x24() {
         let screen = cut_thread_open().screen(80, 24);
         assert!(
-            screen.contains("showing 2 of 60 comments · o opens the PR on GitHub"),
+            screen.contains("the first 2 of 60 comments · o opens the PR on GitHub"),
             "{screen}"
         );
         insta::assert_snapshot!(screen);
@@ -6287,7 +6435,7 @@ mod diff_view {
         let screen = cut_thread_open().screen(44, 24);
         assert!(
             screen.contains(
-                "\"▌           showing 2 of 60 comments · o   ┃\"\n\
+                "\"▌           the first 2 of 60 comments · o ┃\"\n\
                  \"▌           opens the PR on GitHub         ┃\""
             ),
             "{screen}"
@@ -22200,7 +22348,7 @@ mod readable_pr {
     fn cut_thread_names_the_browser_key_80x24() {
         let screen = cut_thread(80, 24).screen(80, 24);
         assert!(
-            screen.contains("   showing 3 of 80 comments · o opens the PR on GitHub"),
+            screen.contains("     the first 3 of 80 comments · o opens the PR on GitHub"),
             "{screen}"
         );
         insta::assert_snapshot!(screen);
@@ -22217,8 +22365,8 @@ mod readable_pr {
         let screen = cut_thread(40, 24).screen(40, 24);
         assert!(
             screen.contains(
-                "\"   showing 3 of 80 comments · o opens   \"\n\
-                 \"   the PR on GitHub                     \""
+                "\"     the first 3 of 80 comments · o     \"\n\
+                 \"     opens the PR on GitHub             \""
             ),
             "{screen}"
         );

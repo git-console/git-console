@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/render.rs
+expression: screen
+---
+" ngt                                                              synced 1m ago "
+" [1 Needs my review (7)]  2  3  4  ── sort: updated ▾ ──────────────────────────"
+" C┌ command ─────────────────────────────────────────────────────────────────┐D "
+"›✗│ :xray path org/billing                                                   │m "
+" ◉│ › <PATH>         A file or folder in it, such as src/main.rs             │h "
+" ✓│   reading paths                                                          │h "
+" ✓│   --since        How far back merged PRs reach, by merge time: 12h, 30d o│h "
+" !│   --help         Print help (see more with '--help')                     │h "
+" -└ up/down choose · tab accept · enter run · esc close ─────────────────────┘d "
+" ? ?  mobile-ios      #2210 Cache avatar images on disk         nina         2w "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                                                "
+"                                                              torben@github.com "
+"                                                                                "

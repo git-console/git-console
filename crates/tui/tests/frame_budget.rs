@@ -344,6 +344,8 @@ fn a_bar_keystroke_with_the_most_paths_repaints_within_budget() {
                 repo: "org/big".into(),
                 paths: paths.clone(),
                 cut: true,
+                failed: false,
+                known: true,
             },
         )));
         for _ in 0..10 {
@@ -369,6 +371,8 @@ fn a_bar_keystroke_with_the_most_paths_repaints_within_budget() {
             repo: "org/big".into(),
             paths,
             cut: true,
+            failed: false,
+            known: true,
         },
     )));
     let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();

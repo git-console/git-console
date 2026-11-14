@@ -1449,8 +1449,9 @@ only when the stored field of its own direction is 0.
       no stored base is the same only as no base read): a cut read never
       replaces a longer one. A new base can make the list shorter under
       the same head (a retarget, or a lower layer merged into the base;
-      NEX-239), and then the newer read wins. A failed read (a page that fails, a push between pages, 403,
-      429, a timeout, malformed JSON) stores nothing.
+      NEX-239), and then the newer read wins. A failed read (a page
+      that fails, a push between pages, 403, 429, a timeout, malformed
+      JSON) stores nothing.
     - The TUI reads the list when the tree opens and the stored list is
       not for the PR's head or is older than 30 s, on `r`, and when a
       fresh detail of the open tree's PR names a new head. User requests

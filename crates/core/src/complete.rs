@@ -105,13 +105,33 @@ pub struct RepoPaths {
     /// The repo has more paths than [`PATHS_KEPT`]: `paths` holds the
     /// ones in the most file lists, and the popup says it shows part.
     pub cut: bool,
+    /// The cache read failed: `paths` is empty and says nothing
+    /// (NEX-393). The log says why.
+    pub failed: bool,
+    /// The cache holds the repo (NEX-393). Not known: a name the cache
+    /// does not hold, such as a typo, or no cache is open.
+    pub known: bool,
 }
 
 /// The row that says a repo's paths are cut (NEX-352): shown after the
 /// paths, never put in the line.
 pub const PATHS_CUT: &str = "more paths";
 /// Its help.
-pub const PATHS_CUT_HELP: &str = "not listed: only the 20000 in the most file lists";
+pub const PATHS_CUT_HELP: &str = "only the 20,000 paths in the most file lists";
+
+/// The row while the paths are read (NEX-393), as lazygit says it is
+/// loading.
+pub const PATHS_READING: &str = "reading paths";
+/// The row for a repo with no stored paths (NEX-393), and its help: the
+/// path view reads the merged PRs on `r`. The bar has no `--sync`.
+pub const PATHS_NONE: &str = "no stored paths";
+pub const PATHS_NONE_HELP: &str = "type a path and Enter · r there reads the merged PRs";
+/// The row after a failed read (NEX-393), and its help.
+pub const PATHS_FAILED: &str = "paths not read";
+pub const PATHS_FAILED_HELP: &str = "the cache read failed; the log says why";
+/// The help of the row that counts the children of a folder past
+/// [`PATH_CANDIDATES`] (NEX-393), as fish says "…and N more rows".
+pub const PATHS_MORE_HELP: &str = "type to narrow";
 
 /// Paths of one repo the cache reads for completion at most (NEX-352):
 /// the ones in the most stored file lists first.
@@ -124,7 +144,23 @@ pub const PATH_CANDIDATES: usize = 200;
 /// the folder `word` names up to its last `/`, whose name holds the rest:
 /// by prefix, then by part; folders first in each; by name. One folder at
 /// a time, as zsh and fish complete paths.
-fn path_words(word: &str, paths: &[String], cut: bool) -> Vec<Candidate> {
+fn path_words(word: &str, stored: &RepoPaths) -> Vec<Candidate> {
+    // NEX-393: a failed read and a repo with no stored paths say so.
+    if stored.failed {
+        return vec![note(PATHS_FAILED.to_owned(), PATHS_FAILED_HELP.to_owned())];
+    }
+    // A repo the cache does not hold, as zsh says "no matches for": a
+    // typo shows.
+    if !stored.known {
+        return vec![note(
+            format!("{} is not in the cache", stored.repo),
+            String::new(),
+        )];
+    }
+    if stored.paths.is_empty() {
+        return vec![note(PATHS_NONE.to_owned(), PATHS_NONE_HELP.to_owned())];
+    }
+    let (paths, cut) = (&stored.paths, stored.cut);
     let folder = word.rfind('/').map_or("", |at| &word[..=at]);
     let needle = word[folder.len()..].to_lowercase();
     // `paths` is in byte order, so the paths in `folder` are one run, and
@@ -155,6 +191,7 @@ fn path_words(word: &str, paths: &[String], cut: bool) -> Vec<Candidate> {
         found.push((tier, is_file, name));
     }
     found.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
+    let more = found.len().saturating_sub(PATH_CANDIDATES);
     let mut words: Vec<Candidate> = found
         .into_iter()
         .take(PATH_CANDIDATES)
@@ -174,19 +211,29 @@ fn path_words(word: &str, paths: &[String], cut: bool) -> Vec<Candidate> {
             }
         })
         .collect();
+    // NEX-393: a folder with more children than the popup gets counts
+    // the rest.
+    if more > 0 {
+        words.push(note(format!("{more} more"), PATHS_MORE_HELP.to_owned()));
+    }
     // A cut list can lack a folder or a file: say so, never put it in
     // the line (AGENTS.md: say what is not known).
     if cut {
-        words.push(Candidate {
-            text: PATHS_CUT.to_owned(),
-            help: PATHS_CUT_HELP.to_owned(),
-            whole_line: false,
-            tag: None,
-            placeholder: true,
-            goes_on: false,
-        });
+        words.push(note(PATHS_CUT.to_owned(), PATHS_CUT_HELP.to_owned()));
     }
     words
+}
+
+/// A dim row that is shown and never put in the line.
+fn note(text: String, help: String) -> Candidate {
+    Candidate {
+        text,
+        help,
+        whole_line: false,
+        tag: None,
+        placeholder: true,
+        goes_on: false,
+    }
 }
 
 /// Values the session read from the cache for completion (NEX-159),
@@ -622,8 +669,10 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
     .then(|| first.map(str::to_owned))
     .flatten();
     let paths = match (ctx.paths, &paths_of) {
-        (Some(p), Some(repo)) if p.repo == *repo => path_words(&word, &p.paths, p.cut),
-        _ => Vec::new(),
+        (Some(p), Some(repo)) if p.repo == *repo => path_words(&word, p),
+        // NEX-393: the caller asks for them; until they come, say so.
+        (_, Some(_)) => vec![note(PATHS_READING.to_owned(), String::new())],
+        (_, None) => Vec::new(),
     };
     let words = pinned
         .into_iter()
@@ -959,6 +1008,8 @@ mod tests {
             repo: "org/api".into(),
             paths: paths.iter().map(|p| (*p).to_owned()).collect(),
             cut: false,
+            failed: false,
+            known: true,
         };
         let c = complete(
             line,
@@ -992,6 +1043,8 @@ mod tests {
                 repo: "org/api".into(),
                 paths: vec!["src/a.rs".into(), "src/b.rs".into()],
                 cut,
+                failed: false,
+                known: true,
             };
             complete(
                 "xray path org/api src/",
@@ -1026,7 +1079,112 @@ mod tests {
                 ("src/b.rs".to_owned(), false)
             ]
         );
-        assert!(PATHS_CUT_HELP.contains(&PATHS_KEPT.to_string()));
+        assert!(PATHS_CUT_HELP.contains("20,000"));
+        assert_eq!(PATHS_KEPT, 20_000);
+    }
+
+    /// The dim rows of `xray path org/api <word>` (not the `<PATH>`
+    /// row), as (text, help), with `paths` as the caller holds them.
+    fn path_notes(line: &str, paths: Option<&RepoPaths>) -> Vec<(String, String)> {
+        let values = values();
+        complete(
+            line,
+            Context {
+                aliases: &BTreeMap::new(),
+                sections: &[],
+                history: &[],
+                values: &values,
+                chosen: None,
+                scopes: &[],
+                paths,
+            },
+        )
+        .candidates
+        .into_iter()
+        .filter(|k| k.placeholder && !k.text.starts_with('<'))
+        .map(|k| (k.text, k.help))
+        .collect()
+    }
+
+    /// NEX-393: the popup says why it lists no paths: they are on their
+    /// way, the repo has none stored, or the read failed. Never as a
+    /// path, never in the line.
+    #[test]
+    fn the_path_popup_says_why_it_lists_none() {
+        let stored = |paths: Vec<String>, failed: bool| RepoPaths {
+            repo: "org/api".into(),
+            paths,
+            cut: false,
+            failed,
+            known: true,
+        };
+        let reading = [(PATHS_READING.to_owned(), String::new())];
+        assert_eq!(path_notes("xray path org/api ", None), reading);
+        // An answer for another repo is not this repo's.
+        let other = RepoPaths {
+            repo: "org/web".into(),
+            ..stored(vec!["a.rs".into()], false)
+        };
+        assert_eq!(path_notes("xray path org/api ", Some(&other)), reading);
+        assert_eq!(
+            path_notes("xray path org/api src/", Some(&stored(Vec::new(), false))),
+            [(PATHS_NONE.to_owned(), PATHS_NONE_HELP.to_owned())]
+        );
+        // The help names keys the bar and the path view take: the bar
+        // has no `--sync` (review of #566).
+        assert!(!PATHS_NONE_HELP.contains("--sync"));
+        assert!(
+            crate::grammar::parse_bar("xray path org/api src --sync").is_err(),
+            "if the bar takes --sync, the help can name it"
+        );
+        // A repo the cache does not hold: a typo shows.
+        let unknown = RepoPaths {
+            repo: "org/apu".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            path_notes("xray path org/apu ", Some(&unknown)),
+            [("org/apu is not in the cache".to_owned(), String::new())]
+        );
+        assert_eq!(
+            path_notes("xray path org/api ", Some(&stored(Vec::new(), true))),
+            [(PATHS_FAILED.to_owned(), PATHS_FAILED_HELP.to_owned())]
+        );
+        // Stored paths that the word does not match: no row says why.
+        assert!(
+            path_notes(
+                "xray path org/api zz",
+                Some(&stored(vec!["a.rs".into()], false))
+            )
+            .is_empty()
+        );
+        // Not at the path: no paths, no row.
+        assert!(path_notes("xray path ", None).is_empty());
+    }
+
+    /// NEX-393: a folder with more children than the popup gets counts
+    /// the rest in a dim row, as fish says "…and N more rows".
+    #[test]
+    fn a_folder_past_the_popup_counts_the_rest() {
+        let mut paths: Vec<String> = (0..PATH_CANDIDATES + 34)
+            .map(|i| format!("src/f{i:04}.rs"))
+            .collect();
+        paths.push("README.md".into());
+        paths.sort_unstable();
+        let stored = RepoPaths {
+            repo: "org/api".into(),
+            paths,
+            cut: false,
+            failed: false,
+            known: true,
+        };
+        assert_eq!(
+            path_notes("xray path org/api src/", Some(&stored)),
+            [("34 more".to_owned(), PATHS_MORE_HELP.to_owned())]
+        );
+        // Fewer than the popup gets: no row.
+        assert!(path_notes("xray path org/api ", Some(&stored)).is_empty());
+        assert!(path_notes("xray path org/api src/f00", Some(&stored)).is_empty());
     }
 
     /// NEX-352: `:xray path <repo> ` completes the path from the repo's
@@ -1101,6 +1259,8 @@ mod tests {
                     repo: "org/api".into(),
                     paths: vec!["crates/a.rs".into(), "c.rs".into()],
                     cut: false,
+                    failed: false,
+                    known: true,
                 }),
             },
         );

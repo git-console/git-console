@@ -1437,18 +1437,23 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   1h  ↻ last commit 2m`. The first review is the first review by a
   person who is not the PR's author (NEX-383, founder 2026-11-14): the
   author's replies in threads are reviews too, and they often come
-  first. A bot's review before it is a note: `(bot after 9h)`. With
+  first. A bot's review before it is a note: `(bot after 9h)`. When
+  the author is a deleted account (`ghost`), no review is the
+  author's: every deleted account has that login (NEX-393). With
   only a bot's review it says `no review by a person yet (bot after
   9h)`; when GitHub holds more than the 50 reviews read and none of
   them is a person's, `? first review not known (more than 50
-  reviews)`. An open PR's events say their age, which a reviewer
-  acts on. An ended PR's ages would all be about the same, so its
+  reviews)`. "Yet" is only for an open PR: an ended PR says it on
+  its merge or close, so "merged" shows once: `✓ merged after 3d with
+  no review by a person (bot after 9h)`, `✗ closed after 3d with no
+  review by a person` (NEX-393). An open PR's events say their age,
+  which a reviewer acts on. An ended PR's ages would all be about the same, so its
   events say how long after it opened: `☑ approved after 1h  ✓ merged
   after 1h`. A bot's change request or approval says `(bot)`. Only
   stored facts are drawn: a review with no time is left out, and when
   GitHub holds more than the 50 reviews read, the latest change
   request and approval are not drawn. With no review at all it says
-  `no review yet`. A detail read before ngt read these facts says
+  `no review yet` (merged: `✓ merged after 3d with no review`). A detail read before ngt read these facts says
   `? not read yet`.
 - The diff's seen marks (NEX-258, part 3, round 2 mockup 5; founder
   2026-11-01: `U`): local only, never sent to GitHub. A hunk is seen once

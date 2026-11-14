@@ -51,6 +51,9 @@ pub struct Event {
     pub at_ms: i64,
 }
 
+/// The login GitHub gives every deleted account.
+const GHOST: &str = "ghost";
+
 fn bot(r: &ReviewRecord) -> bool {
     r.author_kind == AuthorKind::Bot
 }
@@ -78,8 +81,11 @@ fn timed(life: &Life) -> impl Iterator<Item = (&ReviewRecord, i64)> {
 
 /// The first review by a person and by a bot. `author`: the PR's author
 /// login, as the same host gave it. A review by that login is the
-/// author's own and never counts. An author not known excludes no one.
+/// author's own and never counts. An author not known excludes no one,
+/// and a deleted one too: GitHub gives every deleted account the login
+/// `ghost`, so a deleted reviewer is not the author (NEX-393).
 pub fn first_reviews(life: &Life, author: Option<&str>) -> FirstReviews {
+    let author = author.filter(|a| *a != GHOST);
     let others =
         || timed(life).filter(|(r, _)| author.is_none() || r.author_login.as_deref() != author);
     let first = |want_bot: bool| {
@@ -326,6 +332,17 @@ mod tests {
                 bot_at_ms: None,
                 complete: true,
             }
+        );
+
+        // NEX-393: every deleted account is `ghost`. A deleted author
+        // excludes no one, so a deleted reviewer's review counts.
+        let deleted = life(
+            vec![by("ghost", "COMMENTED", Some(2 * H), AuthorKind::User)],
+            1,
+        );
+        assert_eq!(
+            first_reviews(&deleted, Some("ghost")).person_at_ms,
+            Some(2 * H)
         );
 
         let cut = life(

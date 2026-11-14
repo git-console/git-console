@@ -19232,6 +19232,7 @@ async fn repo_paths_answer_with_the_repo_asked_for() {
         .unwrap();
     let state = Arc::new(State::default());
     *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    let db = cache.path().to_owned();
     let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
     let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
     run.sync_done().await;
@@ -19245,6 +19246,59 @@ async fn repo_paths_answer_with_the_repo_asked_for() {
     assert_eq!(paths.repo, "Org/App");
     assert_eq!(paths.paths, ["a.rs", "src/b.rs"]);
     assert!(!paths.cut);
+    assert!(!paths.failed);
+
+    // NEX-393: a failed read says so, so the bar does not wait for
+    // paths that never come.
+    let conn = rusqlite::Connection::open(&db).unwrap();
+    conn.execute_batch("ALTER TABLE merged_pr_files RENAME TO merged_pr_files_gone")
+        .unwrap();
+    run.send(Command::RepoPaths {
+        repo: "org/app".into(),
+    })
+    .await;
+    let Update::RepoPaths(paths) = run.until(|u| matches!(u, Update::RepoPaths(_))).await else {
+        unreachable!()
+    };
+    conn.execute_batch("ALTER TABLE merged_pr_files_gone RENAME TO merged_pr_files")
+        .unwrap();
+    assert_eq!(paths.repo, "org/app");
+    assert!(paths.failed);
+    assert!(paths.paths.is_empty());
+
+    // NEX-393: a repo the cache does not hold says so: a typo shows.
+    run.send(Command::RepoPaths {
+        repo: "org/apq".into(),
+    })
+    .await;
+    let Update::RepoPaths(paths) = run.until(|u| matches!(u, Update::RepoPaths(_))).await else {
+        unreachable!()
+    };
+    assert_eq!(paths.repo, "org/apq");
+    assert!(!paths.known && !paths.failed);
+}
+
+/// NEX-393: with no cache open (a failed sign-in), `RepoPaths` still
+/// gets an answer: no cache holds the repo. Else the bar says it reads
+/// the paths for good.
+#[tokio::test(start_paused = true)]
+async fn repo_paths_answer_with_no_cache() {
+    fresh_clock();
+    let (connect, _) = connects(vec![err(Error::Auth {
+        message: "gh is not logged in to github.com".into(),
+        remediation: "Run `gh auth login`.".into(),
+    })]);
+    let mut run = Run::start(None, connect);
+    run.until(|u| matches!(u, Update::Blocked { .. })).await;
+    run.send(Command::RepoPaths {
+        repo: "org/app".into(),
+    })
+    .await;
+    let Update::RepoPaths(paths) = run.until(|u| matches!(u, Update::RepoPaths(_))).await else {
+        unreachable!()
+    };
+    assert_eq!(paths.repo, "org/app");
+    assert!(!paths.known && !paths.failed && paths.paths.is_empty());
 }
 
 #[tokio::test(start_paused = true)]

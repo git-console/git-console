@@ -1743,6 +1743,16 @@ impl PrDetailView {
             true => format!("after {}", wait(at - p.created_at_ms)),
             false => crate::format::age(ctx.now_ms, at),
         };
+        // No person's review, when every review was read (NEX-383). An
+        // ended PR says it on its merge or close (NEX-393).
+        let no_person = (first.person_at_ms.is_none() && first.complete).then(|| {
+            if first.bot_at_ms.is_some() {
+                "no review by a person"
+            } else {
+                "no review"
+            }
+        });
+        let mut said = false;
         // Each word starts with its mark: the words are the line's legend.
         // The Updated line says when it opened.
         let mut words: Vec<Span<'static>> = Vec::new();
@@ -1758,8 +1768,20 @@ impl PrDetailView {
                 }
                 Mark::Approved { bot: b } => format!("approved {}{}", age(e.at_ms), bot(b)),
                 Mark::LastCommit => format!("last commit {}", age(e.at_ms)),
-                Mark::Merged => format!("merged {}", age(e.at_ms)),
-                Mark::Closed => format!("closed {}", age(e.at_ms)),
+                Mark::Merged | Mark::Closed => {
+                    let what = if e.mark == Mark::Merged {
+                        "merged"
+                    } else {
+                        "closed"
+                    };
+                    match no_person {
+                        Some(none) => {
+                            said = true;
+                            format!("{what} {} with {none}{bot_note}", age(e.at_ms))
+                        }
+                        None => format!("{what} {}", age(e.at_ms)),
+                    }
+                }
             };
             if !words.is_empty() {
                 words.push(Span::raw("  "));
@@ -1768,14 +1790,14 @@ impl PrDetailView {
             words.push(Span::styled(g, style));
             words.push(Span::styled(format!(" {text}"), t.muted));
         }
-        // No person's review read: none yet only when every review was
-        // read; else the first one is not known (NEX-383).
-        if first.person_at_ms.is_none() {
+        // Else the first review is not known (NEX-383), or there is none:
+        // "yet" only while the PR is open (NEX-393).
+        if first.person_at_ms.is_none() && !said {
             if !words.is_empty() {
                 words.push(Span::raw("  "));
             }
-            match (first.complete, first.bot_at_ms) {
-                (false, _) => {
+            match no_person {
+                None => {
                     words.push(Span::styled(t.icons.unknown, t.muted));
                     words.push(Span::styled(
                         format!(
@@ -1785,11 +1807,10 @@ impl PrDetailView {
                         t.muted,
                     ));
                 }
-                (true, Some(_)) => words.push(Span::styled(
-                    format!("no review by a person yet{bot_note}"),
-                    t.muted,
-                )),
-                (true, None) => words.push(Span::styled("no review yet", t.muted)),
+                Some(none) => {
+                    let yet = if p.state == PrState::Open { " yet" } else { "" };
+                    words.push(Span::styled(format!("{none}{yet}{bot_note}"), t.muted));
+                }
             }
         }
         let mut out = vec![Line::from(track)];
@@ -2487,11 +2508,13 @@ impl PrDetailView {
             }
         }
         // NEX-332: as the conversation's cut line, with the key that
-        // opens the PR on GitHub, where the whole thread is.
+        // opens the PR on GitHub, where the whole thread is. A thread
+        // reads its first comments; the conversation its last (NEX-393).
+        // The line starts where the comments do.
         if th.comments_total > th.comments.len() as u64 {
             let cut = Line::styled(
                 format!(
-                    "   showing {} of {} comments · {} opens the PR on GitHub",
+                    "     the first {} of {} comments · {} opens the PR on GitHub",
                     th.comments.len(),
                     th.comments_total,
                     KEYS[BROWSE].hint

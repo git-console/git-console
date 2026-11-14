@@ -2062,7 +2062,7 @@ enum Done<P> {
     /// A search, and the cache of the account it read.
     Searched(u64, PathBuf, Result<crate::search::Found>),
     /// The repo asked for, the cache read, and its paths (NEX-352).
-    RepoPaths(String, PathBuf, Result<(Vec<String>, bool)>),
+    RepoPaths(String, PathBuf, Result<Option<(Vec<String>, bool)>>),
     /// The diff's `/` (NEX-296), for the search sent as its number.
     DiffSearched(u64, std::result::Result<crate::diff::find::Found, String>),
     /// A cached preview and the account/scopes it was read with.
@@ -4696,26 +4696,45 @@ impl<P: Provider + Send + Sync> Session<P> {
     }
 
     /// Send the paths of a repo for `:xray path` completion (NEX-352),
-    /// if they are of the cache still shown. A failed read keeps the bar
-    /// without paths; the log says why.
+    /// if they are of the cache still shown. A failed read sends no
+    /// paths and says it failed (NEX-393); the log says why.
     async fn repo_paths_done(
         &self,
         repo: String,
         cache: PathBuf,
-        paths: Result<(Vec<String>, bool)>,
+        paths: Result<Option<(Vec<String>, bool)>>,
     ) -> bool {
         if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
             return true;
         }
         match paths {
-            Ok((paths, cut)) => {
-                let paths = crate::complete::RepoPaths { repo, paths, cut };
+            Ok(Some((paths, cut))) => {
+                let paths = crate::complete::RepoPaths {
+                    repo,
+                    paths,
+                    cut,
+                    failed: false,
+                    known: true,
+                };
                 self.send(Update::RepoPaths(Arc::new(paths))).await
+            }
+            // The cache does not hold the repo: a typo shows (NEX-393).
+            Ok(None) => {
+                let unknown = crate::complete::RepoPaths {
+                    repo,
+                    ..Default::default()
+                };
+                self.send(Update::RepoPaths(Arc::new(unknown))).await
             }
             Err(Error::CacheReplaced) => true,
             Err(e) => {
                 tracing::warn!("cannot read the paths to complete: {}", e.log_text());
-                true
+                let failed = crate::complete::RepoPaths {
+                    repo,
+                    failed: true,
+                    ..Default::default()
+                };
+                self.send(Update::RepoPaths(Arc::new(failed))).await
             }
         }
     }
@@ -7527,17 +7546,27 @@ pub async fn run<P, C, F>(
                     }));
                     true
                 }
-                Some(Command::RepoPaths { repo }) => {
-                    if let Some((cache, _)) = s.shown.clone() {
+                Some(Command::RepoPaths { repo }) => match s.shown.clone() {
+                    Some((cache, _)) => {
                         paths_pending = Some(Box::pin(async move {
                             let paths = cache
                                 .repo_paths(repo.clone(), crate::complete::PATHS_KEPT)
                                 .await;
                             Done::RepoPaths(repo, cache.path().to_owned(), paths)
                         }));
+                        true
                     }
-                    true
-                }
+                    // No cache is open (before sign-in, a failed auth):
+                    // none holds the repo. An answer, so the bar does not
+                    // wait for good (NEX-393).
+                    None => {
+                        let none = crate::complete::RepoPaths {
+                            repo,
+                            ..Default::default()
+                        };
+                        s.send(Update::RepoPaths(Arc::new(none))).await
+                    }
+                },
                 Some(Command::Search { seq, query }) => match s.shown.clone() {
                     Some((cache, _)) => {
                         // `since:` counts back from the session's clock.
