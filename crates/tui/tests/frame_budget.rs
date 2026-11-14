@@ -43,7 +43,7 @@ fn a_keystroke_repaints_within_budget() {
         KeyCode::Char('k'),
         KeyCode::Char('g'),
     ];
-    let mut times: Vec<Duration> = (0..400)
+    let times: Vec<Duration> = (0..400)
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
@@ -51,12 +51,7 @@ fn a_keystroke_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    eprintln!("key to frame: median {median:?}, p99 {p99:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    within_budget("key to frame", times);
 }
 
 /// NEX-256: a built-in theme paints every cell after each frame; moves
@@ -106,12 +101,7 @@ fn a_filter_keystroke_repaints_within_budget() {
             app.handle_key(KeyEvent::from(KeyCode::Backspace));
         }
     }
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    eprintln!("filter key to frame: median {median:?}, p99 {p99:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    within_budget("filter key to frame", times);
 }
 
 /// NEX-321: under a scope that keeps most repos and leaves some out, a
@@ -258,14 +248,7 @@ fn a_section_arriving_under_a_filter_and_a_selection_repaints_within_budget() {
             "page {page}: the selection left its PR"
         );
     }
-    let mut sorted = times.clone();
-    sorted.sort();
-    eprintln!(
-        "section under a filter: first {:?}, median {:?}, max {:?}",
-        times[0],
-        sorted[sorted.len() / 2],
-        sorted[sorted.len() - 1]
-    );
+    eprintln!("section under a filter: first {:?}", times[0]);
     within_budget("section under a filter", times);
 }
 
@@ -295,12 +278,7 @@ fn a_filter_keystroke_with_state_tokens_repaints_within_budget() {
             app.handle_key(KeyEvent::from(KeyCode::Backspace));
         }
     }
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    eprintln!("state filter key to frame: median {median:?}, p99 {p99:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    within_budget("state filter key to frame", times);
 }
 
 /// NEX-159: the bar ranks the most values the session sends (1,000
@@ -348,12 +326,7 @@ fn a_bar_keystroke_with_full_values_repaints_within_budget() {
         }
         app.handle_key(KeyEvent::from(KeyCode::Esc));
     }
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    eprintln!("bar values key to frame: median {median:?}, p99 {p99:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    within_budget("bar values key to frame", times);
 }
 
 /// NEX-352: `:xray path` completes from the most paths the cache sends
@@ -562,12 +535,7 @@ fn a_bar_keystroke_repaints_within_budget() {
             app.handle_key(KeyEvent::from(KeyCode::Backspace));
         }
     }
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    eprintln!("bar key to frame: median {median:?}, p99 {p99:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    within_budget("bar key to frame", times);
 }
 
 /// Each key of `/`, `text` typed, every letter deleted again and Esc,
@@ -596,14 +564,63 @@ fn typed_filter(app: &mut ngt_tui::app::App, term: &mut queue::Sink, text: &str)
     times
 }
 
-/// The median and p99 of `times` are within the budget.
+/// The fewest runs a gate times. A step that happens once in a test
+/// (an arrival, a tab switch, a first frame) is timed this often too.
+const RUNS: usize = 20;
+
+/// The one gate for every time in this file (NEX-402): the median and
+/// the p99 of `times` are within the budget, and the slowest run never
+/// decides. A shared runner can stall one frame: on CI one of 20
+/// arrivals took 16.4 ms against a median of 2.6 ms. Under 200 runs
+/// the p99 is the slowest run, so the gate takes the second slowest.
+/// A real regression slows most runs and still fails; precision stays
+/// with the instruction counts of `benches/frame.rs`.
 fn within_budget(what: &str, mut times: Vec<Duration>) {
+    let n = times.len();
+    assert!(n >= RUNS, "{what}: {n} runs timed, the gate needs {RUNS}");
     times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    eprintln!("{what}: median {median:?}, p99 {p99:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    let (median, p99, max) = (times[n / 2], times[(n * 99 / 100).min(n - 2)], times[n - 1]);
+    eprintln!("{what}: median {median:?}, p99 {p99:?}, max {max:?}");
+    assert!(median < BUDGET, "{what}: median {median:?} ≥ {BUDGET:?}");
+    assert!(p99 < BUDGET, "{what}: p99 {p99:?} ≥ {BUDGET:?}");
+}
+
+/// `update` arrives `RUNS` times: how long each took to its frame. The
+/// app takes the same answer in again in full, as it takes a new one.
+fn timed_arrivals(
+    app: &mut ngt_tui::app::App,
+    term: &mut queue::Sink,
+    update: &ngt_core::session::Update,
+) -> Vec<Duration> {
+    (0..RUNS)
+        .map(|_| {
+            let start = Instant::now();
+            app.update(update);
+            draw_synced(term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect()
+}
+
+/// `key` opens a tab and `back` leaves it, `RUNS` times: how long each
+/// `key` took to its frame. The tab shows at the end.
+fn timed_switches(
+    app: &mut ngt_tui::app::App,
+    term: &mut queue::Sink,
+    key: char,
+    back: char,
+) -> Vec<Duration> {
+    (0..RUNS)
+        .map(|run| {
+            if run > 0 {
+                app.handle_key(KeyEvent::from(KeyCode::Char(back)));
+            }
+            let start = Instant::now();
+            app.handle_key(KeyEvent::from(KeyCode::Char(key)));
+            draw_synced(term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect()
 }
 
 /// NEX-389: `/` in a view at its limit. Each key of `text` typed and
@@ -838,15 +855,15 @@ fn a_keystroke_in_a_large_diff_repaints_within_budget() {
         fetched_at_ms: 0,
         blob_oids_known: true,
     }));
-    let start = Instant::now();
-    app.update(&ngt_core::session::Update::Diff {
+    let arrival = ngt_core::session::Update::Diff {
         id,
         diff: rows,
         current: true,
-    });
-    let built = start.elapsed();
-    eprintln!("diff taken in on arrival: {built:?}");
-    assert!(built < BUDGET, "taking the diff in took {built:?}");
+    };
+    within_budget(
+        "diff taken in on arrival",
+        timed_arrivals(&mut app, &mut term, &arrival),
+    );
     // Syntax colour for every line (NEX-72), as the session sends it:
     // taking it in fits the budget too. The worker's own time is not on
     // this thread.
@@ -859,17 +876,17 @@ fn a_keystroke_in_a_large_diff_repaints_within_budget() {
     let colours = ngt_core::syntax::colour_file("file.rs", &hunks, Some(&text))
         .unwrap()
         .unwrap();
-    let start = Instant::now();
-    app.update(&ngt_core::session::Update::Colours {
+    let painted = ngt_core::session::Update::Colours {
         id: queue::pr(0).id,
         head_oid: "a".repeat(40),
         files: (0..50)
             .map(|i| (format!("src/module_{i}/file.rs"), colours.clone()))
             .collect(),
-    });
-    let painted = start.elapsed();
-    eprintln!("syntax colour taken in: {painted:?}");
-    assert!(painted < BUDGET, "taking in the colours took {painted:?}");
+    };
+    within_budget(
+        "syntax colour taken in",
+        timed_arrivals(&mut app, &mut term, &painted),
+    );
     // The diff is on screen, not "Loading": the timing measures real rows.
     let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
     check.draw(|f| app.render(f)).unwrap();
@@ -881,7 +898,7 @@ fn a_keystroke_in_a_large_diff_repaints_within_budget() {
         KeyCode::Char('G'),
         KeyCode::Char('g'),
     ];
-    let mut times: Vec<Duration> = (0..400)
+    let times: Vec<Duration> = (0..400)
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
@@ -889,12 +906,7 @@ fn a_keystroke_in_a_large_diff_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    eprintln!("diff key to frame: median {median:?}, p99 {p99:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    within_budget("diff key to frame", times);
 }
 
 /// NEX-296: `/` in a diff of 80,000 lines, 1 in 50 holding the match and
@@ -1157,17 +1169,15 @@ fn a_diff_with_every_thread_repaints_within_budget() {
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_every_thread();
     app.handle_key(KeyEvent::from(KeyCode::Char('d')));
-    let rows = every_thread_diff();
-    let start = Instant::now();
-    app.update(&ngt_core::session::Update::Diff {
+    let arrival = ngt_core::session::Update::Diff {
         id: queue::pr(0).id,
-        diff: rows,
+        diff: every_thread_diff(),
         current: true,
-    });
-    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-    let arrival = start.elapsed();
-    eprintln!("diff with threads taken in and drawn: {arrival:?}");
-    assert!(arrival < BUDGET, "arrival {arrival:?} ≥ {BUDGET:?}");
+    };
+    within_budget(
+        "diff with threads taken in and drawn",
+        timed_arrivals(&mut app, &mut term, &arrival),
+    );
     // The threads are on screen, under their lines.
     let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
     app.handle_key(KeyEvent::from(KeyCode::Char('n')));
@@ -1263,10 +1273,7 @@ fn a_big_diff_arrives_and_a_key_repaints_within_budget() {
     check.draw(|f| app.render(f)).unwrap();
     let screen = check.backend().to_string();
     assert!(screen.contains("100 files"), "{screen}");
-    times.sort();
-    let (median, max) = (times[times.len() / 2], times[times.len() - 1]);
-    eprintln!("big diff arrival, key and frame: median {median:?}, max {max:?}");
-    assert!(max < BUDGET, "max {max:?} ≥ {BUDGET:?}");
+    within_budget("big diff arrival, key and frame", times);
 }
 
 /// NEX-156: the file tree at GitHub's limit, 3,000 files in nested
@@ -1326,21 +1333,30 @@ fn the_file_tree_at_its_limit_repaints_within_budget() {
     let rows = std::sync::Arc::new(DiffRows::new(diff));
     eprintln!("tree: built by the worker in {:?}", start.elapsed());
     let id = queue::pr(0).id;
-    let start = Instant::now();
-    app.update(&ngt_core::session::Update::Diff {
+    let diff = ngt_core::session::Update::Diff {
         id: id.clone(),
         diff: rows,
         current: true,
-    });
-    app.update(&ngt_core::session::Update::Viewed {
+    };
+    let viewed = ngt_core::session::Update::Viewed {
         id,
         viewed: std::sync::Arc::new(viewed),
-    });
-    app.handle_key(KeyEvent::from(KeyCode::Char('t')));
-    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-    let arrival = start.elapsed();
-    eprintln!("tree: diff and marks arrive, t, frame: {arrival:?}");
-    assert!(arrival < BUDGET, "arrival {arrival:?} ≥ {BUDGET:?}");
+    };
+    let arrivals = (0..RUNS)
+        .map(|run| {
+            if run > 0 {
+                // `t` hides the files pane again: each run opens it.
+                app.handle_key(KeyEvent::from(KeyCode::Char('t')));
+            }
+            let start = Instant::now();
+            app.update(&diff);
+            app.update(&viewed);
+            app.handle_key(KeyEvent::from(KeyCode::Char('t')));
+            draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+            start.elapsed()
+        })
+        .collect();
+    within_budget("tree: diff and marks arrive, t, frame", arrivals);
     let mut times = Vec::new();
     for i in 0..200 {
         let key = if i % 2 == 0 { '}' } else { 'n' };
@@ -1355,10 +1371,7 @@ fn the_file_tree_at_its_limit_repaints_within_budget() {
     // NEX-258: from 140 columns the files pane holds the Viewed count.
     assert!(screen.contains("FILES 3000 · 2571 viewed"), "{screen}");
     assert!(screen.contains("Cargo.lock"), "{screen}");
-    times.sort();
-    let (median, max) = (times[times.len() / 2], times[times.len() - 1]);
-    eprintln!("tree key to frame: median {median:?}, max {max:?}");
-    assert!(max < BUDGET, "max {max:?} ≥ {BUDGET:?}");
+    within_budget("tree key to frame", times);
 }
 
 /// A diff of `files` arrives, then `keys` one by one: the arrival and
@@ -1383,16 +1396,15 @@ fn diff_budget(
         fetched_at_ms: 0,
         blob_oids_known: true,
     }));
-    let start = Instant::now();
-    app.update(&ngt_core::session::Update::Diff {
+    let arrival = ngt_core::session::Update::Diff {
         id: queue::pr(0).id,
         diff: rows,
         current: true,
-    });
-    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-    let arrival = start.elapsed();
-    eprintln!("{what}: arrival {arrival:?}");
-    assert!(arrival < BUDGET, "arrival {arrival:?} ≥ {BUDGET:?}");
+    };
+    within_budget(
+        &format!("{what}: arrival"),
+        timed_arrivals(&mut app, &mut term, &arrival),
+    );
     for key in first {
         app.handle_key(*key);
     }
@@ -1544,17 +1556,16 @@ fn a_whole_file_around_its_hunks_repaints_within_budget() {
     // `E` asks for the text; it shows whole when it comes.
     app.handle_key(KeyEvent::from(KeyCode::Char('E')));
     let file = std::sync::Arc::new(FileText::new("src/long.rs", &text, true));
-    let start = Instant::now();
-    app.update(&Update::Context {
+    let arrival = Update::Context {
         id: queue::pr(0).id,
         head_oid: "a".repeat(40),
         path: "src/long.rs".into(),
         text: file,
-    });
-    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-    let arrival = start.elapsed();
-    eprintln!("whole file: arrival {arrival:?}");
-    assert!(arrival < BUDGET, "arrival {arrival:?} ≥ {BUDGET:?}");
+    };
+    within_budget(
+        "whole file: arrival",
+        timed_arrivals(&mut app, &mut term, &arrival),
+    );
     let key = |c| KeyEvent::from(KeyCode::Char(c));
     let keys = [
         key('j'),
@@ -1676,6 +1687,8 @@ fn a_versions_diff_of_large_blobs_repaints_within_budget() {
         draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
         let arrival = start.elapsed();
         eprintln!("{what}: arrival {arrival:?}");
+        // One event, not `within_budget`: the same answer again skips
+        // the texts it took, so a second run times less work.
         assert!(arrival < BUDGET, "arrival {arrival:?} ≥ {BUDGET:?}");
         // The colours come after, from the colour worker.
         let start = Instant::now();
@@ -1702,17 +1715,16 @@ fn a_versions_diff_of_large_blobs_repaints_within_budget() {
             colours,
             start_row,
         ));
-        let start = Instant::now();
-        app.update(&Update::CompareColours {
+        let arrival = Update::CompareColours {
             id: queue::pr(0).id,
             a: "a".repeat(40),
             b: "b".repeat(40),
             colours,
-        });
-        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-        let arrival = start.elapsed();
-        eprintln!("{what}: colours arrival {arrival:?}");
-        assert!(arrival < BUDGET, "colours arrival {arrival:?} ≥ {BUDGET:?}");
+        };
+        within_budget(
+            &format!("{what}: colours arrival"),
+            timed_arrivals(&mut app, &mut term, &arrival),
+        );
         if path.ends_with(".rs") {
             assert!(colour_cells(&app) > before, "{what}: the colours show");
         }
@@ -1869,6 +1881,8 @@ fn a_patch_of_patches_of_large_blobs_repaints_within_budget() {
         draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
         let arrival = start.elapsed();
         eprintln!("{what}: arrival {arrival:?}");
+        // One event, not `within_budget`: the same answer again skips
+        // the texts it took, so a second run times less work.
         assert!(arrival < BUDGET, "arrival {arrival:?} ≥ {BUDGET:?}");
         let start = Instant::now();
         let colours = job.unwrap().run();
@@ -1880,17 +1894,16 @@ fn a_patch_of_patches_of_large_blobs_repaints_within_budget() {
             colours,
             start_row,
         ));
-        let start = Instant::now();
-        app.update(&Update::CompareColours {
+        let arrival = Update::CompareColours {
             id: queue::pr(0).id,
             a: a.clone(),
             b: b.clone(),
             colours,
-        });
-        draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-        let arrival = start.elapsed();
-        eprintln!("{what}: colours arrival {arrival:?}");
-        assert!(arrival < BUDGET, "colours arrival {arrival:?} ≥ {BUDGET:?}");
+        };
+        within_budget(
+            &format!("{what}: colours arrival"),
+            timed_arrivals(&mut app, &mut term, &arrival),
+        );
         let key = |c| KeyEvent::from(KeyCode::Char(c));
         let keys = [
             key('j'),
@@ -2043,6 +2056,8 @@ fn a_whole_compare_at_its_limit_repaints_within_budget() {
         "whole compare arrival: median {:?}, max {max:?}",
         arrivals[arrivals.len() / 2]
     );
+    // Each step is another answer, larger than the one before, and each
+    // must fit: this gate takes the max, not `within_budget`.
     assert!(max < BUDGET, "arrival {max:?} ≥ {BUDGET:?}");
     let key = |c| KeyEvent::from(KeyCode::Char(c));
     let keys = [
@@ -2141,7 +2156,11 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     // NEX-339: most rows with a PR and its title, each PR its own.
-    let built = open_full_activity(&mut app, |i| (i % 3 != 2).then_some(i as u64 + 1));
+    let arrival = open_full_activity(&mut app, |i| (i % 3 != 2).then_some(i as u64 + 1));
+    within_budget(
+        "activity: arrival",
+        timed_arrivals(&mut app, &mut term, &arrival),
+    );
     let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
     check.draw(|f| app.render(f)).unwrap();
     assert!(check.backend().to_string().contains("org/repo-0"));
@@ -2151,7 +2170,7 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
         KeyCode::Char('G'),
         KeyCode::Char('g'),
     ];
-    let mut times: Vec<Duration> = (0..400)
+    let times: Vec<Duration> = (0..400)
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
@@ -2162,13 +2181,7 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    eprintln!("activity: built in {built:?}; key to frame: median {median:?}, p99 {p99:?}");
-    assert!(built < BUDGET, "building took {built:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    within_budget("activity: key to frame", times);
     facet_budget(&mut app, &mut term);
     // Reopening on a remembered value far down the picker must also
     // fit, and the selected value must remain visible after scrolling.
@@ -2214,13 +2227,19 @@ fn a_keystroke_in_a_full_activity_feed_repaints_within_budget() {
     within_budget("activity facet typing key to frame", found);
 }
 
-/// Type `text` into the open `f` picker, a frame after each key.
+/// Type `text` into the open `f` picker, delete it and type it again, a
+/// frame after each key.
 fn typed_facet(app: &mut ngt_tui::app::App, term: &mut queue::Sink, text: &str) -> Vec<Duration> {
     app.handle_key(KeyEvent::from(KeyCode::Char('f')));
-    text.chars()
-        .map(|c| {
+    let typed = text.chars().map(KeyCode::Char);
+    let deleted = text.chars().map(|_| KeyCode::Backspace);
+    typed
+        .clone()
+        .chain(deleted)
+        .chain(typed)
+        .map(|key| {
             let start = Instant::now();
-            app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+            app.handle_key(KeyEvent::from(key));
             draw_synced(term, |f| app.render_linked(f)).unwrap();
             start.elapsed()
         })
@@ -2238,24 +2257,20 @@ fn typed_facet(app: &mut ngt_tui::app::App, term: &mut queue::Sink, text: &str) 
 fn the_by_pr_tab_of_a_full_activity_feed_repaints_within_budget() {
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
-    open_full_activity(&mut app, |i| (i % 2 == 0).then_some((i % 100) as u64 + 1));
-    let start = Instant::now();
-    app.handle_key(KeyEvent::from(KeyCode::Char('2')));
-    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-    let switched = start.elapsed();
+    let arrival = open_full_activity(&mut app, |i| (i % 2 == 0).then_some((i % 100) as u64 + 1));
+    let switched = timed_switches(&mut app, &mut term, '2', '1');
     let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
     check.draw(|f| app.render(f)).unwrap();
     let screen = check.backend().to_string();
     // 50 PR numbers over 23 repos, and 2,500 branches.
     assert!(screen.contains("2 By PR 3650"), "{screen}");
     assert!(screen.contains("feature-1 "), "{screen}");
-    assert!(switched < BUDGET, "switching took {switched:?}");
+    within_budget("by PR: switch", switched);
     // A feed that arrives while the tab shows: built on arrival.
-    let feed = full_activity_feed(|i| (i % 2 == 0).then_some((i % 100) as u64 + 1));
-    let start = Instant::now();
-    app.update(&ngt_core::session::Update::Activity(Box::new(feed)));
-    let arrived = start.elapsed();
-    assert!(arrived < BUDGET, "the arrival took {arrived:?}");
+    within_budget(
+        "by PR: arrival",
+        timed_arrivals(&mut app, &mut term, &arrival),
+    );
     let keys = [
         KeyCode::Char('j'),
         KeyCode::PageDown,
@@ -2270,7 +2285,6 @@ fn the_by_pr_tab_of_a_full_activity_feed_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
-    eprintln!("by PR: switched in {switched:?}, arrival {arrived:?}");
     within_budget("by PR key to frame", times);
     facet_budget(&mut app, &mut term);
     within_budget(
@@ -2287,9 +2301,12 @@ fn the_by_pr_tab_of_a_full_activity_feed_repaints_within_budget() {
 }
 
 /// Open activity with its feed at its expanded limit (5,000 rows over
-/// 90 days); `pr` links an event to a PR. Returns how long the feed's
-/// arrival took.
-fn open_full_activity(app: &mut ngt_tui::app::App, pr: impl Fn(usize) -> Option<u64>) -> Duration {
+/// 90 days); `pr` links an event to a PR. Returns the feed's arrival,
+/// to time it again.
+fn open_full_activity(
+    app: &mut ngt_tui::app::App,
+    pr: impl Fn(usize) -> Option<u64>,
+) -> ngt_core::session::Update {
     use ngt_core::events::{Feed, MAX_FEED_LIMIT};
     app.set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
     app.handle_key(KeyEvent::from(KeyCode::Char('A')));
@@ -2303,10 +2320,9 @@ fn open_full_activity(app: &mut ngt_tui::app::App, pr: impl Fn(usize) -> Option<
         app.handle_key(KeyEvent::from(KeyCode::Char('m')));
         filter = filter.older(MAX_FEED_LIMIT as u64).unwrap();
     }
-    let feed = full_activity_feed(pr);
-    let start = Instant::now();
-    app.update(&ngt_core::session::Update::Activity(Box::new(feed)));
-    start.elapsed()
+    let arrival = ngt_core::session::Update::Activity(Box::new(full_activity_feed(pr)));
+    app.update(&arrival);
+    arrival
 }
 
 /// The feed `open_full_activity` sends: 5,000 rows over 90 days, at the
@@ -2378,7 +2394,11 @@ fn full_activity_feed(pr: impl Fn(usize) -> Option<u64>) -> ngt_core::events::Fe
 fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
-    let built = open_full_landed(&mut app);
+    let arrival = open_full_landed(&mut app);
+    within_budget(
+        "landed: arrival",
+        timed_arrivals(&mut app, &mut term, &arrival),
+    );
     let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
     check.draw(|f| app.render(f)).unwrap();
     let screen = check.backend().to_string();
@@ -2393,7 +2413,7 @@ fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
         KeyCode::Char('G'),
         KeyCode::Char('g'),
     ];
-    let mut times: Vec<Duration> = (0..400)
+    let times: Vec<Duration> = (0..400)
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
@@ -2404,13 +2424,7 @@ fn a_keystroke_in_a_full_landed_list_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    eprintln!("landed: built in {built:?}; key to frame: median {median:?}, p99 {p99:?}");
-    assert!(built < BUDGET, "building took {built:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    within_budget("landed: key to frame", times);
     facet_budget(&mut app, &mut term);
     // NEX-159: `/` with the view's own fields, typed at the list limit.
     within_budget(
@@ -2437,15 +2451,15 @@ fn full_landed_seq(i: usize) -> i64 {
 }
 
 /// Open landed with its list at its expanded limit (2,000 commits over
-/// 30 days), with release heads between the rows (NEX-313). Returns how
-/// long the feed's arrival took.
-fn open_full_landed(app: &mut ngt_tui::app::App) -> Duration {
+/// 30 days), with release heads between the rows (NEX-313). Returns the
+/// feed's arrival, to time it again.
+fn open_full_landed(app: &mut ngt_tui::app::App) -> ngt_core::session::Update {
     open_full_landed_with(app, 0)
 }
 
 /// `open_full_landed`, read under a scope that hides `outside` repos
 /// (NEX-325).
-fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> Duration {
+fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> ngt_core::session::Update {
     use ngt_core::landed::{Ci, Feed, LandedRow, MAX_FEED_LIMIT, PrLink, Release};
     app.set_time_zone(jiff::tz::TimeZone::fixed(jiff::tz::offset(2)));
     app.handle_key(KeyEvent::from(KeyCode::Char('L')));
@@ -2591,9 +2605,9 @@ fn open_full_landed_with(app: &mut ngt_tui::app::App, outside: u64) -> Duration 
         outside,
         ..Feed::default()
     };
-    let start = Instant::now();
-    app.update(&ngt_core::session::Update::Landed(Box::new(feed)));
-    start.elapsed()
+    let arrival = ngt_core::session::Update::Landed(Box::new(feed));
+    app.update(&arrival);
+    arrival
 }
 
 /// The Health tab's checks at their limit (NEX-316): 12 checks in each
@@ -2647,11 +2661,12 @@ fn full_health() -> ngt_core::landed::health::Health {
 fn a_keystroke_in_the_landed_health_tab_repaints_within_budget() {
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
-    let built = open_full_landed(&mut app);
-    let start = Instant::now();
-    app.handle_key(KeyEvent::from(KeyCode::Char('7')));
-    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-    let switched = start.elapsed();
+    let arrival = open_full_landed(&mut app);
+    within_budget(
+        "landed health: arrival",
+        timed_arrivals(&mut app, &mut term, &arrival),
+    );
+    let switched = timed_switches(&mut app, &mut term, '7', '1');
     let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
     check.draw(|f| app.render(f)).unwrap();
     let screen = check.backend().to_string();
@@ -2666,7 +2681,7 @@ fn a_keystroke_in_the_landed_health_tab_repaints_within_budget() {
         KeyCode::Char('G'),
         KeyCode::Char('g'),
     ];
-    let mut times: Vec<Duration> = (0..400)
+    let times: Vec<Duration> = (0..400)
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
@@ -2674,16 +2689,8 @@ fn a_keystroke_in_the_landed_health_tab_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    eprintln!(
-        "landed health: built in {built:?}, tab in {switched:?}; key to frame: median {median:?}, p99 {p99:?}"
-    );
-    assert!(built < BUDGET, "building took {built:?}");
-    assert!(switched < BUDGET, "the tab took {switched:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    within_budget("landed health: tab", switched);
+    within_budget("landed health: key to frame", times);
 }
 
 /// NEX-325: activity (Events and By PR) and landed at their row limits,
@@ -2745,13 +2752,11 @@ fn the_feeds_under_a_scope_repaint_within_budget() {
     open_full_activity(&mut app, pr);
     let mut feed = full_activity_feed(pr);
     feed.outside = 2;
-    let start = Instant::now();
-    app.update(&Update::Activity(Box::new(feed)));
-    let arrived = start.elapsed();
+    let arrived = timed_arrivals(&mut app, &mut term, &Update::Activity(Box::new(feed)));
     let shown = screen(&app);
     assert!(shown.contains("· 2 repos outside scope work"), "{shown}");
     assert!(shown.contains("your repos in scope work"), "{shown}");
-    assert!(arrived < BUDGET, "the activity arrival took {arrived:?}");
+    within_budget("activity under a scope: arrival", arrived);
     within_budget(
         "activity under a scope key to frame",
         moves(&mut app, &mut term),
@@ -2769,14 +2774,11 @@ fn the_feeds_under_a_scope_repaint_within_budget() {
         "activity scope change to frame",
         rescoped(&mut app, &mut term),
     );
-    let start = Instant::now();
-    app.handle_key(KeyEvent::from(KeyCode::Char('2')));
-    draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
-    let switched = start.elapsed();
+    let switched = timed_switches(&mut app, &mut term, '2', '1');
     let shown = screen(&app);
     assert!(shown.contains("2 By PR"), "{shown}");
     assert!(shown.contains("outside scope work"), "{shown}");
-    assert!(switched < BUDGET, "switching to By PR took {switched:?}");
+    within_budget("by PR under a scope: switch", switched);
     within_budget(
         "by PR under a scope key to frame",
         moves(&mut app, &mut term),
@@ -2784,10 +2786,13 @@ fn the_feeds_under_a_scope_repaint_within_budget() {
 
     // Landed.
     app.update(&Update::Scope(work.clone()));
-    let built = open_full_landed_with(&mut app, 2);
+    let arrival = open_full_landed_with(&mut app, 2);
+    within_budget(
+        "landed under a scope: arrival",
+        timed_arrivals(&mut app, &mut term, &arrival),
+    );
     let shown = screen(&app);
     assert!(shown.contains("· 2 repos outside scope work"), "{shown}");
-    assert!(built < BUDGET, "the landed arrival took {built:?}");
     within_budget(
         "landed under a scope key to frame",
         moves(&mut app, &mut term),
@@ -2805,7 +2810,6 @@ fn the_feeds_under_a_scope_repaint_within_budget() {
         "landed scope change to frame",
         rescoped(&mut app, &mut term),
     );
-    eprintln!("under a scope: activity arrival {arrived:?}, by PR {switched:?}, landed {built:?}");
 }
 
 /// NEX-290: a landing's runs. A commit holds few runs; 2,000 is the
@@ -2905,7 +2909,7 @@ fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
         failed_checks: Vec::new(),
         ci_on: None,
     });
-    let mut arrivals: Vec<Duration> = (0..20)
+    let arrivals: Vec<Duration> = (0..20)
         .map(|_| {
             let start = Instant::now();
             app.update(&Update::LandingRuns(answer.clone()));
@@ -2913,8 +2917,6 @@ fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
-    arrivals.sort();
-    let arrival = arrivals[arrivals.len() / 2];
     let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
     check.draw(|f| app.render(f)).unwrap();
     assert!(check.backend().to_string().contains("Workflow"));
@@ -2925,7 +2927,7 @@ fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
         KeyCode::Char('k'),
         KeyCode::Char('g'),
     ];
-    let mut times: Vec<Duration> = (0..400)
+    let times: Vec<Duration> = (0..400)
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
@@ -2933,13 +2935,8 @@ fn a_keystroke_in_a_full_runs_view_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    eprintln!("runs: arrival {arrival:?}; key to frame: median {median:?}, p99 {p99:?}");
-    assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    within_budget("runs: arrival", arrivals);
+    within_budget("runs: key to frame", times);
 }
 
 /// NEX-55: the PR view wraps its lines itself on every frame. A long
@@ -2975,7 +2972,7 @@ fn a_keystroke_in_a_long_pr_view_repaints_within_budget() {
         KeyCode::Char('G'),
         KeyCode::Char('g'),
     ];
-    let mut times: Vec<Duration> = (0..200)
+    let times: Vec<Duration> = (0..200)
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
@@ -2983,12 +2980,7 @@ fn a_keystroke_in_a_long_pr_view_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    eprintln!("pr view: key to frame: median {median:?}, p99 {p99:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    within_budget("pr view: key to frame", times);
 }
 
 /// NEX-73: the PR view at its limit (ADR 0017, #411: `EVERY_THREAD`
@@ -3009,7 +3001,7 @@ fn a_keystroke_in_a_pr_view_with_every_thread_repaints_within_budget() {
         KeyCode::Char('G'),
         KeyCode::Char('g'),
     ];
-    let mut times: Vec<Duration> = (0..200)
+    let times: Vec<Duration> = (0..200)
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
@@ -3017,12 +3009,7 @@ fn a_keystroke_in_a_pr_view_with_every_thread_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    eprintln!("pr view with every thread: key to frame: median {median:?}, p99 {p99:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    within_budget("pr view with every thread: key to frame", times);
 }
 
 /// NEX-315: the PR view's last visit, 30 minutes ago: about half of
@@ -3072,7 +3059,7 @@ fn a_keystroke_in_a_pr_view_with_every_review_repaints_within_budget() {
         KeyCode::Char('g'),
     ];
     for (columns, mut term) in [("two columns", wide), ("one column", narrow)] {
-        let mut times: Vec<Duration> = (0..200)
+        let times: Vec<Duration> = (0..200)
             .map(|i| {
                 app.set_now(queue::NOW + (i as i64 + 1) * 1_000);
                 let start = Instant::now();
@@ -3081,14 +3068,10 @@ fn a_keystroke_in_a_pr_view_with_every_review_repaints_within_budget() {
                 start.elapsed()
             })
             .collect();
-        times.sort();
-        let median = times[times.len() / 2];
-        let p99 = times[times.len() * 99 / 100];
-        eprintln!(
-            "pr view with every review, {columns}: key to frame: median {median:?}, p99 {p99:?}"
+        within_budget(
+            &format!("pr view with every review, {columns}: key to frame"),
+            times,
         );
-        assert!(median < BUDGET, "{columns}: median {median:?} ≥ {BUDGET:?}");
-        assert!(p99 < BUDGET, "{columns}: p99 {p99:?} ≥ {BUDGET:?}");
     }
 }
 
@@ -3151,7 +3134,7 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
         files: None,
         overlap: None,
     };
-    let mut arrivals: Vec<Duration> = (0..20)
+    let arrivals: Vec<Duration> = (0..20)
         .map(|_| {
             let start = Instant::now();
             app.update(&ngt_core::session::Update::Pr(Box::new(view.clone())));
@@ -3160,14 +3143,13 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
         })
         .collect();
     let first_arrival = arrivals[0];
-    arrivals.sort();
     let keys = [
         KeyCode::Char('j'),
         KeyCode::PageDown,
         KeyCode::Char('G'),
         KeyCode::Char('g'),
     ];
-    let mut times: Vec<Duration> = (0..200)
+    let times: Vec<Duration> = (0..200)
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
@@ -3175,17 +3157,9 @@ fn a_keystroke_in_a_full_ci_view_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    let arrival = arrivals[arrivals.len() / 2];
-    let last_arrival = arrivals[arrivals.len() - 1];
-    eprintln!(
-        "ci view: arrival first {first_arrival:?}, median {arrival:?}, max {last_arrival:?}; key to frame: median {median:?}, p99 {p99:?}"
-    );
-    assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    eprintln!("ci view: arrival first {first_arrival:?}");
+    within_budget("ci view: arrival", arrivals);
+    within_budget("ci view: key to frame", times);
     // NEX-389: `/` at the same limit.
     let arrive = ngt_core::session::Update::Pr(Box::new(view));
     filter_budget(
@@ -3274,7 +3248,7 @@ fn a_keystroke_in_a_full_search_repaints_within_budget() {
         commits_total: 900,
         ..Default::default()
     };
-    let mut arrivals: Vec<Duration> = (1..=20u64)
+    let arrivals: Vec<Duration> = (1..=20u64)
         .map(|seq| {
             // Each answer is for the newest query the view sent.
             app.handle_key(KeyEvent::from(KeyCode::Char(if seq % 2 == 0 {
@@ -3293,7 +3267,6 @@ fn a_keystroke_in_a_full_search_repaints_within_budget() {
         })
         .collect();
     let first_arrival = arrivals[0];
-    arrivals.sort();
     let keys = [
         KeyCode::Down,
         KeyCode::Down,
@@ -3301,7 +3274,7 @@ fn a_keystroke_in_a_full_search_repaints_within_budget() {
         KeyCode::Char('z'),
         KeyCode::Backspace,
     ];
-    let mut times: Vec<Duration> = (0..200)
+    let times: Vec<Duration> = (0..200)
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
@@ -3309,17 +3282,9 @@ fn a_keystroke_in_a_full_search_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    let arrival = arrivals[arrivals.len() / 2];
-    let last_arrival = arrivals[arrivals.len() - 1];
-    eprintln!(
-        "search: arrival first {first_arrival:?}, median {arrival:?}, max {last_arrival:?}; key to frame: median {median:?}, p99 {p99:?}"
-    );
-    assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    eprintln!("search: arrival first {first_arrival:?}");
+    within_budget("search: arrival", arrivals);
+    within_budget("search: key to frame", times);
 }
 
 /// NEX-31, NEX-162: the `:ci` board at its limit: 1,000 failing PRs
@@ -3446,7 +3411,7 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
     };
     // The session builds each board off the UI loop. The view drops the
     // one before on it, so that is timed.
-    let mut arrivals: Vec<Duration> = (0..20)
+    let arrivals: Vec<Duration> = (0..20)
         .map(|_| {
             let update = ngt_core::session::Update::CiBoard(std::sync::Arc::new(board.clone()));
             let start = Instant::now();
@@ -3456,14 +3421,13 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
         })
         .collect();
     let first_arrival = arrivals[0];
-    arrivals.sort();
     let keys = [
         KeyCode::Char('j'),
         KeyCode::Char('G'),
         KeyCode::Char('k'),
         KeyCode::Char('g'),
     ];
-    let mut times: Vec<Duration> = (0..200)
+    let times: Vec<Duration> = (0..200)
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
@@ -3471,17 +3435,9 @@ fn a_keystroke_in_a_full_ci_board_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    let arrival = arrivals[arrivals.len() / 2];
-    let last_arrival = arrivals[arrivals.len() - 1];
-    eprintln!(
-        "ci board: arrival first {first_arrival:?}, median {arrival:?}, max {last_arrival:?}; key to frame: median {median:?}, p99 {p99:?}"
-    );
-    assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    eprintln!("ci board: arrival first {first_arrival:?}");
+    within_budget("ci board: arrival", arrivals);
+    within_budget("ci board: key to frame", times);
     facet_budget(&mut app, &mut term);
     // NEX-159: `/` with the view's own fields, typed at the list limit.
     within_budget(
@@ -3604,7 +3560,7 @@ fn job_log_budget(text: String) {
         rows.rows.len(),
         rows.errors.len()
     );
-    let mut arrivals: Vec<Duration> = (0..20)
+    let arrivals: Vec<Duration> = (0..20)
         .map(|_| {
             let start = Instant::now();
             app.update(&ngt_core::session::Update::JobLog {
@@ -3616,7 +3572,6 @@ fn job_log_budget(text: String) {
         })
         .collect();
     let first_arrival = arrivals[0];
-    arrivals.sort();
     let keys = [
         KeyCode::Char('j'),
         KeyCode::PageDown,
@@ -3625,7 +3580,7 @@ fn job_log_budget(text: String) {
         KeyCode::Char('G'),
         KeyCode::Char('g'),
     ];
-    let mut times: Vec<Duration> = (0..300)
+    let times: Vec<Duration> = (0..300)
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
@@ -3633,17 +3588,9 @@ fn job_log_budget(text: String) {
             start.elapsed()
         })
         .collect();
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    let arrival = arrivals[arrivals.len() / 2];
-    let last_arrival = arrivals[arrivals.len() - 1];
-    eprintln!(
-        "log view: arrival first {first_arrival:?}, median {arrival:?}, max {last_arrival:?}; key to frame: median {median:?}, p99 {p99:?}"
-    );
-    assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    eprintln!("log view: arrival first {first_arrival:?}");
+    within_budget("log view: arrival", arrivals);
+    within_budget("log view: key to frame", times);
 }
 
 /// The most a read gives a PR (NEX-261): 3 issues, each closed by 10
@@ -3690,7 +3637,7 @@ fn a_keystroke_in_a_full_next_view_repaints_within_budget() {
     let _serial = serial();
     let (mut app, mut term) = queue::app_with_full_list();
     let shown = open_full_next(&mut app, true);
-    let mut arrivals: Vec<Duration> = (0..20)
+    let arrivals: Vec<Duration> = (0..20)
         .map(|_| {
             let update = ngt_core::session::Update::Next {
                 shown: std::sync::Arc::clone(&shown),
@@ -3704,7 +3651,6 @@ fn a_keystroke_in_a_full_next_view_repaints_within_budget() {
         })
         .collect();
     let first_arrival = arrivals[0];
-    arrivals.sort();
     let keys = [
         KeyCode::Char('j'),
         KeyCode::Char('G'),
@@ -3712,7 +3658,7 @@ fn a_keystroke_in_a_full_next_view_repaints_within_budget() {
         KeyCode::Char('Z'),
         KeyCode::Char('g'),
     ];
-    let mut times: Vec<Duration> = (0..200)
+    let times: Vec<Duration> = (0..200)
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
@@ -3720,17 +3666,9 @@ fn a_keystroke_in_a_full_next_view_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    let arrival = arrivals[arrivals.len() / 2];
-    let last_arrival = arrivals[arrivals.len() - 1];
-    eprintln!(
-        "next: arrival first {first_arrival:?}, median {arrival:?}, max {last_arrival:?}; key to frame: median {median:?}, p99 {p99:?}"
-    );
-    assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    eprintln!("next: arrival first {first_arrival:?}");
+    within_budget("next: arrival", arrivals);
+    within_budget("next: key to frame", times);
     facet_budget(&mut app, &mut term);
     // NEX-159: `/` with the view's own fields, typed at the list limit.
     within_budget(
@@ -3807,7 +3745,7 @@ fn a_keystroke_in_a_full_doctor_view_repaints_within_budget() {
     app.handle_key(KeyEvent::from(KeyCode::Enter));
     let shown = doctor_fixture::shown(doctor_fixture::report(100, 1_790_000_000_000));
     assert!(shown.text.lines().count() > 600, "a long report");
-    let mut arrivals: Vec<Duration> = (0..20)
+    let arrivals: Vec<Duration> = (0..20)
         .map(|_| {
             let update = ngt_core::session::Update::Doctor(std::sync::Arc::clone(&shown));
             let start = Instant::now();
@@ -3817,7 +3755,6 @@ fn a_keystroke_in_a_full_doctor_view_repaints_within_budget() {
         })
         .collect();
     let first_arrival = arrivals[0];
-    arrivals.sort();
     let keys = [
         KeyCode::Char('j'),
         KeyCode::Char('G'),
@@ -3825,7 +3762,7 @@ fn a_keystroke_in_a_full_doctor_view_repaints_within_budget() {
         KeyCode::Char('k'),
         KeyCode::Char('g'),
     ];
-    let mut times: Vec<Duration> = (0..200)
+    let times: Vec<Duration> = (0..200)
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
@@ -3833,17 +3770,9 @@ fn a_keystroke_in_a_full_doctor_view_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    let arrival = arrivals[arrivals.len() / 2];
-    let last_arrival = arrivals[arrivals.len() - 1];
-    eprintln!(
-        "doctor: arrival first {first_arrival:?}, median {arrival:?}, max {last_arrival:?}; key to frame: median {median:?}, p99 {p99:?}"
-    );
-    assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    eprintln!("doctor: arrival first {first_arrival:?}");
+    within_budget("doctor: arrival", arrivals);
+    within_budget("doctor: key to frame", times);
 }
 
 /// NEX-161: the PR view at its limit with GitHub's longest description
@@ -3912,7 +3841,7 @@ fn a_keystroke_in_a_pr_view_with_a_long_description_repaints_within_budget() {
     // `b` into each state builds them (6 ms at this limit, every time
     // before).
     let mut folds = Vec::new();
-    let mut times: Vec<Duration> = (0..200)
+    let times: Vec<Duration> = (0..200)
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
@@ -3933,16 +3862,11 @@ fn a_keystroke_in_a_pr_view_with_a_long_description_repaints_within_budget() {
         "b again: median {fold:?} ≥ {:?}",
         BUDGET / 4
     );
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    let max = times[times.len() - 1];
-    eprintln!(
-        "pr view with a long description: first frame {first:?}; key to frame: median {median:?}, p99 {p99:?}, max {max:?}"
-    );
+    eprintln!("pr view with a long description: first frame {first:?}");
+    // One event, not `within_budget`: the first frame of a new view.
+    // Another run needs another app.
     assert!(first < BUDGET, "first frame {first:?} ≥ {BUDGET:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    within_budget("pr view with a long description: key to frame", times);
 }
 
 /// NEX-173: the overlap map at its limit: 1,000 open PRs with 100 files
@@ -3989,7 +3913,7 @@ fn a_keystroke_in_a_full_overlap_map_repaints_within_budget() {
     let map = ngt_core::overlap::map(inputs, 2, vec![]);
     let grouping = start.elapsed();
     assert!(map.groups.len() > 100, "{} groups", map.groups.len());
-    let mut arrivals: Vec<Duration> = (0..20)
+    let arrivals: Vec<Duration> = (0..20)
         .map(|_| {
             let update = ngt_core::session::Update::Overlap(std::sync::Arc::new(map.clone()));
             let start = Instant::now();
@@ -3999,14 +3923,13 @@ fn a_keystroke_in_a_full_overlap_map_repaints_within_budget() {
         })
         .collect();
     let first_arrival = arrivals[0];
-    arrivals.sort();
     let keys = [
         KeyCode::Char('j'),
         KeyCode::Char('G'),
         KeyCode::Char('k'),
         KeyCode::Char('g'),
     ];
-    let mut times: Vec<Duration> = (0..200)
+    let times: Vec<Duration> = (0..200)
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
@@ -4014,19 +3937,12 @@ fn a_keystroke_in_a_full_overlap_map_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    let arrival = arrivals[arrivals.len() / 2];
-    let last_arrival = arrivals[arrivals.len() - 1];
     eprintln!(
-        "overlap: {} groups grouped in {grouping:?}; arrival first {first_arrival:?}, median {arrival:?}, max {last_arrival:?}; key to frame: \
-         median {median:?}, p99 {p99:?}",
+        "overlap: {} groups grouped in {grouping:?}; arrival first {first_arrival:?}",
         map.groups.len()
     );
-    assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    within_budget("overlap: arrival", arrivals);
+    within_budget("overlap: key to frame", times);
     // NEX-389: `/` at the same limit.
     let arrive = ngt_core::session::Update::Overlap(std::sync::Arc::new(map));
     filter_budget(
@@ -4071,7 +3987,7 @@ fn full_tree(with_versions: bool) {
         app.handle_key(KeyEvent::from(KeyCode::Char('l')));
         app.handle_key(KeyEvent::from(KeyCode::Char('k')));
     }
-    let mut arrivals: Vec<Duration> = (0..20)
+    let arrivals: Vec<Duration> = (0..20)
         .map(|_| {
             let start = Instant::now();
             app.update(&arrive);
@@ -4080,7 +3996,6 @@ fn full_tree(with_versions: bool) {
         })
         .collect();
     let first_arrival = arrivals[0];
-    arrivals.sort();
     let keys = [
         KeyCode::Char('j'),
         KeyCode::Char('G'),
@@ -4091,7 +4006,7 @@ fn full_tree(with_versions: bool) {
         KeyCode::Char('l'),
         KeyCode::Char('h'),
     ];
-    let mut times: Vec<Duration> = (0..400)
+    let times: Vec<Duration> = (0..400)
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
@@ -4099,17 +4014,10 @@ fn full_tree(with_versions: bool) {
             start.elapsed()
         })
         .collect();
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    let arrival = arrivals[arrivals.len() / 2];
-    let last_arrival = arrivals[arrivals.len() - 1];
-    eprintln!(
-        "tree (versions: {with_versions}): arrival first {first_arrival:?}, median {arrival:?}, max {last_arrival:?}; key to frame: median {median:?}, p99 {p99:?}"
-    );
-    assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    let what = format!("tree (versions: {with_versions})");
+    eprintln!("{what}: arrival first {first_arrival:?}");
+    within_budget(&format!("{what}: arrival"), arrivals);
+    within_budget(&format!("{what}: key to frame"), times);
     // NEX-389: `/` at the same limit: a third of the files match.
     filter_budget("tree", &mut app, &mut term, ("file_1", "file_1"), &arrive);
 }
@@ -4205,7 +4113,7 @@ fn a_keystroke_in_a_full_compare_repaints_within_budget() {
     let end = screen(&app);
     assert!(end.contains("vendor/upstream/lib_99/mod.rs"), "{end}");
     app.handle_key(KeyEvent::from(KeyCode::Char('g')));
-    let mut arrivals: Vec<Duration> = (0..20)
+    let arrivals: Vec<Duration> = (0..20)
         .map(|_| {
             let start = Instant::now();
             app.update(&shown);
@@ -4213,7 +4121,6 @@ fn a_keystroke_in_a_full_compare_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
-    arrivals.sort();
     let keys = [
         KeyCode::Char('j'),
         KeyCode::Char('G'),
@@ -4222,7 +4129,7 @@ fn a_keystroke_in_a_full_compare_repaints_within_budget() {
         KeyCode::Char('h'),
         KeyCode::Char('l'),
     ];
-    let mut times: Vec<Duration> = (0..400)
+    let times: Vec<Duration> = (0..400)
         .map(|i| {
             let start = Instant::now();
             app.handle_key(KeyEvent::from(keys[i % keys.len()]));
@@ -4230,14 +4137,8 @@ fn a_keystroke_in_a_full_compare_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    let arrival = arrivals[arrivals.len() / 2];
-    eprintln!("compare: arrival median {arrival:?}; key to frame: median {median:?}, p99 {p99:?}");
-    assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    within_budget("compare: arrival", arrivals);
+    within_budget("compare: key to frame", times);
 }
 
 /// The app with `full_tree`'s PR open in the tree, and the tree's
@@ -4536,7 +4437,7 @@ fn a_keystroke_in_a_full_path_view_repaints_within_budget() {
         ngt_core::xray::path::CO_CHANGE_ROWS
     );
     assert_eq!((view.open.prs.len(), view.merged.rows.len()), (300, 500));
-    let mut arrivals: Vec<Duration> = (0..20)
+    let arrivals: Vec<Duration> = (0..20)
         .map(|_| {
             let update = ngt_core::session::Update::XrayPath {
                 view: std::sync::Arc::new(view.clone()),
@@ -4548,7 +4449,6 @@ fn a_keystroke_in_a_full_path_view_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
-    arrivals.sort();
     let keys = [
         KeyCode::Char('j'),
         KeyCode::Char('G'),
@@ -4568,12 +4468,8 @@ fn a_keystroke_in_a_full_path_view_repaints_within_budget() {
             start.elapsed()
         })
         .collect();
-    let arrival = arrivals[arrivals.len() / 2];
-    eprintln!(
-        "path: built in {built:?}; arrival median {arrival:?}, max {:?}",
-        arrivals[arrivals.len() - 1]
-    );
-    assert!(arrival < BUDGET, "arrival median {arrival:?} ≥ {BUDGET:?}");
+    eprintln!("path: built in {built:?}");
+    within_budget("path view: arrival", arrivals);
     within_budget("path view key to frame", times);
     // NEX-389: `/` at the same limit: every merged PR matches.
     let arrive = ngt_core::session::Update::XrayPath {
@@ -4654,7 +4550,7 @@ fn the_preview_of_a_long_pr_repaints_within_budget() {
         overlap: None,
     };
     let mut selected = 0;
-    let mut times: Vec<Duration> = (0..300)
+    let times: Vec<Duration> = (0..300)
         .map(|i| {
             let answer = Box::new(view(selected + 1));
             let start = Instant::now();
@@ -4683,12 +4579,7 @@ fn the_preview_of_a_long_pr_repaints_within_budget() {
         screen.contains("line 1: "),
         "the pane holds an answer: {screen}"
     );
-    times.sort();
-    let median = times[times.len() / 2];
-    let p99 = times[times.len() * 99 / 100];
-    eprintln!("preview: key to frame: median {median:?}, p99 {p99:?}");
-    assert!(median < BUDGET, "median {median:?} ≥ {BUDGET:?}");
-    assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
+    within_budget("preview: key to frame", times);
 }
 
 /// A PR with a 2,000-line description and 100 checks: the preview's

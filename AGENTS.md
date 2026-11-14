@@ -138,6 +138,13 @@ approves, merges, skips a PR. Wrong or stale data is worse than no data.
   debug CI run).
   Every view with a large list or text has a frame-budget test at its limit
   (list, filter, bar, diff, activity, landed, PR view). A new view adds one.
+  Every gate in `frame_budget.rs` goes through `within_budget` (NEX-402):
+  at least `RUNS` (20) runs, the median and the p99 under 16 ms, and the
+  slowest run never decides (under 200 runs the gate takes the second
+  slowest). One stalled frame on a runner failed a p99 of 20 runs three
+  times. Time a step that happens once (an arrival, a tab) `RUNS` times
+  (`timed_arrivals`, `timed_switches`), but only where a second run does
+  the same work.
   The wall-clock cache test is `#[ignore]`d; CI runs it alone:
   `cargo test -p ngt-core --lib -- --ignored --exact cache::tests::opening_and_listing_two_thousand_prs_is_fast`.
 - Snapshots: `INSTA_UPDATE=always cargo test`, then read every new `.snap` before committing.

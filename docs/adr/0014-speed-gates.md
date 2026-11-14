@@ -1,7 +1,7 @@
 # 0014. Speed gates: gungraun, a pseudo-terminal test and vt100
 
 Date: 2026-09-25
-Status: Accepted 2026-09-25 by the founder (NEX-12). Amended 2026-09-30 (NEX-74): the cold start's p95 is a coarse stall gate, see the note at the end. Amended 2026-11-11 (NEX-357): on a PR the gates run only with the `speed` label (`.github/workflows/speed.yml`), and daily on `main`, to cut CI cost (doc 54). Amended 2026-11-11 (NEX-359): the speed job builds the wall-time tests in the bench profile, see the note at the end.
+Status: Accepted 2026-09-25 by the founder (NEX-12). Amended 2026-09-30 (NEX-74): the cold start's p95 is a coarse stall gate, see the note at the end. Amended 2026-11-11 (NEX-357): on a PR the gates run only with the `speed` label (`.github/workflows/speed.yml`), and daily on `main`, to cut CI cost (doc 54). Amended 2026-11-11 (NEX-359): the speed job builds the wall-time tests in the bench profile, see the note at the end. Amended 2026-11-14 (NEX-402): the slowest run never decides a `frame_budget` gate, see the note at the end.
 
 ## Context
 The brief makes two budgets non-negotiable: cold start from cache under
@@ -22,7 +22,7 @@ zellij, yazi, gitui or Codex gate speed in CI, so there is no template to copy.
 | Gate | How | Where |
 |---|---|---|
 | Keystroke to repaint | gungraun counts the instructions of one key plus one frame under Valgrind. A fixed cap per bench (measured on CI times 1.5) fails the job | `crates/tui/benches/frame.rs` |
-| Same, wall time | Release-only test: median and p99 under 16 ms | `crates/tui/tests/frame_budget.rs` |
+| Same, wall time | Release-only test: median and p99 under 16 ms, of at least 20 runs; the slowest run never decides (NEX-402) | `crates/tui/tests/frame_budget.rs` |
 | Cold start | The optimized binary (bench profile, NEX-359) on a pseudo-terminal in CI's speed job (debug in the check job, NEX-147), 30 runs: median < 100 ms, p95 < 500 ms (a stall gate, NEX-74), from spawn to the first frame that shows the cached list | `crates/ngt/tests/terminal.rs` |
 | Sync markers | The same run checks that every frame sits between the DEC 2026 markers; `render.rs` also checks them on a byte buffer | both |
 | Terminal smoke | The same run checks the screen, a clean `q` exit and the restored screen. The same app runs inside apt's tmux too | `crates/ngt/tests/terminal.rs` |
@@ -144,3 +144,38 @@ A probe of 20 ms of busy work in `App::handle_key`, built as the job
 builds it, failed 6 `terminal` gates and 49 of the 50 `frame_budget`
 gates.
 The release profile that ships does not change.
+
+## Amended 2026-11-14 (NEX-402): the slowest run never decides
+
+Three speed runs failed in one day with no change in the views they
+time. Each gate timed 20 runs, and of 20 runs the p99 is the slowest.
+One stalled frame decided it: the overlap's arrival under a filter took
+16.4 ms against a median of 2.6 ms (PR #566), and the tree's took
+17.4 ms against 10.4 ms (PR #577).
+
+Every `frame_budget` gate now goes through one helper,
+`within_budget`: at least 20 runs, the median and the p99 under 16 ms,
+and the p99 is never the slowest run (under 200 runs it is the second
+slowest). A step that happens once in a test, such as an arrival or a
+tab switch, is timed 20 times where a second run does the same work.
+Four stay one event, with a note why: the arrivals of a versions diff
+and of a patch of patches (a second run skips the file texts), the
+steps of a whole compare (each is another answer), and the first frame
+of a PR view.
+
+Local probes, in the bench profile: one 25 ms frame in 20 facet
+openings, or in 20 overlap arrivals, failed the old gate and passes the
+new one. Two such frames, or the opening's work done four times
+(median 18 ms), fail the new gate.
+
+A 2x slowdown fails a gate only when it takes the times past 16 ms.
+The tree's arrival under a filter (median 10.4 ms on CI) fails at 2x.
+The facet opening does not on a Mac (median 9.2 ms at 2x) under either
+gate. On CI (median 7 to 7.5 ms, slowest 9.5 ms) a 2x opening lands
+near 16 ms in both gates. Wall time on a shared runner cannot tell 2x
+from a slow runner (doc 25): on PR #566 the runner alone moved the
+facet opening's median from 7 to 14 ms. A sure 2x gate needs
+instruction counts, and the facet opening and the overlap are not in
+the bench yet.
+
+The run takes about 1 s longer (29.0 s to 30.2 s locally).
