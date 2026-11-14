@@ -95,7 +95,12 @@ actionable.
   whenever the runtime is idle, also while another thread (the cache)
   works. Core's test build therefore waits for the cache through
   `spawn_blocking`, which holds the clock. Do not sleep in a test while a
-  session should be working; wait on its updates.
+  session should be working; wait on its updates. A test that checks
+  the state before a timed sync can still lose to it on CI (the world
+  sync 20 s after the connect, NEX-395): hold that sync with
+  `claim_events` until the checks end, then `release_events`. A claim
+  more than `CLOCK_STEP_MS` (15 min) ahead counts as a clock step, and
+  the session takes it over.
 - The session takes its clock (`session::Clock`). Never call `now_ms()`
   inside the session; tests would mix two clocks.
 - Clean host text with `ngt_core::text::clean` (control, bidi and

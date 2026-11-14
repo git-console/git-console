@@ -8932,11 +8932,19 @@ mod events {
         let dir = Dir::new("events-asked");
         let cache = Cache::open(&dir.0, &owner()).unwrap();
         seed(&cache, vec![pr(1)], 10 * MIN).await;
+        // Hold the world sync, as another process would, until the checks
+        // of "before" are done (NEX-395): the paused clock jumps ahead
+        // while a cache read runs on the blocking pool, and the sync due
+        // 20 s after the connect read repo 9 early on CI. Under
+        // `CLOCK_STEP_MS`: a claim further ahead counts as a clock step
+        // and is taken over.
+        let held = clock() + ms_of(Duration::from_secs(14 * 60));
+        assert!(cache.claim_events(clock(), held, false).await.unwrap());
         let state = Arc::new(State::default());
         *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
         REPOS.with(|r| *r.borrow_mut() = vec!["found/9".into(), "Org/Gone".into()]);
         let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
-        let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+        let mut run = Run::start(Some((cache.clone(), "me@github.com".into())), connect);
         REPOS.with(|r| r.borrow_mut().clear());
         run.sync_done().await;
         let asked = async |run: &mut Run, repo: &str| {
@@ -8980,6 +8988,7 @@ mod events {
         // GitHub does not find org/gone.
         answer(&state, 7, vec![page_of(7, 71, MIN, None)]);
         answer(&state, 9, vec![page_of(9, 91, MIN, None)]);
+        cache.release_events(held).await.unwrap();
         run.send(Command::Active).await;
         run.world_synced().await;
         assert_eq!(asked(&mut run, "found/9").await, RepoAsked::Read);
