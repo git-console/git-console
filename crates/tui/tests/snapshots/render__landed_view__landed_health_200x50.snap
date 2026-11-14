@@ -4,7 +4,7 @@ expression: "h.screen(200, 50)"
 ---
 " ngt · landed                                                                                                                                                          ✗ data from 2m ago · sync failed "
 "                                                                                                                                                                                                        "
-"  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                           MORE                            "
+"  CONTEXT                               NAVIGATE                                                        VIEW                            GO TO                           MORE                            "
 "  account  torben@github.com            j/k     move                                                    r      sync                     : command                       J/K scroll preview              "
 "  showing  7 checks                     enter   its landings                                            m      older                    A activity                                                      "
 "  main     1 red, 2 green, 1 ?          tab/1-7 quick filter                                            p      preview                  S scope                                                         "

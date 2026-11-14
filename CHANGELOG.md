@@ -1744,6 +1744,10 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- The header names a key group only over a column that holds keys:
+  `:search` no longer shows ACT, VIEW and GO TO over empty columns.
+  The PR view says "1 open PR on main changes the same files"
+  (NEX-394).
 - The PR view's Life line no longer takes the author's own review as
   the first review (NEX-383). A reply in a review thread is a review by
   its writer, so on rust-lang/rust#163731 the line said "first review"

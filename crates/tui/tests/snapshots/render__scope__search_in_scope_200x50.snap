@@ -4,7 +4,7 @@ expression: "search_scoped(IconSet::Unicode).screen(200, 50)"
 ---
 " ngt · scope work · search                                                                                                                                                                              "
 "                                                                                                                                                                                                        "
-"  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                                                           "
+"  CONTEXT                               NAVIGATE                                                                                                                                                        "
 "  account  torben@github.com            esc   leave the input                                                                                                                                           "
 "  query    token refresh                enter open                                                                                                                                                      "
 "  PRs      41, 1 outside                                                                                                                                                                                "

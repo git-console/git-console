@@ -506,21 +506,25 @@ fn a_wide_header_shows_a_long_account_whole() {
         label: account.into(),
         previous: None,
     });
+    // The list is empty, so ACT has no key and no name (NEX-394); its
+    // cells stay, and the other groups keep their columns.
     let heads = |screen: &str| -> Vec<usize> {
-        ["NAVIGATE", "ACT", "VIEW", "GO TO"]
+        let line = screen.lines().find(|l| l.contains("CONTEXT")).unwrap();
+        assert!(!line.contains("ACT"), "{screen}");
+        ["NAVIGATE", "VIEW", "GO TO"]
             .iter()
             .map(|head| col(screen, "CONTEXT", head))
             .collect()
     };
     let screen = h.screen(200, 50);
     assert!(screen.contains(account), "{screen}");
-    assert_eq!(heads(&screen), [40, 72, 104, 136], "{screen}");
+    assert_eq!(heads(&screen), [40, 104, 136], "{screen}");
     let screen = h.screen(160, 50);
     assert!(screen.contains(account), "{screen}");
-    assert_eq!(heads(&screen), [40, 64, 88, 112], "{screen}");
+    assert_eq!(heads(&screen), [40, 88, 112], "{screen}");
     let screen = h.screen(159, 50);
     assert!(screen.contains("williammar⋯ithub.com"), "{screen}");
-    assert_eq!(heads(&screen), [32, 62, 86, 111], "{screen}");
+    assert_eq!(heads(&screen), [32, 86, 111], "{screen}");
 }
 
 /// NEX-67: emoji sequences in titles keep every column in place. The
@@ -23906,6 +23910,23 @@ mod change_areas {
     fn pr_view_areas_and_shared_80x24() {
         let h = opened_with(pr_view(Some(areas(7, 7)), Some(sharing())));
         insta::assert_snapshot!(h.screen(80, 24));
+    }
+
+    /// One PR "changes" the same files, two "change" them (NEX-394).
+    #[test]
+    fn one_shared_pr_takes_the_singular_verb() {
+        let mut one = sharing();
+        one.with.truncate(1);
+        let screen = opened_with(pr_view(Some(areas(7, 7)), Some(one))).screen(200, 50);
+        assert!(
+            screen.contains("1 open PR on main changes the same files: #12 (2 files)"),
+            "{screen}"
+        );
+        let screen = opened_with(pr_view(Some(areas(7, 7)), Some(sharing()))).screen(200, 50);
+        assert!(
+            screen.contains("2 open PRs on main change the same files"),
+            "{screen}"
+        );
     }
 
     /// A cut list: the areas say how much they count, and "none in

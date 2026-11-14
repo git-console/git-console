@@ -4,7 +4,7 @@ expression: "focused(IconSet::Unicode).screen(140, 35)"
 ---
 " ngt · Needs my review › #4812 › diff                                                                                         synced 2m ago "
 "                                                                                                                                            "
-"  CONTEXT                       NAVIGATE                  ACT                 VIEW                 GO TO               MORE                 "
+"  CONTEXT                       NAVIGATE                                      VIEW                 GO TO               MORE                 "
 "  account  torben@github.com    tab/esc back to the diff                      /      filter names  : command           S scope              "
 "  files    7, +40910 −40017     j/k     move                                  z      generated     A activity                               "
 "  seen     2 of 3 files         enter   jump                                  ctrl-e header        L landed                                 "

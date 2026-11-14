@@ -227,8 +227,9 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   last column, MORE (founder, 2026-11-03, NEX-293). Each heading names
   only its own keys. A key its group has no room for goes to MORE, the
   most used first; what still does not fit is in `?`. The headings are
-  faint, MORE too. MORE shows only when it holds keys; a blank cell
-  (below) counts, so the heading does not blink as the cursor moves.
+  faint, MORE too. A heading shows only over a column that holds keys
+  (NEX-394); a blank cell (below) counts, so the heading does not blink
+  as the cursor moves. An empty column keeps its cells.
   The view's own keys come first; `esc back`, `q quit` (at the list)
   and `? all keys` always show, on the bottom rows of their column's
   last sub-column, so they are in one place at every width.

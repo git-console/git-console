@@ -4,7 +4,7 @@ expression: "activity(IconSet::Unicode, Some(\"astral-sh/uv\"), not_read).screen
 ---
 " ngt · activity                                                                                                                                                                                not read "
 "                                                                                                                                                                                                        "
-"  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                                                           "
+"  CONTEXT                               NAVIGATE                                                        VIEW                            GO TO                                                           "
 "  account  torben@github.com            tab/1-2 events or by PR                                         r sync          p      preview  : command                                                       "
 "  showing  0 events                                                                                     / filter        ctrl-e header   A activity                                                      "
 "  window   last 7 days                                                                                  m older                         L landed                                                        "

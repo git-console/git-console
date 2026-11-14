@@ -5,7 +5,7 @@ expression: "painted(&h, 140, 35)"
  ngt · Needs my review › #4812 › diff                                                                                         synced 2m ago
 ccccc
 
-  CONTEXT                       NAVIGATE                  ACT                 VIEW                 GO TO               MORE
+  CONTEXT                       NAVIGATE                                      VIEW                 GO TO               MORE
   account  torben@github.com    tab/esc back to the diff                      /      filter names  : command           S scope
 ................................cccccccc
   files    7, +40910 −40017     j/k     move                                  z      generated     A activity

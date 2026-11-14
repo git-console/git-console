@@ -4718,10 +4718,16 @@ impl App {
             t.faint,
         ));
         // No group names over empty columns (an overlay shows its keys);
-        // MORE only over keys.
+        // MORE only over keys. An empty column keeps its cells, so no key
+        // moves (NEX-280, NEX-394).
         if !hints.is_empty() {
-            for (g, col) in Group::ALL.iter().zip(&cols) {
-                heading.push(Span::styled(pad(g.name(), *col), t.faint));
+            for ((g, col), (_, parts)) in Group::ALL.iter().zip(&cols).zip(&placed) {
+                let name = if parts.iter().any(|p| !p.is_empty()) {
+                    g.name()
+                } else {
+                    ""
+                };
+                heading.push(Span::styled(pad(name, *col), t.faint));
             }
             if more {
                 heading.push(Span::styled(MORE, t.faint));

@@ -4,7 +4,7 @@ expression: "filter_values_popup(IconSet::Unicode).screen(200, 50)"
 ---
 " ngt                                                                                                                                                                                      synced 1m ago "
 "                                                                                                                                                                                                        "
-"  CONTEXT                               NAVIGATE                        ACT                             VIEW                            GO TO                                                           "
+"  CONTEXT                               NAVIGATE                                                                                                                                                        "
 "  account  torben@github.com            enter apply                                                                                                                                                     "
 "  showing  7 PRs                        esc   clear                                                                                                                                                     "
 "  sort     newest update first          tab   complete                                                                                                                                                  "

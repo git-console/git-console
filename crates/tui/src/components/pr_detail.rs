@@ -1921,8 +1921,13 @@ impl PrDetailView {
             let more = o.with.len().saturating_sub(refs.len());
             spans.push(Span::styled(
                 format!(
-                    "{} on {base} change the same files: ",
-                    count(o.with.len(), "open PR")
+                    "{} on {base} {} the same files: ",
+                    count(o.with.len(), "open PR"),
+                    if o.with.len() == 1 {
+                        "changes"
+                    } else {
+                        "change"
+                    }
                 ),
                 t.notable,
             ));

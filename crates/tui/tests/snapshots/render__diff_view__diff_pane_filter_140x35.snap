@@ -4,7 +4,7 @@ expression: "pane_filter(IconSet::Unicode).screen(140, 35)"
 ---
 " ngt · Needs my review › #4812 › diff                                                                                         synced 2m ago "
 "                                                                                                                                            "
-"  CONTEXT                       NAVIGATE                  ACT                 VIEW                 GO TO                                    "
+"  CONTEXT                       NAVIGATE                                                                                                    "
 "  account  torben@github.com    enter   jump                                                                                                "
 "  files    7, +40910 −40017     up/down move                                                                                                "
 "  seen     2 of 3 files         esc     clear                                                                                               "
