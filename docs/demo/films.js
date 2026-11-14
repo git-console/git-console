@@ -1,0 +1,167 @@
+// The films: each is a list of beats over the takes that
+// `crates/tui/tests/render.rs` (`shots::demo`) records.
+//
+// A beat shows the frame named `at` for `hold` seconds. The frames
+// between the previous beat's frame (or `from`) and this one play
+// first, one key at a time, and their keys show as key caps. A beat on
+// another take than the one before cuts to its frame. `cap` is the
+// caption, `focus` ([row0, row1, col0, col1], in cells) marks a part of
+// the screen. `card` and `end` beats are title and end cards; `hand`
+// beats draw a screen from HANDS below.
+//
+// The words are drafts: the founder writes the final ones.
+
+var FILMS = {
+  // README hero: a loop of the main jobs. It opens on the queue, already
+  // drawn from the cache, and ends on the same frame, so the loop has
+  // no jump.
+  hero: {
+    format: "readme",
+    take: "hero",
+    poster: "next",
+    beats: [
+      { at: "start", hold: 2.4, cap: "Your review queue, drawn at once from the local cache" },
+      { at: "next", hold: 3.4, cap: "<em>:next</em>  what waits on you, and why" },
+      { at: "pr", hold: 3.0, cap: "One PR: checks, reviews, threads, what is new" },
+      { at: "diff", hold: 3.0, cap: "The diff, with each thread under its line" },
+      { at: "landed", hold: 3.4, cap: "<em>:landed</em>  what merged on main, its CI and release" },
+      { at: "ci", hold: 3.0, cap: "<em>:ci</em>  what is red in your work, and since when" },
+      { at: "search", hold: 2.8, cap: "<em>:search</em>  PRs, comments and commits in the cache, offline" },
+      { at: "end", hold: 1.6 },
+    ],
+  },
+
+  // README clip 1: what waits on you.
+  next: {
+    format: "readme",
+    take: "next",
+    poster: "next",
+    beats: [
+      { at: "start", hold: 1.4, cap: "Your review queue" },
+      { at: "next", hold: 3.4, cap: "<em>:next</em>  every PR that needs you, with the reason" },
+      { at: "pr", hold: 3.0, cap: "Open one: CI, reviews, threads, what is new since you looked" },
+      { at: "xray", hold: 2.2, cap: "<em>T</em>  the x-ray: every version of the PR" },
+      { at: "xray2", hold: 3.2, cap: "<em>T</em>  the x-ray: every version of the PR" },
+    ],
+  },
+
+  // README clip 2: what landed, and when main turned red.
+  landed: {
+    format: "readme",
+    take: "landed",
+    poster: "red",
+    beats: [
+      { at: "start", hold: 1.2 },
+      { at: "landed", hold: 3.4, cap: "<em>L</em>  what landed on main, with its CI and release" },
+      { at: "red", hold: 2.6, cap: "<em>n</em>  the next red landing: here Tests first failed" },
+      { at: "runs", hold: 2.6, cap: "Its workflow runs" },
+      { at: "log", hold: 3.6, cap: "The failed job's log, at its first error" },
+    ],
+  },
+
+  // README clip 3: review without the browser.
+  review: {
+    format: "readme",
+    take: "review",
+    poster: "diff",
+    beats: [
+      { at: "start", hold: 1.0 },
+      { at: "pr", hold: 2.2, cap: "One PR" },
+      { at: "diff", hold: 3.2, cap: "<em>d</em>  the diff: word changes, syntax colour, threads" },
+      { at: "thread", hold: 2.6, cap: "<em>n</em>  the next open thread" },
+      { at: "approve", hold: 3.4, cap: "<em>v</em>  approve: ngt shows what it sends, and asks first" },
+      { at: "cancelled", hold: 1.2, cap: "<em>v</em>  approve: ngt shows what it sends, and asks first" },
+    ],
+  },
+
+  // The launch film: for the release post, YouTube and X. Problem, the
+  // queue, the flow after the merge, agents, trust.
+  film: {
+    format: "film",
+    beats: [
+      { card: ["Agents open more pull requests", "than people can <em>review</em>."], hold: 2.8 },
+      { card: ["What waits on <em>you</em>?", "What turned <em>main</em> red?"], hold: 2.6 },
+      { take: "hero", at: "start", hold: 2.8, cap: "One queue across all your repos, drawn at once from a local cache" },
+      { take: "hero", at: "next", hold: 3.6, cap: "<em>:next</em>  every PR that needs you, with the reason" },
+      { take: "hero", at: "pr", hold: 3.2, cap: "CI, reviews, threads, and what is new since you looked" },
+      { take: "next", from: "pr", at: "xray2", hold: 3.2, cap: "<em>T</em>  every version of a force-pushed PR" },
+      { take: "review", at: "diff", hold: 3.0, cap: "A diff with word changes and threads under their lines" },
+      { take: "review", at: "approve", hold: 3.0, cap: "Every write is shown, and sent only after you confirm" },
+      { take: "tour", at: "activity", hold: 3.0, cap: "<em>A</em>  what happened in your repos since you looked" },
+      { take: "landed", at: "landed", hold: 3.4, cap: "<em>L</em>  what landed on main, its CI, and the release that holds it" },
+      { take: "landed", at: "red", hold: 2.4, cap: "The first red landing after the last green run" },
+      { take: "landed", at: "log", hold: 3.2, cap: "The failed job, opened at its first error" },
+      { take: "hero", at: "ci", hold: 3.0, cap: "<em>:ci</em>  everything that is red in your work, and since when" },
+      { take: "hero", at: "search", hold: 3.0, cap: "<em>:search</em>  PRs, comments and commits in the cache, offline" },
+      { take: "tour", at: "theme", hold: 2.6, cap: "Your terminal's colours, or a built-in theme" },
+      { hand: "shell", at: "start", hold: 4.2, cap: "The same data as JSON, for scripts" },
+      { hand: "agent", at: "start", hold: 4.6, cap: "<em>ngt mcp</em>  the same commands as tools for your agent" },
+      { card: ["No telemetry. No config.", "Reads change nothing. Writes ask first."], hold: 3.0 },
+      { end: true, sub: "Your review queue, your CI and what landed. In the terminal.", cmd: "gh auth login && ngt", hold: 3.6 },
+    ],
+  },
+
+  // The social cut: 15 s, square or vertical (format=vertical).
+  social: {
+    format: "square",
+    take: "social",
+    beats: [
+      { card: ["What waits on <em>you</em>,", "across every repo?"], hold: 2.0 },
+      { at: "next", from: "start", hold: 3.4, cap: "Every PR that needs you, and why" },
+      { at: "landed", hold: 3.2, cap: "What landed on main, and when it turned red" },
+      { at: "diff", hold: 3.0, cap: "Review in the terminal" },
+      { end: true, sub: "In the terminal.", hold: 2.8 },
+    ],
+  },
+};
+
+// Screens drawn by hand for the film: the CLI and an agent. They show
+// only what the demo world in `shots::demo` holds: change one, and
+// change the other.
+var HANDS = {
+  shell: {
+    cols: 120,
+    rows: 35,
+    // The demo world's queue, exactly as this jq prints it (field names
+    // as in `ngt schema next`). The snoozed PR is left out, as in the tab.
+    lines: [
+      [["muted", "$ "], ["fg", "ngt next | jq -r '.items[] | select(.snoozed|not) | \"\\(.repo)#\\(.number)  \\(.lane)  \\(.reasons|map(.code)|join(\",\"))\"'"]],
+      [["fg", "ochre-labs/api-gateway#4812  "], ["warn", "waiting_on_me  "], ["muted", "review_requested,re_review,threads_wait_on_me"]],
+      [["fg", "ochre-labs/infra#311  "], ["warn", "waiting_on_me  "], ["muted", "review_requested"]],
+      [["fg", "ochre-labs/api-gateway#4807  "], ["warn", "waiting_on_me  "], ["muted", "review_requested"]],
+      [["fg", "ochre-labs/mobile-ios#2210  "], ["warn", "waiting_on_me  "], ["muted", "review_requested"]],
+      [["fg", "ochre-labs/web-app#9921  "], ["warn", "waiting_on_me  "], ["muted", "review_requested"]],
+      [["fg", "ochre-labs/billing#1204  "], ["warn", "waiting_on_me  "], ["muted", "re_review"]],
+      [["fg", "ochre-labs/web-app#9935  "], ["alert", "your_move  "], ["muted", "changes_requested_on_mine"]],
+      [["fg", "ochre-labs/infra#318  "], ["accent", "merging  "], ["muted", "in_merge_queue"]],
+      [["fg", "ochre-labs/billing#1212  "], ["good", "ready_to_merge  "], ["muted", "ready_to_merge"]],
+      [],
+      [["faint", "# The grammar of the : bar. JSON when piped, stable IDs, host text tagged untrusted."]],
+      [],
+      [["muted", "$ "], ["fg", "█"]],
+    ],
+  },
+  agent: {
+    cols: 120,
+    rows: 35,
+    lines: [
+      [["faint", "── agent session ─────────────────────────────────────────────────────────────────────────────────────────────────────"]],
+      [],
+      [["accent", "> "], ["fg", "What broke main in api-gateway today, and is anything waiting on me?"]],
+      [],
+      [["muted", "  tool  "], ["accent", "landed"], ["faint", "  { repo: \"ochre-labs/api-gateway\", since: \"1d\" }"]],
+      [["muted", "  tool  "], ["accent", "next"], ["faint", "    { limit: 10 }"]],
+      [],
+      [["fg", "  Main has been red for 2 h. "], ["alert", "Tests"], ["fg", " first failed at the landing of "], ["accent", "#4790"], ["fg", " \"Bump the TLS crate to 0.24\"."]],
+      [["fg", "  It is the only change between the last green commit, ae3511d, and the first red run."]],
+      [],
+      [["fg", "  6 PRs wait on your review. Two have news since you looked:"]],
+      [["fg", "   • "], ["accent", "api-gateway#4812"], ["fg", "  re-review asked · 1 thread waits on you · CI fails on test (linux)"]],
+      [["fg", "   • "], ["accent", "billing#1204"], ["fg", "      3 commits since your review"]],
+      [],
+      [["faint", "  ngt mcp is read-only. Writes need --allow-writes and a plan you confirm."]],
+      [],
+      [["accent", "> "], ["fg", "█"]],
+    ],
+  },
+};

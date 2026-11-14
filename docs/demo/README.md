@@ -1,48 +1,78 @@
-# The README demo
+# The demos
 
-`demo.tape` records the README's GIF with [VHS](https://github.com/charmbracelet/vhs)
-(`brew install vhs`). It must show public data only.
+The README's GIFs and the launch videos are recorded from the real app
+with demo data (NEX-390). No frame shows a real account, repo or person.
 
-## Rules
+## How it works
 
-- Use `config.toml` here: sections and `[changes]` hold public repos only,
-  and `[alerts] on = []`. With alerts on, the built-in `:next` searches
-  read your own PRs and add their repos to "my world".
-- The tape never opens `:next` or `:ci`: both read your own PRs.
-- The header shows the signed-in login.
+1. **Takes.** `shots::demo` in `crates/tui/tests/render.rs` drives the
+   real `App` with keys, at a fixed time. A scripted session answers
+   each request from a demo world in the org `ochre-labs`. Each key
+   press writes a frame as JSON cells, in the Cendre theme, dark and
+   light. Named frames are the ones the films show. The normal test
+   suite runs the takes too, without writing, and checks each named
+   frame: a changed key or view fails a test.
+2. **Films.** `films.js` lists each film as beats: a named frame of a
+   take, how long it stays, its caption. The frames on the way to it
+   play one key at a time, and their keys show as key caps.
+3. **Studio.** `studio/` draws a film at any time `t`: the frame in a
+   window on a backdrop, the key caps and the caption. Its fonts are in
+   `studio/fonts/` (SIL OFL 1.1), so it sends no request.
+4. **Recording.** `record.mjs` opens the studio in headless Chrome,
+   takes one picture per frame, and encodes GIFs with gifski and MP4s
+   with ffmpeg.
+
+| Film | For | Format |
+|---|---|---|
+| `hero` | the README, at the top | GIF, 1800×1140 (shown at 900), about 25 s, loops |
+| `next`, `landed`, `review` | the README, one per job | GIF, 1800×1140, 13 to 17 s |
+| `film` | the release post, YouTube, X | 1920×1080 MP4, about 67 s |
+| `social` | X, Bluesky, Mastodon | 1080×1080 MP4 (`--extra format=vertical`: 1080×1920) |
 
 ## Record
 
-From a scratch directory, with a release build of ngt as `ngt` on `PATH`:
+You need Google Chrome (or `CHROME=<path to a Chromium>`), Node 20 or
+later, ffmpeg and gifski (`brew install ffmpeg gifski`).
 
 ```sh
-D=$(mktemp -d)
-mkdir -p "$D/config" "$D/cache" "$D/state" "$D/bin"
-cp docs/demo/config.toml "$D/config/"
-ln -s "$PWD/target/release/ngt" "$D/bin/ngt"
-export NGT_CONFIG_DIR="$D/config" NGT_CACHE_DIR="$D/cache" NGT_STATE_DIR="$D/state"
-export PATH="$D/bin:$PATH" GH_TELEMETRY=0 NGT_NO_UPDATE_NOTIFIER=1
-ngt sync --json > /dev/null          # fill the cache first
-(cd "$D" && vhs "$OLDPWD/docs/demo/demo.tape")
+cd docs/demo
+npm install                        # playwright-core, pinned
+node record.mjs --takes            # the takes, then the privacy check
+node record.mjs hero next landed review --gif --publish
+node record.mjs film --mp4 --mode dark
+node record.mjs social --mp4 --mode dark
+node record.mjs social --mp4 --mode dark --extra format=vertical
 ```
 
-An agent session sets variables that keep the TUI from starting (see
-`AGENTS.md`): run VHS without them (`env -u CLAUDECODE …`).
+`--publish` copies the GIFs to `media/`, which the README shows. Videos
+and frames stay in `out/` (not in git). Record again after each change
+to a view the films show, and after the rename (NEX-7).
 
-## Check before you commit
+To watch a film while you edit it:
 
-1. Only the config's repos are in the cache (the answer must be 0):
+```sh
+node record.mjs --serve
+# http://127.0.0.1:5173/studio/index.html?film=hero&mode=dark&play
+```
 
-   ```sh
-   sqlite3 "file:$(find "$D/cache" -name cache.db)?mode=ro" \
-     "select count(*) from repos where full_name not in
-      ('cli/cli','ratatui/ratatui','helix-editor/helix')"
-   ```
+Add `&nocaptions` or `&nokeys` to see a film without them.
 
-2. Look at frames: `ffmpeg -i "$D/demo.gif" -vf fps=1/3 "$D/f%02d.png"`.
-3. Make it smaller with a 64-colour palette (32 colours turn CI's green
-   grey):
+## Rules
 
-   ```sh
-   ffmpeg -i "$D/demo.gif" -vf "split[a][b];[a]palettegen=max_colors=64[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" demo.gif
-   ```
+- Demo data only. The demo world uses logins that do not exist on
+  GitHub. `record.mjs` stops when a take or `films.js` shows an
+  `owner/repo` outside `ochre-labs`, a `repo#N` of another repo, a
+  `github.com/` path, or a name from `NGT_DEMO_DENY` (comma-separated)
+  or your git user. Set `NGT_DEMO_DENY` to your login before you
+  record. The check is a last guard, not a proof: read the frames.
+- Captions say what a viewer sees, in a few words. They are drafts
+  until the founder writes them.
+- Hold each screen long enough to read: 2.5 to 3.5 s for a view, more
+  for a busy one. Readers' most common complaint about demo GIFs is
+  "too fast".
+- Keep each README GIF well under 10 MB (GitHub's limit). Check the
+  sizes after `--publish`.
+- The words in `HANDS` (the shell and agent screens) show only what the
+  demo world holds. Change one, change the other.
+- A new view in a film needs a take label in `shots::demo` and a beat
+  in `films.js`. The labels are the contract between the two.

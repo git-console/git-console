@@ -30240,6 +30240,9 @@ mod shots {
             std::fs::write(format!("{dir}/{name}.html"), html).unwrap();
         }
     }
+
+    /// Takes for the README and launch videos (NEX-390): `shots/demo.rs`.
+    mod demo;
 }
 
 /// NEX-286: one look in every view, as landed's: the view's title in

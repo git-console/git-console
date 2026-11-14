@@ -47,3 +47,4 @@ holds the amendments.
 | [0030](0030-theme-roles-and-terminal-tones.md) | Theme roles and tones from the terminal's background | Accepted 2026-10-31 |
 | [0031](0031-toml-edit-config-writes.md) | toml_edit to write the user's config | Accepted 2026-11-01 |
 | [0032](0032-httpmock-test-servers.md) | httpmock for the test servers | Accepted 2026-11-08 |
+| [0033](0033-demo-media-pipeline.md) | A media pipeline for the demo GIFs and films | Accepted 2026-11-14 |

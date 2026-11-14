@@ -1,0 +1,2313 @@
+//! The demo's world: one fictional org on a busy, healthy day.
+//! `api-gateway`'s main is red for about 2 h since the TLS bump
+//! (#4790). #4801 added a test with a cert signed with SHA-1, which
+//! the new TLS crate refuses; #4790's own CI ran before #4801 landed,
+//! so it passed. Every later landing fails that test, and so does
+//! #4812's last push: GitHub runs a PR's CI on its merge with main.
+//! Every other repo is green.
+//!
+//! Each fact has one source, and every view reads it from there: the
+//! sizes come from the patches, the CI times from the runs, the queue
+//! from `ngt_core::next::derive`, the main's health from
+//! `landed::health::Health::of`. No login here is a GitHub account
+//! (checked 2026-11-14), except `renovate`, a real GitHub app.
+
+use super::super::*;
+use ngt_core::cache::{Conversation, ConversationComment, Opinionated, Size};
+use ngt_core::files::{Area, Areas, ChangeType, ChangedFile, FileList};
+use ngt_core::landed::{Ci, Feed, LandedRow, PrFacts, PrLink, RedWorkflow, Release, RevertLink};
+use ngt_core::merge::{BaseRules, MergeFacts, QueueEntry};
+use ngt_proto::{AuthorKind, Mergeable};
+
+/// The viewer.
+pub(super) const ME: &str = "ana-oc";
+const MAX: &str = "max-ochre";
+const LENA: &str = "lena-ochre";
+const JO: &str = "jo-ochre";
+const AKIRA: &str = "akira-ochre";
+const NINA: &str = "nina-ochre";
+/// GraphQL names the app's account `renovate`, a `Bot`.
+const RENOVATE: &str = "renovate";
+const ORG: &str = "ochre-labs";
+
+/// A realistic object ID, the same for the same seed.
+pub(super) fn sha(seed: &str) -> String {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut out = String::new();
+    for round in 0u8..3 {
+        for b in seed.bytes().chain([round]) {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0100_0000_01b3);
+        }
+        out.push_str(&format!("{h:016x}"));
+    }
+    out[..40].to_owned()
+}
+
+/// A time as GitHub writes it.
+fn utc(at_ms: i64) -> String {
+    jiff::Timestamp::from_millisecond(at_ms)
+        .unwrap()
+        .to_string()
+}
+
+fn full(repo: &str) -> String {
+    format!("{ORG}/{repo}")
+}
+
+fn repo_id(repo: &str) -> u64 {
+    match repo.trim_start_matches("ochre-labs/") {
+        "api-gateway" => 11,
+        "web-app" => 12,
+        "billing" => 13,
+        "mobile-ios" => 14,
+        "infra" => 15,
+        other => panic!("{other} is not a repo of the world"),
+    }
+}
+
+const REPOS: [&str; 5] = ["api-gateway", "web-app", "billing", "mobile-ios", "infra"];
+
+fn user_id(login: &str) -> u64 {
+    u64::from_str_radix(&sha(login)[..8], 16).unwrap()
+}
+
+/// One PR of the world. Times are how long ago.
+struct Pr {
+    repo: &'static str,
+    number: u64,
+    title: &'static str,
+    author: &'static str,
+    opened: i64,
+    /// Its last push.
+    pushed: i64,
+    /// Its last update; a merged PR's merge.
+    upd: i64,
+    ci: CiState,
+    review: ReviewDecision,
+    /// Lines added and removed, and files; `None`: its diff's (#4812).
+    size: Option<(u64, u64, u64)>,
+    state: PrState,
+}
+
+#[allow(clippy::too_many_arguments)]
+const fn open(
+    repo: &'static str,
+    number: u64,
+    title: &'static str,
+    author: &'static str,
+    (opened, pushed, upd): (i64, i64, i64),
+    ci: CiState,
+    review: ReviewDecision,
+    size: Option<(u64, u64, u64)>,
+) -> Pr {
+    Pr {
+        repo,
+        number,
+        title,
+        author,
+        opened,
+        pushed,
+        upd,
+        ci,
+        review,
+        size,
+        state: PrState::Open,
+    }
+}
+
+const fn merged(
+    repo: &'static str,
+    number: u64,
+    title: &'static str,
+    author: &'static str,
+    landed: i64,
+    size: (u64, u64, u64),
+) -> Pr {
+    Pr {
+        repo,
+        number,
+        title,
+        author,
+        opened: landed + 2 * DAY,
+        pushed: landed + 3 * HOUR,
+        upd: landed,
+        ci: Success,
+        review: Approved,
+        size: Some(size),
+        state: PrState::Merged,
+    }
+}
+
+use CiState::{Failure, Pending, Success};
+use ReviewDecision::{Approved, ChangesRequested, ReviewRequired};
+
+/// Every PR the cache holds.
+const PRS: &[Pr] = &[
+    // Others' PRs.
+    open(
+        "api-gateway",
+        4812,
+        "Fix token refresh race in session middleware",
+        MAX,
+        (2 * DAY, 12 * MIN, 12 * MIN),
+        Failure,
+        ReviewRequired,
+        None,
+    ),
+    open(
+        "web-app",
+        9921,
+        "Migrate settings page to the new router",
+        LENA,
+        (3 * DAY, 14 * MIN, 14 * MIN),
+        Pending,
+        ReviewRequired,
+        Some((212, 148, 14)),
+    ),
+    open(
+        "api-gateway",
+        4807,
+        "Add rate-limit headers to public endpoints",
+        JO,
+        (4 * DAY, 3 * HOUR, 3 * HOUR),
+        Success,
+        Approved,
+        Some((96, 12, 5)),
+    ),
+    open(
+        "infra",
+        311,
+        "Bump aws provider to 6.14",
+        RENOVATE,
+        (6 * HOUR, 6 * HOUR, 6 * HOUR),
+        Success,
+        ReviewRequired,
+        Some((4, 4, 2)),
+    ),
+    open(
+        "billing",
+        1204,
+        "Handle Stripe webhook retries idempotently",
+        AKIRA,
+        (6 * DAY, 23 * HOUR, 22 * HOUR),
+        Success,
+        ReviewRequired,
+        Some((143, 37, 7)),
+    ),
+    open(
+        "mobile-ios",
+        2214,
+        "Prefetch avatars on the team screen",
+        NINA,
+        (2 * DAY, 26 * HOUR, 26 * HOUR),
+        Success,
+        ReviewRequired,
+        Some((58, 9, 3)),
+    ),
+    open(
+        "mobile-ios",
+        2210,
+        "Cache avatar images on disk",
+        NINA,
+        (9 * DAY, 2 * DAY, 2 * HOUR),
+        Success,
+        Approved,
+        Some((131, 20, 6)),
+    ),
+    // Mine.
+    open(
+        "web-app",
+        9935,
+        "Show session expiry in the account menu",
+        ME,
+        (2 * DAY, 40 * MIN, 40 * MIN),
+        Success,
+        ChangesRequested,
+        Some((64, 18, 4)),
+    ),
+    open(
+        "api-gateway",
+        4815,
+        "Add request IDs to auth logs",
+        ME,
+        (DAY, 6 * MIN, 6 * MIN),
+        Pending,
+        ReviewRequired,
+        Some((37, 8, 3)),
+    ),
+    open(
+        "billing",
+        1212,
+        "Retry invoice sync on 5xx",
+        ME,
+        (3 * DAY, 2 * HOUR, 2 * HOUR),
+        Success,
+        Approved,
+        Some((49, 6, 3)),
+    ),
+    open(
+        "infra",
+        318,
+        "Rotate the staging database credentials",
+        ME,
+        (2 * DAY, 50 * MIN, 50 * MIN),
+        Success,
+        Approved,
+        Some((22, 14, 4)),
+    ),
+    // Merged: what landed, newest first.
+    merged(
+        "web-app",
+        9918,
+        "Add keyboard shortcuts to the command menu",
+        LENA,
+        13 * MIN,
+        (88, 14, 5),
+    ),
+    merged(
+        "api-gateway",
+        4809,
+        "Tighten CORS for the admin routes",
+        JO,
+        31 * MIN,
+        (27, 9, 2),
+    ),
+    merged(
+        "billing",
+        1207,
+        "Store Stripe event IDs for dedupe",
+        AKIRA,
+        49 * MIN,
+        (61, 4, 3),
+    ),
+    merged(
+        "api-gateway",
+        4805,
+        "Return 503 when the IdP times out",
+        MAX,
+        79 * MIN,
+        (34, 7, 3),
+    ),
+    merged(
+        "api-gateway",
+        4790,
+        "Bump the TLS crate to 0.24",
+        RENOVATE,
+        123 * MIN,
+        (12, 12, 2),
+    ),
+    merged(
+        "api-gateway",
+        4801,
+        "Test the IdP client with its rotated cert",
+        LENA,
+        144 * MIN,
+        (45, 11, 3),
+    ),
+    merged(
+        "infra",
+        316,
+        "Add a staging alert for queue depth",
+        AKIRA,
+        161 * MIN,
+        (31, 0, 2),
+    ),
+    merged(
+        "mobile-ios",
+        2207,
+        "Fix a crash when camera access is denied",
+        NINA,
+        4 * HOUR,
+        (19, 6, 2),
+    ),
+    merged(
+        "web-app",
+        9914,
+        "Lazy-load the billing charts",
+        LENA,
+        6 * HOUR,
+        (73, 40, 6),
+    ),
+    merged(
+        "billing",
+        1201,
+        "Show tax IDs on invoices",
+        AKIRA,
+        18 * HOUR,
+        (102, 23, 7),
+    ),
+    // #4812 was rebased on it (`REBASED`).
+    merged(
+        "api-gateway",
+        4798,
+        "Add the /healthz/ready probe",
+        JO,
+        21 * HOUR,
+        (40, 2, 3),
+    ),
+    merged(
+        "web-app",
+        9910,
+        "Upgrade to React 19.1",
+        LENA,
+        22 * HOUR,
+        (310, 287, 41),
+    ),
+    merged(
+        "api-gateway",
+        4772,
+        "Add a single-flight lock for JWKS refresh",
+        LENA,
+        6 * DAY,
+        (52, 9, 3),
+    ),
+    merged(
+        "infra",
+        301,
+        "Add a lock table for Terraform state",
+        AKIRA,
+        9 * DAY,
+        (28, 0, 2),
+    ),
+];
+
+fn find(number: u64) -> &'static Pr {
+    PRS.iter()
+        .find(|p| p.number == number)
+        .unwrap_or_else(|| panic!("#{number} is not a PR of the world"))
+}
+
+fn bot(login: &str) -> bool {
+    login == RENOVATE
+}
+
+fn kind(login: &str) -> AuthorKind {
+    if bot(login) {
+        AuthorKind::Bot
+    } else {
+        AuthorKind::User
+    }
+}
+
+/// Who merged `p`: its author, or for a bot's PR, Max.
+fn merger(p: &Pr) -> &'static str {
+    if bot(p.author) { MAX } else { p.author }
+}
+
+/// Who approved `p`: never its author.
+fn approver(p: &Pr) -> &'static str {
+    if p.author == MAX || p.author == ME {
+        LENA
+    } else {
+        MAX
+    }
+}
+
+pub(super) fn head(number: u64) -> String {
+    sha(&format!("head {number}"))
+}
+
+/// The head I reviewed, for the PRs I reviewed (`reviewed`).
+fn reviewed_head(number: u64) -> String {
+    sha(&format!("old head {number}"))
+}
+
+fn branch(p: &Pr) -> String {
+    let words: Vec<String> = p
+        .title
+        .to_ascii_lowercase()
+        .split(' ')
+        .take(3)
+        .map(|w| w.chars().filter(char::is_ascii_alphanumeric).collect())
+        .collect();
+    format!("{}/{}", p.author, words.join("-"))
+}
+
+/// When my review was asked, for the PRs that ask for it. #4812's is
+/// a request again, after its force push.
+fn asked(number: u64) -> Option<i64> {
+    Some(
+        NOW - match number {
+            4812 => 20 * HOUR,
+            9921 => HOUR,
+            4807 => 3 * HOUR,
+            311 => 6 * HOUR,
+            2214 => 2 * DAY,
+            2210 => 2 * HOUR,
+            _ => return None,
+        },
+    )
+}
+
+/// The PRs I reviewed before: when, and on which head. Both changed
+/// since.
+fn my_review(number: u64) -> Option<ngt_core::review::ReviewedAt> {
+    matches!(number, 4812 | 1204).then(|| ngt_core::review::ReviewedAt {
+        commit_oid: reviewed_head(number),
+        submitted_at_ms: NOW - DAY,
+    })
+}
+
+/// The review queue: PRs that ask for my review.
+const ASKING: [u64; 6] = [4812, 9921, 4807, 311, 2214, 2210];
+/// Others' PRs I reviewed, and mine.
+const REVIEWED: [u64; 2] = [4812, 1204];
+const MINE: [u64; 4] = [9935, 4815, 1212, 318];
+
+fn areas(p: &Pr) -> Areas {
+    let (_, _, files) = size3(p);
+    let mut areas: Vec<(Area, u64)> = Vec::new();
+    if p.number == 4812 {
+        for f in diff().files {
+            let area = match f.path.rsplit_once('/') {
+                Some(("tests", _)) => Area::Tests,
+                Some((dir, _)) => Area::Dir(dir.into()),
+                None => Area::Dir(String::new()),
+            };
+            match areas.iter_mut().find(|(a, _)| *a == area) {
+                Some((_, n)) => *n += 1,
+                None => areas.push((area, 1)),
+            }
+        }
+        areas.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    } else if files > 2 {
+        areas = vec![(Area::Dir("src".into()), files - 1), (Area::Tests, 1)];
+    } else {
+        areas = vec![(Area::Dir("src".into()), files)];
+    }
+    Areas {
+        areas,
+        listed: files,
+        total: files,
+        fetched_at_ms: NOW - MIN,
+    }
+}
+
+fn size3(p: &Pr) -> (u64, u64, u64) {
+    p.size.unwrap_or_else(diff_size)
+}
+
+fn size_of(p: &Pr) -> Size {
+    let (additions, deletions, changed_files) = size3(p);
+    Size {
+        additions,
+        deletions,
+        changed_files,
+    }
+}
+
+fn summary(p: &Pr) -> PrSummary {
+    let open = p.state == PrState::Open;
+    PrSummary {
+        id: PrId {
+            host: Host::github_com(),
+            repo_db_id: repo_id(p.repo),
+            number: p.number,
+        },
+        pr_ref: PrRef {
+            host: Host::github_com(),
+            full_name: full(p.repo),
+            number: p.number,
+        },
+        title: p.title.into(),
+        author_login: Some(p.author.into()),
+        author_kind: kind(p.author),
+        state: p.state,
+        is_draft: false,
+        labels: vec![],
+        comments_count: conversation(p).len() as u64,
+        created_at_ms: NOW - p.opened,
+        updated_at_ms: NOW - p.upd,
+        fetched_at_ms: NOW - MIN,
+        details: Some(PrDetailsView {
+            stack: Some(None),
+            read_by_viewer: Some(true),
+            base_ref: Some("main".into()),
+            head_ref: Some(branch(p)),
+            my_review: Some(my_review(p.number)),
+            review_decision: Some(p.review),
+            ci_state: Some(p.ci),
+            head_sha: Some(head(p.number)),
+            fetched_at_ms: NOW - MIN,
+            ci_known: true,
+            ci_at_ms: NOW - MIN,
+            waiting: Some(0),
+            checking_waiting: false,
+            asked_at_ms: asked(p.number),
+            // #1204: three plain pushes since my review. #4812's is
+            // not read: its gates stay what the queue knows.
+            since: (p.number == 1204).then_some(ngt_core::review::Since {
+                commits: Some(3),
+                forced: 0,
+                forced_more: false,
+                dismissed: None,
+            }),
+            links: None,
+            head_at_ms: Some(NOW - p.pushed),
+            retention: ngt_core::ci::Retention { days: Some(90) },
+            review_known: true,
+            opinions: Some(ngt_core::review::Opinions {
+                approved: u64::from(p.review == Approved),
+                changes_requested: u64::from(p.review == ChangesRequested),
+                bots: Some(ngt_core::review::Bots {
+                    approved: 0,
+                    changes_requested: 0,
+                }),
+            }),
+            size: Some(size_of(p)),
+            mergeable: open.then_some((Mergeable::Mergeable, NOW - MIN)),
+            areas: Some(areas(p)),
+        }),
+        seen_ms: Some(NOW - MIN),
+    }
+}
+
+pub(super) fn pr(number: u64) -> PrSummary {
+    summary(find(number))
+}
+
+/// The review queue, newest update first.
+pub(super) fn section() -> SectionView {
+    let mut prs: Vec<&Pr> = ASKING.iter().map(|n| find(*n)).collect();
+    prs.sort_by_key(|p| p.upd);
+    SectionView {
+        key: ngt_core::session::Section::review_queue().key,
+        sync: Some(synced(MIN, None)),
+        prs: prs.into_iter().map(summary).collect(),
+    }
+}
+
+// ---- a PR's CI, reviews and threads ----
+
+fn check(id: u64, name: &str, conclusion: Option<&str>, started: i64, took: i64) -> CheckRecord {
+    let workflow = match name {
+        "build" => "Build",
+        "clippy" | "fmt" => "Lint",
+        _ => "Tests",
+    };
+    CheckRecord {
+        key: format!("run:{id}"),
+        kind: CheckKind::Run,
+        name: name.into(),
+        workflow: Some(workflow.into()),
+        event: Some("pull_request".into()),
+        status: Some(
+            if conclusion.is_some() {
+                "COMPLETED"
+            } else {
+                "IN_PROGRESS"
+            }
+            .into(),
+        ),
+        conclusion: conclusion.map(str::to_owned),
+        started_at_ms: Some(started),
+        completed_at_ms: conclusion.map(|_| started + took),
+        url: None,
+    }
+}
+
+/// How long each of a PR's checks takes in its repo: web-app's tests
+/// run its browser tests too.
+fn took(repo: &str, name: &str) -> i64 {
+    let tests = if repo == "web-app" { 14 * MIN } else { 7 * MIN };
+    match name {
+        "build" => 3 * MIN,
+        "clippy" => 2 * MIN,
+        "fmt" => MIN,
+        "test (linux)" => tests,
+        _ => tests + 2 * MIN,
+    }
+}
+
+/// The checks of `p`'s head: all start 20 s after its push. Pending:
+/// the tests still run.
+fn checks(p: &Pr) -> Vec<CheckRecord> {
+    let start = NOW - p.pushed + 20_000;
+    let done = |i: u64, name: &str, ok: bool| {
+        let c = if ok { "SUCCESS" } else { "FAILURE" };
+        check(p.number * 10 + i, name, Some(c), start, took(p.repo, name))
+    };
+    let tests_done = p.ci != Pending;
+    let test = |i: u64, name: &str, ok: bool| {
+        if tests_done {
+            done(i, name, ok)
+        } else {
+            check(p.number * 10 + i, name, None, start, took(p.repo, name))
+        }
+    };
+    let mut out = vec![done(1, "build", true), done(2, "clippy", true)];
+    out.push(test(3, "test (linux)", p.ci != Failure));
+    out.push(test(4, "test (macos)", true));
+    out.push(done(5, "fmt", true));
+    for c in &out {
+        if let Some(end) = c.completed_at_ms {
+            assert!(end <= NOW, "{} of #{} ends after now", c.name, p.number);
+        }
+    }
+    out
+}
+
+fn review(who: &str, state: &str, ago: i64) -> ReviewRecord {
+    ReviewRecord {
+        author_login: Some(who.into()),
+        author_kind: kind(who),
+        state: state.into(),
+        submitted_at_ms: Some(NOW - ago),
+        body: None,
+    }
+}
+
+/// Who reviewed what on #4812, oldest first: each reply in a thread is
+/// a review on GitHub, on the commit its writer looked at.
+fn reviews_4812() -> Vec<(&'static str, i64, String)> {
+    vec![
+        (ME, DAY, reviewed_head(4812)),
+        (AKIRA, 150 * MIN, commit_oid(3)),
+        (MAX, 2 * HOUR, commit_oid(3)),
+        (LENA, 40 * MIN, commit_oid(3)),
+        // Jo reviewed commit by commit.
+        (JO, 20 * MIN, commit_oid(1)),
+    ]
+}
+
+/// Who said what on each PR.
+fn reviews(p: &Pr) -> Vec<ReviewRecord> {
+    match (p.number, p.review, p.state) {
+        (4812, ..) => reviews_4812()
+            .into_iter()
+            .map(|(who, ago, _)| review(who, "COMMENTED", ago))
+            .collect(),
+        (1204, ..) => vec![review(ME, "COMMENTED", DAY)],
+        (9935, ..) => vec![review(LENA, "CHANGES_REQUESTED", 3 * HOUR)],
+        (_, Approved, PrState::Merged) => vec![review(approver(p), "APPROVED", p.upd + HOUR)],
+        (_, Approved, _) => vec![review(approver(p), "APPROVED", 5 * HOUR)],
+        _ => vec![],
+    }
+}
+
+/// A review comment. `render.rs`'s `comment` has another file's hunk;
+/// GitHub sends the lines of the patch up to the comment's line.
+fn said(id: u64, who: &str, body: &str, ago: i64, hunk: &str) -> CommentRecord {
+    CommentRecord {
+        db_id: id,
+        author_login: Some(who.into()),
+        author_kind: kind(who),
+        body: body.into(),
+        created_at_ms: NOW - ago,
+        diff_hunk: hunk.into(),
+        author_association: Some("MEMBER".into()),
+        state: Some("SUBMITTED".into()),
+        minimized: None,
+        minimized_reason: None,
+    }
+}
+
+fn thread(
+    id: &str,
+    path: &str,
+    (line, hunk): (u64, String),
+    resolved: bool,
+    comments: Vec<(u64, &str, &str, i64)>,
+) -> ThreadRecord {
+    let comments: Vec<CommentRecord> = comments
+        .into_iter()
+        .map(|(n, who, body, ago)| said(n, who, body, ago, &hunk))
+        .collect();
+    ThreadRecord {
+        node_id: id.into(),
+        path: path.into(),
+        line: Some(line),
+        original_line: Some(line),
+        start_line: None,
+        diff_side: Some("RIGHT".into()),
+        is_resolved: resolved,
+        is_outdated: false,
+        comments_total: comments.len() as u64,
+        comments,
+        viewer_can_resolve: Some(true),
+        viewer_can_unresolve: Some(resolved),
+    }
+}
+
+/// #4812's threads, and the commit each was written on.
+fn threads_4812() -> (Vec<ThreadRecord>, Vec<(&'static str, String)>) {
+    let threads = vec![
+        // From my first review, on v1; the line is the same since.
+        thread(
+            "T_1",
+            "src/session.rs",
+            at_line(&session_patch(), "let _flight"),
+            false,
+            vec![
+                (
+                    1,
+                    ME,
+                    "The flight guard is held across the await: a slow IdP blocks every request.",
+                    DAY,
+                ),
+                (
+                    2,
+                    LENA,
+                    "Agreed. A timeout on the refresh would fix it.",
+                    40 * MIN,
+                ),
+            ],
+        ),
+        thread(
+            "T_2",
+            "src/lock.rs",
+            at_line(LOCK_PATCH, "inner: Mutex"),
+            false,
+            vec![(3, JO, "Use a RwLock here?", 20 * MIN)],
+        ),
+        thread(
+            "T_3",
+            "tests/refresh.rs",
+            at_line(TEST_PATCH, "async fn two_requests_refresh_once"),
+            true,
+            vec![
+                (
+                    4,
+                    AKIRA,
+                    "Can this test run without the 50 ms wait?",
+                    150 * MIN,
+                ),
+                (
+                    5,
+                    MAX,
+                    "No: both requests must wait on the IdP at the same time.",
+                    2 * HOUR,
+                ),
+            ],
+        ),
+    ];
+    let written_on = vec![
+        ("T_1", reviewed_head(4812)),
+        ("T_2", commit_oid(1)),
+        ("T_3", commit_oid(3)),
+    ];
+    (threads, written_on)
+}
+
+/// The conversation of `p`: GitHub's comment count is its length.
+fn conversation(p: &Pr) -> Vec<ConversationComment> {
+    let spoke = |n: u64, who: &str, body: &str, ago: i64| ConversationComment {
+        db_id: p.number * 100 + n,
+        author_login: Some(who.into()),
+        author_kind: kind(who),
+        body: body.into(),
+        created_at_ms: NOW - ago,
+        minimized: false,
+        minimized_reason: None,
+    };
+    match p.number {
+        _ if bot(p.author) => vec![],
+        4812 => vec![spoke(
+            1,
+            MAX,
+            "Ready for review. The race shows under load; a test follows.",
+            p.opened - MIN,
+        )],
+        1204 => vec![
+            spoke(1, AKIRA, "Ready for review.", p.opened - MIN),
+            spoke(
+                2,
+                LENA,
+                "Take a row lock before the retry, or two workers apply it twice.",
+                22 * HOUR,
+            ),
+        ],
+        _ => vec![spoke(1, p.author, "Ready for review.", p.opened - MIN)],
+    }
+}
+
+const BODY_4812: &str = "## Summary\n\nTwo requests that see an expired token at once both call the IdP. The second refresh wins, and the first request sends a token the IdP already revoked: users see a random 401 under load.\n\nThis change keeps one refresh in flight per session. Requests that arrive during a refresh wait for its token.\n\n- [x] Single-flight lock in `src/lock.rs`\n- [x] Hold the session lock only while the token is read\n- [x] Test for two refreshes at once\n- [ ] Timeout for a slow IdP (follow-up)\n\n## How to test\n\n```\ncargo test --test refresh\n```\n\nFixes #4779.";
+
+fn body(p: &Pr) -> String {
+    match p.number {
+        4812 => BODY_4812.into(),
+        4790 => "Bumps [rustls](https://github.com/rustls/rustls) from 0.23.12 to 0.24.1.\n\n## Release notes\n\n- Certificates signed with SHA-1 are refused by default.\n- `ClientConfig::builder` takes the crypto provider first.\n\n---\n\n- [ ] If you want to rebase this PR, check this box".into(),
+        311 => "This PR updates [hashicorp/aws](https://registry.terraform.io/providers/hashicorp/aws) from `6.13.0` to `6.14.0`.\n\n---\n\n- [ ] If you want to rebase this PR, check this box".into(),
+        _ => format!("## Summary\n\n{}.\n\n- [x] Tests\n- [x] Docs", p.title),
+    }
+}
+
+/// The detail read of `p`, 25 s ago: never STALE.
+fn detail(p: &Pr) -> PrDetailView {
+    let (threads, written_on) = if p.number == 4812 {
+        threads_4812()
+    } else {
+        (vec![], vec![])
+    };
+    let state = match (p.state, p.ci, p.review) {
+        (PrState::Merged, ..) => "UNKNOWN",
+        (_, Success, Approved) => "CLEAN",
+        _ => "BLOCKED",
+    };
+    let conversation = conversation(p);
+    let checks = checks(p);
+    let all = reviews(p);
+    let opinionated: Vec<ReviewRecord> = all
+        .iter()
+        .filter(|r| r.state != "COMMENTED")
+        .cloned()
+        .collect();
+    PrDetailView {
+        fetched_at_ms: NOW - 25_000,
+        pr_updated_at_ms: Some(NOW - p.upd),
+        checks_at_ms: NOW - 25_000,
+        head_sha: Some(head(p.number)),
+        ci_state: Some(Some(p.ci)),
+        check_medians: checks
+            .iter()
+            .map(|c| {
+                Some(ngt_core::cache::CheckMedian {
+                    ms: took(p.repo, &c.name),
+                    runs: 41,
+                })
+            })
+            .collect(),
+        checks_total: checks.len() as u64,
+        checks,
+        events_known: true,
+        merge: Some(MergeFacts {
+            state: Some(state.into()),
+            mergeable: Some("MERGEABLE".into()),
+            // Mine, in the merge queue while its group's checks run.
+            queue: (p.number == 318).then(|| QueueEntry {
+                position: 1,
+                state: "AWAITING_CHECKS".into(),
+                eta_secs: Some(300),
+            }),
+            rules: Some(BaseRules {
+                required_checks: vec!["build".into(), "test (linux)".into(), "test (macos)".into()],
+                required_approvals: Some(1),
+                threads_must_resolve: true,
+                complete: true,
+            }),
+            below: None,
+        }),
+        opinions: Some(Opinionated {
+            total: opinionated.len() as u64,
+            reviews: opinionated,
+        }),
+        reviews: all.clone(),
+        requested_reviewers: asked(p.number).map(|_| ME.to_owned()).into_iter().collect(),
+        requested_total: u64::from(asked(p.number).is_some()),
+        threads_total: threads.len() as u64,
+        threads,
+        thread_commits: written_on
+            .into_iter()
+            .map(|(t, oid)| (t.to_owned(), Some(oid)))
+            .collect(),
+        merge_oid: Some(None),
+        stack_layers: None,
+        conversation: Some(Conversation {
+            total: conversation.len() as u64,
+            comments: conversation,
+        }),
+        life: Some(ngt_core::life::Life {
+            reviews_total: all.len() as u64,
+            reviews: all,
+            ..Default::default()
+        }),
+    }
+}
+
+/// The PR view, or a preview, of any PR of the world.
+pub(super) fn pr_view(number: u64) -> PrView {
+    let p = find(number);
+    let body = body(p);
+    let detail = detail(p);
+    let files = (p.number == 4812).then(|| {
+        let d = diff();
+        std::sync::Arc::new(FileList {
+            head_oid: head(4812),
+            base_ref: "main".into(),
+            total: d.files.len() as u64,
+            files: d
+                .files
+                .iter()
+                .map(|f| ChangedFile {
+                    path: f.path.clone(),
+                    additions: f.additions,
+                    deletions: f.deletions,
+                    change: Some(if f.status == ngt_core::diff::FileStatus::Added {
+                        ChangeType::Added
+                    } else {
+                        ChangeType::Modified
+                    }),
+                })
+                .collect(),
+            fetched_at_ms: NOW - MIN,
+        })
+    });
+    let overlap = (p.state == PrState::Open).then(|| ngt_core::overlap::ForPr {
+        base: "main".into(),
+        with: if p.number == 4812 {
+            vec![(pr(4815), vec!["src/middleware/auth.rs".into()])]
+        } else {
+            vec![]
+        },
+        compared: 3,
+        not_known: 0,
+        complete: true,
+    });
+    PrView {
+        code: std::sync::Arc::new(ngt_core::cache::bodies_code(Some(&detail))),
+        doc: std::sync::Arc::new(ngt_core::markdown::Doc::parse(&body)),
+        body,
+        node_id: format!("PR_kwDO{number}"),
+        since_review: None,
+        landing: None,
+        detail: Some(detail),
+        files,
+        overlap,
+        summary: summary(p),
+    }
+}
+
+// ---- :next ----
+
+/// The queue as the session derives it from the cache, with #2214
+/// snoozed (`next::split` keeps it apart).
+pub(super) fn next() -> ngt_core::next::Shown {
+    use ngt_core::next::{Inputs, Shown, Source, derive};
+    let of = |ns: &[u64]| ns.iter().map(|n| pr(*n)).collect::<Vec<_>>();
+    let details = MINE
+        .iter()
+        .chain(&REVIEWED)
+        .map(|n| (pr(*n).id, detail(find(*n))))
+        .collect();
+    let mut queue = derive(
+        Inputs {
+            review_requested: section().prs,
+            mine: of(&MINE),
+            reviewed: of(&REVIEWED),
+            syncs: Source::ALL
+                .iter()
+                .map(|s| (*s, Some(synced(MIN, None))))
+                .collect(),
+            details,
+            me: Some(ME.into()),
+        },
+        NOW,
+    );
+    let (snoozed, rows) = std::mem::take(&mut queue.rows)
+        .into_iter()
+        .partition(|r| r.pr.id.number == 2214);
+    queue.rows = rows;
+    Shown { queue, snoozed }
+}
+
+// ---- #4812's diff ----
+
+/// `src/session.rs`, its first hunk: from commit 1.
+const SESSION_STRUCT: &str = "@@ -24 +24 @@ pub struct State {
+ pub struct Session {
+     client: Arc<AuthClient>,
+-    state: tokio::sync::Mutex<State>,
++    state: tokio::sync::RwLock<State>,
++    refresh: crate::lock::SingleFlight,
+     clock: Arc<dyn Clock>,
+ }";
+
+/// `src/session.rs`, its second hunk: commit 2.
+const SESSION_TOKEN: &str = "@@ -80 +81 @@ impl Session {
+     pub async fn token(&self) -> Result<Token> {
+-        let mut state = self.state.lock().await;
+-        if !state.token.expired(self.clock.now()) {
+-            return Ok(state.token.clone());
++        if let Some(token) = self.fresh().await {
++            return Ok(token);
+         }
+-        let token = self.client.refresh(&state.refresh_token).await?;
++        let _flight = self.refresh.acquire().await;
++        // Another request may have refreshed while this one waited.
++        if let Some(token) = self.fresh().await {
++            return Ok(token);
++        }
++        let refresh_token = self.state.read().await.refresh_token.clone();
++        let token = self.client.refresh(&refresh_token).await?;
++        let mut state = self.state.write().await;
+         state.token = token.clone();
+-        tracing::debug!(user = %state.user, \"token refreshed\");
++        tracing::debug!(user = %state.user, \"token refreshed once\");
+         Ok(token)
+     }
+
+-    pub fn user(&self) -> String {
+-        self.state.blocking_lock().user.clone()
++    /// The stored token, if it has not expired.
++    async fn fresh(&self) -> Option<Token> {
++        let state = self.state.read().await;
++        (!state.token.expired(self.clock.now())).then(|| state.token.clone())
++    }
++
++    pub async fn user(&self) -> String {
++        self.state.read().await.user.clone()
+     }
+ }";
+
+fn session_patch() -> String {
+    format!("{SESSION_STRUCT}\n{SESSION_TOKEN}")
+}
+
+const LIB_PATCH: &str = "@@ -6 +6 @@
+ pub mod auth;
+ pub mod clock;
++pub mod lock;
+ pub mod middleware;
+ pub mod session;";
+
+const LOCK_PATCH: &str = "@@ -0 +1 @@
++//! One token refresh in flight per session (#4779).
++
++use tokio::sync::{Mutex, MutexGuard};
++
++/// Lets one task refresh while the others wait for its token.
++#[derive(Debug, Default)]
++pub struct SingleFlight {
++    inner: Mutex<()>,
++}
++
++impl SingleFlight {
++    pub fn new() -> Self {
++        Self::default()
++    }
++
++    /// Waits for the refresh in flight, if one runs. Hold the guard
++    /// for the whole refresh: a waiter then reads the new token.
++    pub async fn acquire(&self) -> MutexGuard<'_, ()> {
++        self.inner.lock().await
++    }
++}";
+
+const AUTH_PATCH: &str = "@@ -40 +40 @@ pub async fn authenticate(
+     let claims = verify(&jwks, bearer)?;
+     let session = sessions.get(&claims.sub).await?;
+-    let token = match session.cached_token() {
+-        Some(t) if !t.expired(clock.now()) => t,
+-        _ => {
+-            let t = session.refresh().await?;
+-            session.store(t.clone()).await;
+-            t
+-        }
+-    };
++    // The session refreshes, once for all waiting requests.
++    let token = session.token().await?;
++    tracing::trace!(user = %claims.sub, \"token ready\");
+     req.extensions_mut().insert(token);
+     Ok(next.run(req).await)
+ }";
+
+const TEST_PATCH: &str = "@@ -0 +1 @@
++use std::time::Duration;
++
++use api_gateway::session::Session;
++use api_gateway::testing::{FakeIdp, FrozenClock};
++
++/// Two requests see the expired token at once: the IdP must see one
++/// refresh, and both requests the same new token.
++#[tokio::test]
++async fn two_requests_refresh_once() {
++    let idp = FakeIdp::slow(Duration::from_millis(50));
++    let session = Session::expired(idp.client(), FrozenClock::at(1_000));
++
++    let (a, b) = tokio::join!(session.token(), session.token());
++
++    assert_eq!(a.unwrap(), b.unwrap());
++    assert_eq!(idp.refreshes(), 1, \"token refreshed twice\");
++}
++
++/// A refresh that fails lets the next request try again.
++#[tokio::test]
++async fn a_failed_refresh_is_not_kept() {
++    let idp = FakeIdp::failing_once();
++    let session = Session::expired(idp.client(), FrozenClock::at(1_000));
++
++    assert!(session.token().await.is_err());
++    assert!(session.token().await.is_ok());
++    assert_eq!(idp.refreshes(), 2);
++}";
+
+/// A patch as GitHub sends it: each hunk head counts its lines, and
+/// an empty context line is one space.
+fn counted(raw: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut head: Option<(usize, String, String, String)> = None;
+    let (mut old, mut new) = (0, 0);
+    let close = |out: &mut Vec<String>,
+                 head: &mut Option<(usize, String, String, String)>,
+                 old: u64,
+                 new: u64| {
+        if let Some((at, a, c, rest)) = head.take() {
+            out[at] = format!("@@ -{a},{old} +{c},{new} @@{rest}");
+        }
+    };
+    for l in raw.trim_end_matches('\n').lines() {
+        if let Some(h) = l.strip_prefix("@@ -") {
+            close(&mut out, &mut head, old, new);
+            let (ranges, rest) = h.split_once(" @@").unwrap();
+            let (a, c) = ranges.split_once(" +").unwrap();
+            head = Some((out.len(), a.into(), c.into(), rest.into()));
+            (old, new) = (0, 0);
+            out.push(String::new());
+            continue;
+        }
+        let l = if l.is_empty() { " " } else { l };
+        match l.as_bytes()[0] {
+            b'+' => new += 1,
+            b'-' => old += 1,
+            b' ' => {
+                old += 1;
+                new += 1;
+            }
+            _ => panic!("not a patch line: {l:?}"),
+        }
+        out.push(l.to_owned());
+    }
+    close(&mut out, &mut head, old, new);
+    out.join("\n")
+}
+
+/// Lines added and removed by `raw`.
+fn counts(raw: &str) -> (u64, u64) {
+    let patch = counted(raw);
+    let n = |c: char| patch.lines().filter(|l| l.starts_with(c)).count() as u64;
+    (n('+'), n('-'))
+}
+
+/// The new-side line of the first line that holds `needle`, and the
+/// diff hunk GitHub sends with a comment on it: its hunk up to there.
+fn at_line(raw: &str, needle: &str) -> (u64, String) {
+    let patch = counted(raw);
+    let mut hunk: Vec<&str> = Vec::new();
+    let mut new = 0;
+    for l in patch.lines() {
+        if let Some(h) = l.strip_prefix("@@ -") {
+            let plus = h.split(' ').nth(1).unwrap();
+            new = plus[1..].split(',').next().unwrap().parse::<u64>().unwrap() - 1;
+            hunk = vec![l];
+            continue;
+        }
+        hunk.push(l);
+        if !l.starts_with('-') {
+            new += 1;
+            if l.contains(needle) {
+                return (new, hunk.join("\n"));
+            }
+        }
+    }
+    panic!("{needle} is not in the patch")
+}
+
+/// #4812's diff, its files by path, as GitHub sends them.
+pub(super) fn diff() -> ngt_core::diff::PrDiff {
+    use ngt_core::diff::{FileDiff, FileStatus};
+    let file = |path: &str, status: &str, raw: &str| {
+        let (additions, deletions) = counts(raw);
+        FileDiff {
+            path: path.into(),
+            previous_path: None,
+            status: FileStatus::parse(status),
+            additions,
+            deletions,
+            patch: Some(counted(raw)),
+            blob_oid: Some(sha(path)),
+        }
+    };
+    let files = vec![
+        file("src/lib.rs", "modified", LIB_PATCH),
+        file("src/lock.rs", "added", LOCK_PATCH),
+        file("src/middleware/auth.rs", "modified", AUTH_PATCH),
+        file("src/session.rs", "modified", &session_patch()),
+        file("tests/refresh.rs", "added", TEST_PATCH),
+    ];
+    ngt_core::diff::PrDiff {
+        head_oid: head(4812),
+        base_oid: landing_oid(REBASED),
+        base_ref: Some("main".into()),
+        files_total: files.len() as u64,
+        files,
+        fetched_at_ms: NOW - MIN,
+        blob_oids_known: true,
+    }
+}
+
+/// The order the viewer keeps for diffs (`O`): the largest file first.
+pub(super) const ORDER: ngt_core::diff::order::Order = ngt_core::diff::order::Order::Largest;
+
+/// GitHub's Viewed marks of #4812: I looked at the test.
+pub(super) fn viewed() -> ngt_core::diff::ViewedFiles {
+    use ngt_core::diff::Viewed;
+    ngt_core::diff::ViewedFiles {
+        head_oid: head(4812),
+        files: diff()
+            .files
+            .iter()
+            .map(|f| {
+                let v = if f.path.starts_with("tests") {
+                    Viewed::Viewed
+                } else {
+                    Viewed::Unviewed
+                };
+                (f.path.clone(), v)
+            })
+            .collect(),
+        complete: true,
+        fetched_at_ms: NOW - MIN,
+    }
+}
+
+/// Syntax colour of each line of #4812's diff, as the session sends
+/// it: each hunk's lines coloured in order.
+pub(super) fn colours(paths: &[String]) -> Vec<(String, Vec<ngt_core::syntax::LineColours>)> {
+    diff()
+        .files
+        .iter()
+        .filter(|f| paths.contains(&f.path))
+        .filter_map(|f| {
+            let hunks = ngt_core::diff::parse_patch(f.patch.as_deref()?).ok()?;
+            let texts: Vec<&str> = hunks
+                .iter()
+                .flat_map(|h| &h.lines)
+                .map(|l| l.text.as_str())
+                .collect();
+            Some((
+                f.path.clone(),
+                ngt_core::syntax::colour_text(&f.path, &texts)?,
+            ))
+        })
+        .collect()
+}
+
+/// #4812's size: its diff's.
+fn diff_size() -> (u64, u64, u64) {
+    let d = diff();
+    (
+        d.files.iter().map(|f| f.additions).sum(),
+        d.files.iter().map(|f| f.deletions).sum(),
+        d.files.len() as u64,
+    )
+}
+
+// ---- #4812's x-ray ----
+
+/// The landing #4812 was rebased on, 20 h ago.
+const REBASED: u64 = 4798;
+/// #4812's force push: the rebase, a few minutes after `REBASED` landed.
+const FORCE_PUSHED: i64 = 20 * HOUR + 5 * MIN;
+
+pub(super) fn commit_oid(n: u64) -> String {
+    if n == 4 {
+        head(4812)
+    } else {
+        sha(&format!("4812 commit {n}"))
+    }
+}
+
+/// #4812's commits, oldest first: headline, authored and committed
+/// ago, and the files each changed with their patches. Together they
+/// are the PR's diff. Commits 1 and 2 were rebased at the force push.
+#[allow(clippy::type_complexity)]
+fn commits_4812() -> Vec<(
+    &'static str,
+    i64,
+    i64,
+    Vec<(&'static str, &'static str, String)>,
+)> {
+    vec![
+        (
+            "Add a single-flight lock for session refresh",
+            2 * DAY + 40 * MIN,
+            FORCE_PUSHED,
+            vec![
+                ("src/lib.rs", "modified", LIB_PATCH.into()),
+                ("src/lock.rs", "added", LOCK_PATCH.into()),
+                ("src/session.rs", "modified", SESSION_STRUCT.into()),
+            ],
+        ),
+        (
+            "Hold the session lock only while the token is read",
+            2 * DAY + 15 * MIN,
+            FORCE_PUSHED,
+            vec![("src/session.rs", "modified", SESSION_TOKEN.into())],
+        ),
+        (
+            "Add a test for two refreshes at once",
+            3 * HOUR,
+            3 * HOUR,
+            vec![("tests/refresh.rs", "added", TEST_PATCH.into())],
+        ),
+        (
+            "Let the session refresh for the auth middleware",
+            12 * MIN,
+            12 * MIN,
+            vec![("src/middleware/auth.rs", "modified", AUTH_PATCH.into())],
+        ),
+    ]
+}
+
+/// #4812's branch, as the host's push events give it: created with
+/// v1, rebased (v2), then two pushes. The x-ray and activity read it.
+fn pushes_4812() -> Vec<(i64, &'static str, Option<String>, String)> {
+    vec![
+        (2 * DAY + MIN, "branch_creation", None, reviewed_head(4812)),
+        (
+            FORCE_PUSHED,
+            "force_push",
+            Some(reviewed_head(4812)),
+            commit_oid(2),
+        ),
+        (3 * HOUR, "push", Some(commit_oid(2)), commit_oid(3)),
+        (12 * MIN, "push", Some(commit_oid(3)), commit_oid(4)),
+    ]
+}
+
+pub(super) fn xray() -> ngt_core::xray::Stored {
+    use ngt_core::xray::versions::{
+        BranchEvents, BranchPush, CiState as Cs, CommitFacts, EventKind, Facts, MyReview, PushKind,
+        Review, ReviewState, TimelineEvent,
+    };
+    use ngt_core::xray::{Commit, CommitFile, CommitFiles, CommitList, LineCounts, Stored};
+    let commits = commits_4812();
+    let mut list = CommitList {
+        head_oid: head(4812),
+        commits: commits
+            .iter()
+            .enumerate()
+            .map(|(i, (headline, authored, committed, files))| {
+                let (additions, deletions) = files.iter().fold((0, 0), |(a, d), f| {
+                    let (fa, fd) = counts(&f.2);
+                    (a + fa, d + fd)
+                });
+                Commit {
+                    oid: commit_oid(i as u64 + 1),
+                    headline: (*headline).into(),
+                    author_name: Some("Max Ochre".into()),
+                    author_login: Some(MAX.into()),
+                    authored_at_ms: Some(NOW - authored),
+                    committed_at_ms: NOW - committed,
+                    additions,
+                    deletions,
+                    changed_files: Some(files.len() as u64),
+                    facts: Some(CommitFacts {
+                        // The last push met main's red test.
+                        ci: Some(if i == 3 { Cs::Failure } else { Cs::Success }),
+                        parent_count: 1,
+                        first_parent: Some(if i == 0 {
+                            landing_oid(REBASED)
+                        } else {
+                            commit_oid(i as u64)
+                        }),
+                    }),
+                }
+            })
+            .collect(),
+        total: commits.len() as u64,
+        fetched_at_ms: NOW - MIN,
+        versions: None,
+    };
+    let files = commits
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            (
+                commit_oid(i as u64 + 1),
+                CommitFiles {
+                    files: c
+                        .3
+                        .iter()
+                        .map(|(path, status, raw)| {
+                            let (additions, deletions) = counts(raw);
+                            CommitFile {
+                                path: (*path).into(),
+                                previous_path: None,
+                                status: ngt_core::diff::FileStatus::parse(status),
+                                lines: Some(LineCounts {
+                                    additions,
+                                    deletions,
+                                }),
+                                patch: None,
+                            }
+                        })
+                        .collect(),
+                    complete: true,
+                    fetched_at_ms: NOW - MIN,
+                    patches: false,
+                },
+            )
+        })
+        .collect();
+    let reviews: Vec<Review> = reviews_4812()
+        .into_iter()
+        .enumerate()
+        .map(|(i, (who, ago, commit))| Review {
+            id: format!("PRR_{}", i + 1),
+            author: Some(who.into()),
+            state: ReviewState::Commented,
+            submitted_at_ms: Some(NOW - ago),
+            commit: Some(commit),
+        })
+        .collect();
+    let facts = Facts {
+        base_oid: landing_oid(REBASED),
+        opened_at_ms: NOW - find(4812).opened,
+        events: vec![TimelineEvent {
+            id: "HRFPE_1".into(),
+            kind: EventKind::HeadForcePush,
+            at_ms: NOW - FORCE_PUSHED,
+            actor: Some(MAX.into()),
+            before: Some(reviewed_head(4812)),
+            before_headline: Some(commits[1].0.into()),
+            before_ci: Some(Cs::Success),
+            after: Some(commit_oid(2)),
+            after_ci: Some(Cs::Success),
+        }],
+        events_listed: 1,
+        events_total: 1,
+        reviews_listed: reviews.len() as u64,
+        reviews_total: reviews.len() as u64,
+        reviews,
+    };
+    let mine = MyReview::At {
+        oid: reviewed_head(4812),
+        at_ms: NOW - DAY,
+    };
+    let branch = BranchEvents {
+        covered_from_ms: NOW - 90 * DAY,
+        covered_to_ms: NOW - 40_000,
+        pushes: pushes_4812()
+            .into_iter()
+            .map(|(ago, kind, before, after)| BranchPush {
+                at_ms: NOW - ago,
+                kind: match kind {
+                    "branch_creation" => PushKind::Created,
+                    "force_push" => PushKind::ForcePush,
+                    _ => PushKind::Push,
+                },
+                before,
+                after,
+                actor: Some(MAX.into()),
+            })
+            .collect(),
+    };
+    let versions = ngt_core::xray::Versions::derive(&list, &facts, Some(&branch), &mine);
+    list.versions = Some(facts);
+    use ngt_core::xray::compare::Step;
+    let step = |raw: &[&str]| {
+        let (additions, deletions) = raw
+            .iter()
+            .map(|r| counts(r))
+            .fold((0, 0), |(a, d), (x, y)| (a + x, d + y));
+        Step::Size {
+            additions,
+            deletions,
+            files: raw.len(),
+            not_counted: 0,
+        }
+    };
+    // v1 to v2: the rebase also changed commit 2. Only this step is
+    // not one of the PR's patches: the patch between v1's and v2's
+    // own changes.
+    const AMENDED: &str = "@@ -88 +88 @@
+-        let token = self.client.refresh(&state.refresh_token).await?;
+-        let mut state = self.state.write().await;
+-        state.token = token.clone();
++        let refresh_token = self.state.read().await.refresh_token.clone();
++        let token = self.client.refresh(&refresh_token).await?;
++        let mut state = self.state.write().await;
++        state.token = token.clone();
++        tracing::debug!(user = %state.user, \"token refreshed once\");
++    }
++";
+    Stored {
+        steps: [
+            ((reviewed_head(4812), commit_oid(2)), step(&[AMENDED])),
+            ((commit_oid(2), commit_oid(3)), step(&[TEST_PATCH])),
+            ((commit_oid(3), commit_oid(4)), step(&[AUTH_PATCH])),
+        ]
+        .into(),
+        commits: Some(list),
+        versions: Some(versions),
+        files,
+    }
+}
+
+// ---- landed ----
+
+/// Each landing in the last 24 hours, newest first, by PR number.
+const LANDINGS: &[u64] = &[
+    9918, 4809, 1207, 4805, 4790, 4801, 316, 2207, 9914, 1201, 4798, 9910,
+];
+
+/// Landings whose Tests failed: main is red since #4790.
+fn red(number: u64) -> bool {
+    matches!(number, 4809 | 4805 | 4790)
+}
+
+/// #9918's Tests failed once, then passed on a re-run.
+const RETRIED: u64 = 9918;
+
+pub(super) fn landing_oid(number: u64) -> String {
+    sha(&format!("landing {number}"))
+}
+
+fn release(p: &Pr) -> Release {
+    let tag = |name: &str| Release::Tag {
+        name: name.into(),
+        prerelease: false,
+    };
+    match p.number {
+        9918 | 4809 | 1207 | 4805 | 4790 => Release::NotYet,
+        4801 | 4798 => tag("v2.14.0"),
+        316 => Release::NoReleases,
+        2207 => tag("v5.3.1"),
+        9914 | 9910 => tag("v3.42.0"),
+        1201 => tag("v1.18.0"),
+        _ => Release::Unknown,
+    }
+}
+
+/// The workflows each landing runs, with how long each took. Tests'
+/// time varies by landing.
+fn workflows(number: u64) -> [(&'static str, i64); 4] {
+    [
+        ("Tests", (5 + number % 7) as i64 * MIN),
+        ("Build", 4 * MIN),
+        ("Docker", 6 * MIN),
+        ("Lint", 2 * MIN),
+    ]
+}
+
+/// A run's ID: its landing's place in `LANDINGS` and its workflow's.
+fn run_id(landing: usize, workflow: usize) -> u64 {
+    7_210_000 + landing as u64 * 10 + workflow as u64 + 1
+}
+
+/// The landing and workflow of run `id`.
+fn run_of(id: u64) -> (usize, usize) {
+    let n = id
+        .checked_sub(7_210_001)
+        .unwrap_or_else(|| panic!("run {id} is not of the world"));
+    let (landing, workflow) = ((n / 10) as usize, (n % 10) as usize);
+    assert!(
+        landing < LANDINGS.len() && workflow < 4,
+        "run {id} is not of the world"
+    );
+    (landing, workflow)
+}
+
+/// When the runs of a landing start: created 10 s after it lands,
+/// started 15 s later.
+fn runs_start(number: u64) -> i64 {
+    NOW - find(number).upd + 25_000
+}
+
+fn workflow_runs(landing: usize) -> Vec<ngt_core::landed::WorkflowRun> {
+    let number = LANDINGS[landing];
+    let start = runs_start(number);
+    let mut runs: Vec<_> = workflows(number)
+        .iter()
+        .enumerate()
+        .map(|(w, (name, took))| {
+            let failed = w == 0 && red(number);
+            ngt_core::landed::WorkflowRun {
+                run_id: run_id(landing, w),
+                workflow_id: w as u64 + 1,
+                name: (*name).into(),
+                event: "push".into(),
+                head_sha: landing_oid(number),
+                status: "completed".into(),
+                conclusion: Some(if failed { "failure" } else { "success" }.into()),
+                attempt: if w == 0 && number == RETRIED { 2 } else { 1 },
+                created_at_ms: start - 15_000,
+                started_at_ms: Some(start),
+                updated_at_ms: Some(start + took),
+            }
+        })
+        .collect();
+    // Worst first, then by name, as `ci_of` counts them.
+    runs.sort_by_key(|r| (r.conclusion.as_deref() != Some("failure"), r.name.clone()));
+    runs
+}
+
+fn red_tests(number: u64) -> Vec<RedWorkflow> {
+    let first = 4790;
+    vec![RedWorkflow {
+        name: "Tests".into(),
+        red_since: (number != first).then(|| landing_oid(first)),
+        last_green: Some(landing_oid(4801)),
+        runs_from_ms: Some(NOW - 90 * DAY),
+        changes: vec![ngt_core::landed::Change {
+            oid: landing_oid(first),
+            pr: PrLink::Pr(first),
+        }],
+        changes_total: 1,
+        green_again: None,
+        green_on_retry: None,
+        still_red: true,
+        first_red_at_ms: Some(NOW - find(first).upd),
+    }]
+}
+
+fn landed_row(landing: usize) -> LandedRow {
+    let number = LANDINGS[landing];
+    let p = find(number);
+    let runs = workflow_runs(landing);
+    let ci = if red(number) { Ci::Fail } else { Ci::Pass };
+    let first = runs.iter().map(|r| r.created_at_ms).min().unwrap();
+    let last = runs.iter().filter_map(|r| r.updated_at_ms).max().unwrap();
+    let mut checks: Vec<String> = runs.iter().map(|r| r.name.clone()).collect();
+    checks.sort();
+    LandedRow {
+        repo: full(p.repo),
+        oid: landing_oid(number),
+        headline: format!("{} (#{number})", p.title),
+        author_login: Some(p.author.into()),
+        landed_at_ms: NOW - p.upd,
+        kind: "pr_merge".into(),
+        actor_login: Some(merger(p).into()),
+        position: 0,
+        pr: PrLink::Pr(number),
+        ci,
+        failed: if red(number) {
+            vec!["Tests".into()]
+        } else {
+            vec![]
+        },
+        release: release(p),
+        seq: Some(10_000 - p.upd / MIN),
+        released_after_ms: None,
+        fetched_at_ms: NOW - p.upd + 20_000,
+        red: if red(number) {
+            red_tests(number)
+        } else {
+            vec![]
+        },
+        reverts: RevertLink::None,
+        reverted_by: RevertLink::None,
+        retention: ngt_core::ci::Retention { days: Some(90) },
+        pr_facts: Some(PrFacts {
+            title: p.title.into(),
+            author_login: Some(p.author.into()),
+            author_kind: kind(p.author),
+        }),
+        size: Some(size_of(p)),
+        ci_on: None,
+        cancelled: vec![],
+        passed_on_retry: if number == RETRIED {
+            vec!["Tests".into()]
+        } else {
+            vec![]
+        },
+        checks,
+        timing: ngt_core::landed::CiTiming {
+            took_ms: Some(last - first),
+            queued_ms: Some(15_000),
+        },
+        failed_checks: vec![],
+        repo_db_id: repo_id(p.repo),
+        mapped_seq: 10_000 - p.upd / MIN,
+        new: false,
+    }
+}
+
+/// Each workflow on each repo's main over the window, from the runs.
+fn health(rows: &[LandedRow]) -> ngt_core::landed::health::Health {
+    use ngt_core::landed::health::{Check, Health, Now, Point, run_mark};
+    let points: Vec<Point> = rows
+        .iter()
+        .map(|r| Point {
+            oid: r.oid.clone(),
+            pr: r.pr,
+            landed_at_ms: r.landed_at_ms,
+        })
+        .collect();
+    let runs: Vec<_> = (0..rows.len()).map(workflow_runs).collect();
+    let mut checks = Vec::new();
+    for repo in REPOS {
+        for (name, _) in workflows(0) {
+            // Oldest first.
+            let marks = (0..rows.len())
+                .rev()
+                .filter(|i| rows[*i].repo == full(repo))
+                .map(|i| {
+                    let run = runs[i].iter().find(|r| r.name == name).unwrap();
+                    let retried = run.attempt > 1;
+                    (
+                        &points[i],
+                        run_mark(&run.status, run.conclusion.as_deref(), retried),
+                    )
+                })
+                .collect();
+            let check = Check {
+                repo: full(repo),
+                name: name.into(),
+                actions: true,
+                now: Now::NotKnown,
+                since: None,
+                streaks: vec![],
+                retries: None,
+                complete: true,
+            };
+            checks.push((check, marks));
+        }
+    }
+    Health::of(checks, NOW - DAY, NOW)
+}
+
+pub(super) fn landed() -> Feed {
+    use ngt_core::landed::{HOUR_MS, Hour, Hours, Took};
+    let rows: Vec<LandedRow> = (0..LANDINGS.len()).map(landed_row).collect();
+    let first_ms = (NOW - DAY).div_euclid(HOUR_MS) * HOUR_MS;
+    let mut hours = vec![
+        Hour {
+            landed: 0,
+            red: false,
+            read: true,
+        };
+        25
+    ];
+    for r in &rows {
+        let i = usize::try_from((r.landed_at_ms - first_ms) / HOUR_MS).unwrap();
+        hours[i].landed += 1;
+        hours[i].red |= r.ci == Ci::Fail;
+    }
+    let tip = rows.iter().find(|r| r.ci == Ci::Fail).unwrap().clone();
+    let facts = ngt_core::landed::WindowFacts {
+        reverted: 0,
+        took: Took::of(rows.iter().filter_map(|r| r.timing.took_ms).collect()),
+        main: ngt_core::landed::MainState {
+            red: vec![ngt_core::ci::BranchRow {
+                tip,
+                newer: 0,
+                red_since: ngt_core::ci::RedSince::Commit {
+                    oid: landing_oid(4790),
+                    at_ms: Some(NOW - find(4790).upd),
+                },
+            }],
+            repos: REPOS.len() as u64,
+            unknown: 0,
+        },
+        hours: Hours { first_ms, hours },
+        health: std::sync::Arc::new(health(&rows)),
+        ..Default::default()
+    };
+    Feed {
+        total: rows.len() as u64,
+        failed: rows.iter().filter(|r| r.ci == Ci::Fail).count() as u64,
+        rows,
+        facts: Some(facts),
+        since_ms: NOW - DAY,
+        repos: REPOS.len() as u64,
+        failing: 0,
+        releases_failing: 0,
+        unsynced: 0,
+        synced_at_ms: Some(NOW - 40_000),
+        sync_ended_ms: Some(NOW - 30_000),
+        complete_since_ms: Some(NOW - 90 * DAY),
+        ..Default::default()
+    }
+}
+
+// ---- a landing's runs, their jobs and a log ----
+
+pub(super) fn runs(repo: &str, oid: &str) -> ngt_core::landed::LandingRuns {
+    let landing = LANDINGS
+        .iter()
+        .position(|n| landing_oid(*n) == oid)
+        .unwrap_or_else(|| panic!("{oid} is not a landing of the world"));
+    let row = landed_row(landing);
+    assert_eq!(row.repo, repo, "{oid} landed in another repo");
+    ngt_core::landed::LandingRuns {
+        repo: repo.into(),
+        oid: oid.into(),
+        runs: workflow_runs(landing),
+        replaced: 0,
+        ci: row.ci,
+        landed_at_ms: Some(row.landed_at_ms),
+        headline: Some(row.headline.clone()),
+        retention: ngt_core::ci::Retention { days: Some(90) },
+        synced_at_ms: Some(NOW - 40_000),
+        complete: true,
+        sync_failed: false,
+        failed_checks: vec![],
+        ci_on: None,
+    }
+}
+
+/// The jobs of a run: its ID times 10, plus the job's place.
+pub(super) fn jobs(run_id: u64) -> Vec<ngt_core::rerun::JobInfo> {
+    let (landing, workflow) = run_of(run_id);
+    let number = LANDINGS[landing];
+    let (name, took) = workflows(number)[workflow];
+    let start = runs_start(number);
+    let job = |j: u64, name: &str, ok: bool, took: i64| ngt_core::rerun::JobInfo {
+        id: run_id * 10 + j,
+        name: name.into(),
+        status: "completed".into(),
+        conclusion: Some(if ok { "success" } else { "failure" }.into()),
+        started_at_ms: Some(start),
+        completed_at_ms: Some(start + took),
+    };
+    if workflow == 0 {
+        vec![
+            job(1, "test (linux)", !red(number), took - 30_000),
+            job(2, "test (macos)", true, took),
+            job(3, "doc tests", true, 3 * MIN),
+        ]
+    } else {
+        vec![job(1, &name.to_ascii_lowercase(), true, took)]
+    }
+}
+
+/// The log of a failed `test (linux)` job: the TLS bump broke a test.
+/// Its times fill the job, from its start.
+pub(super) fn log(job_id: u64) -> ngt_core::ci::JobLog {
+    let (landing, workflow) = run_of(job_id / 10);
+    let number = LANDINGS[landing];
+    assert!(
+        workflow == 0 && job_id % 10 == 1 && red(number),
+        "job {job_id} has no log in the world"
+    );
+    let job = jobs(job_id / 10).remove(0);
+    let (start, end) = (
+        job.started_at_ms.unwrap() / 1000,
+        job.completed_at_ms.unwrap() / 1000,
+    );
+    // The build takes what the other steps leave.
+    let build = end - start - 12;
+    let mut t = start;
+    let mut lines = Vec::new();
+    let mut at = |text: &str, step: i64| {
+        t += step;
+        let frac = (t * 7919) % 10_000_000;
+        lines.push(format!(
+            "{}.{frac:07}Z {text}",
+            utc(t * 1000).trim_end_matches('Z')
+        ));
+    };
+    at("##[group]Run actions/checkout@v4", 0);
+    at("Syncing repository: ochre-labs/api-gateway", 1);
+    at("##[endgroup]", 2);
+    at("##[group]Run Swatinem/rust-cache@v2", 0);
+    at(
+        "Cache restored from key: v0-rust-test-Linux-x64-5f1c2a9e",
+        4,
+    );
+    at("##[endgroup]", 0);
+    at("##[group]Run cargo test --locked --all-features", 0);
+    at(
+        "[command]/home/runner/.cargo/bin/cargo test --locked --all-features",
+        0,
+    );
+    let crates = [
+        ("rustls", "0.24.1"),
+        ("tokio-rustls", "0.27.0"),
+        ("hyper-rustls", "0.28.2"),
+        ("reqwest", "0.13.1"),
+        ("api-gateway", "2.14.0"),
+    ];
+    for (c, v) in crates {
+        at(
+            &format!("   Compiling {c} v{v}"),
+            build / (crates.len() as i64 + 1),
+        );
+    }
+    at(
+        &format!(
+            "    Finished `test` profile [unoptimized + debuginfo] target(s) in {}m {}s",
+            build / 60,
+            build % 60
+        ),
+        build - build / (crates.len() as i64 + 1) * crates.len() as i64,
+    );
+    at(
+        "     Running unittests src/lib.rs (target/debug/deps/api_gateway-3f9c0d1e2a4b5c6d)",
+        1,
+    );
+    at("", 0);
+    let tests = [
+        "auth::jwks::tests::caches_keys_for_ten_minutes",
+        "auth::jwks::tests::refetches_on_unknown_kid",
+        "client::retry::tests::backs_off_on_503",
+        "client::tls::tests::loads_the_pem_bundle",
+        "client::tls::tests::rejects_an_expired_cert",
+        "client::tls::tests::accepts_a_rotated_cert",
+        "cors::tests::admin_routes_allow_the_console_only",
+        "session::tests::refresh_keeps_the_user",
+    ];
+    let failed = "client::tls::tests::accepts_a_rotated_cert";
+    at(&format!("running {} tests", tests.len()), 0);
+    for name in tests {
+        let r = if name == failed { "FAILED" } else { "ok" };
+        at(&format!("test {name} ... {r}"), 0);
+    }
+    at("", 2);
+    at("failures:", 0);
+    at("", 0);
+    at(&format!("---- {failed} stdout ----"), 0);
+    at(
+        &format!("thread '{failed}' panicked at src/client/tls.rs:91:9:"),
+        0,
+    );
+    at(
+        "assertion `left == right` failed: handshake with the rotated cert",
+        0,
+    );
+    at(
+        "  left: Err(InvalidCertificate(UnsupportedSignatureAlgorithm))",
+        0,
+    );
+    at(" right: Ok(())", 0);
+    at(
+        "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace",
+        0,
+    );
+    at("", 0);
+    at("", 0);
+    at("failures:", 0);
+    at(&format!("    {failed}"), 0);
+    at("", 0);
+    at(
+        &format!(
+            "test result: FAILED. {} passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.17s",
+            tests.len() - 1
+        ),
+        0,
+    );
+    at("", 0);
+    at("error: test failed, to rerun pass `--lib`", 0);
+    at("##[error]Process completed with exit code 101.", 1);
+    at("##[group]Post job cleanup.", 1);
+    assert_eq!(t, end, "the log ends when its job does");
+    let text = lines.join("\r\n") + "\r\n";
+    ngt_core::ci::JobLog {
+        total: text.len() as u64,
+        bytes: text.into_bytes(),
+        start: 0,
+    }
+}
+
+// ---- :ci ----
+
+pub(super) fn board() -> ngt_core::ci::CiBoard {
+    use ngt_core::ci::{BoardRow, BranchRow, CiBoard, QueueRow, RedSince};
+    let feed = landed();
+    let red_tip = feed.rows.iter().find(|r| r.ci == Ci::Fail).unwrap().clone();
+    let retried = feed
+        .rows
+        .iter()
+        .find(|r| r.pr == PrLink::Pr(RETRIED))
+        .unwrap()
+        .clone();
+    let mine = |n: u64| {
+        let p = find(n);
+        BoardRow {
+            pr: summary(p),
+            ci: p.ci,
+            detail: Some(detail(p)),
+        }
+    };
+    CiBoard {
+        // My PRs that are not green: #4815 runs.
+        mine: MINE
+            .iter()
+            .filter(|n| find(**n).ci != Success)
+            .map(|n| mine(*n))
+            .collect(),
+        mine_sync: Some(synced(MIN, None)),
+        mine_total: MINE.len(),
+        mine_unknown: 0,
+        red: vec![BranchRow {
+            tip: red_tip,
+            newer: 0,
+            red_since: RedSince::Commit {
+                oid: landing_oid(4790),
+                at_ms: Some(NOW - find(4790).upd),
+            },
+        }],
+        retried: vec![BranchRow {
+            tip: retried,
+            newer: 0,
+            red_since: RedSince::Unknown,
+        }],
+        branches: REPOS.len(),
+        branches_unknown: 0,
+        landed_synced_at_ms: Some(NOW - MIN),
+        queue: vec![QueueRow {
+            pr: pr(318),
+            entry: detail(find(318)).merge.unwrap().queue.unwrap(),
+            read_at_ms: NOW - MIN,
+        }],
+        outside: 0,
+        mine_outside: 0,
+    }
+}
+
+// ---- :search lock ----
+
+/// What the cache's full-text search finds for `lock`: the PRs whose
+/// title, body or comments hold the word, and the landed commits whose
+/// headline does.
+pub(super) fn found() -> ngt_core::search::Found {
+    use ngt_core::search::{CommitHit, Field, Found, Hit, Part, Snippet};
+    let snip = |parts: &[(&str, bool)], cut_start| Snippet {
+        parts: parts
+            .iter()
+            .map(|(t, hit)| Part {
+                text: (*t).into(),
+                hit: *hit,
+            })
+            .collect(),
+        cut_start,
+        cut_end: false,
+    };
+    let title = |n: u64| {
+        let (before, after) = find(n).title.split_once("lock").unwrap();
+        snip(&[(before, false), ("lock", true), (after, false)], false)
+    };
+    let hit = |n: u64, field, snippet, by: Option<&str>| Hit {
+        pr: pr(n),
+        field: Some(field),
+        snippet,
+        words: field != Field::Comment,
+        by: by.map(str::to_owned),
+        oid: None,
+    };
+    let commit = |n: u64| {
+        let p = find(n);
+        let headline = format!("{} (#{n})", p.title);
+        let (before, after) = headline.split_once("lock").unwrap();
+        CommitHit {
+            repo: full(p.repo),
+            oid: landing_oid(n),
+            snippet: snip(&[(before, false), ("lock", true), (after, false)], false),
+            headline,
+            pr: PrLink::Pr(n),
+            author: Some(p.author.into()),
+            pr_author: Some((Some(p.author.into()), kind(p.author))),
+            landed_at_ms: NOW - p.upd,
+            words: true,
+        }
+    };
+    let body = "Hold the session lock only while the token is read";
+    assert!(BODY_4812.contains(body));
+    let said = "Take a row lock before the retry, or two workers apply it twice.";
+    assert!(conversation(find(1204)).iter().any(|c| c.body == said));
+    let hits = vec![
+        hit(
+            4812,
+            Field::Body,
+            snip(
+                &[
+                    ("Hold the session ", false),
+                    ("lock", true),
+                    (" only while the token is read", false),
+                ],
+                true,
+            ),
+            None,
+        ),
+        hit(
+            1204,
+            Field::Comment,
+            snip(
+                &[
+                    ("Take a row ", false),
+                    ("lock", true),
+                    (" before the retry, or two workers apply it twice.", false),
+                ],
+                false,
+            ),
+            Some(LENA),
+        ),
+        hit(4772, Field::Title, title(4772), None),
+        hit(301, Field::Title, title(301), None),
+    ];
+    let commits = vec![commit(4772), commit(301)];
+    Found {
+        total: hits.len(),
+        hits,
+        commits_total: commits.len(),
+        commits,
+        ..Default::default()
+    }
+}
+
+// ---- activity ----
+
+/// The host's events in the window, oldest first: each merge and each
+/// push of every PR. New branches are events too; the feed hides them.
+#[allow(clippy::type_complexity)]
+fn events() -> Vec<(
+    &'static Pr,
+    &'static str,
+    &'static str,
+    i64,
+    Option<String>,
+    String,
+)> {
+    let mut out = Vec::new();
+    // Each repo's main, oldest landing first.
+    let mut landings: Vec<&Pr> = PRS.iter().filter(|p| p.state == PrState::Merged).collect();
+    landings.sort_by_key(|p| std::cmp::Reverse(p.upd));
+    let mut tips: std::collections::HashMap<&str, String> = Default::default();
+    for p in landings {
+        let before = tips
+            .insert(p.repo, landing_oid(p.number))
+            .unwrap_or_else(|| sha(&format!("{} main before", p.repo)));
+        out.push((
+            p,
+            "pr_merge",
+            merger(p),
+            p.upd,
+            Some(before),
+            landing_oid(p.number),
+        ));
+    }
+    for p in PRS {
+        let first = sha(&format!("first head {}", p.number));
+        let pushes = match p.number {
+            4812 => pushes_4812(),
+            1204 => vec![
+                (p.opened + MIN, "branch_creation", None, reviewed_head(1204)),
+                (p.pushed, "push", Some(reviewed_head(1204)), head(1204)),
+            ],
+            // Mine, after the changes asked for.
+            9935 => vec![
+                (p.opened + MIN, "branch_creation", None, first.clone()),
+                (p.pushed, "force_push", Some(first), head(9935)),
+            ],
+            _ if p.state == PrState::Merged => {
+                vec![(p.opened + MIN, "branch_creation", None, first)]
+            }
+            _ if p.pushed == p.opened => {
+                vec![(p.opened + MIN, "branch_creation", None, head(p.number))]
+            }
+            _ => vec![
+                (p.opened + MIN, "branch_creation", None, first.clone()),
+                (p.pushed, "push", Some(first), head(p.number)),
+            ],
+        };
+        for (ago, kind, before, after) in pushes {
+            out.push((p, kind, p.author, ago, before, after));
+        }
+    }
+    out.retain(|e| e.3 <= ngt_core::events::DEFAULT_SINCE.as_millis() as i64);
+    out.sort_by_key(|e| std::cmp::Reverse(e.3));
+    out
+}
+
+pub(super) fn activity() -> ngt_core::events::Feed {
+    use ngt_core::events::{EventRecord, Feed, FeedRow, HIDDEN_KINDS, Looks, Mark};
+    let all = events();
+    // The store's order is the events' order; my last look was 1 h ago.
+    let looked = NOW - HOUR;
+    let cursor = all.iter().filter(|e| NOW - e.3 < looked).count() as i64;
+    let mut rows: Vec<FeedRow> = all
+        .iter()
+        .enumerate()
+        .map(|(i, (p, what, who, ago, before, after))| {
+            let seq = i as i64 + 1;
+            let merge = *what == "pr_merge";
+            let git_ref = if merge {
+                "refs/heads/main".to_owned()
+            } else {
+                format!("refs/heads/{}", branch(p))
+            };
+            FeedRow {
+                event: EventRecord {
+                    key: format!("activity:{seq}"),
+                    repo_db_id: repo_id(p.repo),
+                    kind: (*what).into(),
+                    git_ref,
+                    before_oid: before.clone(),
+                    after_oid: Some(after.clone()),
+                    actor_login: Some((*who).into()),
+                    actor_db_id: Some(user_id(who)),
+                    actor_kind: kind(who),
+                    occurred_at: utc(NOW - ago),
+                    occurred_at_ms: NOW - ago,
+                },
+                repo: full(p.repo),
+                seq,
+                pr: Some(p.number),
+                // A merge lands one squashed commit; other events have
+                // no count.
+                commits: merge.then_some(1),
+                pr_size: Some(size_of(p)),
+                // The size is the newest head's, later than this push's.
+                pr_size_later: !merge && *after != head(p.number),
+                pr_title: Some(p.title.into()),
+                pr_branch: !merge,
+                on_default: merge,
+                pr_merged: p.state == PrState::Merged,
+                new: seq > cursor,
+            }
+        })
+        .collect();
+    let hidden = rows
+        .iter()
+        .filter(|r| HIDDEN_KINDS.contains(&r.event.kind.as_str()))
+        .count() as u64;
+    rows.retain(|r| !HIDDEN_KINDS.contains(&r.event.kind.as_str()));
+    rows.reverse();
+    Feed {
+        outside: 0,
+        asked: ngt_core::events::RepoAsked::Read,
+        filter: Default::default(),
+        total: rows.len() as u64,
+        new_count: rows.iter().filter(|r| r.new).count() as u64,
+        rows,
+        hidden,
+        repos: REPOS.len() as u64,
+        failing: 0,
+        unsynced: 0,
+        synced_at_ms: Some(NOW - 40_000),
+        complete_since_ms: Some(NOW - 90 * DAY),
+        history: Default::default(),
+        since_ms: Some(NOW - ngt_core::events::DEFAULT_SINCE.as_millis() as i64),
+        last_looked: Some(Looks {
+            cache_id: "c1".into(),
+            base: None,
+            repos: REPOS
+                .iter()
+                .map(|r| {
+                    (
+                        repo_id(r),
+                        Mark {
+                            at_ms: looked,
+                            cursor,
+                        },
+                    )
+                })
+                .collect(),
+        }),
+        looked_at_ms: Some(looked),
+        hid: Default::default(),
+        cursor: all.len() as i64,
+        cache_id: "c1".into(),
+        look_lost: false,
+        problem: None,
+        sync_ended_ms: Some(NOW - 30_000),
+        heat: Default::default(),
+    }
+}
+
+// ---- writes ----
+
+pub(super) fn context() -> ngt_core::review::WriteContext {
+    ngt_core::review::WriteContext {
+        head_oid: head(4812),
+        viewer_is_author: false,
+        is_draft: false,
+        pending: None,
+        reviewers: vec![],
+        state: Some(PrState::Open),
+        ..Default::default()
+    }
+}

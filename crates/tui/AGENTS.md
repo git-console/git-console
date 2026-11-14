@@ -189,6 +189,21 @@ actionable.
   `NGT_SHOTS_THEME=<config name>` draws the pages in a built-in theme
   (NEX-306). `diff code` is the one screen with syntax colour: the
   others never get the colour worker's answer.
+- Demo takes (NEX-390): `shots::demo` drives the app with keys and
+  answers its commands from a demo world (`ochre-labs`, viewer
+  `ana-oc`; `shots/demo/world.rs`); `docs/demo/README.md` turns the
+  takes into the README GIFs and the launch videos. Cargo runs tests in
+  the crate folder: give `NGT_DEMO` an absolute path. A change to a view
+  the films show needs new takes and GIFs (`node docs/demo/record.mjs
+  --takes`, then `--gif --publish`). The take labels are the contract
+  with `docs/demo/films.js`. `shots::demo::takes_hold` runs every take
+  in the normal suite and writes nothing: each named frame names text
+  it must show, a request the world does not answer (and that is not in
+  the allow-list of `Take::answer`) fails, and no frame may show
+  `torben` or `github.com/`. Each world fact has one source (sizes from
+  the patches, CI times from the runs, the queue from `next::derive`):
+  derive a new fact, never type a second copy. A header message goes
+  with `Take::wait`, not with extra keys.
 - The list's preview (NEX-254, `components/preview.rs`) draws its
   facts from the list's row and its description from
   `Update::Preview` (a cache read, `Command::Preview`, sent from
