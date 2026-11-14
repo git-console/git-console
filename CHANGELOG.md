@@ -1770,6 +1770,10 @@ tool copies the matching section into the GitHub release notes.
 - A landing's runs no longer leave "reading the jobs of Tests" in the
   header after the failed job's log opens: the note ends when the read
   it waited for comes (NEX-391).
+- Selected PR previews refresh after 30 seconds even when the PR's head,
+  timestamp and overall CI state stay the same. Nearby rows keep their
+  change-based reads. Refreshes respect focus, rate holds, the budget
+  reserve and the hourly cap. A failed read keeps the stored detail.
 - A stored account rate limit also holds never-visited sections and first-run
   warming. Opening a new section cannot bypass another session's wait.
 - The header names a key group only over a column that holds keys:

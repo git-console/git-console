@@ -17,3 +17,6 @@ actionable.
   review threads, and the declared last-50 conversation window. Report 46
   records their different contracts; a window change does not prove host
   deletion.
+
+- When merging the changelog, keep newer main entries before older branch
+  entries. This leaves the top insertion point free for the next main fix.

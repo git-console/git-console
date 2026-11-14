@@ -783,7 +783,8 @@ pub enum Command {
     /// and activity name theirs by repo and number (NEX-381). Their
     /// detail is fetched in the background when it is older than their
     /// list row, or, for a PR named by number, when the cache does not
-    /// hold it. Replaces the last such list.
+    /// hold it. An active selected preview also refreshes after 30 seconds.
+    /// Replaces the last such list.
     Prefetch(Vec<PrefetchWant>),
     /// Show the section at this index (in the order the session got them).
     Show(usize),
@@ -6098,7 +6099,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         // The open PR and the one its detail fetch reads: the cache passes
         // them over, also when they are wanted by number (NEX-381), so the
         // rows behind them are read now.
-        let skip = self
+        let skip: Vec<PrId> = self
             .open_pr
             .as_ref()
             .map(|(id, _)| id)
@@ -6121,16 +6122,46 @@ impl<P: Provider + Send + Sync> Session<P> {
             })
             .cloned()
             .collect();
+        // Optional detail reads share the account hold across processes.
+        match crate::events::rate_limit_held(&cache, self.clock).await {
+            Ok(None) => {}
+            Ok(Some(e)) | Err(e) => {
+                self.prefetched(&Err::<(), _>(e));
+                return None;
+            }
+        }
+        let selected = match &self.preview {
+            Some(Previewing::Id(id))
+                if matches!(self.prefetch_wanted.first(), Some(PrefetchWant::Id(wanted)) if wanted == id)
+                    && !skip.contains(id) =>
+            {
+                Some(id.clone())
+            }
+            _ => None,
+        };
         // One read of a few columns: the loop waits for it.
-        let picks = cache
-            .prefetch_picks(wanted, skip)
-            .await
-            .unwrap_or_else(|e| {
-                tracing::warn!("cannot read a PR to prefetch: {}", e.log_text());
-                Vec::new()
-            });
+        let plan = match cache.prefetch_plan(wanted, skip, selected.clone()).await {
+            Ok(plan) => plan,
+            Err(e) => {
+                self.prefetched(&Err::<(), _>(e));
+                return None;
+            }
+        };
+        let mut picks = plan.picks;
+        let mut next = now + ms(PREFETCH_RECHECK);
+        if let (Some(id), Some((node, fetched))) = (selected, plan.selected) {
+            let due = if fetched > now.saturating_add(crate::time::CLOCK_STEP_MS) {
+                now
+            } else {
+                fetched.saturating_add(ms(schedule::FOCUSED))
+            };
+            next = next.min(due);
+            if due <= now && !picks.iter().any(|(_, read)| matches!(read, PrefetchRead::Detail { id: picked, .. } if *picked == id)) {
+                picks.insert(0, (PrefetchWant::Id(id.clone()), PrefetchRead::Detail { id, node_id: node }));
+            }
+        }
         if picks.is_empty() {
-            self.prefetch_next_ms = Some(now + ms(PREFETCH_RECHECK));
+            self.prefetch_next_ms = Some(next);
             return None;
         }
         let room = PREFETCH_PER_HOUR - self.prefetch_starts.len();
@@ -7285,6 +7316,10 @@ pub async fn run<P, C, F>(
                 }
                 Some(Command::Preview(id)) => {
                     s.want_preview(Previewing::Id(id.clone()));
+                    // A fresh selected detail still needs an age deadline.
+                    if prefetch_pending.is_none() && matches!(s.prefetch_wanted.first(), Some(PrefetchWant::Id(wanted)) if *wanted == id) {
+                        s.prefetch_next_ms = Some(clock());
+                    }
                     preview_pending = s.read_preview();
                     refresh_due = false;
                     if preview_pending.is_none() {

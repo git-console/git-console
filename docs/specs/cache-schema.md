@@ -776,7 +776,7 @@ only when the stored field of its own direction is 0.
     `last_attempt_at_ms`.
     The snapshot also keeps the host's `updatedAt` of the PR it saw
     (`pr_updated_at_ms`, schema step 24, NEX-94). Prefetch reads a PR again
-    only when its list row is newer, or the column is NULL (stored before):
+    when its list row is newer, or the column is NULL (stored before):
     both times are the host's, so a wrong local clock cannot loop it. It
     also reads it again for another head or CI state than the row shows
     (rule 60). A PR wanted by repo and number (landed and activity,
@@ -1904,7 +1904,8 @@ only when the stored field of its own direction is 0.
       they were read with; a NULL state keeps the time rule.
     - Prefetch reads a detail again when its head or state differs from
       the row's: a finished check does not move `updatedAt`. The read
-      stores the row's state again, so the same state never reads twice.
+      stores the row's state again. An active selected preview also ages
+      out as described under Background detail batches.
 59. A push's PR by its branch (schema step 60, NEX-281).
     - A force push rewrites the commits a PR held, so no stored head or
       commit links it. The feed read (`link_by_branch`, in its read
@@ -2268,9 +2269,18 @@ transaction. A missing neighbour does not discard a good result. A row
 with another stable identity is rejected before storage. Cancelled reads
 can leave complete rows already committed; they cannot leave half a row.
 
+An active selected PR preview also reads again 30 seconds after its
+stored complete detail read, even if the PR's timestamp, head and CI state
+stay the same. For example, a different check can fail while CI stays red.
+Selecting an older detail makes it due after the cursor dwell. Nearby rows
+still read only when missing or changed. A preview command alone reads
+the cache; the row must also be first in the wanted prefetch list.
+
 The 300-per-hour prefetch cap counts PRs, including starts later cancelled,
 not HTTP batches. Dwell, presence, account scope, rate reserve and backoff
-still apply. A host that stops a costly batch uses single reads for the
+still apply, including stored account holds from other processes. A failed
+refresh keeps the detail and its read time. A host that stops a costly batch
+uses single reads for the
 rest of the connection. An auth, rate or network failure stops the batch;
 it does not start a round of smaller requests.
 
@@ -2311,8 +2321,8 @@ No CLI or MCP command starts this optional work.
   takes its bodies and search terms (rule 58). A migration that waited
   for another one's lock runs no step again.
 - A detail keeps the CI state of its checks; a sync that sees the same
-  state does not change it, and prefetch reads a detail again only for
-  another state or head (rule 60).
+  state does not change it. Changed facts invalidate a detail, and an
+  active selected preview also refreshes after 30 seconds (rule 60).
 - A world sync stores each `[changes] repos` name GitHub did not find
   with the lookup's time; a later find and a name the config drops
   remove it; a lookup that failed another way (the network) adds no row

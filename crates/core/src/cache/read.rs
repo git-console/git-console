@@ -1599,6 +1599,15 @@ pub(super) fn find_pr(
     }))
 }
 
+/// Narrow facts for prefetch scheduling. No body or detail is parsed.
+#[derive(Debug, Default)]
+pub struct PrefetchPlan {
+    /// Missing or changed details, or an unstored PR by number, in wanted order.
+    pub picks: Vec<(PrefetchWant, PrefetchRead)>,
+    /// The selected row's node ID and complete detail read time.
+    pub selected: Option<(String, i64)>,
+}
+
 /// A PR the prefetch may read (NEX-94): a list row's PR by stable ID,
 /// or a landed or activity row's PR by repo and number (NEX-381).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -1640,7 +1649,17 @@ pub(super) fn prefetch_pick(
     wants: &[PrefetchWant],
     skip: &[PrId],
 ) -> Result<Vec<(PrefetchWant, PrefetchRead)>> {
-    let mut picks: Vec<(PrefetchWant, PrefetchRead)> = Vec::new();
+    prefetch_plan(conn, host, wants, skip, None).map(|plan| plan.picks)
+}
+
+pub(super) fn prefetch_plan(
+    conn: &Connection,
+    host: &Host,
+    wants: &[PrefetchWant],
+    skip: &[PrId],
+    selected: Option<&PrId>,
+) -> Result<PrefetchPlan> {
+    let mut plan = PrefetchPlan::default();
     let err = |e| Error::cache("read a PR to prefetch", e);
     let mut stmt = conn
         .prepare_cached(
@@ -1648,7 +1667,8 @@ pub(super) fn prefetch_pick(
                     d.pr_pk IS NOT NULL
                       AND (d.head_oid IS NOT p.head_sha
                            OR (d.ci_state IS NOT NULL
-                               AND d.ci_state <> coalesce(p.ci_state, '')))
+                               AND d.ci_state <> coalesce(p.ci_state, ''))),
+                    d.fetched_at_ms
              FROM pull_requests p
              JOIN repos r ON r.repo_db_id = p.repo_db_id
              LEFT JOIN pr_detail_state d ON d.pr_pk = p.pk
@@ -1663,8 +1683,8 @@ pub(super) fn prefetch_pick(
                 Some(id) => id,
                 // A read by number goes alone, and ends a batch of
                 // details: the rows keep their order (NEX-381).
-                None if picks.is_empty() => {
-                    picks.push((want.clone(), PrefetchRead::Number));
+                None if plan.picks.is_empty() => {
+                    plan.picks.push((want.clone(), PrefetchRead::Number));
                     break;
                 }
                 None => break,
@@ -1685,24 +1705,30 @@ pub(super) fn prefetch_pick(
                         r.get::<_, i64>(1)?,
                         r.get::<_, Option<i64>>(2)?,
                         r.get::<_, bool>(3)?,
+                        r.get::<_, Option<i64>>(4)?,
                     ))
                 },
             )
             .optional()
             .map_err(err)?;
-        if let Some((node_id, updated, seen, other)) = row
-            && (other || seen.is_none_or(|seen| updated > seen))
-        {
-            let picked = |(_, read): &(PrefetchWant, PrefetchRead)| matches!(read, PrefetchRead::Detail { id: p, .. } if *p == id);
-            if !picks.iter().any(picked) {
-                picks.push((want.clone(), PrefetchRead::Detail { id, node_id }));
+        if let Some((node_id, updated, seen, other, fetched)) = row {
+            if selected == Some(&id) {
+                plan.selected = fetched.map(|at| (node_id.clone(), at));
             }
-            if picks.len() == crate::provider::DETAIL_BATCH {
+            if !(other || seen.is_none_or(|seen| updated > seen)) {
+                continue;
+            }
+            let picked = |(_, read): &(PrefetchWant, PrefetchRead)| matches!(read, PrefetchRead::Detail { id: p, .. } if *p == id);
+            if !plan.picks.iter().any(picked) {
+                plan.picks
+                    .push((want.clone(), PrefetchRead::Detail { id, node_id }));
+            }
+            if plan.picks.len() == crate::provider::DETAIL_BATCH {
                 break;
             }
         }
     }
-    Ok(picks)
+    Ok(plan)
 }
 
 pub(super) fn get_pr(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>> {

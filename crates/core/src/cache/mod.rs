@@ -20,7 +20,7 @@ pub use read::Window;
 pub use read::bodies_code;
 pub use read::{
     CheckMedian, MEDIAN_FROM, PrDetailView, PrDetailsView, PrPreview, PrSummary, PrView,
-    PrefetchRead, PrefetchWant, ScheduleState, SectionView, SyncError, SyncStatus,
+    PrefetchPlan, PrefetchRead, PrefetchWant, ScheduleState, SectionView, SyncError, SyncStatus,
 };
 pub use write::{
     CheckKind, CheckRecord, CommentRecord, CommitMessage, Conversation, ConversationComment,
@@ -1415,6 +1415,19 @@ impl Cache {
     ) -> Result<Vec<(PrefetchWant, PrefetchRead)>> {
         let host = self.account.host.clone();
         self.read(move |conn| read::prefetch_pick(conn, &host, &wants, &skip))
+            .await
+    }
+
+    /// Missing or changed details, and the selected row's full-detail time.
+    /// The caller applies its age policy only to that selected row.
+    pub async fn prefetch_plan(
+        &self,
+        wants: Vec<PrefetchWant>,
+        skip: Vec<PrId>,
+        selected: Option<PrId>,
+    ) -> Result<PrefetchPlan> {
+        let host = self.account.host.clone();
+        self.read(move |conn| read::prefetch_plan(conn, &host, &wants, &skip, selected.as_ref()))
             .await
     }
 

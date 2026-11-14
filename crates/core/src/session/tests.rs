@@ -19332,3 +19332,152 @@ async fn a_shared_rate_hold_stops_a_never_visited_section_until_expiry() {
     );
     run.quit().await;
 }
+
+/// Two complete red details whose list and detail facts agree. Keep the
+/// search fake on those same facts so a section read cannot change them.
+async fn stable_preview_session(name: &str) -> (Run, Arc<State>, Dir, i64) {
+    let (run, state, dir) = prefetch_session(name, 2).await;
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let rows: Vec<_> = (1..=2)
+        .map(|n| {
+            let mut p = waiting_pr(n);
+            p.details.as_mut().unwrap().ci_state = Some(CiState::Failure);
+            p
+        })
+        .collect();
+    *state.fallback.lock().unwrap() = Some(rows.clone());
+    let read_at = clock();
+    for row in &rows {
+        let mut d = detail_of(row.number, "FAILURE");
+        d.pr = row.clone();
+        d.checks[0].name = "old failure".into();
+        cache.record_pr_detail(read_at, d).await.unwrap();
+    }
+    let mut changed = detail_of(1, "FAILURE");
+    changed.pr = rows[0].clone();
+    changed.checks[0].name = "another failure".into();
+    state.details.lock().unwrap().push_back(Ok(changed));
+    (run, state, dir, read_at)
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_selected_preview_refreshes_checks_without_a_rollup_change() {
+    fresh_clock();
+    let (mut run, state, dir, read_at) = stable_preview_session("preview-stable-rollup").await;
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    // Another process has a long section walk. Its claim must not delay
+    // the preview, and a section sync must not mask the preview deadline.
+    cache
+        .claim_sync(
+            Section::review_queue().key,
+            clock(),
+            clock() + ms_of(10 * MIN),
+            true,
+        )
+        .await
+        .unwrap();
+    run.send(Command::Prefetch(by_id([pr_id(1), pr_id(2)])))
+        .await;
+    tokio::time::sleep(20 * SEC).await;
+    run.send(Command::Preview(pr_id(1))).await;
+    run.until(|u| matches!(u, Update::Preview { pr: Some(p), .. } if p.detail.as_ref().is_some_and(|d| d.checks[0].name == "old failure"))).await;
+    tokio::time::sleep(9 * SEC).await;
+    assert!(
+        state.detail_calls.lock().unwrap().is_empty(),
+        "fresh detail is not fetched again"
+    );
+    detail_calls_reach(&state, 1, 2 * SEC).await;
+    run.until(|u| matches!(u, Update::Preview { pr: Some(p), .. } if p.detail.as_ref().is_some_and(|d| d.checks[0].name == "another failure"))).await;
+    assert_eq!(
+        *state.detail_nodes.lock().unwrap(),
+        ["PR_1"],
+        "only the selected preview ages out"
+    );
+    assert_eq!(
+        cache
+            .get_pr_preview(pr_id(2))
+            .await
+            .unwrap()
+            .unwrap()
+            .detail
+            .unwrap()
+            .fetched_at_ms,
+        read_at
+    );
+    run.quit().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn selected_preview_refresh_obeys_account_hold_budget_and_focus() {
+    fresh_clock();
+    let (mut run, state, dir, _) = stable_preview_session("preview-shared-hold").await;
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    cache.hold_events(clock() + 60_000).await.unwrap();
+    run.send(Command::Preview(pr_id(1))).await;
+    run.until(|u| matches!(u, Update::Preview { .. })).await;
+    run.send(Command::Prefetch(by_id([pr_id(1)]))).await;
+    tokio::time::sleep(31 * SEC).await;
+    assert!(
+        state.detail_calls.lock().unwrap().is_empty(),
+        "the account hold stops preview refresh"
+    );
+    *state.budget.lock().unwrap() = Some(crate::provider::Budget {
+        limit: 5000,
+        remaining: 0,
+        reset_ms: clock() + 60_000,
+    });
+    tokio::time::sleep(30 * SEC).await;
+    assert!(
+        state.detail_calls.lock().unwrap().is_empty(),
+        "the budget reserve stops preview refresh"
+    );
+    run.send(Command::Focus(false)).await;
+    tokio::time::sleep(35 * SEC).await;
+    assert!(
+        state.detail_calls.lock().unwrap().is_empty(),
+        "focus stops preview refresh after the hold and budget reset"
+    );
+    run.send(Command::Focus(true)).await;
+    detail_calls_reach(&state, 1, 2 * SEC).await;
+    run.until(|u| matches!(u, Update::Preview { pr: Some(p), .. } if p.detail.as_ref().is_some_and(|d| d.checks[0].name == "another failure"))).await;
+    assert_eq!(*state.detail_nodes.lock().unwrap(), ["PR_1"]);
+    run.quit().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_selected_preview_refresh_keeps_the_stored_detail() {
+    fresh_clock();
+    let (mut run, state, dir, read_at) = stable_preview_session("preview-refresh-failure").await;
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    cache
+        .claim_sync(
+            Section::review_queue().key,
+            clock(),
+            clock() + ms_of(10 * MIN),
+            true,
+        )
+        .await
+        .unwrap();
+    *state.details.lock().unwrap() = VecDeque::from([Err(Error::Network {
+        host: "github.com".into(),
+        message: "offline".into(),
+    })]);
+    run.send(Command::Preview(pr_id(1))).await;
+    run.until(|u| matches!(u, Update::Preview { .. })).await;
+    run.send(Command::Prefetch(by_id([pr_id(1)]))).await;
+    detail_calls_reach(&state, 1, 32 * SEC).await;
+    tokio::time::sleep(10 * SEC).await;
+    let stored = cache.get_pr_preview(pr_id(1)).await.unwrap().unwrap();
+    let detail = stored.detail.unwrap();
+    assert_eq!(detail.checks[0].name, "old failure");
+    assert_eq!(
+        detail.fetched_at_ms, read_at,
+        "failure never advances the stored read time"
+    );
+    assert_eq!(
+        state.detail_calls.lock().unwrap().len(),
+        1,
+        "failure keeps the existing retry backoff"
+    );
+    run.quit().await;
+}

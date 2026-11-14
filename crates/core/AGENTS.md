@@ -9,6 +9,11 @@ actionable.
 - Section schedules combine their own wait with `world_hold` in one read
   transaction, including keys with no row. Warming checks the same account
   hold before its host read; a hold is not a sync attempt.
+- When joining appended session tests, keep the rest of main too,
+  including fake-provider fields and test modules added elsewhere.
+- A selected PR preview uses the complete detail's read time for its
+  30-second refresh deadline. Nearby rows stay change-based. Keep this
+  optional work behind dwell, focus, account holds and the hourly cap.
 - First-run section warming uses `Paging.pages = Some(1)` and
   `record_section_page`. It never claims a full sync. Keep it behind
   account verification, visible work, focus, budget reserve and backoff.
