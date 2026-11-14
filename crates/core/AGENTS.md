@@ -6,6 +6,9 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- `fetch_by_number` stores the host answer and returns its stable ID.
+  Find reads `get_pr_summary`; fetched previews read `get_pr_preview`.
+  Do not read a full `PrView` to discard most of it.
 - Preview reads return `PrPreview`, not a partial `PrView`. Its detail
   is complete. Skip only the full view's unused files, overlap,
   comparisons, landing history and comment-code parsing. Keep displayed

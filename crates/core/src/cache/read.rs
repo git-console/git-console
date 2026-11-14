@@ -1609,6 +1609,34 @@ pub(super) fn get_pr(conn: &Connection, host: &Host, id: &PrId) -> Result<Option
     Ok(view)
 }
 
+/// One summary, without the body, full file lists or parsed comments.
+pub(super) fn get_pr_summary(
+    conn: &Connection,
+    host: &Host,
+    id: &PrId,
+) -> Result<Option<PrSummary>> {
+    if &id.host != host {
+        return Ok(None);
+    }
+    let sql = format!(
+        "SELECT {LIST_COLUMNS} FROM pull_requests p
+         JOIN repos r ON r.repo_db_id = p.repo_db_id
+         WHERE p.repo_db_id = ?1 AND p.number = ?2"
+    );
+    conn.query_row(
+        &sql,
+        params![
+            to_i64(id.repo_db_id, "repo ID")?,
+            to_i64(id.number, "PR number")?
+        ],
+        |row| Ok(raw(row)),
+    )
+    .optional()
+    .map_err(|e| Error::cache("read PR summary", e))?
+    .map(|row| row?.into_summary(host))
+    .transpose()
+}
+
 fn pr_head(
     conn: &Connection,
     host: &Host,

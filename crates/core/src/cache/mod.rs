@@ -1339,6 +1339,13 @@ impl Cache {
         self.read(move |conn| read::get_pr(conn, &host, &id)).await
     }
 
+    /// One stored summary, without its body or full-view data.
+    pub async fn get_pr_summary(&self, id: PrId) -> Result<Option<PrSummary>> {
+        let host = self.account.host.clone();
+        self.read(move |conn| read::get_pr_summary(conn, &host, &id))
+            .await
+    }
+
     /// Only the stored facts used by the preview, in one read snapshot.
     pub async fn get_pr_preview(&self, id: PrId) -> Result<Option<PrPreview>> {
         let host = self.account.host.clone();

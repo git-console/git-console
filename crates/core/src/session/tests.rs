@@ -4341,6 +4341,79 @@ async fn a_previews_host_read_stores_the_pr_or_says_why() {
     assert!(cache.get_pr(pr_id(6)).await.unwrap().is_none());
 }
 
+/// Find and a fetched preview do not depend on unused full-view tables.
+#[tokio::test(start_paused = true)]
+async fn find_and_fetched_previews_skip_full_view_reads() {
+    fresh_clock();
+    let (mut run, state, dir) = open_session("fetch-narrow-reads").await;
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let reviewed = |number, conclusion| {
+        let mut d = detail_of(number, conclusion);
+        d.pr = waiting_pr(number);
+        d.pr.details.as_mut().unwrap().my_review = Some(Some(crate::review::ReviewedAt {
+            commit_oid: "b".repeat(40),
+            submitted_at_ms: 1,
+        }));
+        d
+    };
+    let initial = reviewed(1, "SUCCESS");
+    *state.fallback.lock().unwrap() = Some(vec![initial.pr.clone()]);
+    cache.record_pr_detail(clock(), initial).await.unwrap();
+    let conn = rusqlite::Connection::open(cache.path()).unwrap();
+    conn.execute_batch("ALTER TABLE review_changes RENAME TO review_changes_unused")
+        .unwrap();
+    assert!(cache.get_pr(pr_id(1)).await.is_err());
+
+    run.send(Command::Find(target("org/app", 1))).await;
+    let u = run
+        .until(|u| matches!(u, Update::Found { .. } | Update::FindFailed { .. }))
+        .await;
+    assert_eq!(found_number(&u), Some(1), "{u:?}");
+    state
+        .by_number
+        .lock()
+        .unwrap()
+        .extend([Ok(reviewed(5, "SUCCESS")), Ok(reviewed(6, "FAILURE"))]);
+    run.send(Command::Find(target("org/app", 5))).await;
+    let u = run
+        .until(|u| matches!(u, Update::Found { .. } | Update::FindFailed { .. }))
+        .await;
+    assert_eq!(found_number(&u), Some(5), "{u:?}");
+    assert_eq!(
+        cache.get_pr_summary(pr_id(5)).await.unwrap().unwrap().id,
+        pr_id(5)
+    );
+    run.send(Command::FetchPreview(numbered(6))).await;
+    let u = run
+        .until(|u| {
+            matches!(
+                u,
+                Update::PreviewNumber { .. } | Update::PreviewNumberFailed { .. }
+            )
+        })
+        .await;
+    assert_eq!(previewed_number(&u), Some((6, Some(6))), "{u:?}");
+    let Update::PreviewNumber {
+        view: Some(view), ..
+    } = u
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        view.detail.as_ref().unwrap().checks[0]
+            .conclusion
+            .as_deref(),
+        Some("FAILURE")
+    );
+    assert_eq!(
+        cache.get_pr_preview(pr_id(6)).await.unwrap().as_ref(),
+        Some(view.as_ref())
+    );
+    conn.execute_batch("ALTER TABLE review_changes_unused RENAME TO review_changes")
+        .unwrap();
+    run.quit().await;
+}
+
 /// One host read runs at a time. A newer one waits, and replaces one
 /// that waits; a new selection drops a waiting read of another PR.
 #[tokio::test(start_paused = true)]

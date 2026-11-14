@@ -2324,6 +2324,37 @@ async fn preview_reads_match_full_facts_without_loading_files() {
     assert!(cache.get_pr_preview(id(1, 1)).await.is_err());
 }
 
+/// Find needs only a summary, even when body and detail tables cannot be read.
+#[tokio::test]
+async fn summary_reads_skip_bodies_and_detail() {
+    let dir = Dir::new("summary-projection");
+    let cache = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+    cache
+        .record_pr_detail(200, detail(vec![check("run:1", "SUCCESS")], vec![]))
+        .await
+        .unwrap();
+    let expected = cache.get_pr(id(1, 1)).await.unwrap().unwrap().summary;
+    assert_eq!(
+        cache.get_pr_summary(id(1, 1)).await.unwrap(),
+        Some(expected.clone())
+    );
+    let conn = Connection::open(cache.path()).unwrap();
+    conn.execute_batch(
+        "ALTER TABLE pr_bodies RENAME TO pr_bodies_unused;
+        ALTER TABLE pr_checks RENAME TO pr_checks_unused",
+    )
+    .unwrap();
+    assert!(cache.get_pr(id(1, 1)).await.is_err());
+    assert_eq!(
+        cache.get_pr_summary(id(1, 1)).await.unwrap(),
+        Some(expected)
+    );
+    assert!(cache.get_pr_summary(id(1, 2)).await.unwrap().is_none());
+    let mut foreign = id(1, 1);
+    foreign.host = Host::parse("elsewhere.example").unwrap();
+    assert!(cache.get_pr_summary(foreign).await.unwrap().is_none());
+}
+
 async fn stored(cache: &Cache) -> PrDetailView {
     cache
         .get_pr(id(1, 1))

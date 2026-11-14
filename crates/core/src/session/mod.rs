@@ -1884,16 +1884,14 @@ enum PreviewRead {
     Runs(Box<crate::landed::LandingRuns>),
 }
 
-/// Read PR `number` of `full_name` from the host, store it, and read it
-/// back as stored: `find` and the preview's host read (founder,
-/// 2026-11-05) share it.
+/// Fetch and store a PR. Each caller then reads the stored facts it uses.
 async fn fetch_by_number<P: Provider>(
     provider: &P,
     cache: &Cache,
     clock: Clock,
     full_name: &str,
     number: u64,
-) -> Result<PrView> {
+) -> Result<PrId> {
     let started = clock();
     let detail = provider.pr_by_number(full_name, number).await?;
     let id = PrId {
@@ -1902,10 +1900,7 @@ async fn fetch_by_number<P: Provider>(
         number: detail.pr.number,
     };
     cache.record_pr_detail(started, detail).await?;
-    cache
-        .get_pr(id)
-        .await?
-        .ok_or_else(|| Error::Internal("the fetched PR is not in the cache".into()))
+    Ok(id)
 }
 
 /// Work that runs while the loop serves commands.
@@ -2028,7 +2023,7 @@ enum Done<P> {
     /// A cached preview and the account/scopes it was read with.
     Previewed(Previewing, Cache, Result<PreviewRead>),
     /// A preview's PR read from the host, and the cache it wrote to.
-    PreviewFetched(PrNumber, PathBuf, Result<Box<PrView>>),
+    PreviewFetched(PrNumber, PathBuf, Result<Box<PrPreview>>),
     /// `:next`'s sync, the cache of the account it wrote, and whether it
     /// read details (an asked sync, not the alert round).
     NextSynced(PathBuf, bool, Result<()>),
@@ -3085,10 +3080,10 @@ impl<P: Provider + Send + Sync> Session<P> {
             },
         };
         if let Some(id) = id {
-            let u = match cache.get_pr(id).await {
+            let u = match cache.get_pr_summary(id).await {
                 Ok(Some(pr)) => Update::Found {
                     target: target.clone(),
-                    pr: Box::new(pr.summary),
+                    pr: Box::new(pr),
                 },
                 Ok(None) => failed(
                     ErrorCode::NotFound,
@@ -3108,9 +3103,15 @@ impl<P: Provider + Send + Sync> Session<P> {
         let clock = self.clock;
         // A `:` bar read: the user waits for it (NEX-154).
         let fetch = Box::pin(as_user(async move {
-            let result = fetch_by_number(provider.as_ref(), &cache, clock, &full_name, number)
-                .await
-                .map(|pr| pr.summary);
+            let result = async {
+                let id =
+                    fetch_by_number(provider.as_ref(), &cache, clock, &full_name, number).await?;
+                cache
+                    .get_pr_summary(id)
+                    .await?
+                    .ok_or_else(|| Error::Internal("the fetched PR is not in the cache".into()))
+            }
+            .await;
             Done::Found(target, cache.path().to_owned(), Box::new(result))
         }));
         (true, Some(fetch))
@@ -6118,9 +6119,16 @@ impl<P: Provider + Send + Sync> Session<P> {
         let clock = self.clock;
         // The user waits for it, as for a `:` bar read (NEX-154).
         Some(Box::pin(as_user(async move {
-            let result = fetch_by_number(provider.as_ref(), &cache, clock, &pr.repo, pr.number)
-                .await
-                .map(Box::new);
+            let result = async {
+                let id =
+                    fetch_by_number(provider.as_ref(), &cache, clock, &pr.repo, pr.number).await?;
+                cache
+                    .get_pr_preview(id)
+                    .await?
+                    .map(Box::new)
+                    .ok_or_else(|| Error::Internal("the fetched PR is not in the cache".into()))
+            }
+            .await;
             Done::PreviewFetched(pr, cache.path().to_owned(), result)
         })))
     }
@@ -6129,7 +6137,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         &mut self,
         pr: PrNumber,
         cache: PathBuf,
-        result: Result<Box<PrView>>,
+        result: Result<Box<PrPreview>>,
     ) -> bool {
         self.preview_fetching = None;
         if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
@@ -6138,7 +6146,7 @@ impl<P: Provider + Send + Sync> Session<P> {
         let u = match result {
             Ok(view) => Update::PreviewNumber {
                 pr,
-                view: Some(Box::new((*view).into())),
+                view: Some(view),
             },
             Err(e) => Update::PreviewNumberFailed {
                 pr,

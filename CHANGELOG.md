@@ -1048,6 +1048,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- Find reads only a stored PR summary. A preview fetched from the host
+  reads only preview facts after storage. Both skip unused full PR view
+  data and keep errors in the facts they use.
 - PR previews read only the cache data they use. They reuse wrapped
   descriptions and sorted checks when that content stays the same.
 - The whole compare's diff reads the file in view next (NEX-370). When
