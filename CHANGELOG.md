@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `f` in the PR list offers every field of its `/` filter (NEX-399):
+  `author-kind:`, `is:`, `ci:` and `review:` join the authors, repos,
+  orgs and labels, in the order the help gives them, as in `:next`.
+  CI or a review that ngt has not read shows as `unknown`, its own
+  value. Each count is the rows its term keeps. The help calls the key
+  "filter by value", as in the feeds.
 - `ngt ci failures` says whether each failed job is the PR's (NEX-386).
   Each `job` record adds `base_state`: the same job (workflow and name)
   on the tip of the PR's base branch now is `red`, `green`, `running`,
@@ -1085,6 +1091,17 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- `f` in every view offers only values that narrow the rows
+  (NEX-399). A value that every row has (`is:open` in a list of open
+  PRs, the one actor of a feed) is not offered, unless its term is in
+  the `/` text, so Enter can take it out. `is:bot` is not offered:
+  `author-kind:bot` keeps the same rows, and `/` still takes it. State
+  values keep a fixed order, not the counts' order, so a value does not
+  move between opens: `ci:` worst first (`fail`, `pending`, `pass`,
+  `none`, `unknown`; landed `fail`, `running`, `pass`, `cancelled`,
+  `none`, `unknown`), `review:` the most to do first (`changes`,
+  `required`, `approved`, `unknown`). The `/` completion and the error
+  for an unknown value list them in the same order.
 - Landed and Activity prefetch the PRs of the chosen row and the 5 rows
   ahead (NEX-381), as the PR list, `:next`, search and the CI board do,
   so Enter on a landing or a push opens without a wait. The rules are

@@ -128,7 +128,7 @@ each one.
 | `e` | PR | reply to the chosen thread |
 | `e` | diff | 20 more lines around a hunk: the first gap below the sticky rows, in the current hunk first (NEX-295) |
 | `E` | diff | whole file, or hunks only |
-| `f` | list, activity, landed, `:next`, `:ci` | filter by a value of the rows shown; Enter adds or removes its term in `/`. In activity's By PR a value counts the PRs that have an event with it: the PRs its term keeps (NEX-314). In activity a PR shows its stored title beside its number, and typed text finds it by its title too (NEX-339) |
+| `f` | list, activity, landed, `:next`, `:ci` | filter by a value of the rows shown, for each field of the view's `/` (the list's `is:`, `ci:`, `review:` and `author-kind:` too, NEX-399). A value that every row has is not offered unless its term is in `/`; state values keep a fixed order. Enter adds or removes its term in `/`. In activity's By PR a value counts the PRs that have an event with it: the PRs its term keeps (NEX-314). In activity a PR shows its stored title beside its number, and typed text finds it by its title too (NEX-339) |
 | `f` | diff | deprecated: as Tab, then `/`; Esc in its input goes back to the diff. It leaves a note and goes in the next release (NEX-298) |
 | `h` `l` `0` | diff, log | scroll sideways |
 | `l` `h` | x-ray | unfold, fold. A replaced version starts folded (NEX-348) |

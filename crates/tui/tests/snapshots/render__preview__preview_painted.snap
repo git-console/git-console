@@ -9,7 +9,7 @@ ccccc
   account  torben@github.com            enter   open            o open in browser       /      filter           : command               C checks
   showing  7 PRs                        j/k     move                                    r      sync             A activity              d diff
   sort     newest update first          tab/1-9 section                                 p      preview          L landed                O overlap
-  filter   none                         q       quit                                    ctrl-d drafts           ? all keys              f values
+  filter   none                         q       quit                                    ctrl-d drafts           ? all keys              f filter by value
 
  1 Needs my review 7   2 My PRs   3 Failing checks   4 Involved   ── sort updated ▾ ────────────────────────────────────────────────────────────────────────────
 ..................cc

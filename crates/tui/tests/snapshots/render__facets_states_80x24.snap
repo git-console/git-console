@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/render.rs
+expression: screen
+---
+" ngt                                                              synced 1m ago "
+" [1 Needs my review (7)]  2  3  4  ── sort: updated ▾ ──────────────────────────"
+" C R┌ filter by value ─────────────────────────────────────────────────────┐UPD "
+"›✗ ◦│ f                                                                    │12m "
+" ◉ ◦│                                                                      │ 1h "
+" ✓ ✓│    org/mobile-ios  1                                                 │ 3h "
+" ✓ ◦│    org/web-app  1                                                    │ 5h "
+" ! ◦│ LABEL                                                                │23h "
+" - -│    dependencies  1                                                   │ 4d "
+" ? ?│ IS                                                                   │ 2w "
+"    │    draft  1                                                          │    "
+"    │ CI                                                                   │    "
+"    │    fail  2                                                           │    "
+"    │    pending  1                                                        │    "
+"    │    pass  2                                                           │    "
+"    │    none  1                                                           │    "
+"    │    unknown  1                                                        │    "
+"    │ REVIEW                                                               │    "
+"    │    required  4                                                       │    "
+"    │    approved  1                                                       │    "
+"    │›   unknown  1                                                        │    "
+"    └ type to find · enter add or remove · esc close ──────────────────────┘    "
+"                                                              torben@github.com "
+" enter open                                                                     "

@@ -643,7 +643,9 @@ fn app_with_many_facets() -> (ngt_tui::app::App, queue::Sink) {
 
 /// NEX-159: `f` at the list limit. Opening it counts the facets of 1,000
 /// rows; each letter typed finds in them; a choice filters the list.
-/// Each repaints within the frame budget.
+/// NEX-399: it counts every field of `/` (the fixture holds each CI,
+/// review, kind and draft state), and a move in it, or a state value
+/// chosen, repaints too. Each repaints within the frame budget.
 #[test]
 #[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
 fn the_facet_popup_at_the_list_limit_repaints_within_budget() {
@@ -669,9 +671,33 @@ fn the_facet_popup_at_the_list_limit_repaints_within_budget() {
         }
         timed(&mut app, KeyEvent::from(KeyCode::Enter));
         timed(&mut app, KeyEvent::from(KeyCode::Char('f')));
+        for key in [KeyCode::PageDown, KeyCode::PageDown, KeyCode::Down] {
+            timed(&mut app, KeyEvent::from(key));
+        }
+        for key in [KeyCode::PageUp, KeyCode::Up] {
+            timed(&mut app, KeyEvent::from(key));
+        }
         timed(&mut app, KeyEvent::from(KeyCode::Esc));
+        // Adds `ci:unknown`, then takes it out again.
+        for _ in 0..2 {
+            timed(&mut app, KeyEvent::from(KeyCode::Char('f')));
+            for c in "ci:unknown".chars() {
+                timed(&mut app, KeyEvent::from(KeyCode::Char(c)));
+            }
+            timed(&mut app, KeyEvent::from(KeyCode::Enter));
+        }
     }
     within_budget("facet key to frame", times);
+    // The picker counted the state fields: `ci:unknown` was there to add.
+    app.handle_key(KeyEvent::from(KeyCode::Char('f')));
+    for c in "ci:unknown".chars() {
+        app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+    }
+    app.handle_key(KeyEvent::from(KeyCode::Enter));
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    let screen = check.backend().to_string();
+    assert!(screen.contains("[ci:unknown]"), "{screen}");
 }
 
 /// NEX-159: `s` at the list limit: each order sorts 1,000 rows in memory,

@@ -240,11 +240,11 @@ author or a label. `-` before a term excludes. `|` inside a term is OR:
 | `repo:x` | `owner/repo` holds `x`; a full `owner/name` is that repo only: `repo:org/api` is not `org/api-gateway`, while `repo:org/` holds all of `org` (NEX-269) |
 | `org:x` | the owner is `x`, whole (NEX-269) |
 | `label:x` | a label holds `x` |
-| `is:draft`, `is:open`, `is:closed`, `is:merged`, `is:bot` | the state; `is:bot` as `author-kind:bot` |
+| `is:open`, `is:draft`, `is:merged`, `is:closed`, `is:bot` | the state; `is:bot` as `author-kind:bot` |
 | `author-kind:bot`, `author-kind:user` | the author's account type as GitHub gives it (NEX-237; also in `:next`): `bot` is an app (Copilot, Dependabot), `user` a person's account, a user from an import, or a deleted account (GitHub's `ghost`). Never read from the login |
 | `is:conflict` | GitHub says the head conflicts with the base (an open PR only) |
-| `ci:fail`, `ci:pass`, `ci:pending`, `ci:none`, `ci:unknown` | the CI the list shows: `fail` is failure or error, `pending` also counts workflows that wait for approval, `none` is no checks |
-| `review:approved`, `review:changes`, `review:required`, `review:unknown` | the review state the list shows: GitHub's decision; with none, what reviewers said (there, a bot's approval alone is not `approved`, NEX-237) |
+| `ci:fail`, `ci:pending`, `ci:pass`, `ci:none`, `ci:unknown` | the CI the list shows: `fail` is failure or error, `pending` also counts workflows that wait for approval, `none` is no checks |
+| `review:changes`, `review:required`, `review:approved`, `review:unknown` | the review state the list shows: GitHub's decision; with none, what reviewers said (there, a bot's approval alone is not `approved`, NEX-237) |
 
 A value ngt does not know matches neither a term nor its negation:
 CI not read or maybe expired, a review not read, or a merge check that
@@ -356,16 +356,25 @@ key never reads the cache. The feeds offer values for their own fields
 in the same way.
 
 `f` opens the filter picker in the PR list, activity, landed, `:next`
-and the `:ci` board. The PR list offers repos, orgs, authors and labels
-(NEX-159). Each other view offers the fields in its table below, with
-values from the rows that pass the current filter. State fields offer only
+and the `:ci` board. The PR list offers every field of its `/` grammar,
+in help order: `author:`, `author-kind:`, `repo:`, `org:`, `label:`,
+`is:`, `ci:` and `review:` (NEX-399; before, only the four text fields).
+Each other view offers the fields in its table below. The values come
+from the rows that pass the current filter. State fields offer only
 values that match at least one row. An unknown state counts only when the
-field has an explicit `unknown` value.
+field has an explicit `unknown` value. In every view (NEX-399), a value
+that every counted row has is not offered, because its term keeps all
+rows; it stays when its term is in the `/` text, so Enter can take it
+out. `is:bot` is not offered: `author-kind:bot` keeps the same rows. `/`
+still takes it.
 
 Each value shows how many rows its term keeps. Text matches a part of its
 text (`author:lena` also counts `lenab`); `pr:1` means PR 1 only, and a
-repo or an org counts only its own rows (NEX-269). The most
-rows come first within each field. Type to find a value. Enter adds its term
+repo or an org counts only its own rows (NEX-269). In a text field
+(`author:`, `repo:`, `label:` and the like) the most rows come first. A
+state field keeps its fixed order (NEX-399), so a value does not move
+between opens: `ci:` worst first, then none and unknown; `review:` the
+most to do first. Type to find a value. Enter adds its term
 to the `/` text, or removes it when marked. The `/` text remains the filter;
 `/` still opens the manual input. The picker keeps its chosen value when a
 background update changes the counts. Enter and Esc both remember the
@@ -398,7 +407,7 @@ does not know is in neither a term nor its negation.
 | View | Fields |
 |---|---|
 | activity | `actor:` (`@`), `author-kind:bot\|user` (as GitHub types the actor; not known on neither side, NEX-376), `repo:`, `org:`, `kind:push\|force-push\|merge\|queue-merge\|new-branch\|deleted-branch`, `ref:` (the branch or tag), `pr:` (its PR, whole; not known: no side), `is:new`. A plain term also matches the PR's stored title (NEX-339) |
-| landed | `author:` (`@`, the PR's author when known), `author-kind:bot\|user` (as GitHub types the PR's author; not known on neither side, NEX-262), `actor:` (who landed it), `repo:`, `org:`, `kind:merge\|queue-merge\|push\|force-push`, `pr:`, `ci:pass\|fail\|running\|cancelled\|none\|unknown` (as shown), `check:` (a check its CI names, whole name: a workflow with a run on it, or another check that failed on it; ngt reads other checks' names only where they fail; CI not known: no side; NEX-316), `is:released\|reverted\|revert\|direct\|bot\|unreleased` (`unreleased`: in no release yet, in a repo that has releases; NEX-313) |
+| landed | `author:` (`@`, the PR's author when known), `author-kind:bot\|user` (as GitHub types the PR's author; not known on neither side, NEX-262), `actor:` (who landed it), `repo:`, `org:`, `kind:merge\|queue-merge\|push\|force-push`, `pr:`, `ci:fail\|running\|pass\|cancelled\|none\|unknown` (as shown), `check:` (a check its CI names, whole name: a workflow with a run on it, or another check that failed on it; ngt reads other checks' names only where they fail; CI not known: no side; NEX-316), `is:released\|reverted\|revert\|direct\|bot\|unreleased` (`unreleased`: in no release yet, in a repo that has releases; NEX-313) |
 | `:next` | the list's fields, `is:new` (GitHub says I have not read its activity; "read" from GitHub is "nothing new known"), `reason:review-requested\|re-review\|changes\|ci-failed\|blocked\|queue\|ready\|replies` (`replies`: review threads wait on my reply, NEX-343) |
 | `:ci` | `author:` (`@`), `author-kind:bot\|user` (as GitHub types the PR's author, or the red branch tip's PR author; not known on neither side, NEX-376), `repo:`, `org:`, `kind:pr\|branch\|queue`, `ci:fail\|running\|waiting\|pass\|retried` |
 

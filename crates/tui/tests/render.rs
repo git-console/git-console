@@ -3583,8 +3583,7 @@ fn facets(text: &str) -> Harness {
     h
 }
 
-/// NEX-159: `f` lists the repos, orgs, authors and labels of the rows
-/// shown, each with how many rows its word keeps. A choice writes the
+/// NEX-159: `f` lists the values of the rows shown, each with how many rows its word keeps. A choice writes the
 /// word into the `/` text, which shows it as a chip; choosing it again
 /// takes it out.
 #[test]
@@ -3593,9 +3592,14 @@ fn f_counts_facets_and_writes_a_word_into_the_filter() {
     let screen = h.screen(200, 40);
     assert!(screen.contains("filter by value"), "{screen}");
     assert!(screen.contains("type to find"), "{screen}");
-    assert!(screen.contains("org/api-gateway  2"), "{screen}");
-    assert!(screen.contains("dependencies  1"), "{screen}");
-    assert!(screen.contains("org  7"), "{screen}");
+    assert!(screen.contains("jdoe  1"), "{screen}");
+    for (text, row) in [
+        ("gateway", "org/api-gateway  2"),
+        ("depend", "dependencies  1"),
+    ] {
+        let screen = facets(text).screen(200, 40);
+        assert!(screen.contains(row), "{text}: {screen}");
+    }
     type_text(&mut h, "gateway");
     h.press(KeyCode::Enter);
     let screen = h.screen(200, 20);
@@ -3610,10 +3614,12 @@ fn f_counts_facets_and_writes_a_word_into_the_filter() {
     let screen = h.screen(200, 20);
     assert_eq!(numbers_on(&screen), [4807], "{screen}");
     h.press(KeyCode::Enter);
-    // Counted over the rows shown: only 4807 now.
+    // Counted over the rows shown: only 4807 now. Its values narrow
+    // nothing, so only the one in the filter stays (NEX-399).
     h.press(KeyCode::Char('f'));
     let screen = h.screen(200, 40);
-    assert!(screen.contains("jdoe  1"), "{screen}");
+    assert!(screen.contains("org/api-gateway  1"), "{screen}");
+    assert!(!screen.contains("jdoe  1"), "{screen}");
     assert!(!screen.contains("mkoenig"), "{screen}");
     type_text(&mut h, "gateway");
     h.press(KeyCode::Enter);
@@ -3629,18 +3635,115 @@ fn f_counts_facets_and_writes_a_word_into_the_filter() {
     assert!(!h.app.should_quit());
 }
 
+/// NEX-399: `f` offers every field of the list's `/`, also the author's
+/// kind, the state, the CI and the review. CI not read yet is its own
+/// value, never a known one. Each count is the rows its word keeps.
+#[test]
+fn f_offers_every_field_of_the_filter() {
+    for (word, count) in [
+        ("author-kind:user", 6),
+        ("author-kind:bot", 1),
+        ("is:draft", 1),
+        ("ci:fail", 2),
+        ("ci:pass", 2),
+        ("ci:none", 1),
+        ("ci:pending", 1),
+        ("ci:unknown", 1),
+        ("review:required", 4),
+        ("review:approved", 1),
+        ("review:unknown", 1),
+    ] {
+        let (field, value) = word.split_once(':').unwrap();
+        let mut h = facets(word);
+        let screen = h.screen(200, 50);
+        let head = field.replace('-', " ").to_uppercase();
+        assert!(screen.contains(&format!("│ {head} ")), "{word}: {screen}");
+        assert!(
+            screen.contains(&format!("›   {value}  {count} ")),
+            "{word}: {screen}"
+        );
+        h.press(KeyCode::Enter);
+        let screen = h.screen(200, 20);
+        assert!(screen.contains(&format!("/[{word}]")), "{word}: {screen}");
+        assert_eq!(numbers_on(&screen).len(), count, "{word}: {screen}");
+    }
+}
+
+/// NEX-399: `f` offers only values that narrow the rows. Every row is
+/// open and in `org`: no `is:open`, no `org:org`, until the filter holds
+/// the word, so Enter can take it out. `is:bot` is not offered:
+/// `author-kind:bot` keeps the same rows. State values keep a fixed
+/// order, worst first, whatever their counts.
+#[test]
+fn f_offers_only_values_that_narrow_in_a_fixed_order() {
+    let mut h = facets("");
+    for _ in 0..3 {
+        h.press(KeyCode::PageDown);
+    }
+    let screen = h.screen(200, 50);
+    assert!(screen.contains("│ CI "), "{screen}");
+    for gone in ["open  7", "org  7"] {
+        assert!(!screen.contains(gone), "{gone}: {screen}");
+    }
+    assert!(!screen.contains("│ ORG "), "{screen}");
+    // The values under a group head, as the popup shows them.
+    let under = |head: &str, n: usize| -> Vec<String> {
+        let lines: Vec<&str> = screen.lines().collect();
+        // The last: the preview has a CI line too.
+        let at = lines.iter().rposition(|l| l.contains(head)).unwrap();
+        let col = lines[at][..lines[at].find(head).unwrap()].chars().count() + 1;
+        lines[at + 1..=at + n]
+            .iter()
+            .map(|l| {
+                let cell: String = l.chars().skip(col).collect();
+                let cell = cell.trim_start_matches(['›', '>', ' ']);
+                cell.split_whitespace().next().unwrap_or("").to_owned()
+            })
+            .collect()
+    };
+    assert_eq!(
+        under("│ CI ", 5),
+        ["fail", "pending", "pass", "none", "unknown"],
+        "{screen}"
+    );
+    assert_eq!(
+        under("│ REVIEW ", 3),
+        ["required", "approved", "unknown"],
+        "{screen}"
+    );
+    let mut h = facets("is:bot");
+    assert!(h.screen(200, 50).contains("Nothing to filter by."));
+    h.press(KeyCode::Esc);
+
+    // In the filter: offered, marked, and Enter takes it out.
+    h.press(KeyCode::Char('/'));
+    type_text(&mut h, "is:open");
+    h.press(KeyCode::Enter);
+    h.press(KeyCode::Char('f'));
+    type_text(&mut h, "is:open");
+    let screen = h.screen(200, 50);
+    assert!(screen.contains("› ✓ open  7"), "marked: {screen}");
+    h.press(KeyCode::Enter);
+    let screen = h.screen(200, 20);
+    assert!(!screen.contains("is:open"), "{screen}");
+    assert_eq!(numbers_on(&screen).len(), 7, "{screen}");
+}
+
 /// NEX-181: a sync while the popup is open counts again: the counts are
 /// those of the rows shown now, and the typed text stays.
 #[test]
 fn facet_counts_follow_a_sync_while_the_popup_is_open() {
-    let mut h = facets("org");
-    assert!(h.screen(200, 40).contains("org  7"));
+    let mut h = facets("gateway");
+    assert!(h.screen(200, 40).contains("org/api-gateway  2"));
     let mut view = normal();
-    view.prs.truncate(3);
+    view.prs.truncate(2);
     h.app.update(&Update::Section(view));
     let screen = h.screen(200, 40);
-    assert!(screen.contains("org  3"), "{screen}");
-    assert!(screen.contains(" f org"), "the typed text stays: {screen}");
+    assert!(screen.contains("org/api-gateway  1"), "{screen}");
+    assert!(
+        screen.contains(" f gateway"),
+        "the typed text stays: {screen}"
+    );
 
     // The chosen row stays inside the shorter list: one row shows as
     // chosen, not none.
@@ -3649,7 +3752,7 @@ fn facet_counts_follow_a_sync_while_the_popup_is_open() {
         h.press(KeyCode::Down);
     }
     let mut view = normal();
-    view.prs.truncate(1);
+    view.prs.truncate(2);
     h.app.update(&Update::Section(view));
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 40)).unwrap();
     term.draw(|f| h.app.render(f)).unwrap();
@@ -3670,6 +3773,26 @@ fn facet_counts_follow_a_sync_while_the_popup_is_open() {
         })
     });
     assert!(chosen, "no row of the popup shows as chosen");
+}
+
+/// NEX-399: the end of the list's `f`: the state, CI and review values,
+/// at both sizes and in ascii.
+#[test]
+fn facet_state_snapshots() {
+    for (name, icons, w, ht) in [
+        ("80x24", IconSet::Unicode, 80, 24),
+        ("200x50", IconSet::Unicode, 200, 50),
+        ("ascii_80x24", IconSet::Ascii, 80, 24),
+    ] {
+        let mut h = Harness::new(icons).with(normal());
+        h.press(KeyCode::Char('f'));
+        for _ in 0..3 {
+            h.press(KeyCode::PageDown);
+        }
+        let screen = h.screen(w, ht);
+        assert!(screen.contains("REVIEW"), "{screen}");
+        insta::assert_snapshot!(format!("facets_states_{name}"), screen);
+    }
 }
 
 /// NEX-159: the popups and the chips, at both sizes and in ascii.
@@ -10454,7 +10577,9 @@ mod activity_view {
         assert!(!h.screen(80, 24).contains("REPO"));
         h.press(KeyCode::Char('f'));
         let screen = h.screen(80, 30);
-        assert!(screen.contains("ACTOR"), "{screen}");
+        // Not ACTOR either: one actor did both, which narrows nothing
+        // (NEX-399).
+        assert!(screen.contains("KIND"), "{screen}");
         assert!(
             !screen.contains(" REPO") && !screen.contains(" ORG"),
             "{screen}"
@@ -21345,14 +21470,15 @@ mod reopen {
         h.press(KeyCode::Esc);
         h.press(KeyCode::Char('f'));
         let screen = h.screen(120, 40);
-        assert!(screen.contains("org  7"), "unfiltered: {screen}");
+        assert!(screen.contains("org/web-app  1"), "unfiltered: {screen}");
         assert!(is_chosen(&h, "dependencies  1"), "{:?}", chosen(&h));
         h.press(KeyCode::Esc);
 
         // The last facet chosen; a sync leaves fewer: the last again.
+        // Two rows: with one, no value narrows (NEX-399).
         let one = || {
             let mut view = normal();
-            view.prs.truncate(1);
+            view.prs.truncate(2);
             view
         };
         let mut h = facets("");

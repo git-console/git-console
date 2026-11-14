@@ -2933,7 +2933,10 @@ impl Component for LandedView {
                     },
                 }));
             }
-            (FACETS, _) => self.facets.open(self.facet_data()),
+            (FACETS, _) => self.facets.open(
+                self.facet_data(),
+                self.query.as_ref().map_or("", FilterLine::text),
+            ),
             (OLDER, _) => {
                 if self.feed.as_ref().is_some_and(|f| f.filter != self.filter) {
                     self.error = None;
@@ -3044,7 +3047,10 @@ impl Component for LandedView {
         if self.facets.is_open()
             && matches!(event, Update::Landed(feed) if feed.filter == self.filter)
         {
-            self.facets.refresh(self.facet_data());
+            self.facets.refresh(
+                self.facet_data(),
+                self.query.as_ref().map_or("", FilterLine::text),
+            );
         }
     }
 

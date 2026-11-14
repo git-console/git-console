@@ -71,7 +71,10 @@ impl Picker {
         self.open.is_some()
     }
 
-    pub fn open(&mut self, facets: Facets) {
+    /// Open on `facets`, without the values that narrow nothing, except
+    /// those in `active`, the `/` text (NEX-399).
+    pub fn open(&mut self, facets: Facets, active: &str) {
+        let facets = facets.narrowing(active);
         let at = self
             .memory
             .borrow()
@@ -81,10 +84,11 @@ impl Picker {
     }
 
     /// Keep the chosen value when a background update changes the rows.
-    pub fn refresh(&mut self, facets: Facets) {
+    pub fn refresh(&mut self, facets: Facets, active: &str) {
         let Some((old, filter)) = &mut self.open else {
             return;
         };
+        let facets = facets.narrowing(active);
         let before = rows(old, filter.query())
             .get(filter.chosen())
             .map(|(field, value, _)| facet_word(field, value));

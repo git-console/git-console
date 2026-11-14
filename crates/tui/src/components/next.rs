@@ -1974,7 +1974,10 @@ impl Component for NextView {
             (FOLD, code) => self.fold(code == KeyCode::Char('l')),
             (PREVIEW, _) => return Action::Send(self.pane.toggle('p')),
             (SCROLL_PREVIEW, code) => self.pane.scroll(code == KeyCode::Char('J')),
-            (FACETS, _) => self.facets.open(self.facet_data()),
+            (FACETS, _) => self.facets.open(
+                self.facet_data(),
+                self.query.as_ref().map_or("", FilterLine::text),
+            ),
             (FILTER, _) => self.query.get_or_insert_with(FilterLine::new).edit(),
             (CLEAR, _) => {
                 let before = self.chosen().map(|r| r.pr.id.clone());
@@ -2050,7 +2053,10 @@ impl Component for NextView {
             self.problem = Some(problem.clone());
         }
         if self.facets.is_open() && matches!(event, Update::Next { .. }) {
-            self.facets.refresh(self.facet_data());
+            self.facets.refresh(
+                self.facet_data(),
+                self.query.as_ref().map_or("", FilterLine::text),
+            );
         }
         self.pane.update(event);
     }

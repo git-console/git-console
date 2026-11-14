@@ -31,7 +31,7 @@ cr
                               │   r          sync                                        │
                               │   /          filter                                      │
                               │   ctrl-d     hide/show drafts                            │
-                              │   f          filter by repo, org, author, label          │
+                              │   f          filter by value                             │
                               │   s          sort                                        │
                               │   p          preview                                     │
                               │                                                          │

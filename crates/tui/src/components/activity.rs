@@ -2346,7 +2346,10 @@ impl Component for ActivityView {
                 Some(Err(why)) => self.note = Some(Message::info(why)),
                 None => {}
             },
-            (FACETS, _) => self.facets.open(self.facet_data()),
+            (FACETS, _) => self.facets.open(
+                self.facet_data(),
+                self.query.as_ref().map_or("", FilterLine::text),
+            ),
             (OLDER, _) => {
                 if self.feed.as_ref().is_some_and(|f| f.filter != self.filter) {
                     self.error = None;
@@ -2451,7 +2454,10 @@ impl Component for ActivityView {
         if self.facets.is_open()
             && matches!(event, Update::Activity(feed) if feed.filter == self.filter)
         {
-            self.facets.refresh(self.facet_data());
+            self.facets.refresh(
+                self.facet_data(),
+                self.query.as_ref().map_or("", FilterLine::text),
+            );
         }
     }
 

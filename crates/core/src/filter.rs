@@ -107,12 +107,14 @@ pub const FIELDS: &[&str] = &[
     "ci",
     "review",
 ];
-/// The values of `is:`.
-pub const IS: &[&str] = &["draft", "open", "closed", "merged", "bot", "conflict"];
-/// The values of `ci:`.
-pub const CI: &[&str] = &["fail", "pass", "pending", "none", "unknown"];
-/// The values of `review:`.
-pub const REVIEW: &[&str] = &["approved", "changes", "required", "unknown"];
+/// The values of `is:`, in the order `f` offers them (NEX-399).
+pub const IS: &[&str] = &["open", "draft", "conflict", "merged", "closed", "bot"];
+/// The values of `ci:`, worst first: the order `f` offers them
+/// (NEX-399).
+pub const CI: &[&str] = &["fail", "pending", "pass", "none", "unknown"];
+/// The values of `review:`, the most to do first: the order `f`
+/// offers them (NEX-399).
+pub const REVIEW: &[&str] = &["changes", "required", "approved", "unknown"];
 /// The values of `author-kind:` (NEX-237): the account's type as GitHub
 /// gives it.
 pub const AUTHOR_KIND: &[&str] = &["bot", "user"];
@@ -872,7 +874,7 @@ const LANDED_FIELDS: &[Field] = &[
     text("pr"),
     values(
         "ci",
-        &["pass", "fail", "running", "cancelled", "none", "unknown"],
+        &["fail", "running", "pass", "cancelled", "none", "unknown"],
     ),
     // NEX-316: a check its CI names, whole (Health's Enter).
     text("check"),
@@ -1026,7 +1028,7 @@ const NEXT_FIELDS: &[Field] = &[
     text("repo"),
     text("org"),
     text("label"),
-    values("is", &["draft", "open", "bot", "conflict", "new"]),
+    values("is", &["open", "draft", "conflict", "new", "bot"]),
     values("ci", CI),
     values("review", REVIEW),
     values(
@@ -1288,9 +1290,16 @@ impl Fields for OverlapPr<'_> {
 }
 
 /// One field's values among the rows shown, each with how many of them
-/// the word it writes would keep (NEX-159): the most first, then by name.
+/// the word it writes would keep (NEX-159). A text field's values come
+/// the most first, then by name; a state field's in its fixed order
+/// (NEX-399), so a value does not move between opens. The last part is
+/// how many rows were counted.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Facets(Vec<(&'static str, Vec<(String, usize)>)>, Notes);
+pub struct Facets(Vec<(&'static str, Vec<(String, usize)>)>, Notes, usize);
+
+/// Words the picker does not offer, though `/` takes them (NEX-399):
+/// `is:bot` keeps the same rows as `author-kind:bot`, which it offers.
+const NOT_OFFERED: &[(&str, &str)] = &[("is", "bot")];
 
 /// Each field's notes by value (NEX-339): the distinct notes of the
 /// rows with that value, joined. A PR number can name a PR in each of
@@ -1298,18 +1307,6 @@ pub struct Facets(Vec<(&'static str, Vec<(String, usize)>)>, Notes);
 type Notes = std::collections::HashMap<&'static str, std::collections::HashMap<String, String>>;
 
 impl Facets {
-    /// The PR list keeps its established fields and order.
-    pub fn of<'a>(prs: impl IntoIterator<Item = &'a PrSummary>) -> Self {
-        let rows: Vec<_> = prs.into_iter().collect();
-        Self(
-            ["repo", "org", "author", "label"]
-                .into_iter()
-                .map(|field| (field, text_facets(&rows, field)))
-                .collect(),
-            Notes::new(),
-        )
-    }
-
     /// Values of the rows shown, counted with the same rules as `/`.
     /// Unknown states count only when the grammar names them explicitly.
     pub fn for_rows<'a, R: Fields + 'a>(
@@ -1321,10 +1318,11 @@ impl Facets {
             R::FIELDS
                 .iter()
                 .map(|field| {
-                    let mut counts = match field.kind {
+                    let counts = match field.kind {
                         Kind::Text => text_facets(&rows, field.name),
                         Kind::Values(values) => values
                             .iter()
+                            .filter(|value| !NOT_OFFERED.contains(&(field.name, **value)))
                             .filter_map(|value| {
                                 let count = rows
                                     .iter()
@@ -1334,7 +1332,6 @@ impl Facets {
                             })
                             .collect(),
                     };
-                    order(&mut counts);
                     (field.name, counts)
                 })
                 .collect(),
@@ -1344,7 +1341,20 @@ impl Facets {
                 .map(|field| (field.name, text_notes(&rows, field.name)))
                 .filter(|(_, notes)| !notes.is_empty())
                 .collect(),
+            rows.len(),
         )
+    }
+
+    /// Only the values that narrow the rows (NEX-399): a value every row
+    /// has keeps them all, so it filters nothing. It stays when its word
+    /// is in `active`, the `/` text, so Enter can take it out again.
+    pub fn narrowing(mut self, active: &str) -> Self {
+        let active: Vec<String> = words(active).iter().map(|w| quote(w)).collect();
+        let all = self.2;
+        for (field, values) in &mut self.0 {
+            values.retain(|(value, n)| *n < all || active.contains(&facet_word(field, value)));
+        }
+        self
     }
 
     /// The note beside `field:value` (NEX-339): a PR's title, or the
@@ -2070,7 +2080,7 @@ mod tests {
         assert_eq!(hits_in(&rows, "org:org"), [12, 34, 56, 78]);
         assert_eq!(hits_in(&rows, "-org:org"), [90]);
         assert_eq!(hits_in(&rows, "org:or"), Vec::<u64>::new(), "no part");
-        let facets = Facets::of(&rows);
+        let facets = Facets::for_rows(&rows, NOW);
         assert!(facets.field("repo").contains(&("org/api".to_owned(), 2)));
         assert!(facets.field("org").contains(&("org".to_owned(), 4)));
     }
@@ -2243,7 +2253,7 @@ mod tests {
         assert!(
             Filter::parse("review:none")
                 .unwrap_err()
-                .contains("review:approved|changes|required|unknown")
+                .contains("review:changes|required|approved|unknown")
         );
     }
 
@@ -2284,7 +2294,7 @@ mod tests {
         assert!(
             Filter::parse("ci:red")
                 .unwrap_err()
-                .contains("ci:fail|pass")
+                .contains("ci:fail|pending|pass")
         );
         // Not a prefix: text with a colon, a lone dash, an empty value.
         assert!(Filter::parse("fix(api): race").is_ok());
@@ -2361,8 +2371,52 @@ mod tests {
         rows.push(pr("other/web", 90, "Docs", "Lena", &["good first issue"]));
         let mut gone = pr("org/web", 91, "Old", "x", &["a|b"]);
         gone.author_login = None;
+        gone.is_draft = true;
         rows.push(gone);
-        let f = Facets::of(&rows);
+        rows[0].details = Some(details(
+            Some(CiState::Failure),
+            Some(ReviewDecision::Approved),
+            Some(Mergeable::Conflicting),
+        ));
+        rows[1].details = Some(details(
+            Some(CiState::Success),
+            Some(ReviewDecision::ReviewRequired),
+            None,
+        ));
+        rows[2].author_kind = AuthorKind::Unknown;
+        let f = Facets::for_rows(&rows, NOW);
+        // NEX-399: every field the list's `/` takes, in help order.
+        let names: Vec<&str> = f.fields().map(|(name, _)| name).collect();
+        assert_eq!(names, FIELDS);
+        // CI and review not read yet are their own value, never a known
+        // one. A state field keeps its fixed order, not the counts'.
+        assert_eq!(
+            f.field("ci"),
+            [
+                ("fail".to_owned(), 1),
+                ("pass".to_owned(), 1),
+                ("unknown".to_owned(), 4),
+            ]
+        );
+        assert_eq!(
+            f.field("review"),
+            [
+                ("required".to_owned(), 1),
+                ("approved".to_owned(), 1),
+                ("unknown".to_owned(), 4),
+            ]
+        );
+        // An unknown kind counts under neither value.
+        assert_eq!(f.field("author-kind"), [("user".to_owned(), 5)]);
+        // `is:bot` is `author-kind:bot`: not offered twice.
+        assert_eq!(
+            f.field("is"),
+            [
+                ("open".to_owned(), 6),
+                ("draft".to_owned(), 1),
+                ("conflict".to_owned(), 1),
+            ]
+        );
         assert_eq!(
             f.field("repo"),
             [
@@ -2413,6 +2467,48 @@ mod tests {
         assert_eq!(toggle_word(&line, r#"label:"good first issue""#), "");
     }
 
+    /// NEX-399: a value that every counted row has filters nothing, so
+    /// `f` does not offer it, unless its word is in the filter: Enter
+    /// takes it out there. `is:bot` is never offered: `author-kind:bot`
+    /// keeps the same rows.
+    #[test]
+    fn facets_offer_only_values_that_narrow() {
+        let mut rows = rows();
+        rows[2].author_kind = AuthorKind::User;
+        rows[0].details = Some(details(Some(CiState::Failure), None, None));
+        let offered = |f: &Facets, field: &str| -> Vec<String> {
+            f.fields()
+                .find(|(name, _)| *name == field)
+                .map(|(_, values)| values.iter().map(|(v, _)| v.clone()).collect())
+                .unwrap_or_default()
+        };
+        let all = Facets::for_rows(&rows, NOW);
+        assert_eq!(offered(&all, "is"), ["open"]);
+        assert_eq!(offered(&all, "org"), ["org"]);
+        let f = all.clone().narrowing("");
+        assert!(offered(&f, "is").is_empty(), "every row is open");
+        assert!(offered(&f, "org").is_empty(), "every row is in org");
+        assert!(
+            offered(&f, "author-kind").is_empty(),
+            "every author is a user"
+        );
+        assert_eq!(offered(&f, "ci"), ["fail", "unknown"]);
+        assert_eq!(offered(&f, "repo"), ["org/api", "org/web"]);
+        // In the filter: kept, so it can be taken out.
+        let f = all.clone().narrowing("fix is:open @lena");
+        assert_eq!(offered(&f, "is"), ["open"]);
+        assert!(offered(&f, "org").is_empty());
+        let mut bots = rows.clone();
+        for r in &mut bots {
+            r.author_kind = AuthorKind::Bot;
+        }
+        bots[0].author_kind = AuthorKind::User;
+        let f = Facets::for_rows(&bots, NOW);
+        assert_eq!(offered(&f, "author-kind"), ["bot", "user"]);
+        assert!(!offered(&f, "is").contains(&"bot".to_owned()));
+        assert!(Filter::parse("is:bot").is_ok(), "the grammar keeps it");
+    }
+
     /// NEX-159: many values take the other way of counting (each part of
     /// each value looked up); it counts as the filter does too.
     #[test]
@@ -2447,7 +2543,7 @@ mod tests {
             .map(|v| v.chars().count() * (v.chars().count() + 1))
             .sum();
         assert!(d * d > parts, "this test takes the parts way");
-        let f = Facets::of(&rows);
+        let f = Facets::for_rows(&rows, NOW);
         assert!(f.field("author").len() > 100 && f.field("label").len() > 40);
         for field in ["author", "label"] {
             let values = if field == "author" {

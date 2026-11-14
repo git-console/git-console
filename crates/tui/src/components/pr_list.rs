@@ -166,7 +166,7 @@ const KEYS: &[Entry] = &[
     Entry {
         keys: &[Key::char('f')],
         hint: "f",
-        label: "filter by repo, org, author, label",
+        label: "filter by value",
         priority: 5,
         group: Group::View,
         short: "values",
@@ -214,8 +214,8 @@ const SCROLL_PREVIEW: usize = 18;
 
 /// A popup over the list (NEX-159).
 enum Popup {
-    /// `f`: the repos, orgs, authors and labels of the rows shown, each
-    /// with how many rows its word keeps. Counted when it opens, and
+    /// `f`: the values of each `/` field in the rows shown (NEX-399),
+    /// each with how many rows its word keeps. Counted when it opens, and
     /// again when the rows change (NEX-181).
     Facets,
     /// `s`: the orders, then "reverse".
@@ -592,14 +592,21 @@ impl PrListView {
     /// never a cache read on a key. It opens on the facet it last had
     /// chosen (NEX-246).
     fn open_facets(&mut self) {
-        self.facets.open(self.facets());
+        self.facets.open(
+            self.facets(),
+            self.filter.as_ref().map_or("", FilterLine::text),
+        );
         self.popup = Some(Popup::Facets);
     }
 
-    /// The facets of the rows shown.
+    /// The facets of the rows shown: every field of the list's `/`
+    /// (NEX-399), counted as of the time the filter reads them.
     fn facets(&self) -> Facets {
         let prs = self.prs();
-        Facets::of(self.shown.iter().filter_map(|&i| prs.get(i)))
+        Facets::for_rows(
+            self.shown.iter().filter_map(|&i| prs.get(i)),
+            self.now_ms.get(),
+        )
     }
 
     /// The open popup, over the list.
@@ -1697,7 +1704,10 @@ impl Component for PrListView {
             Update::Section(view) if view.key == self.sections[self.active].key => {
                 self.set_view(view.clone());
                 if self.facets.is_open() {
-                    self.facets.refresh(self.facets());
+                    self.facets.refresh(
+                        self.facets(),
+                        self.filter.as_ref().map_or("", FilterLine::text),
+                    );
                 }
             }
             Update::Section(_) => {}

@@ -18,7 +18,7 @@ expression: screen
 "  |   copy menu                                                            y |  "
 "  |   copy ref                                                             Y |  "
 "  |   hide/show drafts                                                ctrl-d |  "
-"  |   filter by repo, org, author, label                                   f |  "
+"  |   filter by value                                                      f |  "
 "  |   sort                                                                 s |  "
 "  |   merge, when ready                                                    m |  "
 "  + up/down choose · enter run · tab complete · esc close -------------------+  "
