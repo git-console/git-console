@@ -656,15 +656,16 @@ mod tests {
         let gone = read_page("h", data(r#"{"data":{"node":null}}"#), true).unwrap_err();
         assert_eq!(gone.code(), ngt_core::ErrorCode::NotFound);
     }
-    /// A real PR's detail and commits (and its branch's activity, when
-    /// given) stored in a scratch cache, and its versions as the tree
-    /// reads them.
-    async fn versions_of(
+    /// A scratch cache that holds a real PR's detail.
+    async fn cache_with(
         name: &str,
         detail: &str,
-        commits: &str,
-        activity: Option<(&str, i64)>,
-    ) -> ngt_core::xray::Versions {
+    ) -> (
+        std::path::PathBuf,
+        ngt_core::cache::Cache,
+        ngt_proto::PrId,
+        u64,
+    ) {
         use ngt_core::cache::{Cache, Owner};
         use ngt_proto::Host;
         let dir = std::env::temp_dir().join(format!("ngt-github-{name}-{}", std::process::id()));
@@ -685,8 +686,25 @@ mod tests {
             .0;
         let (repo, number, repo_db_id) =
             (d.pr.repo.full_name.clone(), d.pr.number, d.pr.repo.db_id);
+        cache
+            .record_pr_detail(ngt_core::time::now_ms(), d)
+            .await
+            .unwrap();
+        let id = cache.find_pr(repo, number).await.unwrap().unwrap();
+        (dir, cache, id, repo_db_id)
+    }
+
+    /// A real PR's detail and commits (and its branch's activity, when
+    /// given) stored in a scratch cache, and its versions as the tree
+    /// reads them.
+    async fn versions_of(
+        name: &str,
+        detail: &str,
+        commits: &str,
+        activity: Option<(&str, i64)>,
+    ) -> ngt_core::xray::Versions {
+        let (dir, cache, id, repo_db_id) = cache_with(name, detail).await;
         let now = ngt_core::time::now_ms();
-        cache.record_pr_detail(now, d).await.unwrap();
         if let Some((answer, covered_from_ms)) = activity {
             let events = crate::activity::from_answer(answer, repo_db_id).unwrap();
             let run = ngt_core::events::RepoEvents {
@@ -699,7 +717,6 @@ mod tests {
             };
             cache.record_repo_events(run, now, now).await.unwrap();
         }
-        let id = cache.find_pr(repo, number).await.unwrap().unwrap();
         let list = from_answer(commits, now).unwrap();
         assert!(cache.record_pr_commits(id.clone(), list).await.unwrap());
         let stored = cache.xray(id).await.unwrap();
@@ -850,6 +867,55 @@ mod tests {
                 (None, None, "not_known", "2fc2377".into(), "0..4".into()),
                 (Some(1), None, "push", "2e734c0".into(), "4..6".into()),
             ]
+        );
+    }
+
+    /// j178/prek#3014 (NEX-239): on 2026-11-13 the PR's base changed from
+    /// `main` to `hook-impl` with no push. The head merges `hook-impl`, so
+    /// its one commit (3c85595) left the list: 11 commits, then 10, under
+    /// the same head a730b9c. The answer before the change was not
+    /// recorded: it is the answer after it, with the base at `main`
+    /// (42eefe8), that commit in its place, and no base change (REST
+    /// `compare/main...a730b9c` lists the same 11).
+    #[tokio::test]
+    async fn prek_3014_a_new_base_drops_a_commit_under_the_same_head() {
+        let (dir, cache, id, _) = cache_with(
+            "retarget-prek",
+            include_str!("../tests/fixtures/pr_detail_prek_3014.json"),
+        )
+        .await;
+        let gone = "3c855955d2c6718cd8545f4a310a15bde278457a";
+        let now = ngt_core::time::now_ms();
+        let on_main = from_answer(
+            include_str!("../tests/fixtures/pr_commits_prek_3014_main.json"),
+            now,
+        )
+        .unwrap();
+        assert_eq!((on_main.commits.len(), on_main.total), (11, 11));
+        assert!(cache.record_pr_commits(id.clone(), on_main).await.unwrap());
+        let retargeted = from_answer(
+            include_str!("../tests/fixtures/pr_commits_prek_3014.json"),
+            now + 1_000,
+        )
+        .unwrap();
+        assert_eq!((retargeted.commits.len(), retargeted.total), (10, 10));
+        assert!(
+            cache
+                .record_pr_commits(id.clone(), retargeted.clone())
+                .await
+                .unwrap()
+        );
+        let stored = cache.xray(id).await.unwrap();
+        drop(cache);
+        let _ = std::fs::remove_dir_all(&dir);
+        let list = stored.commits.unwrap();
+        assert_eq!(list, retargeted);
+        assert_eq!(list.head_oid, "a730b9cdddb6cfc0121f784d54e139d969462ee8");
+        assert!(list.position(gone).is_none(), "the commit left the PR");
+        assert_eq!(
+            stored.versions.unwrap().facts.base_oid,
+            gone,
+            "the new base is hook-impl's tip"
         );
     }
 }

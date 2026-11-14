@@ -421,3 +421,11 @@ actionable.
   The logins differ: REST says `dependabot[bot]` and `Copilot`,
   GraphQL `dependabot` and `copilot-swe-agent`. Never match a REST
   login with a GraphQL login; compare `databaseId`.
+- A PR's `commits` are the head's commits that are not on `baseRefOid`;
+  `totalCount` equals REST `compare/{baseRefOid}...{head}` (NEX-239,
+  2026-11-13). A new base shortens the list under the same head:
+  j178/prek#3014 went from 11 to 10 when its base moved from `main` to
+  `hook-impl` with no push, opentargets/platform-webapp#1114 from 22 to
+  1. GitHub's native stacks (`AddedToStackEvent`) retarget this way.
+  Timeline `PULL_REQUEST_COMMIT` items follow the current list: they do
+  not show a commit that left.

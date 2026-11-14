@@ -309,8 +309,8 @@ pub struct Tree {
 }
 
 /// Read a PR's commits from the host and store them (NEX-33). A failed
-/// read stores nothing; a stored newer or longer list stays. Returns
-/// whether the read was stored.
+/// read stores nothing; a stored newer list stays, and so does a longer
+/// one for the same head and base. Returns whether the read was stored.
 pub async fn read_commits<P: crate::provider::Provider>(
     provider: &P,
     cache: &crate::cache::Cache,

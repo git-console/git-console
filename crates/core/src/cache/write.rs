@@ -2213,9 +2213,11 @@ pub(super) fn record_files_error(
 }
 
 /// Store a PR's commit list (NEX-33), replacing the stored one unless that
-/// is newer (by fetch start), or longer for the same head: a cut read
-/// never replaces a longer one. Returns whether it was stored; a PR not
-/// in the cache stores nothing.
+/// is newer (by fetch start), or longer for the same head and base: a cut
+/// read never replaces a longer one. A new base can make the list shorter
+/// under the same head (NEX-239: a retarget, or a lower layer merged into
+/// the base): then the newer read wins. Returns whether it was stored; a
+/// PR not in the cache stores nothing.
 pub(super) fn record_pr_commits(
     conn: &mut Connection,
     host: &Host,
@@ -2275,6 +2277,10 @@ pub(super) fn record_pr_commits(
             return Ok(false);
         }
     }
+    // GitHub lists the commits on the head that are not on the base
+    // (`baseRefOid`). For the same head and base, a shorter list is an
+    // old copy. A base not known (a list stored before NEX-233) is the
+    // same only as another base not known.
     let changed = tx
         .execute(
             "INSERT INTO pr_commit_lists (pr_pk, head_oid, listed, total, fetched_at_ms)
@@ -2285,14 +2291,16 @@ pub(super) fn record_pr_commits(
              WHERE (excluded.fetched_at_ms >= pr_commit_lists.fetched_at_ms
                     OR pr_commit_lists.fetched_at_ms > excluded.fetched_at_ms + ?6)
                AND NOT (excluded.head_oid = pr_commit_lists.head_oid
-                        AND excluded.listed < pr_commit_lists.listed)",
+                        AND excluded.listed < pr_commit_lists.listed
+                        AND ?7 IS (SELECT base_oid FROM pr_version_reads WHERE pr_pk = ?1))",
             params![
                 pk,
                 list.head_oid,
                 to_i64(list.commits.len() as u64, "commit count")?,
                 to_i64(list.total, "commit total")?,
                 list.fetched_at_ms,
-                CLOCK_STEP_MS
+                CLOCK_STEP_MS,
+                list.versions.as_ref().map(|v| v.base_oid.as_str())
             ],
         )
         .map_err(|e| Error::cache("store a commit list", e))?;

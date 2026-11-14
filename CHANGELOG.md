@@ -1712,6 +1712,10 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- X-ray no longer keeps commits that left a PR when its base changed
+  under the same head (NEX-239): a retarget, or a lower stack layer
+  merged into the base, makes GitHub's list shorter. A shorter list for
+  the same head and the same base is still refused as an old copy.
 - Landed keeps a stored PR number on force-push rows. The force-push
   warning and Direct filter keep their existing meaning.
 - Missing PR previews name the global `:sync` command, which works in

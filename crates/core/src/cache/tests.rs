@@ -15003,6 +15003,59 @@ mod xray {
         assert_eq!(since, None, "an older read is no refusal");
     }
 
+    /// NEX-239: GitHub lists the commits on the head that are not on the
+    /// base. A new base (a retarget, a lower layer merged into the base)
+    /// can make the list shorter under the same head: the newer read
+    /// wins. For the same head and base, a shorter read is an old copy.
+    #[tokio::test]
+    async fn a_shorter_list_for_the_same_head_needs_a_new_base() {
+        let (_dir, cache) = seeded("xray-new-base").await;
+        let on_base = |cs: &[char], at: i64, base: char| {
+            let mut l = with_facts(list(cs, cs.len() as u64, at), 0);
+            l.versions.as_mut().unwrap().base_oid = oid(base);
+            l
+        };
+        let long = on_base(&['a', 'b', 'c'], 1_000, '0');
+        assert!(
+            cache
+                .record_pr_commits(id(1, 1), long.clone())
+                .await
+                .unwrap()
+        );
+        let copy = on_base(&['a', 'c'], 2_000, '0');
+        assert!(!cache.record_pr_commits(id(1, 1), copy).await.unwrap());
+        assert_eq!(cache.xray(id(1, 1)).await.unwrap().commits, Some(long));
+
+        let moved = on_base(&['a', 'c'], 3_000, 'b');
+        assert!(
+            cache
+                .record_pr_commits(id(1, 1), moved.clone())
+                .await
+                .unwrap()
+        );
+        let stored = cache.xray(id(1, 1)).await.unwrap();
+        assert_eq!(stored.commits, Some(moved.clone()));
+        assert_eq!(stored.versions.unwrap().facts.base_oid, oid('b'));
+        // The rule holds for the new base too.
+        let copy = on_base(&['c'], 4_000, 'b');
+        assert!(!cache.record_pr_commits(id(1, 1), copy).await.unwrap());
+        assert_eq!(cache.xray(id(1, 1)).await.unwrap().commits, Some(moved));
+
+        // A list stored before NEX-233 has no base: a read that knows its
+        // base is newer news.
+        let (_dir, cache) = seeded("xray-new-base-unknown").await;
+        let old = list(&['a', 'b', 'c'], 3, 1_000);
+        assert!(cache.record_pr_commits(id(1, 1), old).await.unwrap());
+        let known = on_base(&['a', 'c'], 2_000, 'b');
+        assert!(
+            cache
+                .record_pr_commits(id(1, 1), known.clone())
+                .await
+                .unwrap()
+        );
+        assert_eq!(cache.xray(id(1, 1)).await.unwrap().commits, Some(known));
+    }
+
     /// The schema refuses version rows the code must never write.
     #[tokio::test]
     async fn the_schema_refuses_bad_version_rows() {

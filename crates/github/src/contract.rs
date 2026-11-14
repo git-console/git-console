@@ -57,6 +57,10 @@ const SKIPPED: &[(&str, &str)] = &[
         "write_sandbox_answers.json",
         "mutation answers: a write is never replayed (NEX-167)",
     ),
+    (
+        "pr_commits_prek_3014_main.json",
+        "the answer before a base change, rebuilt from the answer after it (NEX-239); its shape is replayed by pr_commits_prek_3014.json",
+    ),
 ];
 
 fn by_number(owner: &str, name: &str, number: u64) -> Replay {
@@ -656,6 +660,19 @@ fn cases() -> Vec<Case> {
         Case {
             fixtures: &["pr_detail_cli_14781.json"],
             replay: by_number("cli", "cli", 14781),
+        },
+        // NEX-239: a base change with no push shortened the list under
+        // the same head.
+        Case {
+            fixtures: &["pr_commits_prek_3014.json"],
+            replay: Replay::Graphql(
+                crate::commits::QUERY.into(),
+                json!({ "id": "PR_kwDOM8kB-88AAAABNW7tnQ", "after": null, "first": true }),
+            ),
+        },
+        Case {
+            fixtures: &["pr_detail_prek_3014.json"],
+            replay: by_number("j178", "prek", 3014),
         },
         Case {
             fixtures: &["activity_cli_14781.json"],
