@@ -63,6 +63,7 @@ pub fn start(
                 doctor: Some(doctor),
                 config_file: Some(config_file),
                 scopes,
+                warm_sections: true,
             };
             session::run(
                 preload,

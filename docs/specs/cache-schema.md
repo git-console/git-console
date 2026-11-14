@@ -2267,6 +2267,29 @@ still apply. A host that stops a costly batch uses single reads for the
 rest of the connection. An auth, rate or network failure stops the batch;
 it does not start a round of smaller requests.
 
+### First-run section warming
+
+The TUI waits for a verified account and the visible section's load. When
+no section, open detail, prefetch, feed or `:next` read runs, it can warm
+one first page (at most 10 PRs) in each of the first two other sections.
+It skips a section that already has rows or a recorded sync attempt,
+including a successful empty answer. It does not warm from an unverified
+preload, while away, below the shared budget reserve, or during backoff.
+
+A provider page cap stops after one successful page. A next cursor keeps
+that result incomplete. Timeout retries can reduce the page size under
+the existing attempt cap. Warm rows use `record_section_page`: no prune,
+full-sync time or whole-section total. The section stays not synced. A
+visit shows those rows first, then starts the normal full sync. The normal
+30-second section target stays. A failed warm read is stored as a section
+failure, and a rate limit holds the account's other sections too. No other
+warm page starts after an account-wide or network failure.
+
+The queue is bounded to two sections per verified account per session.
+A running read is cancelled on account change, focus loss, or a visit to
+its target.
+No CLI or MCP command starts this optional work.
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.

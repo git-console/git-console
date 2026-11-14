@@ -276,3 +276,9 @@ each rep in `load.txt`.
 The fourth approved follow-up is implemented in [report 61](61-background-detail-batches.md).
 The selected row reads alone; nearby missing details use at most three per
 query, with the same fields, bounds and fallback described there.
+
+## Follow-up: first-run section warming
+
+[Report 62](62-first-run-section-warming.md) implements a bounded first
+page for two off-screen sections after the visible load. Account lookup
+stays before this work, and warm pages claim no full sync.

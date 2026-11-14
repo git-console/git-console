@@ -722,6 +722,7 @@ impl Provider for GitHub {
         // Enough pages for GitHub's cap at the smallest page size.
         let max_pages = search::RESULT_CAP.div_ceil(search::MIN_PAGE_SIZE);
         let mut size = search::PAGE_SIZE;
+        let mut pages = 0_u64;
         // A smaller first page comes sooner (NEX-169); one more page at most.
         let mut first_page = paging
             .first
@@ -766,6 +767,7 @@ impl Provider for GitHub {
             if let Some(each) = paging.each {
                 each(&prs[start..]);
             }
+            pages += 1;
             match next {
                 None => {
                     pages_complete = true;
@@ -777,7 +779,12 @@ impl Provider for GitHub {
                         message: "search says there is a next page but gives no cursor".into(),
                     });
                 }
-                Some(cursor) => after = cursor,
+                Some(cursor) => {
+                    if pages >= paging.pages.unwrap_or(u64::MAX).max(1) {
+                        break;
+                    }
+                    after = cursor;
+                }
             }
         }
         // Complete only if we read every page, GitHub's cap did not cut

@@ -6,6 +6,9 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- First-run section warming uses `Paging.pages = Some(1)` and
+  `record_section_page`. It never claims a full sync. Keep it behind
+  account verification, visible work, focus, budget reserve and backoff.
 - Detail prefetch reads the selected row alone, then at most three nearby
   rows. Count PRs against the hourly cap. A batch is ordered and each
   result is complete; check stable identities before each cache write.

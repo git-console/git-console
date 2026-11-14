@@ -6,6 +6,8 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- `Paging.pages` caps successful search pages, not timeout retries.
+  A cap with a next cursor keeps `complete` and `read_all` false.
 - Detail batches have the same fragments and completion reads as a single
   detail. Use `client::asked_too_much` to reduce them, and remember single
   reads after a slow batch. Keep both host variants in `documents`.

@@ -24,6 +24,7 @@ const SEC: Duration = Duration::from_secs(1);
 const MIN: Duration = Duration::from_secs(60);
 
 thread_local! {
+    static WARM: Cell<bool> = const { Cell::new(false) };
     static START: Cell<Option<(Instant, i64)>> = const { Cell::new(None) };
 }
 
@@ -36,6 +37,7 @@ fn clock() -> i64 {
 }
 
 fn fresh_clock() {
+    WARM.with(|w| w.set(false));
     START.with(|s| s.set(Some((Instant::now(), crate::time::now_ms()))));
     // Each test starts with one section; `two_sections` changes that.
     SECTIONS.with(|s| *s.borrow_mut() = vec![Section::review_queue()]);
@@ -1019,10 +1021,20 @@ impl Provider for Fake {
             let _ = gate.await;
         }
         let next = self.0.answers.lock().unwrap().pop_front();
-        let result = next.unwrap_or_else(|| match self.0.fallback.lock().unwrap().clone() {
+        let mut result = next.unwrap_or_else(|| match self.0.fallback.lock().unwrap().clone() {
             Some(prs) => found(prs),
             None => Err(Error::Internal("no more answers".into())),
         });
+        if paging.pages == Some(1)
+            && let Ok(found) = &mut result
+        {
+            let cap = paging.first.unwrap_or(25) as usize;
+            if found.prs.len() > cap {
+                found.prs.truncate(cap);
+                found.complete = false;
+                found.read_all = false;
+            }
+        }
         // Pages as the host sends them: `first`, then 25 each. A failing
         // search sends its pages before the failure, which comes a gap
         // later.
@@ -1361,6 +1373,7 @@ impl Run {
             doctor: DOCTOR.with(|d| d.borrow().clone()),
             config_file,
             scopes: Vec::new(),
+            warm_sections: WARM.with(Cell::get),
         };
         let task = tokio::spawn(run(preload, setup, connect, cmd_rx, tx, clock));
         // Real time, so paused tokio time cannot fire it.
@@ -18123,6 +18136,263 @@ mod compare {
             &run.seen[before..]
         );
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn first_run_warms_one_page_without_claiming_a_full_sync() {
+    fresh_clock();
+    WARM.with(|w| w.set(true));
+    let (visible, other) = two_sections();
+    let third = Section::new("Third", "is:open label:third").unwrap();
+    let fourth = Section::new("Fourth", "is:open label:fourth").unwrap();
+    SECTIONS.with(|s| s.borrow_mut().extend([third.clone(), fourth.clone()]));
+    let dir = Dir::new("first-run-warm");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some((1..=30).map(pr).collect());
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(None, connect);
+    run.sync_done().await;
+    loop {
+        let view = cache.section(other.key.clone(), LIST_LIMIT).await.unwrap();
+        if view.prs.len() == 10 {
+            assert!(
+                view.sync.is_none(),
+                "a warm page claims no full sync or total"
+            );
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    loop {
+        if cache
+            .section(third.key.clone(), LIST_LIMIT)
+            .await
+            .unwrap()
+            .prs
+            .len()
+            == 10
+        {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        *state.queries.lock().unwrap(),
+        [
+            visible.search_query(),
+            other.search_query(),
+            third.search_query()
+        ]
+    );
+    assert!(
+        cache
+            .section(fourth.key, LIST_LIMIT)
+            .await
+            .unwrap()
+            .prs
+            .is_empty()
+    );
+    run.send(Command::Show(1)).await;
+    let Update::Section(first) = run
+        .until(|u| matches!(u,Update::Section(v) if v.key==other.key))
+        .await
+    else {
+        unreachable!()
+    };
+    assert_eq!(first.prs.len(), 10, "cached rows show before the host read");
+    run.sync_done().await;
+    let done = cache.section(other.key, LIST_LIMIT).await.unwrap();
+    assert_eq!(done.prs.len(), 30);
+    assert_eq!(done.sync.unwrap().complete, Some(true));
+    run.quit().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn warming_waits_for_verified_account_and_keeps_other_accounts_unchanged() {
+    fresh_clock();
+    WARM.with(|w| w.set(true));
+    let (_, other) = two_sections();
+    let dir = Dir::new("first-run-warm-account");
+    let alice = Cache::open(&dir.0, &owner_of(1, "alice")).unwrap();
+    seed(&alice, vec![pr(1)], MIN).await;
+    let bob = Cache::open(&dir.0, &owner_of(2, "bob")).unwrap();
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some((2..=31).map(pr).collect());
+    let (go, gate) = oneshot::channel();
+    let gate = Arc::new(Mutex::new(Some(gate)));
+    let make = Arc::new(Mutex::new(Some(ok(&state, &bob, "bob@github.com"))));
+    let mut run = Run::start_with(
+        Some((alice.clone(), "alice@github.com".into())),
+        move || {
+            let wait = gate.lock().unwrap().take();
+            let make = make.lock().unwrap().take();
+            async move {
+                if let Some(wait) = wait {
+                    let _ = wait.await;
+                }
+                make.unwrap()()
+            }
+        },
+    );
+    run.until(|u| matches!(u, Update::Reading(r) if r.connecting))
+        .await;
+    assert!(state.queries.lock().unwrap().is_empty());
+    assert!(
+        alice
+            .section(other.key.clone(), LIST_LIMIT)
+            .await
+            .unwrap()
+            .prs
+            .is_empty()
+    );
+    go.send(()).unwrap();
+    run.sync_done().await;
+    loop {
+        if bob
+            .section(other.key.clone(), LIST_LIMIT)
+            .await
+            .unwrap()
+            .prs
+            .len()
+            == 10
+        {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        alice
+            .section(other.key, LIST_LIMIT)
+            .await
+            .unwrap()
+            .prs
+            .is_empty()
+    );
+    assert_eq!(
+        alice
+            .section(Section::review_queue().key, LIST_LIMIT)
+            .await
+            .unwrap()
+            .prs
+            .len(),
+        1
+    );
+    run.quit().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_warm_rate_limit_is_stored_and_stops_remaining_warm_pages() {
+    fresh_clock();
+    WARM.with(|w| w.set(true));
+    let (_, other) = two_sections();
+    let third = Section::new("Third", "is:open label:third").unwrap();
+    SECTIONS.with(|s| s.borrow_mut().push(third.clone()));
+    let dir = Dir::new("first-run-warm-limit");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    state.answers.lock().unwrap().extend([
+        found(vec![pr(1)]),
+        Err(Error::RateLimited {
+            host: "github.com".into(),
+            retry_after_secs: 60,
+        }),
+    ]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(None, connect);
+    run.sync_done().await;
+    loop {
+        let view = cache.section(other.key.clone(), LIST_LIMIT).await.unwrap();
+        if let Some(sync) = view.sync {
+            assert!(sync.last_synced_at_ms.is_none());
+            assert!(sync.last_error.is_some());
+            assert!(sync.next_allowed_at_ms.is_some());
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    run.send(Command::Active).await;
+    // Cache work gives the worker time to consume the warm result.
+    for _ in 0..3 {
+        let _ = cache.section(third.key.clone(), LIST_LIMIT).await.unwrap();
+    }
+    assert_eq!(state.queries.lock().unwrap().len(), 2);
+    assert!(
+        cache
+            .section(third.key, LIST_LIMIT)
+            .await
+            .unwrap()
+            .prs
+            .is_empty()
+    );
+    run.quit().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn warming_honours_budget_and_focus_before_reading_a_page() {
+    fresh_clock();
+    WARM.with(|w| w.set(true));
+    let (_, other) = two_sections();
+    let dir = Dir::new("first-run-warm-budget");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some((1..=30).map(pr).collect());
+    *state.budget.lock().unwrap() = Some(crate::provider::Budget {
+        limit: 5000,
+        remaining: 0,
+        reset_ms: clock() + 90_000,
+    });
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(None, connect);
+    run.sync_done().await;
+    tokio::time::sleep(SEC).await;
+    assert_eq!(
+        state.queries.lock().unwrap().len(),
+        1,
+        "the reserve stops warming"
+    );
+    run.send(Command::Focus(false)).await;
+    tokio::time::sleep(95 * SEC).await;
+    assert_eq!(
+        state.queries.lock().unwrap().len(),
+        1,
+        "focus stops warming after budget resets"
+    );
+    run.send(Command::Focus(true)).await;
+    loop {
+        if cache
+            .section(other.key.clone(), LIST_LIMIT)
+            .await
+            .unwrap()
+            .prs
+            .len()
+            == 10
+        {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    run.quit().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn warming_skips_a_section_already_known_to_be_empty() {
+    fresh_clock();
+    WARM.with(|w| w.set(true));
+    let (_, other) = two_sections();
+    let dir = Dir::new("first-run-warm-empty");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed_in(&cache, &other, Vec::new(), MIN).await;
+    let before = cache.section(other.key.clone(), LIST_LIMIT).await.unwrap();
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(None, connect);
+    run.sync_done().await;
+    tokio::time::sleep(SEC).await;
+    assert_eq!(state.queries.lock().unwrap().len(), 1);
+    assert_eq!(cache.section(other.key, LIST_LIMIT).await.unwrap(), before);
+    run.quit().await;
 }
 
 /// The selected preview reads first. Remaining wanted rows use bounded

@@ -531,6 +531,7 @@ async fn a_paged_search_reads_a_small_first_page_and_tells_each_page() {
     };
     let paging = ngt_core::provider::Paging {
         first: Some(10),
+        pages: None,
         each: Some(&each),
     };
     let r = gh.search_prs_paged("q", paging).await.unwrap();
@@ -5058,6 +5059,7 @@ mod query_timeouts {
             .await;
         let paging = ngt_core::provider::Paging {
             first: Some(10),
+            pages: None,
             each: None,
         };
         let r = gh.search_prs_paged("q", paging).await.unwrap();
@@ -9483,6 +9485,55 @@ mod xray_path {
         }
         mock.assert_async().await;
     }
+}
+
+#[tokio::test]
+async fn a_one_page_search_stops_without_claiming_completeness() {
+    let (server, gh) = setup().await;
+    let first = server
+        .mock_async(|when, then| {
+            when.method("POST")
+                .json_body_includes(json!({"variables":{"after":null,"first":10}}).to_string());
+            then.status(200)
+                .json_body(page(2, vec![pr_node(1, json!({}))], Some("next")));
+        })
+        .await;
+    let later = server
+        .mock_async(|when, then| {
+            when.method("POST")
+                .json_body_includes(json!({"variables":{"after":"next"}}).to_string());
+            then.status(200)
+                .json_body(page(2, vec![pr_node(2, json!({}))], None));
+        })
+        .await;
+    let short = gh
+        .search_prs_paged(
+            "q",
+            ngt_core::provider::Paging {
+                first: Some(10),
+                pages: Some(1),
+                each: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(short.prs.len(), 1);
+    assert!(!short.complete && !short.read_all);
+    first.assert_calls_async(1).await;
+    later.assert_calls_async(0).await;
+    let whole = gh
+        .search_prs_paged(
+            "q",
+            ngt_core::provider::Paging {
+                first: Some(10),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(whole.prs.len(), 2);
+    assert!(whole.complete && whole.read_all);
+    later.assert_calls_async(1).await;
 }
 
 mod detail_batches {

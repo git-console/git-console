@@ -1054,6 +1054,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- After the visible section loads, the TUI can warm one page of each of
+  two other empty sections. Cached rows then appear at once on a visit.
+  Warm pages stay not synced until a normal full read completes.
 - Background PR detail reads keep the selected preview first, then read
   nearby PRs in batches of at most three. Slow batches fall back to single
   reads. The existing rate reserve and hourly PR limit still apply.

@@ -61,6 +61,8 @@ pub struct Setup {
     pub config_file: Option<PathBuf>,
     /// The config's named scopes (NEX-321).
     pub scopes: Vec<crate::scope::Scope>,
+    /// Warm two empty off-screen sections after the visible load.
+    pub warm_sections: bool,
 }
 
 /// The first event sync waits this long after connecting, so the section
@@ -1758,6 +1760,7 @@ async fn search_showing<P: Provider>(
         };
         let paging = crate::provider::Paging {
             first: Some(FIRST_PAGE),
+            pages: None,
             each: Some(&each),
         };
         let result =
@@ -1937,6 +1940,7 @@ fn next_compare_colour<'a, P: 'a>(queue: &mut CompareColours) -> Option<Pending<
 
 enum Done<P> {
     Connected(Result<Connected<P>>),
+    Warmed(String, Result<()>),
     Synced(std::result::Result<(), Failure>),
     /// The PR, the cache it was written to, and the result.
     Detail(PrId, std::path::PathBuf, Result<()>),
@@ -2275,6 +2279,9 @@ const COMMITS_ON_OPEN: Duration = Duration::from_secs(30);
 struct Session<P> {
     /// Every section, in order; `visible` is the one on screen.
     sections: Vec<Section>,
+    warm_enabled: bool,
+    warm_account: Option<PathBuf>,
+    warm_queue: std::collections::VecDeque<Section>,
     visible: usize,
     /// `visible` for a sync that runs: it shows rows early only while its
     /// section is on screen (NEX-27).
@@ -2788,6 +2795,17 @@ impl<P: Provider + Send + Sync> Session<P> {
         // the baseline, after the section the user looks at.
         if self.alerts.iter().any(|k| k.reads_next()) && (self.next_auto_ms.is_none() || !same) {
             self.next_auto_ms = Some((self.clock)() + ms(EVENTS_AFTER_CONNECT));
+        }
+        if self.warm_enabled && self.warm_account.as_deref() != Some(c.cache.path()) {
+            self.warm_account = Some(c.cache.path().to_owned());
+            self.warm_queue = self
+                .sections
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != self.visible)
+                .take(2)
+                .map(|(_, section)| section.clone())
+                .collect();
         }
         self.shown = Some((c.cache, c.label.clone()));
         self.provider = Some(Arc::new(c.provider));
@@ -5940,6 +5958,62 @@ impl<P: Provider + Send + Sync> Session<P> {
         Some(at)
     }
 
+    /// One first page, only for a section with no rows and no prior
+    /// sync attempt. A warm page never prunes or claims freshness.
+    fn start_warm<'a>(&mut self) -> Option<(PathBuf, String, Pending<'a, P>)>
+    where
+        P: 'a,
+    {
+        let section = self.warm_queue.pop_front()?;
+        if section.key == self.sections[self.visible].key {
+            return None;
+        }
+        let provider = self.provider.clone()?;
+        let (cache, _) = self.shown.clone()?;
+        let path = cache.path().to_owned();
+        let key = section.key.clone();
+        let clock = self.clock;
+        let job = Box::pin(async move {
+            let result = async {
+                let before = cache.section(section.key.clone(), 1).await?;
+                if !before.prs.is_empty() || before.sync.is_some() {
+                    return Ok(());
+                }
+                let started = clock();
+                let result = provider
+                    .search_prs_paged(
+                        &section.search_query(),
+                        crate::provider::Paging {
+                            first: Some(FIRST_PAGE),
+                            pages: Some(1),
+                            each: None,
+                        },
+                    )
+                    .await;
+                match result {
+                    Ok(found) => {
+                        cache
+                            .record_section_page(section.key.clone(), started, found.prs)
+                            .await?;
+                        Ok(())
+                    }
+                    Err(e) => {
+                        let next = schedule::backoff(&e, 1, schedule::random_unit())
+                            .map(|d| clock() + ms(d));
+                        cache
+                            .record_section_failure(section.key.clone(), started, &e, next)
+                            .await?;
+                        hold_on_rate_limit(&cache, &section.key, &e, clock).await;
+                        Err(e)
+                    }
+                }
+            }
+            .await;
+            Done::Warmed(section.key, result)
+        });
+        Some((path, key, job))
+    }
+
     /// Start a bounded prefetch of wanted PRs whose stored detail is
     /// missing or older than their list rows, excluding other fetches.
     /// `busy`: the PR the open detail fetch reads now.
@@ -6540,13 +6614,17 @@ pub async fn run<P, C, F>(
         doctor,
         config_file,
         scopes,
+        warm_sections,
     } = setup;
     assert!(
         !sections.is_empty(),
         "at least one section (config checks this)"
     );
-    let mut s = Session {
+    let mut s: Session<P> = Session {
         sections,
+        warm_enabled: warm_sections,
+        warm_account: None,
+        warm_queue: std::collections::VecDeque::new(),
         world_repos: repos,
         scopes,
         scope: crate::scope::Active::Off,
@@ -6730,6 +6808,7 @@ pub async fn run<P, C, F>(
     let mut viewed_pending: Option<Pending<'_, P>> = None;
     let mut events_pending: Option<Pending<'_, P>> = None;
     let events_progress = s.events_progress.clone();
+    let mut warm_pending: Option<(PathBuf, String, Pending<'_, P>)> = None;
     let mut due_ms: Option<i64> = None;
     let mut due_pending: Option<Pin<Box<dyn Future<Output = Option<i64>> + Send>>> = None;
     // `Open`, and `Xray`, which opens the PR the same way (NEX-33).
@@ -6852,6 +6931,32 @@ pub async fn run<P, C, F>(
             earliest(earliest(section_wake, detail_wake), events_wake),
             earliest(earliest(prefetch_wake, next_wake), claim_wake),
         );
+        if warm_pending.as_ref().is_some_and(|(path, key, _)| {
+            s.shown
+                .as_ref()
+                .is_none_or(|(cache, _)| cache.path() != path)
+                || s.sections[s.visible].key == *key
+                || s.presence() != Presence::Here
+        }) {
+            warm_pending = None;
+        }
+        if warm_pending.is_none()
+            && pending.is_none()
+            && detail_pending.is_none()
+            && prefetch_pending.is_none()
+            && events_pending.is_none()
+            && next_pending.is_none()
+            && due_ms.is_some_and(|due| due > now)
+            && !s.blocked
+            && s.presence() == Presence::Here
+            && s.backoff_until_ms.is_none_or(|until| until <= now)
+            && s.provider
+                .as_ref()
+                .and_then(|p| p.graphql_budget())
+                .is_none_or(|b| b.allows_background(now))
+        {
+            warm_pending = s.start_warm();
+        }
         let sleep = Duration::from_millis(wake_ms.map_or(0, |w| (w - now).max(0)) as u64);
         let mut refresh_due = true;
         let alive = tokio::select! {
@@ -7565,6 +7670,7 @@ pub async fn run<P, C, F>(
                     | Done::NextSynced(..)
                     | Done::RerunPrepared(..)
                     | Done::Rerun(..)
+                    | Done::Warmed(..)
                     | Done::Prefetched(..)
                     | Done::Resynced(..)
                     | Done::Events(..) => {
@@ -7948,6 +8054,19 @@ pub async fn run<P, C, F>(
                     Done::Resynced(..) => true,
                     _ => unreachable!("only resyncs run here"),
                 }
+            },
+            done = async { warm_pending.as_mut().expect("guarded").2.as_mut().await }, if warm_pending.is_some() => {
+                warm_pending = None;
+                let Done::Warmed(key, result) = done else { unreachable!("only warm pages run here") };
+                if let Err(e) = result {
+                    tracing::warn!("cannot warm a section: {}", e.log_text());
+                    if e.stops_all() || e.is_transient() { s.warm_queue.clear(); }
+                    if let Error::RateLimited { retry_after_secs, .. } = e {
+                        let until = clock().saturating_add(wait_ms(retry_after_secs));
+                        s.backoff_until_ms = Some(s.backoff_until_ms.unwrap_or(until).max(until));
+                    }
+                }
+                if s.sections[s.visible].key == key { s.show_section().await } else { true }
             },
             done = async { prefetch_pending.as_mut().expect("guarded").await }, if prefetch_pending.is_some() => {
                 prefetch_pending = None;

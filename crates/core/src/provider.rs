@@ -224,6 +224,9 @@ pub struct Paging<'a> {
     /// (10 PRs in 1.8 s, 25 in 4.0 s, cli/cli, 2026-10-09). The pages
     /// after it have the provider's own size.
     pub first: Option<u64>,
+    /// Maximum successful pages. A capped read stays incomplete when
+    /// the host still has a next page. Zero means one; None reads every page.
+    pub pages: Option<u64>,
     /// Told the new PRs of each page as it comes. The result still holds
     /// every PR; a page is no snapshot of the section.
     pub each: Option<OnPage<'a>>,
