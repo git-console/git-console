@@ -470,6 +470,10 @@ ALTER TABLE pr_detail_state ADD COLUMN life_json TEXT  -- rule 52; NULL: not rea
   CHECK (life_json IS NULL OR (json_valid(life_json) AND json_type(life_json) = 'object'
     AND json_type(life_json, '$.reviews') = 'array' AND json_type(life_json, '$.total') = 'integer'
     AND json_extract(life_json, '$.total') >= json_array_length(life_json, '$.reviews')));
+ALTER TABLE pr_detail_state ADD CONSTRAINT life_journey CHECK (...);  -- rule 70: `journey`
+  --   absent (not read yet), or an object with `draft` (boolean), `items` and `approvals`
+  --   (arrays), `total` and `approvals_total` (integers, at least their arrays' lengths)
+  --   and `merged_by` (an object or null)
 ALTER TABLE pr_detail_state ADD COLUMN ci_state TEXT;  -- rule 60: '' for none; NULL: not kept
 CREATE TABLE review_since (              -- rule 53: what changed since my latest review
   pr_pk INTEGER PRIMARY KEY REFERENCES pull_requests ON DELETE CASCADE,
@@ -1926,6 +1930,47 @@ only when the stored field of its own direction is 0.
       base. It is not read again; the tree says "for a newer base than
       the PR's detail" and takes the detail's age, the older of the two.
     - The step changes no data. The next detail read stores the base.
+70. A PR's journey (schema step 71, NEX-384; part a of NEX-235, doc 59;
+    founder 2026-11-14).
+    - The detail read also asks the PR's ready, draft, merge-queue and
+      review-dismissed events (`timelineItems(first: 100)` of those five
+      types, oldest
+      first, with `filteredCount`: `totalCount` counts the whole
+      timeline), its first 20 approving reviews with their total
+      (`reviews(states: [APPROVED])`), and `mergedBy`. No new request:
+      the read still costs 1 point (dry run and real), and its answer
+      grows by 83 to 660 bytes (five public PRs, 2026-11-14).
+    - `life_json.journey` holds them: `{ "draft", "total", "items":
+      [{kind, at, reason}], "approvals_total", "approvals": [...],
+      "merged_by": {login, kind} | null }`. `kind` is `ready`, `draft`,
+      `queued`, `unqueued` or `dismissed`; `reason` is GitHub's removal
+      reason, verbatim; a `dismissed` item has `previous` (the review's
+      state before, verbatim) and `review` (`{author, kind, state, at}`
+      as in `reviews_json`, or null). A push can dismiss an approval:
+      GitHub then gives it the state `DISMISSED`, so the approvals read
+      does not hold it, and only its dismissal event does (microsoft/vscode#348236;
+      12 of about 160 merged PRs, 2026-11-14). `draft` is the PR's draft state in the same answer. A
+      read whose event type or time ngt cannot read fails, and nothing
+      is stored. A detail stored before the step has no `journey`: not
+      read yet, until the next detail read.
+    - `journey::of` (core) makes the stages: opened, ready (the first
+      "ready for review" of a PR opened as a draft: the first such event
+      is "ready"), first review (rule 52), approved (the first approving
+      review by a person who is not the author, a dismissed one too, by
+      the same rule as the first review (`life::first_of`); a bot's
+      earlier one is a note), queued (the last entry to the merge queue,
+      with the first entry and the time in the queue over every entry; a
+      removal with the reason `merged` is the queue merging the PR, not
+      a removal),
+      merged (and by whom, typed by `__typename`), CI on the default
+      branch (when the last workflow run on the landed commit ended,
+      rule 19) and the first release (rule 20). A stage the read does
+      not hold whole (more events or approvals than read) is not known;
+      no approving review is "none", never "not approved" (prow repos
+      approve by labels).
+    - A stage's wait counts from the nearest stage before it, in that
+      order, with a time no later than its own. The release's counts
+      from the merge only (DORA's lead time).
 60. The CI state of a detail's checks (schema step 61).
     - `pr_detail_state.ci_state` is the row's CI state when the detail's
       checks were stored, `''` for none. Kept checks keep theirs (NEX-75).
@@ -2154,6 +2199,7 @@ only when the stored field of its own direction is 0.
       commit's date, and the merge or close. A time before the PR
       opened counts as when it opened. NULL (a detail stored before
       step 52) is "not read yet" until the next detail read.
+    - The journey's facts are in `life_json.journey` (rule 70).
 50. Check history (schema step 50, NEX-263; founder 2026-11-01).
     - Each PR detail write stores its finished check runs: a run with a
       conclusion, a start and an end no earlier than its start, for a

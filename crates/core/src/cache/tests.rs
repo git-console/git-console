@@ -25,9 +25,13 @@ impl Drop for Dir {
     }
 }
 
-/// Undoes step 70 (NEX-382): no base commit with a detail. Run it first
-/// in a test that sets `user_version` below 70.
-const UNDO_70: &str = "ALTER TABLE pr_detail_state DROP COLUMN base_oid;";
+/// Undoes steps 71 and 70: no journey rule on the life line (step 71,
+/// NEX-384), no base commit with a detail (step 70, NEX-382). Run it
+/// first in a test that sets `user_version` below 70.
+const UNDO_70: &str = "
+ALTER TABLE pr_detail_state DROP CONSTRAINT life_journey;
+ALTER TABLE pr_detail_state DROP COLUMN base_oid;
+";
 
 /// Undoes step 69 (NEX-380): no mapping numbers on landed commits. Run
 /// it first in a test that sets `user_version` below 69, after `UNDO_70`.
@@ -37,7 +41,8 @@ DROP INDEX landed_mapped_seq; ALTER TABLE landed_commits DROP COLUMN mapped_seq;
 DELETE FROM meta WHERE key = 'landed_seq';
 ";
 
-/// Undoes steps 70 to 58, as a cache from an older release holds them:
+/// Undoes steps 71 to 58, as a cache from an older release holds them:
+/// no journey rule on the life line (step 71, NEX-384),
 /// no base commit with a detail (step 70, NEX-382),
 /// no mapping numbers on landed commits (step 69, NEX-380),
 /// no actor kind on events (step 68; step 67 changes data only),
@@ -49,6 +54,7 @@ DELETE FROM meta WHERE key = 'landed_seq';
 /// the body in the PR row (here last), and the search indexes read it
 /// there.
 const UNDO_58: &str = "
+ALTER TABLE pr_detail_state DROP CONSTRAINT life_journey;
 ALTER TABLE pr_detail_state DROP COLUMN base_oid;
 DROP TRIGGER landed_mapped_seq_stays; DROP TRIGGER landed_mapped_seq_required;
 DROP INDEX landed_mapped_seq; ALTER TABLE landed_commits DROP COLUMN mapped_seq;
@@ -6293,23 +6299,63 @@ async fn marking_another_hosts_pr_is_an_error() {
 }
 
 /// NEX-263: the life line facts are stored with the detail and read back
-/// as they were; a detail read without them reads as not asked.
+/// as they were; a detail read without them reads as not asked. NEX-384:
+/// the journey's facts too, and a life stored before them has none.
 #[tokio::test]
 async fn the_life_line_facts_round_trip() {
+    use crate::life::{Actor, Item, ItemKind, JourneyFacts};
     let dir = Dir::new("life-round-trip");
     let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
     let mut d = detail(vec![], vec![]);
+    let review = ReviewRecord {
+        author_login: Some("lena-s".into()),
+        author_kind: ngt_proto::AuthorKind::Bot,
+        state: "APPROVED".into(),
+        submitted_at_ms: Some(40),
+        body: None,
+    };
+    let item = |kind, at_ms| Item { kind, at_ms };
     let life = crate::life::Life {
         merged_at_ms: Some(90),
         closed_at_ms: Some(90),
-        reviews: vec![ReviewRecord {
-            author_login: Some("lena-s".into()),
-            author_kind: ngt_proto::AuthorKind::Bot,
-            state: "APPROVED".into(),
-            submitted_at_ms: Some(40),
-            body: None,
-        }],
+        reviews: vec![review.clone()],
         reviews_total: 3,
+        journey: Some(JourneyFacts {
+            draft: false,
+            items: vec![
+                item(ItemKind::Ready, 10),
+                item(ItemKind::Draft, 20),
+                item(ItemKind::Queued, 30),
+                item(ItemKind::Unqueued { reason: None }, 31),
+                item(
+                    ItemKind::Dismissed {
+                        previous: Some("APPROVED".into()),
+                        review: Some(review.clone()),
+                    },
+                    35,
+                ),
+                item(
+                    ItemKind::Dismissed {
+                        previous: Some("CHANGES_REQUESTED".into()),
+                        review: None,
+                    },
+                    36,
+                ),
+                item(
+                    ItemKind::Unqueued {
+                        reason: Some("merged".into()),
+                    },
+                    90,
+                ),
+            ],
+            items_total: 9,
+            approvals: vec![review],
+            approvals_total: 4,
+            merged_by: Some(Actor {
+                login: "rust-bors".into(),
+                kind: ngt_proto::AuthorKind::Bot,
+            }),
+        }),
     };
     d.life = Some(life.clone());
     c.record_pr_detail(200, d).await.unwrap();
@@ -6325,11 +6371,60 @@ async fn the_life_line_facts_round_trip() {
                 .life
         }
     };
-    assert_eq!(life_of(&c).await, Some(life));
+    assert_eq!(life_of(&c).await, Some(life.clone()));
+    let mut d = detail(vec![], vec![]);
+    let before = crate::life::Life {
+        journey: None,
+        ..life.clone()
+    };
+    d.life = Some(before.clone());
+    c.record_pr_detail(250, d).await.unwrap();
+    assert_eq!(life_of(&c).await, Some(before), "no journey: not read");
     c.record_pr_detail(300, detail(vec![], vec![]))
         .await
         .unwrap();
     assert_eq!(life_of(&c).await, None, "not asked: not known");
+}
+
+/// NEX-384: the schema refuses a journey whose counts are under the
+/// events or approvals held, or whose parts have the wrong type.
+#[tokio::test]
+async fn the_schema_refuses_a_bad_journey() {
+    let dir = Dir::new("journey-rules");
+    let path = {
+        let c = Cache::open(&dir.0, &owner(1, "repo")).unwrap();
+        let mut d = detail(vec![], vec![]);
+        d.life = Some(crate::life::Life::default());
+        c.record_pr_detail(200, d).await.unwrap();
+        c.path().to_owned()
+    };
+    wait_until_closed(&path);
+    let conn = Connection::open(&path).unwrap();
+    let store = |journey: &str| {
+        conn.execute(
+            "UPDATE pr_detail_state SET life_json = ?1",
+            [format!(r#"{{"total": 0, "reviews": []{journey}}}"#)],
+        )
+    };
+    let good = r#""draft": false, "total": 1, "items": [{"kind": "ready", "at": 5}],
+                  "approvals_total": 0, "approvals": [], "merged_by": null"#;
+    store("").expect("a life from before step 71");
+    store(&format!(r#", "journey": {{{good}}}"#)).expect("a journey");
+    for bad in [
+        good.replace(r#""total": 1"#, r#""total": 0"#),
+        good.replace(r#""approvals_total": 0"#, r#""approvals_total": -1"#),
+        good.replace(r#""draft": false,"#, ""),
+        good.replace(r#""draft": false"#, r#""draft": 0"#),
+        good.replace(r#""merged_by": null"#, r#""merged_by": "x""#),
+        good.replace(r#", "merged_by": null"#, ""),
+        good.replace(r#""items": [{"kind": "ready", "at": 5}]"#, r#""items": {}"#),
+    ] {
+        assert!(
+            store(&format!(r#", "journey": {{{bad}}}"#)).is_err(),
+            "{bad}"
+        );
+    }
+    assert!(store(r#", "journey": []"#).is_err());
 }
 
 /// NEX-261: when my review was asked, read after a sync of the section.
@@ -12671,6 +12766,9 @@ mod flow_rows {
         );
         assert_eq!(merged.ci, crate::landed::Ci::Pass);
         assert_eq!(merged.timing.took_ms, Some(10 * 60_000));
+        // NEX-384: the journey's "CI on the default branch" is when the
+        // last run ended.
+        assert_eq!(merged.timing.ended_at_ms, Some(T - 40 * 60_000));
         assert_eq!(
             merged.timing.queued_ms, None,
             "a re-run's start is not a wait"
@@ -12965,6 +13063,7 @@ mod flow_rows {
                 closed_at_ms: closed,
                 reviews: vec![],
                 reviews_total: 0,
+                journey: None,
             });
             cache.record_pr_detail(T, d).await.unwrap();
         }

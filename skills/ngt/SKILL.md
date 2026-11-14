@@ -126,6 +126,13 @@ ngt sync      --ndjson
   (with `checks`), `workflows_waiting_approval` (a maintainer must approve
   the workflow runs) or `review_required`. `unexplained` means GitHub says
   blocked and ngt cannot see why: say so, do not guess.
+- **Where did this PR wait?** The same record's `journey`: each stage
+  (`ready`, `first_review`, `approved`, `queued`, `merged`, `ci_on_base`,
+  `release`) with `at_ms` and `wait_ms`, or `state: unknown` with an
+  `unknown_reason`. `approved: none` is no GitHub approval, not a
+  rejection: some repos approve by labels. `release.wait_ms` counts
+  from the merge; `queued.in_queue_ms` is the whole time in the merge
+  queue; `merged.by_kind` is `null` until it merges.
 - **What is red in my work?** `ngt ci --ndjson --sync`: the TUI's CI
   board. `pr` records are the user's open PRs whose CI fails, runs or
   waits for approval, each with the checks that need a look (`checks`;

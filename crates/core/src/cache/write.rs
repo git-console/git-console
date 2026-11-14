@@ -988,11 +988,14 @@ pub(super) fn record_pr_detail(
     });
     let conversation = d.conversation.as_ref().map(conversation_json);
     let life = d.life.as_ref().map(|l| {
-        serde_json::json!({
+        let mut v = serde_json::json!({
             "merged": l.merged_at_ms, "closed": l.closed_at_ms, "total": l.reviews_total,
             "reviews": l.reviews.iter().map(review_json).collect::<Vec<_>>(),
-        })
-        .to_string()
+        });
+        if let Some(j) = &l.journey {
+            v["journey"] = journey_json(j);
+        }
+        v.to_string()
     });
     tx.execute(
         "INSERT INTO pr_detail_state (pr_pk, fetched_at_ms, checks_total, threads_total,
@@ -1574,6 +1577,38 @@ fn review_json(r: &ReviewRecord) -> serde_json::Value {
         v["body"] = body.as_str().into();
     }
     v
+}
+
+/// A PR's journey facts as `life_json.journey` stores them (NEX-384).
+fn journey_json(j: &crate::life::JourneyFacts) -> serde_json::Value {
+    use crate::life::ItemKind;
+    let items: Vec<serde_json::Value> = j
+        .items
+        .iter()
+        .map(|i| {
+            let (kind, reason) = match &i.kind {
+                ItemKind::Ready => ("ready", None),
+                ItemKind::Draft => ("draft", None),
+                ItemKind::Queued => ("queued", None),
+                ItemKind::Unqueued { reason } => ("unqueued", reason.as_deref()),
+                ItemKind::Dismissed { previous, review } => {
+                    return serde_json::json!({
+                        "kind": "dismissed", "at": i.at_ms, "previous": previous,
+                        "review": review.as_ref().map(review_json),
+                    });
+                }
+            };
+            serde_json::json!({ "kind": kind, "at": i.at_ms, "reason": reason })
+        })
+        .collect();
+    serde_json::json!({
+        "draft": j.draft, "total": j.items_total, "items": items,
+        "approvals_total": j.approvals_total,
+        "approvals": j.approvals.iter().map(review_json).collect::<Vec<_>>(),
+        "merged_by": j.merged_by.as_ref().map(|a| serde_json::json!({
+            "login": a.login, "kind": kind_param(Some(&a.login), a.kind),
+        })),
+    })
 }
 
 /// A conversation as `pr_detail_state.conversation_json` stores it.

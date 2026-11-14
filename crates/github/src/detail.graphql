@@ -9,6 +9,35 @@ fragment Detail on PullRequest {
     totalCount
     nodes { author { login __typename } state submittedAt }
   }
+  # The PR's journey (NEX-384): its draft, ready and merge-queue events,
+  # its dismissed reviews, its first approvals and who merged it.
+  # `filteredCount` counts the events of these types; `totalCount`
+  # counts all of the timeline. A dismissed approval is `DISMISSED` in
+  # `reviews`, so `approvals` does not hold it: its event does.
+  journey: timelineItems(
+    first: 100
+    itemTypes: [READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT,
+                ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT,
+                REVIEW_DISMISSED_EVENT]
+  ) {
+    filteredCount
+    nodes {
+      __typename
+      ... on ReadyForReviewEvent { createdAt }
+      ... on ConvertToDraftEvent { createdAt }
+      ... on AddedToMergeQueueEvent { createdAt }
+      ... on RemovedFromMergeQueueEvent { createdAt reason }
+      ... on ReviewDismissedEvent {
+        createdAt previousReviewState
+        review { submittedAt author { login __typename } }
+      }
+    }
+  }
+  approvals: reviews(first: 20, states: [APPROVED]) {
+    totalCount
+    nodes { author { login __typename } state submittedAt }
+  }
+  mergedBy { login __typename }
   author { login __typename }
   repository { databaseId id nameWithOwner isPrivate }
   labels(first: 100) { nodes { name color } }

@@ -13118,6 +13118,7 @@ mod landed_view {
         f.rows[0].timing = ngt_core::landed::CiTiming {
             took_ms: Some(12 * MIN),
             queued_ms: Some(2 * MIN),
+            ended_at_ms: None,
         };
         f.rows[1].pr_facts = Some(ngt_core::landed::PrFacts {
             title: "Bump the TLS crate to 0.24".into(),

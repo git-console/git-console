@@ -1,0 +1,1036 @@
+//! A PR's journey (NEX-384, part a of NEX-235; doc 59): each stage from
+//! opened to its first release, with its time and the wait from the
+//! stage before, or why ngt does not know it. `pr status` prints it; the
+//! PR view's Journey line (NEX-385) draws it.
+//!
+//! Only stored facts count. A stage ngt cannot tell is `Unknown` with a
+//! reason, never a plausible default: no GitHub approval is not "not
+//! approved" (repos such as kubernetes approve by labels), and CI that
+//! ngt did not read is not "passing".
+//!
+//! The stage boundaries, as GitHub's review stages, Graphite, LinearB and
+//! Swarmia define them (doc 59, section 5):
+//! - ready: the first "ready for review" of a PR opened as a draft
+//!   (Graphite, GitHub). A PR opened ready has no ready stage.
+//! - first review: the first review by a person who is not the PR's
+//!   author (GitHub's review stages leave out bots and the author; founder
+//!   2026-11-14). A bot's earlier review is a note.
+//! - approved: the first approving review by a person, the same way. A
+//!   bot's earlier approval is a note. A later push can dismiss an
+//!   approval; it still counts (GitHub gives it the state `DISMISSED`,
+//!   and its dismissal event keeps the review).
+//! - queued: the last time the PR entered the merge queue, with the
+//!   first entry and the time in the queue over every entry. A queue
+//!   that merges the PR also removes it, with the reason `merged`: that
+//!   is not a removal. Queue time is apart from review time, and counts
+//!   all of it (Swarmia).
+//! - merged: GitHub's merge time, and who merged.
+//! - CI on the default branch: when the last workflow run on the landed
+//!   commit ended, as the landed store reads it (NEX-50, NEX-333).
+//! - release: the first release that holds the landed commit, by
+//!   ancestry (NEX-65, NEX-313); its publish time when it is a GitHub
+//!   Release, none for a tag. Its wait counts from the merge (DORA's
+//!   lead time, the "released in" bots).
+
+use ngt_proto::PrState;
+
+use crate::landed::{Ci, PrLanding, Release};
+use crate::life::{self, ItemKind, Life};
+
+/// The stages, in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Opened,
+    Ready,
+    FirstReview,
+    Approved,
+    Queued,
+    Merged,
+    CiOnBase,
+    Release,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Opened => "opened",
+            Self::Ready => "ready",
+            Self::FirstReview => "first_review",
+            Self::Approved => "approved",
+            Self::Queued => "queued",
+            Self::Merged => "merged",
+            Self::CiOnBase => "ci_on_base",
+            Self::Release => "release",
+        }
+    }
+}
+
+/// Where a stage stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum State {
+    /// It happened. Its time can still be missing: a release that is a
+    /// tag has no publish time.
+    Done,
+    /// It did not happen, or not yet.
+    None,
+    /// ngt does not know.
+    Unknown(Why),
+    /// The PR merged into a branch that is not the default branch: CI on
+    /// the default branch and its release do not apply.
+    NotOnDefaultBranch,
+    /// The repo has no release and no tag.
+    NoReleases,
+}
+
+impl State {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Done => "done",
+            Self::None => "none",
+            Self::Unknown(_) => "unknown",
+            Self::NotOnDefaultBranch => "not_on_default_branch",
+            Self::NoReleases => "no_releases",
+        }
+    }
+}
+
+/// Why a stage is not known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// No detail read holds it: none yet, or one stored before ngt asked.
+    NotRead,
+    /// GitHub holds more than the read: the stage may be in the rest.
+    Cut,
+    /// GitHub gave no time.
+    NoTime,
+    /// The repo's default branch is not synced in Landed.
+    NotSynced,
+    /// The landed store does not hold the PR's commit: it merged more
+    /// than 30 days ago, or it is not mapped yet.
+    NotLanded,
+    /// The landed store holds the commit but not this fact (`ngt landed`
+    /// says `unknown` for it).
+    LandedUnknown,
+}
+
+impl Why {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::NotRead => "not_read",
+            Self::Cut => "cut",
+            Self::NoTime => "no_time",
+            Self::NotSynced => "not_synced",
+            Self::NotLanded => "not_landed",
+            Self::LandedUnknown => "landed_unknown",
+        }
+    }
+}
+
+/// The time since an earlier stage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Wait {
+    /// The nearest stage before this one, in order, that has a time no
+    /// later than this one's. A review of a draft comes before "ready":
+    /// its wait counts from "opened". A release counts from the merge
+    /// only (DORA's lead time): no merge time, no wait.
+    pub from: Kind,
+    pub ms: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stage {
+    pub kind: Kind,
+    pub state: State,
+    pub at_ms: Option<i64>,
+    pub wait: Option<Wait>,
+}
+
+/// A PR's draft periods (NEX-384).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Drafts {
+    pub opened_as_draft: bool,
+    /// How often it went back to a draft.
+    pub back_to_draft: u32,
+    /// How long it was a draft in all, up to the merge, the close or now.
+    pub draft_ms: i64,
+    /// It was a draft when the detail was read.
+    pub draft_now: bool,
+}
+
+/// One removal from the merge queue that did not merge the PR.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Removal {
+    pub at_ms: i64,
+    /// GitHub's reason, verbatim. `None`: GitHub gave none.
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Journey {
+    /// In `Kind` order: opened, ready, first review, approved, queued,
+    /// merged, CI on the default branch, release.
+    pub stages: Vec<Stage>,
+    /// The first review by a bot, when it came before the first person's
+    /// review or there is none. `None`: no such review in the read.
+    pub bot_review_at_ms: Option<i64>,
+    /// The first approval by a bot, the same way.
+    pub bot_approval_at_ms: Option<i64>,
+    /// `None`: not known (not read, or the events are cut).
+    pub drafts: Option<Drafts>,
+    /// Times the PR entered the merge queue. `None`: not known.
+    pub queue_entries: Option<u32>,
+    /// Removals from the queue that did not merge it, oldest first.
+    /// `None`: not known.
+    pub removals: Option<Vec<Removal>>,
+    /// When it first entered the queue: `Some(None)` never; `None`: not
+    /// known.
+    pub queue_first_at_ms: Option<Option<i64>>,
+    /// Its time in the queue over every entry, up to each removal, else
+    /// to the merge, the close or now. `None`: not known.
+    pub in_queue_ms: Option<i64>,
+    /// Who merged it. `None`: not merged, or not known.
+    pub merged_by: Option<life::Actor>,
+    /// The landed commit's CI on the default branch. `None`: not merged,
+    /// or no landed commit.
+    pub ci: Option<Ci>,
+    /// The first release that holds it, when it is a release or a tag.
+    pub release: Option<(String, bool)>,
+}
+
+impl Journey {
+    pub fn stage(&self, kind: Kind) -> &Stage {
+        self.stages
+            .iter()
+            .find(|s| s.kind == kind)
+            .expect("every kind has a stage")
+    }
+}
+
+/// The facts the journey is made of.
+pub struct Input<'a> {
+    pub created_at_ms: i64,
+    pub state: PrState,
+    pub author: Option<&'a str>,
+    /// The detail's life facts. `None`: no detail, or one stored before
+    /// schema step 52.
+    pub life: Option<&'a Life>,
+    /// The merged PR's landed commits (`PrView::landing`).
+    pub landing: Option<&'a PrLanding>,
+    /// The PR's base branch.
+    pub base: Option<&'a str>,
+    pub now_ms: i64,
+}
+
+/// The journey of a stored PR.
+pub fn of_view(pr: &crate::cache::PrView, now_ms: i64) -> Journey {
+    of(&Input {
+        created_at_ms: pr.summary.created_at_ms,
+        state: pr.summary.state,
+        author: pr.summary.author_login.as_deref(),
+        life: pr.detail.as_ref().and_then(|d| d.life.as_ref()),
+        landing: pr.landing.as_ref(),
+        base: pr
+            .summary
+            .details
+            .as_ref()
+            .and_then(|d| d.base_ref.as_deref()),
+        now_ms,
+    })
+}
+
+/// Done at a time, none, or not known for a reason.
+fn done(at: Option<i64>) -> (State, Option<i64>) {
+    (State::Done, at)
+}
+
+const NOT_READ: (State, Option<i64>) = (State::Unknown(Why::NotRead), None);
+const CUT: (State, Option<i64>) = (State::Unknown(Why::Cut), None);
+const NONE: (State, Option<i64>) = (State::None, None);
+
+pub fn of(input: &Input<'_>) -> Journey {
+    let life = input.life;
+    let facts = life.and_then(|l| l.journey.as_ref());
+    let ended = match input.state {
+        PrState::Merged => life.and_then(|l| l.merged_at_ms),
+        PrState::Closed => life.and_then(|l| l.closed_at_ms),
+        PrState::Open => None,
+    };
+
+    // Ready and the draft periods.
+    let mut drafts = None;
+    let ready = match facts {
+        None => NOT_READ,
+        Some(f) => {
+            let complete = f.items_total <= f.items.len() as u64;
+            let first_switch = f
+                .items
+                .iter()
+                .find(|i| matches!(i.kind, ItemKind::Ready | ItemKind::Draft));
+            let opened_as_draft = match first_switch {
+                Some(i) => Some(i.kind == ItemKind::Ready),
+                None if complete => Some(f.draft),
+                None => None,
+            };
+            if complete && let Some(opened_as_draft) = opened_as_draft {
+                drafts = Some(draft_periods(
+                    input.created_at_ms,
+                    opened_as_draft,
+                    f,
+                    ended.unwrap_or(input.now_ms),
+                ));
+            }
+            match opened_as_draft {
+                None => CUT,
+                Some(false) => NONE,
+                Some(true) => match f.items.iter().find(|i| i.kind == ItemKind::Ready) {
+                    Some(i) => done(Some(i.at_ms)),
+                    None if complete => NONE,
+                    None => CUT,
+                },
+            }
+        }
+    };
+
+    // The first review: a person's; a bot's is a note (life::first_reviews).
+    let mut bot_review_at_ms = None;
+    let first_review = match life {
+        None => NOT_READ,
+        Some(l) => {
+            let first = life::first_reviews(l, input.author);
+            bot_review_at_ms = first
+                .bot_at_ms
+                .filter(|b| first.person_at_ms.is_none_or(|p| b < &p));
+            match first.person_at_ms {
+                Some(at) => done(Some(at)),
+                None if first.complete => NONE,
+                None => CUT,
+            }
+        }
+    };
+
+    // The first approval, by the same rule (life::first_of), from the
+    // approving reviews and the dismissed ones: GitHub makes a dismissed
+    // approval `DISMISSED`, so `approvals` does not hold it.
+    let mut bot_approval_at_ms = None;
+    let approved = match facts {
+        None => NOT_READ,
+        Some(f) if f.items_total > f.items.len() as u64 => CUT,
+        Some(f) => {
+            let dismissed = f.items.iter().filter_map(|i| match &i.kind {
+                ItemKind::Dismissed { previous, review }
+                    if previous.as_deref() == Some("APPROVED") =>
+                {
+                    Some(review.as_ref())
+                }
+                _ => None,
+            });
+            // A dismissed approval with no review or no time: who gave
+            // it and when are not known, so the first approval is not.
+            let mut lost = false;
+            let mut dismissed_reviews = Vec::new();
+            for review in dismissed {
+                match review.filter(|r| r.submitted_at_ms.is_some()) {
+                    Some(r) => dismissed_reviews.push(r),
+                    None => lost = true,
+                }
+            }
+            let (person, bot) = life::first_of(
+                f.approvals.iter().chain(dismissed_reviews.iter().copied()),
+                input.author,
+            );
+            bot_approval_at_ms = bot.filter(|b| person.is_none_or(|p| b < &p));
+            // `approvals` is oldest first: past a cut, every approval is
+            // after the last one held.
+            let held_until = if f.approvals_total <= f.approvals.len() as u64 {
+                i64::MAX
+            } else {
+                f.approvals
+                    .iter()
+                    .filter_map(|r| r.submitted_at_ms)
+                    .max()
+                    .unwrap_or(i64::MIN)
+            };
+            match person {
+                _ if lost => (State::Unknown(Why::NoTime), None),
+                Some(at) if at <= held_until => done(Some(at)),
+                None if held_until == i64::MAX => NONE,
+                _ => CUT,
+            }
+        }
+    };
+
+    // The merge queue.
+    let (mut queue_entries, mut removals) = (None, None);
+    let (mut queue_first_at_ms, mut in_queue_ms) = (None, None);
+    let queued = match facts {
+        None => NOT_READ,
+        Some(f) if f.items_total > f.items.len() as u64 => CUT,
+        Some(f) => {
+            let entries: Vec<i64> = f
+                .items
+                .iter()
+                .filter(|i| i.kind == ItemKind::Queued)
+                .map(|i| i.at_ms)
+                .collect();
+            queue_entries = Some(entries.len() as u32);
+            queue_first_at_ms = Some(entries.first().copied());
+            in_queue_ms = Some(queue_time(f, ended.unwrap_or(input.now_ms)));
+            removals = Some(
+                f.items
+                    .iter()
+                    .filter_map(|i| match &i.kind {
+                        ItemKind::Unqueued { reason }
+                            if !reason
+                                .as_deref()
+                                .is_some_and(|r| r.eq_ignore_ascii_case("merged")) =>
+                        {
+                            Some(Removal {
+                                at_ms: i.at_ms,
+                                reason: reason.clone(),
+                            })
+                        }
+                        _ => None,
+                    })
+                    .collect(),
+            );
+            match entries.last() {
+                Some(at) => done(Some(*at)),
+                None => NONE,
+            }
+        }
+    };
+
+    // The merge, and who merged.
+    let merged = match (input.state, life) {
+        (PrState::Merged, None) => NOT_READ,
+        (PrState::Merged, Some(l)) => match l.merged_at_ms {
+            Some(at) => done(Some(at)),
+            None => (State::Unknown(Why::NoTime), None),
+        },
+        _ => NONE,
+    };
+    let merged_by = match input.state {
+        PrState::Merged => facts.and_then(|f| f.merged_by.clone()),
+        _ => None,
+    };
+
+    // CI on the default branch and the first release, from Landed.
+    let mut ci = None;
+    let mut release = None;
+    let (ci_on_base, released) = match (input.state, input.landing) {
+        (PrState::Merged, None) => (NOT_READ, NOT_READ),
+        (PrState::Merged, Some(l)) => match l.commits.first() {
+            None => {
+                let away = matches!((input.base, &l.branch), (Some(b), Some(m)) if b != m);
+                let not = if away {
+                    (State::NotOnDefaultBranch, None)
+                } else if !l.synced {
+                    (State::Unknown(Why::NotSynced), None)
+                } else {
+                    (State::Unknown(Why::NotLanded), None)
+                };
+                (not, not)
+            }
+            Some(tip) => {
+                let now = tip.ci_at(input.now_ms);
+                ci = Some(now);
+                let ci_stage = match now {
+                    Ci::Pass | Ci::Fail | Ci::Cancelled => done(tip.timing.ended_at_ms),
+                    Ci::Running | Ci::NoRuns => NONE,
+                    Ci::Unknown => (State::Unknown(Why::LandedUnknown), None),
+                };
+                let release_stage = match &tip.release {
+                    Release::Tag { name, prerelease } => {
+                        release = Some((name.clone(), *prerelease));
+                        done(tip.released_after_ms.map(|after| tip.landed_at_ms + after))
+                    }
+                    Release::NotYet => NONE,
+                    Release::NoReleases => (State::NoReleases, None),
+                    Release::Unknown => (State::Unknown(Why::LandedUnknown), None),
+                };
+                (ci_stage, release_stage)
+            }
+        },
+        _ => (NONE, NONE),
+    };
+
+    let parts = [
+        (Kind::Opened, done(Some(input.created_at_ms))),
+        (Kind::Ready, ready),
+        (Kind::FirstReview, first_review),
+        (Kind::Approved, approved),
+        (Kind::Queued, queued),
+        (Kind::Merged, merged),
+        (Kind::CiOnBase, ci_on_base),
+        (Kind::Release, released),
+    ];
+    let mut stages: Vec<Stage> = Vec::with_capacity(parts.len());
+    for (kind, (state, at_ms)) in parts {
+        // A release counts from the merge, as DORA's lead time and the
+        // "released in" bots do: never from CI's end.
+        let from = |s: &Stage| kind != Kind::Release || s.kind == Kind::Merged;
+        let wait = at_ms.and_then(|at| {
+            stages
+                .iter()
+                .rev()
+                .filter(|s| from(s))
+                .find_map(|s| s.at_ms.filter(|t| *t <= at).map(|t| (s.kind, t)))
+                .map(|(from, t)| Wait { from, ms: at - t })
+        });
+        stages.push(Stage {
+            kind,
+            state,
+            at_ms,
+            wait,
+        });
+    }
+    Journey {
+        stages,
+        bot_review_at_ms,
+        bot_approval_at_ms,
+        drafts,
+        queue_entries,
+        removals,
+        queue_first_at_ms,
+        in_queue_ms,
+        merged_by,
+        ci,
+        release,
+    }
+}
+
+/// The time in the merge queue from a complete list of events: from each
+/// entry to the next removal (a merge by the queue removes it too), else
+/// to `until`.
+fn queue_time(f: &life::JourneyFacts, until: i64) -> i64 {
+    let mut since = None;
+    let mut total = 0;
+    for i in &f.items {
+        match i.kind {
+            ItemKind::Queued => since = since.or(Some(i.at_ms)),
+            ItemKind::Unqueued { .. } => {
+                if let Some(s) = since.take() {
+                    total += (i.at_ms - s).max(0);
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(s) = since {
+        total += (until - s).max(0);
+    }
+    total
+}
+
+/// The draft periods from a complete list of events: a draft from the
+/// open (when opened as one) or each "converted to draft", to the next
+/// "ready", else to `until`.
+fn draft_periods(
+    created_at_ms: i64,
+    opened_as_draft: bool,
+    f: &life::JourneyFacts,
+    until: i64,
+) -> Drafts {
+    let mut since = opened_as_draft.then_some(created_at_ms);
+    let mut draft_ms = 0;
+    let mut back_to_draft = 0;
+    for i in &f.items {
+        match i.kind {
+            ItemKind::Draft => {
+                back_to_draft += 1;
+                since = since.or(Some(i.at_ms));
+            }
+            ItemKind::Ready => {
+                if let Some(s) = since.take() {
+                    draft_ms += (i.at_ms - s).max(0);
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(s) = since {
+        draft_ms += (until - s).max(0);
+    }
+    Drafts {
+        opened_as_draft,
+        back_to_draft,
+        draft_ms,
+        draft_now: f.draft,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cache::ReviewRecord;
+    use crate::life::{Actor, Item, JourneyFacts};
+    use ngt_proto::AuthorKind;
+
+    const H: i64 = 3_600_000;
+
+    fn review(login: &str, kind: AuthorKind, state: &str, at: i64) -> ReviewRecord {
+        ReviewRecord {
+            author_login: Some(login.into()),
+            author_kind: kind,
+            state: state.into(),
+            submitted_at_ms: Some(at),
+            body: None,
+        }
+    }
+
+    fn item(kind: ItemKind, h: i64) -> Item {
+        Item { kind, at_ms: h * H }
+    }
+
+    fn input<'a>(state: PrState, life: Option<&'a Life>) -> Input<'a> {
+        Input {
+            created_at_ms: 0,
+            state,
+            author: Some("sam-k"),
+            life,
+            landing: None,
+            base: Some("main"),
+            now_ms: 100 * H,
+        }
+    }
+
+    /// (stage, state, hours, wait from, wait hours)
+    fn shape(
+        j: &Journey,
+    ) -> Vec<(
+        &'static str,
+        &'static str,
+        Option<i64>,
+        Option<&'static str>,
+    )> {
+        j.stages
+            .iter()
+            .map(|s| {
+                (
+                    s.kind.as_str(),
+                    match s.state {
+                        State::Unknown(w) => w.as_str(),
+                        other => other.as_str(),
+                    },
+                    s.at_ms.map(|a| a / H),
+                    s.wait.map(|w| w.from.as_str()),
+                )
+            })
+            .collect()
+    }
+
+    /// A detail stored before the journey facts: every stage it needs is
+    /// "not read", never "none"; what step 52 stored still counts.
+    #[test]
+    fn a_detail_from_before_says_not_read() {
+        let life = Life {
+            merged_at_ms: Some(50 * H),
+            closed_at_ms: Some(50 * H),
+            reviews: vec![review("lena-s", AuthorKind::User, "COMMENTED", 5 * H)],
+            reviews_total: 1,
+            journey: None,
+        };
+        let j = of(&input(PrState::Merged, Some(&life)));
+        assert_eq!(
+            shape(&j),
+            [
+                ("opened", "done", Some(0), None),
+                ("ready", "not_read", None, None),
+                ("first_review", "done", Some(5), Some("opened")),
+                ("approved", "not_read", None, None),
+                ("queued", "not_read", None, None),
+                ("merged", "done", Some(50), Some("first_review")),
+                ("ci_on_base", "not_read", None, None),
+                ("release", "not_read", None, None),
+            ]
+        );
+        assert_eq!((j.drafts, j.queue_entries, j.merged_by), (None, None, None));
+        let none = of(&input(PrState::Open, None));
+        assert_eq!(
+            none.stage(Kind::FirstReview).state,
+            State::Unknown(Why::NotRead)
+        );
+        assert_eq!(
+            none.stage(Kind::Merged).state,
+            State::None,
+            "open: not merged"
+        );
+    }
+
+    /// Opened as a draft, back to draft once; a review of the draft counts
+    /// its wait from "opened"; a bot's earlier review and approval are
+    /// notes; a queue removal that merged it is no removal.
+    #[test]
+    fn stages_and_waits_follow_the_events() {
+        let life = Life {
+            merged_at_ms: Some(40 * H),
+            closed_at_ms: Some(40 * H),
+            reviews: vec![
+                review("sam-k", AuthorKind::User, "COMMENTED", H),
+                review("coderabbitai", AuthorKind::Bot, "COMMENTED", 2 * H),
+                review("lena-s", AuthorKind::User, "COMMENTED", 3 * H),
+            ],
+            reviews_total: 3,
+            journey: Some(JourneyFacts {
+                draft: false,
+                items: vec![
+                    item(ItemKind::Ready, 5),
+                    item(ItemKind::Draft, 10),
+                    item(ItemKind::Ready, 12),
+                    item(ItemKind::Queued, 30),
+                    item(
+                        ItemKind::Unqueued {
+                            reason: Some("CI_FAILED".into()),
+                        },
+                        31,
+                    ),
+                    item(ItemKind::Queued, 35),
+                    item(
+                        ItemKind::Unqueued {
+                            reason: Some("merged".into()),
+                        },
+                        40,
+                    ),
+                ],
+                items_total: 7,
+                approvals: vec![
+                    review(
+                        "copilot-pull-request-reviewer",
+                        AuthorKind::Bot,
+                        "APPROVED",
+                        6 * H,
+                    ),
+                    review("lena-s", AuthorKind::User, "APPROVED", 20 * H),
+                ],
+                approvals_total: 2,
+                merged_by: Some(Actor {
+                    login: "lena-s".into(),
+                    kind: AuthorKind::User,
+                }),
+            }),
+        };
+        let j = of(&input(PrState::Merged, Some(&life)));
+        assert_eq!(
+            shape(&j),
+            [
+                ("opened", "done", Some(0), None),
+                ("ready", "done", Some(5), Some("opened")),
+                ("first_review", "done", Some(3), Some("opened")),
+                ("approved", "done", Some(20), Some("first_review")),
+                ("queued", "done", Some(35), Some("approved")),
+                ("merged", "done", Some(40), Some("queued")),
+                ("ci_on_base", "not_read", None, None),
+                ("release", "not_read", None, None),
+            ]
+        );
+        assert_eq!(j.stage(Kind::Merged).wait.unwrap().ms, 5 * H);
+        assert_eq!(
+            (j.bot_review_at_ms, j.bot_approval_at_ms),
+            (Some(2 * H), Some(6 * H))
+        );
+        assert_eq!(
+            j.drafts,
+            Some(Drafts {
+                opened_as_draft: true,
+                back_to_draft: 1,
+                draft_ms: 7 * H,
+                draft_now: false,
+            })
+        );
+        assert_eq!(j.queue_entries, Some(2));
+        assert_eq!(j.queue_first_at_ms, Some(Some(30 * H)));
+        assert_eq!(j.in_queue_ms, Some(6 * H), "30 to 31, then 35 to 40");
+        assert_eq!(
+            j.removals,
+            Some(vec![Removal {
+                at_ms: 31 * H,
+                reason: Some("CI_FAILED".into()),
+            }])
+        );
+        assert_eq!(j.merged_by.unwrap().kind, AuthorKind::User);
+    }
+
+    /// Cut lists: a stage the rest may hold is not known; an open draft
+    /// with no events was opened as one and is a draft until now; no
+    /// approving review is "none" (no GitHub approval), never "not
+    /// approved".
+    #[test]
+    fn what_the_read_does_not_hold_is_not_known() {
+        let facts =
+            |items: Vec<Item>, total: u64, approvals_total: u64, draft: bool| JourneyFacts {
+                draft,
+                items,
+                items_total: total,
+                approvals: vec![review("renovate", AuthorKind::Bot, "APPROVED", 2 * H)],
+                approvals_total,
+                merged_by: None,
+            };
+        let life = |f| Life {
+            reviews: vec![review("renovate", AuthorKind::Bot, "COMMENTED", H)],
+            reviews_total: 60,
+            journey: Some(f),
+            ..Life::default()
+        };
+        let cut = life(facts(vec![item(ItemKind::Queued, 3)], 101, 25, false));
+        let j = of(&input(PrState::Open, Some(&cut)));
+        assert_eq!(
+            shape(&j)[1..5],
+            [
+                ("ready", "cut", None, None),
+                ("first_review", "cut", None, None),
+                ("approved", "cut", None, None),
+                ("queued", "cut", None, None),
+            ]
+        );
+        assert_eq!((j.drafts, j.queue_entries, j.removals), (None, None, None));
+        // A cut timeline may hold a dismissed approval: no note either.
+        assert_eq!((j.bot_review_at_ms, j.bot_approval_at_ms), (Some(H), None));
+        // Every event read, but 25 approvals of which ngt holds one (a
+        // bot's): a person's may be in the rest.
+        let approvals_cut = life(facts(vec![], 0, 25, false));
+        let j = of(&input(PrState::Open, Some(&approvals_cut)));
+        assert_eq!(j.stage(Kind::Approved).state, State::Unknown(Why::Cut));
+        assert_eq!(j.bot_approval_at_ms, Some(2 * H));
+
+        let draft = life(facts(vec![], 0, 1, true));
+        let j = of(&input(PrState::Open, Some(&draft)));
+        assert_eq!(j.stage(Kind::Ready).state, State::None, "still a draft");
+        assert_eq!(
+            j.stage(Kind::Approved).state,
+            State::None,
+            "no GitHub approval"
+        );
+        assert_eq!(j.stage(Kind::Queued).state, State::None);
+        assert_eq!(
+            j.drafts,
+            Some(Drafts {
+                opened_as_draft: true,
+                back_to_draft: 0,
+                draft_ms: 100 * H,
+                draft_now: true,
+            })
+        );
+    }
+
+    fn landed_row(at: i64) -> crate::landed::LandedRow {
+        use crate::landed::{PrLink, RevertLink};
+        crate::landed::LandedRow {
+            repo_db_id: 1,
+            mapped_seq: 1,
+            new: false,
+            seq: None,
+            released_after_ms: None,
+            fetched_at_ms: 0,
+            repo: "o/r".into(),
+            oid: "a".repeat(40),
+            headline: "h".into(),
+            author_login: None,
+            landed_at_ms: at,
+            kind: "pr_merge".into(),
+            actor_login: None,
+            position: 0,
+            pr: PrLink::Pr(1),
+            ci: Ci::Unknown,
+            failed: vec![],
+            release: Release::Unknown,
+            red: vec![],
+            reverts: RevertLink::None,
+            reverted_by: RevertLink::None,
+            retention: crate::ci::Retention { days: Some(90) },
+            pr_facts: None,
+            size: None,
+            ci_on: None,
+            cancelled: vec![],
+            checks: Vec::new(),
+            passed_on_retry: vec![],
+            timing: Default::default(),
+            failed_checks: Vec::new(),
+        }
+    }
+
+    /// CI on the default branch and the release come from the landing;
+    /// without one, it says why.
+    #[test]
+    fn ci_and_release_come_from_the_landing() {
+        let life = Life {
+            merged_at_ms: Some(10 * H),
+            journey: Some(JourneyFacts::default()),
+            ..Life::default()
+        };
+        let landing = |commits, branch: &str, synced| PrLanding {
+            commits,
+            branch: Some(branch.into()),
+            synced,
+        };
+        let mut i = input(PrState::Merged, Some(&life));
+        let away = landing(vec![], "trunk", true);
+        i.landing = Some(&away);
+        let j = of(&i);
+        assert_eq!(j.stage(Kind::CiOnBase).state, State::NotOnDefaultBranch);
+        assert_eq!(j.stage(Kind::Release).state, State::NotOnDefaultBranch);
+        let unsynced = landing(vec![], "main", false);
+        i.landing = Some(&unsynced);
+        assert_eq!(
+            of(&i).stage(Kind::CiOnBase).state,
+            State::Unknown(Why::NotSynced)
+        );
+        let missing = landing(vec![], "main", true);
+        i.landing = Some(&missing);
+        assert_eq!(
+            of(&i).stage(Kind::Release).state,
+            State::Unknown(Why::NotLanded)
+        );
+
+        let mut tip = landed_row(10 * H);
+        tip.ci = Ci::Pass;
+        tip.timing.ended_at_ms = Some(11 * H);
+        tip.release = Release::Tag {
+            name: "v1.2.0".into(),
+            prerelease: false,
+        };
+        tip.released_after_ms = Some(30 * H);
+        let landed = landing(vec![tip.clone()], "main", true);
+        i.landing = Some(&landed);
+        let j = of(&i);
+        assert_eq!(
+            shape(&j)[5..],
+            [
+                ("merged", "done", Some(10), Some("opened")),
+                ("ci_on_base", "done", Some(11), Some("merged")),
+                ("release", "done", Some(40), Some("merged")),
+            ]
+        );
+        assert_eq!(
+            (j.ci, j.release),
+            (Some(Ci::Pass), Some(("v1.2.0".into(), false)))
+        );
+
+        // A tag has no publish time; CI that runs is not done yet.
+        tip.released_after_ms = None;
+        tip.ci = Ci::Running;
+        tip.timing.ended_at_ms = None;
+        let landed = landing(vec![tip.clone()], "main", true);
+        i.landing = Some(&landed);
+        let j = of(&i);
+        assert_eq!(
+            shape(&j)[6..],
+            [
+                ("ci_on_base", "none", None, None),
+                ("release", "done", None, None),
+            ]
+        );
+        // No runs on a landing older than the repo keeps CI history: the
+        // runs may be gone, so not known, never "none" (NEX-75).
+        tip.ci = Ci::NoRuns;
+        let landed = landing(vec![tip.clone()], "main", true);
+        i.landing = Some(&landed);
+        assert_eq!(of(&i).stage(Kind::CiOnBase).state, State::None, "in reach");
+        let mut late = Input {
+            now_ms: 10 * H + 91 * 24 * H,
+            ..i
+        };
+        late.landing = Some(&landed);
+        let j = of(&late);
+        assert_eq!(
+            (j.stage(Kind::CiOnBase).state, j.ci),
+            (State::Unknown(Why::LandedUnknown), Some(Ci::Unknown))
+        );
+        tip.ci = Ci::Unknown;
+        tip.release = Release::NoReleases;
+        let landed = landing(vec![tip], "main", true);
+        i.landing = Some(&landed);
+        let j = of(&i);
+        assert_eq!(
+            j.stage(Kind::CiOnBase).state,
+            State::Unknown(Why::LandedUnknown)
+        );
+        assert_eq!(j.stage(Kind::Release).state, State::NoReleases);
+    }
+
+    fn approvals(approvals: Vec<ReviewRecord>, items: Vec<Item>) -> Life {
+        Life {
+            merged_at_ms: Some(50 * H),
+            journey: Some(JourneyFacts {
+                items_total: items.len() as u64,
+                items,
+                approvals_total: approvals.len() as u64,
+                approvals,
+                ..JourneyFacts::default()
+            }),
+            ..Life::default()
+        }
+    }
+
+    fn dismissed(previous: &str, review: Option<ReviewRecord>, h: i64) -> Item {
+        item(
+            ItemKind::Dismissed {
+                previous: Some(previous.into()),
+                review,
+            },
+            h,
+        )
+    }
+
+    /// A later push dismissed the first approval: GitHub then gives it the
+    /// state `DISMISSED`, and only its dismissal event holds it. It is
+    /// still the first approval; a PR merged on a dismissed approval alone
+    /// was approved. A dismissed change request is no approval.
+    #[test]
+    fn a_dismissed_approval_still_counts() {
+        let first = review("lena-s", AuthorKind::User, "APPROVED", 5 * H);
+        let life = approvals(
+            vec![review("ana", AuthorKind::User, "APPROVED", 20 * H)],
+            vec![
+                dismissed(
+                    "CHANGES_REQUESTED",
+                    Some(review("mk", AuthorKind::User, "CHANGES_REQUESTED", 2 * H)),
+                    3 * H,
+                ),
+                dismissed("APPROVED", Some(first.clone()), 8 * H),
+            ],
+        );
+        let j = of(&input(PrState::Merged, Some(&life)));
+        assert_eq!(
+            (j.stage(Kind::Approved).state, j.stage(Kind::Approved).at_ms),
+            (State::Done, Some(5 * H))
+        );
+        let only = approvals(vec![], vec![dismissed("APPROVED", Some(first), 8 * H)]);
+        let j = of(&input(PrState::Merged, Some(&only)));
+        assert_eq!(
+            (j.stage(Kind::Approved).state, j.stage(Kind::Approved).at_ms),
+            (State::Done, Some(5 * H)),
+            "approved, then dismissed: not \"no GitHub approval\""
+        );
+        // GitHub gave no review: who approved and when are not known.
+        let lost = approvals(vec![], vec![dismissed("APPROVED", None, 8 * H)]);
+        let j = of(&input(PrState::Merged, Some(&lost)));
+        assert_eq!(j.stage(Kind::Approved).state, State::Unknown(Why::NoTime));
+    }
+
+    /// One rule for the first review and the first approval
+    /// (`life::first_of`): the author's own never counts, but every
+    /// deleted account is `ghost`, so a deleted author excludes no one.
+    #[test]
+    fn a_ghost_author_excludes_no_approval() {
+        let by_ghost = review("ghost", AuthorKind::User, "APPROVED", 4 * H);
+        let mut life = approvals(vec![by_ghost.clone()], vec![]);
+        life.reviews = vec![by_ghost];
+        life.reviews_total = 1;
+        let mut i = input(PrState::Merged, Some(&life));
+        i.author = Some("ghost");
+        let j = of(&i);
+        assert_eq!(j.stage(Kind::FirstReview).at_ms, Some(4 * H));
+        assert_eq!(j.stage(Kind::Approved).at_ms, Some(4 * H));
+        i.author = Some("sam-k");
+        let mut own = approvals(
+            vec![review("sam-k", AuthorKind::User, "APPROVED", 4 * H)],
+            vec![],
+        );
+        own.reviews = own.journey.as_ref().unwrap().approvals.clone();
+        own.reviews_total = 1;
+        i.life = Some(&own);
+        let j = of(&i);
+        assert_eq!(j.stage(Kind::FirstReview).state, State::None);
+        assert_eq!(j.stage(Kind::Approved).state, State::None);
+    }
+}

@@ -1847,6 +1847,27 @@ INSERT INTO meta (key, value)
 ALTER TABLE pr_detail_state ADD COLUMN base_oid TEXT
   CHECK (base_oid IS NULL OR (length(base_oid) IN (40, 64) AND base_oid NOT GLOB '*[^0-9a-f]*'));
 "#,
+    // Step 71 (NEX-384): a PR's journey. `life_json` gains `journey`: the
+    // draft state, the ready, draft and merge-queue events with the
+    // host's count, the first approving reviews with theirs, and who
+    // merged. A detail stored before has no `journey`: not read yet.
+    // `IS` and `coalesce`: a missing key gives NULL, and a CHECK passes
+    // on NULL.
+    r#"
+ALTER TABLE pr_detail_state ADD CONSTRAINT life_journey CHECK (
+  life_json IS NULL OR json_type(life_json, '$.journey') IS NULL
+  OR (json_type(life_json, '$.journey') IS 'object'
+      AND coalesce(json_type(life_json, '$.journey.draft'), '') IN ('true', 'false')
+      AND json_type(life_json, '$.journey.items') IS 'array'
+      AND json_type(life_json, '$.journey.total') IS 'integer'
+      AND json_extract(life_json, '$.journey.total')
+          >= json_array_length(life_json, '$.journey.items')
+      AND json_type(life_json, '$.journey.approvals') IS 'array'
+      AND json_type(life_json, '$.journey.approvals_total') IS 'integer'
+      AND json_extract(life_json, '$.journey.approvals_total')
+          >= json_array_length(life_json, '$.journey.approvals')
+      AND coalesce(json_type(life_json, '$.journey.merged_by'), '') IN ('null', 'object')));
+"#,
 ];
 
 /// Outcome of looking at an existing file's version.

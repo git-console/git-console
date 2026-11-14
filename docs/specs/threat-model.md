@@ -305,6 +305,12 @@ Controls:
   "Versions compared" read, under the same caps, and sends nothing
   while a stored rate limit holds. `:xray compare` opens the same view
   as `c` in the x-ray: no new host text reaches the TUI.
+- A PR's journey (NEX-384) adds host text to the `pr status` record
+  and the stored detail: who merged (a login), GitHub's reason for a
+  removal from the merge queue, and a release's tag. The record cleans
+  them and names `journey` in `untrusted_fields`. Test
+  `every_record_shape_is_golden` (escape and bidi characters in each).
+  The detail read gains no request and no write.
 - `ngt ci` and `ngt ci <PR>` (NEX-403) pass the CI board and a PR's
   stored checks to an agent: PR titles, authors, repo names, landed
   headlines, workflow and check names and each check's details URL. The

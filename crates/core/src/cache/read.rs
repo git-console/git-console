@@ -3924,6 +3924,10 @@ fn pr_detail(conn: &Connection, pk: i64) -> Result<Option<PrDetailView>> {
                 closed_at_ms: v["closed"].as_i64(),
                 reviews: review_records(list)?,
                 reviews_total: v["total"].as_u64().ok_or_else(|| bad("total"))?,
+                journey: match &v["journey"] {
+                    serde_json::Value::Null => None,
+                    j => Some(journey_facts(j)?),
+                },
             })
         })
         .transpose()?;
@@ -4138,6 +4142,62 @@ fn review_records(list: Vec<serde_json::Value>) -> Result<Vec<ReviewRecord>> {
             })
         })
         .collect()
+}
+
+/// `life_json.journey` as the detail write stored it (NEX-384).
+fn journey_facts(v: &serde_json::Value) -> Result<crate::life::JourneyFacts> {
+    use crate::life::{Actor, Item, ItemKind, JourneyFacts};
+    let bad = |what: &str| corrupt("journey", what);
+    let items = v["items"]
+        .as_array()
+        .ok_or_else(|| bad("items"))?
+        .iter()
+        .map(|i| {
+            let reason = i["reason"].as_str().map(str::to_owned);
+            Ok(Item {
+                kind: match i["kind"].as_str() {
+                    Some("ready") => ItemKind::Ready,
+                    Some("draft") => ItemKind::Draft,
+                    Some("queued") => ItemKind::Queued,
+                    Some("unqueued") => ItemKind::Unqueued { reason },
+                    Some("dismissed") => ItemKind::Dismissed {
+                        previous: i["previous"].as_str().map(str::to_owned),
+                        review: match &i["review"] {
+                            serde_json::Value::Null => None,
+                            r => review_records(vec![r.clone()])?.pop(),
+                        },
+                    },
+                    _ => return Err(bad("item kind")),
+                },
+                at_ms: i["at"].as_i64().ok_or_else(|| bad("item time"))?,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let merged_by = match &v["merged_by"] {
+        serde_json::Value::Null => None,
+        a => Some(Actor {
+            login: a["login"]
+                .as_str()
+                .ok_or_else(|| bad("merged by"))?
+                .to_owned(),
+            kind: json_kind(&a["kind"]).ok_or_else(|| bad("merged by kind"))?,
+        }),
+    };
+    Ok(JourneyFacts {
+        draft: v["draft"].as_bool().ok_or_else(|| bad("draft"))?,
+        items,
+        items_total: v["total"].as_u64().ok_or_else(|| bad("total"))?,
+        approvals: review_records(
+            v["approvals"]
+                .as_array()
+                .cloned()
+                .ok_or_else(|| bad("approvals"))?,
+        )?,
+        approvals_total: v["approvals_total"]
+            .as_u64()
+            .ok_or_else(|| bad("approvals total"))?,
+        merged_by,
+    })
 }
 
 /// `stack_json` as the detail write stored it (NEX-39).

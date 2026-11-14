@@ -713,8 +713,14 @@ pub fn search_end(found: &crate::search::Found) -> Value {
 // `ngt pr status` (NEX-101): why one PR waits, as one record.
 
 /// Fields of a `pr_status` record that hold host text.
-pub const UNTRUSTED_PR_STATUS: &[&str] =
-    &["repo", "summary", "blockers", "required_checks", "areas"];
+pub const UNTRUSTED_PR_STATUS: &[&str] = &[
+    "repo",
+    "summary",
+    "blockers",
+    "required_checks",
+    "areas",
+    "journey",
+];
 
 /// The PR a target names in this cache; `None` when an `owner/repo#n` is
 /// not in it. A target on another host is a usage error: the account's
@@ -1391,7 +1397,85 @@ pub fn pr_status_row(pr: &crate::cache::PrView, now_ms: i64, vis: &Visibility) -
             crate::ci::CiNow::Unknown(_) => OrUnknown::UNKNOWN,
         }),
         checked_at_ms: pr.detail.as_ref().map(|d| d.fetched_at_ms),
+        journey: journey_record(pr, now_ms),
         trust: Trust::host_text(vis.of_id(s.id.repo_db_id)),
+    }
+}
+
+fn known_or<T>(v: Option<T>) -> OrUnknown<T> {
+    v.map_or(OrUnknown::UNKNOWN, OrUnknown::Known)
+}
+
+/// The `journey` of a `pr status` record (NEX-384).
+fn journey_record(pr: &crate::cache::PrView, now_ms: i64) -> r::Journey {
+    use crate::journey::{Kind, State};
+    let j = crate::journey::of_view(pr, now_ms);
+    let stage = |kind: Kind| {
+        let s = j.stage(kind);
+        r::Stage {
+            state: s.state.as_str(),
+            at_ms: s.at_ms,
+            wait_ms: s.wait.map(|w| w.ms),
+            wait_from: s.wait.map(|w| w.from.as_str()),
+            unknown_reason: match s.state {
+                State::Unknown(why) => Some(why.as_str()),
+                _ => None,
+            },
+        }
+    };
+    let release = j
+        .release
+        .as_ref()
+        .filter(|_| j.stage(Kind::Release).state == State::Done);
+    r::Journey {
+        read_at_ms: pr.detail.as_ref().map(|d| d.fetched_at_ms),
+        opened: stage(Kind::Opened),
+        ready: r::ReadyStage {
+            stage: stage(Kind::Ready),
+            drafts: known_or(j.drafts.map(|d| r::Drafts {
+                opened_as_draft: d.opened_as_draft,
+                back_to_draft: d.back_to_draft,
+                draft_ms: d.draft_ms,
+                draft_now: d.draft_now,
+            })),
+        },
+        first_review: r::NotedStage {
+            stage: stage(Kind::FirstReview),
+            bot_at_ms: j.bot_review_at_ms,
+        },
+        approved: r::NotedStage {
+            stage: stage(Kind::Approved),
+            bot_at_ms: j.bot_approval_at_ms,
+        },
+        queued: r::QueueStage {
+            stage: stage(Kind::Queued),
+            entries: known_or(j.queue_entries),
+            removals: known_or(j.removals.as_ref().map(|list| {
+                list.iter()
+                    .map(|x| r::QueueRemoval {
+                        at_ms: x.at_ms,
+                        reason: x.reason.as_deref().map(clean),
+                    })
+                    .collect()
+            })),
+            first_at_ms: known_or(j.queue_first_at_ms),
+            in_queue_ms: known_or(j.in_queue_ms),
+        },
+        merged: r::MergedStage {
+            stage: stage(Kind::Merged),
+            by: j.merged_by.as_ref().map(|a| clean(&a.login)),
+            by_kind: (pr.summary.state == ngt_proto::PrState::Merged)
+                .then(|| j.merged_by.as_ref().map_or("unknown", |a| a.kind.as_str())),
+        },
+        ci_on_base: r::CiStage {
+            stage: stage(Kind::CiOnBase),
+            ci: j.ci.map(ci),
+        },
+        release: r::ReleaseStage {
+            stage: stage(Kind::Release),
+            tag: release.map(|(tag, _)| clean(tag)),
+            prerelease: release.map(|(_, pre)| *pre),
+        },
     }
 }
 
@@ -1529,6 +1613,7 @@ mod tests {
             timing: crate::landed::CiTiming {
                 took_ms: Some(600_000),
                 queued_ms: Some(5_000),
+                ended_at_ms: None,
             },
             // Host text, cleaned as the workflow names are.
             failed_checks: vec![crate::landed::FailedCheck {
@@ -4848,6 +4933,102 @@ mod golden {
         merged.summary.state = PrState::Merged;
         merged.summary.details = summary(8, true).details;
         out.push(pr_status(&merged, 10, &vis));
+        // NEX-384: a merged PR's journey with every stage known, a bot's
+        // review and approval first, a queue removal, a bot's merge, CI on
+        // the default branch and a release; host text cleaned.
+        {
+            use crate::cache::{PrDetailView, ReviewRecord};
+            use crate::life::{Actor, Item, ItemKind, JourneyFacts, Life};
+            let review = |login: &str, kind, state: &str, at| ReviewRecord {
+                author_login: Some(login.into()),
+                author_kind: kind,
+                state: state.into(),
+                submitted_at_ms: Some(at),
+                body: None,
+            };
+            let item = |kind, at_ms| Item { kind, at_ms };
+            let mut journey = merged.clone();
+            journey.summary.created_at_ms = 3;
+            journey.detail = Some(PrDetailView {
+                ci_state: None,
+                fetched_at_ms: 9,
+                pr_updated_at_ms: None,
+                checks_at_ms: 9,
+                head_sha: None,
+                base_oid: None,
+                checks: vec![],
+                checks_total: 0,
+                check_medians: Vec::new(),
+                events_known: true,
+                merge: None,
+                reviews: vec![],
+                opinions: None,
+                requested_reviewers: vec![],
+                requested_total: 0,
+                threads: vec![],
+                threads_total: 0,
+                thread_commits: Default::default(),
+                merge_oid: None,
+                stack_layers: None,
+                conversation: None,
+                life: Some(Life {
+                    merged_at_ms: Some(1_000),
+                    closed_at_ms: Some(1_000),
+                    reviews: vec![
+                        review("coderabbitai", ngt_proto::AuthorKind::Bot, "COMMENTED", 50),
+                        review("mkoenig", ngt_proto::AuthorKind::User, "COMMENTED", 300),
+                    ],
+                    reviews_total: 2,
+                    journey: Some(JourneyFacts {
+                        draft: false,
+                        items: vec![
+                            item(ItemKind::Ready, 100),
+                            item(ItemKind::Queued, 600),
+                            item(
+                                ItemKind::Unqueued {
+                                    reason: Some("CI_\u{1b}[31mFAILED".into()),
+                                },
+                                650,
+                            ),
+                            item(ItemKind::Queued, 700),
+                            item(
+                                ItemKind::Unqueued {
+                                    reason: Some("merged".into()),
+                                },
+                                1_000,
+                            ),
+                        ],
+                        items_total: 5,
+                        approvals: vec![
+                            review("copilot", ngt_proto::AuthorKind::Bot, "APPROVED", 200),
+                            review("mkoenig", ngt_proto::AuthorKind::User, "APPROVED", 500),
+                        ],
+                        approvals_total: 2,
+                        merged_by: Some(Actor {
+                            login: "rust-\u{202e}bors".into(),
+                            kind: ngt_proto::AuthorKind::Bot,
+                        }),
+                    }),
+                }),
+            });
+            let mut tip = landed_row(
+                PrLink::Pr(8),
+                Release::Tag {
+                    name: "v1.\u{1b}[31m2".into(),
+                    prerelease: false,
+                },
+                crate::landed::RevertLink::None,
+            );
+            tip.landed_at_ms = 1_000;
+            tip.timing.ended_at_ms = Some(1_200);
+            tip.released_after_ms = Some(2_000);
+            journey.landing = Some(crate::landed::PrLanding {
+                commits: vec![tip],
+                branch: Some("main".into()),
+                synced: true,
+            });
+            out.push(pr_status(&journey, 5_000, &vis));
+        }
         out.push(pr_status_end());
 
         out.extend(sync_records(

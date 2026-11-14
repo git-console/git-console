@@ -177,6 +177,91 @@ struct Extra {
     merged_at: Option<String>,
     closed_at: Option<String>,
     review_history: Option<Page<GqlReview>>,
+    /// NEX-384: the journey. Missing: not asked (a shape from before).
+    journey: Option<GqlJourney>,
+    approvals: Option<Page<GqlReview>>,
+    merged_by: Option<Author>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlJourney {
+    /// The events of the asked types; `totalCount` counts all events.
+    filtered_count: u64,
+    nodes: Vec<Option<GqlJourneyItem>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlJourneyItem {
+    #[serde(rename = "__typename")]
+    typename: String,
+    created_at: String,
+    /// Only on a removal from the merge queue.
+    reason: Option<String>,
+    /// Only on a dismissed review: its state before, and the review.
+    previous_review_state: Option<String>,
+    review: Option<GqlDismissedReview>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlDismissedReview {
+    author: Option<Author>,
+    submitted_at: Option<String>,
+}
+
+/// The journey's facts (NEX-384). `Ok(None)`: not asked. A time or an
+/// event type ngt cannot read fails the read, as the other times do.
+fn journey_facts(
+    draft: bool,
+    journey: Option<GqlJourney>,
+    approvals: Option<Page<GqlReview>>,
+    merged_by: Option<Author>,
+) -> std::result::Result<Option<ngt_core::life::JourneyFacts>, &'static str> {
+    use ngt_core::life::{Actor, Item, ItemKind, JourneyFacts};
+    let Some(journey) = journey else {
+        return Ok(None);
+    };
+    let approvals = approvals.ok_or("approvals")?;
+    let items = journey
+        .nodes
+        .into_iter()
+        .flatten()
+        .map(|i| {
+            let kind = match i.typename.as_str() {
+                "ReadyForReviewEvent" => ItemKind::Ready,
+                "ConvertToDraftEvent" => ItemKind::Draft,
+                "AddedToMergeQueueEvent" => ItemKind::Queued,
+                "RemovedFromMergeQueueEvent" => ItemKind::Unqueued { reason: i.reason },
+                "ReviewDismissedEvent" => ItemKind::Dismissed {
+                    review: i.review.map(|r| {
+                        review(GqlReview {
+                            author: r.author,
+                            state: i.previous_review_state.clone().unwrap_or_default(),
+                            submitted_at: r.submitted_at,
+                            body: None,
+                        })
+                    }),
+                    previous: i.previous_review_state,
+                },
+                _ => return Err("journey event"),
+            };
+            let at_ms = parse_ms(&i.created_at).ok_or("journey time")?;
+            Ok(Item { kind, at_ms })
+        })
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    Ok(Some(JourneyFacts {
+        draft,
+        items,
+        items_total: journey.filtered_count,
+        approvals: approvals.nodes.into_iter().flatten().map(review).collect(),
+        approvals_total: approvals.total_count,
+        merged_by: merged_by.map(|a| Actor {
+            kind: search::author_kind(Some(&a.typename)),
+            login: a.login,
+        }),
+    }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -731,6 +816,8 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, Left)
     let time = |t: Option<String>, what: &str| {
         t.map(|t| parse_ms(&t).ok_or_else(|| bad(what))).transpose()
     };
+    let journey =
+        journey_facts(pr.is_draft, extra.journey, extra.approvals, extra.merged_by).map_err(bad)?;
     let life = match extra.review_history {
         None => None,
         Some(history) => Some(ngt_core::life::Life {
@@ -738,6 +825,7 @@ pub fn to_record(host: &Host, data: DetailData) -> Result<(PrDetailRecord, Left)
             closed_at_ms: time(extra.closed_at, "close time")?,
             reviews_total: history.total_count,
             reviews: history.nodes.into_iter().flatten().map(review).collect(),
+            journey,
         }),
     };
     let record = PrDetailRecord {
@@ -2257,6 +2345,290 @@ mod conversation_tests {
         assert_eq!(old.life, None, "not asked");
     }
 
+    /// NEX-384: real answers cut to the journey's fields (2026-11-14, all
+    /// merged), each through the detail's mapping and `journey::of`.
+    mod journey {
+        use super::*;
+        use ngt_core::journey::{self, Kind, State, Why};
+        use ngt_proto::AuthorKind;
+
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Cut {
+            created_at: String,
+            is_draft: bool,
+            merged_at: Option<String>,
+            closed_at: Option<String>,
+            author: Option<Author>,
+            review_history: Page<GqlReview>,
+            journey: Option<GqlJourney>,
+            approvals: Option<Page<GqlReview>>,
+            merged_by: Option<Author>,
+        }
+
+        fn at(t: &str) -> i64 {
+            parse_ms(t).unwrap()
+        }
+
+        /// The journey of a cut answer, as the PR view and `pr status`
+        /// make it: no landing read (CI and release are not read).
+        fn of(fixture: &str) -> journey::Journey {
+            let v: serde_json::Value = serde_json::from_str(fixture).unwrap();
+            let cut: Cut = serde_json::from_value(v["data"]["repository"]["pullRequest"].clone())
+                .expect("the journey's fields");
+            let life = ngt_core::life::Life {
+                merged_at_ms: cut.merged_at.as_deref().map(at),
+                closed_at_ms: cut.closed_at.as_deref().map(at),
+                reviews_total: cut.review_history.total_count,
+                reviews: cut
+                    .review_history
+                    .nodes
+                    .into_iter()
+                    .flatten()
+                    .map(review)
+                    .collect(),
+                journey: journey_facts(cut.is_draft, cut.journey, cut.approvals, cut.merged_by)
+                    .unwrap(),
+            };
+            let author = cut.author.map(|a| a.login);
+            journey::of(&journey::Input {
+                created_at_ms: at(&cut.created_at),
+                state: PrState::Merged,
+                author: author.as_deref(),
+                life: Some(&life),
+                landing: None,
+                base: None,
+                now_ms: at("2026-11-14T00:00:00Z"),
+            })
+        }
+
+        fn when(j: &journey::Journey, kind: Kind) -> (State, Option<i64>, Option<Kind>) {
+            let s = j.stage(kind);
+            (s.state, s.at_ms, s.wait.map(|w| w.from))
+        }
+
+        /// cli/cli#14181: opened as a draft, ready 2m40s later; a bot's
+        /// review after the person's is no note; merged by its author.
+        #[test]
+        fn a_draft_made_ready() {
+            let j = of(include_str!("../tests/fixtures/pr_journey_cli_14181.json"));
+            let opened = at("2026-08-18T05:53:49Z");
+            assert_eq!(
+                when(&j, Kind::Ready),
+                (
+                    State::Done,
+                    Some(at("2026-08-18T05:56:29Z")),
+                    Some(Kind::Opened)
+                )
+            );
+            assert_eq!(
+                j.drafts.unwrap().draft_ms,
+                at("2026-08-18T05:56:29Z") - opened
+            );
+            assert!(j.drafts.unwrap().opened_as_draft);
+            assert_eq!(
+                when(&j, Kind::FirstReview),
+                (
+                    State::Done,
+                    Some(at("2026-08-18T05:57:15Z")),
+                    Some(Kind::Ready)
+                )
+            );
+            assert_eq!(j.bot_review_at_ms, None, "the bot came after");
+            assert_eq!(
+                when(&j, Kind::Approved),
+                (
+                    State::Done,
+                    Some(at("2026-08-20T11:40:50Z")),
+                    Some(Kind::FirstReview)
+                )
+            );
+            assert_eq!(when(&j, Kind::Queued).0, State::None);
+            assert_eq!(
+                when(&j, Kind::Merged),
+                (
+                    State::Done,
+                    Some(at("2026-08-25T21:29:58Z")),
+                    Some(Kind::Approved)
+                )
+            );
+            let by = j.merged_by.clone().unwrap();
+            assert_eq!((by.login.as_str(), by.kind), ("BagToad", AuthorKind::User));
+            assert_eq!(when(&j, Kind::CiOnBase).0, State::Unknown(Why::NotRead));
+        }
+
+        /// bevyengine/bevy#23491: queued, then removed with the reason
+        /// `merged` when the queue merged it: no removal. Queue time is
+        /// the wait to the merge.
+        #[test]
+        fn a_queue_merge_is_no_removal() {
+            let j = of(include_str!("../tests/fixtures/pr_journey_bevy_23491.json"));
+            assert_eq!(
+                (j.queue_entries, j.removals.clone()),
+                (Some(1), Some(vec![]))
+            );
+            assert_eq!(
+                when(&j, Kind::Queued),
+                (
+                    State::Done,
+                    Some(at("2026-10-06T06:34:40Z")),
+                    Some(Kind::Approved)
+                )
+            );
+            let merged = j.stage(Kind::Merged);
+            assert_eq!(merged.at_ms, Some(at("2026-10-06T07:10:12Z")));
+            assert_eq!(
+                merged.wait.map(|w| (w.from, w.ms)),
+                Some((Kind::Queued, 35 * 60_000 + 32_000))
+            );
+            assert_eq!(when(&j, Kind::Approved).1, Some(at("2026-04-08T11:24:50Z")));
+        }
+
+        /// kubernetes/kubernetes#137050: approved by prow labels, so no
+        /// GitHub approval ("none", never "not approved"); never a draft;
+        /// merged by a bot.
+        #[test]
+        fn a_label_approval_is_no_github_approval() {
+            let j = of(include_str!("../tests/fixtures/pr_journey_k8s_137050.json"));
+            assert_eq!(when(&j, Kind::Approved), (State::None, None, None));
+            assert_eq!(when(&j, Kind::Ready).0, State::None, "opened ready");
+            assert_eq!(j.drafts.unwrap().draft_ms, 0);
+            assert_eq!(
+                when(&j, Kind::FirstReview).1,
+                Some(at("2026-02-20T00:23:55Z"))
+            );
+            let by = j.merged_by.clone().unwrap();
+            assert_eq!(
+                (by.login.as_str(), by.kind),
+                ("kubernetes-prow", AuthorKind::Bot)
+            );
+        }
+
+        /// oven-sh/bun#36087: 355 reviews, the read holds 50. A bot
+        /// reviewed 2 minutes in; the first person 2 days later: that
+        /// is the first review, the bot's a note.
+        #[test]
+        fn a_bot_review_is_a_note() {
+            let j = of(include_str!("../tests/fixtures/pr_journey_bun_36087.json"));
+            assert_eq!(
+                when(&j, Kind::FirstReview),
+                (
+                    State::Done,
+                    Some(at("2026-07-29T11:48:16Z")),
+                    Some(Kind::Opened)
+                )
+            );
+            assert_eq!(j.bot_review_at_ms, Some(at("2026-07-27T10:28:26Z")));
+            assert_eq!(when(&j, Kind::Approved).0, State::None);
+        }
+
+        /// rust-lang/rust#158734: a draft for 19 days; one GitHub
+        /// approval (bors `r+` merges); merged by the `rust-bors` bot.
+        #[test]
+        fn a_bors_merge_names_the_bot() {
+            let j = of(include_str!(
+                "../tests/fixtures/pr_journey_rust_158734.json"
+            ));
+            assert_eq!(when(&j, Kind::Ready).1, Some(at("2026-07-22T08:42:22Z")));
+            assert_eq!(
+                when(&j, Kind::Approved),
+                (
+                    State::Done,
+                    Some(at("2026-07-22T21:28:36Z")),
+                    Some(Kind::FirstReview)
+                )
+            );
+            let by = j.merged_by.clone().unwrap();
+            assert_eq!((by.login.as_str(), by.kind), ("rust-bors", AuthorKind::Bot));
+        }
+
+        /// microsoft/vscode#348236: alexdima approved at 20:39:08; a push
+        /// dismissed it, so GitHub's `reviews(states: [APPROVED])` holds
+        /// only anthonykim1's at 23:00:15. The dismissal event keeps the
+        /// first approval. Opened ready, back to draft once; one queue
+        /// entry, 13m26s in the queue.
+        #[test]
+        fn a_dismissed_approval_is_the_first_approval() {
+            let j = of(include_str!(
+                "../tests/fixtures/pr_journey_vscode_348236.json"
+            ));
+            assert_eq!(
+                when(&j, Kind::Approved),
+                (
+                    State::Done,
+                    Some(at("2026-11-13T20:39:08Z")),
+                    Some(Kind::FirstReview)
+                )
+            );
+            assert_eq!(when(&j, Kind::Ready).0, State::None, "opened ready");
+            let drafts = j.drafts.unwrap();
+            assert_eq!((drafts.opened_as_draft, drafts.back_to_draft), (false, 1));
+            assert_eq!(
+                drafts.draft_ms,
+                at("2026-11-13T22:52:44Z") - at("2026-11-13T21:47:38Z")
+            );
+            assert_eq!(j.queue_first_at_ms, Some(Some(at("2026-11-13T23:01:47Z"))));
+            assert_eq!(
+                j.in_queue_ms,
+                Some(at("2026-11-13T23:15:13Z") - at("2026-11-13T23:01:47Z"))
+            );
+        }
+
+        /// An event type ngt does not know, or a time it cannot read,
+        /// fails the read: nothing reaches the cache.
+        #[test]
+        fn an_event_ngt_cannot_read_fails_the_read() {
+            let page = |typename: &str, at: &str| GqlJourney {
+                filtered_count: 1,
+                nodes: vec![Some(GqlJourneyItem {
+                    typename: typename.into(),
+                    created_at: at.into(),
+                    reason: None,
+                    previous_review_state: None,
+                    review: None,
+                })],
+            };
+            let approvals = || {
+                Some(Page {
+                    total_count: 0,
+                    nodes: vec![],
+                })
+            };
+            assert!(
+                journey_facts(
+                    false,
+                    Some(page("Other", "2026-01-01T00:00:00Z")),
+                    approvals(),
+                    None
+                )
+                .is_err()
+            );
+            assert!(
+                journey_facts(
+                    false,
+                    Some(page("ReadyForReviewEvent", "soon")),
+                    approvals(),
+                    None
+                )
+                .is_err()
+            );
+            assert!(
+                journey_facts(
+                    false,
+                    Some(page("ReadyForReviewEvent", "2026-01-01T00:00:00Z")),
+                    None,
+                    None
+                )
+                .is_err()
+            );
+            assert_eq!(
+                journey_facts(false, None, None, None),
+                Ok(None),
+                "not asked"
+            );
+        }
+    }
+
     /// NEX-383: a real answer cut to the life line's fields
     /// (rust-lang/rust#163731, 2026-11-14, merged). The author replied in
     /// threads 9 minutes after opening; the first other person reviewed
@@ -2282,6 +2654,7 @@ mod conversation_tests {
         let life = ngt_core::life::Life {
             merged_at_ms: cut.merged_at.as_deref().map(at),
             closed_at_ms: None,
+            journey: None,
             reviews_total: cut.review_history.total_count,
             reviews: cut
                 .review_history

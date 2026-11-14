@@ -10204,3 +10204,173 @@ mod base_tip {
         assert_eq!(err.code(), ErrorCode::Network);
     }
 }
+
+mod journey {
+    //! NEX-384: a PR's journey from a real answer (rust-lang/rust#158734,
+    //! 2026-11-14, merged by bors), stored through core and read back;
+    //! every failed or partial read leaves the stored detail as it was.
+
+    use super::*;
+    use ngt_core::cache::{Cache, Owner};
+    use ngt_core::life::{Actor, Item, ItemKind};
+
+    const ID: &str = "PR_kwDOAAsO6M7tndJQ";
+
+    fn answer() -> Value {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/pr_detail_rust_158734_journey.json");
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        json!({ "data": { "node": v["data"]["repository"]["pullRequest"].clone() } })
+    }
+
+    fn client(server: &MockServer, pacing: Pacing) -> GitHub {
+        GitHub::new(
+            Client::for_local_test(
+                &format!("{}/graphql", server.base_url()),
+                SecretString::from(TOKEN.to_owned()),
+                pacing,
+            )
+            .unwrap(),
+        )
+    }
+
+    fn scratch(name: &str) -> (std::path::PathBuf, Cache) {
+        let dir =
+            std::env::temp_dir().join(format!("ngt-github-journey-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let owner = Owner {
+            account: ngt_proto::AccountId {
+                host: ngt_proto::Host::github_com(),
+                user_db_id: 1,
+            },
+            login: "user1".into(),
+            scopes: "repo".into(),
+        };
+        let cache = Cache::open(&dir, &owner).unwrap();
+        (dir, cache)
+    }
+
+    /// The session's step: read the detail, then store it.
+    async fn read(gh: &GitHub, cache: &Cache, at: i64) -> ngt_core::Result<()> {
+        let d = gh.pr_detail(ID).await?;
+        cache.record_pr_detail(at, d).await
+    }
+
+    #[tokio::test]
+    async fn the_journey_is_stored_and_a_failed_read_keeps_it() {
+        let (dir, cache) = scratch("store");
+        let server = MockServer::start_async().await;
+        server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("timelineItems");
+                then.status(200).json_body(answer());
+            })
+            .await;
+        read(&client(&server, fast()), &cache, 1_000).await.unwrap();
+        let id = cache
+            .find_pr("rust-lang/rust".into(), 158_734)
+            .await
+            .unwrap()
+            .unwrap();
+        let stored = || async {
+            cache
+                .get_pr(id.clone())
+                .await
+                .unwrap()
+                .unwrap()
+                .detail
+                .unwrap()
+        };
+        let before = stored().await;
+        let journey = before.life.as_ref().unwrap().journey.clone().unwrap();
+        assert_eq!(
+            journey.items,
+            [Item {
+                kind: ItemKind::Ready,
+                at_ms: 1_784_709_742_000,
+            }]
+        );
+        assert_eq!((journey.items_total, journey.approvals_total), (1, 1));
+        assert!(!journey.draft);
+        assert_eq!(
+            journey.merged_by,
+            Some(Actor {
+                login: "rust-bors".into(),
+                kind: ngt_proto::AuthorKind::Bot,
+            })
+        );
+
+        let fast_timeout = Pacing {
+            request_timeout: Duration::from_millis(150),
+            ..fast()
+        };
+        let slow = answer_with(|then| {
+            then.status(200)
+                .json_body(json!({}))
+                .delay(Duration::from_secs(1))
+        });
+        // A partial answer: the journey's events failed on the host.
+        let mut partial = answer();
+        partial["data"]["node"]["journey"] = Value::Null;
+        partial["errors"] = json!([{ "path": ["node", "journey"], "message": "timeout" }]);
+        // A shape ngt cannot read: an event with a null time.
+        let mut cut = answer();
+        cut["data"]["node"]["journey"]["nodes"][0]["createdAt"] = Value::Null;
+        let cases: Vec<(&str, Answer, ErrorCode, Pacing)> = vec![
+            (
+                "403",
+                answer_with(|then| {
+                    then.status(403)
+                        .json_body(json!({ "message": "Forbidden" }))
+                }),
+                ErrorCode::Host,
+                fast(),
+            ),
+            (
+                "429",
+                answer_with(|then| then.status(429).body("slow down")),
+                ErrorCode::RateLimited,
+                fast(),
+            ),
+            ("timeout", slow, ErrorCode::Network, fast_timeout),
+            (
+                "malformed",
+                answer_with(|then| then.status(200).body("{\"data\": {\"node\": ")),
+                ErrorCode::Host,
+                fast(),
+            ),
+            (
+                "partial",
+                answer_with(move |then| then.status(200).json_body(partial.clone())),
+                ErrorCode::Host,
+                fast(),
+            ),
+            (
+                "null time",
+                answer_with(move |then| then.status(200).json_body(cut.clone())),
+                ErrorCode::Host,
+                fast(),
+            ),
+        ];
+        for (i, (name, send, code, pacing)) in cases.into_iter().enumerate() {
+            let server = MockServer::start_async().await;
+            server
+                .mock_async(|when, then| {
+                    when.any_request();
+                    then.and(send);
+                })
+                .await;
+            let e = read(&client(&server, pacing), &cache, 2_000 + i as i64)
+                .await
+                .unwrap_err();
+            assert_eq!(e.code(), code, "{name}: {e}");
+            assert_eq!(stored().await, before, "{name}");
+        }
+        drop(cache);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn answer_with(build: impl Fn(Then) -> Then + 'static) -> Answer {
+        super::answer(build)
+    }
+}

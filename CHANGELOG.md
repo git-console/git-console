@@ -7,6 +7,17 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `ngt pr status` records add `journey` (NEX-384): each stage of the PR
+  from opened to its first release (ready, first review, approved,
+  queued, merged, CI on the default branch, release), with its time and
+  the wait from the stage before, or `unknown` with a reason. A bot's
+  earlier review or approval is a note; an approval a later push
+  dismissed still counts; a repo that approves by labels shows no
+  GitHub approval, never "not approved"; a merge by the queue is not a
+  removal from it, and the queue time counts every entry. The release's
+  wait counts from the merge. The PR's detail read asks for the new facts
+  at no extra cost (still 1 point). `agent-context` and the MCP
+  `pr_status` tool carry the same field.
 - `ngt ci` and `ngt ci <PR>` run in the shell (NEX-403). `ngt ci`
   prints the TUI's CI board as records: my open PRs whose CI fails, runs
   or waits for approval, each with the checks that need a look; the

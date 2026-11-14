@@ -553,6 +553,60 @@
           ],
           "type": "object"
         },
+        "CiStage": {
+          "description": "One stage of the journey.",
+          "properties": {
+            "at_ms": {
+              "description": "`null` unless `done`; also `null` when the host gave no time (a\nrelease that is a tag).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "ci": {
+              "description": "The landed commit's CI, as `ngt landed` gives it (`pass`, `fail`,\n`running`, `cancelled`, `no_runs`, `unknown`); `null`: no landed\ncommit.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "type": "string"
+            },
+            "unknown_reason": {
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_from": {
+              "description": "The stage the wait counts from; `null` with no wait.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "at_ms",
+            "wait_ms",
+            "wait_from",
+            "unknown_reason",
+            "ci"
+          ],
+          "type": "object"
+        },
         "Confidentiality": {
           "description": "In order of strictness.",
           "enum": [
@@ -1102,6 +1156,35 @@
           ],
           "type": "object"
         },
+        "Drafts": {
+          "properties": {
+            "back_to_draft": {
+              "description": "How often it went back to a draft.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "draft_ms": {
+              "description": "How long it was a draft in all, up to the merge, the close or now.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "draft_now": {
+              "description": "It was a draft when the detail was read.",
+              "type": "boolean"
+            },
+            "opened_as_draft": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "opened_as_draft",
+            "back_to_draft",
+            "draft_ms",
+            "draft_now"
+          ],
+          "type": "object"
+        },
         "FailedJob": {
           "description": "One failed check, with what its log says.",
           "properties": {
@@ -1301,6 +1384,61 @@
           ],
           "type": "string"
         },
+        "Journey": {
+          "description": "A PR's journey (NEX-384): each stage in order. A wait is the time\nsince the nearest stage before it, in this order, with a time no later\nthan its own (`wait_from`).",
+          "properties": {
+            "approved": {
+              "$ref": "#/$defs/NotedStage",
+              "description": "The first approving review by a person. `none`: no GitHub\napproval. Some repos approve by labels or commands (prow `lgtm`),\nwhich ngt does not read: `none` is not \"not approved\"."
+            },
+            "ci_on_base": {
+              "$ref": "#/$defs/CiStage",
+              "description": "When CI on the default branch ended on the PR's landed commit."
+            },
+            "first_review": {
+              "$ref": "#/$defs/NotedStage",
+              "description": "The first review by a person who is not the PR's author."
+            },
+            "merged": {
+              "$ref": "#/$defs/MergedStage"
+            },
+            "opened": {
+              "$ref": "#/$defs/Stage"
+            },
+            "queued": {
+              "$ref": "#/$defs/QueueStage",
+              "description": "The last time the PR entered the merge queue."
+            },
+            "read_at_ms": {
+              "description": "When the detail read the journey comes from ran; `null`: no\ndetail. CI on the default branch and the release come from the\nlanded store, as in `ngt landed`.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "ready": {
+              "$ref": "#/$defs/ReadyStage",
+              "description": "The first \"ready for review\" of a PR opened as a draft. `none`: it\nwas opened ready, or it is still a draft."
+            },
+            "release": {
+              "$ref": "#/$defs/ReleaseStage",
+              "description": "The first release that holds the landed commit. Its wait counts\nfrom the merge (`wait_from: merged`), not from CI's end."
+            }
+          },
+          "required": [
+            "read_at_ms",
+            "opened",
+            "ready",
+            "first_review",
+            "approved",
+            "queued",
+            "merged",
+            "ci_on_base",
+            "release"
+          ],
+          "type": "object"
+        },
         "LogWindow": {
           "description": "Lines of a job's log, numbered from 1 within what ngt read.",
           "properties": {
@@ -1325,6 +1463,68 @@
           ],
           "type": "object"
         },
+        "MergedStage": {
+          "description": "One stage of the journey.",
+          "properties": {
+            "at_ms": {
+              "description": "`null` unless `done`; also `null` when the host gave no time (a\nrelease that is a tag).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "by": {
+              "description": "Who merged it; `null`: not merged, or not known.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "by_kind": {
+              "description": "`user`, `bot` or `unknown`, as GitHub types the account; `null`:\nnot merged.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "type": "string"
+            },
+            "unknown_reason": {
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_from": {
+              "description": "The stage the wait counts from; `null` with no wait.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "at_ms",
+            "wait_ms",
+            "wait_from",
+            "unknown_reason",
+            "by",
+            "by_kind"
+          ],
+          "type": "object"
+        },
         "NextCommand": {
           "description": "A command to run next, built from IDs only, never from host text.",
           "properties": {
@@ -1342,10 +1542,119 @@
           ],
           "type": "object"
         },
+        "NotedStage": {
+          "description": "A stage a bot can come to first: its time is a person's.",
+          "properties": {
+            "at_ms": {
+              "description": "`null` unless `done`; also `null` when the host gave no time (a\nrelease that is a tag).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "bot_at_ms": {
+              "description": "A bot's first review or approval, when it came before the\nperson's or there is none; `null`: none in what ngt read.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "state": {
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "type": "string"
+            },
+            "unknown_reason": {
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_from": {
+              "description": "The stage the wait counts from; `null` with no wait.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "at_ms",
+            "wait_ms",
+            "wait_from",
+            "unknown_reason",
+            "bot_at_ms"
+          ],
+          "type": "object"
+        },
         "OrUnknown": {
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown10": {
+          "anyOf": [
+            {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown11": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/QueueRemoval"
+              },
+              "type": "array"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown12": {
+          "anyOf": [
+            {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown13": {
+          "anyOf": [
+            {
+              "format": "int64",
+              "type": "integer"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -1447,6 +1756,17 @@
           ],
           "description": "A value, or `\"unknown\"`."
         },
+        "OrUnknown9": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Drafts"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
         "PrStatus": {
           "properties": {
             "approvals": {
@@ -1538,6 +1858,10 @@
             "id": {
               "type": "string"
             },
+            "journey": {
+              "$ref": "#/$defs/Journey",
+              "description": "Each stage of the PR from opened to its first release, with its\ntime and wait, or why ngt does not know it (NEX-384)."
+            },
             "merge_state": {
               "$ref": "#/$defs/OrUnknown",
               "description": "GitHub's value, verbatim."
@@ -1610,6 +1934,7 @@
             "changes_requested_by_bots",
             "ci",
             "checked_at_ms",
+            "journey",
             "trust"
           ],
           "type": "object"
@@ -1697,6 +2022,92 @@
           ],
           "type": "object"
         },
+        "QueueRemoval": {
+          "properties": {
+            "at_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "reason": {
+              "description": "GitHub's reason, verbatim; `null`: none given.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "at_ms",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "QueueStage": {
+          "description": "One stage of the journey.",
+          "properties": {
+            "at_ms": {
+              "description": "`null` unless `done`; also `null` when the host gave no time (a\nrelease that is a tag).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "entries": {
+              "$ref": "#/$defs/OrUnknown10",
+              "description": "Times the PR entered the merge queue, or `\"unknown\"`."
+            },
+            "first_at_ms": {
+              "$ref": "#/$defs/OrUnknown12",
+              "description": "When it first entered the queue; `null`: never; or `\"unknown\"`."
+            },
+            "in_queue_ms": {
+              "$ref": "#/$defs/OrUnknown13",
+              "description": "Its time in the queue over every entry (each to its removal, else\nto the merge, the close or now), or `\"unknown\"`."
+            },
+            "removals": {
+              "$ref": "#/$defs/OrUnknown11",
+              "description": "Removals that did not merge it, oldest first, or `\"unknown\"`. A\nqueue that merges a PR also removes it (reason `merged`): that is\nnot listed."
+            },
+            "state": {
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "type": "string"
+            },
+            "unknown_reason": {
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_from": {
+              "description": "The stage the wait counts from; `null` with no wait.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "at_ms",
+            "wait_ms",
+            "wait_from",
+            "unknown_reason",
+            "entries",
+            "removals",
+            "first_at_ms",
+            "in_queue_ms"
+          ],
+          "type": "object"
+        },
         "RangePush": {
           "description": "One push of a PR: a version, as `xray pr` numbers it.",
           "properties": {
@@ -1728,6 +2139,118 @@
             "version",
             "head",
             "pushed_at_ms"
+          ],
+          "type": "object"
+        },
+        "ReadyStage": {
+          "description": "One stage of the journey.",
+          "properties": {
+            "at_ms": {
+              "description": "`null` unless `done`; also `null` when the host gave no time (a\nrelease that is a tag).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "drafts": {
+              "$ref": "#/$defs/OrUnknown9",
+              "description": "Its draft periods, or `\"unknown\"`."
+            },
+            "state": {
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "type": "string"
+            },
+            "unknown_reason": {
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_from": {
+              "description": "The stage the wait counts from; `null` with no wait.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "at_ms",
+            "wait_ms",
+            "wait_from",
+            "unknown_reason",
+            "drafts"
+          ],
+          "type": "object"
+        },
+        "ReleaseStage": {
+          "description": "One stage of the journey.",
+          "properties": {
+            "at_ms": {
+              "description": "`null` unless `done`; also `null` when the host gave no time (a\nrelease that is a tag).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "prerelease": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "state": {
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "type": "string"
+            },
+            "tag": {
+              "description": "The release or tag; `null` unless `done`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "unknown_reason": {
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_from": {
+              "description": "The stage the wait counts from; `null` with no wait.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "at_ms",
+            "wait_ms",
+            "wait_from",
+            "unknown_reason",
+            "tag",
+            "prerelease"
           ],
           "type": "object"
         },
@@ -1871,6 +2394,52 @@
             "additions",
             "deletions",
             "changed_files"
+          ],
+          "type": "object"
+        },
+        "Stage": {
+          "description": "One stage of the journey.",
+          "properties": {
+            "at_ms": {
+              "description": "`null` unless `done`; also `null` when the host gave no time (a\nrelease that is a tag).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "state": {
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "type": "string"
+            },
+            "unknown_reason": {
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_from": {
+              "description": "The stage the wait counts from; `null` with no wait.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "at_ms",
+            "wait_ms",
+            "wait_from",
+            "unknown_reason"
           ],
           "type": "object"
         },
@@ -7593,6 +8162,60 @@
           ],
           "description": "One blocker: its code, and the checks, count or approvals that go\nwith it."
         },
+        "CiStage": {
+          "description": "One stage of the journey.",
+          "properties": {
+            "at_ms": {
+              "description": "`null` unless `done`; also `null` when the host gave no time (a\nrelease that is a tag).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "ci": {
+              "description": "The landed commit's CI, as `ngt landed` gives it (`pass`, `fail`,\n`running`, `cancelled`, `no_runs`, `unknown`); `null`: no landed\ncommit.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "type": "string"
+            },
+            "unknown_reason": {
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_from": {
+              "description": "The stage the wait counts from; `null` with no wait.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "at_ms",
+            "wait_ms",
+            "wait_from",
+            "unknown_reason",
+            "ci"
+          ],
+          "type": "object"
+        },
         "Confidentiality": {
           "description": "In order of strictness.",
           "enum": [
@@ -7602,12 +8225,213 @@
           ],
           "type": "string"
         },
+        "Drafts": {
+          "properties": {
+            "back_to_draft": {
+              "description": "How often it went back to a draft.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "draft_ms": {
+              "description": "How long it was a draft in all, up to the merge, the close or now.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "draft_now": {
+              "description": "It was a draft when the detail was read.",
+              "type": "boolean"
+            },
+            "opened_as_draft": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "opened_as_draft",
+            "back_to_draft",
+            "draft_ms",
+            "draft_now"
+          ],
+          "type": "object"
+        },
         "Integrity": {
           "enum": [
             "trusted",
             "untrusted"
           ],
           "type": "string"
+        },
+        "Journey": {
+          "description": "A PR's journey (NEX-384): each stage in order. A wait is the time\nsince the nearest stage before it, in this order, with a time no later\nthan its own (`wait_from`).",
+          "properties": {
+            "approved": {
+              "$ref": "#/$defs/NotedStage",
+              "description": "The first approving review by a person. `none`: no GitHub\napproval. Some repos approve by labels or commands (prow `lgtm`),\nwhich ngt does not read: `none` is not \"not approved\"."
+            },
+            "ci_on_base": {
+              "$ref": "#/$defs/CiStage",
+              "description": "When CI on the default branch ended on the PR's landed commit."
+            },
+            "first_review": {
+              "$ref": "#/$defs/NotedStage",
+              "description": "The first review by a person who is not the PR's author."
+            },
+            "merged": {
+              "$ref": "#/$defs/MergedStage"
+            },
+            "opened": {
+              "$ref": "#/$defs/Stage"
+            },
+            "queued": {
+              "$ref": "#/$defs/QueueStage",
+              "description": "The last time the PR entered the merge queue."
+            },
+            "read_at_ms": {
+              "description": "When the detail read the journey comes from ran; `null`: no\ndetail. CI on the default branch and the release come from the\nlanded store, as in `ngt landed`.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "ready": {
+              "$ref": "#/$defs/ReadyStage",
+              "description": "The first \"ready for review\" of a PR opened as a draft. `none`: it\nwas opened ready, or it is still a draft."
+            },
+            "release": {
+              "$ref": "#/$defs/ReleaseStage",
+              "description": "The first release that holds the landed commit. Its wait counts\nfrom the merge (`wait_from: merged`), not from CI's end."
+            }
+          },
+          "required": [
+            "read_at_ms",
+            "opened",
+            "ready",
+            "first_review",
+            "approved",
+            "queued",
+            "merged",
+            "ci_on_base",
+            "release"
+          ],
+          "type": "object"
+        },
+        "MergedStage": {
+          "description": "One stage of the journey.",
+          "properties": {
+            "at_ms": {
+              "description": "`null` unless `done`; also `null` when the host gave no time (a\nrelease that is a tag).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "by": {
+              "description": "Who merged it; `null`: not merged, or not known.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "by_kind": {
+              "description": "`user`, `bot` or `unknown`, as GitHub types the account; `null`:\nnot merged.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "type": "string"
+            },
+            "unknown_reason": {
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_from": {
+              "description": "The stage the wait counts from; `null` with no wait.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "at_ms",
+            "wait_ms",
+            "wait_from",
+            "unknown_reason",
+            "by",
+            "by_kind"
+          ],
+          "type": "object"
+        },
+        "NotedStage": {
+          "description": "A stage a bot can come to first: its time is a person's.",
+          "properties": {
+            "at_ms": {
+              "description": "`null` unless `done`; also `null` when the host gave no time (a\nrelease that is a tag).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "bot_at_ms": {
+              "description": "A bot's first review or approval, when it came before the\nperson's or there is none; `null`: none in what ngt read.",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "state": {
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "type": "string"
+            },
+            "unknown_reason": {
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_from": {
+              "description": "The stage the wait counts from; `null` with no wait.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "at_ms",
+            "wait_ms",
+            "wait_from",
+            "unknown_reason",
+            "bot_at_ms"
+          ],
+          "type": "object"
         },
         "OneEnd": {
           "description": "The end of a command that prints one record, or a whole list.",
@@ -7638,6 +8462,33 @@
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown10": {
+          "anyOf": [
+            {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown11": {
+          "anyOf": [
+            {
+              "format": "int64",
+              "type": "integer"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -7708,6 +8559,44 @@
                 "integer",
                 "null"
               ]
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown7": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Drafts"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown8": {
+          "anyOf": [
+            {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "$ref": "#/$defs/UnknownWord"
+            }
+          ],
+          "description": "A value, or `\"unknown\"`."
+        },
+        "OrUnknown9": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/QueueRemoval"
+              },
+              "type": "array"
             },
             {
               "$ref": "#/$defs/UnknownWord"
@@ -7806,6 +8695,10 @@
             "id": {
               "type": "string"
             },
+            "journey": {
+              "$ref": "#/$defs/Journey",
+              "description": "Each stage of the PR from opened to its first release, with its\ntime and wait, or why ngt does not know it (NEX-384)."
+            },
             "merge_state": {
               "$ref": "#/$defs/OrUnknown",
               "description": "GitHub's value, verbatim."
@@ -7878,6 +8771,7 @@
             "changes_requested_by_bots",
             "ci",
             "checked_at_ms",
+            "journey",
             "trust"
           ],
           "type": "object"
@@ -7955,6 +8849,204 @@
           ],
           "type": "object"
         },
+        "QueueRemoval": {
+          "properties": {
+            "at_ms": {
+              "format": "int64",
+              "type": "integer"
+            },
+            "reason": {
+              "description": "GitHub's reason, verbatim; `null`: none given.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "at_ms",
+            "reason"
+          ],
+          "type": "object"
+        },
+        "QueueStage": {
+          "description": "One stage of the journey.",
+          "properties": {
+            "at_ms": {
+              "description": "`null` unless `done`; also `null` when the host gave no time (a\nrelease that is a tag).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "entries": {
+              "$ref": "#/$defs/OrUnknown8",
+              "description": "Times the PR entered the merge queue, or `\"unknown\"`."
+            },
+            "first_at_ms": {
+              "$ref": "#/$defs/OrUnknown10",
+              "description": "When it first entered the queue; `null`: never; or `\"unknown\"`."
+            },
+            "in_queue_ms": {
+              "$ref": "#/$defs/OrUnknown11",
+              "description": "Its time in the queue over every entry (each to its removal, else\nto the merge, the close or now), or `\"unknown\"`."
+            },
+            "removals": {
+              "$ref": "#/$defs/OrUnknown9",
+              "description": "Removals that did not merge it, oldest first, or `\"unknown\"`. A\nqueue that merges a PR also removes it (reason `merged`): that is\nnot listed."
+            },
+            "state": {
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "type": "string"
+            },
+            "unknown_reason": {
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_from": {
+              "description": "The stage the wait counts from; `null` with no wait.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "at_ms",
+            "wait_ms",
+            "wait_from",
+            "unknown_reason",
+            "entries",
+            "removals",
+            "first_at_ms",
+            "in_queue_ms"
+          ],
+          "type": "object"
+        },
+        "ReadyStage": {
+          "description": "One stage of the journey.",
+          "properties": {
+            "at_ms": {
+              "description": "`null` unless `done`; also `null` when the host gave no time (a\nrelease that is a tag).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "drafts": {
+              "$ref": "#/$defs/OrUnknown7",
+              "description": "Its draft periods, or `\"unknown\"`."
+            },
+            "state": {
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "type": "string"
+            },
+            "unknown_reason": {
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_from": {
+              "description": "The stage the wait counts from; `null` with no wait.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "at_ms",
+            "wait_ms",
+            "wait_from",
+            "unknown_reason",
+            "drafts"
+          ],
+          "type": "object"
+        },
+        "ReleaseStage": {
+          "description": "One stage of the journey.",
+          "properties": {
+            "at_ms": {
+              "description": "`null` unless `done`; also `null` when the host gave no time (a\nrelease that is a tag).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "prerelease": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "state": {
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "type": "string"
+            },
+            "tag": {
+              "description": "The release or tag; `null` unless `done`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "unknown_reason": {
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_from": {
+              "description": "The stage the wait counts from; `null` with no wait.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "at_ms",
+            "wait_ms",
+            "wait_from",
+            "unknown_reason",
+            "tag",
+            "prerelease"
+          ],
+          "type": "object"
+        },
         "Size": {
           "description": "A PR's size as GitHub counts it, against the merge base (NEX-160).",
           "properties": {
@@ -7978,6 +9070,52 @@
             "additions",
             "deletions",
             "changed_files"
+          ],
+          "type": "object"
+        },
+        "Stage": {
+          "description": "One stage of the journey.",
+          "properties": {
+            "at_ms": {
+              "description": "`null` unless `done`; also `null` when the host gave no time (a\nrelease that is a tag).",
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "state": {
+              "description": "`done`; `none`: it did not happen, or not yet; `unknown`;\n`not_on_default_branch`: the PR merged into another branch (CI on\nthe default branch and release); `no_releases`: the repo has no\nrelease and no tag (release).",
+              "type": "string"
+            },
+            "unknown_reason": {
+              "description": "With `unknown`: `not_read` (no detail read holds it, or one from\nbefore ngt read it), `cut` (GitHub holds more than ngt read),\n`no_time` (GitHub gave no time), `not_synced` (the repo's default\nbranch is not synced in Landed), `not_landed` (the landed store\ndoes not hold the PR's commit: merged more than 30 days ago, or\nnot mapped yet), `landed_unknown` (the landed store does not know\nit). `null` otherwise.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_from": {
+              "description": "The stage the wait counts from; `null` with no wait.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "wait_ms": {
+              "format": "int64",
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "state",
+            "at_ms",
+            "wait_ms",
+            "wait_from",
+            "unknown_reason"
           ],
           "type": "object"
         },

@@ -723,7 +723,146 @@ pub struct PrStatus {
     pub changes_requested_by_bots: Option<u64>,
     pub ci: OrUnknown<&'static str>,
     pub checked_at_ms: Option<i64>,
+    /// Each stage of the PR from opened to its first release, with its
+    /// time and wait, or why ngt does not know it (NEX-384).
+    pub journey: Journey,
     pub trust: Trust,
+}
+
+/// A PR's journey (NEX-384): each stage in order. A wait is the time
+/// since the nearest stage before it, in this order, with a time no later
+/// than its own (`wait_from`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct Journey {
+    /// When the detail read the journey comes from ran; `null`: no
+    /// detail. CI on the default branch and the release come from the
+    /// landed store, as in `ngt landed`.
+    pub read_at_ms: Option<i64>,
+    pub opened: Stage,
+    /// The first "ready for review" of a PR opened as a draft. `none`: it
+    /// was opened ready, or it is still a draft.
+    pub ready: ReadyStage,
+    /// The first review by a person who is not the PR's author.
+    pub first_review: NotedStage,
+    /// The first approving review by a person. `none`: no GitHub
+    /// approval. Some repos approve by labels or commands (prow `lgtm`),
+    /// which ngt does not read: `none` is not "not approved".
+    pub approved: NotedStage,
+    /// The last time the PR entered the merge queue.
+    pub queued: QueueStage,
+    pub merged: MergedStage,
+    /// When CI on the default branch ended on the PR's landed commit.
+    pub ci_on_base: CiStage,
+    /// The first release that holds the landed commit. Its wait counts
+    /// from the merge (`wait_from: merged`), not from CI's end.
+    pub release: ReleaseStage,
+}
+
+/// One stage of the journey.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct Stage {
+    /// `done`; `none`: it did not happen, or not yet; `unknown`;
+    /// `not_on_default_branch`: the PR merged into another branch (CI on
+    /// the default branch and release); `no_releases`: the repo has no
+    /// release and no tag (release).
+    pub state: &'static str,
+    /// `null` unless `done`; also `null` when the host gave no time (a
+    /// release that is a tag).
+    pub at_ms: Option<i64>,
+    pub wait_ms: Option<i64>,
+    /// The stage the wait counts from; `null` with no wait.
+    pub wait_from: Option<&'static str>,
+    /// With `unknown`: `not_read` (no detail read holds it, or one from
+    /// before ngt read it), `cut` (GitHub holds more than ngt read),
+    /// `no_time` (GitHub gave no time), `not_synced` (the repo's default
+    /// branch is not synced in Landed), `not_landed` (the landed store
+    /// does not hold the PR's commit: merged more than 30 days ago, or
+    /// not mapped yet), `landed_unknown` (the landed store does not know
+    /// it). `null` otherwise.
+    pub unknown_reason: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct ReadyStage {
+    #[serde(flatten)]
+    pub stage: Stage,
+    /// Its draft periods, or `"unknown"`.
+    pub drafts: OrUnknown<Drafts>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct Drafts {
+    pub opened_as_draft: bool,
+    /// How often it went back to a draft.
+    pub back_to_draft: u32,
+    /// How long it was a draft in all, up to the merge, the close or now.
+    pub draft_ms: i64,
+    /// It was a draft when the detail was read.
+    pub draft_now: bool,
+}
+
+/// A stage a bot can come to first: its time is a person's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct NotedStage {
+    #[serde(flatten)]
+    pub stage: Stage,
+    /// A bot's first review or approval, when it came before the
+    /// person's or there is none; `null`: none in what ngt read.
+    pub bot_at_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct QueueStage {
+    #[serde(flatten)]
+    pub stage: Stage,
+    /// Times the PR entered the merge queue, or `"unknown"`.
+    pub entries: OrUnknown<u32>,
+    /// Removals that did not merge it, oldest first, or `"unknown"`. A
+    /// queue that merges a PR also removes it (reason `merged`): that is
+    /// not listed.
+    pub removals: OrUnknown<Vec<QueueRemoval>>,
+    /// When it first entered the queue; `null`: never; or `"unknown"`.
+    pub first_at_ms: OrUnknown<Option<i64>>,
+    /// Its time in the queue over every entry (each to its removal, else
+    /// to the merge, the close or now), or `"unknown"`.
+    pub in_queue_ms: OrUnknown<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct QueueRemoval {
+    pub at_ms: i64,
+    /// GitHub's reason, verbatim; `null`: none given.
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct MergedStage {
+    #[serde(flatten)]
+    pub stage: Stage,
+    /// Who merged it; `null`: not merged, or not known.
+    pub by: Option<String>,
+    /// `user`, `bot` or `unknown`, as GitHub types the account; `null`:
+    /// not merged.
+    pub by_kind: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct CiStage {
+    #[serde(flatten)]
+    pub stage: Stage,
+    /// The landed commit's CI, as `ngt landed` gives it (`pass`, `fail`,
+    /// `running`, `cancelled`, `no_runs`, `unknown`); `null`: no landed
+    /// commit.
+    pub ci: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+pub struct ReleaseStage {
+    #[serde(flatten)]
+    pub stage: Stage,
+    /// The release or tag; `null` unless `done`.
+    pub tag: Option<String>,
+    pub prerelease: Option<bool>,
 }
 
 /// The end of a command that prints one record, or a whole list.

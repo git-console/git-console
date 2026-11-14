@@ -454,3 +454,14 @@ actionable.
   commit's contexts while its workflow runs (microsoft/vscode "Code
   OSS", 2026-11-14: 26 jobs while running, 28 when done). A missing job
   is "no such job" only after the commit's CI ended (review of #560).
+- `timelineItems(itemTypes: [...])` (NEX-384, live 2026-11-14):
+  `totalCount` counts the whole timeline (600 on kubernetes#137050 for
+  0 asked events); `filteredCount` counts the asked types. Compare the
+  nodes with `filteredCount`. A merge-queue merge logs
+  `RemovedFromMergeQueueEvent` with `reason: "merged"` 1 s before the
+  merge (bevy#23491): not a removal.
+- A push can dismiss an approval (NEX-384 review): GitHub then gives the
+  review the state `DISMISSED`, so `reviews(states: [APPROVED])` leaves
+  it out; 12 of about 160 merged PRs had one (vscode#348236). Its
+  `ReviewDismissedEvent` keeps `previousReviewState` and the review.
+  `states: [DISMISSED]` mixes in dismissed change requests.

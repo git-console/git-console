@@ -58,6 +58,30 @@ const SKIPPED: &[(&str, &str)] = &[
         "cut to the life line's fields (NEX-383); their shape is replayed by pr_detail_kyverno_18298_life.json",
     ),
     (
+        "pr_journey_bevy_23491.json",
+        "cut to the journey's fields (NEX-384); their shape is replayed by pr_detail_rust_158734_journey.json",
+    ),
+    (
+        "pr_journey_bun_36087.json",
+        "cut to the journey's fields (NEX-384); their shape is replayed by pr_detail_rust_158734_journey.json",
+    ),
+    (
+        "pr_journey_cli_14181.json",
+        "cut to the journey's fields (NEX-384); their shape is replayed by pr_detail_rust_158734_journey.json",
+    ),
+    (
+        "pr_journey_k8s_137050.json",
+        "cut to the journey's fields (NEX-384); their shape is replayed by pr_detail_rust_158734_journey.json",
+    ),
+    (
+        "pr_journey_vscode_348236.json",
+        "cut to the journey's fields with a dismissed approval (NEX-384); their shape is replayed by pr_detail_rust_158734_journey.json",
+    ),
+    (
+        "pr_journey_rust_158734.json",
+        "cut to the journey's fields (NEX-384); their shape is replayed by pr_detail_rust_158734_journey.json",
+    ),
+    (
         "write_sandbox_answers.json",
         "mutation answers: a write is never replayed (NEX-167)",
     ),
@@ -192,6 +216,11 @@ fn cases() -> Vec<Case> {
         Case {
             fixtures: &["pr_detail_cli_11149_expired.json"],
             replay: by_number("cli", "cli", 11149),
+        },
+        // NEX-384: the journey's events, approvals and who merged (a bot).
+        Case {
+            fixtures: &["pr_detail_rust_158734_journey.json"],
+            replay: by_number("rust-lang", "rust", 158_734),
         },
         Case {
             fixtures: &["pr_detail_pytorch_196435.json"],

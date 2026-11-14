@@ -1,0 +1,145 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "number": 158734,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2026-07-03T14:03:29Z",
+        "mergedAt": "2026-08-05T09:23:16Z",
+        "closedAt": "2026-08-05T09:23:16Z",
+        "author": {
+          "login": "nikic",
+          "__typename": "User"
+        },
+        "reviewHistory": {
+          "totalCount": 12,
+          "nodes": [
+            {
+              "author": {
+                "login": "bjorn3",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-07-22T08:50:04Z"
+            },
+            {
+              "author": {
+                "login": "nikic",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-07-22T10:12:13Z"
+            },
+            {
+              "author": {
+                "login": "bjorn3",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-07-22T10:20:36Z"
+            },
+            {
+              "author": {
+                "login": "bjorn3",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-07-22T11:21:05Z"
+            },
+            {
+              "author": {
+                "login": "bjorn3",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-07-22T21:01:53Z"
+            },
+            {
+              "author": {
+                "login": "nikic",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-07-22T21:25:41Z"
+            },
+            {
+              "author": {
+                "login": "bjorn3",
+                "__typename": "User"
+              },
+              "state": "APPROVED",
+              "submittedAt": "2026-07-22T21:28:36Z"
+            },
+            {
+              "author": {
+                "login": "dianqk",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-07-28T10:16:30Z"
+            },
+            {
+              "author": {
+                "login": "ZuseZ4",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-07-28T10:28:55Z"
+            },
+            {
+              "author": {
+                "login": "tgross35",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-08-03T08:35:45Z"
+            },
+            {
+              "author": {
+                "login": "JonathanBrouwer",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-08-04T08:17:13Z"
+            },
+            {
+              "author": {
+                "login": "RalfJung",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-08-22T11:28:29Z"
+            }
+          ]
+        },
+        "mergedBy": {
+          "login": "rust-bors",
+          "__typename": "Bot"
+        },
+        "journey": {
+          "filteredCount": 1,
+          "nodes": [
+            {
+              "__typename": "ReadyForReviewEvent",
+              "createdAt": "2026-07-22T08:42:22Z"
+            }
+          ]
+        },
+        "approvals": {
+          "totalCount": 1,
+          "nodes": [
+            {
+              "author": {
+                "login": "bjorn3",
+                "__typename": "User"
+              },
+              "state": "APPROVED",
+              "submittedAt": "2026-07-22T21:28:36Z"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

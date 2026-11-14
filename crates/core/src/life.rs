@@ -26,6 +26,64 @@ pub struct Life {
     pub reviews: Vec<ReviewRecord>,
     /// How many reviews the host holds: more than `reviews` when it cut.
     pub reviews_total: u64,
+    /// The journey's facts (NEX-384). `None`: not asked (a detail stored
+    /// before schema step 71), which is "not read yet", never "none".
+    pub journey: Option<JourneyFacts>,
+}
+
+/// What the detail read gives for a PR's journey (NEX-384), as the host
+/// sent it. `journey::of` makes the stages.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct JourneyFacts {
+    /// The PR was a draft when it was read.
+    pub draft: bool,
+    /// Its ready, draft and merge-queue events, oldest first.
+    pub items: Vec<Item>,
+    /// How many such events the host holds (`filteredCount`): more than
+    /// `items` when the read cut them.
+    pub items_total: u64,
+    /// Its first approving reviews, oldest first.
+    pub approvals: Vec<ReviewRecord>,
+    /// How many approving reviews the host holds.
+    pub approvals_total: u64,
+    /// Who merged it. `None`: not merged, or the host gave no one.
+    pub merged_by: Option<Actor>,
+}
+
+/// One event of the journey.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub kind: ItemKind,
+    pub at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ItemKind {
+    /// Marked ready for review.
+    Ready,
+    /// Converted to a draft.
+    Draft,
+    /// Added to the merge queue.
+    Queued,
+    /// Removed from the merge queue, with GitHub's reason verbatim. A
+    /// queue that merges the PR also removes it, with the reason `merged`.
+    Unqueued { reason: Option<String> },
+    /// A review was dismissed. GitHub then gives the review the state
+    /// `DISMISSED`, so a dismissed approval is not in `approvals`.
+    /// `previous`: its state before, verbatim (`APPROVED`). `review`: its
+    /// author and time, with `state` set to `previous`; `None`: GitHub
+    /// gave no review (a deleted one).
+    Dismissed {
+        previous: Option<String>,
+        review: Option<ReviewRecord>,
+    },
+}
+
+/// An account as the host gave it: its login and its type.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Actor {
+    pub login: String,
+    pub kind: AuthorKind,
 }
 
 /// What happened at a point of the line.
@@ -85,20 +143,34 @@ fn timed(life: &Life) -> impl Iterator<Item = (&ReviewRecord, i64)> {
 /// and a deleted one too: GitHub gives every deleted account the login
 /// `ghost`, so a deleted reviewer is not the author (NEX-393).
 pub fn first_reviews(life: &Life, author: Option<&str>) -> FirstReviews {
-    let author = author.filter(|a| *a != GHOST);
-    let others =
-        || timed(life).filter(|(r, _)| author.is_none() || r.author_login.as_deref() != author);
-    let first = |want_bot: bool| {
-        others()
-            .filter(|(r, _)| bot(r) == want_bot)
-            .map(|(_, at)| at)
-            .min()
-    };
+    let (person_at_ms, bot_at_ms) = first_of(&life.reviews, author);
     FirstReviews {
-        person_at_ms: first(false),
-        bot_at_ms: first(true),
+        person_at_ms,
+        bot_at_ms,
         complete: life.reviews_total <= life.reviews.len() as u64,
     }
+}
+
+/// The first of `reviews` by a person and by a bot, by the rule of
+/// `first_reviews`: the one rule for the first review and the first
+/// approval (NEX-384). A pending review, or one with no time, is none.
+pub fn first_of<'a>(
+    reviews: impl IntoIterator<Item = &'a ReviewRecord>,
+    author: Option<&str>,
+) -> (Option<i64>, Option<i64>) {
+    let author = author.filter(|a| *a != GHOST);
+    let (mut person, mut bot_at): (Option<i64>, Option<i64>) = (None, None);
+    for r in reviews {
+        let Some(at) = r.submitted_at_ms.filter(|_| r.state != "PENDING") else {
+            continue;
+        };
+        if author.is_some() && r.author_login.as_deref() == author {
+            continue;
+        }
+        let slot = if bot(r) { &mut bot_at } else { &mut person };
+        *slot = Some(slot.map_or(at, |t| t.min(at)));
+    }
+    (person, bot_at)
 }
 
 /// The line's events, in time order, and where it ends: when the PR
@@ -234,6 +306,7 @@ mod tests {
                 review("APPROVED", Some(40 * H), AuthorKind::User),
             ],
             reviews_total: 6,
+            journey: None,
         };
         let (got, until) = events(0, PrState::Merged, AUTHOR, Some(30 * H), &life, 99 * H);
         assert_eq!(

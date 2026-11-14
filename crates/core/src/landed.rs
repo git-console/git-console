@@ -832,13 +832,16 @@ pub struct CiTiming {
     /// The longest a first attempt waited from its creation to its start.
     /// A re-run's start is its new attempt's: it is not counted.
     pub queued_ms: Option<i64>,
+    /// When the last run ended, as `took_ms` counts it (NEX-384): the
+    /// journey's "CI on the default branch". `None` when `took_ms` is.
+    pub ended_at_ms: Option<i64>,
 }
 
 impl CiTiming {
     /// From the runs on one commit.
     pub fn of(runs: &[&WorkflowRun]) -> Self {
         let newest = newest_runs(runs);
-        let took_ms = (!newest.is_empty() && newest.iter().all(|r| r.status == "completed"))
+        let span = (!newest.is_empty() && newest.iter().all(|r| r.status == "completed"))
             .then(|| {
                 let start = newest.iter().map(|r| r.created_at_ms).min()?;
                 let end = newest
@@ -847,7 +850,7 @@ impl CiTiming {
                     .collect::<Option<Vec<_>>>()?
                     .into_iter()
                     .max()?;
-                (end >= start).then_some(end - start)
+                (end >= start).then_some((start, end))
             })
             .flatten();
         let queued_ms = newest
@@ -858,7 +861,11 @@ impl CiTiming {
                 (waited >= 0).then_some(waited)
             })
             .max();
-        Self { took_ms, queued_ms }
+        Self {
+            took_ms: span.map(|(start, end)| end - start),
+            queued_ms,
+            ended_at_ms: span.map(|(_, end)| end),
+        }
     }
 }
 

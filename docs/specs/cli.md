@@ -704,6 +704,32 @@ and `skills/ngt/SKILL.md` teaches agents to use them.
   `tests`, `docs`, `generated` (lock and generated files), `ci`
   (`.github/workflows`). `complete: false`: the list is cut, and the
   areas count only its first `listed` files.
+  `journey` (NEX-384) gives each stage of the PR in order: `opened`,
+  `ready`, `first_review`, `approved`, `queued`, `merged`, `ci_on_base`,
+  `release`. Each stage has `state` (`done`; `none`: it did not happen,
+  or not yet; `unknown`; `not_on_default_branch`; `no_releases`),
+  `at_ms`, `wait_ms` and `wait_from` (the wait since the nearest stage
+  before it, in that order, with a time no later than its own) and
+  `unknown_reason` (`not_read`, `cut`, `no_time`, `not_synced`,
+  `not_landed`, `landed_unknown`). `ready` is the first "ready for
+  review" of a PR opened as a draft (`drafts`: `opened_as_draft`,
+  `back_to_draft`, `draft_ms`, `draft_now`). `first_review` and
+  `approved` are a person's who is not the author; `bot_at_ms` is a
+  bot's that came first. An approval a later push dismissed still
+  counts: GitHub keeps it only in its dismissal event. `approved` `none` means no GitHub approval:
+  repos such as kubernetes approve by labels, which ngt does not read.
+  `queued` is the last entry to the merge queue, with `entries`,
+  `first_at_ms` (the first entry; `null`: never), `in_queue_ms` (the
+  time in the queue over every entry) and `removals` (`[{at_ms,
+  reason}]`; a queue that merges the PR also removes it with the reason
+  `merged`, which is not listed). `merged` has `by` and `by_kind`
+  (`user`, `bot`, `unknown`; `null` when not merged). `ci_on_base` (when
+  the last workflow run on the landed commit ended, with `ci` as in
+  `landed`) and `release` (`tag`, `prerelease`; `at_ms` is a GitHub
+  Release's publish time, `null` for a tag; its wait counts from the
+  merge, as DORA's lead time does) come from the landed store.
+  The stages come from the stored detail (`read_at_ms`); the detail
+  read asks for them at no extra cost.
 - **`agent-context <PR>`** (NEX-236) prints one bounded document for an
   agent's first call on a PR, built from the records of `pr status`, `pr
   threads` (unresolved threads), `ci failures`, `xray pr` (commits and

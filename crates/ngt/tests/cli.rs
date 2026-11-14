@@ -1547,6 +1547,7 @@ mod agent {
             v["meta"][key] = "[time]".into();
         }
         v["items"][0]["checked_at_ms"] = "[time]".into();
+        v["items"][0]["journey"]["read_at_ms"] = "[time]".into();
         insta::assert_json_snapshot!(v);
         // NDJSON: meta, the record, end; a stable ID names the same PR.
         let id = v["items"][0]["id"].as_str().unwrap().to_owned();
@@ -1632,6 +1633,7 @@ mod agent {
             v["meta"][key] = "[time]".into();
         }
         v["items"][0]["checked_at_ms"] = "[time]".into();
+        v["items"][0]["journey"]["read_at_ms"] = "[time]".into();
         let pr = &v["items"][0];
         assert_eq!(
             (&pr["review"], &pr["approvals"], &pr["changes_requested"]),
@@ -1690,6 +1692,7 @@ mod agent {
             v["meta"][key] = "[time]".into();
         }
         v["items"][0]["checked_at_ms"] = "[time]".into();
+        v["items"][0]["journey"]["read_at_ms"] = "[time]".into();
         let pr = &v["items"][0];
         assert_eq!(
             (
@@ -4958,6 +4961,7 @@ mod mcp {
             let mut v = v.clone();
             v["meta"]["synced_at_ms"] = "[time]".into();
             v["items"][0]["checked_at_ms"] = "[time]".into();
+            v["items"][0]["journey"]["read_at_ms"] = "[time]".into();
             v
         };
         assert_eq!(times(&fresh), times(&before), "the rows are unchanged");

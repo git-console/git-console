@@ -804,3 +804,8 @@ actionable.
   Help in the bar names only what the bar takes: it has no `--sync`.
   GitHub gives every deleted account the login `ghost`: never
   match a PR author with a reviewer by that login (`life::first_reviews`).
+- A CHECK on a key inside a JSON column (NEX-384, step 71): a missing
+  key gives `json_type(…)` NULL, and a CHECK passes on NULL. Compare
+  with `IS 'array'` or `coalesce(json_type(…), '') IN (…)`. A rule added
+  with `ADD CONSTRAINT <name>` is undone in tests with `DROP CONSTRAINT
+  <name>` (in `UNDO_70` and `UNDO_58`).

@@ -1708,6 +1708,7 @@ fn landed_row(landing: usize) -> LandedRow {
         timing: ngt_core::landed::CiTiming {
             took_ms: Some(last - first),
             queued_ms: Some(15_000),
+            ended_at_ms: Some(last),
         },
         failed_checks: vec![],
         repo_db_id: repo_id(p.repo),

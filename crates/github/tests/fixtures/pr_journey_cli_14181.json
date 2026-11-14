@@ -1,0 +1,217 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "number": 14181,
+        "state": "MERGED",
+        "isDraft": false,
+        "createdAt": "2026-08-18T05:53:49Z",
+        "mergedAt": "2026-08-25T21:29:58Z",
+        "closedAt": "2026-08-25T21:29:58Z",
+        "author": {
+          "login": "BagToad",
+          "__typename": "User"
+        },
+        "reviewHistory": {
+          "totalCount": 21,
+          "nodes": [
+            {
+              "author": {
+                "login": "kyleyoungsr82-ai",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-08-18T05:57:15Z"
+            },
+            {
+              "author": {
+                "login": "copilot-pull-request-reviewer",
+                "__typename": "Bot"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-08-18T06:03:28Z"
+            },
+            {
+              "author": {
+                "login": "babakks",
+                "__typename": "User"
+              },
+              "state": "APPROVED",
+              "submittedAt": "2026-08-20T11:40:50Z"
+            },
+            {
+              "author": {
+                "login": "BagToad",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-08-24T20:12:40Z"
+            },
+            {
+              "author": {
+                "login": "BagToad",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-08-25T03:12:50Z"
+            },
+            {
+              "author": {
+                "login": "BagToad",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-08-25T03:13:34Z"
+            },
+            {
+              "author": {
+                "login": "BagToad",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-08-25T03:13:50Z"
+            },
+            {
+              "author": {
+                "login": "BagToad",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-08-25T03:14:42Z"
+            },
+            {
+              "author": {
+                "login": "BagToad",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-08-25T03:14:59Z"
+            },
+            {
+              "author": {
+                "login": "BagToad",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-08-25T03:34:16Z"
+            },
+            {
+              "author": {
+                "login": "BagToad",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-08-25T03:34:16Z"
+            },
+            {
+              "author": {
+                "login": "BagToad",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-08-25T03:34:16Z"
+            },
+            {
+              "author": {
+                "login": "BagToad",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-08-25T03:38:50Z"
+            },
+            {
+              "author": {
+                "login": "BagToad",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-08-25T03:40:36Z"
+            },
+            {
+              "author": {
+                "login": "BagToad",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-08-25T03:40:36Z"
+            },
+            {
+              "author": {
+                "login": "BagToad",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-08-25T03:42:34Z"
+            },
+            {
+              "author": {
+                "login": "BagToad",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-08-25T03:47:45Z"
+            },
+            {
+              "author": {
+                "login": "BagToad",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-08-25T03:51:31Z"
+            },
+            {
+              "author": {
+                "login": "BagToad",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-08-25T05:22:02Z"
+            },
+            {
+              "author": {
+                "login": "BagToad",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-08-25T05:22:02Z"
+            },
+            {
+              "author": {
+                "login": "BagToad",
+                "__typename": "User"
+              },
+              "state": "COMMENTED",
+              "submittedAt": "2026-08-25T05:22:02Z"
+            }
+          ]
+        },
+        "mergedBy": {
+          "login": "BagToad",
+          "__typename": "User"
+        },
+        "journey": {
+          "filteredCount": 1,
+          "nodes": [
+            {
+              "__typename": "ReadyForReviewEvent",
+              "createdAt": "2026-08-18T05:56:29Z"
+            }
+          ]
+        },
+        "approvals": {
+          "totalCount": 1,
+          "nodes": [
+            {
+              "author": {
+                "login": "babakks",
+                "__typename": "User"
+              },
+              "state": "APPROVED",
+              "submittedAt": "2026-08-20T11:40:50Z"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

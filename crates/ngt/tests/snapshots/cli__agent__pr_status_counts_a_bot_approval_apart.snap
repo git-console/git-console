@@ -38,6 +38,77 @@ expression: v
       "draft": false,
       "head": "0d31dd692f15f7642cfe2caae8e841d788210451",
       "id": "pr:gh:169108858:18298",
+      "journey": {
+        "approved": {
+          "at_ms": null,
+          "bot_at_ms": null,
+          "state": "unknown",
+          "unknown_reason": "not_read",
+          "wait_from": null,
+          "wait_ms": null
+        },
+        "ci_on_base": {
+          "at_ms": null,
+          "ci": null,
+          "state": "none",
+          "unknown_reason": null,
+          "wait_from": null,
+          "wait_ms": null
+        },
+        "first_review": {
+          "at_ms": null,
+          "bot_at_ms": null,
+          "state": "unknown",
+          "unknown_reason": "not_read",
+          "wait_from": null,
+          "wait_ms": null
+        },
+        "merged": {
+          "at_ms": null,
+          "by": null,
+          "by_kind": null,
+          "state": "none",
+          "unknown_reason": null,
+          "wait_from": null,
+          "wait_ms": null
+        },
+        "opened": {
+          "at_ms": 1793023074000,
+          "state": "done",
+          "unknown_reason": null,
+          "wait_from": null,
+          "wait_ms": null
+        },
+        "queued": {
+          "at_ms": null,
+          "entries": "unknown",
+          "first_at_ms": "unknown",
+          "in_queue_ms": "unknown",
+          "removals": "unknown",
+          "state": "unknown",
+          "unknown_reason": "not_read",
+          "wait_from": null,
+          "wait_ms": null
+        },
+        "read_at_ms": "[time]",
+        "ready": {
+          "at_ms": null,
+          "drafts": "unknown",
+          "state": "unknown",
+          "unknown_reason": "not_read",
+          "wait_from": null,
+          "wait_ms": null
+        },
+        "release": {
+          "at_ms": null,
+          "prerelease": null,
+          "state": "none",
+          "tag": null,
+          "unknown_reason": null,
+          "wait_from": null,
+          "wait_ms": null
+        }
+      },
       "merge_state": "BLOCKED",
       "mergeable": "MERGEABLE",
       "number": 18298,
@@ -91,7 +162,8 @@ expression: v
       "summary",
       "blockers",
       "required_checks",
-      "areas"
+      "areas",
+      "journey"
     ]
   }
 }
