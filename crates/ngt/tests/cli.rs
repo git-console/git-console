@@ -797,6 +797,22 @@ mod agent {
         );
     }
 
+    #[test]
+    fn event_fixture_times_follow_the_supplied_clock() {
+        let sb = Sandbox::new("agent-fixture-clock");
+        let store = events(&sb);
+        // A past anchor exposes a fresh clock read without a sleep.
+        let now = ngt_core::time::now_ms() - HOUR;
+        store.store(&[(1, 2 * HOUR), (2, HOUR)], now);
+        let out = records(&sb.run(&["activity", "--ndjson"], &[]));
+        let times: Vec<i64> = out
+            .iter()
+            .filter(|r| r["type"] == "event")
+            .map(|r| r["at_ms"].as_i64().unwrap())
+            .collect();
+        assert_eq!(times, [now - 2 * HOUR, now - HOUR]);
+    }
+
     /// The JSON shape is a contract: golden, with times and IDs masked.
     #[test]
     fn activity_json_is_golden() {
@@ -1257,24 +1273,24 @@ mod agent {
     fn landed_says_what_waits_for_a_release() {
         let sb = Sandbox::new("agent-unreleased");
         let store = events(&sb);
-        let now = ngt_core::time::now_ms();
+        let now = ngt_core::time::now_ms() - HOUR;
         let published = store.store_released(now);
         let out = records(&sb.run(&["landed", "--ndjson"], &[]));
         let rows: Vec<&serde_json::Value> = out.iter().filter(|r| r["type"] == "landed").collect();
         assert_eq!(rows.len(), 3);
-        // The fixture stores host times from its own clock: a few ms off.
         let after: Vec<Option<i64>> = rows
             .iter()
             .map(|r| r["released_after_ms"].as_i64())
             .collect();
-        assert!(after[..2].iter().all(Option::is_none), "{after:?}");
-        assert!(
-            after[2].is_some_and(|a| (a - HOUR / 2).abs() < 60_000),
-            "{after:?}"
-        );
+        assert_eq!(after, [None, None, Some(HOUR / 2)]);
+        let times: Vec<i64> = rows
+            .iter()
+            .map(|r| r["landed_at_ms"].as_i64().unwrap())
+            .collect();
+        assert_eq!(times, [now - HOUR, now - 2 * HOUR, now - 3 * HOUR]);
         let branch = out.iter().find(|r| r["type"] == "branch").unwrap();
         let oldest = branch["unreleased"]["oldest_landed_ms"].as_i64().unwrap();
-        assert!((now - oldest - 2 * HOUR).abs() < 60_000, "{branch}");
+        assert_eq!(oldest, now - 2 * HOUR, "{branch}");
         let mut known = branch["unreleased"].clone();
         known["oldest_landed_ms"] = serde_json::Value::Null;
         assert_eq!(

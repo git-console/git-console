@@ -226,7 +226,7 @@ impl Events {
             .unwrap();
     }
 
-    /// Store pushes to main by activity ID and host time (ms before now),
+    /// Store pushes to main by activity ID and host time (ms before `now_ms`),
     /// as one sync at `now_ms` would. The retention runs too.
     pub fn store(&self, events: &[(u64, i64)], now_ms: i64) {
         let records = events
@@ -242,7 +242,7 @@ impl Events {
                 actor_db_id: Some(3),
                 actor_kind: ngt_proto::AuthorKind::Unknown,
                 occurred_at: format!("host time {id}"),
-                occurred_at_ms: ngt_core::time::now_ms() - ago,
+                occurred_at_ms: now_ms - ago,
             })
             .collect();
         self.rt
@@ -287,11 +287,7 @@ impl Events {
             Tag, TagSource,
         };
         const HOUR: i64 = 3_600_000;
-        let ago: i64 = ngt_core::time::now_ms() - now_ms;
-        self.store(
-            &[(1, HOUR + ago), (2, 2 * HOUR + ago), (3, 3 * HOUR + ago)],
-            now_ms,
-        );
+        self.store(&[(1, HOUR), (2, 2 * HOUR), (3, 3 * HOUR)], now_ms);
         let oid = |id: u64| format!("{:040x}", id * 2 + 1);
         let published = now_ms - 3 * HOUR + HOUR / 2;
         let landed = RepoLanded {

@@ -6,6 +6,9 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- Event fixtures derive every host time from the supplied `now_ms`.
+  A fresh clock read per row made release-delay snapshots drift by 1 ms.
+  Test with a past anchor and assert exact event times and release delays.
 - Plain Cargo still follows an mbx `target` symlink. If collection removes
   a live test binary, use a scratch `CARGO_TARGET_DIR` outside mbx for
   verification. Keep `scripts/run-ngt` unchanged.
