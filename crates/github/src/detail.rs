@@ -2231,6 +2231,68 @@ mod conversation_tests {
         assert_eq!(old.life, None, "not asked");
     }
 
+    /// NEX-383: a real answer cut to the life line's fields
+    /// (rust-lang/rust#163731, 2026-11-14, merged). The author replied in
+    /// threads 9 minutes after opening; the first other person reviewed
+    /// almost 10 days later. That review is the first review.
+    #[test]
+    fn the_first_review_is_not_the_authors_own() {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Cut {
+            created_at: String,
+            merged_at: Option<String>,
+            author: Option<Author>,
+            review_history: Page<GqlReview>,
+        }
+        let v: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/fixtures/pr_life_rust_163731.json"))
+                .unwrap();
+        let cut: Cut = serde_json::from_value(v["data"]["repository"]["pullRequest"].clone())
+            .expect("the life fields");
+        let at = |t: &str| parse_ms(t).unwrap();
+        let opened = at(&cut.created_at);
+        let author = cut.author.map(|a| a.login);
+        let life = ngt_core::life::Life {
+            merged_at_ms: cut.merged_at.as_deref().map(at),
+            closed_at_ms: None,
+            reviews_total: cut.review_history.total_count,
+            reviews: cut
+                .review_history
+                .nodes
+                .into_iter()
+                .flatten()
+                .map(review)
+                .collect(),
+        };
+        let first = ngt_core::life::first_reviews(&life, author.as_deref());
+        assert_eq!(
+            first,
+            ngt_core::life::FirstReviews {
+                person_at_ms: Some(at("2026-10-13T17:41:24Z")),
+                bot_at_ms: None,
+                complete: true,
+            }
+        );
+        let (events, _) = ngt_core::life::events(
+            opened,
+            ngt_proto::PrState::Merged,
+            author.as_deref(),
+            None,
+            &life,
+            at("2026-11-14T00:00:00Z"),
+        );
+        let reviewed = events
+            .iter()
+            .find(|e| e.mark == ngt_core::life::Mark::FirstReview)
+            .expect("a first review");
+        assert_eq!(
+            reviewed.at_ms,
+            at("2026-10-13T17:41:24Z"),
+            "not the author's"
+        );
+    }
+
     /// An answer shape from before NEX-161: not asked, not "none".
     #[test]
     fn an_answer_without_them_says_not_asked() {

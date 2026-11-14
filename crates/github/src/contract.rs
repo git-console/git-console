@@ -54,6 +54,10 @@ const SKIPPED: &[(&str, &str)] = &[
         "every answer of one walk of four trees (NEX-233); their shape is replayed by compare_trees4_ratatui_v3_group.json",
     ),
     (
+        "pr_life_rust_163731.json",
+        "cut to the life line's fields (NEX-383); their shape is replayed by pr_detail_kyverno_18298_life.json",
+    ),
+    (
         "write_sandbox_answers.json",
         "mutation answers: a write is never replayed (NEX-167)",
     ),

@@ -16,10 +16,11 @@ ccccc...........................................................yyyyyyyyyyyyyyy
  CI      ✗ failing (as of 2m ago)
 .........r
  Updated 12m ago · opened 5d ago · 3 comments · data from 2m ago
- Life    ◦───◉──────────────────────────────────────────✗↻
-.............c..........................................rc
-         ◉ first review after 9h (bot)  ✗ changes requested 1h  ↻ last commit 2m
-.........c..............................r.......................c
+ Life    ◦────────────────────────────────────────────◉✗↻
+......................................................crc
+         ◉ first review after 4d (bot after 9h)  ✗ changes requested 1h  ↻ last
+.........c.......................................r.......................c
+         commit 2m
  ──────────────────────────────────────────────────────────────────────────────
  DESCRIPTION
  Adds a mutex around the refresh.
@@ -30,5 +31,4 @@ ccccc...........................................................yyyyyyyyyyyyyyy
    ◉ test (macos)    running    CI  started 2m ago
 ...c.................ccccccccc
    ? deploy-preview  not known  CI  1m ago          (COMPLETED/SOMETHING_NEW)
-
  j/k scroll · : command · r sync · d diff · A activity · esc back · ? all keys

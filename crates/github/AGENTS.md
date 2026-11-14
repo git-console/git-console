@@ -197,7 +197,11 @@ actionable.
   history after at most 90 days on public repos, and a `null` hides the
   shape below it: the weekly report asks for a fresh fixture when no
   replay compared check runs, statuses or check suites (`MUST_COVER`,
-  NEX-130).
+  NEX-130). A fixture cut to a few fields cannot replay the full query:
+  the replay reports each live key the fixture lacks. Put it in
+  `SKIPPED` and name the full fixture that replays its shape (NEX-383).
+  The life line compares a review's login with the PR author's login
+  from the same GraphQL answer: both are GraphQL logins.
 - A job's log (NEX-31): `GET /actions/jobs/{id}/logs` needs the token
   even on a public repo and answers 302 to a signed Azure blob link
   (10 minutes). Read it only through `Client::job_log`: no token, allowed

@@ -2105,7 +2105,10 @@ only when the stored field of its own direction is 0.
       review as in `reviews_json`. The schema rejects a total under the
       reviews held.
     - `life::events` (core) makes the line: opened, the first review
-      that is not pending, the latest change request and approval only
+      that is not pending by a person who is not the PR's author
+      (NEX-383: `life::first_reviews` compares the review's login with
+      the PR author's, from the same host; a bot's review is a note),
+      the latest change request and approval only
       when every review was read (`total` at most 50), the head
       commit's date, and the merge or close. A time before the PR
       opened counts as when it opened. NULL (a detail stored before

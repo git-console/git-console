@@ -1696,13 +1696,15 @@ impl PrDetailView {
         };
         let p = &self.pr;
         let head_at = p.details.as_ref().and_then(|d| d.head_at_ms);
+        let author = p.author_login.as_deref();
         let (events, until) =
-            ngt_core::life::events(p.created_at_ms, p.state, head_at, life, ctx.now_ms);
+            ngt_core::life::events(p.created_at_ms, p.state, author, head_at, life, ctx.now_ms);
+        let first = ngt_core::life::first_reviews(life, author);
         let cells = cols.saturating_sub(10).clamp(8, 48);
         let at = ngt_core::life::places(&events, p.created_at_ms, until, cells);
         let glyph = |m: Mark| match m {
             Mark::Opened => (t.icons.expected, t.muted),
-            Mark::FirstReview { .. } => (t.icons.pending, t.accent),
+            Mark::FirstReview => (t.icons.pending, t.accent),
             Mark::ChangesRequested { .. } => (t.icons.bad, t.alert),
             Mark::Approved { .. } => (t.icons.approved, t.good),
             Mark::LastCommit => (t.icons.changed, t.pending),
@@ -1725,6 +1727,12 @@ impl PrDetailView {
             ms if ms < 60_000 => crate::format::duration(ms),
             ms => crate::format::age(ms, 0),
         };
+        // A bot's review before the first person's is a note (NEX-383).
+        let bot_note = first
+            .bot_at_ms
+            .filter(|b| first.person_at_ms.is_none_or(|p| *b < p))
+            .map(|b| format!(" (bot after {})", wait((b - p.created_at_ms).max(0))))
+            .unwrap_or_default();
         // An open PR's events by age: what a reviewer acts on. An ended
         // PR's ages are all about the same: its events say how long after
         // it opened.
@@ -1741,10 +1749,9 @@ impl PrDetailView {
         for e in &events {
             let text = match e.mark {
                 Mark::Opened => continue,
-                Mark::FirstReview { bot: b } => format!(
-                    "first review after {}{}",
+                Mark::FirstReview => format!(
+                    "first review after {}{bot_note}",
                     wait(e.at_ms - p.created_at_ms),
-                    bot(b)
                 ),
                 Mark::ChangesRequested { bot: b } => {
                     format!("changes requested {}{}", age(e.at_ms), bot(b))
@@ -1761,14 +1768,29 @@ impl PrDetailView {
             words.push(Span::styled(g, style));
             words.push(Span::styled(format!(" {text}"), t.muted));
         }
-        let reviewed = events
-            .iter()
-            .any(|e| matches!(e.mark, Mark::FirstReview { .. }));
-        if !reviewed && life.reviews_total == 0 {
+        // No person's review read: none yet only when every review was
+        // read; else the first one is not known (NEX-383).
+        if first.person_at_ms.is_none() {
             if !words.is_empty() {
                 words.push(Span::raw("  "));
             }
-            words.push(Span::styled("no review yet", t.muted));
+            match (first.complete, first.bot_at_ms) {
+                (false, _) => {
+                    words.push(Span::styled(t.icons.unknown, t.muted));
+                    words.push(Span::styled(
+                        format!(
+                            " first review not known (more than {} reviews){bot_note}",
+                            life.reviews.len()
+                        ),
+                        t.muted,
+                    ));
+                }
+                (true, Some(_)) => words.push(Span::styled(
+                    format!("no review by a person yet{bot_note}"),
+                    t.muted,
+                )),
+                (true, None) => words.push(Span::styled("no review yet", t.muted)),
+            }
         }
         let mut out = vec![Line::from(track)];
         out.extend(

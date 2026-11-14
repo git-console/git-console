@@ -1567,10 +1567,44 @@ mod life_line {
         let life = row(&screen, " Life");
         assert_eq!(marks(life), "◦◉✗↻", "{screen}");
         let words = row(&screen, "         ◉");
+        // NEX-383: the bot's earlier review is a note on the person's.
         assert!(
-            words.contains(
-                "◉ first review after 9h (bot)  ✗ changes requested 1h  ↻ last commit 2m"
-            ),
+            words.contains("◉ first review after 4d (bot after 9h)  ✗ changes requested 1h"),
+            "{screen}"
+        );
+    }
+
+    /// NEX-383: the author's own review never counts, and a bot's alone
+    /// is no person's review.
+    #[test]
+    fn the_author_and_a_bot_give_no_first_review() {
+        let mut v = with_detail(MIN);
+        let author = v.summary.author_login.clone();
+        let life = v.detail.as_mut().unwrap().life.as_mut().unwrap();
+        life.reviews[1].author_login = author;
+        let screen = opened_with(v).screen(120, 24);
+        assert_eq!(marks(row(&screen, " Life")), "◦✗↻", "{screen}");
+        assert!(
+            screen.contains("no review by a person yet (bot after 9h)"),
+            "{screen}"
+        );
+    }
+
+    /// A cut read with no person's review in it: the first one is not known.
+    #[test]
+    fn a_first_review_past_the_read_is_not_known() {
+        let mut v = with_detail(MIN);
+        let author = v.summary.author_login.clone();
+        let life = v.detail.as_mut().unwrap().life.as_mut().unwrap();
+        // The bot's review, then 49 replies by the author: the read's 50.
+        life.reviews[1].author_login = author;
+        life.reviews[1].state = "COMMENTED".into();
+        let reply = life.reviews[1].clone();
+        life.reviews.resize(50, reply);
+        life.reviews_total = 51;
+        let screen = opened_with(v).screen(120, 24);
+        assert!(
+            screen.contains("? first review not known (more than 50 reviews) (bot after 9h)"),
             "{screen}"
         );
     }
@@ -1588,7 +1622,7 @@ mod life_line {
             .as_mut()
             .unwrap()
             .reviews_total = 51;
-        let screen = opened_with(v).screen(80, 24);
+        let screen = opened_with(v).screen(120, 24);
         assert_eq!(marks(row(&screen, " Life")), "◦◉↻✓", "{screen}");
         let words = row(&screen, "         ◉");
         assert!(!words.contains("changes requested"), "{screen}");

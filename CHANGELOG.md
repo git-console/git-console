@@ -1724,6 +1724,14 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- The PR view's Life line no longer takes the author's own review as
+  the first review (NEX-383). A reply in a review thread is a review by
+  its writer, so on rust-lang/rust#163731 the line said "first review"
+  almost 10 days early. The first review is now the first review by a
+  person who is not the author. A bot's earlier review is a note:
+  `first review after 2d (bot after 9h)`. With only a bot's review it
+  says `no review by a person yet`; when the 50 reviews read hold no
+  person's review, it says the first review is not known.
 - A search result whose rows do not reach the host's count stays
   incomplete. A terminal cursor alone no longer lets it remove missing
   cached members. Explicit access-error paths account for hidden rows.

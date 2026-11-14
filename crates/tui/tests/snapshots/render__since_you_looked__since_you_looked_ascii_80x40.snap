@@ -1,6 +1,5 @@
 ---
 source: crates/tui/tests/render.rs
-assertion_line: 2112
 expression: "visited(IconSet::Ascii, Some(visit())).screen(80, 40)"
 ---
 " ngt · Needs my review > #4812                                  synced just now "
@@ -16,8 +15,9 @@ expression: "visited(IconSet::Ascii, Some(visit())).screen(80, 40)"
 " CI      x failing (as of 2m ago)                                               "
 " Updated 12m ago · opened 5d ago · 3 comments · data from 2m ago                "
 " Looked  4 new since you looked 40m ago · the head changed                      "
-" Life    o---*------------------------------------------xc                      "
-"         * first review after 9h (bot)  x changes requested 1h  c last commit 2m"
+" Life    o--------------------------------------------*xc                       "
+"         * first review after 4d (bot after 9h)  x changes requested 1h  c last "
+"         commit 2m                                                              "
 " ------------------------------------------------------------------------------ "
 " DESCRIPTION                                                                    "
 " Adds a mutex around the refresh.                                               "
@@ -41,5 +41,4 @@ expression: "visited(IconSet::Ascii, Some(visit())).screen(80, 40)"
 "     mkoenig · 30m ago · new: Good catch, moving it.                            "
 "   * src/retry.rs:84 · new                                                      "
 "          let token = cache.get();                                              "
-"     +    let _guard = lock.lock();                                             "
 " j/k scroll · : command · r sync · d diff · A activity · esc back · ? all keys  "

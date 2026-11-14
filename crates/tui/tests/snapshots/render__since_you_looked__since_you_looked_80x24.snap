@@ -1,6 +1,5 @@
 ---
 source: crates/tui/tests/render.rs
-assertion_line: 2102
 expression: "visited(IconSet::Unicode, Some(visit())).screen(80, 24)"
 ---
 " ngt · Needs my review › #4812                                  synced just now "
@@ -16,8 +15,9 @@ expression: "visited(IconSet::Unicode, Some(visit())).screen(80, 24)"
 " CI      ✗ failing (as of 2m ago)                                               "
 " Updated 12m ago · opened 5d ago · 3 comments · data from 2m ago                "
 " Looked  4 new since you looked 40m ago · the head changed                      "
-" Life    ◦───◉──────────────────────────────────────────✗↻                      "
-"         ◉ first review after 9h (bot)  ✗ changes requested 1h  ↻ last commit 2m"
+" Life    ◦────────────────────────────────────────────◉✗↻                       "
+"         ◉ first review after 4d (bot after 9h)  ✗ changes requested 1h  ↻ last "
+"         commit 2m                                                              "
 " ────────────────────────────────────────────────────────────────────────────── "
 " DESCRIPTION                                                                    "
 " Adds a mutex around the refresh.                                               "
@@ -25,5 +25,4 @@ expression: "visited(IconSet::Unicode, Some(visit())).screen(80, 24)"
 " CHECKS 1 failing, 1 running, 1 not known, 1 passing, 1 skipped · as of just now"
 "   ✗ test (linux)    failing    CI  2m ago                                      "
 "   ◉ test (macos)    running    CI  started 2m ago                              "
-"   ? deploy-preview  not known  CI  1m ago          (COMPLETED/SOMETHING_NEW)   "
 " j/k scroll · : command · r sync · d diff · A activity · esc back · ? all keys  "

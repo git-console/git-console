@@ -1432,15 +1432,23 @@ are in `crates/tui/src/themes.rs`; the MIT notices are in
   decision), `↻` the last commit (pending), `✓` merged (good), `✗`
   closed (muted). The track is at most 48 cells. The line under it
   says the events in words, each after its mark, so the words are the
-  legend: `◉ first review after 9h (bot)  ✗ changes requested 1h  ↻
-  last commit 2m`. An open PR's events say their age, which a reviewer
+  legend: `◉ first review after 2d (bot after 9h)  ✗ changes requested
+  1h  ↻ last commit 2m`. The first review is the first review by a
+  person who is not the PR's author (NEX-383, founder 2026-11-14): the
+  author's replies in threads are reviews too, and they often come
+  first. A bot's review before it is a note: `(bot after 9h)`. With
+  only a bot's review it says `no review by a person yet (bot after
+  9h)`; when GitHub holds more than the 50 reviews read and none of
+  them is a person's, `? first review not known (more than 50
+  reviews)`. An open PR's events say their age, which a reviewer
   acts on. An ended PR's ages would all be about the same, so its
   events say how long after it opened: `☑ approved after 1h  ✓ merged
-  after 1h`. A bot's review says `(bot)`. Only stored facts are
-  drawn: a review with no time is left out, and when GitHub holds more
-  than the 50 reviews read, the latest change request and approval are
-  not drawn. With no review at all it says `no review yet`. A detail
-  read before ngt read these facts says `? not read yet`.
+  after 1h`. A bot's change request or approval says `(bot)`. Only
+  stored facts are drawn: a review with no time is left out, and when
+  GitHub holds more than the 50 reviews read, the latest change
+  request and approval are not drawn. With no review at all it says
+  `no review yet`. A detail read before ngt read these facts says
+  `? not read yet`.
 - The diff's seen marks (NEX-258, part 3, round 2 mockup 5; founder
   2026-11-01: `U`): local only, never sent to GitHub. A hunk is seen once
   its lines have been on screen from its first to its last without a gap,
