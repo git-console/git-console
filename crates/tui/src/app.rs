@@ -3513,8 +3513,11 @@ impl App {
         for view in &mut self.stack {
             view.update(event);
         }
-        // A read the view on top waited for came (NEX-290).
+        // A read the view on top waited for came (NEX-290). Its note
+        // ("reading the jobs of Tests") is no longer true: it goes, but
+        // a failure or a success stays (NEX-391).
         if let Some(action) = self.top_mut().take_action() {
+            self.message.take_if(|(m, _, _)| m.tone == Tone::Info);
             self.handle_action(action);
         }
         self.take_view_messages();

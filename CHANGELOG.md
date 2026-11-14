@@ -1757,6 +1757,9 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A landing's runs no longer leave "reading the jobs of Tests" in the
+  header after the failed job's log opens: the note ends when the read
+  it waited for comes (NEX-391).
 - A stored account rate limit also holds never-visited sections and first-run
   warming. Opening a new section cannot bypass another session's wait.
 - The header names a key group only over a column that holds keys:

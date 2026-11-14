@@ -12060,6 +12060,9 @@ mod runs_view {
         let screen = h.screen(200, 50);
         let first = screen.lines().next().unwrap_or_default();
         assert!(first.contains("ccccccc runs › log test (linux)"), "{first}");
+        // The read it waited for came: no "reading" note on the log
+        // (NEX-391).
+        assert!(!screen.contains("reading the jobs"), "{screen}");
         assert!(
             screen.contains("org/web-app@ccccccc · Tests · 1 more job failed"),
             "{screen}"
