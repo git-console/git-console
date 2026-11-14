@@ -300,6 +300,87 @@ fn a_bar_keystroke_with_full_values_repaints_within_budget() {
     assert!(p99 < BUDGET, "p99 {p99:?} ≥ {BUDGET:?}");
 }
 
+/// NEX-352: `:xray path` completes from the most paths the cache sends
+/// for a repo (`PATHS_KEPT`): a deep tree, and one folder of 5,000
+/// files, with names of varied length. Each key lists one folder's
+/// children, narrowed, within the frame budget.
+#[test]
+#[cfg_attr(debug_assertions, ignore = "timing needs a release build")]
+fn a_bar_keystroke_with_the_most_paths_repaints_within_budget() {
+    let _serial = serial();
+    let (mut app, mut term) = queue::app_with_full_list();
+    let flat = 5_000;
+    let mut paths: Vec<String> = (0..flat)
+        .map(|n| format!("generated/fixture-{n}{}.json", "-long".repeat(n % 7)))
+        .collect();
+    let mut n = 0;
+    'tree: for a in 0..40 {
+        for b in 0..25 {
+            for c in 0..40 {
+                if paths.len() == ngt_core::complete::PATHS_KEPT {
+                    break 'tree;
+                }
+                paths.push(format!(
+                    "src/module-{a}/{}sub-{b}/file-{c}.rs",
+                    "nested/".repeat(n % 3)
+                ));
+                n += 1;
+            }
+        }
+    }
+    assert_eq!(paths.len(), ngt_core::complete::PATHS_KEPT);
+    paths.sort_unstable();
+    let key = |app: &mut ngt_tui::app::App, c: char| {
+        app.handle_key(KeyEvent::from(KeyCode::Char(c)));
+    };
+    let mut times: Vec<Duration> = Vec::new();
+    for word in ["generated/fixture-49", "src/module-3/sub-1", "fi"] {
+        app.handle_key(KeyEvent::from(KeyCode::Char(':')));
+        for c in "xray path org/big ".chars() {
+            key(&mut app, c);
+        }
+        app.update(&ngt_core::session::Update::RepoPaths(std::sync::Arc::new(
+            ngt_core::complete::RepoPaths {
+                repo: "org/big".into(),
+                paths: paths.clone(),
+                cut: true,
+            },
+        )));
+        for _ in 0..10 {
+            for c in word.chars() {
+                let start = Instant::now();
+                key(&mut app, c);
+                draw_synced(&mut term, |f| app.render_linked(f)).unwrap();
+                times.push(start.elapsed());
+            }
+            for _ in word.chars() {
+                app.handle_key(KeyEvent::from(KeyCode::Backspace));
+            }
+        }
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+    }
+    // The paths were offered: a dropped answer makes every key cheap.
+    app.handle_key(KeyEvent::from(KeyCode::Char(':')));
+    for c in "xray path org/big generated/fixture-4999".chars() {
+        key(&mut app, c);
+    }
+    app.update(&ngt_core::session::Update::RepoPaths(std::sync::Arc::new(
+        ngt_core::complete::RepoPaths {
+            repo: "org/big".into(),
+            paths,
+            cut: true,
+        },
+    )));
+    let mut check = ratatui::Terminal::new(ratatui::backend::TestBackend::new(200, 50)).unwrap();
+    check.draw(|f| app.render(f)).unwrap();
+    let screen = check.backend().to_string();
+    assert!(
+        screen.contains("› generated/fixture-4999-long.json"),
+        "{screen}"
+    );
+    within_budget("bar paths key to frame", times);
+}
+
 /// NEX-257: opening the `:` palette lists this view's actions, the PRs
 /// opened last, the commands and a full history (500 lines), and `#`
 /// and `@` look through the most values the session sends (200 PRs,

@@ -1273,6 +1273,13 @@ impl Cache {
             .await
     }
 
+    /// The paths the cache holds for a repo, for `:xray path` completion
+    /// (NEX-352): [`read::repo_paths`].
+    pub async fn repo_paths(&self, repo: String, keep: usize) -> Result<(Vec<String>, bool)> {
+        self.read(move |conn| read::repo_paths(conn, &repo, keep))
+            .await
+    }
+
     /// What the `:` bar completes values from (NEX-159). See
     /// [`read::completion_values`].
     pub async fn completion_values(&self, now_ms: i64) -> Result<crate::complete::Values> {

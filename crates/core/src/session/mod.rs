@@ -262,6 +262,9 @@ pub enum Update {
     /// cache after connect, a sync and new events, and sent when it
     /// changed.
     Values(std::sync::Arc<crate::complete::Values>),
+    /// The paths the cache holds for the repo `RepoPaths` named
+    /// (NEX-352), for `:xray path` completion.
+    RepoPaths(std::sync::Arc<crate::complete::RepoPaths>),
     /// The PR a `Find` asked for, now in the cache.
     Found {
         target: PrTarget,
@@ -657,6 +660,7 @@ impl Update {
             Self::Prefs(_) => "Prefs",
             Self::Scope(_) => "Scope",
             Self::Values(_) => "Values",
+            Self::RepoPaths(_) => "RepoPaths",
             Self::Found { .. } => "Found",
             Self::FindFailed { .. } => "FindFailed",
             Self::Activity(_) => "Activity",
@@ -994,6 +998,11 @@ pub enum Command {
     /// Answered with `Searched` or `SearchFailed` carrying `seq`; a newer
     /// search replaces one still running, so the newest query wins.
     Search { seq: u64, query: String },
+    /// The paths the cache holds for a repo (NEX-352): what `:xray path`
+    /// completes. Only the cache. Answered with `RepoPaths` naming the
+    /// repo; a newer ask replaces one still running. A failed read is
+    /// logged and not answered: completion is a convenience.
+    RepoPaths { repo: String },
     /// The diff's `/` (NEX-296): where `query` matches in `rows` and in
     /// its `threads`, found on a blocking thread. Answered with
     /// `DiffSearched` carrying `seq`; a newer search replaces one still
@@ -2018,6 +2027,8 @@ enum Done<P> {
     Context(PrId, String, Result<(String, crate::diff::FileText)>),
     /// A search, and the cache of the account it read.
     Searched(u64, PathBuf, Result<crate::search::Found>),
+    /// The repo asked for, the cache read, and its paths (NEX-352).
+    RepoPaths(String, PathBuf, Result<(Vec<String>, bool)>),
     /// The diff's `/` (NEX-296), for the search sent as its number.
     DiffSearched(u64, std::result::Result<crate::diff::find::Found, String>),
     /// A cached preview and the account/scopes it was read with.
@@ -4628,6 +4639,31 @@ impl<P: Provider + Send + Sync> Session<P> {
         }
     }
 
+    /// Send the paths of a repo for `:xray path` completion (NEX-352),
+    /// if they are of the cache still shown. A failed read keeps the bar
+    /// without paths; the log says why.
+    async fn repo_paths_done(
+        &self,
+        repo: String,
+        cache: PathBuf,
+        paths: Result<(Vec<String>, bool)>,
+    ) -> bool {
+        if self.shown.as_ref().is_none_or(|(c, _)| c.path() != cache) {
+            return true;
+        }
+        match paths {
+            Ok((paths, cut)) => {
+                let paths = crate::complete::RepoPaths { repo, paths, cut };
+                self.send(Update::RepoPaths(Arc::new(paths))).await
+            }
+            Err(Error::CacheReplaced) => true,
+            Err(e) => {
+                tracing::warn!("cannot read the paths to complete: {}", e.log_text());
+                true
+            }
+        }
+    }
+
     /// A search's answer, if it is for the account still on screen.
     async fn searched(
         &self,
@@ -6624,6 +6660,8 @@ pub async fn run<P, C, F>(
     // The preview's host read (founder, 2026-11-05): one at a time.
     let mut preview_fetch_pending: Option<Pending<'_, P>> = None;
     let mut search_pending: Option<Pending<'_, P>> = None;
+    // `:xray path` completion (NEX-352): a newer ask replaces it.
+    let mut paths_pending: Option<Pending<'_, P>> = None;
     let mut diff_search_pending: Option<Pending<'_, P>> = None;
     // One `:next` sync at a time (NEX-64).
     let mut next_pending: Option<Pending<'_, P>> = None;
@@ -7164,6 +7202,17 @@ pub async fn run<P, C, F>(
                     }));
                     true
                 }
+                Some(Command::RepoPaths { repo }) => {
+                    if let Some((cache, _)) = s.shown.clone() {
+                        paths_pending = Some(Box::pin(async move {
+                            let paths = cache
+                                .repo_paths(repo.clone(), crate::complete::PATHS_KEPT)
+                                .await;
+                            Done::RepoPaths(repo, cache.path().to_owned(), paths)
+                        }));
+                    }
+                    true
+                }
                 Some(Command::Search { seq, query }) => match s.shown.clone() {
                     Some((cache, _)) => {
                         // `since:` counts back from the session's clock.
@@ -7476,6 +7525,7 @@ pub async fn run<P, C, F>(
                     | Done::Previewed(..)
                     | Done::PreviewFetched(..)
                     | Done::Searched(..)
+                    | Done::RepoPaths(..)
                     | Done::DiffSearched(..)
                     | Done::NextSynced(..)
                     | Done::RerunPrepared(..)
@@ -7591,6 +7641,13 @@ pub async fn run<P, C, F>(
                     preview_fetch_pending = s.fetch_preview(pr).await;
                 }
                 alive
+            },
+            done = async { paths_pending.as_mut().expect("guarded").await }, if paths_pending.is_some() => {
+                paths_pending = None;
+                match done {
+                    Done::RepoPaths(repo, cache, paths) => s.repo_paths_done(repo, cache, paths).await,
+                    _ => unreachable!("only path completion reads run here"),
+                }
             },
             done = async { search_pending.as_mut().expect("guarded").await }, if search_pending.is_some() => {
                 search_pending = None;

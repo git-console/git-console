@@ -12,6 +12,12 @@
 //! `--since`, and repos, logins and PRs from `Values`, which the session
 //! reads from the cache and sends; a key never reads the cache. Flags
 //! already given are not offered again, unless they repeat.
+//!
+//! Paths (NEX-352): `xray path <repo> <path>` completes the path from
+//! the paths the cache holds for that repo ([`RepoPaths`]), one folder
+//! at a time, as zsh and fish do: the children of the folder typed so
+//! far, folders first. The caller reads them when
+//! [`Completion::paths_of`] names a repo it does not hold.
 
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -49,6 +55,9 @@ pub struct Candidate {
     /// The name of the argument to type next, such as `<PR>` (NEX-153):
     /// shown, never put in the line.
     pub placeholder: bool,
+    /// A folder (NEX-352): accepting it adds no space after it, so the
+    /// next completion lists what it holds.
+    pub goes_on: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -59,6 +68,9 @@ pub struct Completion {
     pub word: String,
     /// Best first.
     pub candidates: Vec<Candidate>,
+    /// The repo whose stored paths complete this word (NEX-352): the
+    /// caller reads them and passes them in [`Context::paths`].
+    pub paths_of: Option<String>,
 }
 
 /// What completion knows beyond the grammar.
@@ -76,6 +88,105 @@ pub struct Context<'a> {
     pub chosen: Option<(&'a str, &'a str)>,
     /// The config's named scopes, for `:scope` (NEX-321).
     pub scopes: &'a [crate::scope::Scope],
+    /// The stored paths of one repo, for `xray path` (NEX-352).
+    pub paths: Option<&'a RepoPaths>,
+}
+
+/// The paths the cache holds for one repo (NEX-352), from the file lists
+/// of its PRs and commits, at most [`PATHS_KEPT`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RepoPaths {
+    /// The repo as the line named it: the answer names its request.
+    pub repo: String,
+    /// Each path once, in byte order. Host text: a path with a character
+    /// `text::clean` changes is left out, as the bar could not show it as
+    /// it is.
+    pub paths: Vec<String>,
+    /// The repo has more paths than [`PATHS_KEPT`]: `paths` holds the
+    /// ones in the most file lists, and the popup says it shows part.
+    pub cut: bool,
+}
+
+/// The row that says a repo's paths are cut (NEX-352): shown after the
+/// paths, never put in the line.
+pub const PATHS_CUT: &str = "more paths";
+/// Its help.
+pub const PATHS_CUT_HELP: &str = "not listed: only the 20000 in the most file lists";
+
+/// Paths of one repo the cache reads for completion at most (NEX-352):
+/// the ones in the most stored file lists first.
+pub const PATHS_KEPT: usize = 20_000;
+
+/// Path candidates the popup gets at most (NEX-352).
+pub const PATH_CANDIDATES: usize = 200;
+
+/// `xray path <repo> <word>` (NEX-352): the folders and files directly in
+/// the folder `word` names up to its last `/`, whose name holds the rest:
+/// by prefix, then by part; folders first in each; by name. One folder at
+/// a time, as zsh and fish complete paths.
+fn path_words(word: &str, paths: &[String], cut: bool) -> Vec<Candidate> {
+    let folder = word.rfind('/').map_or("", |at| &word[..=at]);
+    let needle = word[folder.len()..].to_lowercase();
+    // `paths` is in byte order, so the paths in `folder` are one run, and
+    // so are the paths in each folder in it.
+    let from = paths.partition_point(|p| p.as_str() < folder);
+    let mut found: Vec<(u8, bool, &str)> = Vec::new();
+    let mut last_folder: Option<&str> = None;
+    for path in paths[from..].iter().take_while(|p| p.starts_with(folder)) {
+        let rest = &path[folder.len()..];
+        let (name, is_file) = match rest.find('/') {
+            Some(at) => (&rest[..at], false),
+            None => (rest, true),
+        };
+        if name.is_empty() || (!is_file && last_folder == Some(name)) {
+            continue;
+        }
+        if !is_file {
+            last_folder = Some(name);
+        }
+        let low = name.to_lowercase();
+        let tier = if low.starts_with(&needle) {
+            0
+        } else if low.contains(&needle) {
+            1
+        } else {
+            continue;
+        };
+        found.push((tier, is_file, name));
+    }
+    found.sort_by(|a, b| (a.0, a.1, a.2).cmp(&(b.0, b.1, b.2)));
+    let mut words: Vec<Candidate> = found
+        .into_iter()
+        .take(PATH_CANDIDATES)
+        .map(|(_, is_file, name)| {
+            let text = if is_file {
+                format!("{folder}{name}")
+            } else {
+                format!("{folder}{name}/")
+            };
+            Candidate {
+                text: quoted(&text),
+                help: if is_file { "file" } else { "folder" }.to_owned(),
+                whole_line: false,
+                tag: None,
+                placeholder: false,
+                goes_on: !is_file,
+            }
+        })
+        .collect();
+    // A cut list can lack a folder or a file: say so, never put it in
+    // the line (AGENTS.md: say what is not known).
+    if cut {
+        words.push(Candidate {
+            text: PATHS_CUT.to_owned(),
+            help: PATHS_CUT_HELP.to_owned(),
+            whole_line: false,
+            tag: None,
+            placeholder: true,
+            goes_on: false,
+        });
+    }
+    words
 }
 
 /// Values the session read from the cache for completion (NEX-159),
@@ -164,6 +275,7 @@ fn theme_words(word: &str) -> Vec<Candidate> {
                 whole_line: false,
                 tag: None,
                 placeholder: false,
+                goes_on: false,
             };
             Some((tier, c))
         })
@@ -182,6 +294,7 @@ fn scope_words(word: &str, first: bool, ctx: Context<'_>) -> Vec<Candidate> {
         whole_line: false,
         tag: None,
         placeholder: false,
+        goes_on: false,
     };
     let mut out = Vec::new();
     if first {
@@ -232,6 +345,8 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
     let mut given = 0;
     // The flags typed after it (NEX-159).
     let mut used: Vec<&str> = Vec::new();
+    // The first argument typed after it: the repo of `xray path`.
+    let mut first: Option<&str> = None;
     for (_, w) in &typed {
         if value_of.take().is_some() {
             continue;
@@ -241,6 +356,7 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
                 candidates: theme_words(&word),
                 start,
                 word,
+                paths_of: None,
             };
         }
         if at_root && w == "scope" {
@@ -248,6 +364,7 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
                 candidates: scope_words(&word, typed.len() == 1, ctx),
                 start,
                 word,
+                paths_of: None,
             };
         }
         if at_root && (ctx.aliases.contains_key(w) || TUI_ONLY.iter().any(|(n, _)| n == w)) {
@@ -256,12 +373,14 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
                 start,
                 word,
                 candidates: Vec::new(),
+                paths_of: None,
             };
         }
         if let Some(sub) = cmd.find_subcommand(w) {
             cmd = sub;
             given = 0;
             used.clear();
+            first = None;
         } else if let Some(long) = w.strip_prefix("--") {
             used.push(long);
             value_of = cmd
@@ -270,6 +389,7 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
                 .filter(|a| a.get_action().takes_values());
         } else if !w.starts_with('-') {
             given += 1;
+            first.get_or_insert(w);
         }
         at_root = false;
     }
@@ -297,6 +417,7 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
                 whole_line: false,
                 tag: None,
                 placeholder: true,
+                goes_on: false,
             }
         });
 
@@ -395,6 +516,13 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
                 .iter()
                 .map(|l| (l.clone(), "login".to_owned()))
                 .collect(),
+            // `xray path <repo>` (NEX-352).
+            Some("repo") => ctx
+                .values
+                .repos
+                .iter()
+                .map(|r| (r.clone(), "repo".to_owned()))
+                .collect(),
             _ => Vec::new(),
         };
         for (text, help) in rows {
@@ -418,6 +546,7 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
                     whole_line: false,
                     tag: None,
                     placeholder: false,
+                    goes_on: false,
                 },
             ));
         }
@@ -454,6 +583,7 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
                     help,
                     whole_line: false,
                     placeholder: false,
+                    goes_on: false,
                 },
             ))
         })
@@ -475,12 +605,30 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
                 whole_line: true,
                 tag: None,
                 placeholder: false,
+                goes_on: false,
             });
         }
     }
+    // `xray path <repo> <path>` (NEX-352): the repo's stored paths, as
+    // the caller read them for this repo.
+    let paths_of = (value_of.is_none()
+        && !word.starts_with('-')
+        && cmd.get_name() == "path"
+        && cmd
+            .get_positionals()
+            .nth(given)
+            .map(|a| a.get_id().as_str())
+            == Some("path"))
+    .then(|| first.map(str::to_owned))
+    .flatten();
+    let paths = match (ctx.paths, &paths_of) {
+        (Some(p), Some(repo)) if p.repo == *repo => path_words(&word, &p.paths, p.cut),
+        _ => Vec::new(),
+    };
     let words = pinned
         .into_iter()
         .map(|(_, c)| c)
+        .chain(paths)
         .chain(ranked.into_iter().map(|(.., c)| c));
     // An empty line lists the recent lines first (founder, NEX-153). A
     // typed word keeps its completion first, so the ghost text and Tab
@@ -495,6 +643,7 @@ pub fn complete(line: &str, ctx: Context<'_>) -> Completion {
         start,
         word,
         candidates,
+        paths_of,
     }
 }
 
@@ -519,6 +668,7 @@ mod tests {
                 values: &Values::default(),
                 chosen: None,
                 scopes: &[],
+                paths: None,
             },
         )
         .candidates
@@ -701,6 +851,7 @@ mod tests {
                 values: &Values::default(),
                 chosen: None,
                 scopes: &[],
+                paths: None,
             },
         );
         assert!(!c.candidates[0].whole_line);
@@ -730,6 +881,7 @@ mod tests {
             values: &Values::default(),
             chosen: None,
             scopes: &[],
+            paths: None,
         };
         let c = complete("pr ", ctx);
         let tag = |name: &str| {
@@ -799,6 +951,198 @@ mod tests {
         }
     }
 
+    /// `xray path <repo> <word>` with `paths` stored for `org/api`: the
+    /// candidates as (text, help), and the repo the line asks paths of.
+    fn path_rows(line: &str, paths: &[&str]) -> (Vec<(String, String)>, Option<String>) {
+        let values = values();
+        let paths = RepoPaths {
+            repo: "org/api".into(),
+            paths: paths.iter().map(|p| (*p).to_owned()).collect(),
+            cut: false,
+        };
+        let c = complete(
+            line,
+            Context {
+                aliases: &BTreeMap::new(),
+                sections: &[],
+                history: &[],
+                values: &values,
+                chosen: None,
+                scopes: &[],
+                paths: Some(&paths),
+            },
+        );
+        let rows = c
+            .candidates
+            .iter()
+            .filter(|k| !k.placeholder && !k.text.starts_with('-'))
+            .map(|k| (k.text.clone(), k.help.clone()))
+            .collect();
+        (rows, c.paths_of)
+    }
+
+    /// NEX-352: a repo whose paths were cut at [`PATHS_KEPT`] says so
+    /// after its paths, as a row that never goes into the line; a whole
+    /// list says nothing.
+    #[test]
+    fn a_cut_path_list_says_so() {
+        let values = values();
+        let rows = |cut: bool| {
+            let paths = RepoPaths {
+                repo: "org/api".into(),
+                paths: vec!["src/a.rs".into(), "src/b.rs".into()],
+                cut,
+            };
+            complete(
+                "xray path org/api src/",
+                Context {
+                    aliases: &BTreeMap::new(),
+                    sections: &[],
+                    history: &[],
+                    values: &values,
+                    chosen: None,
+                    scopes: &[],
+                    paths: Some(&paths),
+                },
+            )
+            .candidates
+            .into_iter()
+            .filter(|k| !k.text.starts_with('-'))
+            .map(|k| (k.text, k.placeholder))
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            rows(true),
+            [
+                ("src/a.rs".to_owned(), false),
+                ("src/b.rs".to_owned(), false),
+                (PATHS_CUT.to_owned(), true),
+            ]
+        );
+        assert_eq!(
+            rows(false),
+            [
+                ("src/a.rs".to_owned(), false),
+                ("src/b.rs".to_owned(), false)
+            ]
+        );
+        assert!(PATHS_CUT_HELP.contains(&PATHS_KEPT.to_string()));
+    }
+
+    /// NEX-352: `:xray path <repo> ` completes the path from the repo's
+    /// stored paths, one folder at a time (zsh, fish): the folder's
+    /// folders first, then its files, narrowed by the word after the
+    /// last `/`, by prefix, then by part. A folder ends in `/` and takes
+    /// no space, so the next completion lists what it holds. A name with
+    /// a space is quoted for the bar's parser.
+    #[test]
+    fn xray_path_completes_one_folder_at_a_time() {
+        let stored = [
+            "Cargo.toml",
+            "README.md",
+            "crates/core/src/lib.rs",
+            "crates/core/src/complete.rs",
+            "crates/core-macros/lib.rs",
+            "crates/tui/src/app.rs",
+            "docs/a b/c.md",
+            "docs/keys.md",
+        ];
+        let mut sorted = stored;
+        sorted.sort_unstable();
+        let rows = |line: &str| path_rows(line, &sorted).0;
+        let texts =
+            |line: &str| -> Vec<String> { rows(line).into_iter().map(|(t, _)| t).collect() };
+        assert_eq!(
+            rows("xray path org/api "),
+            [
+                ("crates/".to_owned(), "folder".to_owned()),
+                ("docs/".to_owned(), "folder".to_owned()),
+                ("Cargo.toml".to_owned(), "file".to_owned()),
+                ("README.md".to_owned(), "file".to_owned()),
+            ]
+        );
+        assert_eq!(
+            path_rows("xray path org/api ", &sorted).1.as_deref(),
+            Some("org/api")
+        );
+        assert_eq!(
+            texts("xray path org/api crates/"),
+            ["crates/core/", "crates/core-macros/", "crates/tui/"]
+        );
+        assert_eq!(
+            texts("xray path org/api crates/co"),
+            ["crates/core/", "crates/core-macros/"]
+        );
+        assert_eq!(
+            texts("xray path org/api crates/core/src/"),
+            ["crates/core/src/complete.rs", "crates/core/src/lib.rs"]
+        );
+        // By part after prefix, folders first in each; any case.
+        assert_eq!(
+            texts("xray path org/api r"),
+            ["README.md", "crates/", "Cargo.toml"]
+        );
+        assert_eq!(
+            texts("xray path org/api docs/"),
+            ["'docs/a b/'", "docs/keys.md"]
+        );
+        assert_eq!(texts("xray path org/api 'docs/a b/"), ["'docs/a b/c.md'"]);
+        assert!(texts("xray path org/api nothing").is_empty());
+        let folder = complete(
+            "xray path org/api c",
+            Context {
+                aliases: &BTreeMap::new(),
+                sections: &[],
+                history: &[],
+                values: &Values::default(),
+                chosen: None,
+                scopes: &[],
+                paths: Some(&RepoPaths {
+                    repo: "org/api".into(),
+                    paths: vec!["crates/a.rs".into(), "c.rs".into()],
+                    cut: false,
+                }),
+            },
+        );
+        let goes_on: Vec<(&str, bool)> = folder
+            .candidates
+            .iter()
+            .map(|k| (k.text.as_str(), k.goes_on))
+            .collect();
+        assert_eq!(goes_on, [("crates/", true), ("c.rs", false)]);
+        // Paths of another repo are never offered; the line asks again.
+        let (other, asks) = path_rows("xray path org/web ", &sorted);
+        assert!(other.is_empty());
+        assert_eq!(asks.as_deref(), Some("org/web"));
+        // Only the path argument asks: not the repo, a flag or its value.
+        assert_eq!(path_rows("xray path org/api src --since ", &sorted).1, None);
+        assert_eq!(path_rows("xray path org/api src ", &sorted).1, None);
+        assert_eq!(path_rows("xray path ", &sorted).1, None);
+        assert_eq!(path_rows("xray pr ", &sorted).1, None);
+        // The repo argument completes from the cache's repos.
+        assert_eq!(
+            path_rows("xray path org", &sorted).0,
+            [
+                ("org/api".to_owned(), "repo".to_owned()),
+                ("org/web".to_owned(), "repo".to_owned())
+            ]
+        );
+    }
+
+    /// NEX-352: a folder with more children than the popup gets offers
+    /// `PATH_CANDIDATES`, folders first.
+    #[test]
+    fn path_candidates_are_bounded() {
+        let mut stored: Vec<String> = (0..300).map(|n| format!("f{n:03}.rs")).collect();
+        stored.extend((0..5).map(|n| format!("z{n}/a.rs")));
+        stored.sort_unstable();
+        let stored: Vec<&str> = stored.iter().map(String::as_str).collect();
+        let (rows, _) = path_rows("xray path org/api ", &stored);
+        assert_eq!(rows.len(), PATH_CANDIDATES);
+        assert_eq!(rows[0].0, "z0/");
+        assert_eq!(rows[5].0, "f000.rs");
+    }
+
     /// `:scope` (NEX-321): `off` and the names first, then repos and
     /// orgs, for every word.
     #[test]
@@ -815,6 +1159,7 @@ mod tests {
                     values: &values,
                     chosen: None,
                     scopes: &scopes,
+                    paths: None,
                 },
             )
             .candidates
@@ -850,6 +1195,7 @@ mod tests {
                 values: &values,
                 chosen,
                 scopes: &[],
+                paths: None,
             },
         )
         .candidates
@@ -1021,6 +1367,7 @@ mod tests {
                 values: &Values::default(),
                 chosen: None,
                 scopes: &[],
+                paths: None,
             },
         );
         assert_eq!((c.start, c.word.as_str()), (18, "My"));

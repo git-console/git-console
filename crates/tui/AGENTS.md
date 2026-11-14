@@ -719,3 +719,15 @@ actionable.
   `◉` is running CI in Landed. Like every tag it goes when the title
   has under 12 cells left, so at 80 columns a row with three tags can
   lose it; the header still counts it.
+
+- `:xray path` completion (NEX-352): the App asks for a repo's paths
+  (`Command::RepoPaths`) when `Completion::paths_of` names a repo it did
+  not ask for since the bar opened, and keeps only the answer for the
+  repo asked last. Core also checks the repo, so a test of the App's
+  guard sends the late answer after the good one; before it, core hides
+  it and the test passes without the guard. The bar's line draws its
+  text as typed (`render_with_ghost`): a completion that puts host text
+  in the line offers only text `clean` leaves as it is. A folder
+  candidate has `goes_on`: Tab puts no space after it.
+- The frame-budget terminal writes to `io::sink`. To assert what a timed
+  frame shows, draw once more into a `TestBackend` and read its text.

@@ -1005,6 +1005,7 @@ mod tests {
                 values: &self.values,
                 chosen: None,
                 scopes: &[],
+                paths: None,
             }
         }
     }

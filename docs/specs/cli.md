@@ -199,6 +199,25 @@ connects, after each sync and after new events, and sends them to the
 bar: a key never reads the cache. A flag that was given is not offered
 again, unless it repeats (`--type`).
 
+Paths in the bar (NEX-352): `:xray path <repo> ` lists the repos of the
+cache for `<repo>`, then completes the path from the paths the cache
+holds for that repo: the file lists of its open PRs, its merged PRs
+(`xray path --sync`) and the commits whose files it read (the x-ray). It completes one
+folder at a time, as zsh and fish do: the folders and files directly
+in the folder typed so far (the text up to its last `/`), folders
+first, each with `folder` or `file`. A typed word narrows them by the
+start of the name, then by a part of it, without case. A folder ends
+in `/` and Tab puts no space after it, so the list shows what it holds;
+a file gets a space. A name with a space or a quote goes in quoted. The
+list holds at most 200 rows. When the line names a repo, the bar asks
+the session once for its paths (at most 20,000, the ones in the most
+file lists first), and takes only the answer for the repo it asked for
+last. When the repo has more, a dim `more paths` row after the list
+says so: it never goes into the line. The cache reads them; a key never does. Each new bar reads them
+again. A path with a control, bidi or invisible character is not
+offered. The shell has no path completion: it shares the grammar, not
+the bar's completion.
+
 The list filter (`/`, NEX-41, NEX-159) is local: it filters the rows on
 screen and never asks the host. Terms are split on spaces, and every
 term must match. A term with an upper-case letter matches case; others

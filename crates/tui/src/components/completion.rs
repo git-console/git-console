@@ -113,12 +113,14 @@ impl Completer {
     ) -> Option<(String, usize)> {
         let cand = c.candidates.get(at).filter(|k| !k.placeholder)?;
         let head = format!("{}{}", &before[..start(c, cand)], cand.text);
-        let space = if after.starts_with(char::is_whitespace) {
+        // A folder takes no space: the next completion lists what it
+        // holds (NEX-352).
+        let space = if cand.goes_on || after.starts_with(char::is_whitespace) {
             ""
         } else {
             " "
         };
-        let cursor = head.chars().count() + 1;
+        let cursor = head.chars().count() + usize::from(!cand.goes_on);
         Some((format!("{head}{space}{after}"), cursor))
     }
 

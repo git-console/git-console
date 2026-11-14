@@ -18107,3 +18107,36 @@ mod compare {
         );
     }
 }
+
+/// NEX-352: `RepoPaths` reads the repo's stored paths from the cache on
+/// screen and answers with the repo it was asked for, as typed, so the
+/// bar drops an answer for a repo it no longer completes.
+#[tokio::test(start_paused = true)]
+async fn repo_paths_answer_with_the_repo_asked_for() {
+    fresh_clock();
+    let dir = Dir::new("repo-paths");
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    seed(&cache, vec![pr(1)], 10 * MIN).await;
+    cache
+        .record_pr_files(vec![(
+            "PR_1".into(),
+            file_list('a', &["src/b.rs", "a.rs"], 2),
+        )])
+        .await
+        .unwrap();
+    let state = Arc::new(State::default());
+    *state.fallback.lock().unwrap() = Some(vec![pr(1)]);
+    let (connect, _) = connects(vec![ok(&state, &cache, "me@github.com")]);
+    let mut run = Run::start(Some((cache, "me@github.com".into())), connect);
+    run.sync_done().await;
+    run.send(Command::RepoPaths {
+        repo: "Org/App".into(),
+    })
+    .await;
+    let Update::RepoPaths(paths) = run.until(|u| matches!(u, Update::RepoPaths(_))).await else {
+        unreachable!()
+    };
+    assert_eq!(paths.repo, "Org/App");
+    assert_eq!(paths.paths, ["a.rs", "src/b.rs"]);
+    assert!(!paths.cut);
+}

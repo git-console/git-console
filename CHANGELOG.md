@@ -7,6 +7,12 @@ tool copies the matching section into the GitHub release notes.
 ## Unreleased
 
 ### Added
+- `:xray path` completes the path (NEX-352): after `:xray path
+  owner/name `, the bar lists the folders and files the cache knows
+  from that repo's PR and commit file lists, one folder at a time,
+  folders first. Tab on a folder adds no space, so the next list shows
+  what it holds. The `<repo>` argument completes from the cache's repos.
+  A repo with more than 20,000 stored paths says that the list is cut.
 - Landed marks what is new since you looked (NEX-380), with Activity's
   rules: one mark per repo, moved when you leave the view, never past a
   landing that `/`, a tab or Health hid. New means ngt mapped the

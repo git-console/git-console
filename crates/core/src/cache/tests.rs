@@ -14316,6 +14316,121 @@ mod xray {
         }
     }
 
+    /// NEX-352: `:xray path` completes from every stored file list of
+    /// the repo (open PRs, merged PRs, commits), each path once, in byte
+    /// order, by the repo's name in any case. Another repo's paths stay
+    /// out, and so does a path with a character the bar cannot show.
+    #[tokio::test]
+    async fn a_repos_paths_come_from_every_stored_file_list() {
+        use crate::xray::path::{Facts, MergedPr, OwnersFile, PathKind, Slice};
+        let (_dir, cache) = seeded("xray-repo-paths").await;
+        let facts = Facts {
+            repo: write::RepoRecord {
+                db_id: 1,
+                node_id: "R_1".into(),
+                full_name: "org/repo1".into(),
+                is_private: false,
+            },
+            branch: Some("main".into()),
+            kind: PathKind::File,
+            owners: OwnersFile::None,
+            owner_errors: None,
+        };
+        assert!(
+            cache
+                .record_path_facts("src/lib.rs".into(), facts, 200)
+                .await
+                .unwrap()
+        );
+        cache
+            .record_section_fetch(fetch("t", 200, true, vec![pr(2, 1, "b", 10)]))
+            .await
+            .unwrap();
+        cache
+            .record_pr_files(vec![
+                (
+                    "PR_1_1".into(),
+                    file_list(HEAD_A, "main", &["src/lib.rs", "README.md"], 2, 200),
+                ),
+                (
+                    "PR_2_1".into(),
+                    file_list(HEAD_A, "main", &["other/repo.rs"], 1, 200),
+                ),
+            ])
+            .await
+            .unwrap();
+        let merged = MergedPr {
+            number: 9,
+            title: "merged".into(),
+            author: None,
+            author_kind: ngt_proto::AuthorKind::User,
+            merged_at_ms: 100,
+            merge_oid: None,
+            files: vec![
+                "src/lib.rs".into(),
+                "docs/a b.md".into(),
+                "bad\u{202e}txt".into(),
+            ],
+            files_total: 3,
+            reviews: Vec::new(),
+            reviews_total: 0,
+        };
+        assert!(
+            cache
+                .record_merged_slice(
+                    1,
+                    Slice {
+                        branch: "main".into(),
+                        from_ms: 0,
+                        to_ms: 200,
+                        prs: vec![merged],
+                        fetched_at_ms: 200,
+                    },
+                )
+                .await
+                .unwrap()
+        );
+        cache
+            .record_pr_commits(id(1, 1), list(&['a'], 1, 5))
+            .await
+            .unwrap();
+        cache
+            .record_commit_files(1, oid('a'), files(&["src/main.rs"], true))
+            .await
+            .unwrap();
+        let all = crate::complete::PATHS_KEPT;
+        assert_eq!(
+            cache.repo_paths("ORG/Repo1".into(), all).await.unwrap(),
+            (
+                vec![
+                    "README.md".to_owned(),
+                    "docs/a b.md".into(),
+                    "src/lib.rs".into(),
+                    "src/main.rs".into()
+                ],
+                false
+            )
+        );
+        // A cut keeps the path in the most stored file lists (`src/lib.rs`
+        // is in an open PR's and a merged PR's list), and says it cut.
+        assert_eq!(
+            cache.repo_paths("org/repo1".into(), 1).await.unwrap(),
+            (vec!["src/lib.rs".to_owned()], true)
+        );
+        assert_eq!(
+            cache.repo_paths("org/repo2".into(), all).await.unwrap(),
+            (vec!["other/repo.rs".to_owned()], false)
+        );
+        assert_eq!(
+            cache.repo_paths("org/repo2".into(), 1).await.unwrap(),
+            (vec!["other/repo.rs".to_owned()], false)
+        );
+        assert_eq!(
+            cache.repo_paths("org/none".into(), all).await.unwrap(),
+            (Vec::new(), false)
+        );
+    }
+
     #[tokio::test]
     async fn an_unlanded_commit_reads_its_stored_commit_list_headline() {
         let (_dir, cache) = seeded("unlanded-list-headline").await;

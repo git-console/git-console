@@ -1593,6 +1593,7 @@ pub fn complete<R: Fields + ?Sized>(line: &str, values: &crate::complete::Values
                     whole_line: false,
                     tag: None,
                     placeholder: false,
+                    goes_on: false,
                 },
             ))
         })
@@ -1602,6 +1603,7 @@ pub fn complete<R: Fields + ?Sized>(line: &str, values: &crate::complete::Values
         start: at,
         word: typed.to_owned(),
         candidates: ranked.into_iter().map(|(_, c)| c).collect(),
+        paths_of: None,
     }
 }
 

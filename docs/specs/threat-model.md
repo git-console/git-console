@@ -217,6 +217,12 @@ Controls:
   that `text::clean` leaves as it is, so no control, bidi or invisible
   character reaches the input through it; the popup and the ghost text
   are cleaned when drawn. Test `a_token_completes_its_values`.
+- `:xray path` completion (NEX-352) puts host text (file paths of the
+  repo's stored PR and commit file lists) into the `:` bar's line. The
+  cache read (`read::repo_paths`) keeps only a path that `text::clean`
+  leaves as it is: the bar draws its line as typed. A path with a space
+  or a quote goes in quoted (`shlex`), so the bar's parser reads it back
+  as one word. Test `a_repos_paths_come_from_every_stored_file_list`.
 - The diff's `/` (NEX-296) compares the user's query with code, hunk
   sections, paths and thread text in the session's worker (`diff::find`). Host text is
   only read there: it is cleaned (`text::clean`) as the diff shows it,

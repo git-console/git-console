@@ -2110,6 +2110,58 @@ pub(super) fn completion_values(conn: &Connection, now_ms: i64) -> Result<crate:
     })
 }
 
+/// The paths the cache holds for `repo` (any case; NEX-352): from the
+/// file lists of its open PRs, its merged PRs and its commits, each once,
+/// in byte order, at most `keep`: the ones in the most stored file lists
+/// first. `true` with them when the repo has more, so the bar can say
+/// that it shows only part. A path with a character `text::clean`
+/// changes is left out: the bar shows a line as it is. No repo: no
+/// paths.
+pub(super) fn repo_paths(
+    conn: &Connection,
+    repo: &str,
+    keep: usize,
+) -> Result<(Vec<String>, bool)> {
+    let tx = conn
+        .unchecked_transaction()
+        .map_err(|e| Error::cache("begin read", e))?;
+    let Some(id) = repo_id(&tx, repo)? else {
+        return Ok((Vec::new(), false));
+    };
+    let mut stmt = tx
+        .prepare_cached(
+            "SELECT path FROM (
+               SELECT f.path FROM pull_requests p
+                 JOIN pr_file_list_files f ON f.pr_pk = p.pk
+                WHERE p.repo_db_id = ?1
+               UNION ALL
+               SELECT path FROM merged_pr_files WHERE repo_db_id = ?1
+               UNION ALL
+               SELECT path FROM commit_files WHERE repo_db_id = ?1)
+             GROUP BY path ORDER BY count(*) DESC, path LIMIT ?2",
+        )
+        .map_err(|e| Error::cache("prepare repo paths", e))?;
+    let mut paths = stmt
+        .query_map(
+            rusqlite::params![
+                i64::try_from(id).unwrap_or(i64::MAX),
+                // One more than kept: it tells a cut list from a whole one.
+                i64::try_from(keep.saturating_add(1)).unwrap_or(i64::MAX)
+            ],
+            |r| r.get::<_, String>(0),
+        )
+        .map_err(|e| Error::cache("read repo paths", e))?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(|e| Error::cache("read repo path", e))?;
+    drop(stmt);
+    tx.commit().map_err(|e| Error::cache("end read", e))?;
+    let cut = paths.len() > keep;
+    paths.truncate(keep);
+    paths.retain(|p| crate::text::clean(p) == *p);
+    paths.sort_unstable();
+    Ok((paths, cut))
+}
+
 pub(super) fn section_repos(conn: &Connection) -> Result<Vec<u64>> {
     let mut stmt = conn
         .prepare_cached(

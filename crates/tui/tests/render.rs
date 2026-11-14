@@ -4376,6 +4376,129 @@ fn bar_values_ascii_80x24() {
     insta::assert_snapshot!(bar_values_popup(IconSet::Ascii).screen(80, 24));
 }
 
+/// NEX-352: the paths the session read for `org/billing`.
+fn billing_paths() -> Update {
+    let mut paths: Vec<String> = [
+        "Cargo.toml",
+        "README.md",
+        "crates/core/src/lib.rs",
+        "crates/core/src/webhook.rs",
+        "crates/core-macros/lib.rs",
+        "crates/tui/src/app.rs",
+        "docs/a b/notes.md",
+        "docs/keys.md",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    paths.sort_unstable();
+    Update::RepoPaths(std::sync::Arc::new(ngt_core::complete::RepoPaths {
+        repo: "org/billing".into(),
+        paths,
+        cut: false,
+    }))
+}
+
+fn bar_paths_popup(icons: IconSet) -> Harness {
+    let mut h = Harness::new(icons).with(normal());
+    h.app.update(&bar_values());
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "xray path org/billing ");
+    h.app.update(&billing_paths());
+    h
+}
+
+#[test]
+fn bar_paths_80x24() {
+    insta::assert_snapshot!(bar_paths_popup(IconSet::Unicode).screen(80, 24));
+}
+
+#[test]
+fn bar_paths_200x50() {
+    insta::assert_snapshot!(bar_paths_popup(IconSet::Unicode).screen(200, 50));
+}
+
+#[test]
+fn bar_paths_ascii_80x24() {
+    insta::assert_snapshot!(bar_paths_popup(IconSet::Ascii).screen(80, 24));
+}
+
+/// NEX-352: after `:xray path <repo> ` the bar asks the session once for
+/// the repo's stored paths, takes only the answer for the repo it asked
+/// last, and completes one folder at a time: Tab on a folder adds no
+/// space and lists what the folder holds; a name with a space is quoted.
+#[test]
+fn the_bar_completes_a_path_one_folder_at_a_time() {
+    let mut h = Harness::new(IconSet::Unicode).with(normal());
+    h.app.update(&bar_values());
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "xray path org/api-gateway ");
+    let asked = |h: &mut Harness| -> Vec<String> {
+        commands_of(h)
+            .into_iter()
+            .filter_map(|c| match c {
+                Command::RepoPaths { repo } => Some(repo),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(asked(&mut h), ["org/api-gateway"]);
+    // The repo changes: one new ask; its answer is taken, and a late
+    // answer for the old repo does not replace it.
+    for _ in 0.."api-gateway ".len() {
+        h.press(KeyCode::Backspace);
+    }
+    type_text(&mut h, "billing ");
+    assert_eq!(asked(&mut h), ["org/billing"]);
+    h.app.update(&billing_paths());
+    h.app.update(&Update::RepoPaths(std::sync::Arc::new(
+        ngt_core::complete::RepoPaths {
+            repo: "org/api-gateway".into(),
+            paths: vec!["gateway.rs".into()],
+            cut: false,
+        },
+    )));
+    let screen = h.screen(80, 24);
+    assert!(!screen.contains("gateway.rs"), "{screen}");
+    assert!(screen.contains("crates/"), "{screen}");
+    type_text(&mut h, "cr");
+    assert!(asked(&mut h).is_empty(), "one ask per repo");
+    h.press(KeyCode::Tab);
+    let screen = h.screen(80, 24);
+    assert!(
+        screen.contains(":xray path org/billing crates/"),
+        "{screen}"
+    );
+    assert!(
+        !screen.contains("crates/ "),
+        "no space after a folder: {screen}"
+    );
+    let rows: Vec<&str> = screen.lines().filter(|l| l.contains("folder")).collect();
+    assert_eq!(rows.len(), 3, "{screen}");
+    assert!(rows[0].contains("crates/core/"), "{screen}");
+    type_text(&mut h, "t");
+    h.press(KeyCode::Tab);
+    h.press(KeyCode::Tab);
+    type_text(&mut h, "a");
+    h.press(KeyCode::Tab);
+    let screen = h.screen(80, 24);
+    assert!(
+        screen.contains(":xray path org/billing crates/tui/src/app.rs --"),
+        "{screen}"
+    );
+    // A folder with a space goes in quoted, and the line still parses.
+    h.press(KeyCode::Esc);
+    h.press(KeyCode::Char(':'));
+    type_text(&mut h, "xray path org/billing docs/a");
+    h.app.update(&billing_paths());
+    h.press(KeyCode::Tab);
+    h.press(KeyCode::Tab);
+    let screen = h.screen(80, 24);
+    assert!(
+        screen.contains(":xray path org/billing 'docs/a b/notes.md'"),
+        "{screen}"
+    );
+}
+
 /// NEX-159: the bar completes flag values from what the session sent,
 /// and Tab puts the value in the line.
 #[test]

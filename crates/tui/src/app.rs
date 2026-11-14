@@ -556,6 +556,10 @@ pub struct App {
     /// What the bar completes values from, as the session read it
     /// (NEX-159).
     values: std::sync::Arc<ngt_core::complete::Values>,
+    /// `:xray path` completion (NEX-352): the repo whose paths the bar
+    /// asked for since it opened, and the answer for it.
+    paths_asked: Option<String>,
+    paths: Option<std::sync::Arc<ngt_core::complete::RepoPaths>>,
     /// The account's view choices, as the session last sent them: a view
     /// opened later gets them too (NEX-177).
     prefs: Option<ngt_core::prefs::Prefs>,
@@ -769,6 +773,8 @@ impl App {
             aliases: BTreeMap::new(),
             history: Vec::new(),
             values: std::sync::Arc::default(),
+            paths_asked: None,
+            paths: None,
             prefs: None,
             flow: None,
             finding: None,
@@ -1491,6 +1497,7 @@ impl App {
             values: &self.values,
             chosen: chosen.as_ref().map(|(r, t)| (r.as_str(), t.as_str())),
             scopes: &self.scopes,
+            paths: self.paths.as_deref(),
         };
         let values = std::sync::Arc::clone(&self.values);
         let palette = Palette {
@@ -1500,7 +1507,7 @@ impl App {
             repos: &values.repos,
         };
         match bar.handle_key_in(key, ctx, palette) {
-            BarEvent::None => {}
+            BarEvent::None => self.ask_paths(),
             BarEvent::Close => self.bar = None,
             BarEvent::Run(line) => self.run_line(&line),
             // A palette action: as if the key were pressed with no bar.
@@ -1515,6 +1522,38 @@ impl App {
                 let action = self.stack[0].filter_to(&format!("repo:{repo}"));
                 self.handle_action(action);
             }
+        }
+    }
+
+    /// Ask the session for the paths of the repo the bar's word needs
+    /// (NEX-352), once per repo while the bar is open. An answer for
+    /// another repo is dropped (`Update::RepoPaths`).
+    fn ask_paths(&mut self) {
+        let Some(bar) = &self.bar else {
+            return;
+        };
+        // Only `xray path` completes paths, and completion reads the
+        // words as typed: a line without `path` needs no second
+        // completion on this key.
+        if !bar.value().split_whitespace().any(|w| w == "path") {
+            return;
+        }
+        let ctx = Context {
+            aliases: &self.aliases,
+            sections: &self.section_titles,
+            history: &self.history,
+            values: &self.values,
+            chosen: None,
+            scopes: &self.scopes,
+            paths: self.paths.as_deref(),
+        };
+        let Some(repo) = bar.completion(ctx).paths_of else {
+            return;
+        };
+        if self.paths_asked.as_ref() != Some(&repo) {
+            self.paths_asked = Some(repo.clone());
+            self.paths = None;
+            self.send(Command::RepoPaths { repo });
         }
     }
 
@@ -2600,6 +2639,10 @@ impl App {
             }
             COMMAND => {
                 self.bar = Some(CommandBar::new());
+                // Paths are read again for each bar: a sync may have
+                // stored more (NEX-352).
+                self.paths_asked = None;
+                self.paths = None;
                 Action::Consumed
             }
             SCOPE => {
@@ -2734,6 +2777,7 @@ impl App {
         }
         if let Some(bar) = self.bar.as_mut() {
             bar.paste(text);
+            self.ask_paths();
             return;
         }
         // The copy menu and the theme picker take no text either.
@@ -3351,6 +3395,12 @@ impl App {
             }
             Update::History(lines) => self.history.clone_from(lines),
             Update::Values(values) => self.values = values.clone(),
+            // Only the answer for the repo asked last (NEX-352).
+            Update::RepoPaths(paths) => {
+                if self.paths_asked.as_ref() == Some(&paths.repo) {
+                    self.paths = Some(paths.clone());
+                }
+            }
             Update::Prefs(prefs) => {
                 self.small_header = prefs.small_header;
                 self.pane.set_hidden(prefs.hide_preview);
@@ -3542,6 +3592,7 @@ impl App {
                 values: &self.values,
                 chosen: chosen.as_ref().map(|(r, t)| (r.as_str(), t.as_str())),
                 scopes: &self.scopes,
+                paths: self.paths.as_deref(),
             };
             let actions = self.palette_actions();
             let palette = Palette {
