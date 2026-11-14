@@ -85,3 +85,11 @@ two accounts, selected IDs across a sync, and the FTS consistency
 check. `integrity_check` and `foreign_key_check` do not prove that the
 rows are true; `--verify` samples 20 PRs, one section and 20 landed
 commits.
+
+## Follow-up (2026-11-14)
+
+[Report 59](59-sync-failure-recovery.md) adds bounded fault and recovery
+checks through the real HTTP client, section sync and two account
+caches. It also checks FTS5 indexes against their content. These are
+automated tests, separate from this live soak. They do not establish
+a release memory or timing bound.

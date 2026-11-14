@@ -6,6 +6,10 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- Recovery coverage joins the HTTP client, section sync and cache in
+  `sync_recovery` in `tests/client.rs`. Give each fault its own cache.
+  Check FTS5 with `integrity-check` and `rank = 1`; SQLite's ordinary
+  integrity check does not compare external-content indexes with rows.
 - REST Search items carry no repository ID, only `repository_url`. PR rows need
   the repo's numeric ID from GraphQL. The review queue therefore uses one
   GraphQL `search` (ADR 0013): 25 PRs per page, 1 point each, `graphql`

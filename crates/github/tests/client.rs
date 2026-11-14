@@ -9359,3 +9359,274 @@ mod xray_path {
         mock.assert_async().await;
     }
 }
+
+/// Faults through the real HTTP client, section sync and two account caches.
+mod sync_recovery {
+    use super::*;
+    use ngt_core::cache::{Cache, Owner, SectionFetch};
+    use ngt_core::session::{self, Section};
+    use ngt_proto::{AccountId, Host};
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    static CLOCK: AtomicI64 = AtomicI64::new(1_800_000_000_000);
+
+    fn clock() -> i64 {
+        CLOCK.fetch_add(1_000, Ordering::SeqCst)
+    }
+
+    struct Scratch(std::path::PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn cache(root: &std::path::Path, user_db_id: u64) -> Cache {
+        Cache::open(
+            root,
+            &Owner {
+                account: AccountId {
+                    host: Host::github_com(),
+                    user_db_id,
+                },
+                login: format!("user{user_db_id}"),
+                scopes: "repo".into(),
+            },
+        )
+        .unwrap()
+    }
+
+    /// Keep the real response's required fields. The test does not read CI
+    /// or file lists, so those fields remain not asked for.
+    fn node(number: u64, marker: &str) -> Value {
+        let fixture: Value =
+            serde_json::from_str(include_str!("fixtures/pr_detail_cli_13788.json")).unwrap();
+        let mut node = fixture["data"]["node"].clone();
+        node["id"] = format!("PR_recovery{number}").into();
+        node["number"] = number.into();
+        node["title"] = marker.into();
+        node["body"] = marker.into();
+        node["state"] = "OPEN".into();
+        node.as_object_mut().unwrap().remove("headRefOid");
+        node.as_object_mut().unwrap().remove("commits");
+        node
+    }
+
+    async fn indexes_are_sound(cache: &Cache) {
+        cache
+            .call(|c| {
+                for index in [
+                    "pr_fts",
+                    "pr_trigram",
+                    "comment_fts",
+                    "comment_trigram",
+                    "landed_fts",
+                    "landed_trigram",
+                ] {
+                    c.execute(
+                        &format!(
+                            "INSERT INTO {index} ({index}, rank) VALUES ('integrity-check', 1)"
+                        ),
+                        [],
+                    )
+                    .map_err(|e| ngt_core::Error::cache("check recovery index", e))?;
+                }
+                let integrity: String = c
+                    .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+                    .map_err(|e| ngt_core::Error::cache("check recovery cache", e))?;
+                assert_eq!(integrity, "ok");
+                let refs: i64 = c
+                    .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| {
+                        r.get(0)
+                    })
+                    .map_err(|e| ngt_core::Error::cache("check recovery references", e))?;
+                assert_eq!(refs, 0);
+                Ok(())
+            })
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn failed_search_pages_preserve_rows_accounts_and_indexes_then_recover() {
+        let root = Scratch(
+            std::env::temp_dir().join(format!("ngt-search-recovery-{}", std::process::id())),
+        );
+        std::fs::create_dir_all(&root.0).unwrap();
+        let section = Section::new("Recovery", "repo:cli/cli is:pr is:open").unwrap();
+        let configured = vec![section.key.clone()];
+        let cases = [
+            (
+                "forbidden",
+                403,
+                "{\"message\":\"Forbidden\"}",
+                ErrorCode::Host,
+            ),
+            ("rate-limit", 429, "slow down", ErrorCode::RateLimited),
+            ("malformed", 200, "{\"data\":", ErrorCode::Host),
+            ("timeout", 200, "{}", ErrorCode::Network),
+            ("disconnect", 200, "{}", ErrorCode::Network),
+        ];
+        for (name, status, body, code) in cases {
+            let cache = cache(&root.0.join(name), 1);
+            let other = self::cache(&root.0.join(name), 2);
+            let (server, gh) = setup().await;
+            let seed = server
+                .mock_async(|when, then| {
+                    when.method("POST");
+                    then.status(200).json_body(page(
+                        2,
+                        vec![node(1, "original"), node(2, "original")],
+                        None,
+                    ));
+                })
+                .await;
+            session::sync_section(&gh, &cache, &section, &configured, clock, 0)
+                .await
+                .unwrap();
+            let mut prs = gh.search_prs("is:pr").await.unwrap().prs;
+            for pr in &mut prs {
+                pr.title = "otheraccount".into();
+                pr.body = "otheraccount".into();
+            }
+            other
+                .record_section_fetch(SectionFetch {
+                    section_key: section.key.clone(),
+                    started_ms: clock(),
+                    finished_ms: clock(),
+                    complete: true,
+                    total: 2,
+                    prs,
+                    hidden: None,
+                    read_all: true,
+                })
+                .await
+                .unwrap();
+            let before = cache.section(section.key.clone(), 100).await.unwrap();
+            let other_before = other.section(section.key.clone(), 100).await.unwrap();
+            seed.delete_async().await;
+            server
+                .mock_async(|when, then| {
+                    when.method("POST")
+                        .json_body_includes(json!({"variables":{"after":null}}).to_string());
+                    then.status(200).json_body(page(
+                        2,
+                        vec![node(3, "replacement")],
+                        Some("page2"),
+                    ));
+                })
+                .await;
+            server
+                .mock_async(|when, then| {
+                    when.method("POST")
+                        .json_body_includes(json!({"variables":{"after":"page2"}}).to_string());
+                    let then = then.status(status).body(body);
+                    if name == "timeout" {
+                        then.delay(Duration::from_secs(10));
+                    }
+                })
+                .await;
+            // A disconnect closes a real accepted socket before any reply.
+            // Other faults occur after one successful search page.
+            let (url, disconnected) = if name == "disconnect" {
+                let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+                let url = format!("http://{}/graphql", listener.local_addr().unwrap());
+                let done = std::thread::spawn(move || {
+                    let (stream, _) = listener.accept().unwrap();
+                    drop(stream);
+                });
+                (url, Some(done))
+            } else {
+                (format!("{}/graphql", server.base_url()), None)
+            };
+            let fault = GitHub::new(
+                Client::for_local_test(
+                    &url,
+                    SecretString::from(TOKEN.to_owned()),
+                    Pacing {
+                        request_timeout: Duration::from_secs(2),
+                        retries: 0,
+                        ..fast()
+                    },
+                )
+                .unwrap(),
+            );
+            let failure = session::sync_section(&fault, &cache, &section, &configured, clock, 0)
+                .await
+                .unwrap_err();
+            if let Some(done) = disconnected {
+                done.join().unwrap();
+            }
+            assert_eq!(failure.error.code(), code, "{name}");
+            let after = cache.section(section.key.clone(), 100).await.unwrap();
+            assert_eq!(after.prs, before.prs, "{name}: good rows stay whole");
+            let old = before.sync.unwrap();
+            let new = after.sync.unwrap();
+            assert_eq!(
+                new.last_synced_at_ms, old.last_synced_at_ms,
+                "{name}: no false sync"
+            );
+            assert_eq!(new.last_synced_end_ms, old.last_synced_end_ms, "{name}");
+            assert!(new.last_error.is_some(), "{name}: the error is visible");
+            assert_eq!(
+                other.section(section.key.clone(), 100).await.unwrap(),
+                other_before,
+                "{name}: account scope"
+            );
+            assert_eq!(cache.search("original".into(), 100).await.unwrap().total, 2);
+            assert_eq!(
+                cache.search("replacement".into(), 100).await.unwrap().total,
+                0
+            );
+            assert_eq!(
+                other
+                    .search("otheraccount".into(), 100)
+                    .await
+                    .unwrap()
+                    .total,
+                2
+            );
+            assert_eq!(
+                cache
+                    .search("otheraccount".into(), 100)
+                    .await
+                    .unwrap()
+                    .total,
+                0
+            );
+            indexes_are_sound(&cache).await;
+            indexes_are_sound(&other).await;
+
+            server.reset_async().await;
+            server
+                .mock_async(|when, then| {
+                    when.method("POST");
+                    then.status(200)
+                        .json_body(page(1, vec![node(3, "replacement")], None));
+                })
+                .await;
+            session::sync_section(&gh, &cache, &section, &configured, clock, 1)
+                .await
+                .unwrap();
+            let recovered = cache.section(section.key.clone(), 100).await.unwrap();
+            assert_eq!(
+                recovered
+                    .prs
+                    .iter()
+                    .map(|p| p.id.number)
+                    .collect::<Vec<_>>(),
+                [3]
+            );
+            assert!(recovered.sync.unwrap().last_error.is_none());
+            assert_eq!(
+                cache.search("replacement".into(), 100).await.unwrap().total,
+                1
+            );
+            assert_eq!(
+                other.section(section.key.clone(), 100).await.unwrap(),
+                other_before
+            );
+            indexes_are_sound(&cache).await;
+        }
+    }
+}
