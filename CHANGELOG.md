@@ -1718,6 +1718,9 @@ tool copies the matching section into the GitHub release notes.
   the files pane.
 
 ### Fixed
+- A search result whose rows do not reach the host's count stays
+  incomplete. A terminal cursor alone no longer lets it remove missing
+  cached members. Explicit access-error paths account for hidden rows.
 - X-ray no longer keeps commits that left a PR when its base changed
   under the same head (NEX-239): a retarget, or a lower stack layer
   merged into the base, makes GitHub's list shorter. A shorter list for

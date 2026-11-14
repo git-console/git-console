@@ -6,6 +6,10 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- A terminal search cursor does not prove a whole result. Compare the
+  host total with visible PRs plus distinct null rows named by access
+  error paths. Unknown paths cannot prove a hidden row; error count is
+  not a row count. Keep short results incomplete so they cannot prune.
 - Recovery coverage joins the HTTP client, section sync and cache in
   `sync_recovery` in `tests/client.rs`. Give each fault its own cache.
   Check FTS5 with `integrity-check` and `rank = 1`; SQLite's ordinary

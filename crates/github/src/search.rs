@@ -177,6 +177,28 @@ pub struct Node {
     mergeable: Option<Option<String>>,
 }
 
+/// Distinct null search rows named by access errors. Missing paths are
+/// unknown; several errors on one row still name only one hidden row.
+pub(crate) fn denied_rows(paths: &[Vec<serde_json::Value>], page: &Search) -> usize {
+    paths
+        .iter()
+        .filter_map(|path| {
+            let [search, nodes, index, ..] = path.as_slice() else {
+                return None;
+            };
+            if search.as_str() != Some("search") || nodes.as_str() != Some("nodes") {
+                return None;
+            }
+            let index = usize::try_from(index.as_u64()?).ok()?;
+            page.nodes
+                .get(index)
+                .filter(|node| node.is_none())
+                .map(|_| index)
+        })
+        .collect::<std::collections::HashSet<_>>()
+        .len()
+}
+
 /// Each writer's latest approval or change request; the detail asks for
 /// more fields, which this mapping does not read.
 #[derive(Debug, Deserialize)]

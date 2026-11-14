@@ -171,6 +171,9 @@ pub struct Answer<T> {
     /// Nodes an organization kept from the token (NEX-63), with why. Only
     /// `graphql_partial` returns an answer with any.
     pub denied: Vec<crate::access::Denied>,
+    /// Host paths of explicit access errors. A caller can identify missing
+    /// rows without treating the number of errors as a row count.
+    pub denied_paths: Vec<Vec<serde_json::Value>>,
 }
 
 /// The REST API version the answers' shapes are read for (NEX-63). The
@@ -1002,6 +1005,8 @@ struct GqlError {
     kind: Option<String>,
     #[serde(default)]
     extensions: Option<serde_json::Value>,
+    #[serde(default)]
+    path: Option<Vec<serde_json::Value>>,
 }
 
 /// What a request asked, for `decode`.
@@ -1045,6 +1050,7 @@ fn decode<T: DeserializeOwned>(
                 data,
                 scopes: scopes(headers),
                 denied,
+                denied_paths: env.errors.iter().filter_map(|e| e.path.clone()).collect(),
             }),
             _ => Err(denied[0].error(host)),
         };
@@ -1093,6 +1099,7 @@ fn decode<T: DeserializeOwned>(
         data,
         scopes: scopes(headers),
         denied: Vec::new(),
+        denied_paths: Vec::new(),
     })
 }
 

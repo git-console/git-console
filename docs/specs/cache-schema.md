@@ -658,6 +658,10 @@ only when the stored field of its own direction is 0.
 5. A PR leaves a section by losing its `section_members` row. The PR row stays.
 6. Prune a section's members only after a complete fetch, by set difference:
    members this fetch did not see. Never by comparing clocks (NEX-25).
+   A terminal search cursor alone is insufficient: visible PRs plus
+   distinct null rows named by explicit access-error paths must match
+   the host's count. A short result or an unknown access-error path
+   stays incomplete, with `read_all` false.
    A fetch that started before the section's last successful fetch changes
    no membership and no freshness. One exception keeps busy sections true
    (NEX-100): after an incomplete fetch of a section whose query says

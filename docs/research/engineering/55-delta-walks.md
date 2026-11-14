@@ -9,6 +9,16 @@ point; the probes under "Measured" checked page time and some of the
 design's assumptions on public repos. This is a design checkpoint, not
 an implementation or a completion of issue #461/NEX-329.
 
+## Founder decision (2026-11-14)
+
+Keep ADR 0015's current 30-second freshness target. Optimize full reads.
+The founder chose this in the conversation. The multi-minute delta
+window and the slower size-based refresh proposed below are not approved.
+The original design and its decision questions remain as research history.
+Any later design must preserve the current freshness rule for off-screen
+CI, merge facts, read marks and stack position too. A long host walk or
+rate limit can still delay the target, as ADR 0015 already states.
+
 ## What a section sync does today
 
 - A section is one GraphQL search, `sort:updated-desc` unless the query
@@ -264,7 +274,7 @@ are over GitHub's 1,000-result cap and cannot qualify for the proposed
 delta walk. They establish page timings, not the threshold's usefulness.
 The other four probes this note first listed are done: see "Measured".
 
-## Decisions for the founder
+## Original decision questions (historical)
 
 1. Is "up to about 7 minutes for a re-run, `mergeable`, the read mark
    and the stack, on rows off screen in a large section" acceptable?
@@ -291,3 +301,12 @@ The issue's list holds. This design adds:
   a section over 1,000 results sync as today;
 - a failed delta leaves rows, members, the mark and the full walk time
   as they were.
+
+## Follow-up (2026-11-14)
+
+[Report 60](60-short-search-results.md) closes a prerequisite accuracy
+gap: a terminal cursor cannot mark a search whole when its rows fail
+to reach the host's count. Hidden rows need explicit access-error
+paths. The fetch cadence and full walks stay as before. This does not
+implement the delta strategy. The founder decision above settles the
+freshness direction: keep the current target and optimize full reads.

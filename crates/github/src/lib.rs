@@ -632,6 +632,7 @@ impl Provider for GitHub {
         let mut seen = std::collections::HashSet::new();
         // PRs an organization kept from the token (NEX-63): the rest stay.
         let mut denied: Vec<access::Denied> = Vec::new();
+        let mut hidden_rows = 0_u64;
         // Enough pages for GitHub's cap at the smallest page size.
         let max_pages = search::RESULT_CAP.div_ceil(search::MIN_PAGE_SIZE);
         let mut size = search::PAGE_SIZE;
@@ -658,6 +659,8 @@ impl Provider for GitHub {
             first_page = None;
             denied.extend(answer.denied);
             let page = answer.data.search;
+            hidden_rows =
+                hidden_rows.saturating_add(search::denied_rows(&answer.denied_paths, &page) as u64);
             if after.is_some() && page.issue_count != total {
                 stable = false;
             }
@@ -694,7 +697,10 @@ impl Provider for GitHub {
         // Complete only if we read every page, GitHub's cap did not cut
         // the result, and no organization hid a PR. Only a complete result
         // may prune a section.
-        let read_all = pages_complete && stable && total <= search::RESULT_CAP;
+        // The terminal cursor does not prove that the host returned every
+        // match. Count visible PRs and distinct, explicitly denied rows.
+        let counted = (prs.len() as u64).saturating_add(hidden_rows);
+        let read_all = pages_complete && stable && total <= search::RESULT_CAP && counted == total;
         Ok(SearchResult {
             prs,
             complete: read_all && denied.is_empty(),

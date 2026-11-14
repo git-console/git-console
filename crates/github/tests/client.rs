@@ -372,6 +372,131 @@ async fn follows_pages_and_marks_capped_results_incomplete() {
     mock2.assert_async().await;
 }
 
+/// A terminal cursor alone cannot prove that an uncapped search is whole.
+#[tokio::test]
+async fn a_short_search_does_not_remove_members_it_did_not_return() {
+    use ngt_core::cache::{Cache, Owner, SectionFetch};
+    use ngt_proto::{AccountId, Host};
+    let (server, gh) = setup().await;
+    let root = std::env::temp_dir().join(format!("ngt-short-search-{}", std::process::id()));
+    let owner = Owner {
+        account: AccountId {
+            host: Host::github_com(),
+            user_db_id: 1,
+        },
+        login: "reader".into(),
+        scopes: "repo".into(),
+    };
+    let cache = Cache::open(&root, &owner).unwrap();
+    let head = "a".repeat(40);
+    let node = |n| {
+        pr_node(
+            n,
+            json!({"headRefOid":head,
+        "commits":{"nodes":[{"commit":{"oid":head,"statusCheckRollup":null}}]}}),
+        )
+    };
+    let store = |found: ngt_core::provider::SearchResult, at| {
+        let cache = cache.clone();
+        async move {
+            cache
+                .record_section_fetch(SectionFetch {
+                    section_key: "short".into(),
+                    started_ms: at,
+                    finished_ms: at + 1,
+                    complete: found.complete,
+                    total: found.total,
+                    prs: found.prs,
+                    hidden: found.hidden,
+                    read_all: found.read_all,
+                })
+                .await
+                .unwrap();
+        }
+    };
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200)
+                .json_body(page(2, vec![node(1), node(2)], None));
+        })
+        .await;
+    let whole = gh.search_prs("is:pr").await.unwrap();
+    assert!(whole.complete && whole.read_all);
+    store(whole, 100).await;
+    for (nodes, at) in [(vec![node(1)], 200), (vec![], 300)] {
+        server.reset_async().await;
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(page(2, nodes, None));
+            })
+            .await;
+        let short = gh.search_prs("is:pr").await.unwrap();
+        let (complete, read_all) = (short.complete, short.read_all);
+        store(short, at).await;
+        let after = cache.section("short".into(), 100).await.unwrap();
+        let mut numbers: Vec<_> = after.prs.iter().map(|pr| pr.id.number).collect();
+        numbers.sort_unstable();
+        assert_eq!(
+            numbers,
+            [1, 2],
+            "a short answer must not prune the missing member"
+        );
+        assert!(!complete && !read_all, "the reported count was not reached");
+        assert_eq!(after.sync.unwrap().complete, Some(false));
+    }
+    server.reset_async().await;
+    server
+        .mock_async(|when, then| {
+            when.method("POST");
+            then.status(200).json_body(page(0, vec![], None));
+        })
+        .await;
+    let empty = gh.search_prs("is:pr").await.unwrap();
+    assert!(
+        empty.complete && empty.read_all,
+        "a whole empty result is still complete"
+    );
+    store(empty, 400).await;
+    assert!(
+        cache
+            .section("short".into(), 100)
+            .await
+            .unwrap()
+            .prs
+            .is_empty()
+    );
+    drop(cache);
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// Explicit hidden rows account for a count only at their own null positions.
+#[tokio::test]
+async fn access_denials_cannot_hide_a_short_search() {
+    for (total, path, expected) in [
+        (2, json!(["search", "nodes", 1]), true),
+        (3, json!(["search", "nodes", 1]), false),
+        (2, Value::Null, false),
+    ] {
+        let (server, gh) = setup().await;
+        let mut body = page(total, vec![pr_node(1, json!({})), Value::Null], None);
+        body["errors"] = json!([{
+            "type":"FORBIDDEN", "path":path, "message":"SAML enforcement",
+            "extensions":{"saml_failure":true}
+        }]);
+        server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(200).json_body(body);
+            })
+            .await;
+        let result = gh.search_prs("is:pr").await.unwrap();
+        assert_eq!(result.read_all, expected, "total {total}, path {path}");
+        assert!(!result.complete && result.hidden.is_some());
+    }
+}
+
 /// NEX-169: a paged search reads a small first page, then pages of 25,
 /// and tells each page's PRs as it comes. The result still holds them all.
 #[tokio::test]
