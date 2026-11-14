@@ -1054,6 +1054,12 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- A cut conversation or review thread names the key that opens the
+  PR on GitHub, where the rest is (NEX-332). The PR view says `the
+  last 50 of 120 comments · o opens the PR on GitHub` under
+  CONVERSATION, and `showing 50 of 80 comments · o opens the PR on
+  GitHub` under a thread; an unfolded thread in the diff says the same.
+  On a narrow screen the line wraps between words.
 - Find reads only a stored PR summary. A preview fetched from the host
   reads only preview facts after storage. Both skip unused full PR view
   data and keep errors in the facts they use.

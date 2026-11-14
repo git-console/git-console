@@ -1304,7 +1304,7 @@ impl PrDetailView {
                     r.rows.clone()
                 }
                 _ => {
-                    let (lines, until_ms) = self.thread_lines(th, chosen, ctx);
+                    let (lines, until_ms) = self.thread_lines(th, chosen, ctx, cols);
                     let rows = std::rc::Rc::new(wrap_all(&lines, cols));
                     *slot = Some(ThreadRows {
                         cols,
@@ -1571,17 +1571,25 @@ impl PrDetailView {
             ]);
             return wrap_line(&line, cols);
         };
-        let mut head = vec![Line::from(vec![
+        let head = Line::from(vec![
             Span::styled(" CONVERSATION ", t.faint),
             Span::raw(count(c.total as usize, "comment")),
-        ])];
+        ]);
+        let mut out = wrap_line(&head, cols);
+        // NEX-332 (founder 2026-11-13): ngt keeps the last 50; the key
+        // that opens the PR on GitHub shows the rest.
         if c.total > c.comments.len() as u64 {
-            head.push(Line::styled(
-                format!("   the last {} of {} comments", c.comments.len(), c.total),
+            let cut = Line::styled(
+                format!(
+                    "   the last {} of {} comments · {} opens the PR on GitHub",
+                    c.comments.len(),
+                    c.total,
+                    KEYS[BROWSE].hint
+                ),
                 t.warn,
-            ));
+            );
+            out.extend(super::text::wrap_indented(&cut, cols));
         }
-        let mut out = wrap_all(&head, cols);
         let key = PartKey {
             cols,
             stamp: t.stamp(),
@@ -2304,12 +2312,14 @@ impl PrDetailView {
     }
 
     /// One thread: open ones in full with their code, resolved ones in a
-    /// line. Also the time until which the ages in it hold.
+    /// line. Also the time until which the ages in it hold. `cols` is
+    /// the width its rows wrap at.
     fn thread_lines(
         &self,
         th: &ThreadRecord,
         chosen: bool,
         ctx: &Ctx<'_>,
+        cols: usize,
     ) -> (Vec<Line<'static>>, i64) {
         let t = ctx.theme;
         let now = ctx.now_ms;
@@ -2449,7 +2459,20 @@ impl PrDetailView {
                 out.extend(comment_rows(&rest, blocks, &mut next, 7, t));
             }
         }
-        out.extend(cut(th.comments.len(), th.comments_total, "comments", t));
+        // NEX-332: as the conversation's cut line, with the key that
+        // opens the PR on GitHub, where the whole thread is.
+        if th.comments_total > th.comments.len() as u64 {
+            let cut = Line::styled(
+                format!(
+                    "   showing {} of {} comments · {} opens the PR on GitHub",
+                    th.comments.len(),
+                    th.comments_total,
+                    KEYS[BROWSE].hint
+                ),
+                t.warn,
+            );
+            out.extend(super::text::wrap_indented(&cut, cols));
+        }
         (out, until)
     }
 }
@@ -2495,7 +2518,7 @@ fn hang(mut line: Line<'static>, cols: usize) -> Vec<Line<'static>> {
         .collect()
 }
 
-/// "showing 50 of 80 comments", when not all are shown.
+/// "showing 100 of 150 threads", when not all are shown.
 fn cut(shown: usize, total: u64, what: &str, t: &crate::theme::Theme) -> Option<Line<'static>> {
     (total > shown as u64)
         .then(|| Line::styled(format!("   showing {shown} of {total} {what}"), t.warn))

@@ -5965,10 +5965,13 @@ fn thread_text(th: &ThreadRecord, room: usize) -> Vec<TextLine> {
     }
     let read = th.comments.len() as u64;
     if th.comments_total > read {
-        out.push(TextLine::Cut(format!(
-            "showing {read} of {} comments",
-            th.comments_total
-        )));
+        // NEX-332: `o` opens the PR's files on GitHub, with the whole
+        // thread. A versions diff, whose `o` opens a range, has no threads.
+        let text = format!(
+            "showing {read} of {} comments · {} opens the PR on GitHub",
+            th.comments_total, KEYS[BROWSE].hint
+        );
+        out.extend(wrap(&text, room).into_iter().map(TextLine::Cut));
     }
     out
 }

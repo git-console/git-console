@@ -154,3 +154,9 @@ actionable.
   x-ray tree, run `:xray pr OWNER/NAME#N` again; the new tree reads the
   stored compares (NEX-346). A tmux pane started with `env … ngt` is
   ngt itself: `tmux kill-server` on its own socket (`-L`) stops it.
+- The preview-latency harness (`tests/preview_latency.rs`) runs the
+  real session, so every background sync reads its fake. A REST read
+  that no mock matches gets httpmock's 404, and the session logs
+  `not found`. Give each REST read the session makes a route (NEX-332:
+  `GET /repositories/4242/activity`), and count `not found` lines in
+  the log before and after.

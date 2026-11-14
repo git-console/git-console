@@ -1,0 +1,28 @@
+---
+source: crates/tui/tests/render.rs
+expression: screen
+---
+" ngt · Needs my review › #4812                                   STALE · 1m ago "
+" THREADS 3 open · 1 waiting on you · 1 resolved · 2 outdated                    "
+" › ◉ src/session.rs:84 · waiting on you                                         "
+"          let token = cache.get();                                              "
+"     +    let _guard = lock.lock();                                             "
+"     +    if token.expired() {                                                  "
+"     lena-s · 1h ago: This lock is held across the await.                       "
+"     torben · 50m ago: Why does it matter?                                      "
+"     lena-s · 40m ago: Two requests can both refresh.                           "
+"   ◉ src/old.rs:7 (outdated) · hidden (outdated)                                "
+"          let token = cache.get();                                              "
+"     +    let _guard = lock.lock();                                             "
+"     +    if token.expired() {                                                  "
+"     lena-s · 1h ago: hidden (outdated)                                         "
+"   ◉ src/lock.rs:2                                                              "
+"          let token = cache.get();                                              "
+"     +    let _guard = lock.lock();                                             "
+"     +    if token.expired() {                                                  "
+"     jdoe · 20m ago: Use a RwLock?                                              "
+"   ✓ src/client.rs:12 (outdated) resolved                                       "
+" ────────────────────────────────────────────────────────────────────────────── "
+" CONVERSATION 120 comments                                                      "
+"   the last 3 of 120 comments · o opens the PR on GitHub                        "
+" j/k scroll · : command · r sync · d diff · A activity · esc back · ? all keys  "

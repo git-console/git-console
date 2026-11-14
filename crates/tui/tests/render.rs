@@ -6069,10 +6069,15 @@ mod diff_view {
 
     /// `diff_open` with diff `d`.
     pub(super) fn diff_open_with(icons: IconSet, d: PrDiff) -> Harness {
+        diff_open_of(icons, with_detail(MIN), d)
+    }
+
+    /// `diff_open_with` from the PR view of `pr`.
+    fn diff_open_of(icons: IconSet, pr: PrView, d: PrDiff) -> Harness {
         let mut h = Harness::new(icons).with(normal());
         no_pane(&mut h);
         h.press(KeyCode::Enter);
-        h.app.update(&Update::Pr(Box::new(with_detail(MIN))));
+        h.app.update(&Update::Pr(Box::new(pr)));
         let _ = commands_of(&mut h);
         h.press(KeyCode::Char('d'));
         let id = commands_of(&mut h)
@@ -6167,6 +6172,46 @@ mod diff_view {
     #[test]
     fn diff_thread_open_ascii_80x24() {
         insta::assert_snapshot!(thread_open(IconSet::Ascii).screen(80, 24));
+    }
+
+    /// NEX-332: an unfolded thread that ngt read only in part says how
+    /// much, and the key that opens the PR on GitHub, where the whole
+    /// thread is.
+    fn cut_thread_open() -> Harness {
+        let mut pr = with_detail(MIN);
+        pr.detail.as_mut().unwrap().threads[0].comments_total = 60;
+        let mut h = diff_open_of(IconSet::Unicode, pr, sample());
+        h.press(KeyCode::Char('n'));
+        h.press(KeyCode::Enter);
+        h
+    }
+
+    #[test]
+    fn diff_cut_thread_names_the_browser_key_80x24() {
+        let screen = cut_thread_open().screen(80, 24);
+        assert!(
+            screen.contains("showing 2 of 60 comments · o opens the PR on GitHub"),
+            "{screen}"
+        );
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn diff_cut_thread_names_the_browser_key_200x50() {
+        insta::assert_snapshot!(cut_thread_open().screen(200, 50));
+    }
+
+    /// A narrow diff wraps the line between words, never past the edge.
+    #[test]
+    fn a_cut_thread_line_wraps_on_a_narrow_diff() {
+        let screen = cut_thread_open().screen(44, 24);
+        assert!(
+            screen.contains(
+                "\"▌           showing 2 of 60 comments · o   ┃\"\n\
+                 \"▌           opens the PR on GitHub         ┃\""
+            ),
+            "{screen}"
+        );
     }
 
     /// NEX-243: the open thread starts with a suggestion that holds
@@ -21762,6 +21807,99 @@ mod readable_pr {
         }
         assert!(seen.contains("hidden (off topic) · Buy now"), "{seen}");
         assert!(seen.contains("Please look at the lock."), "{seen}");
+    }
+
+    /// NEX-332 (founder 2026-11-13): ngt keeps the last 50 comments of
+    /// the conversation. The cut line says so, and names the key that
+    /// opens the PR on GitHub, where the rest is.
+    fn cut_conversation(cols: u16, rows: u16) -> Harness {
+        let mut v = rich();
+        v.detail
+            .as_mut()
+            .unwrap()
+            .conversation
+            .as_mut()
+            .unwrap()
+            .total = 120;
+        to_cut_line(v, cols, rows)
+    }
+
+    /// `v` opened, and down until its cut line is on screen, so a
+    /// snapshot shows it.
+    fn to_cut_line(v: PrView, cols: u16, rows: u16) -> Harness {
+        let mut h = opened_with(v);
+        for _ in 0..100 {
+            // The line's end: on screen, the whole line is.
+            if h.screen(cols, rows).contains("the PR on GitHub") {
+                return h;
+            }
+            h.press(KeyCode::Char('j'));
+        }
+        panic!("no cut line: {}", h.screen(cols, rows));
+    }
+
+    #[test]
+    fn cut_conversation_names_the_browser_key_80x24() {
+        let screen = cut_conversation(80, 24).screen(80, 24);
+        assert!(
+            screen.contains("   the last 3 of 120 comments · o opens the PR on GitHub"),
+            "{screen}"
+        );
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn cut_conversation_names_the_browser_key_200x50() {
+        insta::assert_snapshot!(cut_conversation(200, 50).screen(200, 50));
+    }
+
+    /// A narrow view wraps the line between words, under its own text.
+    #[test]
+    fn a_cut_conversation_line_wraps_under_its_text() {
+        let screen = cut_conversation(40, 24).screen(40, 24);
+        assert!(
+            screen.contains(
+                "\"   the last 3 of 120 comments · o opens \"\n\
+                 \"   the PR on GitHub                     \""
+            ),
+            "{screen}"
+        );
+    }
+
+    /// NEX-332: a thread ngt read only in part says how much, and the
+    /// key that opens the PR on GitHub, as the conversation does.
+    fn cut_thread(cols: u16, rows: u16) -> Harness {
+        let mut v = rich();
+        v.detail.as_mut().unwrap().threads[0].comments_total = 80;
+        to_cut_line(v, cols, rows)
+    }
+
+    #[test]
+    fn cut_thread_names_the_browser_key_80x24() {
+        let screen = cut_thread(80, 24).screen(80, 24);
+        assert!(
+            screen.contains("   showing 3 of 80 comments · o opens the PR on GitHub"),
+            "{screen}"
+        );
+        insta::assert_snapshot!(screen);
+    }
+
+    #[test]
+    fn cut_thread_names_the_browser_key_200x50() {
+        insta::assert_snapshot!(cut_thread(200, 50).screen(200, 50));
+    }
+
+    /// A narrow view wraps the line between words, under its own text.
+    #[test]
+    fn a_cut_thread_line_wraps_under_its_text() {
+        let screen = cut_thread(40, 24).screen(40, 24);
+        assert!(
+            screen.contains(
+                "\"   showing 3 of 80 comments · o opens   \"\n\
+                 \"   the PR on GitHub                     \""
+            ),
+            "{screen}"
+        );
     }
 
     #[test]

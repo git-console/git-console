@@ -284,4 +284,6 @@ its own timestamps, in the same harness.
 
 The harness's fake does not serve the repository events endpoint. The
 activity sync logs `not found` for it once per sync. That is background
-work this journey does not need.
+work this journey does not need. (Fixed in NEX-332: the fake answers
+`GET /repositories/4242/activity` with an empty list and an ETag. A run
+on 2026-11-14 logged 0 `not found` lines, against 13 before.)

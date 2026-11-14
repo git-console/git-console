@@ -452,6 +452,24 @@ async fn run(sc: Scenario) -> Outcome {
             then.respond_with(move |req| fake.respond(req));
         })
         .await;
+    // The repo's activity (NEX-332): the activity sync reads it each
+    // sync. GitHub's answer for a repo with no activity: an empty list
+    // with an ETag. Without this route the sync logged `not found`.
+    let activity = state.clone();
+    server
+        .mock_async(|when, then| {
+            when.method("GET").path("/repositories/4242/activity");
+            then.respond_with(move |_| {
+                let mut st = activity.lock().unwrap();
+                *st.other.entry("activity".into()).or_default() += 1;
+                HttpMockResponse::builder()
+                    .status(200)
+                    .header("etag", "W/\"ngt-latency-activity\"")
+                    .body("[]")
+                    .build()
+            });
+        })
+        .await;
     let client = Client::for_local_test(
         &format!("{}/graphql", server.base_url()),
         secrecy::SecretString::from("ngt-test-not-a-token".to_owned()),
