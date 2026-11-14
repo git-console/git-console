@@ -69,6 +69,8 @@ pub(crate) fn documents() -> Vec<(Hosts, String, String)> {
         (Cloud, "search_by_ids", WITH_STACKS.by_ids.into()),
         (Server, "search_by_ids", NO_STACKS.by_ids.into()),
         (Cloud, "detail", WITH_STACKS.detail.into()),
+        (Cloud, "detail_batch", WITH_STACKS.detail_batch.into()),
+        (Server, "detail_batch", NO_STACKS.detail_batch.into()),
         (Server, "detail", NO_STACKS.detail.into()),
         (Cloud, "detail_by_number", WITH_STACKS.by_number.into()),
         (Server, "detail_by_number", NO_STACKS.by_number.into()),
@@ -192,6 +194,7 @@ mod tests {
         ),
         ("lib.rs", "VIEWER", "viewer"),
         ("lib.rs", "self.queries.detail", "detail"),
+        ("lib.rs", "self.queries.detail_batch", "detail_batch"),
         ("lib.rs", "self.queries.by_number", "detail_by_number"),
         ("lib.rs", "write::CONTEXT", "write_context"),
         // `write::mutation`: every mutation literal of `write.rs`.

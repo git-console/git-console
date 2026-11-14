@@ -45,6 +45,7 @@ pub(crate) struct Queries {
     pub search: &'static str,
     pub by_ids: &'static str,
     pub detail: &'static str,
+    pub detail_batch: &'static str,
     pub by_number: &'static str,
     /// The host has native stacks: the queries ask for them.
     pub stacks: bool,
@@ -55,6 +56,7 @@ pub(crate) static WITH_STACKS: Queries = Queries {
     search: search::QUERY,
     by_ids: search::BY_IDS,
     detail: detail::QUERY,
+    detail_batch: detail::BATCH,
     by_number: detail::BY_NUMBER,
     stacks: true,
 };
@@ -64,6 +66,7 @@ pub(crate) static NO_STACKS: Queries = Queries {
     search: search::QUERY_NO_STACK,
     by_ids: search::BY_IDS_NO_STACK,
     detail: detail::QUERY_NO_STACK,
+    detail_batch: detail::BATCH_NO_STACK,
     by_number: detail::BY_NUMBER_NO_STACK,
     stacks: false,
 };
@@ -82,6 +85,8 @@ impl Queries {
 
 pub struct GitHub {
     client: Client,
+    /// A slow batch falls back to single details for this connection.
+    detail_singles: std::sync::atomic::AtomicBool,
     /// Picked once from the client's host.
     queries: &'static Queries,
     /// The host has no `ISSUE_ADVANCED` search (NEX-76), learned once.
@@ -101,6 +106,7 @@ impl GitHub {
         Self {
             queries: Queries::of(client.host()),
             client,
+            detail_singles: std::sync::atomic::AtomicBool::new(false),
             basic_search: std::sync::atomic::AtomicBool::new(false),
             own: compare::OwnMemo::default(),
             push_batch: std::sync::Mutex::default(),
@@ -198,6 +204,86 @@ impl Provider for GitHub {
         let (d, left) = detail::to_record(self.client.host(), answer.data)?;
         let d = detail::more(&self.client, d, left).await?;
         detail::stack_base(&self.client, d, stack).await
+    }
+
+    async fn pr_details(
+        &self,
+        ids: &[String],
+    ) -> Result<Vec<Result<ngt_core::cache::PrDetailRecord>>> {
+        use std::sync::atomic::Ordering;
+        if ids.len() > ngt_core::provider::DETAIL_BATCH {
+            return Err(Error::Usage(
+                "a detail batch holds at most three PRs".into(),
+            ));
+        }
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        if ids.len() > 1 && !self.detail_singles.load(Ordering::Relaxed) {
+            let answer = self
+                .client
+                .graphql::<detail::BatchData>(
+                    self.queries.detail_batch,
+                    serde_json::json!({"ids": ids}),
+                )
+                .await;
+            match answer {
+                Ok(answer) => {
+                    if answer.data.nodes.len() != ids.len()
+                        || answer.data.nodes.iter().zip(ids).any(|(node, id)| {
+                            node.as_ref().is_some_and(|n| {
+                                n.get("id").and_then(|v| v.as_str()) != Some(id.as_str())
+                            })
+                        })
+                    {
+                        return Err(Error::Host {
+                            host: self.client.host().to_string(),
+                            message: "detail batch identities do not match the request".into(),
+                        });
+                    }
+                    let mut rows = Vec::with_capacity(ids.len());
+                    for node in answer.data.nodes {
+                        let data = detail::DetailData { node };
+                        let stack = detail::stack_id(&data);
+                        let row = match detail::to_record(self.client.host(), data) {
+                            Ok((d, left)) => match detail::more(&self.client, d, left).await {
+                                Ok(d) => detail::stack_base(&self.client, d, stack).await,
+                                Err(e) => Err(e),
+                            },
+                            Err(e) => Err(e),
+                        };
+                        if row
+                            .as_ref()
+                            .is_err_and(|e| e.stops_all() || e.is_transient())
+                        {
+                            return Err(row.expect_err("checked"));
+                        }
+                        rows.push(row);
+                    }
+                    return Ok(rows);
+                }
+                Err(e) if e.stops_all() || e.is_transient() => return Err(e),
+                Err(e) if client::asked_too_much(&e) => {
+                    self.detail_singles.store(true, Ordering::Relaxed);
+                }
+                // A missing or forbidden node can fail the whole query.
+                // Isolate it with at most three serial reads.
+                Err(Error::NotFound { .. } | Error::Host { .. }) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        let mut rows = Vec::with_capacity(ids.len());
+        for id in ids {
+            let row = self.pr_detail(id).await;
+            if row
+                .as_ref()
+                .is_err_and(|e| e.stops_all() || e.is_transient())
+            {
+                return Err(row.expect_err("checked"));
+            }
+            rows.push(row);
+        }
+        Ok(rows)
     }
 
     async fn pr_by_number(
@@ -751,6 +837,12 @@ mod tests {
             (WITH_STACKS.search, NO_STACKS.search, "StackPlace", place),
             (WITH_STACKS.by_ids, NO_STACKS.by_ids, "StackPlace", place),
             (WITH_STACKS.detail, NO_STACKS.detail, "StackLayers", layers),
+            (
+                WITH_STACKS.detail_batch,
+                NO_STACKS.detail_batch,
+                "StackLayers",
+                layers,
+            ),
             (
                 WITH_STACKS.by_number,
                 NO_STACKS.by_number,

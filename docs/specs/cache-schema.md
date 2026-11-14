@@ -2251,6 +2251,22 @@ only when the stored field of its own direction is 0.
       approved. ngt makes no claim about whether GitHub counts a bot's
       approval toward a required count.
 
+
+### Background detail batches
+
+The selected row's missing or old detail reads alone. Later wanted rows
+read in batches of at most three, through the provider interface. Each
+result holds the same facts as a single detail and is stored in its own
+transaction. A missing neighbour does not discard a good result. A row
+with another stable identity is rejected before storage. Cancelled reads
+can leave complete rows already committed; they cannot leave half a row.
+
+The 300-per-hour prefetch cap counts PRs, including starts later cancelled,
+not HTTP batches. Dwell, presence, account scope, rate reserve and backoff
+still apply. A host that stops a costly batch uses single reads for the
+rest of the connection. An auth, rate or network failure stops the batch;
+it does not start a round of smaller requests.
+
 ## Tests the implementation must have
 
 - Upsert of an unchanged title does not rewrite the FTS row; a changed title does.

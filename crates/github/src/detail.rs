@@ -49,6 +49,22 @@ pub const QUERY_NO_STACK: &str = concat!(
     detail_fragments!()
 );
 
+/// Bounded background detail reads, with the same fields as one detail.
+pub const BATCH: &str = concat!(
+    "query ($ids: [ID!]!) { nodes(ids: $ids) { __typename ...Detail ...StackLayers } }\n",
+    detail_fragments!(),
+    include_str!("stack_layers.graphql")
+);
+pub const BATCH_NO_STACK: &str = concat!(
+    "query ($ids: [ID!]!) { nodes(ids: $ids) { __typename ...Detail } }\n",
+    detail_fragments!()
+);
+
+#[derive(Deserialize)]
+pub struct BatchData {
+    pub nodes: Vec<Option<serde_json::Value>>,
+}
+
 /// One PR by owner, name and number: `:pr show owner/repo#123` when the
 /// PR is not in the cache (NEX-42). Same fields, same cost.
 pub const BY_NUMBER: &str = concat!(

@@ -270,3 +270,9 @@ Since #466, report 49's `scripts/run_all.sh` does this by default: it
 holds 2 spinners during the reps (`NGT_BENCH_LOAD`, `0` for a quiet
 run). It records the condition in `condition.txt`, and the load before
 each rep in `load.txt`.
+
+## Follow-up: small complete-detail batches
+
+The fourth approved follow-up is implemented in [report 61](61-background-detail-batches.md).
+The selected row reads alone; nearby missing details use at most three per
+query, with the same fields, bounds and fallback described there.

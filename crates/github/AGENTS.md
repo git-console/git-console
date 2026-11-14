@@ -6,6 +6,9 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- Detail batches have the same fragments and completion reads as a single
+  detail. Use `client::asked_too_much` to reduce them, and remember single
+  reads after a slow batch. Keep both host variants in `documents`.
 - A terminal search cursor does not prove a whole result. Compare the
   host total with visible PRs plus distinct null rows named by access
   error paths. Unknown paths cannot prove a hidden row; error count is

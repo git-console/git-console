@@ -10,6 +10,9 @@ use crate::cache::{PrDetailRecord, PrRecord};
 use crate::review::{Write, WriteContext};
 use crate::{Error, Result};
 
+/// Maximum complete PR details in one background request.
+pub const DETAIL_BATCH: usize = 3;
+
 /// Who waits for a host request (NEX-154). A provider sends one request
 /// per lane at a time: a `User` request never waits for a `Background`
 /// one (NEX-169). The default is `Background`.
@@ -274,6 +277,40 @@ pub trait Provider {
     /// One PR with its checks, reviews and review threads, by the host's
     /// node ID for the PR.
     fn pr_detail(&self, node_id: &str) -> impl Future<Output = Result<PrDetailRecord>> + Send;
+
+    /// Complete details in request order, at most three IDs. Each row can
+    /// fail on its own. A request failure stops the batch. Providers that
+    /// cannot batch keep the serial path.
+    fn pr_details(
+        &self,
+        node_ids: &[String],
+    ) -> impl Future<Output = Result<Vec<Result<PrDetailRecord>>>> + Send {
+        let valid = node_ids.len() <= DETAIL_BATCH;
+        let reads: Vec<_> = node_ids
+            .iter()
+            .take(DETAIL_BATCH)
+            .map(|id| self.pr_detail(id))
+            .collect();
+        async move {
+            if !valid {
+                return Err(Error::Usage(
+                    "a detail batch holds at most three PRs".into(),
+                ));
+            }
+            let mut rows = Vec::with_capacity(reads.len());
+            for read in reads {
+                let row = read.await;
+                if row
+                    .as_ref()
+                    .is_err_and(|e| e.stops_all() || e.is_transient())
+                {
+                    return Err(row.expect_err("checked"));
+                }
+                rows.push(row);
+            }
+            Ok(rows)
+        }
+    }
 
     /// The same, by `owner/repo` and number: for a PR the cache does not
     /// hold. A PR that does not exist or that the token cannot see is
@@ -742,6 +779,13 @@ impl<P: Provider> Provider for Guarded<P> {
 
     fn pr_detail(&self, node_id: &str) -> impl Future<Output = Result<PrDetailRecord>> + Send {
         self.inner.pr_detail(node_id)
+    }
+
+    fn pr_details(
+        &self,
+        node_ids: &[String],
+    ) -> impl Future<Output = Result<Vec<Result<PrDetailRecord>>>> + Send {
+        self.inner.pr_details(node_ids)
     }
 
     fn pr_by_number(

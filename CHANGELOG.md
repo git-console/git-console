@@ -1054,6 +1054,9 @@ tool copies the matching section into the GitHub release notes.
   on open, refreshes every 15 s while focused, and says when a fetch failed.
 
 ### Changed
+- Background PR detail reads keep the selected preview first, then read
+  nearby PRs in batches of at most three. Slow batches fall back to single
+  reads. The existing rate reserve and hourly PR limit still apply.
 - A cut conversation or review thread names the key that opens the
   PR on GitHub, where the rest is (NEX-332). The PR view says `the
   last 50 of 120 comments · o opens the PR on GitHub` under

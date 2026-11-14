@@ -9485,6 +9485,133 @@ mod xray_path {
     }
 }
 
+mod detail_batches {
+    use super::*;
+
+    fn node() -> Value {
+        let mut node =
+            serde_json::from_str::<Value>(include_str!("fixtures/pr_detail_cli_13788.json"))
+                .unwrap()["data"]["node"]
+                .clone();
+        node["comments"] = json!({"totalCount":1,"nodes":[{"databaseId":1,"author":{"login":"octocat","__typename":"User"},"body":"A stored conversation comment","createdAt":"2026-09-24T10:11:12Z","isMinimized":false,"minimizedReason":null}]});
+        node
+    }
+
+    #[tokio::test]
+    async fn a_detail_batch_keeps_full_facts_and_isolates_a_missing_row() {
+        let (server, gh) = setup().await;
+        let node = node();
+        let id = node["id"].as_str().unwrap().to_owned();
+        let reply = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("nodes(ids:");
+                then.status(200)
+                    .json_body(json!({"data":{"nodes":[node.clone(),null]}}));
+            })
+            .await;
+        let rows = gh
+            .pr_details(&[id.clone(), "missing".into()])
+            .await
+            .unwrap();
+        reply.assert_calls_async(1).await;
+        assert_eq!(rows.len(), 2);
+        let first = rows.into_iter().next().unwrap().unwrap();
+        assert_eq!(first.pr.node_id, id);
+        assert_eq!(first.pr.body, node["body"].as_str().unwrap());
+        server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("node(id:");
+                then.status(200)
+                    .json_body(json!({"data":{"node":node.clone()}}));
+            })
+            .await;
+        assert_eq!(first, gh.pr_detail(&id).await.unwrap());
+
+        assert!(!first.conversation.as_ref().unwrap().comments.is_empty());
+        assert!(!first.commits.as_ref().unwrap().messages.is_empty());
+        let rows = gh.pr_details(&[id, "missing".into()]).await.unwrap();
+        assert_eq!(rows[1].as_ref().unwrap_err().code(), ErrorCode::NotFound);
+    }
+
+    #[tokio::test]
+    async fn a_detail_batch_checks_identity_and_count_before_returning_rows() {
+        for short in [true, false] {
+            let (server, gh) = setup().await;
+            let node = node();
+            server
+                .mock_async(|when, then| {
+                    when.method("POST");
+                    let nodes = if short {
+                        vec![node.clone()]
+                    } else {
+                        vec![node.clone(), node]
+                    };
+                    then.status(200).json_body(json!({"data":{"nodes":nodes}}));
+                })
+                .await;
+            let err = gh
+                .pr_details(&["one".into(), "two".into()])
+                .await
+                .unwrap_err();
+            assert_eq!(err.code(), ErrorCode::Host);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_slow_detail_batch_falls_back_once_and_remembers_single_reads() {
+        let server = MockServer::start_async().await;
+        let client = Client::for_local_test(
+            &format!("{}/graphql", server.base_url()),
+            SecretString::from(TOKEN.to_owned()),
+            Pacing {
+                query_limit: Duration::ZERO,
+                ..fast()
+            },
+        )
+        .unwrap();
+        let gh = GitHub::new(client);
+        let node = node();
+        let id = node["id"].as_str().unwrap().to_owned();
+        let batch = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("nodes(ids:");
+                then.status(502);
+            })
+            .await;
+        let singles = server
+            .mock_async(|when, then| {
+                when.method("POST").body_includes("node(id:");
+                then.status(200).json_body(json!({"data":{"node":node}}));
+            })
+            .await;
+        for _ in 0..2 {
+            let rows = gh.pr_details(&[id.clone(), id.clone()]).await.unwrap();
+            assert!(rows.iter().all(Result::is_ok));
+        }
+        batch.assert_calls_async(1).await;
+        singles.assert_calls_async(4).await;
+        assert!(gh.pr_details(&vec![id; 4]).await.is_err());
+        assert!(gh.pr_details(&[]).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_rate_limited_detail_batch_does_not_start_fallback_reads() {
+        let (server, gh) = setup().await;
+        let reply = server
+            .mock_async(|when, then| {
+                when.method("POST");
+                then.status(429).header("retry-after", "60");
+            })
+            .await;
+        let err = gh
+            .pr_details(&["one".into(), "two".into()])
+            .await
+            .unwrap_err();
+        assert_eq!(err.code(), ErrorCode::RateLimited);
+        reply.assert_calls_async(1).await;
+    }
+}
+
 /// Faults through the real HTTP client, section sync and two account caches.
 mod sync_recovery {
     use super::*;

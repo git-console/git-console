@@ -1380,6 +1380,16 @@ impl Cache {
     /// its list row, with its node ID: the prefetch's next PR (NEX-94).
     pub async fn prefetch_pick(&self, ids: Vec<PrId>) -> Result<Option<(PrId, String)>> {
         let host = self.account.host.clone();
+        self.read(move |conn| {
+            read::prefetch_pick(conn, &host, &ids).map(|rows| rows.into_iter().next())
+        })
+        .await
+    }
+
+    /// At most three missing or old details, in wanted order. One narrow
+    /// cache read; duplicate and foreign-host IDs are skipped.
+    pub async fn prefetch_picks(&self, ids: Vec<PrId>) -> Result<Vec<(PrId, String)>> {
+        let host = self.account.host.clone();
         self.read(move |conn| read::prefetch_pick(conn, &host, &ids))
             .await
     }

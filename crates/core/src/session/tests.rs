@@ -166,6 +166,7 @@ struct State {
     writes: Mutex<Vec<crate::review::WriteKind>>,
     write_results: Mutex<VecDeque<Result<()>>>,
     detail_calls: Mutex<Vec<i64>>,
+    detail_batches: Mutex<Vec<Vec<String>>>,
     /// The query of every search call.
     queries: Mutex<Vec<String>>,
     /// Answers for the landed calls (NEX-50), and what each asked for.
@@ -380,6 +381,22 @@ impl Provider for Fake {
                 _ => Err(Error::Internal("no detail answer".into())),
             }
         })
+    }
+
+    async fn pr_details(&self, ids: &[String]) -> Result<Vec<Result<PrDetailRecord>>> {
+        self.0.detail_batches.lock().unwrap().push(ids.to_vec());
+        let mut rows = Vec::new();
+        for id in ids {
+            let row = self.pr_detail(id).await;
+            if row
+                .as_ref()
+                .is_err_and(|e| e.stops_all() || e.is_transient())
+            {
+                return Err(row.err().unwrap());
+            }
+            rows.push(row);
+        }
+        Ok(rows)
     }
 
     async fn repo_activity(
@@ -18106,6 +18123,69 @@ mod compare {
             &run.seen[before..]
         );
     }
+}
+
+/// The selected preview reads first. Remaining wanted rows use bounded
+/// batches; each complete success is stored even if another row fails.
+#[tokio::test(start_paused = true)]
+async fn prefetch_batches_neighbours_after_the_selected_row() {
+    fresh_clock();
+    let (mut run, state, _dir) = prefetch_session("prefetch-batches", 5).await;
+    run.send(Command::Prefetch((1..=5).map(pr_id).collect()))
+        .await;
+    detail_calls_reach(&state, 5, Duration::from_secs(5)).await;
+    assert_eq!(
+        *state.detail_batches.lock().unwrap(),
+        [vec!["PR_1"], vec!["PR_2", "PR_3", "PR_4"], vec!["PR_5"]]
+    );
+    run.send(Command::Open(pr_id(4))).await;
+    run.until(|u| matches!(u, Update::Pr(v) if v.detail.is_some()))
+        .await;
+    assert_eq!(state.detail_calls.lock().unwrap().len(), 5);
+    run.quit().await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn prefetch_keeps_good_neighbours_when_one_detail_is_missing() {
+    fresh_clock();
+    let (mut run, state, dir) = prefetch_session("prefetch-batch-missing", 4).await;
+    state.details.lock().unwrap().extend([
+        Ok(detail_of(1, "SUCCESS")),
+        Err(Error::NotFound {
+            what: "a removed PR".into(),
+        }),
+        Ok(detail_of(3, "FAILURE")),
+        Ok(detail_of(4, "SUCCESS")),
+    ]);
+    run.send(Command::Prefetch((1..=4).map(pr_id).collect()))
+        .await;
+    detail_calls_reach(&state, 4, Duration::from_secs(5)).await;
+    run.send(Command::Open(pr_id(3))).await;
+    let shown = run
+        .until(|u| matches!(u,Update::Pr(v) if v.detail.is_some()))
+        .await;
+    assert_eq!(conclusion(&shown).as_deref(), Some("FAILURE"));
+    let cache = Cache::open(&dir.0, &owner()).unwrap();
+    assert!(
+        cache
+            .get_pr(pr_id(2))
+            .await
+            .unwrap()
+            .unwrap()
+            .detail
+            .is_none()
+    );
+    assert!(
+        cache
+            .get_pr(pr_id(4))
+            .await
+            .unwrap()
+            .unwrap()
+            .detail
+            .is_some()
+    );
+    assert_eq!(state.detail_calls.lock().unwrap().len(), 4);
+    run.quit().await;
 }
 
 /// NEX-352: `RepoPaths` reads the repo's stored paths from the cache on

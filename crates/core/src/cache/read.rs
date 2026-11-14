@@ -1553,7 +1553,8 @@ pub(super) fn prefetch_pick(
     conn: &Connection,
     host: &Host,
     ids: &[PrId],
-) -> Result<Option<(PrId, String)>> {
+) -> Result<Vec<(PrId, String)>> {
+    let mut picks = Vec::new();
     let err = |e| Error::cache("read a PR to prefetch", e);
     let mut stmt = conn
         .prepare_cached(
@@ -1589,10 +1590,15 @@ pub(super) fn prefetch_pick(
         if let Some((node_id, updated, seen, other)) = row
             && (other || seen.is_none_or(|seen| updated > seen))
         {
-            return Ok(Some((id.clone(), node_id)));
+            if !picks.iter().any(|(picked, _)| picked == id) {
+                picks.push((id.clone(), node_id));
+            }
+            if picks.len() == crate::provider::DETAIL_BATCH {
+                break;
+            }
         }
     }
-    Ok(None)
+    Ok(picks)
 }
 
 pub(super) fn get_pr(conn: &Connection, host: &Host, id: &PrId) -> Result<Option<PrView>> {

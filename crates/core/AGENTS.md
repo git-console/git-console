@@ -6,6 +6,9 @@ this part that the next agent needs. Keep it short, factual and
 actionable.
 
 ## Learned so far
+- Detail prefetch reads the selected row alone, then at most three nearby
+  rows. Count PRs against the hourly cap. A batch is ordered and each
+  result is complete; check stable identities before each cache write.
 - `fetch_by_number` stores the host answer and returns its stable ID.
   Find reads `get_pr_summary`; fetched previews read `get_pr_preview`.
   Do not read a full `PrView` to discard most of it.
